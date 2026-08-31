@@ -1,0 +1,71 @@
+import { z } from "zod";
+
+const EnvironmentSchema = z
+  .object({
+    NODE_ENV: z
+      .enum(["development", "test", "production"])
+      .default("development"),
+    DATABASE_URL: z.string().url(),
+    BETTER_AUTH_SECRET: z.string().min(32),
+    LANTERN_PUBLIC_URL: z.string().url(),
+    LANTERN_PORT: z.coerce.number().int().positive().max(65_535).default(3210),
+    LANTERN_HOST: z.string().default("127.0.0.1"),
+    LANTERN_SIGNUP_ENABLED: z.enum(["true", "false"]).default("false"),
+    LANTERN_TRUSTED_ORIGINS: z.string().optional(),
+  })
+  .passthrough();
+
+export type ServerConfig = {
+  nodeEnv: "development" | "test" | "production";
+  databaseUrl: string;
+  authSecret: string;
+  publicUrl: string;
+  port: number;
+  host: string;
+  signupEnabled: boolean;
+  trustedOrigins: readonly string[];
+};
+
+export function loadConfig(
+  environment: NodeJS.ProcessEnv = process.env,
+): ServerConfig {
+  const value = EnvironmentSchema.parse(environment);
+  const origin = new URL(value.LANTERN_PUBLIC_URL).origin;
+  const trustedOrigins = [origin];
+  if (value.LANTERN_TRUSTED_ORIGINS) {
+    for (const rawOrigin of value.LANTERN_TRUSTED_ORIGINS.split(",")) {
+      const trimmed = rawOrigin.trim();
+      if (!trimmed) continue;
+      let candidate: URL;
+      try {
+        candidate = new URL(trimmed);
+      } catch {
+        throw new Error(
+          `LANTERN_TRUSTED_ORIGINS must be http(s) URLs: ${trimmed}`,
+        );
+      }
+      if (candidate.protocol !== "https:" && candidate.protocol !== "http:") {
+        throw new Error(
+          `LANTERN_TRUSTED_ORIGINS must be http(s) URLs: ${trimmed}`,
+        );
+      }
+      if (value.NODE_ENV === "production" && candidate.protocol !== "https:") {
+        throw new Error("LANTERN_TRUSTED_ORIGINS must use HTTPS in production");
+      }
+      trustedOrigins.push(candidate.origin);
+    }
+  }
+  if (value.NODE_ENV === "production" && !origin.startsWith("https://")) {
+    throw new Error("LANTERN_PUBLIC_URL must use HTTPS in production");
+  }
+  return {
+    nodeEnv: value.NODE_ENV,
+    databaseUrl: value.DATABASE_URL,
+    authSecret: value.BETTER_AUTH_SECRET,
+    publicUrl: value.LANTERN_PUBLIC_URL,
+    port: value.LANTERN_PORT,
+    host: value.LANTERN_HOST,
+    signupEnabled: value.LANTERN_SIGNUP_ENABLED === "true",
+    trustedOrigins: [...new Set(trustedOrigins)],
+  };
+}

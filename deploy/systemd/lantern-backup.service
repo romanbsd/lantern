@@ -1,0 +1,15 @@
+[Unit]
+Description=Back up Lantern PostgreSQL databases to S3-compatible storage
+
+[Service]
+Type=oneshot
+User=lantern
+Group=lantern
+EnvironmentFile=/etc/lantern/backup.env
+ExecStart=/opt/lantern/current/scripts/backup.sh
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/lantern/backups
+UMask=0077

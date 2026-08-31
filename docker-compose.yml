@@ -1,0 +1,127 @@
+name: lantern
+
+services:
+  lantern-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: lantern
+      POSTGRES_USER: lantern
+      POSTGRES_PASSWORD: ${LANTERN_DB_PASSWORD:?Set LANTERN_DB_PASSWORD}
+    volumes:
+      - lantern-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lantern -d lantern"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [backend]
+
+  payload-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: lantern_payload
+      POSTGRES_USER: lantern_payload
+      POSTGRES_PASSWORD: ${PAYLOAD_DB_PASSWORD:?Set PAYLOAD_DB_PASSWORD}
+    volumes:
+      - payload-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lantern_payload -d lantern_payload"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [backend]
+
+  migrate:
+    build:
+      context: .
+      target: server
+    environment:
+      DATABASE_URL: postgresql://lantern:${LANTERN_DB_PASSWORD}@lantern-db:5432/lantern
+    command: ["node", "packages/db/dist/migrate-cli.js"]
+    depends_on:
+      lantern-db:
+        condition: service_healthy
+    restart: "no"
+    networks: [backend]
+
+  server:
+    build:
+      context: .
+      target: server
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://lantern:${LANTERN_DB_PASSWORD}@lantern-db:5432/lantern
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
+      LANTERN_PUBLIC_URL: ${LANTERN_PUBLIC_URL:-http://localhost:8080}
+      LANTERN_HOST: 0.0.0.0
+      LANTERN_PORT: 3210
+      LANTERN_SIGNUP_ENABLED: ${LANTERN_SIGNUP_ENABLED:-false}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY}
+      LANTERN_OPENAI_MODEL: ${LANTERN_OPENAI_MODEL:-}
+      LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS: ${LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS:-}
+      LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS: ${LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS:-}
+      PAYLOAD_SERVER_URL: http://cms:3211
+      PAYLOAD_API_KEY: ${PAYLOAD_API_KEY:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    networks: [backend]
+
+  cms:
+    build:
+      context: .
+      target: cms
+    environment:
+      PAYLOAD_DATABASE_URL: postgresql://lantern_payload:${PAYLOAD_DB_PASSWORD}@payload-db:5432/lantern_payload
+      PAYLOAD_SECRET: ${PAYLOAD_SECRET:?Set PAYLOAD_SECRET}
+      PAYLOAD_SERVER_URL: ${PAYLOAD_SERVER_URL:-http://localhost:8080}
+      PAYLOAD_DB_PUSH: ${PAYLOAD_DB_PUSH:-true}
+      SPORE_PUBLIC_HOST: ${SPORE_PUBLIC_HOST:-spore.gugl.org}
+      MYCOLOGIST_PUBLIC_HOST: ${MYCOLOGIST_PUBLIC_HOST:-mycologist.gugl.org}
+      LANTERN_PUBLIC_HOSTS_JSON: ${LANTERN_PUBLIC_HOSTS_JSON:-{"spore.gugl.org":"spore","mycologist.gugl.org":"mycologist"}}
+    depends_on:
+      payload-db:
+        condition: service_healthy
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/apps/cms/.next/cache
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    networks: [backend]
+
+  gateway:
+    build:
+      context: .
+      target: ui
+    user: "101:101"
+    ports:
+      - "${LANTERN_HTTP_PORT:-8080}:8080"
+    depends_on:
+      server:
+        condition: service_healthy
+      cms:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    networks: [backend]
+
+volumes:
+  lantern-db-data:
+  payload-db-data:
+
+networks:
+  backend:

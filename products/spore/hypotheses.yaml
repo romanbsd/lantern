@@ -1,0 +1,58 @@
+version: "1.0.0"
+product: spore
+status: draft
+hypotheses:
+  - id: spore-h1-qualified-impression-to-store-click
+    title: Qualified impressions can be converted to store click
+    question: Does content that explains privacy-safe onboarding improve qualified impression to store click conversion?
+    metric_primary: qualified_impression_store_click_rate
+    measure:
+      funnel:
+        top:
+          - qualified_impression
+        middle:
+          - store_click
+        lower:
+          - onboarding_completed
+    window:
+      start: exposure
+      end: "24h"
+    target:
+      min_delta: 0.08
+      description: +8 percentage-point lift in qualified impression-to-store click completion
+
+  - id: spore-h2-onboarding-to-activation
+    title: Activation quality improves privacy-safe recording
+    question: Does post-onboarding first-recorded follow-up activity within 24h improve activation quality?
+    metric_primary: retention_d7
+    measure:
+      event: onboarding_completed
+      followup_events:
+        - dose_logged
+        - mood_logged
+        - journal_entry_created
+        - cognitive_test_completed
+      window:
+        start: activation
+        end: "7d"
+      followup_gating:
+        max_time_to_signal_hours: 24
+    target:
+      min_delta: 0.12
+      description: +12 percentage-point increase in 7-day retention versus baseline
+
+  - id: spore-h3-quiet-journaling-content
+    title: Privacy-safe journaling prompts improve repeat behavior
+    question: Do structured, privacy-safe journaling prompts increase engagement with tab/screen workflows?
+    metric_primary: retention_d30
+    measure:
+      event: journal_entry_created
+      supporting_events:
+        - tab_viewed
+        - screen_viewed
+      window:
+        start: activation
+        end: "30d"
+    target:
+      min_delta: 0.10
+      description: +10 percentage-point increase in 30-day repeat activity after first privacy-safe activation

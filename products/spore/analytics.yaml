@@ -1,0 +1,162 @@
+version: "1.0.0"
+product: spore
+compliance:
+  unknown_events: reject
+  unknown_properties: reject
+  pii_and_forbidden_defaults:
+    - raw_text_fields
+    - free_text
+    - protected_clinical_data
+  forbidden_event_data:
+    - exact_dose
+    - strain_name
+    - journal_text
+    - notes
+    - safety_screening_outcome
+    - cognitive_result
+    - medical_efficacy_claim_text
+    - dosing_advice
+    - procurement_source
+    - local_journal_body
+activation:
+  required:
+    - onboarding_completed
+  followup_signal:
+    allowed_events:
+      - dose_logged
+      - mood_logged
+      - journal_entry_created
+      - cognitive_test_completed
+      - tab_viewed
+      - screen_viewed
+retention_checkpoints:
+  - d7
+  - d30
+events:
+  - name: onboarding_completed
+    source_properties:
+      required: []
+      optional: []
+    prohibited_properties:
+      - exact_dose
+      - strain_name
+    normalization:
+      required:
+        - activated_at_bucket
+      disallowed_from_source:
+        - local_journal_body
+    allow_marketing:
+      anonymous_only: true
+
+  - name: dose_logged
+    source_properties:
+      required:
+        - dose_amount_range
+        - dose_type
+      optional: []
+    prohibited_properties:
+      - exact_dose
+      - strain_name
+      - dose_unit
+      - journal_text
+      - notes
+      - has_notes
+      - safety_screening_outcome
+      - cognitive_result
+    normalization:
+      required:
+        - dose_amount_band
+        - dose_type_normalized
+        - logged_at_bucket
+        - platform
+      disallowed_from_source:
+        - exact_dose
+        - journal_text
+        - notes
+        - has_notes
+
+  - name: mood_logged
+    source_properties:
+      required:
+        - mood_value
+      optional: []
+    prohibited_properties:
+      - notes
+      - has_notes
+      - journal_text
+      - local_journal_body
+    normalization:
+      required:
+        - mood_bucket
+        - logged_at_bucket
+        - platform
+      disallowed_from_source:
+        - mood_value
+        - has_notes
+
+  - name: journal_entry_created
+    source_properties:
+      required:
+        - action
+      optional:
+        - is_prompted
+        - entry_length_range
+    prohibited_properties:
+      - journal_text
+      - notes
+    normalization:
+      required:
+        - entry_length_bucket
+        - is_prompted
+        - logged_at_bucket
+        - platform
+      disallowed_from_source:
+        - journal_text
+        - notes
+
+  - name: cognitive_test_completed
+    source_properties:
+      required:
+        - test_type
+      optional: []
+    prohibited_properties:
+      - cognitive_result
+      - safety_screening_outcome
+    normalization:
+      required:
+        - test_type
+        - logged_at_bucket
+        - platform
+      disallowed_from_source:
+        - cognitive_result
+
+  - name: tab_viewed
+    source_properties:
+      required:
+        - tab
+      optional: []
+    prohibited_properties:
+      - outcome
+      - journal_text
+      - notes
+    normalization:
+      required:
+        - tab
+        - logged_at_bucket
+        - platform
+
+  - name: screen_viewed
+    source_properties:
+      required:
+        - screen
+      optional: []
+    prohibited_properties:
+      - safety_screening_outcome
+      - outcome
+      - journal_text
+      - notes
+    normalization:
+      required:
+        - screen
+        - logged_at_bucket
+        - platform

@@ -1,0 +1,116 @@
+version: "1.0.0"
+product: mycologist
+compliance:
+  unknown_events: reject
+  unknown_properties: reject
+  forbidden_event_data:
+    - batch_name
+    - notes
+    - controlled_species_guidance
+    - batch_identifier
+    - batch_id
+    - procurement_source
+    - medical_claim
+    - evasion_tactic
+    - unsafe_lab_technique
+    - psychoactive_guidance
+activation:
+  required:
+    - batch_created
+  notes:
+    - source batch size and feature fields are normalized before Lantern persistence.
+    - recipe_id, batch identifiers, and free text are never ingested.
+retention_checkpoints:
+  - d7
+  - d30
+events:
+  - name: batch_created
+    source_properties:
+      required:
+        - quantity
+      optional: []
+    prohibited_properties:
+      - batch_name
+      - notes
+      - procurement_source
+      - recipe_id
+      - batch_id
+      - batch_identifier
+      - free_text
+      - controlled_species_name
+      - controlled_species_guidance
+    normalization:
+      required:
+        - batch_created_day_bucket
+        - quantity_band
+        - legal_scope_bucket
+        - platform_class
+      disallowed_from_source:
+        - recipe_id
+        - batch_id
+        - batch_name
+        - notes
+        - free_text
+        - controlled_species_guidance
+
+  - name: batch_updated
+    source_properties:
+      required:
+        - phase
+      optional: []
+    prohibited_properties:
+      - batch_name
+      - notes
+      - recipe_id
+      - batch_id
+      - batch_identifier
+      - batch_size
+      - feature
+      - controlled_species_guidance
+      - unsafe_lab_technique
+    normalization:
+      required:
+        - phase_bucket
+        - lifecycle_status
+        - event_time_bucket
+        - platform_class
+      disallowed_from_source:
+        - batch_id
+        - batch_name
+        - notes
+        - free_text
+        - unsafe_lab_technique
+
+  - name: feature_usage
+    source_properties:
+      required:
+        - feature
+      optional:
+        - growing_method
+        - grain_type
+        - substrate_type
+        - fruiting_strategy
+        - batch_size
+        - unit
+        - has_recipe
+        - recipe_id
+    prohibited_properties:
+      - medical_claim
+      - evasion_tactic
+      - recipe_id
+      - batch_id
+      - batch_identifier
+      - free_text
+      - unsafe_lab_technique
+      - controlled_species_guidance
+    normalization:
+      required:
+        - feature_family
+        - has_recipe
+        - usage_context
+        - event_time_bucket
+      disallowed_from_source:
+        - recipe_id
+        - batch_id
+        - free_text
+        - batch_name

@@ -1,0 +1,64 @@
+# Native Ubuntu 24.04 deployment
+
+Lantern runs as two unprivileged loopback services behind an existing Nginx installation. PostgreSQL and object storage are external state. Docker is not required; the same environment variables, health checks, artifacts, and external-state boundaries are suitable for later containers.
+
+## Docker Compose option
+
+The root [Dockerfile](../Dockerfile) has independent `server`, `cms`, and `ui` targets. [docker-compose.yml](../docker-compose.yml) adds isolated PostgreSQL services, a one-shot checksum-protected Lantern migration, health-gated startup, persistent database volumes, and an unprivileged gateway on port 8080.
+
+For a local stack:
+
+```sh
+cp .env.compose.example .env.compose
+# Replace every placeholder, especially OPENAI_API_KEY and the secrets.
+docker compose --env-file .env.compose up --build
+```
+
+Compose passes `OPENAI_API_KEY` only to the Lantern server process. It is neither a Docker build argument nor copied into an image layer.
+
+Additional public applications can be routed without a source-code edit by setting `LANTERN_PUBLIC_HOSTS_JSON` to a JSON object whose keys are hostnames and values are project slugs, for example `{"spore.gugl.org":"spore","mycologist.gugl.org":"mycologist","third.example.org":"third-app"}`. Keep the mapping aligned with the application's stored `publicHost`; automatic control-database-to-CMS synchronization is deliberately deferred.
+
+`PAYLOAD_DB_PUSH=true` is provided only as a convenient first-run/development bootstrap because this repository does not yet contain a reviewed Payload migration set. Before a VPS production launch, generate and review Payload migrations, set `PAYLOAD_DB_PUSH=false`, set `NODE_ENV=production`, use an HTTPS `LANTERN_PUBLIC_URL`, terminate TLS in a host reverse proxy, and pin base images by digest. Back up both named volumes/databases before upgrades.
+
+## Host prerequisites
+
+- Ubuntu 24.04, Node.js 22 LTS, pnpm 9.15.4, Python 3.12, PostgreSQL client tools, AWS CLI, and Nginx.
+- A `lantern` system user with no login shell.
+- `/opt/lantern/releases`, `/opt/lantern/current`, `/etc/lantern`, `/var/lib/lantern`, and `/var/lib/lantern/backups`, owned as narrowly as their purpose permits.
+- Separate PostgreSQL databases and roles for the control plane and Payload. `server.env`, `cms.env`, and `backup.env` must be owned by `root:lantern` and mode `0640`.
+
+## Release procedure
+
+1. Verify the signed release artifact and unpack it into a new immutable `/opt/lantern/releases/<version>` directory.
+2. Install production Node dependencies from the frozen lockfile and create the Python 3.12 virtual environment from `requirements/analytics.txt`.
+3. Build all TypeScript packages, the operator UI, and the Payload app during release preparation, not in the service startup path. The Payload build runs `scripts/package-cms.sh`, which copies Next's static and public assets into the standalone tree expected by `lantern-cms.service`.
+4. Back up both databases. Run the control migration with `DATABASE_URL=... pnpm --filter @lantern/db migrate`, then run reviewed Payload migrations against `PAYLOAD_DATABASE_URL`.
+5. Atomically update `/opt/lantern/current`, restart `lantern-cms` and `lantern-server`, and verify `http://127.0.0.1:3210/healthz` plus one authenticated read.
+6. Roll back by restoring the prior release link. Restore a database only when the migration release notes explicitly require it.
+
+## Common commands
+
+- `./scripts/quality.sh` runs formatting, lint, all TypeScript checks, unit/API/UI tests, shell syntax checks, and `git diff --check`.
+- `./scripts/test.sh` runs the service/domain suite and the separate jsdom UI suite.
+- `PAYLOAD_DATABASE_URL=... PAYLOAD_SECRET=... ./scripts/build.sh` creates all production artifacts, including the runnable CMS standalone tree.
+- `DATABASE_URL=... ./scripts/migrate.sh` compiles and runs the checksum-protected Lantern migrations.
+
+## First operator and service identity
+
+Lantern reuses OpenSoul's Better Auth email/password integration. Temporarily set `LANTERN_SIGNUP_ENABLED=true`, create the first operator through the Better Auth endpoint, then set it back to `false` and restart. Do not leave public signup enabled.
+
+Payload uses its built-in authentication. Create a loopback-only Payload user, enable an API key for that user, and place only that key in `PAYLOAD_API_KEY`. Lantern authenticates as `users API-Key <key>`; Payload's admin/API routes are never exposed by Nginx.
+
+`OPENAI_API_KEY` belongs in `/etc/lantern/server.env` and is read directly from the service process environment. Do not put it in product packs, the database, the operator UI, or command arguments. Keep `LANTERN_OPENAI_MODEL` and the reviewed per-token price variables in the same root-owned environment file so budget reconciliation reflects the deployed model.
+
+New applications created in the operator UI are drafts with model, publishing, and analytics controls disabled. Creating the record does not provision provider credentials or manufacture a safe product policy; review those separately before activation.
+
+## Backup and restore
+
+Enable `lantern-backup.timer`. The backup job creates custom-format dumps for both databases, records SHA-256 checksums, uploads them to `LANTERN_BACKUP_S3_URI`, and retains local copies for seven days. Configure bucket-side encryption, object locking/versioning, and lifecycle retention separately.
+
+Test restore into disposable databases before launch and after any schema change. `scripts/restore.sh` requires an explicit `--yes`, a target database URL, and an existing dump path.
+
+## Service hardening
+
+The supplied units use a dedicated user, loopback binding, read-only system paths, protected home directories, private temporary storage, explicit writable paths, restart limits, and environment files outside the release. Review Nginx TLS certificate directives and replace `lantern.example.com` before enabling the site.

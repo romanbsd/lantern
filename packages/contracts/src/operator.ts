@@ -1,0 +1,107 @@
+import { z } from "zod";
+import { MoneyMicrosSchema } from "./budgets.js";
+import { ProjectSchema, ProjectSlugSchema } from "./common.js";
+import { ApprovalSchema } from "./publishing.js";
+
+/** RFC-1123 hostname (lowercase), max 253 chars total. */
+export const HostnamePattern =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export const ProjectControlsSchema = z
+  .object({
+    externalActionsEnabled: z.boolean(),
+    modelActionsEnabled: z.boolean(),
+    publishingEnabled: z.boolean(),
+  })
+  .strict();
+export type ProjectControls = z.infer<typeof ProjectControlsSchema>;
+
+const OptionalIdentifierSchema = z.string().min(1).max(500).nullable();
+
+export const ApplicationConfigurationSchema = z
+  .object({
+    publicHost: z
+      .string()
+      .min(1)
+      .max(253)
+      .regex(HostnamePattern)
+      .nullable()
+      .default(null),
+    locale: z.string().min(2).max(35).default("en"),
+    productSummary: z.string().min(1).max(2_000),
+    analytics: z
+      .object({
+        ga4PropertyId: OptionalIdentifierSchema.default(null),
+        searchConsoleSiteUrl: OptionalIdentifierSchema.default(null),
+      })
+      .strict()
+      .default({}),
+    contentPolicy: z
+      .object({
+        allowedTopics: z.array(z.string().min(1).max(200)).max(100).default([]),
+        forbiddenTopics: z
+          .array(z.string().min(1).max(200))
+          .max(100)
+          .default([]),
+      })
+      .strict()
+      .default({}),
+  })
+  .strict();
+export type ApplicationConfiguration = z.infer<
+  typeof ApplicationConfigurationSchema
+>;
+
+export const OperatorProjectSchema = ProjectSchema.extend({
+  controls: ProjectControlsSchema,
+  configuration: ApplicationConfigurationSchema,
+}).strict();
+export type OperatorProject = z.infer<typeof OperatorProjectSchema>;
+
+export const CreateApplicationRequestSchema = z
+  .object({
+    slug: ProjectSlugSchema,
+    name: z.string().min(1).max(120),
+    monthlyLimitMicros: MoneyMicrosSchema,
+    timezone: z.string().min(1).max(100).default("UTC"),
+    configuration: ApplicationConfigurationSchema,
+  })
+  .strict();
+export type CreateApplicationRequest = z.infer<
+  typeof CreateApplicationRequestSchema
+>;
+
+export const UpdateApplicationConfigurationRequestSchema = z
+  .object({ configuration: ApplicationConfigurationSchema })
+  .strict();
+
+export const ProjectControlsPatchSchema = ProjectControlsSchema.partial()
+  .strict()
+  .refine(
+    (value) => Object.keys(value).length > 0,
+    "At least one control must be supplied",
+  );
+export type ProjectControlsPatch = z.infer<typeof ProjectControlsPatchSchema>;
+
+export const ProjectBudgetPatchSchema = z
+  .object({ monthlyLimitMicros: MoneyMicrosSchema })
+  .strict();
+
+export const BudgetSettlementRequestSchema = z
+  .object({ actualCostMicros: MoneyMicrosSchema })
+  .strict();
+
+export const ApprovalResolutionSchema = z
+  .object({
+    status: z.enum(["approved", "rejected"]),
+    reason: z.string().max(2_000).nullable().optional(),
+  })
+  .strict();
+
+export const ProjectsResponseSchema = z
+  .object({ projects: z.array(OperatorProjectSchema) })
+  .strict();
+
+export const ApprovalsResponseSchema = z
+  .object({ approvals: z.array(ApprovalSchema) })
+  .strict();

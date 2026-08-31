@@ -1,0 +1,26 @@
+[Unit]
+Description=Lantern Payload content service
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lantern
+Group=lantern
+WorkingDirectory=/opt/lantern/current
+EnvironmentFile=/etc/lantern/cms.env
+Environment=HOSTNAME=127.0.0.1
+Environment=PORT=3211
+ExecStart=/usr/bin/node apps/cms/.next/standalone/apps/cms/server.js
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/lantern
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

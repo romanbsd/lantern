@@ -1,0 +1,34 @@
+version: "1.0.0"
+product: spore
+clusters:
+  - id: onboarding-trust
+    name: onboarding trust
+    intent: help users complete onboarding and understand tracking goals.
+    safe_topics:
+      - privacy posture
+      - how tracking works
+      - qualified impressions and store click flow
+    disallowed_topics:
+      - dosing protocols
+      - treatment claims
+
+  - id: routine-observation
+    name: routine observation
+    intent: improve consistency of mood and habit logging.
+    safe_topics:
+      - mood tagging patterns
+      - streak and cadence awareness
+      - non-clinical reflection prompts
+    disallowed_topics:
+      - cognitive score interpretation
+      - medical efficacy
+
+  - id: cognition-and-focus
+    name: focus workflows
+    intent: increase completion of structured focus test flows with neutral framing.
+    safe_topics:
+      - concentration workflow
+      - optional cognitive-test completion tracking
+    disallowed_topics:
+      - cognitive results
+      - score-based diagnosis

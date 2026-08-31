@@ -1,0 +1,82 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { DatabaseClient } from "../src/client.js";
+import { applyMigrations } from "../src/migrations.js";
+
+const temporaryDirectories: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    temporaryDirectories
+      .splice(0)
+      .map((path) => rm(path, { recursive: true, force: true })),
+  );
+});
+
+function migrationSql() {
+  const hashes = new Map<string, string>();
+  const executedSources: string[] = [];
+  const main = (async () => []) as unknown as DatabaseClient["sql"];
+  main.begin = async (callback) => {
+    const transaction = (async (
+      strings: TemplateStringsArray,
+      ...values: unknown[]
+    ) => {
+      const statement = strings.join("?").toLowerCase();
+      if (statement.includes("select sha256")) {
+        const hash = hashes.get(String(values[0]));
+        return hash ? [{ sha256: hash }] : [];
+      }
+      if (statement.includes("insert into lantern_schema_migrations")) {
+        hashes.set(String(values[0]), String(values[1]));
+      }
+      return [];
+    }) as typeof main;
+    transaction.unsafe = async (source: string) => {
+      executedSources.push(source);
+      return [] as never;
+    };
+    // postgres.js exposes a highly generic callback result at this fake boundary.
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+    return callback(transaction);
+  };
+  return { sql: main, hashes, executedSources };
+}
+
+describe("applyMigrations", () => {
+  it("applies only named SQL migrations in deterministic order once", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "lantern-migrations-"));
+    temporaryDirectories.push(directory);
+    await Promise.all([
+      writeFile(join(directory, "002_second.sql"), "SELECT 2;"),
+      writeFile(join(directory, "001_first.sql"), "SELECT 1;"),
+      writeFile(join(directory, "notes.txt"), "ignored"),
+      writeFile(join(directory, "bad name.sql"), "ignored"),
+    ]);
+    const state = migrationSql();
+
+    await expect(applyMigrations(state.sql, directory)).resolves.toEqual([
+      "001_first.sql",
+      "002_second.sql",
+    ]);
+    expect(state.executedSources).toEqual(["SELECT 1;", "SELECT 2;"]);
+    await expect(applyMigrations(state.sql, directory)).resolves.toEqual([]);
+    expect(state.executedSources).toHaveLength(2);
+  });
+
+  it("fails closed when an already-applied migration is modified", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "lantern-migrations-"));
+    temporaryDirectories.push(directory);
+    const path = join(directory, "001_foundation.sql");
+    await writeFile(path, "SELECT 1;");
+    const state = migrationSql();
+    await applyMigrations(state.sql, directory);
+
+    await writeFile(path, "SELECT 2;");
+    await expect(applyMigrations(state.sql, directory)).rejects.toThrow(
+      "Applied migration was modified: 001_foundation.sql",
+    );
+  });
+});
