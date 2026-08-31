@@ -1,0 +1,147 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  color: #111827;
+  background: #f9fafb;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  gap: 16px;
+  padding: 16px;
+}
+
+.sidebar,
+.content {
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.sidebar header,
+.card {
+  margin-bottom: 12px;
+}
+
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+li + li {
+  margin-top: 8px;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button.selected,
+.sidebar button {
+  padding: 8px 10px;
+}
+
+.control-list label {
+  display: block;
+  margin-top: 8px;
+}
+
+.budget-form {
+  margin: 16px 0;
+}
+
+.budget-form > div {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+
+.budget-form input {
+  max-width: 220px;
+}
+
+.approval-row {
+  margin-top: 12px;
+}
+
+.approval-row > div {
+  margin-top: 6px;
+}
+
+.approval-row button + button {
+  margin-left: 8px;
+}
+
+.approval-meta {
+  color: #64748b;
+  font-size: 0.85em;
+}
+
+.card {
+  border: 1px solid #dbeafe;
+  border-radius: 8px;
+  padding: 12px;
+  background: #ffffff;
+}
+
+.login-card {
+  max-width: 420px;
+  margin: 80px auto;
+  display: grid;
+  gap: 12px;
+}
+
+input,
+textarea,
+button {
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+
+input {
+  width: 100%;
+  padding: 8px;
+  margin-top: 4px;
+}
+
+textarea {
+  width: 100%;
+  min-height: 80px;
+  padding: 8px;
+  margin-top: 4px;
+}
+
+.new-application-form {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 16px;
+  padding: 10px;
+  border: 1px solid #dbeafe;
+  border-radius: 8px;
+}
+
+.new-application-form > div {
+  display: flex;
+  gap: 8px;
+}
+
+button {
+  padding: 8px 10px;
+}

@@ -1,0 +1,14 @@
+.git
+.github
+.codegraph
+.serena
+.pnpm-store
+**/node_modules
+**/dist
+**/.next
+coverage
+.env
+.env.*
+*.log
+*.tsbuildinfo
+.DS_Store

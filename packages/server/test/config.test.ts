@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config.js";
+
+const baseEnvironment = {
+  DATABASE_URL: "postgresql://lantern:secret@localhost/lantern",
+  BETTER_AUTH_SECRET: "a-secure-development-secret-32-chars",
+  LANTERN_PUBLIC_URL: "http://localhost:8080/path-is-ignored",
+};
+
+describe("loadConfig", () => {
+  it("applies safe development defaults and derives the trusted origin", () => {
+    expect(loadConfig(baseEnvironment)).toEqual({
+      nodeEnv: "development",
+      databaseUrl: baseEnvironment.DATABASE_URL,
+      authSecret: baseEnvironment.BETTER_AUTH_SECRET,
+      publicUrl: baseEnvironment.LANTERN_PUBLIC_URL,
+      port: 3210,
+      host: "127.0.0.1",
+      signupEnabled: false,
+      trustedOrigins: ["http://localhost:8080"],
+    });
+  });
+
+  it("parses explicit runtime values", () => {
+    const config = loadConfig({
+      ...baseEnvironment,
+      NODE_ENV: "test",
+      LANTERN_PORT: "4321",
+      LANTERN_HOST: "0.0.0.0",
+      LANTERN_SIGNUP_ENABLED: "true",
+    });
+    expect(config).toMatchObject({
+      nodeEnv: "test",
+      port: 4321,
+      host: "0.0.0.0",
+      signupEnabled: true,
+    });
+  });
+
+  it("requires HTTPS in production", () => {
+    expect(() =>
+      loadConfig({ ...baseEnvironment, NODE_ENV: "production" }),
+    ).toThrow(/HTTPS/);
+    expect(
+      loadConfig({
+        ...baseEnvironment,
+        NODE_ENV: "production",
+        LANTERN_PUBLIC_URL: "https://lantern.example.com",
+      }).trustedOrigins,
+    ).toEqual(["https://lantern.example.com"]);
+  });
+
+  it("rejects weak secrets and invalid ports", () => {
+    expect(() =>
+      loadConfig({ ...baseEnvironment, BETTER_AUTH_SECRET: "short" }),
+    ).toThrow();
+    expect(() =>
+      loadConfig({ ...baseEnvironment, LANTERN_PORT: "70000" }),
+    ).toThrow();
+  });
+
+  it("merges additional trusted origins and de-duplicates them", () => {
+    const config = loadConfig({
+      ...baseEnvironment,
+      LANTERN_TRUSTED_ORIGINS:
+        "http://localhost:5173, https://admin.example.com, http://localhost:5173",
+    });
+    expect(config.trustedOrigins).toEqual([
+      "http://localhost:8080",
+      "http://localhost:5173",
+      "https://admin.example.com",
+    ]);
+  });
+
+  it("requires HTTPS for every trusted origin in production", () => {
+    expect(() =>
+      loadConfig({
+        ...baseEnvironment,
+        NODE_ENV: "production",
+        LANTERN_PUBLIC_URL: "https://lantern.example.com",
+        LANTERN_TRUSTED_ORIGINS: "http://localhost:5173",
+      }),
+    ).toThrow(/HTTPS/);
+    expect(
+      loadConfig({
+        ...baseEnvironment,
+        NODE_ENV: "production",
+        LANTERN_PUBLIC_URL: "https://lantern.example.com",
+        LANTERN_TRUSTED_ORIGINS: "https://admin.example.com",
+      }).trustedOrigins,
+    ).toEqual(["https://lantern.example.com", "https://admin.example.com"]);
+  });
+
+  it("rejects invalid trusted origin URLs", () => {
+    expect(() =>
+      loadConfig({ ...baseEnvironment, LANTERN_TRUSTED_ORIGINS: "not-a-url" }),
+    ).toThrow(/http\(s\) URLs/);
+  });
+});

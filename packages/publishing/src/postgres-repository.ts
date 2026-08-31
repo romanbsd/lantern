@@ -1,0 +1,222 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+  AssetSchema,
+  PublicationSchema,
+  type Asset,
+  type Publication,
+  type PublishRequest,
+} from "@lantern/contracts";
+import type { Sql, TransactionSql } from "postgres";
+import {
+  PublicationPolicyError,
+  type PublicationRepository,
+  type PublishClaim,
+  type PublishProviderResult,
+} from "./coordinator.js";
+
+type ClaimRow = {
+  action_status: string | null;
+  response: unknown;
+  approval_status: string;
+  approval_asset_id: string;
+  external_actions_enabled: boolean;
+  publishing_enabled: boolean;
+  id: string;
+  project_id: string;
+  experiment_id: string;
+  asset_status: Asset["status"];
+  channel: string;
+  format: string;
+  title: string;
+  content: string;
+  call_to_action: string;
+  risk: Asset["risk"];
+  content_sha256: string;
+  created_at: Date;
+  updated_at: Date;
+};
+
+function digest(request: PublishRequest): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        projectId: request.projectId,
+        approvalId: request.approvalId,
+        assetId: request.assetId,
+        idempotencyKey: request.idempotencyKey,
+      }),
+    )
+    .digest("hex");
+}
+
+function mapAsset(row: ClaimRow): Asset {
+  return AssetSchema.parse({
+    id: row.id,
+    projectId: row.project_id,
+    experimentId: row.experiment_id,
+    status: row.asset_status,
+    channel: row.channel,
+    format: row.format,
+    title: row.title,
+    content: row.content,
+    callToAction: row.call_to_action,
+    risk: row.risk,
+    contentSha256: row.content_sha256,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+  });
+}
+
+const publicationColumns = (sql: Sql | TransactionSql) => sql`
+  id::text, project_id::text, approval_id::text, asset_id::text,
+  idempotency_key, provider, provider_publication_id, canonical_url, published_at
+`;
+
+function mapPublication(row: Record<string, unknown>): Publication {
+  return PublicationSchema.parse({
+    id: row.id,
+    projectId: row.project_id,
+    approvalId: row.approval_id,
+    assetId: row.asset_id,
+    idempotencyKey: row.idempotency_key,
+    provider: row.provider,
+    providerPublicationId: row.provider_publication_id,
+    canonicalUrl: row.canonical_url,
+    publishedAt: (row.published_at as Date).toISOString(),
+  });
+}
+
+export class PostgresPublicationRepository implements PublicationRepository {
+  constructor(private readonly sql: Sql) {}
+
+  async claim(request: PublishRequest): Promise<PublishClaim> {
+    return this.sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${request.projectId}:${request.idempotencyKey}`}, 0))`;
+      const rows = await tx<ClaimRow[]>`
+        SELECT ea.status AS action_status, ea.response,
+               ap.status AS approval_status, ap.asset_id::text AS approval_asset_id,
+               pc.external_actions_enabled, pc.publishing_enabled,
+               a.id::text, a.project_id::text, a.experiment_id::text,
+               a.status AS asset_status, a.channel, a.format, a.title, a.content,
+               a.call_to_action, a.risk, a.content_sha256, a.created_at, a.updated_at
+          FROM approvals ap
+          JOIN assets a ON a.project_id = ap.project_id AND a.id = ap.asset_id
+          JOIN project_controls pc ON pc.project_id = ap.project_id
+          LEFT JOIN external_actions ea
+            ON ea.project_id = ap.project_id
+           AND ea.action_type = 'payload_publish'
+           AND ea.idempotency_key = ${request.idempotencyKey}
+         WHERE ap.project_id = ${request.projectId}
+           AND ap.id = ${request.approvalId}
+           AND a.id = ${request.assetId}
+         FOR UPDATE OF ap, a, pc
+      `;
+      const row = rows[0];
+      if (!row)
+        throw new PublicationPolicyError(
+          "Approval and asset were not found in the requested project",
+        );
+      if (
+        row.approval_status !== "approved" ||
+        row.approval_asset_id !== request.assetId
+      ) {
+        throw new PublicationPolicyError(
+          "Publication requires an approved matching asset",
+        );
+      }
+      if (!row.external_actions_enabled || !row.publishing_enabled) {
+        throw new PublicationPolicyError("Publishing kill switch is disabled");
+      }
+
+      if (row.action_status === "completed") {
+        const publications = await tx<Record<string, unknown>[]>`
+          SELECT ${publicationColumns(tx)}
+            FROM publications
+           WHERE project_id = ${request.projectId} AND idempotency_key = ${request.idempotencyKey}
+        `;
+        if (!publications[0])
+          throw new Error(
+            "Completed external action has no publication record",
+          );
+        return {
+          status: "completed",
+          publication: mapPublication(publications[0]),
+        };
+      }
+
+      const requestSha256 = digest(request);
+      const existing = await tx<Array<{ request_sha256: string }>>`
+        SELECT request_sha256 FROM external_actions
+         WHERE project_id = ${request.projectId}
+           AND action_type = 'payload_publish'
+           AND idempotency_key = ${request.idempotencyKey}
+      `;
+      if (existing[0] && existing[0].request_sha256 !== requestSha256) {
+        throw new PublicationPolicyError(
+          "Idempotency key was used for a different publish request",
+        );
+      }
+
+      await tx`
+        INSERT INTO external_actions (
+          project_id, action_type, idempotency_key, request_sha256, status
+        ) VALUES (
+          ${request.projectId}, 'payload_publish', ${request.idempotencyKey}, ${requestSha256}, 'in_progress'
+        )
+        ON CONFLICT ON CONSTRAINT external_actions_idempotency_unique
+        DO UPDATE SET status = 'in_progress', last_error_code = NULL
+      `;
+      return {
+        status: row.action_status === null ? "claimed" : "retry",
+        asset: mapAsset(row),
+      };
+    });
+  }
+
+  async complete(
+    request: PublishRequest,
+    result: PublishProviderResult,
+  ): Promise<Publication> {
+    return this.sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${request.projectId}:${request.idempotencyKey}`}, 0))`;
+      const rows = await tx<Record<string, unknown>[]>`
+        INSERT INTO publications (
+          project_id, id, approval_id, asset_id, idempotency_key, provider,
+          provider_publication_id, canonical_url, published_at
+        ) VALUES (
+          ${request.projectId}, ${randomUUID()}, ${request.approvalId}, ${request.assetId},
+          ${request.idempotencyKey}, ${result.provider}, ${result.providerPublicationId},
+          ${result.canonicalUrl}, ${result.publishedAt}
+        )
+        ON CONFLICT ON CONSTRAINT publications_idempotency_unique
+        DO UPDATE SET idempotency_key = EXCLUDED.idempotency_key
+        RETURNING ${publicationColumns(tx)}
+      `;
+      await tx`
+        UPDATE assets SET status = 'published', updated_at = clock_timestamp()
+         WHERE project_id = ${request.projectId} AND id = ${request.assetId}
+      `;
+      await tx`
+        UPDATE external_actions
+           SET status = 'completed', response = ${tx.json(result)}, completed_at = clock_timestamp(), last_error_code = NULL
+         WHERE project_id = ${request.projectId}
+           AND action_type = 'payload_publish'
+           AND idempotency_key = ${request.idempotencyKey}
+      `;
+      if (!rows[0])
+        throw new Error("Publication completion returned no record");
+      return mapPublication(rows[0]);
+    });
+  }
+
+  async fail(request: PublishRequest, errorCode: string): Promise<void> {
+    await this.sql`
+      UPDATE external_actions
+         SET status = 'failed', last_error_code = ${errorCode}
+       WHERE project_id = ${request.projectId}
+         AND action_type = 'payload_publish'
+         AND idempotency_key = ${request.idempotencyKey}
+         AND status <> 'completed'
+    `;
+  }
+}

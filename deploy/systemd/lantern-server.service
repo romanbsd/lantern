@@ -1,0 +1,24 @@
+[Unit]
+Description=Lantern growth control plane
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lantern
+Group=lantern
+WorkingDirectory=/opt/lantern/current
+EnvironmentFile=/etc/lantern/server.env
+ExecStart=/usr/bin/node packages/server/dist/index.js
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/lantern
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

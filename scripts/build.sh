@@ -1,0 +1,29 @@
+#!/usr/bin/env sh
+set -eu
+
+repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+typescript_projects="
+packages/contracts/tsconfig.json
+packages/core/tsconfig.json
+packages/db/tsconfig.json
+packages/adapters/tsconfig.json
+packages/models/tsconfig.json
+packages/product-policies/tsconfig.json
+packages/publishing/tsconfig.json
+packages/server/tsconfig.json
+"
+
+: "${PAYLOAD_DATABASE_URL:?PAYLOAD_DATABASE_URL is required to build the Payload app}"
+: "${PAYLOAD_SECRET:?PAYLOAD_SECRET is required to build the Payload app}"
+
+cd "$repository_root"
+for project in $typescript_projects; do
+  ./node_modules/.bin/tsc -p "$project"
+done
+
+cd "$repository_root/packages/ui"
+./node_modules/.bin/vite build
+
+cd "$repository_root/apps/cms"
+./node_modules/.bin/next build
+"$repository_root/scripts/package-cms.sh"

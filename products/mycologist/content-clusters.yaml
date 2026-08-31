@@ -1,0 +1,37 @@
+version: "1.0.0"
+product: mycologist
+clusters:
+  - id: legal-lifecycle
+    name: legal lifecycle tracking
+    intent: support lawful batch planning and process consistency.
+    safe_topics:
+      - batch creation workflow
+      - stage checkpoints
+      - contamination logging
+      - clean harvest workflow
+    disallowed_topics:
+      - controlled species sourcing
+      - prohibited cultivation routes
+
+  - id: safe-hygiene
+    name: safe operations
+    intent: reinforce lawful and safe process discipline.
+    safe_topics:
+      - recordkeeping hygiene
+      - contamination prevention checklist
+      - completion documentation
+    disallowed_topics:
+      - unsafe lab improvisation
+      - evasion tactics
+
+  - id: grow-journal-stage-and-cvg
+    name: grow journal, stage, and CVG
+    intent: support practical, lawful cultivation logging and planning content.
+    safe_topics:
+      - grow journal prompts
+      - stage tracker workflows
+      - CVG and substrate selection planning
+    disallowed_topics:
+      - medical claims
+      - psychoactive claims
+      - procurement sourcing

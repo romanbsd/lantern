@@ -1,0 +1,21 @@
+#!/usr/bin/env sh
+set -eu
+
+repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+
+cd "$repository_root"
+./node_modules/.bin/prettier --check .
+./node_modules/.bin/eslint .
+./scripts/typecheck.sh
+
+./scripts/test.sh
+
+for script in scripts/*.sh; do
+  sh -n "$script"
+done
+
+if git rev-parse --verify HEAD >/dev/null 2>&1; then
+  git diff HEAD --check
+else
+  git diff --check
+fi

@@ -1,0 +1,51 @@
+version: "1.0.0"
+product: mycologist
+status: draft
+hypotheses:
+  - id: mycologist-h1-grow-journal-onboarding
+    title: Journal-style onboarding content improves qualified activation
+    question: Do grow-journal onboarding assets increase `qualified_impression -> store_click -> batch_created` conversion?
+    metric_primary: qualified_impression_batch_created_rate
+    measure:
+      funnel:
+        top:
+          - qualified_impression
+        middle:
+          - store_click
+        lower:
+          - batch_created
+      window:
+        start: activation
+        end: "7d"
+    target:
+      min_delta: 0.15
+      description: +15 percentage-point lift against baseline conversion for batch creation
+
+  - id: mycologist-h2-stage-tracker-content
+    title: Stage tracker content increases repeat lifecycle signals
+    question: Does stage-tracker content increase `batch_updated` activity within 7 days after batch creation?
+    metric_primary: completion_rate_d30
+    measure:
+      event: batch_updated
+      required_subtype: phase
+      window:
+        start: activation
+        end: "7d"
+    target:
+      min_delta: 0.12
+      description: +12 percentage-point lift in 7-day lifecycle update rate
+
+  - id: mycologist-h3-cvg-substrate-content
+    title: CVG/substrate calculator content drives deeper engagement
+    question: Does CVG/substrate guidance content increase feature usage and retention to 30 days?
+    metric_primary: d30_repeat_activity
+    measure:
+      event: feature_usage
+      related_events:
+        - batch_updated
+      window:
+        start: activation
+        end: "30d"
+    target:
+      min_delta: 0.12
+      description: +12 percentage-point lift in 30-day repeat usage and update activity
