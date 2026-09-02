@@ -220,6 +220,32 @@ flowchart LR
   execute --> result[(Result or reconciliation state)]
 ```
 
+The worker now includes the governed execution runtime. It atomically leases
+only approved actions whose request digest still matches, application is active,
+kill switch is enabled, retry time has arrived, and capability has a registered
+adapter. Success, retry, terminal failure, and unknown-outcome reconciliation
+are persisted with attempt-numbered events. An expired execution lease moves to
+`reconciling`; it is never blindly replayed after a possibly completed provider
+write. No public provider adapter is registered by default, so installing this
+runtime does not widen autonomy. Any paid adapter must reserve and settle the
+application's budget before its first provider call; that requirement belongs
+to the adapter because only it knows the provider's pricing and usage units.
+
+```mermaid
+stateDiagram-v2
+  approved --> executing: atomic lease + final checks
+  executing --> succeeded: provider result persisted
+  executing --> approved: explicit retryable failure
+  executing --> failed: terminal failure / attempt ceiling
+  executing --> reconciling: timeout or expired lease
+```
+
+`company_events` and `memory_outbox` now use lease-safe `SKIP LOCKED` claims,
+bounded exponential retry, and durable dead-letter timestamps. Projectors
+acknowledge only after their handler or derived-memory backend succeeds.
+Unsupported company-event types are never claimed. The Hindsight backend itself
+remains unselected and therefore is not enabled in the production worker.
+
 No model output, OpenSoul task, or role pack is authority to spend, publish,
 message users, modify a store listing, or release software.
 
@@ -340,10 +366,9 @@ operator script supports maintenance when the worker is unavailable.
 ## Future work
 
 Near-term work is to pin a Lantern OpenSoul fork, implement its signed service
-adapter and exact-digest approval type, add an outbox projector for Hindsight,
-and connect proposed actions/memory candidates from `AgentResult` to deterministic
-policy pipelines. Then add Payload, store/Fastlane, lifecycle, and social-export
-adapters with contract tests and reconciliation.
+adapter and exact-digest approval type, select and configure the Hindsight
+backend, and add Payload, store/Fastlane, lifecycle, and social-export action
+adapters with contract and reconciliation tests.
 
 The later autonomous company adds engineering, review, QA, release, support,
 finance, and operations as capabilities using the same `Run`, `AgentMessage`,

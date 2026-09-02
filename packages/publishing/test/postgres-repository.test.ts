@@ -33,6 +33,7 @@ const claimRow = {
   approval_asset_id: assetId,
   external_actions_enabled: true,
   publishing_enabled: true,
+  company_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   id: assetId,
   application_id: applicationId,
   experiment_id: "44444444-4444-4444-8444-444444444444",
@@ -113,7 +114,7 @@ describe("PostgresPublicationRepository", () => {
   it("returns a completed publication without creating another action", async () => {
     const sql = sqlWith(async (statement) => {
       if (statement.includes("from approvals ap")) {
-        return [{ ...claimRow, action_status: "completed" }];
+        return [{ ...claimRow, action_status: "succeeded" }];
       }
       if (statement.includes("from publications")) return [publicationRow];
       return [];
@@ -172,7 +173,7 @@ describe("PostgresPublicationRepository", () => {
   it("detects inconsistent completed state and missing completion rows", async () => {
     const completedWithoutPublication = sqlWith(async (statement) => {
       if (statement.includes("from approvals ap")) {
-        return [{ ...claimRow, action_status: "completed" }];
+        return [{ ...claimRow, action_status: "succeeded" }];
       }
       return [];
     });

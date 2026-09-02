@@ -146,7 +146,7 @@ export class AgentResultProcessor {
             runId: run.id,
             capability: proposal.capability,
             riskClass,
-            status: riskClass > 0 ? "pending_approval" : "proposed",
+            status: riskClass > 0 ? "pending_approval" : "approved",
             request: proposal.request,
             requestSha256: canonicalSha256(proposal.request),
             idempotencyKey: `${run.id}:action:${String(index)}`,

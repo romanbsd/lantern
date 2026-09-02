@@ -114,6 +114,12 @@ Remaining:
 - keep paid media and automatic social publishing disabled until separately
   reviewed.
 
+Execution substrate update: the worker now provides lease-safe claims,
+capability registration, bounded retries, attempt ceilings, and reconciliation
+for unknown provider outcomes. Application status, external-action control, and
+the exact approved digest are rechecked atomically when work is claimed. No
+public-write adapter is registered by default.
+
 ## Phase 6 — complete company
 
 Add engineering, independent review, QA/testing, release, support, operations,

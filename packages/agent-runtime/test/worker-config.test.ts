@@ -24,6 +24,10 @@ describe("loadWorkerConfig", () => {
       auditRetentionDays: 180,
       healthHost: "0.0.0.0",
       healthPort: 3212,
+      externalActionPollMs: 2_000,
+      externalActionLeaseMs: 60_000,
+      externalActionTimeoutMs: 30_000,
+      externalActionMaxAttempts: 5,
     });
   });
 
@@ -38,6 +42,10 @@ describe("loadWorkerConfig", () => {
         LANTERN_AUDIT_RETENTION_DAYS: "365",
         LANTERN_WORKER_HEALTH_HOST: "127.0.0.1",
         LANTERN_WORKER_HEALTH_PORT: "4321",
+        LANTERN_EXTERNAL_ACTION_POLL_MS: "5000",
+        LANTERN_EXTERNAL_ACTION_LEASE_MS: "120000",
+        LANTERN_EXTERNAL_ACTION_TIMEOUT_MS: "45000",
+        LANTERN_EXTERNAL_ACTION_MAX_ATTEMPTS: "7",
       }),
     ).toMatchObject({
       defaultModel: "gpt-small",
@@ -47,6 +55,10 @@ describe("loadWorkerConfig", () => {
       auditRetentionDays: 365,
       healthHost: "127.0.0.1",
       healthPort: 4321,
+      externalActionPollMs: 5_000,
+      externalActionLeaseMs: 120_000,
+      externalActionTimeoutMs: 45_000,
+      externalActionMaxAttempts: 7,
     });
   });
 

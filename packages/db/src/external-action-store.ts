@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ExternalAction } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
 import type { Sql } from "postgres";
@@ -15,11 +16,22 @@ export type ExternalActionApproval = {
   reason: string | null;
 };
 
+export type ExternalActionClaim = {
+  action: ExternalAction;
+  leaseId: string;
+  attempt: number;
+};
+
+export type ExternalActionExecutionResult = {
+  response: unknown;
+  providerReference: string | null;
+};
+
 type ExternalActionRow = {
   id: string;
   company_id: string;
   application_id: string;
-  run_id: string;
+  run_id: string | null;
   approval_id: string | null;
   action_type: string;
   risk_class: number;
@@ -35,6 +47,9 @@ type ExternalActionRow = {
   created_by_kind: ExternalAction["createdBy"]["kind"];
   created_by_id: string;
   provider_reference: string | null;
+  response?: unknown;
+  execution_lease_id?: string | null;
+  execution_attempt_count?: number;
 };
 
 type ApprovalRow = {
@@ -75,13 +90,14 @@ export class PostgresExternalActionStore {
         INSERT INTO external_actions (
           application_id, id, company_id, run_id, approval_id, action_type,
           risk_class, request, idempotency_key, request_sha256, status,
-          created_at, trace_id, causation_id, correlation_id, provenance,
+          approved_request_sha256, created_at, trace_id, causation_id, correlation_id, provenance,
           created_by_kind, created_by_id, provider_reference
         ) VALUES (
           ${action.applicationId}, ${action.id}, ${action.companyId}, ${action.runId},
           NULL, ${action.capability}, ${action.riskClass},
           ${transaction.json(action.request)}, ${action.idempotencyKey},
-          ${action.requestSha256}, ${action.status}, ${action.createdAt},
+          ${action.requestSha256}, ${action.status},
+          ${action.status === "approved" ? action.requestSha256 : null}, ${action.createdAt},
           ${action.traceId}, ${action.causationId}, ${action.correlationId},
           ${transaction.json(action.provenance as never)}, ${action.createdBy.kind},
           ${action.createdBy.id}, ${action.providerReference}
@@ -154,6 +170,22 @@ export class PostgresExternalActionStore {
         },
         occurredAt: action.createdAt,
       });
+      if (action.status === "approved") {
+        await insertCompanyEvent(transaction, {
+          companyId: action.companyId,
+          applicationId: action.applicationId,
+          runId: action.runId,
+          eventType: "external_action.approved",
+          aggregateType: "external_action",
+          aggregateId: action.id,
+          idempotencyKey: `${action.idempotencyKey}:automatic-approval`,
+          payload: {
+            requestSha256: action.requestSha256,
+            reason: "risk_class_zero",
+          },
+          occurredAt: action.createdAt,
+        });
+      }
       return mapAction(stored);
     });
   }
@@ -169,6 +201,127 @@ export class PostgresExternalActionStore {
        ORDER BY created_at DESC, id
     `;
     return rows.map(mapAction);
+  }
+
+  async claimNextApproved(
+    capabilities: readonly string[],
+    leaseDurationMs = 60_000,
+  ): Promise<ExternalActionClaim | null> {
+    if (capabilities.length === 0) return null;
+    const leaseId = randomUUID();
+    const leaseExpiresAt = new Date(Date.now() + leaseDurationMs).toISOString();
+    const rows = await this.sql<ExternalActionRow[]>`
+      WITH candidate AS (
+        SELECT ea.application_id, ea.id
+          FROM external_actions ea
+          JOIN applications app ON app.id = ea.application_id
+          JOIN application_controls controls ON controls.application_id = ea.application_id
+         WHERE ea.status = 'approved'
+           AND ea.approved_request_sha256 = ea.request_sha256
+           AND ea.next_attempt_at <= now()
+           AND app.status = 'active'
+           AND controls.external_actions_enabled
+           AND ea.action_type = ANY(${this.sql.array([...capabilities])}::text[])
+         ORDER BY ea.next_attempt_at, ea.created_at, ea.id
+         FOR UPDATE OF ea SKIP LOCKED
+         LIMIT 1
+      )
+      UPDATE external_actions ea
+         SET status = 'executing', execution_lease_id = ${leaseId},
+             execution_lease_expires_at = ${leaseExpiresAt},
+             execution_attempt_count = execution_attempt_count + 1,
+             last_error_code = NULL
+        FROM candidate
+       WHERE ea.application_id = candidate.application_id AND ea.id = candidate.id
+      RETURNING ea.id, ea.company_id, ea.application_id, ea.run_id,
+                ea.approval_id, ea.action_type, ea.risk_class, ea.request,
+                ea.idempotency_key, ea.request_sha256, ea.status, ea.created_at,
+                ea.trace_id, ea.causation_id, ea.correlation_id, ea.provenance,
+                ea.created_by_kind, ea.created_by_id, ea.provider_reference,
+                ea.response, ea.execution_lease_id, ea.execution_attempt_count
+    `;
+    const row = rows[0];
+    if (!row?.execution_lease_id || row.execution_attempt_count === undefined)
+      return null;
+    return {
+      action: mapAction(row),
+      leaseId: row.execution_lease_id,
+      attempt: row.execution_attempt_count,
+    };
+  }
+
+  async succeed(
+    claim: ExternalActionClaim,
+    result: ExternalActionExecutionResult,
+  ): Promise<ExternalAction> {
+    return this.finishClaim(claim, "succeeded", {
+      response: result.response,
+      providerReference: result.providerReference,
+    });
+  }
+
+  async retry(
+    claim: ExternalActionClaim,
+    errorCode: string,
+    delayMs: number,
+  ): Promise<ExternalAction> {
+    return this.finishClaim(claim, "approved", {
+      errorCode,
+      nextAttemptAt: new Date(Date.now() + Math.max(delayMs, 0)).toISOString(),
+    });
+  }
+
+  async reconcile(
+    claim: ExternalActionClaim,
+    errorCode: string,
+  ): Promise<ExternalAction> {
+    return this.finishClaim(claim, "reconciling", { errorCode });
+  }
+
+  async failExecution(
+    claim: ExternalActionClaim,
+    errorCode: string,
+  ): Promise<ExternalAction> {
+    return this.finishClaim(claim, "failed", { errorCode });
+  }
+
+  async recoverExpiredLeases(): Promise<number> {
+    return this.sql.begin(async (rawTransaction) => {
+      const transaction = rawTransaction as unknown as Sql;
+      const rows = await transaction<
+        Array<{
+          id: string;
+          company_id: string;
+          application_id: string;
+          run_id: string | null;
+          execution_attempt_count: number;
+        }>
+      >`
+        UPDATE external_actions
+           SET status = 'reconciling', execution_lease_id = NULL,
+               execution_lease_expires_at = NULL,
+               last_error_code = 'execution_lease_expired'
+         WHERE status = 'executing' AND execution_lease_expires_at <= now()
+        RETURNING id, company_id, application_id, run_id,
+                  execution_attempt_count
+      `;
+      for (const row of rows) {
+        await insertCompanyEvent(transaction, {
+          companyId: row.company_id,
+          applicationId: row.application_id,
+          runId: row.run_id,
+          eventType: "external_action.reconciling",
+          aggregateType: "external_action",
+          aggregateId: row.id,
+          idempotencyKey: `${row.id}:expired-lease:${String(row.execution_attempt_count)}`,
+          payload: {
+            attempt: row.execution_attempt_count,
+            errorCode: "execution_lease_expired",
+          },
+        });
+      }
+      return rows.length;
+    });
   }
 
   async pendingApprovals(
@@ -250,6 +403,62 @@ export class PostgresExternalActionStore {
         payload: { requestSha256: action.request_sha256, actorId, reason },
       });
       return mapAction(resolved);
+    });
+  }
+
+  private async finishClaim(
+    claim: ExternalActionClaim,
+    status: "approved" | "succeeded" | "failed" | "reconciling",
+    changes: {
+      response?: unknown;
+      providerReference?: string | null;
+      errorCode?: string;
+      nextAttemptAt?: string;
+    },
+  ): Promise<ExternalAction> {
+    return this.sql.begin(async (rawTransaction) => {
+      const transaction = rawTransaction as unknown as Sql;
+      const rows = await transaction<ExternalActionRow[]>`
+        UPDATE external_actions
+           SET status = ${status},
+               response = ${changes.response === undefined ? null : transaction.json(changes.response as never)},
+               provider_reference = ${changes.providerReference ?? null},
+               last_error_code = ${changes.errorCode ?? null},
+               next_attempt_at = ${changes.nextAttemptAt ?? new Date().toISOString()},
+               completed_at = CASE WHEN ${status} IN ('succeeded', 'failed') THEN now() ELSE NULL END,
+               execution_lease_id = NULL, execution_lease_expires_at = NULL
+         WHERE application_id = ${claim.action.applicationId}
+           AND id = ${claim.action.id} AND status = 'executing'
+           AND execution_lease_id = ${claim.leaseId}
+        RETURNING id, company_id, application_id, run_id, approval_id,
+                  action_type, risk_class, request, idempotency_key,
+                  request_sha256, status, created_at, trace_id, causation_id,
+                  correlation_id, provenance, created_by_kind, created_by_id,
+                  provider_reference, response
+      `;
+      const row = rows[0];
+      if (!row)
+        throw new ExternalActionApprovalStateError(
+          "External action execution lease is stale",
+        );
+      await insertCompanyEvent(transaction, {
+        companyId: row.company_id,
+        applicationId: row.application_id,
+        runId: row.run_id,
+        eventType:
+          status === "approved"
+            ? "external_action.retry_scheduled"
+            : `external_action.${status}`,
+        aggregateType: "external_action",
+        aggregateId: row.id,
+        idempotencyKey: `${row.id}:${status}:${String(claim.attempt)}`,
+        payload: {
+          attempt: claim.attempt,
+          errorCode: changes.errorCode ?? null,
+          providerReference: changes.providerReference ?? null,
+        },
+      });
+      return mapAction(row);
     });
   }
 }

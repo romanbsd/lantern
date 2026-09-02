@@ -210,6 +210,9 @@ importers:
       '@lantern/company-model':
         specifier: workspace:*
         version: link:../company-model
+      '@lantern/observability':
+        specifier: workspace:*
+        version: link:../observability
       postgres:
         specifier: ^3.4.9
         version: 3.4.9

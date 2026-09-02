@@ -1,0 +1,223 @@
+/* eslint-disable @typescript-eslint/unbound-method */
+import { describe, expect, it, vi } from "vitest";
+import type { ExternalAction } from "@lantern/company-model";
+import type { ExternalActionClaim } from "@lantern/db";
+import { createLogger } from "@lantern/observability";
+import {
+  ExternalActionAdapterRegistry,
+  ExternalActionExecutionError,
+  ExternalActionRuntime,
+  type ExternalActionExecutionStore,
+} from "../src/index.js";
+
+function harness(attempt = 1) {
+  const claim: ExternalActionClaim = {
+    action: action(),
+    leaseId: "77777777-7777-4777-8777-777777777777",
+    attempt,
+  };
+  let available = true;
+  const store: ExternalActionExecutionStore = {
+    claimNextApproved: vi.fn(async () => {
+      if (!available) return null;
+      available = false;
+      return claim;
+    }),
+    succeed: vi.fn(async () => claim.action),
+    retry: vi.fn(async () => claim.action),
+    reconcile: vi.fn(async () => claim.action),
+    failExecution: vi.fn(async () => claim.action),
+    recoverExpiredLeases: vi.fn(async () => 0),
+  };
+  const registry = new ExternalActionAdapterRegistry();
+  const runtime = new ExternalActionRuntime(
+    store,
+    registry,
+    createLogger({ service: "test", level: "silent" }),
+    {
+      pollIntervalMs: 60_000,
+      leaseDurationMs: 60_000,
+      executionTimeoutMs: 10_000,
+      maxAttempts: 3,
+    },
+  );
+  return { claim, registry, runtime, store };
+}
+
+describe("ExternalActionRuntime", () => {
+  it("recovers expired leases before polling and stops its timer", async () => {
+    vi.useFakeTimers();
+    const { runtime, store } = harness();
+
+    try {
+      await runtime.start();
+      expect(store.recoverExpiredLeases).toHaveBeenCalledOnce();
+      expect(store.failExecution).toHaveBeenCalledWith(
+        expect.any(Object),
+        "adapter_not_registered",
+      );
+      runtime.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("executes a registered capability with the durable idempotency key", async () => {
+    const { claim, registry, runtime, store } = harness();
+    const execute = vi.fn(async () => ({
+      response: { delivered: true },
+      providerReference: "provider-1",
+    }));
+    registry.register("analytics.read", { execute });
+
+    await expect(runtime.drainAvailable()).resolves.toBe(1);
+
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: claim.action,
+        idempotencyKey: claim.action.idempotencyKey,
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(store.succeed).toHaveBeenCalledWith(claim, {
+      response: { delivered: true },
+      providerReference: "provider-1",
+    });
+  });
+
+  it("schedules bounded retries only for explicitly retryable failures", async () => {
+    const { registry, runtime, store } = harness();
+    registry.register("analytics.read", {
+      execute: async () => {
+        throw new ExternalActionExecutionError(
+          "temporary outage",
+          "provider_unavailable",
+          true,
+        );
+      },
+    });
+
+    await runtime.drainOnce();
+
+    expect(store.retry).toHaveBeenCalledWith(
+      expect.any(Object),
+      "provider_unavailable",
+      1_000,
+    );
+    expect(store.failExecution).not.toHaveBeenCalled();
+  });
+
+  it("moves unknown outcomes to reconciliation instead of retrying", async () => {
+    const { registry, runtime, store } = harness();
+    registry.register("analytics.read", {
+      execute: async () => {
+        throw new ExternalActionExecutionError(
+          "connection ended after send",
+          "provider_outcome_unknown",
+          false,
+          true,
+        );
+      },
+    });
+
+    await runtime.drainOnce();
+
+    expect(store.reconcile).toHaveBeenCalledWith(
+      expect.any(Object),
+      "provider_outcome_unknown",
+    );
+    expect(store.retry).not.toHaveBeenCalled();
+  });
+
+  it("fails a retryable action after the configured attempt ceiling", async () => {
+    const { registry, runtime, store } = harness(3);
+    registry.register("analytics.read", {
+      execute: async () => {
+        throw new ExternalActionExecutionError(
+          "still down",
+          "unavailable",
+          true,
+        );
+      },
+    });
+
+    await runtime.drainOnce();
+
+    expect(store.failExecution).toHaveBeenCalledWith(
+      expect.any(Object),
+      "unavailable",
+    );
+  });
+
+  it("rejects duplicate capability adapters", () => {
+    const registry = new ExternalActionAdapterRegistry();
+    const adapter = { execute: vi.fn() };
+    registry.register("analytics.read", adapter);
+    expect(() => registry.register("analytics.read", adapter)).toThrow(
+      /already registered/,
+    );
+  });
+
+  it("rejects blank capabilities and exposes a deterministic registry", () => {
+    const registry = new ExternalActionAdapterRegistry();
+    const adapter = { execute: vi.fn() };
+
+    expect(() => registry.register("  ", adapter)).toThrow(/required/);
+    registry.register("z.write", adapter);
+    registry.register("a.read", adapter);
+
+    expect(registry.capabilities()).toEqual(["a.read", "z.write"]);
+    expect(registry.resolve("missing")).toBeNull();
+  });
+
+  it("classifies ordinary and non-error failures as terminal", async () => {
+    const first = harness();
+    first.registry.register("analytics.read", {
+      execute: async () => {
+        throw new Error("invalid response");
+      },
+    });
+    await first.runtime.drainOnce();
+    expect(first.store.failExecution).toHaveBeenCalledWith(
+      expect.any(Object),
+      "Error",
+    );
+
+    const second = harness();
+    second.registry.register("analytics.read", {
+      // Deliberately exercise defensive handling for a non-Error provider rejection.
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+      execute: async () => Promise.reject("invalid response"),
+    });
+    await second.runtime.drainOnce();
+    expect(second.store.failExecution).toHaveBeenCalledWith(
+      expect.any(Object),
+      "unknown_execution_error",
+    );
+  });
+});
+
+function action(): ExternalAction {
+  return {
+    id: "66666666-6666-4666-8666-666666666666",
+    type: "external_action",
+    schemaVersion: "1.0.0",
+    companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    applicationId: "11111111-1111-4111-8111-111111111111",
+    createdAt: "2026-09-02T12:00:00Z",
+    createdBy: { kind: "agent", id: "analyst" },
+    traceId: "44444444-4444-4444-8444-444444444444",
+    causationId: "22222222-2222-4222-8222-222222222222",
+    correlationId: "22222222-2222-4222-8222-222222222222",
+    provenance: [],
+    runId: "22222222-2222-4222-8222-222222222222",
+    capability: "analytics.read",
+    riskClass: 0,
+    status: "executing",
+    request: { report: "activation" },
+    requestSha256: "e".repeat(64),
+    idempotencyKey: "run:action:0",
+    approvalId: null,
+    providerReference: null,
+  };
+}

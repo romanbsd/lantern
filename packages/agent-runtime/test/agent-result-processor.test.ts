@@ -69,7 +69,7 @@ describe("AgentResultProcessor", () => {
     expect(report).toEqual({ proposedActions: 2, retainedMemories: 1 });
     expect(actions.propose).toHaveBeenCalledTimes(2);
     expect(actions.propose.mock.calls[0]?.[0]).toMatchObject({
-      status: "proposed",
+      status: "approved",
       approvalId: null,
       requestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
     });

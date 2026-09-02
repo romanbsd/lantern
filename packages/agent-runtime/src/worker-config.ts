@@ -36,6 +36,30 @@ const EnvironmentSchema = z
       .min(1)
       .max(65_535)
       .default(3212),
+    LANTERN_EXTERNAL_ACTION_POLL_MS: z.coerce
+      .number()
+      .int()
+      .min(250)
+      .max(60_000)
+      .default(2_000),
+    LANTERN_EXTERNAL_ACTION_LEASE_MS: z.coerce
+      .number()
+      .int()
+      .min(5_000)
+      .max(3_600_000)
+      .default(60_000),
+    LANTERN_EXTERNAL_ACTION_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(900_000)
+      .default(30_000),
+    LANTERN_EXTERNAL_ACTION_MAX_ATTEMPTS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(20)
+      .default(5),
   })
   .loose();
 
@@ -52,6 +76,10 @@ export type WorkerConfig = {
   auditRetentionDays: number;
   healthHost: string;
   healthPort: number;
+  externalActionPollMs: number;
+  externalActionLeaseMs: number;
+  externalActionTimeoutMs: number;
+  externalActionMaxAttempts: number;
 };
 
 export function loadWorkerConfig(
@@ -72,5 +100,9 @@ export function loadWorkerConfig(
     auditRetentionDays: value.LANTERN_AUDIT_RETENTION_DAYS,
     healthHost: value.LANTERN_WORKER_HEALTH_HOST,
     healthPort: value.LANTERN_WORKER_HEALTH_PORT,
+    externalActionPollMs: value.LANTERN_EXTERNAL_ACTION_POLL_MS,
+    externalActionLeaseMs: value.LANTERN_EXTERNAL_ACTION_LEASE_MS,
+    externalActionTimeoutMs: value.LANTERN_EXTERNAL_ACTION_TIMEOUT_MS,
+    externalActionMaxAttempts: value.LANTERN_EXTERNAL_ACTION_MAX_ATTEMPTS,
   };
 }

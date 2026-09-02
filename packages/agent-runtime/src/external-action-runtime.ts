@@ -1,0 +1,225 @@
+import type { ExternalAction } from "@lantern/company-model";
+import type {
+  ExternalActionClaim,
+  ExternalActionExecutionResult,
+} from "@lantern/db";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
+
+export type ExternalActionAdapterContext = {
+  action: ExternalAction;
+  idempotencyKey: string;
+  signal: AbortSignal;
+};
+
+export interface ExternalActionAdapter {
+  execute(
+    context: ExternalActionAdapterContext,
+  ): Promise<ExternalActionExecutionResult>;
+}
+
+export interface ExternalActionExecutionStore {
+  claimNextApproved(
+    capabilities: readonly string[],
+    leaseDurationMs?: number,
+  ): Promise<ExternalActionClaim | null>;
+  succeed(
+    claim: ExternalActionClaim,
+    result: ExternalActionExecutionResult,
+  ): Promise<ExternalAction>;
+  retry(
+    claim: ExternalActionClaim,
+    errorCode: string,
+    delayMs: number,
+  ): Promise<ExternalAction>;
+  reconcile(
+    claim: ExternalActionClaim,
+    errorCode: string,
+  ): Promise<ExternalAction>;
+  failExecution(
+    claim: ExternalActionClaim,
+    errorCode: string,
+  ): Promise<ExternalAction>;
+  recoverExpiredLeases(): Promise<number>;
+}
+
+export class ExternalActionExecutionError extends Error {
+  override readonly name = "ExternalActionExecutionError";
+
+  constructor(
+    message: string,
+    readonly code: string,
+    readonly retryable: boolean,
+    readonly outcomeUnknown = false,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
+export class ExternalActionAdapterRegistry {
+  private readonly adapters = new Map<string, ExternalActionAdapter>();
+
+  register(capability: string, adapter: ExternalActionAdapter): void {
+    if (!capability.trim()) throw new Error("Adapter capability is required");
+    if (this.adapters.has(capability))
+      throw new Error(
+        `External-action adapter already registered: ${capability}`,
+      );
+    this.adapters.set(capability, adapter);
+  }
+
+  capabilities(): readonly string[] {
+    return [...this.adapters.keys()].sort();
+  }
+
+  resolve(capability: string): ExternalActionAdapter | null {
+    return this.adapters.get(capability) ?? null;
+  }
+}
+
+export class ExternalActionRuntime {
+  private timer: NodeJS.Timeout | undefined;
+  private draining = false;
+
+  constructor(
+    private readonly store: ExternalActionExecutionStore,
+    private readonly registry: ExternalActionAdapterRegistry,
+    private readonly logger: LanternLogger,
+    private readonly options: {
+      pollIntervalMs: number;
+      leaseDurationMs: number;
+      executionTimeoutMs: number;
+      maxAttempts: number;
+    },
+  ) {}
+
+  async start(): Promise<void> {
+    const recovered = await this.store.recoverExpiredLeases();
+    this.logger.info(
+      {
+        eventType: "external_action.runtime_started",
+        adapterCount: this.registry.capabilities().length,
+        recoveredExpiredLeases: recovered,
+      },
+      "External-action runtime started",
+    );
+    await this.drainAvailable();
+    this.timer = setInterval(
+      () =>
+        void this.drainAvailable().catch((error: unknown) => {
+          this.logger.error(
+            {
+              err: normalizeError(error),
+              eventType: "external_action.poll_failed",
+            },
+            "External-action polling failed",
+          );
+        }),
+      this.options.pollIntervalMs,
+    );
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  async drainAvailable(): Promise<number> {
+    if (this.draining) return 0;
+    this.draining = true;
+    let processed = 0;
+    try {
+      while (await this.drainOnce()) processed += 1;
+      return processed;
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  async drainOnce(): Promise<boolean> {
+    const claim = await this.store.claimNextApproved(
+      this.registry.capabilities(),
+      this.options.leaseDurationMs,
+    );
+    if (!claim) return false;
+    const adapter = this.registry.resolve(claim.action.capability);
+    if (!adapter) {
+      await this.store.failExecution(claim, "adapter_not_registered");
+      return true;
+    }
+    try {
+      const result = await adapter.execute({
+        action: claim.action,
+        idempotencyKey: claim.action.idempotencyKey,
+        signal: AbortSignal.timeout(this.options.executionTimeoutMs),
+      });
+      await this.store.succeed(claim, result);
+      this.logger.info(
+        {
+          eventType: "external_action.succeeded",
+          actionId: claim.action.id,
+          applicationId: claim.action.applicationId,
+          capability: claim.action.capability,
+          attempt: claim.attempt,
+          providerReference: result.providerReference,
+        },
+        "External action succeeded",
+      );
+    } catch (error) {
+      const classified = classifyExecutionError(error);
+      if (classified.outcomeUnknown) {
+        await this.store.reconcile(claim, classified.code);
+      } else if (
+        classified.retryable &&
+        claim.attempt < this.options.maxAttempts
+      ) {
+        await this.store.retry(
+          claim,
+          classified.code,
+          retryDelayMs(claim.attempt),
+        );
+      } else {
+        await this.store.failExecution(claim, classified.code);
+      }
+      this.logger.error(
+        {
+          err: normalizeError(error),
+          eventType: "external_action.execution_failed",
+          actionId: claim.action.id,
+          applicationId: claim.action.applicationId,
+          capability: claim.action.capability,
+          attempt: claim.attempt,
+          outcomeUnknown: classified.outcomeUnknown,
+          retryable: classified.retryable,
+        },
+        "External action execution failed",
+      );
+    }
+    return true;
+  }
+}
+
+function classifyExecutionError(error: unknown): ExternalActionExecutionError {
+  if (error instanceof ExternalActionExecutionError) return error;
+  if (error instanceof DOMException && error.name === "TimeoutError") {
+    return new ExternalActionExecutionError(
+      "External action timed out with an unknown provider outcome",
+      "execution_timeout",
+      false,
+      true,
+      { cause: error },
+    );
+  }
+  return new ExternalActionExecutionError(
+    error instanceof Error ? error.message : "Unknown external-action failure",
+    error instanceof Error ? error.name : "unknown_execution_error",
+    false,
+    false,
+    { cause: error },
+  );
+}
+
+function retryDelayMs(attempt: number): number {
+  return Math.min(60_000, 1_000 * 2 ** Math.max(attempt - 1, 0));
+}
