@@ -4,7 +4,7 @@ import { PayloadPublisher } from "../src/index.js";
 
 const asset = {
   id: "22222222-2222-4222-8222-222222222222",
-  projectId: "11111111-1111-4111-8111-111111111111",
+  applicationId: "11111111-1111-4111-8111-111111111111",
   experimentId: "33333333-3333-4333-8333-333333333333",
   status: "approved",
   channel: "learn",
@@ -19,7 +19,7 @@ const asset = {
 } as Asset;
 
 describe("PayloadPublisher", () => {
-  it("uses Payload API-key auth and sends a stable project-scoped slug", async () => {
+  it("uses Payload API-key auth and sends a stable application-scoped slug", async () => {
     let request: Request | undefined;
     const publisher = new PayloadPublisher(
       "http://127.0.0.1:3211",
@@ -47,7 +47,7 @@ describe("PayloadPublisher", () => {
     );
     await expect(request?.json()).resolves.toMatchObject({
       slug: "private-tracking-you-22222222",
-      projectSlug: "third-app",
+      applicationSlug: "third-app",
       sourceAssetId: asset.id,
       _status: "published",
     });
@@ -109,7 +109,7 @@ describe("PayloadPublisher", () => {
     expect(inits.map((init) => init.redirect)).toEqual(["error", "error"]);
   });
 
-  it("rejects an invalid dynamic project slug", () => {
+  it("rejects an invalid dynamic application slug", () => {
     expect(
       () =>
         new PayloadPublisher(

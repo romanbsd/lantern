@@ -1,0 +1,29 @@
+[Unit]
+Description=Lantern autonomous company agent worker
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lantern
+Group=lantern
+WorkingDirectory=/opt/lantern/current
+EnvironmentFile=/etc/lantern/worker.env
+ExecStart=/usr/bin/node packages/agent-runtime/dist/worker.js
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=40s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lantern-worker
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=10000
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/lantern
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

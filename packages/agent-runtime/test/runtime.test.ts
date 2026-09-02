@@ -53,6 +53,7 @@ class MemoryRunStore implements AgentRunStore {
   command: AgentMessage | null = null;
   readonly messages: AgentMessage[] = [];
   queueJobId: string | null = null;
+  appendError: Error | null = null;
 
   async createQueued(
     run: Run,
@@ -114,6 +115,7 @@ class MemoryRunStore implements AgentRunStore {
     message: Omit<AgentMessage, "id" | "sequence" | "createdAt">,
     now = new Date(),
   ) {
+    if (this.appendError) throw this.appendError;
     const next: AgentMessage = {
       ...message,
       id: `55555555-5555-4555-8555-${String(this.messages.length).padStart(12, "0")}`,
@@ -220,6 +222,24 @@ describe("agent worker runtime", () => {
     expect(handler).toHaveBeenCalledOnce();
   });
 
+  it("keeps a run completed when only the result message append fails", async () => {
+    const store = new MemoryRunStore();
+    store.run = sampleRun();
+    store.appendError = new Error("message store unavailable");
+    const transport = new FakeTransport();
+    const worker = new AgentWorkerRuntime(store, transport);
+    worker.register("marketing.plan", async () => ({ planId: "plan-1" }));
+    await worker.start();
+
+    await transport.execute();
+
+    expect(store.run).toMatchObject({
+      status: "completed",
+      output: { planId: "plan-1" },
+    });
+    expect(store.messages.map((message) => message.kind)).toEqual([]);
+  });
+
   it("returns retryable failures to queued and dead-letters the final attempt", async () => {
     const store = new MemoryRunStore();
     store.run = sampleRun();
@@ -256,6 +276,29 @@ describe("agent worker runtime", () => {
       status: "dead_letter",
       error: { code: "capability_not_registered", retryable: false },
     });
+  });
+
+  it("preserves execution and failure-persistence errors", async () => {
+    const store = new MemoryRunStore();
+    store.run = sampleRun();
+    store.appendError = new Error("message store unavailable");
+    const transport = new FakeTransport();
+    const worker = new AgentWorkerRuntime(store, transport);
+    worker.register("marketing.plan", async () => {
+      throw new Error("provider unavailable");
+    });
+    await worker.start();
+
+    const failure = await transport
+      .execute()
+      .catch((error: unknown) =>
+        error instanceof AggregateError ? error : null,
+      );
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect(failure?.errors.map((error) => (error as Error).message)).toEqual([
+      "provider unavailable",
+      "message store unavailable",
+    ]);
   });
 });
 

@@ -23,7 +23,7 @@ export type BudgetEvaluation = {
 };
 
 export type BudgetDimensions = {
-  projectId: string;
+  applicationId: string;
   agentId: string;
   experimentId?: string | null | undefined;
   toolId: string;
@@ -35,11 +35,11 @@ export function budgetScopeMatches(
 ): boolean {
   if (!limit.enabled) return false;
   if (limit.scope === "portfolio") return true;
-  if (limit.projectId !== dimensions.projectId) return false;
+  if (limit.applicationId !== dimensions.applicationId) return false;
 
   switch (limit.scope) {
-    case "project":
-      return limit.scopeId === dimensions.projectId;
+    case "application":
+      return limit.scopeId === dimensions.applicationId;
     case "agent":
       return limit.scopeId === dimensions.agentId;
     case "experiment":

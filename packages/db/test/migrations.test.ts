@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -46,6 +46,23 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines searchable, scoped, and retention-friendly audit storage", async () => {
+    const source = await readFile(
+      new URL(
+        "../migrations/0006_production_observability.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE audit_events");
+    expect(source).toContain("level text NOT NULL DEFAULT 'info'");
+    expect(source).toContain("search_document tsvector GENERATED ALWAYS AS");
+    expect(source).toContain("USING gin (search_document)");
+    expect(source).toContain("audit_events_application_idx");
+    expect(source).toContain("audit_events_run_idx");
+    expect(source).toContain("ON DELETE SET NULL");
+  });
+
   it("applies only named SQL migrations in deterministic order once", async () => {
     const directory = await mkdtemp(join(tmpdir(), "lantern-migrations-"));
     temporaryDirectories.push(directory);

@@ -18,6 +18,7 @@
     "@lantern/company-model": "workspace:*",
     "@lantern/contracts": "workspace:*",
     "@lantern/core": "workspace:*",
+    "@lantern/observability": "workspace:*",
     "drizzle-orm": "^0.45.2",
     "postgres": "^3.4.9"
   },

@@ -1,20 +1,20 @@
 import { z } from "zod";
 import { MoneyMicrosSchema } from "./budgets.js";
-import { ProjectSchema, ProjectSlugSchema } from "./common.js";
+import { ApplicationSchema, ApplicationSlugSchema } from "./common.js";
 import { ApprovalSchema } from "./publishing.js";
 
 /** RFC-1123 hostname (lowercase), max 253 chars total. */
 export const HostnamePattern =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
-export const ProjectControlsSchema = z
+export const ApplicationControlsSchema = z
   .object({
     externalActionsEnabled: z.boolean(),
     modelActionsEnabled: z.boolean(),
     publishingEnabled: z.boolean(),
   })
   .strict();
-export type ProjectControls = z.infer<typeof ProjectControlsSchema>;
+export type ApplicationControls = z.infer<typeof ApplicationControlsSchema>;
 
 const OptionalIdentifierSchema = z.string().min(1).max(500).nullable();
 
@@ -52,15 +52,15 @@ export type ApplicationConfiguration = z.infer<
   typeof ApplicationConfigurationSchema
 >;
 
-export const OperatorProjectSchema = ProjectSchema.extend({
-  controls: ProjectControlsSchema,
+export const OperatorApplicationSchema = ApplicationSchema.extend({
+  controls: ApplicationControlsSchema,
   configuration: ApplicationConfigurationSchema,
 }).strict();
-export type OperatorProject = z.infer<typeof OperatorProjectSchema>;
+export type OperatorApplication = z.infer<typeof OperatorApplicationSchema>;
 
 export const CreateApplicationRequestSchema = z
   .object({
-    slug: ProjectSlugSchema,
+    slug: ApplicationSlugSchema,
     name: z.string().min(1).max(120),
     monthlyLimitMicros: MoneyMicrosSchema,
     timezone: z.string().min(1).max(100).default("UTC"),
@@ -75,15 +75,18 @@ export const UpdateApplicationConfigurationRequestSchema = z
   .object({ configuration: ApplicationConfigurationSchema })
   .strict();
 
-export const ProjectControlsPatchSchema = ProjectControlsSchema.partial()
-  .strict()
-  .refine(
-    (value) => Object.keys(value).length > 0,
-    "At least one control must be supplied",
-  );
-export type ProjectControlsPatch = z.infer<typeof ProjectControlsPatchSchema>;
+export const ApplicationControlsPatchSchema =
+  ApplicationControlsSchema.partial()
+    .strict()
+    .refine(
+      (value) => Object.keys(value).length > 0,
+      "At least one control must be supplied",
+    );
+export type ApplicationControlsPatch = z.infer<
+  typeof ApplicationControlsPatchSchema
+>;
 
-export const ProjectBudgetPatchSchema = z
+export const ApplicationBudgetPatchSchema = z
   .object({ monthlyLimitMicros: MoneyMicrosSchema })
   .strict();
 
@@ -98,8 +101,8 @@ export const ApprovalResolutionSchema = z
   })
   .strict();
 
-export const ProjectsResponseSchema = z
-  .object({ projects: z.array(OperatorProjectSchema) })
+export const ApplicationsResponseSchema = z
+  .object({ applications: z.array(OperatorApplicationSchema) })
   .strict();
 
 export const ApprovalsResponseSchema = z

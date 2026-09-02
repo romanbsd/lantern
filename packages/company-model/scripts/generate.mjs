@@ -22,13 +22,29 @@ await emit(pythonPath, python);
 
 async function emit(path, content) {
   if (check) {
-    const current = await readFile(path, "utf8").catch(() => "");
+    const current = await readExistingGeneratedFile(path);
     if (current !== content) {
       throw new Error(`Generated file is stale: ${path}`);
     }
     return;
   }
   await writeFile(path, content, "utf8");
+}
+
+async function readExistingGeneratedFile(path) {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
+      return "";
+    }
+    throw error;
+  }
 }
 
 function generatePython(root) {

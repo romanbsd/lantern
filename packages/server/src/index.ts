@@ -1,68 +1,144 @@
-import pino from "pino";
+import { createServer, type Server } from "node:http";
 import {
   AgentRunCoordinator,
   PgBossAgentTransport,
 } from "@lantern/agent-runtime";
-import { createDatabaseClient, PostgresRunStore } from "@lantern/db";
+import {
+  createDatabaseClient,
+  PostgresAuditStore,
+  PostgresRunStore,
+  type DatabaseClient,
+} from "@lantern/db";
+import {
+  closeHttpServer,
+  createLogger,
+  installProcessLifecycle,
+  listenHttpServer,
+  normalizeError,
+  runCleanupSteps,
+} from "@lantern/observability";
 import { createApp } from "./app.js";
 import { createAuth } from "./auth.js";
 import { loadConfig } from "./config.js";
 
-const logger = pino();
-const config = loadConfig();
-const database = createDatabaseClient(config.databaseUrl);
-const runTransport = PgBossAgentTransport.fromConnectionString(
-  config.databaseUrl,
-);
-await runTransport.start();
-const runControl = new AgentRunCoordinator(
-  new PostgresRunStore(database.sql),
-  runTransport,
-);
-const auth = createAuth(database.db, {
-  secret: config.authSecret,
-  baseUrl: config.publicUrl,
-  trustedOrigins: config.trustedOrigins,
-  signupEnabled: config.signupEnabled,
-});
-const app = createApp({
-  database,
-  auth,
-  trustedOrigins: config.trustedOrigins,
-  runControl,
-});
+const logger = createLogger({ service: "lantern-server", level: "info" });
 
-const server = app.listen(config.port, config.host, () => {
-  logger.info(
-    { host: config.host, port: config.port },
-    "Lantern server listening",
-  );
-});
+type ServerResources = {
+  database: DatabaseClient;
+  runTransport: PgBossAgentTransport;
+  server: Server;
+};
 
+let resources: ServerResources | undefined;
 let shuttingDown = false;
-function shutdown(signal: string): void {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  logger.info({ signal }, "Lantern server shutting down");
-  server.close((error) => {
-    void runTransport
-      .stop()
-      .then(() => database.close())
-      .then(() => {
-        if (error) {
-          logger.error({ error }, "Server shutdown failed");
-          process.exitCode = 1;
-        }
-      })
-      .catch((closeError: unknown) => {
-        logger.error({ error: closeError }, "Database shutdown failed");
-        process.exitCode = 1;
-      });
-  });
+
+async function main(): Promise<void> {
+  const config = loadConfig();
+  logger.level = config.logLevel;
+  const database = createDatabaseClient(config.databaseUrl);
+  const audit = new PostgresAuditStore(database.sql);
+  const runTransport = PgBossAgentTransport.fromConnectionString(
+    config.databaseUrl,
+    logger.child({ component: "pg-boss" }),
+  );
+  try {
+    await runTransport.start();
+    const runControl = new AgentRunCoordinator(
+      new PostgresRunStore(database.sql),
+      runTransport,
+    );
+    const auth = createAuth(database.db, {
+      secret: config.authSecret,
+      baseUrl: config.publicUrl,
+      trustedOrigins: config.trustedOrigins,
+      signupEnabled: config.signupEnabled,
+      logger: logger.child({ component: "better-auth" }),
+    });
+    const app = createApp({
+      database,
+      auth,
+      trustedOrigins: config.trustedOrigins,
+      runControl,
+      logger,
+      audit,
+    });
+    const server = createServer(app);
+    await listenHttpServer(server, config.port, config.host);
+    resources = { database, runTransport, server };
+    logger.info(
+      {
+        eventType: "server.started",
+        host: config.host,
+        port: config.port,
+        auditRetentionDays: config.auditRetentionDays,
+      },
+      "Lantern server listening",
+    );
+  } catch (error) {
+    await runCleanupSteps(logger, [
+      {
+        eventType: "queue.shutdown_failed",
+        message: "Failed to stop queue transport after server startup error",
+        run: () => runTransport.stop(),
+      },
+      {
+        eventType: "database.close_failed",
+        message: "Failed to close database after server startup error",
+        run: () => database.close(),
+      },
+    ]);
+    throw error;
+  }
 }
 
-process.once("SIGTERM", () => shutdown("SIGTERM"));
-process.once("SIGINT", () => shutdown("SIGINT"));
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info(
+    { signal, eventType: "server.stopping" },
+    "Lantern server shutting down",
+  );
+  const current = resources;
+  if (!current) return;
+  const failureCount = await runCleanupSteps(logger, [
+    {
+      eventType: "server.close_failed",
+      message: "HTTP server shutdown failed",
+      run: () => closeHttpServer(current.server),
+    },
+    {
+      eventType: "queue.shutdown_failed",
+      message: "Queue transport shutdown failed",
+      run: () => current.runTransport.stop(),
+    },
+    {
+      eventType: "database.close_failed",
+      message: "Database shutdown failed",
+      run: () => current.database.close(),
+    },
+  ]);
+  if (failureCount > 0) process.exitCode = 1;
+  logger.info(
+    { signal, eventType: "server.stopped", failureCount },
+    "Lantern server stopped",
+  );
+}
+
+const lifecycle = installProcessLifecycle({
+  logger,
+  serviceName: "Lantern server",
+  shutdown,
+});
+
+await main().catch(async (error: unknown) => {
+  logger.fatal(
+    { err: normalizeError(error), eventType: "server.startup_failed" },
+    "Lantern server failed to start",
+  );
+  process.exitCode = 1;
+  await shutdown("startupFailure");
+  lifecycle.forceExit();
+});
 
 export { createApp } from "./app.js";
 export { createAuth, resolveSession } from "./auth.js";

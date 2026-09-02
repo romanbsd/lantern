@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-export const ProjectIdSchema = z.uuid().brand<"ProjectId">();
-export type ProjectId = z.infer<typeof ProjectIdSchema>;
+export const ApplicationIdSchema = z.uuid().brand<"ApplicationId">();
+export type ApplicationId = z.infer<typeof ApplicationIdSchema>;
 
 export const ObservationIdSchema = z.uuid().brand<"ObservationId">();
 export type ObservationId = z.infer<typeof ObservationIdSchema>;

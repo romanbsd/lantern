@@ -6,6 +6,7 @@ typescript_projects="
 packages/company-model/tsconfig.json
 packages/contracts/tsconfig.json
 packages/core/tsconfig.json
+packages/observability/tsconfig.json
 packages/db/tsconfig.json
 packages/memory/tsconfig.json
 packages/adapters/tsconfig.json
@@ -29,5 +30,7 @@ cd "$repository_root/packages/ui"
 ./node_modules/.bin/vite build
 
 cd "$repository_root/apps/cms"
-./node_modules/.bin/next build
+# Payload's Sass loader remains more reliable under Next's stable webpack
+# pipeline; Turbopack currently spawns an internal port-bound helper for it.
+./node_modules/.bin/next build --webpack
 "$repository_root/scripts/package-cms.sh"

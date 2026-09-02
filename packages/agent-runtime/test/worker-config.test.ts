@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { loadWorkerConfig } from "../src/worker-config.js";
+
+const baseEnvironment = {
+  DATABASE_URL: "postgresql://lantern:secret@localhost/lantern",
+  LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS: "1000000",
+  LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS: "2000000",
+  LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS: "3000000",
+  LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS: "4000000",
+};
+
+describe("loadWorkerConfig", () => {
+  it("returns typed, bounded defaults", () => {
+    expect(loadWorkerConfig(baseEnvironment)).toEqual({
+      databaseUrl: baseEnvironment.DATABASE_URL,
+      defaultModel: "gpt-5-mini",
+      largeModel: "gpt-5.5",
+      inputPrice: 1_000_000n,
+      outputPrice: 2_000_000n,
+      largeInputPrice: 3_000_000n,
+      largeOutputPrice: 4_000_000n,
+      maxOutputTokens: 4_000,
+      logLevel: "info",
+      auditRetentionDays: 180,
+      healthHost: "0.0.0.0",
+      healthPort: 3212,
+    });
+  });
+
+  it("parses explicit models, logging, retention, and health settings", () => {
+    expect(
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_OPENAI_MODEL: "gpt-small",
+        LANTERN_OPENAI_LARGE_MODEL: "gpt-large",
+        LANTERN_OPENAI_MAX_OUTPUT_TOKENS: "8000",
+        LANTERN_LOG_LEVEL: "debug",
+        LANTERN_AUDIT_RETENTION_DAYS: "365",
+        LANTERN_WORKER_HEALTH_HOST: "127.0.0.1",
+        LANTERN_WORKER_HEALTH_PORT: "4321",
+      }),
+    ).toMatchObject({
+      defaultModel: "gpt-small",
+      largeModel: "gpt-large",
+      maxOutputTokens: 8_000,
+      logLevel: "debug",
+      auditRetentionDays: 365,
+      healthHost: "127.0.0.1",
+      healthPort: 4321,
+    });
+  });
+
+  it("rejects missing prices and unsafe numeric bounds", () => {
+    const missingPrice = { ...baseEnvironment };
+    delete (missingPrice as Partial<typeof baseEnvironment>)
+      .LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS;
+    expect(() => loadWorkerConfig(missingPrice)).toThrow();
+    expect(() =>
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_OPENAI_MAX_OUTPUT_TOKENS: "100001",
+      }),
+    ).toThrow();
+    expect(() =>
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_WORKER_HEALTH_PORT: "70000",
+      }),
+    ).toThrow();
+    expect(() =>
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS: "0",
+      }),
+    ).toThrow();
+  });
+});

@@ -3,13 +3,14 @@ import {
   BudgetReservationRequestSchema,
   BudgetSettlementRequestSchema,
   IdempotencyKeySchema,
-  ProjectIdSchema,
+  ApplicationIdSchema,
   type BudgetReservationRequest,
   type IdempotencyKey,
   type MoneyMicros,
-  type ProjectId,
+  type ApplicationId,
 } from "@lantern/contracts";
 import type { StoredReservation } from "@lantern/db";
+import type { AuditRecorder } from "@lantern/observability";
 import { z } from "zod";
 
 export interface BudgetReservationStore {
@@ -18,53 +19,91 @@ export interface BudgetReservationStore {
     idempotencyKey: IdempotencyKey,
   ): Promise<StoredReservation>;
   settle(
-    projectId: ProjectId,
+    applicationId: ApplicationId,
     reservationId: string,
     actualCostMicros: MoneyMicros,
   ): Promise<StoredReservation>;
   release(
-    projectId: ProjectId,
+    applicationId: ApplicationId,
     reservationId: string,
   ): Promise<StoredReservation>;
 }
 
 export function createBudgetsRouter(
   budgetStore: BudgetReservationStore,
+  recordAudit: AuditRecorder,
 ): Router {
   const router = Router({ mergeParams: true });
 
-  router.post<{ projectId: string }>("/", async (request, response) => {
-    const projectId = ProjectIdSchema.parse(request.params.projectId);
+  router.post<{ applicationId: string }>("/", async (request, response) => {
+    const applicationId = ApplicationIdSchema.parse(
+      request.params.applicationId,
+    );
     const body = BudgetReservationRequestSchema.parse({
       ...request.body,
-      projectId,
+      applicationId,
     });
     const idempotencyKey = IdempotencyKeySchema.parse(
       request.header("idempotency-key"),
     );
-    response.status(201).json(await budgetStore.reserve(body, idempotencyKey));
+    const reservation = await budgetStore.reserve(body, idempotencyKey);
+    await recordAudit({
+      eventType: "budget.reserved",
+      message: "Application budget was reserved",
+      applicationId: applicationId,
+      metadata: {
+        reservationId: reservation.reservationId,
+        estimatedCostMicros: reservation.estimatedCostMicros,
+        agentId: body.agentId,
+        toolId: body.toolId,
+      },
+    });
+    response.status(201).json(reservation);
   });
 
-  router.post<{ projectId: string; reservationId: string }>(
+  router.post<{ applicationId: string; reservationId: string }>(
     "/:reservationId/settle",
     async (request, response) => {
-      const projectId = ProjectIdSchema.parse(request.params.projectId);
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      );
       const reservationId = z.uuid().parse(request.params.reservationId);
       const { actualCostMicros } = BudgetSettlementRequestSchema.parse(
         request.body,
       );
-      response.json(
-        await budgetStore.settle(projectId, reservationId, actualCostMicros),
+      const reservation = await budgetStore.settle(
+        applicationId,
+        reservationId,
+        actualCostMicros,
       );
+      await recordAudit({
+        eventType: "budget.settled",
+        message: "Application budget reservation was settled",
+        applicationId: applicationId,
+        metadata: { reservationId, actualCostMicros },
+      });
+      response.json(reservation);
     },
   );
 
-  router.post<{ projectId: string; reservationId: string }>(
+  router.post<{ applicationId: string; reservationId: string }>(
     "/:reservationId/release",
     async (request, response) => {
-      const projectId = ProjectIdSchema.parse(request.params.projectId);
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      );
       const reservationId = z.uuid().parse(request.params.reservationId);
-      response.json(await budgetStore.release(projectId, reservationId));
+      const reservation = await budgetStore.release(
+        applicationId,
+        reservationId,
+      );
+      await recordAudit({
+        eventType: "budget.released",
+        message: "Application budget reservation was released",
+        applicationId: applicationId,
+        metadata: { reservationId },
+      });
+      response.json(reservation);
     },
   );
 

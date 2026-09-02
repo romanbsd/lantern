@@ -1,11 +1,12 @@
-CREATE TABLE project_configurations (
-  project_id uuid PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+-- Per-application provider, analytics, and content-policy configuration.
+CREATE TABLE application_configurations (
+  application_id uuid PRIMARY KEY REFERENCES applications(id) ON DELETE CASCADE,
   configuration jsonb NOT NULL CHECK (jsonb_typeof(configuration) = 'object'),
   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-INSERT INTO project_configurations (project_id, configuration)
+INSERT INTO application_configurations (application_id, configuration)
 VALUES
   (
     '11111111-1111-4111-8111-111111111111',

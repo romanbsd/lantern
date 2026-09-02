@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ProjectSlugSchema, type Asset } from "@lantern/contracts";
+import { ApplicationSlugSchema, type Asset } from "@lantern/contracts";
 import type { Publisher, PublishProviderResult } from "./coordinator.js";
 
 const PayloadDocSchema = z
@@ -17,17 +17,17 @@ const PayloadFindSchema = z.object({ docs: z.array(PayloadDocSchema) }).loose();
 
 export class PayloadPublisher implements Publisher {
   private readonly baseUrl: URL;
-  private readonly projectSlug: string;
+  private readonly applicationSlug: string;
 
   constructor(
     baseUrl: string,
     private readonly apiToken: string,
     private readonly publicLearnBaseUrl: string,
-    projectSlug: string,
+    applicationSlug: string,
     private readonly fetchImplementation: typeof fetch = fetch,
   ) {
     this.baseUrl = new URL(baseUrl);
-    this.projectSlug = ProjectSlugSchema.parse(projectSlug);
+    this.applicationSlug = ApplicationSlugSchema.parse(applicationSlug);
     if (
       !["127.0.0.1", "localhost", "::1", "[::1]"].includes(
         this.baseUrl.hostname,
@@ -65,10 +65,10 @@ export class PayloadPublisher implements Publisher {
         body: JSON.stringify({
           title: asset.title,
           slug,
-          projectSlug: this.projectSlug,
+          applicationSlug: this.applicationSlug,
           content: asset.content,
           sourceAssetId: asset.id,
-          sourceProjectId: asset.projectId,
+          sourceApplicationId: asset.applicationId,
           _status: "published",
         }),
         signal: AbortSignal.timeout(15_000),

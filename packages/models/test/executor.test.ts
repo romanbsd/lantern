@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import type { ProjectId } from "@lantern/contracts";
+import type { ApplicationId } from "@lantern/contracts";
 import {
   createOpenAIClientFromEnvironment,
   StructuredModelExecutor,
@@ -9,12 +9,12 @@ import {
   type ResponsesClient,
 } from "../src/index.js";
 
-const projectId = "11111111-1111-4111-8111-111111111111" as ProjectId;
+const applicationId = "11111111-1111-4111-8111-111111111111" as ApplicationId;
 const outputSchema = z
   .object({ decision: z.enum(["stop", "continue", "scale"]) })
   .strict();
 const request = {
-  projectId,
+  applicationId,
   agentRunId: "22222222-2222-4222-8222-222222222222",
   idempotencyKey: "model-execution-0000001",
   schemaName: "experiment_decision",
@@ -37,6 +37,7 @@ function harness(
     responseText?: string;
     allowed?: boolean;
     settleError?: Error;
+    releaseError?: Error;
   } = {},
 ) {
   const events: string[] = [];
@@ -58,12 +59,13 @@ function harness(
       events.push(`reserve:${estimatedCostMicros}`);
       return { reservationId: "reservation-1" };
     },
-    settle: async (_projectId, _reservationId, cost) => {
+    settle: async (_applicationId, _reservationId, cost) => {
       events.push(`settle:${cost}`);
       if (overrides.settleError) throw overrides.settleError;
     },
     release: async () => {
       events.push("release");
+      if (overrides.releaseError) throw overrides.releaseError;
     },
   };
   const guard: ModelExecutionGuard = {
@@ -101,7 +103,7 @@ describe("StructuredModelExecutor", () => {
     expect(events[3]).toBe("settle:6000000");
   });
 
-  it("does not reserve or call when the project kill switch is disabled", async () => {
+  it("does not reserve or call when the application kill switch is disabled", async () => {
     const { executor, events } = harness({ allowed: false });
     await expect(executor.execute(request)).rejects.toThrow(/kill switch/);
     expect(events).toEqual(["guard"]);
@@ -123,6 +125,26 @@ describe("StructuredModelExecutor", () => {
     await expect(executor.execute(request)).rejects.toThrow("ledger offline");
     expect(events.some((event) => event.startsWith("settle:"))).toBe(true);
     expect(events.at(-1)).toBe("release");
+  });
+
+  it("preserves both the model and release failures", async () => {
+    const { executor } = harness({
+      responseText: '{"decision":"invalid"}',
+      releaseError: new Error("ledger unavailable"),
+    });
+    const failure = await executor
+      .execute(request)
+      .catch((error: unknown) =>
+        error instanceof AggregateError ? error : null,
+      );
+    expect(failure).toBeInstanceOf(AggregateError);
+    const errors = (failure?.errors ?? []) as readonly unknown[];
+    expect(errors.map((error) => (error as Error).message)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Invalid option"),
+        "ledger unavailable",
+      ]),
+    );
   });
 });
 

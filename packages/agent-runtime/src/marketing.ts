@@ -3,7 +3,7 @@ import {
   ExperimentIdSchema,
   IdempotencyKeySchema,
   MoneyMicrosSchema,
-  type ProjectId,
+  type ApplicationId,
 } from "@lantern/contracts";
 import {
   companyDefinitionSchema,
@@ -18,6 +18,7 @@ import {
   type ModelExecutionGuard,
 } from "@lantern/models";
 import type { AgentWorkerRuntime } from "./worker-runtime.js";
+import type { LanternLogger } from "@lantern/observability";
 import {
   modelClassForMarketingCapability,
   type MarketingCapability,
@@ -56,13 +57,14 @@ export function registerMarketingCapabilities(
   runtime: AgentWorkerRuntime,
   database: DatabaseClient,
   config: MarketingModelConfig,
+  logger: LanternLogger,
 ): void {
   const budgetStore = new PostgresBudgetStore(database.sql);
   const budget: ModelBudgetPort = {
     reserve: async (input) => {
       const reservation = await budgetStore.reserve(
         {
-          projectId: input.projectId,
+          applicationId: input.applicationId,
           agentRunId: AgentRunIdSchema.parse(input.agentRunId),
           ...(input.experimentId
             ? { experimentId: ExperimentIdSchema.parse(input.experimentId) }
@@ -78,29 +80,29 @@ export function registerMarketingCapabilities(
       );
       return { reservationId: reservation.reservationId };
     },
-    settle: async (projectId, reservationId, actualCostMicros) => {
-      await budgetStore.settle(projectId, reservationId, actualCostMicros);
+    settle: async (applicationId, reservationId, actualCostMicros) => {
+      await budgetStore.settle(applicationId, reservationId, actualCostMicros);
     },
-    release: async (projectId, reservationId) => {
-      await budgetStore.release(projectId, reservationId);
+    release: async (applicationId, reservationId) => {
+      await budgetStore.release(applicationId, reservationId);
     },
   };
   const guard: ModelExecutionGuard = {
-    assertAllowed: async (projectId) => {
+    assertAllowed: async (applicationId) => {
       const rows = await database.sql<Array<{ allowed: boolean }>>`
         SELECT (p.status = 'active' AND c.model_actions_enabled) AS allowed
-          FROM projects p
-          JOIN project_controls c ON c.project_id = p.id
-         WHERE p.id = ${projectId}
+          FROM applications p
+          JOIN application_controls c ON c.application_id = p.id
+         WHERE p.id = ${applicationId}
       `;
       if (rows[0]?.allowed !== true) {
         throw new Error(
-          `Model actions are disabled for application ${projectId}`,
+          `Model actions are disabled for application ${applicationId}`,
         );
       }
     },
   };
-  const client = createOpenAIClientFromEnvironment();
+  const client = createOpenAIClientFromEnvironment(logger);
   const executors = {
     default: createExecutor(config.defaultModel),
     large: createExecutor(config.largeModel),
@@ -125,7 +127,7 @@ export function registerMarketingCapabilities(
         modelClass,
       });
       const result = await executor.execute<AgentResult>({
-        projectId: run.applicationId as ProjectId,
+        applicationId: run.applicationId as ApplicationId,
         agentRunId: run.id,
         idempotencyKey: `${run.id}:openai:${capability}`,
         schemaName: "lantern_agent_result",
@@ -165,6 +167,10 @@ export function registerMarketingCapabilities(
         inputMicrosPerMillionTokens: modelConfig.inputMicrosPerMillionTokens,
         outputMicrosPerMillionTokens: modelConfig.outputMicrosPerMillionTokens,
       },
+      logger: logger.child({
+        component: "model-executor",
+        model: modelConfig.model,
+      }),
     });
   }
 }

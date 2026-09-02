@@ -3,20 +3,22 @@ import request from "supertest";
 import {
   ApplicationConfigurationSchema,
   MoneyMicrosSchema,
-  ProjectIdSchema,
+  ApplicationIdSchema,
 } from "@lantern/contracts";
 import {
-  ProjectConflictError,
-  ProjectNotFoundError,
+  ApplicationConflictError,
+  ApplicationNotFoundError,
   ReservationStateError,
   type DatabaseClient,
-  type ProjectStore,
+  type ApplicationStore,
 } from "@lantern/db";
 import { createApp } from "../src/app.js";
 import type { BudgetReservationStore } from "../src/routes/budgets.js";
 
 const trustedOrigin = "https://trusted.example";
-const projectId = ProjectIdSchema.parse("a1111111-1111-4111-8111-111111111111");
+const applicationId = ApplicationIdSchema.parse(
+  "a1111111-1111-4111-8111-111111111111",
+);
 const reservationId = "b1111111-1111-4111-8111-111111111111";
 const approvalId = "c1111111-1111-4111-8111-111111111111";
 const assetId = "d1111111-1111-4111-8111-111111111111";
@@ -33,7 +35,9 @@ const configuration = ApplicationConfigurationSchema.parse({
   productSummary: "A configurable application.",
 });
 
-function projectStore(overrides: Partial<ProjectStore> = {}): ProjectStore {
+function applicationStore(
+  overrides: Partial<ApplicationStore> = {},
+): ApplicationStore {
   return {
     list: async () => [],
     create: async () => {
@@ -52,7 +56,7 @@ function projectStore(overrides: Partial<ProjectStore> = {}): ProjectStore {
 
 function reservation(status: "reserved" | "settled" | "released") {
   return {
-    projectId,
+    applicationId,
     reservationId,
     idempotencyKey: "budget-request-00000001",
     billingMonth: "2026-08",
@@ -68,7 +72,7 @@ function reservation(status: "reserved" | "settled" | "released") {
 function approvalRow(status: "pending" | "approved" | "rejected") {
   return {
     id: approvalId,
-    project_id: projectId,
+    application_id: applicationId,
     asset_id: assetId,
     status,
     requested_at: new Date("2026-08-31T00:00:00.000Z"),
@@ -122,7 +126,7 @@ function database(
 function app(
   options: {
     database?: DatabaseClient;
-    projects?: ProjectStore;
+    applications?: ApplicationStore;
     budgets?: BudgetReservationStore;
   } = {},
 ) {
@@ -133,7 +137,7 @@ function app(
   };
   return createApp({
     database: options.database ?? database(),
-    projectStore: options.projects ?? projectStore(),
+    applicationStore: options.applications ?? applicationStore(),
     budgetStore: budgets,
     sessionResolver: async () => operator,
     trustedOrigins: [trustedOrigin],
@@ -147,43 +151,46 @@ describe("operator routes", () => {
     expect(response.body.user).toEqual(operator.user);
   });
 
-  it("updates application configuration and reports missing projects", async () => {
+  it("updates application configuration and reports missing applications", async () => {
     const updateConfiguration = vi
-      .fn<ProjectStore["updateConfiguration"]>()
+      .fn<ApplicationStore["updateConfiguration"]>()
       .mockResolvedValueOnce(configuration)
       .mockResolvedValueOnce(null);
     const application = app({
-      projects: projectStore({ updateConfiguration }),
+      applications: applicationStore({ updateConfiguration }),
     });
     const body = { configuration };
 
     const updated = await request(application)
-      .patch(`/api/projects/${projectId}/configuration`)
+      .patch(`/api/applications/${applicationId}/configuration`)
       .set("Origin", trustedOrigin)
       .send(body);
     const missing = await request(application)
-      .patch(`/api/projects/${projectId}/configuration`)
+      .patch(`/api/applications/${applicationId}/configuration`)
       .set("Origin", trustedOrigin)
       .send(body);
 
     expect(updated.status).toBe(200);
     expect(updated.body).toEqual({ configuration });
     expect(missing.status).toBe(404);
-    expect(updateConfiguration).toHaveBeenCalledWith(projectId, configuration);
+    expect(updateConfiguration).toHaveBeenCalledWith(
+      applicationId,
+      configuration,
+    );
   });
 
-  it("maps project conflicts and missing updates to stable HTTP errors", async () => {
-    const projects = projectStore({
+  it("maps application conflicts and missing updates to stable HTTP errors", async () => {
+    const applications = applicationStore({
       create: async () => {
-        throw new ProjectConflictError("slug already exists");
+        throw new ApplicationConflictError("slug already exists");
       },
       updateControls: async () => null,
       updateBudgetLimit: async () => null,
     });
-    const application = app({ projects });
+    const application = app({ applications });
 
     const conflict = await request(application)
-      .post("/api/projects")
+      .post("/api/applications")
       .set("Origin", trustedOrigin)
       .send({
         slug: "third-app",
@@ -192,16 +199,16 @@ describe("operator routes", () => {
         configuration: { productSummary: "Third application." },
       });
     const controls = await request(application)
-      .patch(`/api/projects/${projectId}/controls`)
+      .patch(`/api/applications/${applicationId}/controls`)
       .set("Origin", trustedOrigin)
       .send({ publishingEnabled: true });
     const budget = await request(application)
-      .patch(`/api/projects/${projectId}/budget-limit`)
+      .patch(`/api/applications/${applicationId}/budget-limit`)
       .set("Origin", trustedOrigin)
       .send({ monthlyLimitMicros: "2000000" });
 
     expect(conflict.status).toBe(409);
-    expect(conflict.body.error).toBe("ProjectConflictError");
+    expect(conflict.body.error).toBe("ApplicationConflictError");
     expect(controls.status).toBe(404);
     expect(budget.status).toBe(404);
   });
@@ -219,11 +226,11 @@ describe("operator routes", () => {
     const application = app({ budgets: { reserve, settle, release } });
 
     const created = await request(application)
-      .post(`/api/projects/${projectId}/budget-reservations`)
+      .post(`/api/applications/${applicationId}/budget-reservations`)
       .set("Origin", trustedOrigin)
       .set("Idempotency-Key", "budget-request-00000001")
       .send({
-        projectId: "e1111111-1111-4111-8111-111111111111",
+        applicationId: "e1111111-1111-4111-8111-111111111111",
         agentRunId: "f1111111-1111-4111-8111-111111111111",
         agentId: "analyst",
         toolId: "openai",
@@ -232,13 +239,13 @@ describe("operator routes", () => {
       });
     const settled = await request(application)
       .post(
-        `/api/projects/${projectId}/budget-reservations/${reservationId}/settle`,
+        `/api/applications/${applicationId}/budget-reservations/${reservationId}/settle`,
       )
       .set("Origin", trustedOrigin)
       .send({ actualCostMicros: "750" });
     const released = await request(application)
       .post(
-        `/api/projects/${projectId}/budget-reservations/${reservationId}/release`,
+        `/api/applications/${applicationId}/budget-reservations/${reservationId}/release`,
       )
       .set("Origin", trustedOrigin)
       .send({});
@@ -246,9 +253,9 @@ describe("operator routes", () => {
     expect(created.status).toBe(201);
     expect(settled.body.status).toBe("settled");
     expect(released.body.status).toBe("released");
-    expect(reserve.mock.calls[0]?.[0].projectId).toBe(projectId);
-    expect(settle).toHaveBeenCalledWith(projectId, reservationId, "750");
-    expect(release).toHaveBeenCalledWith(projectId, reservationId);
+    expect(reserve.mock.calls[0]?.[0].applicationId).toBe(applicationId);
+    expect(settle).toHaveBeenCalledWith(applicationId, reservationId, "750");
+    expect(release).toHaveBeenCalledWith(applicationId, reservationId);
   });
 
   it("rejects malformed budget requests and maps state conflicts", async () => {
@@ -261,12 +268,12 @@ describe("operator routes", () => {
     };
     const application = app({ budgets });
     const malformed = await request(application)
-      .post(`/api/projects/${projectId}/budget-reservations`)
+      .post(`/api/applications/${applicationId}/budget-reservations`)
       .set("Origin", trustedOrigin)
       .set("Idempotency-Key", "short")
       .send({});
     const conflict = await request(application)
-      .post(`/api/projects/${projectId}/budget-reservations`)
+      .post(`/api/applications/${applicationId}/budget-reservations`)
       .set("Origin", trustedOrigin)
       .set("Idempotency-Key", "budget-request-00000001")
       .send({
@@ -282,18 +289,18 @@ describe("operator routes", () => {
     expect(conflict.body.error).toBe("ReservationStateError");
   });
 
-  it("maps an unknown project to 404 on reservation", async () => {
+  it("maps an unknown application to 404 on reservation", async () => {
     const application = app({
       budgets: {
         reserve: async () => {
-          throw new ProjectNotFoundError("Active project not found");
+          throw new ApplicationNotFoundError("Active application not found");
         },
         settle: async () => reservation("settled"),
         release: async () => reservation("released"),
       },
     });
     const response = await request(application)
-      .post(`/api/projects/${projectId}/budget-reservations`)
+      .post(`/api/applications/${applicationId}/budget-reservations`)
       .set("Origin", trustedOrigin)
       .set("Idempotency-Key", "budget-request-00000001")
       .send({
@@ -306,8 +313,8 @@ describe("operator routes", () => {
 
     expect(response.status).toBe(404);
     expect(response.body).toEqual({
-      error: "ProjectNotFoundError",
-      message: "Active project not found",
+      error: "ApplicationNotFoundError",
+      message: "Active application not found",
     });
   });
 
@@ -316,12 +323,12 @@ describe("operator routes", () => {
       app({
         database: database({ listedApprovals: [approvalRow("pending")] }),
       }),
-    ).get(`/api/projects/${projectId}/approvals`);
+    ).get(`/api/applications/${applicationId}/approvals`);
 
     expect(response.status).toBe(200);
     expect(response.body.approvals[0]).toMatchObject({
       id: approvalId,
-      projectId,
+      applicationId,
       assetId,
       status: "pending",
       resolvedAt: null,
@@ -343,13 +350,17 @@ describe("operator routes", () => {
       }),
     });
     const resolved = await request(approved)
-      .post(`/api/projects/${projectId}/approvals/${approvalId}/resolve`)
+      .post(
+        `/api/applications/${applicationId}/approvals/${approvalId}/resolve`,
+      )
       .set("Origin", trustedOrigin)
       .send({ status: "approved" });
     const stale = await request(
       app({ database: database({ resolvedApproval: null }) }),
     )
-      .post(`/api/projects/${projectId}/approvals/${approvalId}/resolve`)
+      .post(
+        `/api/applications/${applicationId}/approvals/${approvalId}/resolve`,
+      )
       .set("Origin", trustedOrigin)
       .send({ status: "rejected", reason: "Too late" });
 

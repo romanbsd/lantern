@@ -5,12 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 3211",
-    "build": "next build && ../../scripts/package-cms.sh",
+    "build": "next build --webpack && ../../scripts/package-cms.sh",
     "start": "next start --hostname 127.0.0.1 --port 3211",
     "typecheck": "tsc --noEmit",
     "payload": "payload"
   },
   "dependencies": {
+    "@lantern/observability": "workspace:*",
     "@payloadcms/db-postgres": "^3.88.0",
     "@payloadcms/next": "^3.88.0",
     "next": "16.3.4",

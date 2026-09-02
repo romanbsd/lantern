@@ -7,14 +7,14 @@ import {
   type PublishProviderResult,
 } from "../src/index.js";
 
-const projectId =
-  "11111111-1111-4111-8111-111111111111" as PublishRequest["projectId"];
+const applicationId =
+  "11111111-1111-4111-8111-111111111111" as PublishRequest["applicationId"];
 const assetId =
   "22222222-2222-4222-8222-222222222222" as PublishRequest["assetId"];
 const approvalId =
   "33333333-3333-4333-8333-333333333333" as PublishRequest["approvalId"];
 const request: PublishRequest = {
-  projectId,
+  applicationId,
   assetId,
   approvalId,
   idempotencyKey: "publish-request-00000001" as IdempotencyKey,
@@ -34,7 +34,7 @@ const claimRow = {
   external_actions_enabled: true,
   publishing_enabled: true,
   id: assetId,
-  project_id: projectId,
+  application_id: applicationId,
   experiment_id: "44444444-4444-4444-8444-444444444444",
   asset_status: "approved",
   channel: "learn",
@@ -50,7 +50,7 @@ const claimRow = {
 
 const publicationRow = {
   id: "55555555-5555-4555-8555-555555555555",
-  project_id: projectId,
+  application_id: applicationId,
   approval_id: approvalId,
   asset_id: assetId,
   idempotency_key: request.idempotencyKey,
@@ -86,7 +86,7 @@ describe("PostgresPublicationRepository", () => {
     const claim = await new PostgresPublicationRepository(sql).claim(request);
     expect(claim).toMatchObject({
       status: "claimed",
-      asset: { id: assetId, projectId, status: "approved" },
+      asset: { id: assetId, applicationId, status: "approved" },
     });
     expect(
       statements.some((statement) =>

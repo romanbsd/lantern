@@ -1,4 +1,4 @@
-const ProjectSlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const ApplicationSlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // ponytail: kept local — CMS is an isolated deployable with no @lantern/* deps;
 // mirror of HostnamePattern in @lantern/contracts operator.ts. Sync if changed.
 const HostnamePattern =
@@ -6,7 +6,7 @@ const HostnamePattern =
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
-export function projectSlugForHost(
+export function applicationSlugForHost(
   rawHostname: string | null,
   environment: Environment = process.env,
 ): string | undefined {
@@ -23,10 +23,10 @@ export function projectSlugForHost(
     if (
       !HostnamePattern.test(normalizedHost) ||
       typeof slug !== "string" ||
-      !ProjectSlugPattern.test(slug)
+      !ApplicationSlugPattern.test(slug)
     ) {
       throw new Error(
-        "LANTERN_PUBLIC_HOSTS_JSON contains an invalid host or project slug",
+        "LANTERN_PUBLIC_HOSTS_JSON contains an invalid host or application slug",
       );
     }
     hostMap.set(normalizedHost, slug);

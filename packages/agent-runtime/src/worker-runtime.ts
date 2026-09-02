@@ -7,6 +7,13 @@ import {
 import type { AgentJob, AgentTransport } from "./transport.js";
 import { schemaHash } from "./coordinator.js";
 import type { AgentRunStore } from "./store.js";
+import {
+  normalizeError,
+  withLogContext,
+  type AuditRecorder,
+  type AuditRecorderEvent,
+  type LanternLogger,
+} from "@lantern/observability";
 
 const lifecycleSchemaHash = schemaHash(companySchemaDocument());
 
@@ -20,12 +27,19 @@ export type AgentCapabilityHandler = (
   context: AgentExecutionContext,
 ) => Promise<unknown>;
 
+type RunAuditEvent = Omit<
+  AuditRecorderEvent,
+  "companyId" | "applicationId" | "runId" | "actor"
+>;
+
 export class AgentWorkerRuntime {
   private readonly handlers = new Map<string, AgentCapabilityHandler>();
 
   constructor(
     private readonly store: AgentRunStore,
     private readonly transport: AgentTransport,
+    private readonly logger?: LanternLogger,
+    private readonly recordAudit?: AuditRecorder,
   ) {}
 
   readonly register = (
@@ -38,18 +52,50 @@ export class AgentWorkerRuntime {
     this.handlers.set(capability, handler);
   };
 
+  readonly registeredCapabilityCount = (): number => this.handlers.size;
+
   async start(): Promise<void> {
     await this.transport.start();
     await this.transport.work((job) => this.execute(job));
+    this.logger?.info(
+      { eventType: "worker.runtime.started" },
+      "Agent worker runtime started",
+    );
   }
 
   async stop(): Promise<void> {
     await this.transport.stop();
+    this.logger?.info(
+      { eventType: "worker.runtime.stopped" },
+      "Agent worker runtime stopped",
+    );
   }
 
   private async execute(job: AgentJob): Promise<void> {
     const initial = await this.findRun(job.runId);
-    if (initial.status === "cancelled") return;
+    return withLogContext(
+      {
+        jobId: job.jobId,
+        runId: initial.id,
+        companyId: initial.companyId,
+        applicationId: initial.applicationId,
+        traceId: initial.traceId,
+        correlationId: initial.correlationId ?? initial.id,
+        actorKind: "agent",
+        actorId: initial.role,
+      },
+      () => this.executeInContext(job, initial),
+    );
+  }
+
+  private async executeInContext(job: AgentJob, initial: Run): Promise<void> {
+    if (initial.status === "cancelled") {
+      this.logger?.info(
+        { eventType: "run.skipped_cancelled" },
+        "Skipping cancelled agent run",
+      );
+      return;
+    }
     const handler = this.handlers.get(initial.capability);
     if (!handler) {
       await this.store.fail(
@@ -61,10 +107,35 @@ export class AgentWorkerRuntime {
         },
         true,
       );
+      this.logger?.error(
+        {
+          eventType: "run.capability_not_registered",
+          capability: initial.capability,
+        },
+        "Agent capability is not registered",
+      );
+      await this.recordRunAudit(initial, {
+        eventType: "run.failed",
+        level: "error",
+        message: "Agent run failed because its capability was not registered",
+      });
       return;
     }
 
     const running = await this.store.markRunning(initial.id);
+    this.logger?.info(
+      {
+        eventType: "run.started",
+        capability: running.capability,
+        attempt: job.retryCount + 1,
+      },
+      "Agent run started",
+    );
+    await this.recordRunAudit(running, {
+      eventType: "run.started",
+      message: `Agent run started for ${running.capability}`,
+      metadata: { attempt: job.retryCount + 1 },
+    });
     try {
       const output = await handler({
         run: running,
@@ -74,28 +145,113 @@ export class AgentWorkerRuntime {
             "progress",
             toJsonValue(payload),
           );
+          this.logger?.debug(
+            { eventType: "run.progress" },
+            "Agent run reported progress",
+          );
         },
         isCancellationRequested: async () =>
           (await this.findRun(running.id)).status === "cancelled",
       });
       const current = await this.findRun(running.id);
-      if (current.status === "cancelled") return;
+      if (current.status === "cancelled") {
+        this.logger?.info(
+          { eventType: "run.cancelled" },
+          "Agent run observed cancellation",
+        );
+        return;
+      }
       await this.store.complete(running.id, output);
-      await this.appendLifecycleMessage(running, "result", toJsonValue(output));
+      try {
+        await this.appendLifecycleMessage(
+          running,
+          "result",
+          toJsonValue(output),
+        );
+      } catch (appendError) {
+        this.logger?.error(
+          {
+            err: normalizeError(appendError),
+            eventType: "run.result_message_failed",
+            capability: running.capability,
+          },
+          "Agent run completed but its result message could not be persisted",
+        );
+      }
+      this.logger?.info(
+        { eventType: "run.completed", capability: running.capability },
+        "Agent run completed",
+      );
+      await this.recordRunAudit(running, {
+        eventType: "run.completed",
+        message: `Agent run completed for ${running.capability}`,
+      });
     } catch (error) {
       const failure = {
         code: "agent_execution_failed",
         message: error instanceof Error ? error.message : "Unknown agent error",
         retryable: job.retryCount < job.retryLimit,
       };
-      await this.appendLifecycleMessage(running, "failure", failure);
-      if (failure.retryable) {
-        await this.store.markRetryQueued(running.id);
-      } else {
-        await this.store.fail(running.id, failure, true);
+      this.logger?.error(
+        {
+          err: normalizeError(error),
+          eventType: failure.retryable ? "run.retry_queued" : "run.failed",
+          capability: running.capability,
+          retryable: failure.retryable,
+        },
+        failure.retryable
+          ? "Agent run failed and will be retried"
+          : "Agent run failed permanently",
+      );
+      try {
+        await this.appendLifecycleMessage(running, "failure", failure);
+        if (failure.retryable) {
+          await this.store.markRetryQueued(running.id);
+        } else {
+          await this.store.fail(running.id, failure, true);
+        }
+      } catch (persistenceError) {
+        this.logger?.error(
+          {
+            err: normalizeError(persistenceError),
+            originalError: normalizeError(error),
+            eventType: "run.failure_persistence_failed",
+            capability: running.capability,
+            retryable: failure.retryable,
+          },
+          "Agent run failed and its failure state could not be persisted",
+        );
+        throw new AggregateError(
+          [normalizeError(error), normalizeError(persistenceError)],
+          "Agent execution failed and its failure state could not be persisted",
+          { cause: persistenceError },
+        );
       }
+      await this.recordRunAudit(running, {
+        eventType: failure.retryable ? "run.retry_queued" : "run.failed",
+        level: "error",
+        message: failure.retryable
+          ? "Agent run failed and was queued for retry"
+          : "Agent run failed permanently",
+        metadata: {
+          failureCode: failure.code,
+          retryable: failure.retryable,
+        },
+      });
       throw error;
     }
+  }
+
+  private async recordRunAudit(run: Run, event: RunAuditEvent): Promise<void> {
+    if (!this.recordAudit) return;
+    await this.recordAudit({
+      ...event,
+      companyId: run.companyId,
+      applicationId: run.applicationId,
+      runId: run.id,
+      actor: { kind: "agent", id: run.role },
+      metadata: { capability: run.capability, ...event.metadata },
+    });
   }
 
   private async findRun(runId: string): Promise<Run> {

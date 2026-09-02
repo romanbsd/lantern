@@ -1,14 +1,15 @@
+import type {
+  Approval as ContractApproval,
+  ApplicationControls as ContractApplicationControls,
+  OperatorApplication,
+} from "@lantern/contracts";
+
 export type Operator = {
   id: string;
   email: string;
   name: string;
 };
 
-export type ProjectControls = ContractProjectControls;
-export type Project = OperatorProject;
+export type ApplicationControls = ContractApplicationControls;
+export type Application = OperatorApplication;
 export type Approval = ContractApproval;
-import type {
-  Approval as ContractApproval,
-  OperatorProject,
-  ProjectControls as ContractProjectControls,
-} from "@lantern/contracts";

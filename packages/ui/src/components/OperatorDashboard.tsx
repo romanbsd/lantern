@@ -1,14 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ApprovalsResponseSchema,
-  OperatorProjectSchema,
-  ProjectsResponseSchema,
+  OperatorApplicationSchema,
+  ApplicationsResponseSchema,
   type CreateApplicationRequest,
 } from "@lantern/contracts";
 import { signOutOperator } from "../auth.js";
 import { apiRequest, isApiError } from "../api.js";
 import { microsToUsd, usdToMicros } from "../money.js";
-import type { Approval, Operator, Project, ProjectControls } from "../types.js";
+import type {
+  Approval,
+  Operator,
+  Application,
+  ApplicationControls,
+} from "../types.js";
 import { NewApplicationForm } from "./NewApplicationForm.js";
 
 type OperatorDashboardProps = {
@@ -16,15 +21,16 @@ type OperatorDashboardProps = {
   onSignedOut: () => void;
 };
 
-const controlLabels: Array<{ key: keyof ProjectControls; label: string }> = [
-  { key: "externalActionsEnabled", label: "External actions enabled" },
-  { key: "modelActionsEnabled", label: "Model actions enabled" },
-  { key: "publishingEnabled", label: "Publishing enabled" },
-];
+const controlLabels: Array<{ key: keyof ApplicationControls; label: string }> =
+  [
+    { key: "externalActionsEnabled", label: "External actions enabled" },
+    { key: "modelActionsEnabled", label: "Model actions enabled" },
+    { key: "publishingEnabled", label: "Publishing enabled" },
+  ];
 
-async function fetchApprovals(projectId: string): Promise<Approval[]> {
+async function fetchApprovals(applicationId: string): Promise<Approval[]> {
   return ApprovalsResponseSchema.parse(
-    await apiRequest(`/api/projects/${projectId}/approvals`),
+    await apiRequest(`/api/applications/${applicationId}/approvals`),
   ).approvals;
 }
 
@@ -32,12 +38,14 @@ export function OperatorDashboard({
   operator,
   onSignedOut,
 }: OperatorDashboardProps) {
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [selectedApplicationId, setSelectedApplicationId] = useState<
+    string | null
+  >(null);
+  const [loadingApplications, setLoadingApplications] = useState(true);
+  const [applicationsError, setApplicationsError] = useState<string | null>(
     null,
   );
-  const [loadingProjects, setLoadingProjects] = useState(true);
-  const [projectsError, setProjectsError] = useState<string | null>(null);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [loadingApprovals, setLoadingApprovals] = useState(false);
   const [approvalsError, setApprovalsError] = useState<string | null>(null);
@@ -47,50 +55,53 @@ export function OperatorDashboard({
   const [savingBudget, setSavingBudget] = useState(false);
   const [resolveAction, setResolveAction] = useState<string | null>(null);
 
-  const selectedProject = useMemo(
-    () => projects.find((project) => project.id === selectedProjectId) ?? null,
-    [projects, selectedProjectId],
+  const selectedApplication = useMemo(
+    () =>
+      applications.find(
+        (application) => application.id === selectedApplicationId,
+      ) ?? null,
+    [applications, selectedApplicationId],
   );
 
   useEffect(() => {
     setBudgetInput(
-      selectedProject
-        ? microsToUsd(selectedProject.defaultMonthlyBudgetMicros)
+      selectedApplication
+        ? microsToUsd(selectedApplication.defaultMonthlyBudgetMicros)
         : "",
     );
     setBudgetError(null);
-  }, [selectedProject]);
+  }, [selectedApplication]);
 
   useEffect(() => {
     let active = true;
 
-    const loadProjects = async () => {
+    const loadApplications = async () => {
       try {
-        const response = ProjectsResponseSchema.parse(
-          await apiRequest("/api/projects"),
+        const response = ApplicationsResponseSchema.parse(
+          await apiRequest("/api/applications"),
         );
         if (!active) return;
-        setProjects(response.projects);
-        setProjectsError(null);
-        setSelectedProjectId(
-          (current) => current ?? response.projects[0]?.id ?? null,
+        setApplications(response.applications);
+        setApplicationsError(null);
+        setSelectedApplicationId(
+          (current) => current ?? response.applications[0]?.id ?? null,
         );
       } catch (error) {
         if (!active) return;
-        setProjects([]);
+        setApplications([]);
         if (isApiError(error)) {
-          setProjectsError(error.message);
+          setApplicationsError(error.message);
           return;
         }
-        setProjectsError("Unable to load projects.");
+        setApplicationsError("Unable to load applications.");
       } finally {
         if (active) {
-          setLoadingProjects(false);
+          setLoadingApplications(false);
         }
       }
     };
 
-    void loadProjects();
+    void loadApplications();
 
     return () => {
       active = false;
@@ -98,7 +109,7 @@ export function OperatorDashboard({
   }, []);
 
   useEffect(() => {
-    if (!selectedProjectId) {
+    if (!selectedApplicationId) {
       setApprovals([]);
       return;
     }
@@ -109,7 +120,7 @@ export function OperatorDashboard({
 
     const loadApprovals = async () => {
       try {
-        const approvals = await fetchApprovals(selectedProjectId);
+        const approvals = await fetchApprovals(selectedApplicationId);
         if (!active) return;
         setApprovals(approvals);
       } catch (error) {
@@ -130,20 +141,20 @@ export function OperatorDashboard({
     return () => {
       active = false;
     };
-  }, [selectedProjectId]);
+  }, [selectedApplicationId]);
 
-  const changeProject = (projectId: string) => {
-    if (projectId === selectedProjectId) return;
+  const changeApplication = (applicationId: string) => {
+    if (applicationId === selectedApplicationId) return;
     setApprovals([]);
     setApprovalsError(null);
     setControlError(null);
     setBudgetError(null);
     setResolveAction(null);
-    setSelectedProjectId(projectId);
+    setSelectedApplicationId(applicationId);
   };
 
   const onSaveBudget = async () => {
-    if (!selectedProject) return;
+    if (!selectedApplication) return;
     const monthlyLimitMicros = usdToMicros(budgetInput);
     if (monthlyLimitMicros === null) {
       setBudgetError(
@@ -154,15 +165,18 @@ export function OperatorDashboard({
     setSavingBudget(true);
     setBudgetError(null);
     try {
-      await apiRequest(`/api/projects/${selectedProject.id}/budget-limit`, {
-        method: "PATCH",
-        body: JSON.stringify({ monthlyLimitMicros }),
-      });
-      setProjects((currentProjects) =>
-        currentProjects.map((project) =>
-          project.id === selectedProject.id
-            ? { ...project, defaultMonthlyBudgetMicros: monthlyLimitMicros }
-            : project,
+      await apiRequest(
+        `/api/applications/${selectedApplication.id}/budget-limit`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ monthlyLimitMicros }),
+        },
+      );
+      setApplications((currentApplications) =>
+        currentApplications.map((application) =>
+          application.id === selectedApplication.id
+            ? { ...application, defaultMonthlyBudgetMicros: monthlyLimitMicros }
+            : application,
         ),
       );
     } catch (error) {
@@ -178,17 +192,17 @@ export function OperatorDashboard({
 
   const onCreateApplication = async (input: CreateApplicationRequest) => {
     try {
-      const created = OperatorProjectSchema.parse(
-        await apiRequest("/api/projects", {
+      const created = OperatorApplicationSchema.parse(
+        await apiRequest("/api/applications", {
           method: "POST",
           body: JSON.stringify(input),
         }),
       );
-      setProjects((current) =>
+      setApplications((current) =>
         [...current, created].sort((a, b) => a.slug.localeCompare(b.slug)),
       );
-      setSelectedProjectId(created.id);
-      setProjectsError(null);
+      setSelectedApplicationId(created.id);
+      setApplicationsError(null);
     } catch (error) {
       throw new Error(
         isApiError(error) ? error.message : "Unable to create application.",
@@ -201,19 +215,19 @@ export function OperatorDashboard({
     approvalId: string,
     status: "approved" | "rejected",
   ) => {
-    if (!selectedProject) return;
+    if (!selectedApplication) return;
     setResolveAction(approvalId);
 
     try {
       await apiRequest(
-        `/api/projects/${selectedProject.id}/approvals/${approvalId}/resolve`,
+        `/api/applications/${selectedApplication.id}/approvals/${approvalId}/resolve`,
         {
           method: "POST",
           body: JSON.stringify({ status }),
         },
       );
 
-      setApprovals(await fetchApprovals(selectedProject.id));
+      setApprovals(await fetchApprovals(selectedApplication.id));
       setApprovalsError(null);
     } catch (error) {
       if (isApiError(error)) {
@@ -227,25 +241,25 @@ export function OperatorDashboard({
   };
 
   const onToggleControl = async (
-    key: keyof ProjectControls,
+    key: keyof ApplicationControls,
     checked: boolean,
   ) => {
-    if (!selectedProject) return;
+    if (!selectedApplication) return;
     setControlError(null);
 
     try {
-      await apiRequest(`/api/projects/${selectedProject.id}/controls`, {
+      await apiRequest(`/api/applications/${selectedApplication.id}/controls`, {
         method: "PATCH",
         body: JSON.stringify({ [key]: checked }),
       });
 
-      setProjects((currentProjects) =>
-        currentProjects.map((project: Project) => {
-          if (project.id !== selectedProject.id) return project;
+      setApplications((currentApplications) =>
+        currentApplications.map((application: Application) => {
+          if (application.id !== selectedApplication.id) return application;
           return {
-            ...project,
+            ...application,
             controls: {
-              ...project.controls,
+              ...application.controls,
               [key]: checked,
             },
           };
@@ -272,8 +286,8 @@ export function OperatorDashboard({
   const activeApprovals = approvals.filter(
     (approval) => approval.status === "pending",
   );
-  const projectsLoaded = !loadingProjects && !projectsError;
-  const selectedProjectName = selectedProject?.name ?? "";
+  const applicationsLoaded = !loadingApplications && !applicationsError;
+  const selectedApplicationName = selectedApplication?.name ?? "";
 
   return (
     <div className="layout">
@@ -288,25 +302,27 @@ export function OperatorDashboard({
             Sign out
           </button>
         </header>
-        <h2>Projects</h2>
+        <h2>Applications</h2>
         <NewApplicationForm onCreate={onCreateApplication} />
-        {loadingProjects ? (
-          <p role="status">Loading projects...</p>
-        ) : projectsError ? (
-          <p role="alert">{projectsError}</p>
-        ) : projects.length === 0 ? (
-          <p>No projects available.</p>
+        {loadingApplications ? (
+          <p role="status">Loading applications...</p>
+        ) : applicationsError ? (
+          <p role="alert">{applicationsError}</p>
+        ) : applications.length === 0 ? (
+          <p>No applications available.</p>
         ) : (
           <ul>
-            {projects.map((project) => (
-              <li key={project.id}>
+            {applications.map((application) => (
+              <li key={application.id}>
                 <button
                   type="button"
-                  onClick={() => changeProject(project.id)}
-                  aria-label={`Select project ${project.name}`}
-                  className={project.id === selectedProjectId ? "selected" : ""}
+                  onClick={() => changeApplication(application.id)}
+                  aria-label={`Select application ${application.name}`}
+                  className={
+                    application.id === selectedApplicationId ? "selected" : ""
+                  }
                 >
-                  {project.name}
+                  {application.name}
                 </button>
               </li>
             ))}
@@ -316,16 +332,16 @@ export function OperatorDashboard({
 
       <main className="content">
         <h1>Operator Controls</h1>
-        {!projectsLoaded ? (
+        {!applicationsLoaded ? (
           <p>Loading...</p>
-        ) : !selectedProject ? (
-          <p role="status">Select a project to continue.</p>
+        ) : !selectedApplication ? (
+          <p role="status">Select an application to continue.</p>
         ) : (
           <section>
             <section className="card">
-              <h2>{selectedProject.name}</h2>
-              <p>Slug: {selectedProject.slug}</p>
-              <p>Status: {selectedProject.status}</p>
+              <h2>{selectedApplication.name}</h2>
+              <p>Slug: {selectedApplication.slug}</p>
+              <p>Status: {selectedApplication.status}</p>
               <form
                 className="budget-form"
                 onSubmit={(event) => {
@@ -362,13 +378,13 @@ export function OperatorDashboard({
                     key,
                     label,
                   }: {
-                    key: keyof ProjectControls;
+                    key: keyof ApplicationControls;
                     label: string;
                   }) => (
                     <label key={key}>
                       <input
                         type="checkbox"
-                        checked={selectedProject.controls[key]}
+                        checked={selectedApplication.controls[key]}
                         aria-label={label}
                         onChange={(event) =>
                           void onToggleControl(key, event.target.checked)
@@ -382,7 +398,7 @@ export function OperatorDashboard({
             </section>
 
             <section className="card" aria-live="polite">
-              <h3>Pending approvals for {selectedProjectName}</h3>
+              <h3>Pending approvals for {selectedApplicationName}</h3>
               {loadingApprovals ? (
                 <p role="status">Loading approvals...</p>
               ) : approvalsError ? (

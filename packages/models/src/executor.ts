@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { ProjectId } from "@lantern/contracts";
+import type { ApplicationId } from "@lantern/contracts";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
 
 export interface OutputValidator<T> {
   parse(value: unknown): T;
@@ -16,7 +17,7 @@ export type ModelBudgetReservation = {
 
 export interface ModelBudgetPort {
   reserve(input: {
-    projectId: ProjectId;
+    applicationId: ApplicationId;
     agentRunId: string;
     experimentId?: string;
     model: string;
@@ -24,15 +25,15 @@ export interface ModelBudgetPort {
     idempotencyKey: string;
   }): Promise<ModelBudgetReservation>;
   settle(
-    projectId: ProjectId,
+    applicationId: ApplicationId,
     reservationId: string,
     actualCostMicros: string,
   ): Promise<void>;
-  release(projectId: ProjectId, reservationId: string): Promise<void>;
+  release(applicationId: ApplicationId, reservationId: string): Promise<void>;
 }
 
 export interface ModelExecutionGuard {
-  assertAllowed(projectId: ProjectId): Promise<void>;
+  assertAllowed(applicationId: ApplicationId): Promise<void>;
 }
 
 export interface ResponsesClient {
@@ -62,7 +63,7 @@ export interface ResponsesClient {
 }
 
 export type StructuredModelRequest<T> = {
-  projectId: ProjectId;
+  applicationId: ApplicationId;
   agentRunId: string;
   experimentId?: string;
   idempotencyKey: string;
@@ -105,13 +106,14 @@ export class StructuredModelExecutor {
       guard: ModelExecutionGuard;
       model: string;
       price: ModelPrice;
+      logger?: LanternLogger;
     },
   ) {}
 
   async execute<T>(
     request: StructuredModelRequest<T>,
   ): Promise<StructuredModelResult<T>> {
-    await this.dependencies.guard.assertAllowed(request.projectId);
+    await this.dependencies.guard.assertAllowed(request.applicationId);
     const estimatedInput = estimatedTokens(
       `${request.instructions}\n${request.input}`,
     );
@@ -121,7 +123,7 @@ export class StructuredModelExecutor {
       this.dependencies.price,
     );
     const reservation = await this.dependencies.budget.reserve({
-      projectId: request.projectId,
+      applicationId: request.applicationId,
       agentRunId: request.agentRunId,
       ...(request.experimentId === undefined
         ? {}
@@ -130,8 +132,28 @@ export class StructuredModelExecutor {
       estimatedCostMicros: estimatedCost.toString(),
       idempotencyKey: request.idempotencyKey,
     });
+    this.dependencies.logger?.info(
+      {
+        eventType: "model.budget_reserved",
+        applicationId: request.applicationId,
+        runId: request.agentRunId,
+        model: this.dependencies.model,
+        estimatedCostMicros: estimatedCost.toString(),
+        reservationId: reservation.reservationId,
+      },
+      "Reserved model execution budget",
+    );
 
     try {
+      this.dependencies.logger?.info(
+        {
+          eventType: "model.request.started",
+          applicationId: request.applicationId,
+          runId: request.agentRunId,
+          model: this.dependencies.model,
+        },
+        "OpenAI model request started",
+      );
       const response = await this.dependencies.client.responses.create({
         model: this.dependencies.model,
         instructions: request.instructions,
@@ -139,7 +161,7 @@ export class StructuredModelExecutor {
         max_output_tokens: request.maxOutputTokens,
         store: false,
         metadata: {
-          lantern_project_id: request.projectId,
+          lantern_application_id: request.applicationId,
           lantern_request_id: randomUUID(),
         },
         text: {
@@ -165,9 +187,22 @@ export class StructuredModelExecutor {
         this.dependencies.price,
       );
       await this.dependencies.budget.settle(
-        request.projectId,
+        request.applicationId,
         reservation.reservationId,
         actualCost.toString(),
+      );
+      this.dependencies.logger?.info(
+        {
+          eventType: "model.request.completed",
+          applicationId: request.applicationId,
+          runId: request.agentRunId,
+          model: this.dependencies.model,
+          responseId: response.id,
+          inputTokens,
+          outputTokens,
+          actualCostMicros: actualCost.toString(),
+        },
+        "OpenAI model request completed",
       );
       return {
         responseId: response.id,
@@ -183,9 +218,40 @@ export class StructuredModelExecutor {
       // Known limitation: if the provider actually completed but settlement
       // failed, the spend is not recorded (no provider-side idempotency), so a
       // retry may spend twice at the provider.
-      await this.dependencies.budget.release(
-        request.projectId,
-        reservation.reservationId,
+      try {
+        await this.dependencies.budget.release(
+          request.applicationId,
+          reservation.reservationId,
+        );
+      } catch (releaseError) {
+        this.dependencies.logger?.error(
+          {
+            err: normalizeError(releaseError),
+            originalError: normalizeError(error),
+            eventType: "model.budget_release_failed",
+            applicationId: request.applicationId,
+            runId: request.agentRunId,
+            model: this.dependencies.model,
+            reservationId: reservation.reservationId,
+          },
+          "Model request and budget release both failed",
+        );
+        throw new AggregateError(
+          [normalizeError(error), normalizeError(releaseError)],
+          "Model request failed and its budget reservation could not be released",
+          { cause: releaseError },
+        );
+      }
+      this.dependencies.logger?.error(
+        {
+          err: normalizeError(error),
+          eventType: "model.request.failed",
+          applicationId: request.applicationId,
+          runId: request.agentRunId,
+          model: this.dependencies.model,
+          reservationId: reservation.reservationId,
+        },
+        "OpenAI model request failed; budget reservation released",
       );
       throw error;
     }

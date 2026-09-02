@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import request from "supertest";
 
 import {
-  OperatorProjectSchema,
+  OperatorApplicationSchema,
   type CreateApplicationRequest,
 } from "@lantern/contracts";
-import type { DatabaseClient, ProjectStore } from "@lantern/db";
+import type { DatabaseClient, ApplicationStore } from "@lantern/db";
 import { createApp } from "../src/app.js";
 
 type AuthSession = {
@@ -20,8 +20,8 @@ type AuthSession = {
   };
 };
 
-type ProjectControlRow = {
-  project_id: string;
+type ApplicationControlRow = {
+  application_id: string;
   external_actions_enabled: boolean;
   model_actions_enabled: boolean;
   publishing_enabled: boolean;
@@ -30,13 +30,13 @@ type ProjectControlRow = {
 };
 
 type FakeDatabase = {
-  projectRows: ProjectRow[];
-  controlsByProjectId: Map<string, ProjectControlRow>;
-  budgetsByProjectId: Map<string, string>;
-  shouldFailProjectsQuery: boolean;
+  applicationRows: ApplicationRow[];
+  controlsByApplicationId: Map<string, ApplicationControlRow>;
+  budgetsByApplicationId: Map<string, string>;
+  shouldFailApplicationsQuery: boolean;
 };
 
-type ProjectRow = {
+type ApplicationRow = {
   id: string;
   slug: string;
   name: string;
@@ -52,16 +52,16 @@ type ProjectRow = {
 };
 
 function applyControlPatch(
-  current: ProjectControlRow,
+  current: ApplicationControlRow,
   values: unknown[],
-): ProjectControlRow {
+): ApplicationControlRow {
   const externalActionsEnabled = values[0];
   const modelActionsEnabled = values[1];
   const publishingEnabled = values[2];
   const updatedBy = String(values[3]);
-  const projectId = String(values[4]);
-  const next: ProjectControlRow = {
-    project_id: projectId,
+  const applicationId = String(values[4]);
+  const next: ApplicationControlRow = {
+    application_id: applicationId,
     external_actions_enabled:
       externalActionsEnabled === null
         ? current.external_actions_enabled
@@ -89,23 +89,23 @@ function buildDatabase(state: FakeDatabase) {
     }
 
     if (statement.includes("select p.id::text")) {
-      if (state.shouldFailProjectsQuery) {
+      if (state.shouldFailApplicationsQuery) {
         throw new Error("database failure");
       }
-      return state.projectRows;
+      return state.applicationRows;
     }
 
-    if (statement.includes("update project_controls")) {
-      const projectId = String(values.at(-1) ?? "");
-      const current = state.controlsByProjectId.get(projectId);
+    if (statement.includes("update application_controls")) {
+      const applicationId = String(values.at(-1) ?? "");
+      const current = state.controlsByApplicationId.get(applicationId);
       if (!current) {
         return [];
       }
       const next = applyControlPatch(current, values);
-      state.controlsByProjectId.set(projectId, next);
+      state.controlsByApplicationId.set(applicationId, next);
       return [
         {
-          project_id: next.project_id,
+          application_id: next.application_id,
           external_actions_enabled: next.external_actions_enabled,
           model_actions_enabled: next.model_actions_enabled,
           publishing_enabled: next.publishing_enabled,
@@ -115,14 +115,14 @@ function buildDatabase(state: FakeDatabase) {
       ];
     }
 
-    if (statement.includes("with updated_project as")) {
+    if (statement.includes("with updated_application as")) {
       const monthlyLimitMicros = String(values[0]);
-      const projectId = String(values[1]);
-      if (!state.budgetsByProjectId.has(projectId)) return [];
-      state.budgetsByProjectId.set(projectId, monthlyLimitMicros);
+      const applicationId = String(values[1]);
+      if (!state.budgetsByApplicationId.has(applicationId)) return [];
+      state.budgetsByApplicationId.set(applicationId, monthlyLimitMicros);
       return [
         {
-          project_id: projectId,
+          application_id: applicationId,
           monthly_limit_micros: monthlyLimitMicros,
           updated_at: new Date().toISOString(),
         },
@@ -141,7 +141,7 @@ function buildDatabase(state: FakeDatabase) {
 
 describe("createApp", () => {
   const trustedOrigin = "https://trusted.example";
-  const projectId = "a1111111-1111-4111-8111-111111111111";
+  const applicationId = "a1111111-1111-4111-8111-111111111111";
   const operator = {
     session: { id: "session-1", userId: "user-1" },
     user: { id: "user-1", email: "operator@example.com", name: "Operator" },
@@ -149,10 +149,10 @@ describe("createApp", () => {
 
   it("fails startup without an authentication provider", () => {
     const database = buildDatabase({
-      projectRows: [],
-      controlsByProjectId: new Map(),
-      budgetsByProjectId: new Map(),
-      shouldFailProjectsQuery: false,
+      applicationRows: [],
+      controlsByApplicationId: new Map(),
+      budgetsByApplicationId: new Map(),
+      shouldFailApplicationsQuery: false,
     });
     expect(() =>
       createApp({ database, trustedOrigins: [trustedOrigin] }),
@@ -161,10 +161,10 @@ describe("createApp", () => {
 
   it("returns health status on /healthz without authentication", async () => {
     const database = buildDatabase({
-      projectRows: [],
-      controlsByProjectId: new Map(),
-      budgetsByProjectId: new Map(),
-      shouldFailProjectsQuery: false,
+      applicationRows: [],
+      controlsByApplicationId: new Map(),
+      budgetsByApplicationId: new Map(),
+      shouldFailApplicationsQuery: false,
     });
 
     const app = createApp({
@@ -178,12 +178,12 @@ describe("createApp", () => {
     expect(response.body).toEqual({ status: "ok" });
   });
 
-  it("returns 401 for protected GET /api/projects without session", async () => {
+  it("returns 401 for protected GET /api/applications without session", async () => {
     const database = buildDatabase({
-      projectRows: [],
-      controlsByProjectId: new Map(),
-      budgetsByProjectId: new Map(),
-      shouldFailProjectsQuery: false,
+      applicationRows: [],
+      controlsByApplicationId: new Map(),
+      budgetsByApplicationId: new Map(),
+      shouldFailApplicationsQuery: false,
     });
 
     const app = createApp({
@@ -192,17 +192,17 @@ describe("createApp", () => {
       trustedOrigins: [trustedOrigin],
     });
 
-    const response = await request(app).get("/api/projects");
+    const response = await request(app).get("/api/applications");
     expect(response.status).toBe(401);
     expect(response.body).toEqual({ error: "unauthorized" });
   });
 
-  it("returns project rows for authenticated GET /api/projects", async () => {
-    const projects = [
+  it("returns application rows for authenticated GET /api/applications", async () => {
+    const applications = [
       {
-        id: projectId,
-        slug: "project-one",
-        name: "Project One",
+        id: applicationId,
+        slug: "application-one",
+        name: "Application One",
         status: "active",
         default_monthly_budget_micros: "1000000",
         timezone: "UTC",
@@ -214,7 +214,7 @@ describe("createApp", () => {
         configuration: {
           publicHost: null,
           locale: "en",
-          productSummary: "Project summary",
+          productSummary: "Application summary",
           analytics: { ga4PropertyId: null, searchConsoleSiteUrl: null },
           contentPolicy: { allowedTopics: [], forbiddenTopics: [] },
         },
@@ -222,12 +222,12 @@ describe("createApp", () => {
     ];
 
     const database = buildDatabase({
-      projectRows: projects,
-      controlsByProjectId: new Map([
+      applicationRows: applications,
+      controlsByApplicationId: new Map([
         [
-          projectId,
+          applicationId,
           {
-            project_id: projectId,
+            application_id: applicationId,
             external_actions_enabled: true,
             model_actions_enabled: true,
             publishing_enabled: true,
@@ -236,8 +236,8 @@ describe("createApp", () => {
           },
         ],
       ]),
-      budgetsByProjectId: new Map([[projectId, "1000000"]]),
-      shouldFailProjectsQuery: false,
+      budgetsByApplicationId: new Map([[applicationId, "1000000"]]),
+      shouldFailApplicationsQuery: false,
     });
 
     const app = createApp({
@@ -246,14 +246,14 @@ describe("createApp", () => {
       trustedOrigins: [trustedOrigin],
     });
 
-    const response = await request(app).get("/api/projects");
+    const response = await request(app).get("/api/applications");
     expect(response.status).toBe(200);
     expect(response.body).toEqual({
-      projects: [
+      applications: [
         {
-          id: projectId,
-          slug: "project-one",
-          name: "Project One",
+          id: applicationId,
+          slug: "application-one",
+          name: "Application One",
           status: "active",
           defaultMonthlyBudgetMicros: "1000000",
           timezone: "UTC",
@@ -264,7 +264,7 @@ describe("createApp", () => {
             modelActionsEnabled: true,
             publishingEnabled: true,
           },
-          configuration: projects[0]?.configuration,
+          configuration: applications[0]?.configuration,
         },
       ],
     });
@@ -272,12 +272,12 @@ describe("createApp", () => {
 
   it("rejects state-changing controls requests without or untrusted Origin", async () => {
     const database = buildDatabase({
-      projectRows: [],
-      controlsByProjectId: new Map([
+      applicationRows: [],
+      controlsByApplicationId: new Map([
         [
-          projectId,
+          applicationId,
           {
-            project_id: projectId,
+            application_id: applicationId,
             external_actions_enabled: false,
             model_actions_enabled: false,
             publishing_enabled: false,
@@ -286,8 +286,8 @@ describe("createApp", () => {
           },
         ],
       ]),
-      budgetsByProjectId: new Map([[projectId, "1000000"]]),
-      shouldFailProjectsQuery: false,
+      budgetsByApplicationId: new Map([[applicationId, "1000000"]]),
+      shouldFailApplicationsQuery: false,
     });
 
     const app = createApp({
@@ -297,13 +297,13 @@ describe("createApp", () => {
     });
 
     const withNoOrigin = await request(app)
-      .patch(`/api/projects/${projectId}/controls`)
+      .patch(`/api/applications/${applicationId}/controls`)
       .send({ externalActionsEnabled: true });
     expect(withNoOrigin.status).toBe(403);
     expect(withNoOrigin.body).toEqual({ error: "untrusted_origin" });
 
     const withUntrustedOrigin = await request(app)
-      .patch(`/api/projects/${projectId}/controls`)
+      .patch(`/api/applications/${applicationId}/controls`)
       .set("Origin", "https://evil.example")
       .send({ externalActionsEnabled: true });
     expect(withUntrustedOrigin.status).toBe(403);
@@ -311,11 +311,11 @@ describe("createApp", () => {
   });
 
   it("accepts trusted-origin control updates and records operator ID", async () => {
-    const projectControls = new Map<string, ProjectControlRow>([
+    const applicationControls = new Map<string, ApplicationControlRow>([
       [
-        projectId,
+        applicationId,
         {
-          project_id: projectId,
+          application_id: applicationId,
           external_actions_enabled: false,
           model_actions_enabled: false,
           publishing_enabled: false,
@@ -326,10 +326,10 @@ describe("createApp", () => {
     ]);
 
     const database = buildDatabase({
-      projectRows: [],
-      controlsByProjectId: projectControls,
-      budgetsByProjectId: new Map([[projectId, "1000000"]]),
-      shouldFailProjectsQuery: false,
+      applicationRows: [],
+      controlsByApplicationId: applicationControls,
+      budgetsByApplicationId: new Map([[applicationId, "1000000"]]),
+      shouldFailApplicationsQuery: false,
     });
 
     const app = createApp({
@@ -339,26 +339,28 @@ describe("createApp", () => {
     });
 
     const response = await request(app)
-      .patch(`/api/projects/${projectId}/controls`)
+      .patch(`/api/applications/${applicationId}/controls`)
       .set("Origin", trustedOrigin)
       .send({ externalActionsEnabled: true });
 
     expect(response.status).toBe(200);
     expect(response.body.controls.externalActionsEnabled).toBe(true);
-    expect(projectControls.get(projectId)?.updated_by).toBe("user-1");
-    expect(projectControls.get(projectId)?.external_actions_enabled).toBe(true);
+    expect(applicationControls.get(applicationId)?.updated_by).toBe("user-1");
+    expect(
+      applicationControls.get(applicationId)?.external_actions_enabled,
+    ).toBe(true);
   });
 
-  it("updates only the selected project's monthly ceiling", async () => {
+  it("updates only the selected application's monthly ceiling", async () => {
     const budgets = new Map([
-      [projectId, "1000000"],
+      [applicationId, "1000000"],
       ["b2222222-2222-4222-8222-222222222222", "2000000"],
     ]);
     const database = buildDatabase({
-      projectRows: [],
-      controlsByProjectId: new Map(),
-      budgetsByProjectId: budgets,
-      shouldFailProjectsQuery: false,
+      applicationRows: [],
+      controlsByApplicationId: new Map(),
+      budgetsByApplicationId: budgets,
+      shouldFailApplicationsQuery: false,
     });
     const app = createApp({
       database,
@@ -367,23 +369,23 @@ describe("createApp", () => {
     });
 
     const response = await request(app)
-      .patch(`/api/projects/${projectId}/budget-limit`)
+      .patch(`/api/applications/${applicationId}/budget-limit`)
       .set("Origin", trustedOrigin)
       .send({ monthlyLimitMicros: "125500000" });
 
     expect(response.status).toBe(200);
     expect(response.body.monthlyLimitMicros).toBe("125500000");
-    expect(budgets.get(projectId)).toBe("125500000");
+    expect(budgets.get(applicationId)).toBe("125500000");
     expect(budgets.get("b2222222-2222-4222-8222-222222222222")).toBe("2000000");
   });
 
   it("creates a third application as a draft with all actions disabled", async () => {
     let createdInput: CreateApplicationRequest | null = null;
-    const projectStore: ProjectStore = {
+    const applicationStore: ApplicationStore = {
       list: async () => [],
       create: async (input) => {
         createdInput = input;
-        return OperatorProjectSchema.parse({
+        return OperatorApplicationSchema.parse({
           id: "b3333333-3333-4333-8333-333333333333",
           slug: input.slug,
           name: input.name,
@@ -405,20 +407,20 @@ describe("createApp", () => {
       updateBudgetLimit: async () => null,
     };
     const database = buildDatabase({
-      projectRows: [],
-      controlsByProjectId: new Map(),
-      budgetsByProjectId: new Map(),
-      shouldFailProjectsQuery: false,
+      applicationRows: [],
+      controlsByApplicationId: new Map(),
+      budgetsByApplicationId: new Map(),
+      shouldFailApplicationsQuery: false,
     });
     const app = createApp({
       database,
-      projectStore,
+      applicationStore,
       sessionResolver: async () => operator,
       trustedOrigins: [trustedOrigin],
     });
 
     const response = await request(app)
-      .post("/api/projects")
+      .post("/api/applications")
       .set("Origin", trustedOrigin)
       .send({
         slug: "third-app",
@@ -443,12 +445,12 @@ describe("createApp", () => {
     });
   });
 
-  it("rejects malformed project IDs with invalid_request", async () => {
+  it("rejects malformed application IDs with invalid_request", async () => {
     const database = buildDatabase({
-      projectRows: [],
-      controlsByProjectId: new Map(),
-      budgetsByProjectId: new Map(),
-      shouldFailProjectsQuery: false,
+      applicationRows: [],
+      controlsByApplicationId: new Map(),
+      budgetsByApplicationId: new Map(),
+      shouldFailApplicationsQuery: false,
     });
 
     const app = createApp({
@@ -458,7 +460,7 @@ describe("createApp", () => {
     });
 
     const response = await request(app)
-      .patch("/api/projects/not-a-uuid/controls")
+      .patch("/api/applications/not-a-uuid/controls")
       .set("Origin", trustedOrigin)
       .send({ externalActionsEnabled: true });
 
@@ -469,10 +471,10 @@ describe("createApp", () => {
 
   it("returns generic 500 on internal DB failure without leaking details", async () => {
     const database = buildDatabase({
-      projectRows: [],
-      controlsByProjectId: new Map(),
-      budgetsByProjectId: new Map(),
-      shouldFailProjectsQuery: true,
+      applicationRows: [],
+      controlsByApplicationId: new Map(),
+      budgetsByApplicationId: new Map(),
+      shouldFailApplicationsQuery: true,
     });
 
     const app = createApp({
@@ -481,7 +483,7 @@ describe("createApp", () => {
       trustedOrigins: [trustedOrigin],
     });
 
-    const response = await request(app).get("/api/projects");
+    const response = await request(app).get("/api/applications");
     expect(response.status).toBe(500);
     expect(response.body).toEqual({ error: "internal_error" });
     expect(response.body.message).toBeUndefined();

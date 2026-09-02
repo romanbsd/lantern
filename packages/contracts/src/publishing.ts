@@ -5,7 +5,7 @@ import {
   AssetIdSchema,
   ExperimentIdSchema,
   IdempotencyKeySchema,
-  ProjectIdSchema,
+  ApplicationIdSchema,
   PublicationIdSchema,
 } from "./identifiers.js";
 
@@ -21,7 +21,7 @@ export const AssetStatusSchema = z.enum([
 export const AssetSchema = z
   .object({
     id: AssetIdSchema,
-    projectId: ProjectIdSchema,
+    applicationId: ApplicationIdSchema,
     experimentId: ExperimentIdSchema,
     status: AssetStatusSchema,
     channel: z.string().min(1).max(120),
@@ -40,7 +40,7 @@ export type Asset = z.infer<typeof AssetSchema>;
 export const ApprovalSchema = z
   .object({
     id: ApprovalIdSchema,
-    projectId: ProjectIdSchema,
+    applicationId: ApplicationIdSchema,
     assetId: AssetIdSchema,
     status: z.enum(["pending", "approved", "rejected"]),
     requestedAt: IsoDateTimeSchema,
@@ -59,7 +59,7 @@ export type Approval = z.infer<typeof ApprovalSchema>;
 
 export const PublishRequestSchema = z
   .object({
-    projectId: ProjectIdSchema,
+    applicationId: ApplicationIdSchema,
     approvalId: ApprovalIdSchema,
     assetId: AssetIdSchema,
     idempotencyKey: IdempotencyKeySchema,
@@ -70,7 +70,7 @@ export type PublishRequest = z.infer<typeof PublishRequestSchema>;
 export const PublicationSchema = z
   .object({
     id: PublicationIdSchema,
-    projectId: ProjectIdSchema,
+    applicationId: ApplicationIdSchema,
     approvalId: ApprovalIdSchema,
     assetId: AssetIdSchema,
     idempotencyKey: IdempotencyKeySchema,

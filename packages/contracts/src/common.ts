@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ProjectIdSchema } from "./identifiers.js";
+import { ApplicationIdSchema } from "./identifiers.js";
 
 export const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 
@@ -8,16 +8,16 @@ export const ConfidenceSchema = z.number().min(0).max(1);
 export const RiskLevelSchema = z.enum(["low", "medium", "high", "prohibited"]);
 export type RiskLevel = z.infer<typeof RiskLevelSchema>;
 
-export const ProjectSlugSchema = z
+export const ApplicationSlugSchema = z
   .string()
   .min(2)
   .max(64)
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 
-export const ProjectSchema = z
+export const ApplicationSchema = z
   .object({
-    id: ProjectIdSchema,
-    slug: ProjectSlugSchema,
+    id: ApplicationIdSchema,
+    slug: ApplicationSlugSchema,
     name: z.string().min(1).max(120),
     status: z.enum(["draft", "active", "paused", "retired"]),
     defaultMonthlyBudgetMicros: z.string().regex(/^\d+$/),
@@ -26,17 +26,17 @@ export const ProjectSchema = z
     updatedAt: IsoDateTimeSchema,
   })
   .strict();
-export type Project = z.infer<typeof ProjectSchema>;
+export type Application = z.infer<typeof ApplicationSchema>;
 
-export const ProjectContextSchema = z
+export const ApplicationContextSchema = z
   .object({
-    projectId: ProjectIdSchema,
+    applicationId: ApplicationIdSchema,
     actorType: z.enum(["operator", "agent", "system"]),
     actorId: z.string().min(1).max(200),
     requestId: z.uuid(),
   })
   .strict();
-export type ProjectContext = z.infer<typeof ProjectContextSchema>;
+export type ApplicationContext = z.infer<typeof ApplicationContextSchema>;
 
 export const EvidenceReferenceSchema = z
   .object({

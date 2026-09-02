@@ -6,6 +6,7 @@ typescript_projects="
 packages/company-model/tsconfig.json
 packages/contracts/tsconfig.json
 packages/core/tsconfig.json
+packages/observability/tsconfig.json
 packages/db/tsconfig.json
 packages/memory/tsconfig.json
 packages/adapters/tsconfig.json

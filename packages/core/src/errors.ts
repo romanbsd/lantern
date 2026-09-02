@@ -1,20 +1,23 @@
 import type {
   BudgetScope,
   ExperimentStatus,
-  ProjectId,
+  ApplicationId,
 } from "@lantern/contracts";
 
-export class ProjectScopeError extends Error {
-  readonly expectedProjectId: ProjectId;
-  readonly actualProjectId: ProjectId;
+export class ApplicationScopeError extends Error {
+  readonly expectedApplicationId: ApplicationId;
+  readonly actualApplicationId: ApplicationId;
 
-  constructor(expectedProjectId: ProjectId, actualProjectId: ProjectId) {
+  constructor(
+    expectedApplicationId: ApplicationId,
+    actualApplicationId: ApplicationId,
+  ) {
     super(
-      `Project scope mismatch: expected ${expectedProjectId}, received ${actualProjectId}`,
+      `Application scope mismatch: expected ${expectedApplicationId}, received ${actualApplicationId}`,
     );
-    this.name = "ProjectScopeError";
-    this.expectedProjectId = expectedProjectId;
-    this.actualProjectId = actualProjectId;
+    this.name = "ApplicationScopeError";
+    this.expectedApplicationId = expectedApplicationId;
+    this.actualApplicationId = actualApplicationId;
   }
 }
 

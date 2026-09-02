@@ -11,13 +11,13 @@ import {
   HypothesisIdSchema,
   ObservationIdSchema,
   OpportunityIdSchema,
-  ProjectIdSchema,
+  ApplicationIdSchema,
 } from "./identifiers.js";
 
 export const ObservationSchema = z
   .object({
     id: ObservationIdSchema,
-    projectId: ProjectIdSchema,
+    applicationId: ApplicationIdSchema,
     observedAt: IsoDateTimeSchema,
     sourceType: z.enum([
       "ga4",
@@ -38,7 +38,7 @@ export type Observation = z.infer<typeof ObservationSchema>;
 export const OpportunitySchema = z
   .object({
     id: OpportunityIdSchema,
-    projectId: ProjectIdSchema,
+    applicationId: ApplicationIdSchema,
     observedAt: IsoDateTimeSchema,
     observationIds: z.array(ObservationIdSchema).min(1),
     audience: z.string().min(1).max(500),
@@ -56,7 +56,7 @@ export type Opportunity = z.infer<typeof OpportunitySchema>;
 export const HypothesisSchema = z
   .object({
     id: HypothesisIdSchema,
-    projectId: ProjectIdSchema,
+    applicationId: ApplicationIdSchema,
     opportunityIds: z.array(OpportunityIdSchema).min(1),
     statement: z.string().min(1).max(2_000),
     falsificationCondition: z.string().min(1).max(2_000),
@@ -91,7 +91,7 @@ export type ExperimentDecision = z.infer<typeof ExperimentDecisionSchema>;
 export const ExperimentSchema = z
   .object({
     id: ExperimentIdSchema,
-    projectId: ProjectIdSchema,
+    applicationId: ApplicationIdSchema,
     hypothesisId: HypothesisIdSchema,
     title: z.string().min(1).max(500),
     status: ExperimentStatusSchema,

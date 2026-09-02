@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@lantern/company-model": "workspace:*",
+    "@lantern/observability": "workspace:*",
     "zod": "^4.5.4"
   },
   "devDependencies": {

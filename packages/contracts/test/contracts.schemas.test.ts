@@ -9,10 +9,10 @@ import {
   PublishRequestSchema,
   SharedPatternSchema,
   MoneyMicrosSchema,
-  ProjectSchema,
+  ApplicationSchema,
 } from "../src/index.js";
 
-const projectId = "550e8400-e29b-41d4-a716-446655440000";
+const applicationId = "550e8400-e29b-41d4-a716-446655440000";
 const experimentId = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
 const approvalId = "7ba7b810-9dad-11d1-80b4-00c04fd430c8";
 const assetId = "8fa7b810-9dad-11d1-80b4-00c04fd430c8";
@@ -23,9 +23,9 @@ const now = "2026-01-01T00:00:00.000Z";
 
 describe("strict schema contracts", () => {
   it("rejects unknown fields", () => {
-    const validProject = {
-      id: projectId,
-      slug: "sample-project",
+    const validApplication = {
+      id: applicationId,
+      slug: "sample-application",
       name: "Sample",
       status: "active",
       defaultMonthlyBudgetMicros: "1000",
@@ -35,11 +35,11 @@ describe("strict schema contracts", () => {
     };
 
     const invalid = {
-      ...validProject,
+      ...validApplication,
       unknownField: "nope",
     };
 
-    const result = ProjectSchema.safeParse(invalid);
+    const result = ApplicationSchema.safeParse(invalid);
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error.issues[0]?.code).toBe("unrecognized_keys");
@@ -98,9 +98,9 @@ describe("dynamic application contracts", () => {
 });
 
 describe("budget invariants", () => {
-  it("enforces portfolio versus project budget projectId rules", () => {
+  it("enforces portfolio versus application budget applicationId rules", () => {
     const portfolioScope = BudgetLimitSchema.safeParse({
-      projectId: projectId,
+      applicationId: applicationId,
       scope: "portfolio",
       scopeId: "portfolio",
       monthlyLimitMicros: "1000",
@@ -110,15 +110,15 @@ describe("budget invariants", () => {
     });
     expect(portfolioScope.success).toBe(false);
     if (portfolioScope.success) return;
-    expect(portfolioScope.error.issues[0]?.path).toEqual(["projectId"]);
+    expect(portfolioScope.error.issues[0]?.path).toEqual(["applicationId"]);
     expect(portfolioScope.error.issues[0]?.message).toBe(
-      "Portfolio limits cannot belong to a project",
+      "Portfolio limits cannot belong to an application",
     );
 
     const nonPortfolioScope = BudgetLimitSchema.safeParse({
-      projectId: null,
-      scope: "project",
-      scopeId: "project",
+      applicationId: null,
+      scope: "application",
+      scopeId: "application",
       monthlyLimitMicros: "1000",
       warningPercent: 80,
       enabled: true,
@@ -126,15 +126,15 @@ describe("budget invariants", () => {
     });
     expect(nonPortfolioScope.success).toBe(false);
     if (nonPortfolioScope.success) return;
-    expect(nonPortfolioScope.error.issues[0]?.path).toEqual(["projectId"]);
+    expect(nonPortfolioScope.error.issues[0]?.path).toEqual(["applicationId"]);
     expect(nonPortfolioScope.error.issues[0]?.message).toBe(
-      "Non-portfolio limits require a project",
+      "Non-portfolio limits require an application",
     );
   });
 
   it("accepts matching portfolio and non-portfolio budget shapes", () => {
     const portfolio = BudgetLimitSchema.safeParse({
-      projectId: null,
+      applicationId: null,
       scope: "portfolio",
       scopeId: "global",
       monthlyLimitMicros: "1000",
@@ -144,16 +144,16 @@ describe("budget invariants", () => {
     });
     expect(portfolio.success).toBe(true);
 
-    const project = BudgetLimitSchema.safeParse({
-      projectId,
-      scope: "project",
-      scopeId: projectId,
+    const application = BudgetLimitSchema.safeParse({
+      applicationId,
+      scope: "application",
+      scopeId: applicationId,
       monthlyLimitMicros: "1000",
       warningPercent: 80,
       enabled: true,
       updatedAt: now,
     });
-    expect(project.success).toBe(true);
+    expect(application.success).toBe(true);
   });
 });
 
@@ -161,7 +161,7 @@ describe("Opportunity schema", () => {
   it("requires observationIds to be non-empty", () => {
     const opportunity = OpportunitySchema.safeParse({
       id: opportunityId,
-      projectId,
+      applicationId,
       observedAt: now,
       observationIds: [],
       audience: "new users",
@@ -184,7 +184,7 @@ describe("Experiment schema", () => {
   it("requires autonomy level to be exactly L1", () => {
     const base = {
       id: experimentId,
-      projectId,
+      applicationId,
       hypothesisId,
       title: "Checkout copy",
       status: "running",
@@ -219,7 +219,7 @@ describe("Experiment schema", () => {
   it("accepts only L1 experiments and known statuses", () => {
     const valid = {
       id: experimentId,
-      projectId,
+      applicationId,
       hypothesisId,
       title: "Checkout copy",
       status: "approved",
@@ -311,24 +311,24 @@ describe("Evidence schema", () => {
 describe("PublishRequest schema", () => {
   it("requires all fields and rejects missing values", () => {
     const base = {
-      projectId,
+      applicationId,
       approvalId,
       assetId,
       idempotencyKey: "idem-key-001122334455",
     };
 
-    const missingProject = PublishRequestSchema.safeParse({
+    const missingApplication = PublishRequestSchema.safeParse({
       approvalId,
       assetId,
       idempotencyKey: base.idempotencyKey,
     });
-    expect(missingProject.success).toBe(false);
-    if (missingProject.success) return;
-    expect(missingProject.error.issues[0]?.path).toEqual(["projectId"]);
-    expect(missingProject.error.issues[0]?.code).toBe("invalid_type");
+    expect(missingApplication.success).toBe(false);
+    if (missingApplication.success) return;
+    expect(missingApplication.error.issues[0]?.path).toEqual(["applicationId"]);
+    expect(missingApplication.error.issues[0]?.code).toBe("invalid_type");
 
     const missingAsset = PublishRequestSchema.safeParse({
-      projectId,
+      applicationId,
       approvalId,
       idempotencyKey: base.idempotencyKey,
     });
@@ -337,7 +337,7 @@ describe("PublishRequest schema", () => {
     expect(missingAsset.error.issues[0]?.path).toEqual(["assetId"]);
 
     const missingApproval = PublishRequestSchema.safeParse({
-      projectId,
+      applicationId,
       assetId,
       idempotencyKey: base.idempotencyKey,
     });
@@ -346,7 +346,7 @@ describe("PublishRequest schema", () => {
     expect(missingApproval.error.issues[0]?.path).toEqual(["approvalId"]);
 
     const missingIdempotency = PublishRequestSchema.safeParse({
-      projectId,
+      applicationId,
       approvalId,
       assetId,
     });
@@ -365,7 +365,7 @@ describe("SharedPattern schema", () => {
   it("requires minimumSampleMet and prohibitedFieldsRemoved to be true", () => {
     const base = {
       id: sharedPatternId,
-      sourceProjectId: projectId,
+      sourceApplicationId: applicationId,
       sourceExperimentIds: [experimentId],
       category: "hook",
       statement: "Pattern statement",

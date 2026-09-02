@@ -1,6 +1,9 @@
 # Native Ubuntu 24.04 deployment
 
-Lantern runs as two unprivileged loopback services behind an existing Nginx installation. PostgreSQL and object storage are external state. Docker is not required; the same environment variables, health checks, artifacts, and external-state boundaries are suitable for later containers.
+Lantern runs as three unprivileged loopback services (server, worker, and CMS)
+behind an existing Nginx installation. PostgreSQL and object storage are
+external state. Docker is not required; the same environment variables, health
+checks, artifacts, and external-state boundaries are suitable for containers.
 
 ## Docker Compose option
 
@@ -14,15 +17,15 @@ cp .env.compose.example .env.compose
 docker compose --env-file .env.compose up --build
 ```
 
-Compose passes `OPENAI_API_KEY` only to the Lantern server process. It is neither a Docker build argument nor copied into an image layer.
+Compose passes `OPENAI_API_KEY` only to the Lantern worker process. It is neither a Docker build argument nor copied into an image layer.
 
-Additional public applications can be routed without a source-code edit by setting `LANTERN_PUBLIC_HOSTS_JSON` to a JSON object whose keys are hostnames and values are project slugs, for example `{"spore.example.com":"spore","mycologist.example.com":"mycologist","third.example.org":"third-app"}`. Keep the mapping aligned with the application's stored `publicHost`; automatic control-database-to-CMS synchronization is deliberately deferred.
+Additional public applications can be routed without a source-code edit by setting `LANTERN_PUBLIC_HOSTS_JSON` to a JSON object whose keys are hostnames and values are application slugs, for example `{"spore.example.com":"spore","mycologist.example.com":"mycologist","third.example.org":"third-app"}`. Keep the mapping aligned with the application's stored `publicHost`; automatic control-database-to-CMS synchronization is deliberately deferred.
 
 `PAYLOAD_DB_PUSH=true` is provided only as a convenient first-run/development bootstrap because this repository does not yet contain a reviewed Payload migration set. Before a VPS production launch, generate and review Payload migrations, set `PAYLOAD_DB_PUSH=false`, set `NODE_ENV=production`, use an HTTPS `LANTERN_PUBLIC_URL`, terminate TLS in a host reverse proxy, and pin base images by digest. Back up both named volumes/databases before upgrades.
 
 ## Host prerequisites
 
-- Ubuntu 24.04, Node.js 26, pnpm 9.15.4, Python 3.12, PostgreSQL client tools, AWS CLI, and Nginx.
+- Ubuntu 24.04, Node.js 26, pnpm 11.25.0, Python 3.12, PostgreSQL client tools, AWS CLI, and Nginx.
 - A `lantern` system user with no login shell.
 - `/opt/lantern/releases`, `/opt/lantern/current`, `/etc/lantern`, `/var/lib/lantern`, and `/var/lib/lantern/backups`, owned as narrowly as their purpose permits.
 - Separate PostgreSQL databases and roles for the control plane and Payload. `server.env`, `cms.env`, and `backup.env` must be owned by `root:lantern` and mode `0640`.
@@ -33,7 +36,17 @@ Additional public applications can be routed without a source-code edit by setti
 2. Install production Node dependencies from the frozen lockfile and create the Python 3.12 virtual environment from `requirements/analytics.txt`.
 3. Build all TypeScript packages, the operator UI, and the Payload app during release preparation, not in the service startup path. The Payload build runs `scripts/package-cms.sh`, which copies Next's static and public assets into the standalone tree expected by `lantern-cms.service`.
 4. Back up both databases. Run the control migration with `DATABASE_URL=... pnpm --filter @lantern/db migrate`, then run reviewed Payload migrations against `PAYLOAD_DATABASE_URL`.
-5. Atomically update `/opt/lantern/current`, restart `lantern-cms` and `lantern-server`, and verify `http://127.0.0.1:3210/healthz` plus one authenticated read.
+
+> **Schema migrations are immutable and applied once by filename.** Earlier
+> releases created `projects`/`project_controls`/`project_configurations` and
+> `project_id` columns; those files were since rewritten in place as
+> `applications`/`application_id` with no forward migration. There is no
+> in-place upgrade path from the pre-`applications` schema: if a control
+> database was ever migrated by an older release, drop and re-migrate it (or
+> restore from a backup taken before that release). This does not affect a
+> fresh install.
+
+5. Atomically update `/opt/lantern/current`, restart `lantern-cms`, `lantern-worker`, and `lantern-server`, then verify server port 3210, worker port 3212, and one authenticated read.
 6. Roll back by restoring the prior release link. Restore a database only when the migration release notes explicitly require it.
 
 ## Common commands
@@ -49,9 +62,56 @@ Lantern reuses OpenSoul's Better Auth email/password integration. Temporarily se
 
 Payload uses its built-in authentication. Create a loopback-only Payload user, enable an API key for that user, and place only that key in `PAYLOAD_API_KEY`. Lantern authenticates as `users API-Key <key>`; Payload's admin/API routes are never exposed by Nginx.
 
-`OPENAI_API_KEY` belongs in `/etc/lantern/server.env` and is read directly from the service process environment. Do not put it in product packs, the database, the operator UI, or command arguments. Keep `LANTERN_OPENAI_MODEL` and the reviewed per-token price variables in the same root-owned environment file so budget reconciliation reflects the deployed model.
+`OPENAI_API_KEY` belongs in `/etc/lantern/worker.env` and is read directly from the worker process environment. Do not put it in product packs, the database, the operator UI, or command arguments. Keep `LANTERN_OPENAI_MODEL` and the reviewed per-token price variables in the same root-owned environment file so budget reconciliation reflects the deployed model.
 
 New applications created in the operator UI are drafts with model, publishing, and analytics controls disabled. Creating the record does not provision provider credentials or manufacture a safe product policy; review those separately before activation.
+
+## Logs and audit operations
+
+Set `LANTERN_LOG_LEVEL=info` in all three service environment files and keep
+`OPENAI_LOG=warn` in `worker.env` unless temporarily diagnosing the SDK. Lantern
+emits JSON only to stdout/stderr. The supplied units send those streams to the
+journal with stable identifiers and rate limits:
+
+```sh
+journalctl -u lantern-server -u lantern-worker -u lantern-cms -f -o cat
+journalctl SYSLOG_IDENTIFIER=lantern-worker --since today -o cat
+```
+
+Configure journal retention at the host level; for example, create
+`/etc/systemd/journald.conf.d/lantern.conf` with reviewed capacity values:
+
+```ini
+[Journal]
+SystemMaxUse=1G
+SystemKeepFree=2G
+MaxRetentionSec=14day
+Compress=yes
+```
+
+Restarting `systemd-journald` applies the setting. Size these limits for the
+VPS and connect a journal/stdout shipper plus alerts before production if local
+retention is insufficient. Do not configure the Node processes to write their
+own log files; that would bypass the host's rotation and permission controls.
+
+For Docker, every Compose service uses the rotating `local` driver. Defaults
+are 20 MiB times five files per container; set `LANTERN_LOG_MAX_SIZE` and
+`LANTERN_LOG_MAX_FILES` in `.env.compose`, then recreate containers. Inspect
+with `./scripts/docker-local.sh logs worker`.
+
+Durable high-value audit events live in `audit_events`, not in the journal.
+They are searchable through the authenticated `/api/audit-events` route or:
+
+```sh
+DATABASE_URL=postgresql://... ./scripts/audit-search.sh "budget exceeded" 50
+DATABASE_URL=postgresql://... LANTERN_AUDIT_RETENTION_DAYS=180 ./scripts/audit-retention.sh
+```
+
+The worker performs the configured retention pass at startup and every 24
+hours. Monitor `audit.retention.failed`, `audit.write_failed`, process-fatal,
+HTTP 5xx, dead-letter, queue warning, model failure, and publication failure
+event types. PostgreSQL audit search complements operational logs; it does not
+replace them, so database outages remain diagnosable.
 
 ## Backup and restore
 

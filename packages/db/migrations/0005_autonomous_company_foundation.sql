@@ -22,23 +22,23 @@ CREATE TABLE companies (
 INSERT INTO companies (id, slug, name, status)
 VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'lantern', 'Lantern', 'active');
 
-ALTER TABLE projects
+ALTER TABLE applications
   ADD COLUMN company_id uuid REFERENCES companies(id) ON DELETE RESTRICT,
-  ADD COLUMN opensoul_project_id text;
-UPDATE projects
+  ADD COLUMN opensoul_application_id text;
+UPDATE applications
 SET company_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 WHERE company_id IS NULL;
-ALTER TABLE projects ALTER COLUMN company_id SET NOT NULL;
-ALTER TABLE projects ALTER COLUMN company_id
+ALTER TABLE applications ALTER COLUMN company_id SET NOT NULL;
+ALTER TABLE applications ALTER COLUMN company_id
   SET DEFAULT 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-CREATE UNIQUE INDEX projects_opensoul_project_unique
-  ON projects (company_id, opensoul_project_id)
-  WHERE opensoul_project_id IS NOT NULL;
+CREATE UNIQUE INDEX applications_opensoul_application_unique
+  ON applications (company_id, opensoul_application_id)
+  WHERE opensoul_application_id IS NOT NULL;
 
 CREATE TABLE agent_runs (
   id uuid PRIMARY KEY,
   company_id uuid NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
-  application_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  application_id uuid NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
   parent_run_id uuid REFERENCES agent_runs(id) ON DELETE SET NULL,
   role text NOT NULL,
   capability text NOT NULL,
@@ -72,7 +72,7 @@ CREATE INDEX agent_runs_parent_idx ON agent_runs (parent_run_id);
 CREATE TABLE agent_messages (
   id uuid PRIMARY KEY,
   company_id uuid NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
-  application_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  application_id uuid NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
   run_id uuid NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
   sender text NOT NULL,
   recipient text NOT NULL,
@@ -100,7 +100,7 @@ CREATE INDEX agent_messages_run_created_idx
 CREATE TABLE memory_records (
   id uuid PRIMARY KEY,
   company_id uuid NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
-  application_id uuid REFERENCES projects(id) ON DELETE CASCADE,
+  application_id uuid REFERENCES applications(id) ON DELETE CASCADE,
   memory_class memory_class NOT NULL,
   scope memory_scope NOT NULL,
   scope_id text,
@@ -153,7 +153,7 @@ CREATE TABLE adapter_manifests (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   adapter_id text NOT NULL,
   adapter_version text NOT NULL,
-  application_id uuid REFERENCES projects(id) ON DELETE CASCADE,
+  application_id uuid REFERENCES applications(id) ON DELETE CASCADE,
   manifest jsonb NOT NULL,
   manifest_sha256 text NOT NULL CHECK (manifest_sha256 ~ '^[a-f0-9]{64}$'),
   enabled boolean NOT NULL DEFAULT false,
