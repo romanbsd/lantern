@@ -3,6 +3,7 @@ import { parseCompanyDefinition } from "@lantern/company-model";
 import type { Sql } from "postgres";
 import {
   DefaultMemoryRetentionPolicy,
+  MemoryPolicyError,
   assertMemoryRetentionAllowed,
   type MemoryRetentionPolicy,
 } from "./policy.js";
@@ -57,8 +58,12 @@ export class PostgresCompanyMemory implements CompanyMemory {
     );
     await this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction as unknown as Sql;
-      await insertMemory(transaction, parsed);
-      await enqueueMemoryOperation(transaction, parsed.id, "retain", {});
+      const inserted = await insertMemory(transaction, parsed);
+      if (inserted) {
+        await linkEvidence(transaction, parsed);
+        await enqueueMemoryOperation(transaction, parsed.id, "retain", {});
+        await insertMemoryEvent(transaction, parsed, "memory.retained");
+      }
     });
     return parsed;
   }
@@ -86,13 +91,13 @@ export class PostgresCompanyMemory implements CompanyMemory {
          AND (${query.memoryClass ?? null}::memory_class IS NULL OR m.memory_class = ${query.memoryClass ?? null}::memory_class)
          AND (${query.scope ?? null}::memory_scope IS NULL OR m.scope = ${query.scope ?? null}::memory_scope)
          AND (${query.scopeId ?? null}::text IS NULL OR m.scope_id = ${query.scopeId ?? null})
-         AND m.sensitivity = ANY(${permitted}::data_sensitivity[])
+         AND m.sensitivity = ANY(${this.sql.array([...permitted])}::data_sensitivity[])
          AND m.invalidated_at IS NULL
          AND m.valid_from <= ${temporal}
          AND (m.valid_until IS NULL OR m.valid_until > ${temporal})
          AND NOT EXISTS (
            SELECT 1 FROM memory_records newer
-            WHERE newer.supersedes_id = m.id AND newer.invalidated_at IS NULL
+            WHERE newer.supersedes_id = m.id
          )
        ORDER BY m.confidence DESC, m.valid_from DESC, m.id
        LIMIT ${limit}
@@ -148,10 +153,14 @@ export class PostgresCompanyMemory implements CompanyMemory {
           "A memory cannot supersede a record from another scope",
         );
       }
-      await insertMemory(transaction, parsed);
-      await enqueueMemoryOperation(transaction, parsed.id, "supersede", {
-        previousId,
-      });
+      const inserted = await insertMemory(transaction, parsed);
+      if (inserted) {
+        await linkEvidence(transaction, parsed);
+        await enqueueMemoryOperation(transaction, parsed.id, "supersede", {
+          previousId,
+        });
+        await insertMemoryEvent(transaction, parsed, "memory.superseded");
+      }
     });
     return parsed;
   }
@@ -171,6 +180,31 @@ export class PostgresCompanyMemory implements CompanyMemory {
       await enqueueMemoryOperation(transaction, memoryId, "invalidate", {
         reason,
       });
+      const record = await transaction<
+        Array<{
+          company_id: string;
+          application_id: string | null;
+          trace_id: string;
+          correlation_id: string | null;
+        }>
+      >`
+        SELECT company_id, application_id, trace_id, correlation_id
+          FROM memory_records WHERE id = ${memoryId}
+      `;
+      const current = record[0];
+      if (current) {
+        await transaction`
+          INSERT INTO company_events (
+            company_id, application_id, event_type, aggregate_type,
+            aggregate_id, idempotency_key, payload
+          ) VALUES (
+            ${current.company_id}, ${current.application_id}, 'memory.invalidated',
+            'memory_record', ${memoryId}, ${`${memoryId}:invalidate`},
+            ${transaction.json(toJsonValue({ reason }))}
+          )
+          ON CONFLICT (company_id, event_type, idempotency_key) DO NOTHING
+        `;
+      }
     });
   }
 
@@ -193,8 +227,8 @@ export class PostgresCompanyMemory implements CompanyMemory {
   }
 }
 
-async function insertMemory(sql: Sql, record: MemoryRecord): Promise<void> {
-  await sql`
+async function insertMemory(sql: Sql, record: MemoryRecord): Promise<boolean> {
+  const inserted = await sql<Array<{ id: string }>>`
     INSERT INTO memory_records (
       id, company_id, application_id, memory_class, scope, scope_id,
       sensitivity, content, confidence, valid_from, valid_until,
@@ -210,6 +244,84 @@ async function insertMemory(sql: Sql, record: MemoryRecord): Promise<void> {
       ${record.correlationId}, ${record.createdBy.kind}, ${record.createdBy.id},
       ${record.createdAt}
     )
+    ON CONFLICT (id) DO NOTHING
+    RETURNING id
+  `;
+  if (inserted[0]) return true;
+  const existing = await sql<
+    Array<{
+      company_id: string;
+      application_id: string | null;
+      content: string;
+      evidence_ids: string[];
+    }>
+  >`
+    SELECT company_id, application_id, content, evidence_ids
+      FROM memory_records WHERE id = ${record.id}
+  `;
+  const current = existing[0];
+  if (
+    current?.company_id !== record.companyId ||
+    current.application_id !== record.applicationId ||
+    current.content !== record.content ||
+    JSON.stringify(current.evidence_ids) !== JSON.stringify(record.evidenceIds)
+  ) {
+    throw new MemoryPolicyError(
+      `Memory ${record.id} already exists with different content or scope`,
+    );
+  }
+  return false;
+}
+
+async function linkEvidence(sql: Sql, record: MemoryRecord): Promise<void> {
+  if (record.evidenceIds.length === 0) return;
+  const linked = await sql<Array<{ evidence_id: string }>>`
+    INSERT INTO memory_evidence (memory_id, evidence_id)
+    SELECT ${record.id}, id
+     FROM evidence_records
+     WHERE company_id = ${record.companyId}
+       AND (${record.applicationId}::uuid IS NULL OR application_id = ${record.applicationId})
+       AND id = ANY(${sql.array([...record.evidenceIds])}::uuid[])
+    ON CONFLICT DO NOTHING
+    RETURNING evidence_id
+  `;
+  const existing = await sql<Array<{ evidence_id: string }>>`
+    SELECT evidence_id FROM memory_evidence WHERE memory_id = ${record.id}
+  `;
+  const linkedIds = new Set([
+    ...linked.map((row) => row.evidence_id),
+    ...existing.map((row) => row.evidence_id),
+  ]);
+  const missing = record.evidenceIds.filter((id) => !linkedIds.has(id));
+  if (missing.length > 0) {
+    throw new MemoryPolicyError(
+      `Memory evidence is missing from application scope: ${missing.join(", ")}`,
+    );
+  }
+}
+
+async function insertMemoryEvent(
+  sql: Sql,
+  record: MemoryRecord,
+  eventType: "memory.retained" | "memory.superseded",
+): Promise<void> {
+  await sql`
+    INSERT INTO company_events (
+      company_id, application_id, run_id, event_type, aggregate_type,
+      aggregate_id, idempotency_key, payload, occurred_at
+    ) VALUES (
+      ${record.companyId}, ${record.applicationId}, ${record.causationId},
+      ${eventType}, 'memory_record', ${record.id}, ${record.id},
+      ${sql.json(
+        toJsonValue({
+          memoryClass: record.memoryClass,
+          evidenceIds: record.evidenceIds,
+          confidence: record.confidence,
+        }),
+      )},
+      ${record.createdAt}
+    )
+    ON CONFLICT (company_id, event_type, idempotency_key) DO NOTHING
   `;
 }
 

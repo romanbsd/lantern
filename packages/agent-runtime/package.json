@@ -18,6 +18,7 @@
     "@lantern/company-model": "workspace:*",
     "@lantern/contracts": "workspace:*",
     "@lantern/db": "workspace:*",
+    "@lantern/memory": "workspace:*",
     "@lantern/models": "workspace:*",
     "@lantern/observability": "workspace:*",
     "pg-boss": "^12.29.0",

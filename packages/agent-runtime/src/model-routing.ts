@@ -11,6 +11,11 @@ export const marketingCapabilities = [
 export type MarketingCapability = (typeof marketingCapabilities)[number];
 export type MarketingModelClass = "default" | "large";
 
+// Aggregate of every registered capability provider. HTTP layer validates
+// against this instead of a single provider's list, so adding a provider here
+// extends the accepted run-capability set without touching the router.
+export const knownCapabilities = [...marketingCapabilities] as const;
+
 const largeModelCapabilities = new Set<MarketingCapability>([
   "marketing.strategy",
   "marketing.quality",

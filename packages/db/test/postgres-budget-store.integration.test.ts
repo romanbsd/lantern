@@ -177,7 +177,14 @@ if (!testDatabaseUrl) {
       await sql.unsafe(`CREATE SCHEMA ${quoteIdent(schemaName)}`);
       await setSearchPath(sql);
 
-      await sql.unsafe(migrationSql);
+      // Migration files share one test database across parallel suites and
+      // CREATE EXTENSION is not atomic under concurrency; serialize application.
+      await sql.unsafe(`SELECT pg_advisory_lock(724651987)`);
+      try {
+        await sql.unsafe(migrationSql);
+      } finally {
+        await sql.unsafe(`SELECT pg_advisory_unlock(724651987)`);
+      }
       await setSearchPath(sql);
 
       await createApplication(sql, applicationId1);

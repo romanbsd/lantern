@@ -1,0 +1,249 @@
+import { describe, expect, it, vi } from "vitest";
+import type {
+  AgentResult,
+  ExternalAction,
+  MemoryRecord,
+  Run,
+} from "@lantern/company-model";
+import type {
+  PostgresEvidenceStore,
+  PostgresExternalActionStore,
+} from "@lantern/db";
+import type { CompanyMemory } from "@lantern/memory";
+import { AgentResultProcessor, NonRetryableAgentError } from "../src/index.js";
+
+const evidenceId = "55555555-5555-4555-8555-555555555555";
+
+const marketingRiskPolicy = (capability: string): number =>
+  capability === "analytics.read" ? 0 : 2;
+
+function harness(
+  riskPolicy: (capability: string) => number = marketingRiskPolicy,
+) {
+  const retained: MemoryRecord[] = [];
+  const propose = vi.fn(
+    async (action: ExternalAction): Promise<ExternalAction> => action,
+  );
+  const requireAll = vi.fn<
+    (applicationId: string, ids: readonly string[]) => Promise<void>
+  >(async () => undefined);
+  const retain = vi.fn(async (record: MemoryRecord): Promise<MemoryRecord> => {
+    retained.push(record);
+    return record;
+  });
+  const recall = vi.fn(async () => retained);
+  const actions = { propose };
+  const evidence = { requireAll };
+  const memory: CompanyMemory = {
+    retain,
+    recall,
+    reflect: vi.fn(),
+    supersede: vi.fn(),
+    invalidate: vi.fn(),
+    rebuild: vi.fn(),
+  };
+  return {
+    actions,
+    evidence,
+    memory,
+    retain,
+    recall,
+    processor: new AgentResultProcessor(
+      actions as unknown as PostgresExternalActionStore,
+      evidence as unknown as PostgresEvidenceStore,
+      memory,
+      () => new Date("2026-09-02T12:00:00Z"),
+      riskPolicy,
+    ),
+  };
+}
+
+describe("AgentResultProcessor", () => {
+  it("materializes deterministic actions, exact-digest approvals, and memories", async () => {
+    const { processor, actions, evidence, retain } = harness();
+    const report = await processor.process(sampleRun(), sampleResult(), {
+      responseId: "resp-1",
+      model: "gpt-5-mini",
+    });
+
+    expect(report).toEqual({ proposedActions: 2, retainedMemories: 1 });
+    expect(actions.propose).toHaveBeenCalledTimes(2);
+    expect(actions.propose.mock.calls[0]?.[0]).toMatchObject({
+      status: "proposed",
+      approvalId: null,
+      requestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(actions.propose.mock.calls[1]?.[0]).toMatchObject({
+      status: "pending_approval",
+      approvalId: expect.any(String),
+    });
+    expect(evidence.requireAll).toHaveBeenCalledWith(
+      sampleRun().applicationId,
+      [evidenceId],
+    );
+    expect(retain).toHaveBeenCalledWith(
+      expect.objectContaining({
+        memoryClass: "semantic",
+        causationId: sampleRun().id,
+        evidenceIds: [evidenceId],
+      }),
+    );
+  });
+
+  it("turns policy failures into non-retryable execution failures", async () => {
+    const { processor, actions } = harness();
+    const invalid = {
+      ...sampleResult(),
+      memoryCandidates: [
+        {
+          memoryClass: "semantic" as const,
+          content: "Unsupported assertion",
+          confidence: 0.5,
+          evidenceIds: [],
+        },
+      ],
+    };
+
+    await expect(
+      processor.process(sampleRun(), invalid, {
+        responseId: "resp-2",
+        model: "gpt-5-mini",
+      }),
+    ).rejects.toBeInstanceOf(NonRetryableAgentError);
+    expect(actions.propose).not.toHaveBeenCalled();
+  });
+
+  it("raises model risk to the deterministic floor instead of trusting the model", async () => {
+    const { processor, actions } = harness();
+    const understated = {
+      ...sampleResult(),
+      proposedActions: [
+        {
+          capability: "social.publish",
+          riskClass: 0,
+          request: { text: "Understated risk" },
+        },
+      ],
+    };
+
+    const report = await processor.process(sampleRun(), understated, {
+      responseId: "resp-3",
+      model: "gpt-5-mini",
+    });
+
+    expect(report.proposedActions).toBe(1);
+    expect(actions.propose.mock.calls[0]?.[0]).toMatchObject({
+      capability: "social.publish",
+      riskClass: 2,
+      status: "pending_approval",
+      approvalId: expect.any(String),
+    });
+  });
+
+  it("fails closed for capabilities with no deterministic risk mapping", async () => {
+    const { processor, actions } = harness(() => 2);
+    const invented = {
+      ...sampleResult(),
+      proposedActions: [
+        {
+          capability: "admin.self.promote",
+          riskClass: 0,
+          request: { grant: "admin" },
+        },
+      ],
+    };
+
+    await processor.process(sampleRun(), invented, {
+      responseId: "resp-4",
+      model: "gpt-5-mini",
+    });
+
+    expect(actions.propose.mock.calls[0]?.[0]).toMatchObject({
+      riskClass: 2,
+      status: "pending_approval",
+      approvalId: expect.any(String),
+    });
+  });
+
+  it("rejects risk classes outside the supported range", async () => {
+    const { processor, actions } = harness();
+    const invalid = {
+      ...sampleResult(),
+      proposedActions: [
+        {
+          capability: "social.publish",
+          riskClass: 5,
+          request: { text: "Out of range" },
+        },
+      ],
+    };
+
+    await expect(
+      processor.process(sampleRun(), invalid, {
+        responseId: "resp-5",
+        model: "gpt-5-mini",
+      }),
+    ).rejects.toBeInstanceOf(NonRetryableAgentError);
+    expect(actions.propose).not.toHaveBeenCalled();
+  });
+
+  it("recalls only memory scoped by the run", async () => {
+    const { processor, recall } = harness();
+    await processor.recallForRun(sampleRun());
+    expect(recall).toHaveBeenCalledWith({
+      companyId: sampleRun().companyId,
+      applicationId: sampleRun().applicationId,
+      includeCompanyMemory: false,
+      permittedSensitivity: ["public", "internal", "confidential"],
+      limit: 20,
+    });
+  });
+});
+
+function sampleResult(): AgentResult {
+  return {
+    summary: "Prepared a bounded campaign",
+    artifacts: [],
+    proposedActions: [
+      { capability: "analytics.read", riskClass: 0, request: { range: "7d" } },
+      {
+        capability: "social.publish",
+        riskClass: 2,
+        request: { text: "Hello" },
+      },
+    ],
+    memoryCandidates: [
+      {
+        memoryClass: "semantic",
+        content: "The onboarding page had the strongest conversion rate.",
+        confidence: 0.9,
+        evidenceIds: [evidenceId],
+      },
+    ],
+  };
+}
+
+function sampleRun(): Run {
+  return {
+    id: "22222222-2222-4222-8222-222222222222",
+    type: "run",
+    schemaVersion: "1.0.0",
+    companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    applicationId: "11111111-1111-4111-8111-111111111111",
+    createdAt: "2026-09-02T10:00:00Z",
+    createdBy: { kind: "human", id: "operator-1" },
+    traceId: "44444444-4444-4444-8444-444444444444",
+    causationId: null,
+    correlationId: "22222222-2222-4222-8222-222222222222",
+    provenance: [],
+    role: "marketing-director",
+    capability: "marketing.plan",
+    status: "running",
+    input: {},
+    output: null,
+    error: null,
+    parentRunId: null,
+    startedAt: "2026-09-02T10:00:01Z",
+    completedAt: null,
+  };
+}

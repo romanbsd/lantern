@@ -6,6 +6,7 @@ import {
 } from "@lantern/company-model";
 import type { AgentJob, AgentTransport } from "./transport.js";
 import { schemaHash } from "./coordinator.js";
+import { isNonRetryableAgentError } from "./execution-error.js";
 import type { AgentRunStore } from "./store.js";
 import {
   normalizeError,
@@ -153,44 +154,72 @@ export class AgentWorkerRuntime {
         isCancellationRequested: async () =>
           (await this.findRun(running.id)).status === "cancelled",
       });
-      const current = await this.findRun(running.id);
-      if (current.status === "cancelled") {
+      const completed = await this.store.completeIfRunning(
+        running.id,
+        output,
+      );
+      if (completed) {
+        try {
+          await this.appendLifecycleMessage(
+            running,
+            "result",
+            toJsonValue(output),
+          );
+        } catch (appendError) {
+          this.logger?.error(
+            {
+              err: normalizeError(appendError),
+              eventType: "run.result_message_failed",
+              capability: running.capability,
+            },
+            "Agent run completed but its result message could not be persisted",
+          );
+        }
         this.logger?.info(
-          { eventType: "run.cancelled" },
-          "Agent run observed cancellation",
+          { eventType: "run.completed", capability: running.capability },
+          "Agent run completed",
         );
+        await this.recordRunAudit(running, {
+          eventType: "run.completed",
+          message: `Agent run completed for ${running.capability}`,
+        });
         return;
       }
-      await this.store.complete(running.id, output);
-      try {
+      // The conditional completion lost the race against a state change. A
+      // cancellation that landed after the provider finished must still retain
+      // the completed provider work instead of duplicating it on retry.
+      const current = await this.findRun(running.id);
+      if (current.status === "cancelled") {
+        await this.store.recordCancelledOutput(running.id, output);
         await this.appendLifecycleMessage(
           running,
           "result",
-          toJsonValue(output),
+          toJsonValue({ cancelledAfterExecution: true, output }),
         );
-      } catch (appendError) {
-        this.logger?.error(
-          {
-            err: normalizeError(appendError),
-            eventType: "run.result_message_failed",
-            capability: running.capability,
-          },
-          "Agent run completed but its result message could not be persisted",
+        this.logger?.info(
+          { eventType: "run.cancelled_after_execution" },
+          "Agent run finished work after cancellation and retained its output",
         );
+        await this.recordRunAudit(running, {
+          eventType: "run.cancelled_after_execution",
+          message: "Cancelled agent run retained completed provider work",
+        });
+        return;
       }
-      this.logger?.info(
-        { eventType: "run.completed", capability: running.capability },
-        "Agent run completed",
+      this.logger?.warn(
+        {
+          eventType: "run.state_changed_during_execution",
+          status: current.status,
+          capability: running.capability,
+        },
+        "Agent run changed state while its provider output was finalizing; output follows the current state",
       );
-      await this.recordRunAudit(running, {
-        eventType: "run.completed",
-        message: `Agent run completed for ${running.capability}`,
-      });
     } catch (error) {
+      const nonRetryable = isNonRetryableAgentError(error);
       const failure = {
         code: "agent_execution_failed",
         message: error instanceof Error ? error.message : "Unknown agent error",
-        retryable: job.retryCount < job.retryLimit,
+        retryable: !nonRetryable && job.retryCount < job.retryLimit,
       };
       this.logger?.error(
         {
@@ -238,6 +267,7 @@ export class AgentWorkerRuntime {
           retryable: failure.retryable,
         },
       });
+      if (nonRetryable) return;
       throw error;
     }
   }
@@ -286,7 +316,6 @@ export class AgentWorkerRuntime {
       payload,
       schemaRef: "https://lantern.local/schemas/company/1.0.0",
       schemaHash: lifecycleSchemaHash,
-      idempotencyKey: `${run.id}:${kind}:${Date.now().toString(36)}`,
       deadline: null,
       replyTo: null,
     });

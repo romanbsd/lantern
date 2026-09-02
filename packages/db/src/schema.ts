@@ -451,6 +451,9 @@ export const externalActions = pgTable(
       .notNull()
       .references(() => applications.id, { onDelete: "cascade" }),
     id: uuid("id").notNull().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
     runId: uuid("run_id"),
     approvalId: uuid("approval_id"),
     actionType: text("action_type").notNull(),
@@ -466,6 +469,13 @@ export const externalActions = pgTable(
       .notNull()
       .defaultNow(),
     completedAt: timestamp("completed_at", { withTimezone: true }),
+    traceId: uuid("trace_id").notNull(),
+    causationId: uuid("causation_id"),
+    correlationId: uuid("correlation_id"),
+    provenance: jsonb("provenance").notNull().default([]),
+    createdByKind: text("created_by_kind").notNull().default("agent"),
+    createdById: text("created_by_id").notNull().default("lantern-worker"),
+    providerReference: text("provider_reference"),
   },
   (table) => [
     primaryKey({ columns: [table.applicationId, table.id] }),
@@ -485,6 +495,41 @@ export const externalActions = pgTable(
     check(
       "external_actions_risk_class",
       sql`${table.riskClass} BETWEEN 0 AND 4`,
+    ),
+  ],
+);
+
+export const externalActionApprovals = pgTable(
+  "external_action_approvals",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    externalActionId: uuid("external_action_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    status: approvalStatus("status").notNull().default("pending"),
+    requestedAt: timestamp("requested_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedBy: text("resolved_by"),
+    reason: text("reason"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "external_action_approvals_action_fk",
+      columns: [table.applicationId, table.externalActionId],
+      foreignColumns: [externalActions.applicationId, externalActions.id],
+    }).onDelete("cascade"),
+    unique("external_action_approvals_action_unique").on(
+      table.applicationId,
+      table.externalActionId,
+    ),
+    check(
+      "external_action_approvals_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
     ),
   ],
 );
@@ -517,6 +562,7 @@ export const agentRuns = pgTable(
     cancelRequestedAt: timestamp("cancel_requested_at", {
       withTimezone: true,
     }),
+    cancelledBy: text("cancelled_by"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -540,6 +586,46 @@ export const agentRuns = pgTable(
       table.createdAt,
     ),
     index("agent_runs_parent_idx").on(table.parentRunId),
+  ],
+);
+
+export const companyEvents = pgTable(
+  "company_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    applicationId: uuid("application_id").references(() => applications.id, {
+      onDelete: "cascade",
+    }),
+    runId: uuid("run_id").references(() => agentRuns.id, {
+      onDelete: "set null",
+    }),
+    eventType: text("event_type").notNull(),
+    aggregateType: text("aggregate_type").notNull(),
+    aggregateId: uuid("aggregate_id").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    payload: jsonb("payload").notNull().default({}),
+    occurredAt: timestamp("occurred_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    publishAttemptCount: integer("publish_attempt_count").notNull().default(0),
+    lastError: text("last_error"),
+  },
+  (table) => [
+    unique("company_events_idempotency_unique").on(
+      table.companyId,
+      table.eventType,
+      table.idempotencyKey,
+    ),
+    index("company_events_pending_idx").on(table.occurredAt, table.id),
+    index("company_events_application_idx").on(
+      table.applicationId,
+      table.occurredAt,
+      table.id,
+    ),
   ],
 );
 
@@ -595,6 +681,52 @@ export const agentMessages = pgTable(
       sql`${table.schemaHash} ~ '^[a-f0-9]{64}$'`,
     ),
     index("agent_messages_run_created_idx").on(table.runId, table.createdAt),
+  ],
+);
+
+export const evidenceRecords = pgTable(
+  "evidence_records",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    source: text("source").notNull(),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+    contentSha256: text("content_sha256").notNull(),
+    confidence: doublePrecision("confidence").notNull(),
+    sensitivity: dataSensitivity("sensitivity").notNull(),
+    artifactId: uuid("artifact_id"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    provenance: jsonb("provenance").notNull().default([]),
+    traceId: uuid("trace_id").notNull(),
+    causationId: uuid("causation_id"),
+    correlationId: uuid("correlation_id"),
+    createdByKind: text("created_by_kind").notNull(),
+    createdById: text("created_by_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    unique("evidence_records_id_unique").on(table.id),
+    check(
+      "evidence_records_sha256",
+      sql`${table.contentSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "evidence_records_confidence",
+      sql`${table.confidence} BETWEEN 0 AND 1`,
+    ),
+    index("evidence_records_application_observed_idx").on(
+      table.applicationId,
+      table.observedAt,
+      table.id,
+    ),
   ],
 );
 
@@ -656,6 +788,19 @@ export const memoryRecords = pgTable(
       table.validFrom,
     ),
   ],
+);
+
+export const memoryEvidence = pgTable(
+  "memory_evidence",
+  {
+    memoryId: uuid("memory_id")
+      .notNull()
+      .references(() => memoryRecords.id, { onDelete: "cascade" }),
+    evidenceId: uuid("evidence_id")
+      .notNull()
+      .references(() => evidenceRecords.id, { onDelete: "restrict" }),
+  },
+  (table) => [primaryKey({ columns: [table.memoryId, table.evidenceId] })],
 );
 
 export const memoryOutbox = pgTable(

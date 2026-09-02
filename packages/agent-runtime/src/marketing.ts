@@ -10,7 +10,13 @@ import {
   parseCompanyDefinition,
   type AgentResult,
 } from "@lantern/company-model";
-import { PostgresBudgetStore, type DatabaseClient } from "@lantern/db";
+import {
+  PostgresBudgetStore,
+  PostgresEvidenceStore,
+  PostgresExternalActionStore,
+  type DatabaseClient,
+} from "@lantern/db";
+import { PostgresCompanyMemory } from "@lantern/memory";
 import {
   StructuredModelExecutor,
   createOpenAIClientFromEnvironment,
@@ -23,23 +29,33 @@ import {
   modelClassForMarketingCapability,
   type MarketingCapability,
 } from "./model-routing.js";
+import { AgentResultProcessor } from "./agent-result-processor.js";
 
 const roleInstructions = {
   "marketing.research":
-    "Act as a product and market researcher. Separate observations from inference and cite evidence IDs for material claims.",
+    "Analyze bounded company inputs and return findings, proposed actions, and evidence-backed memory candidates.",
   "marketing.strategy":
-    "Act as the marketing director. Prioritize a small set of falsifiable initiatives tied to measurable outcomes.",
+    "Plan marketing strategy from evidence and proposed actions; do not promise budget.",
   "marketing.content":
-    "Act as a content strategist and writer. Produce brand-safe drafts and never invent product, health, or performance claims.",
+    "Draft content within bounded scope; cite evidence for any memory candidates.",
   "marketing.quality":
-    "Act as an independent quality and compliance editor. Reject unsupported claims and request precise revisions.",
+    "Review content quality against guidelines; propose only quality-gated actions.",
   "marketing.aso":
-    "Act as an ASO and release manager. Propose store metadata, localization, review responses, and release steps without executing them.",
+    "Propose app store optimization work with evidence links to store metadata.",
   "marketing.lifecycle":
-    "Act as a lifecycle manager. Propose privacy-minimized onboarding, activation, retention, and win-back journeys.",
+    "Design lifecycle communications; propose actions gated by audience policy.",
   "marketing.analytics":
-    "Act as a growth analyst. Define metrics, guardrails, sample requirements, and decisions without fabricating measurements.",
+    "Run read-only analytics; propose only analytics.read actions with evidence.",
 } as const;
+
+// Deterministic risk floor keyed by capability. Read-only capabilities are the
+// only ones allowed to skip approval; anything else (including capabilities the
+// model invents) requires operator approval regardless of what the model claims.
+const readOnlyActionCapabilities = new Set(["analytics.read"]);
+
+function marketingActionRiskPolicy(capability: string): number {
+  return readOnlyActionCapabilities.has(capability) ? 0 : 2;
+}
 
 export type MarketingModelConfig = {
   defaultModel: ModelPriceConfig;
@@ -60,6 +76,13 @@ export function registerMarketingCapabilities(
   logger: LanternLogger,
 ): void {
   const budgetStore = new PostgresBudgetStore(database.sql);
+  const resultProcessor = new AgentResultProcessor(
+    new PostgresExternalActionStore(database.sql),
+    new PostgresEvidenceStore(database.sql),
+    new PostgresCompanyMemory(database.sql),
+    () => new Date(),
+    marketingActionRiskPolicy,
+  );
   const budget: ModelBudgetPort = {
     reserve: async (input) => {
       const reservation = await budgetStore.reserve(
@@ -120,11 +143,13 @@ export function registerMarketingCapabilities(
     runtime.register(capability, async ({ run, progress }) => {
       const modelClass = modelClassForMarketingCapability(capability);
       const executor = executors[modelClass];
+      const recalledMemory = await resultProcessor.recallForRun(run);
       await progress({
         stage: "model_started",
         capability,
         model: config[`${modelClass}Model`].model,
         modelClass,
+        recalledMemoryCount: recalledMemory.length,
       });
       const result = await executor.execute<AgentResult>({
         applicationId: run.applicationId as ApplicationId,
@@ -143,13 +168,27 @@ export function registerMarketingCapabilities(
           "Do not execute external actions. Return proposedActions for deterministic policy and approval handling.",
           "Only propose memory candidates that are durable, scoped, privacy-minimized, and supported by evidence IDs.",
         ].join("\n"),
-        input: JSON.stringify(run.input),
+        input: JSON.stringify({
+          task: run.input,
+          recalledMemory: recalledMemory.map((record) => ({
+            id: record.id,
+            memoryClass: record.memoryClass,
+            content: record.content,
+            confidence: record.confidence,
+            evidenceIds: record.evidenceIds,
+          })),
+        }),
         maxOutputTokens: config.maxOutputTokens,
+      });
+      const materialized = await resultProcessor.process(run, result.value, {
+        responseId: result.responseId,
+        model: config[`${modelClass}Model`].model,
       });
       await progress({
         stage: "model_completed",
         responseId: result.responseId,
         actualCostMicros: result.actualCostMicros,
+        ...materialized,
       });
       return result.value;
     });

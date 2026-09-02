@@ -2,6 +2,9 @@ import { BudgetExceededError } from "@lantern/core";
 import {
   ApplicationConflictError,
   ApplicationNotFoundError,
+  ExternalActionApprovalStateError,
+  ExternalActionConflictError,
+  ExternalActionNotFoundError,
   IdempotencyConflictError,
   ReservationStateError,
 } from "@lantern/db";
@@ -37,7 +40,10 @@ export function classifyHttpError(
       "HTTP request conflicted with current state",
     );
   }
-  if (error instanceof ApplicationNotFoundError) {
+  if (
+    error instanceof ApplicationNotFoundError ||
+    error instanceof ExternalActionNotFoundError
+  ) {
     return knownError(
       error,
       404,
@@ -48,7 +54,9 @@ export function classifyHttpError(
   if (
     error instanceof BudgetExceededError ||
     error instanceof IdempotencyConflictError ||
-    error instanceof ReservationStateError
+    error instanceof ReservationStateError ||
+    error instanceof ExternalActionConflictError ||
+    error instanceof ExternalActionApprovalStateError
   ) {
     return knownError(
       error,

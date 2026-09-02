@@ -55,6 +55,8 @@ if (!testDatabaseUrl) {
     "0003_budget_reservations_occurred_at.sql",
     "0004_approvals_pending_asset_unique.sql",
     "0005_autonomous_company_foundation.sql",
+    "0006_production_observability.sql",
+    "0007_agent_result_materialization.sql",
   ];
   const migrationSql = filenames
     .map((filename) =>
@@ -73,7 +75,25 @@ if (!testDatabaseUrl) {
     sql = postgres(testDatabaseUrl, { max: 1, prepare: false });
     await sql.unsafe(`CREATE SCHEMA ${quoteIdent(schemaName)}`);
     await sql.unsafe(`SET search_path TO ${quoteIdent(schemaName)}, public`);
-    await sql.unsafe(migrationSql);
+    // Migration files share one test database across parallel suites and
+    // CREATE EXTENSION is not atomic under concurrency; serialize application.
+    await sql.unsafe(`SELECT pg_advisory_lock(724651987)`);
+    try {
+      await sql.unsafe(migrationSql);
+    } finally {
+      await sql.unsafe(`SELECT pg_advisory_unlock(724651987)`);
+    }
+    await sql`
+      INSERT INTO evidence_records (
+        application_id, id, company_id, source, observed_at, content_sha256,
+        confidence, sensitivity, provenance, trace_id, created_by_kind,
+        created_by_id
+      ) VALUES (
+        ${applicationId}, ${evidenceId}, ${companyId}, 'memory-test',
+        '2026-09-02T09:00:00Z', ${"e".repeat(64)}, 0.9, 'internal', '[]',
+        '88888888-8888-4888-8888-888888888888', 'service', 'memory-test'
+      )
+    `;
     memory = new PostgresCompanyMemory(sql);
   });
 

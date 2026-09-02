@@ -5,7 +5,11 @@ import {
   companySchemaDocument,
   type Run,
 } from "@lantern/company-model";
-import { schemaHash, type CreateRunRequest } from "@lantern/agent-runtime";
+import {
+  knownCapabilities,
+  schemaHash,
+  type CreateRunRequest,
+} from "@lantern/agent-runtime";
 import type { DatabaseClient } from "@lantern/db";
 import { enrichLogContext, type AuditRecorder } from "@lantern/observability";
 import { operatorFrom } from "../http.js";
@@ -15,11 +19,7 @@ const ApplicationIdSchema = z.uuid();
 const CreateRunBodySchema = z
   .object({
     role: z.string().min(1).max(120),
-    capability: z
-      .string()
-      .min(1)
-      .max(200)
-      .regex(/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/),
+    capability: z.enum(knownCapabilities),
     input: z.unknown(),
     recipient: z.string().min(1).max(200),
     idempotencyKey: z.string().min(16).max(200),

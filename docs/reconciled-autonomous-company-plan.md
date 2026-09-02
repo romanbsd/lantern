@@ -67,6 +67,8 @@ Implemented foundation:
 - restricted/raw personal and health data rejection;
 - explicit opt-in for company-wide recall;
 - a derived-memory backend seam and transactional outbox.
+- production worker recall plus policy-enforced materialization of model memory
+  candidates linked to authoritative evidence records.
 
 Remaining: select and deploy a pinned Hindsight version, implement its outbox
 projector and derived recall/synthesis adapter, and verify a full rebuild after
@@ -98,14 +100,13 @@ work in its HTTP process; no source repository can grant itself capabilities.
 
 ## Phase 5 — governed external actions
 
-Partially implemented: the canonical action model and migration support exact
-request digests and reconciliation; Payload publication already uses approval
-and idempotent claim/complete behavior.
+Partially implemented: proposed actions are deterministically normalized and
+persisted, non-zero-risk actions receive exact-request-digest approvals, and
+operators can list/resolve them through application-scoped APIs. Payload
+publication already uses approval and idempotent claim/complete behavior.
 
 Remaining:
 
-- persist each proposed action after deterministic normalization;
-- request and record approval for its exact hash;
 - reject expired, mismatched, cross-application, or policy-invalid approval;
 - recheck budget, controls, and policy immediately before execution;
 - reconcile ambiguous provider outcomes before retrying;

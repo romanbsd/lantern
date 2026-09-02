@@ -38,6 +38,7 @@ function harness(
     allowed?: boolean;
     settleError?: Error;
     releaseError?: Error;
+    omitUsage?: boolean;
   } = {},
 ) {
   const events: string[] = [];
@@ -49,7 +50,9 @@ function harness(
           id: "resp_test",
           status: "completed",
           output_text: overrides.responseText ?? '{"decision":"continue"}',
-          usage: { input_tokens: 1_000_000, output_tokens: 500_000 },
+          usage: overrides.omitUsage
+            ? undefined
+            : { input_tokens: 1_000_000, output_tokens: 500_000 },
         };
       },
     },
@@ -107,6 +110,13 @@ describe("StructuredModelExecutor", () => {
     const { executor, events } = harness({ allowed: false });
     await expect(executor.execute(request)).rejects.toThrow(/kill switch/);
     expect(events).toEqual(["guard"]);
+  });
+
+  it("settles the conservative estimate when the provider omits usage", async () => {
+    const { executor, events } = harness({ omitUsage: true });
+    const result = await executor.execute(request);
+    expect(BigInt(result.actualCostMicros)).toBeGreaterThan(0n);
+    expect(events.at(-1)).toBe(`settle:${result.actualCostMicros}`);
   });
 
   it("releases the reservation when structured output fails validation", async () => {

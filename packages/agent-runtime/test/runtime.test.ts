@@ -86,11 +86,15 @@ class MemoryRunStore implements AgentRunStore {
   async markRetryQueued(id: string) {
     return this.transition(id, "queued");
   }
-  async complete(id: string, output: unknown) {
+  async completeIfRunning(id: string, output: unknown) {
+    if (this.run?.id !== id || this.run.status !== "running") return null;
     return this.transition(id, "completed", {
       output,
       completedAt: new Date().toISOString(),
     });
+  }
+  async recordCancelledOutput(id: string, output: unknown) {
+    return this.transition(id, "cancelled", { output });
   }
   async fail(
     id: string,
@@ -102,9 +106,9 @@ class MemoryRunStore implements AgentRunStore {
       completedAt: new Date().toISOString(),
     });
   }
-  async requestCancellation(id: string, actorId: string) {
+  async requestCancellation(id: string) {
     return this.transition(id, "cancelled", {
-      error: { code: "cancelled", message: actorId, retryable: false },
+      error: null,
       completedAt: new Date().toISOString(),
     });
   }
@@ -238,6 +242,62 @@ describe("agent worker runtime", () => {
       output: { planId: "plan-1" },
     });
     expect(store.messages.map((message) => message.kind)).toEqual([]);
+  });
+
+  it("retains output and an audit message when cancellation races completed work", async () => {
+    const store = new MemoryRunStore();
+    store.run = sampleRun();
+    const transport = new FakeTransport();
+    const worker = new AgentWorkerRuntime(store, transport);
+    worker.register("marketing.plan", async () => {
+      await store.requestCancellation(runId, "operator-1");
+      return { planId: "paid-result" };
+    });
+    await worker.start();
+
+    await transport.execute();
+
+    expect(store.run).toMatchObject({
+      status: "cancelled",
+      output: { planId: "paid-result" },
+    });
+    expect(store.messages.at(-1)).toMatchObject({
+      kind: "result",
+      payload: {
+        cancelledAfterExecution: true,
+        output: { planId: "paid-result" },
+      },
+    });
+  });
+
+  it("retains output when cancellation wins the completion race", async () => {
+    const store = new MemoryRunStore();
+    store.run = sampleRun();
+    const transport = new FakeTransport();
+    const worker = new AgentWorkerRuntime(store, transport);
+    worker.register("marketing.plan", async () => ({ planId: "paid-result" }));
+    // The run is cancelled after the provider returns but before completion;
+    // completion must lose cleanly instead of throwing an invalid transition.
+    store.completeIfRunning = async (id) => {
+      await store.requestCancellation(id, "operator-1");
+      return null;
+    };
+    await worker.start();
+
+    await transport.execute();
+
+    expect(store.run).toMatchObject({
+      status: "cancelled",
+      output: { planId: "paid-result" },
+    });
+    expect(store.run!.error).toBeNull();
+    expect(store.messages.at(-1)).toMatchObject({
+      kind: "result",
+      payload: {
+        cancelledAfterExecution: true,
+        output: { planId: "paid-result" },
+      },
+    });
   });
 
   it("returns retryable failures to queued and dead-letters the final attempt", async () => {

@@ -31,12 +31,5 @@ export function applicationSlugForHost(
     }
     hostMap.set(normalizedHost, slug);
   }
-  const legacyHosts = [
-    [environment.SPORE_PUBLIC_HOST, "spore"],
-    [environment.MYCOLOGIST_PUBLIC_HOST, "mycologist"],
-  ] as const;
-  for (const [host, slug] of legacyHosts) {
-    if (host) hostMap.set(host.toLowerCase(), slug);
-  }
   return hostMap.get(hostname);
 }

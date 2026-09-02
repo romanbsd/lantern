@@ -147,6 +147,10 @@ export class PostgresBudgetStore {
            AND idempotency_key = ${idempotencyKey}
       `;
       if (existing[0]) {
+        // A provider retry deliberately reuses the original reservation. This
+        // includes a released row: the retry may settle it after provider work
+        // succeeds, while request_sha256 prevents a different request from
+        // inheriting the same ledger entry.
         if (existing[0].request_sha256 !== digest) {
           throw new IdempotencyConflictError(
             "The idempotency key was already used for a different budget request",
