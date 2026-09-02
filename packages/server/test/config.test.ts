@@ -18,6 +18,8 @@ describe("loadConfig", () => {
       host: "127.0.0.1",
       signupEnabled: false,
       trustedOrigins: ["http://localhost:8080"],
+      logLevel: "info",
+      auditRetentionDays: 180,
     });
   });
 
@@ -57,6 +59,22 @@ describe("loadConfig", () => {
     expect(() =>
       loadConfig({ ...baseEnvironment, LANTERN_PORT: "70000" }),
     ).toThrow();
+  });
+
+  it("validates logging severity and audit retention", () => {
+    expect(() =>
+      loadConfig({ ...baseEnvironment, LANTERN_LOG_LEVEL: "verbose" }),
+    ).toThrow();
+    expect(() =>
+      loadConfig({ ...baseEnvironment, LANTERN_AUDIT_RETENTION_DAYS: "0" }),
+    ).toThrow();
+    expect(
+      loadConfig({
+        ...baseEnvironment,
+        LANTERN_LOG_LEVEL: "debug",
+        LANTERN_AUDIT_RETENTION_DAYS: "365",
+      }),
+    ).toMatchObject({ logLevel: "debug", auditRetentionDays: 365 });
   });
 
   it("merges additional trusted origins and de-duplicates them", () => {

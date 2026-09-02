@@ -7,6 +7,7 @@ import {
 } from "@lantern/company-model";
 import { schemaHash, type CreateRunRequest } from "@lantern/agent-runtime";
 import type { DatabaseClient } from "@lantern/db";
+import { enrichLogContext, type AuditRecorder } from "@lantern/observability";
 import { operatorFrom } from "../http.js";
 
 const RunIdSchema = z.uuid();
@@ -36,6 +37,7 @@ export interface RunControl {
 export function createRunsRouter(
   database: DatabaseClient,
   control: RunControl,
+  recordAudit: AuditRecorder,
 ): Router {
   const router = Router({ mergeParams: true });
 
@@ -47,7 +49,7 @@ export function createRunsRouter(
     const applications = await database.sql<
       Array<{ company_id: string; status: string }>
     >`
-      SELECT company_id, status FROM projects WHERE id = ${applicationId}
+      SELECT company_id, status FROM applications WHERE id = ${applicationId}
     `;
     const application = applications[0];
     if (!application) {
@@ -72,6 +74,21 @@ export function createRunsRouter(
       schemaHash: schemaHash(companySchemaDocument()),
       parentRunId: body.parentRunId ?? null,
       deadline: body.deadline ?? null,
+    });
+    enrichLogContext({
+      companyId: run.companyId,
+      applicationId,
+      runId: run.id,
+      traceId: run.traceId,
+      correlationId: run.correlationId ?? run.id,
+    });
+    await recordAudit({
+      eventType: "run.queued",
+      message: `Agent run was queued for ${run.capability}`,
+      companyId: run.companyId,
+      applicationId,
+      runId: run.id,
+      metadata: { role: run.role, capability: run.capability },
     });
     response.status(202).json({ run });
   });
@@ -106,6 +123,21 @@ export function createRunsRouter(
         return;
       }
       const run = await control.cancel(applicationId, runId, operator.id);
+      enrichLogContext({
+        companyId: run.companyId,
+        applicationId,
+        runId,
+        traceId: run.traceId,
+        correlationId: run.correlationId ?? run.id,
+      });
+      await recordAudit({
+        eventType: "run.cancelled",
+        message: "Agent run cancellation was requested",
+        companyId: run.companyId,
+        applicationId,
+        runId,
+        metadata: { capability: run.capability },
+      });
       response.json({ run });
     },
   );

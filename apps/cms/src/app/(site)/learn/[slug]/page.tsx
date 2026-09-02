@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { getPayload } from "payload";
 import config from "@payload-config";
-import { projectSlugForHost } from "../../../../project-hosts";
+import { applicationSlugForHost } from "../../../../application-hosts";
 
 export default async function LearnPage({
   params,
@@ -10,8 +10,8 @@ export default async function LearnPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const projectSlug = projectSlugForHost((await headers()).get("host"));
-  if (!projectSlug) notFound();
+  const applicationSlug = applicationSlugForHost((await headers()).get("host"));
+  if (!applicationSlug) notFound();
   const payload = await getPayload({ config });
   const result = await payload.find({
     collection: "learn-pages",
@@ -21,7 +21,7 @@ export default async function LearnPage({
     where: {
       and: [
         { slug: { equals: slug } },
-        { projectSlug: { equals: projectSlug } },
+        { applicationSlug: { equals: applicationSlug } },
         { _status: { equals: "published" } },
       ],
     },

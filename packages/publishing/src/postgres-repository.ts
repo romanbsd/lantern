@@ -22,7 +22,7 @@ type ClaimRow = {
   external_actions_enabled: boolean;
   publishing_enabled: boolean;
   id: string;
-  project_id: string;
+  application_id: string;
   experiment_id: string;
   asset_status: Asset["status"];
   channel: string;
@@ -40,7 +40,7 @@ function digest(request: PublishRequest): string {
   return createHash("sha256")
     .update(
       JSON.stringify({
-        projectId: request.projectId,
+        applicationId: request.applicationId,
         approvalId: request.approvalId,
         assetId: request.assetId,
         idempotencyKey: request.idempotencyKey,
@@ -52,7 +52,7 @@ function digest(request: PublishRequest): string {
 function mapAsset(row: ClaimRow): Asset {
   return AssetSchema.parse({
     id: row.id,
-    projectId: row.project_id,
+    applicationId: row.application_id,
     experimentId: row.experiment_id,
     status: row.asset_status,
     channel: row.channel,
@@ -68,14 +68,14 @@ function mapAsset(row: ClaimRow): Asset {
 }
 
 const publicationColumns = (sql: Sql | TransactionSql) => sql`
-  id::text, project_id::text, approval_id::text, asset_id::text,
+  id::text, application_id::text, approval_id::text, asset_id::text,
   idempotency_key, provider, provider_publication_id, canonical_url, published_at
 `;
 
 function mapPublication(row: Record<string, unknown>): Publication {
   return PublicationSchema.parse({
     id: row.id,
-    projectId: row.project_id,
+    applicationId: row.application_id,
     approvalId: row.approval_id,
     assetId: row.asset_id,
     idempotencyKey: row.idempotency_key,
@@ -91,22 +91,22 @@ export class PostgresPublicationRepository implements PublicationRepository {
 
   async claim(request: PublishRequest): Promise<PublishClaim> {
     return this.sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${request.projectId}:${request.idempotencyKey}`}, 0))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${request.applicationId}:${request.idempotencyKey}`}, 0))`;
       const rows = await tx<ClaimRow[]>`
         SELECT ea.status AS action_status, ea.response,
                ap.status AS approval_status, ap.asset_id::text AS approval_asset_id,
                pc.external_actions_enabled, pc.publishing_enabled,
-               a.id::text, a.project_id::text, a.experiment_id::text,
+               a.id::text, a.application_id::text, a.experiment_id::text,
                a.status AS asset_status, a.channel, a.format, a.title, a.content,
                a.call_to_action, a.risk, a.content_sha256, a.created_at, a.updated_at
           FROM approvals ap
-          JOIN assets a ON a.project_id = ap.project_id AND a.id = ap.asset_id
-          JOIN project_controls pc ON pc.project_id = ap.project_id
+          JOIN assets a ON a.application_id = ap.application_id AND a.id = ap.asset_id
+          JOIN application_controls pc ON pc.application_id = ap.application_id
           LEFT JOIN external_actions ea
-            ON ea.project_id = ap.project_id
+            ON ea.application_id = ap.application_id
            AND ea.action_type = 'payload_publish'
            AND ea.idempotency_key = ${request.idempotencyKey}
-         WHERE ap.project_id = ${request.projectId}
+         WHERE ap.application_id = ${request.applicationId}
            AND ap.id = ${request.approvalId}
            AND a.id = ${request.assetId}
          FOR UPDATE OF ap, a, pc
@@ -114,7 +114,7 @@ export class PostgresPublicationRepository implements PublicationRepository {
       const row = rows[0];
       if (!row)
         throw new PublicationPolicyError(
-          "Approval and asset were not found in the requested project",
+          "Approval and asset were not found in the requested application",
         );
       if (
         row.approval_status !== "approved" ||
@@ -132,7 +132,7 @@ export class PostgresPublicationRepository implements PublicationRepository {
         const publications = await tx<Record<string, unknown>[]>`
           SELECT ${publicationColumns(tx)}
             FROM publications
-           WHERE project_id = ${request.projectId} AND idempotency_key = ${request.idempotencyKey}
+           WHERE application_id = ${request.applicationId} AND idempotency_key = ${request.idempotencyKey}
         `;
         if (!publications[0])
           throw new Error(
@@ -147,7 +147,7 @@ export class PostgresPublicationRepository implements PublicationRepository {
       const requestSha256 = digest(request);
       const existing = await tx<Array<{ request_sha256: string }>>`
         SELECT request_sha256 FROM external_actions
-         WHERE project_id = ${request.projectId}
+         WHERE application_id = ${request.applicationId}
            AND action_type = 'payload_publish'
            AND idempotency_key = ${request.idempotencyKey}
       `;
@@ -159,9 +159,9 @@ export class PostgresPublicationRepository implements PublicationRepository {
 
       await tx`
         INSERT INTO external_actions (
-          project_id, action_type, idempotency_key, request_sha256, status
+          application_id, action_type, idempotency_key, request_sha256, status
         ) VALUES (
-          ${request.projectId}, 'payload_publish', ${request.idempotencyKey}, ${requestSha256}, 'in_progress'
+          ${request.applicationId}, 'payload_publish', ${request.idempotencyKey}, ${requestSha256}, 'in_progress'
         )
         ON CONFLICT ON CONSTRAINT external_actions_idempotency_unique
         DO UPDATE SET status = 'in_progress', last_error_code = NULL
@@ -178,13 +178,13 @@ export class PostgresPublicationRepository implements PublicationRepository {
     result: PublishProviderResult,
   ): Promise<Publication> {
     return this.sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${request.projectId}:${request.idempotencyKey}`}, 0))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${request.applicationId}:${request.idempotencyKey}`}, 0))`;
       const rows = await tx<Record<string, unknown>[]>`
         INSERT INTO publications (
-          project_id, id, approval_id, asset_id, idempotency_key, provider,
+          application_id, id, approval_id, asset_id, idempotency_key, provider,
           provider_publication_id, canonical_url, published_at
         ) VALUES (
-          ${request.projectId}, ${randomUUID()}, ${request.approvalId}, ${request.assetId},
+          ${request.applicationId}, ${randomUUID()}, ${request.approvalId}, ${request.assetId},
           ${request.idempotencyKey}, ${result.provider}, ${result.providerPublicationId},
           ${result.canonicalUrl}, ${result.publishedAt}
         )
@@ -194,12 +194,12 @@ export class PostgresPublicationRepository implements PublicationRepository {
       `;
       await tx`
         UPDATE assets SET status = 'published', updated_at = clock_timestamp()
-         WHERE project_id = ${request.projectId} AND id = ${request.assetId}
+         WHERE application_id = ${request.applicationId} AND id = ${request.assetId}
       `;
       await tx`
         UPDATE external_actions
            SET status = 'completed', response = ${tx.json(result)}, completed_at = clock_timestamp(), last_error_code = NULL
-         WHERE project_id = ${request.projectId}
+         WHERE application_id = ${request.applicationId}
            AND action_type = 'payload_publish'
            AND idempotency_key = ${request.idempotencyKey}
       `;
@@ -213,7 +213,7 @@ export class PostgresPublicationRepository implements PublicationRepository {
     await this.sql`
       UPDATE external_actions
          SET status = 'failed', last_error_code = ${errorCode}
-       WHERE project_id = ${request.projectId}
+       WHERE application_id = ${request.applicationId}
          AND action_type = 'payload_publish'
          AND idempotency_key = ${request.idempotencyKey}
          AND status <> 'completed'

@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { BudgetExceededError } from "@lantern/core";
+import {
+  ApplicationConflictError,
+  ApplicationNotFoundError,
+  IdempotencyConflictError,
+  ReservationStateError,
+} from "@lantern/db";
+import { classifyHttpError } from "../src/http-errors.js";
+
+describe("classifyHttpError", () => {
+  it.each([
+    [new ApplicationConflictError("duplicate"), 409, "http.request.conflict"],
+    [new ApplicationNotFoundError("missing"), 404, "http.request.not_found"],
+    [
+      new IdempotencyConflictError("reused key"),
+      409,
+      "http.request.policy_rejected",
+    ],
+    [
+      new ReservationStateError("already settled"),
+      409,
+      "http.request.policy_rejected",
+    ],
+    [new BudgetExceededError([]), 409, "http.request.policy_rejected"],
+  ])("maps %s to a stable response", (error, status, eventType) => {
+    expect(classifyHttpError(error)).toMatchObject({
+      status,
+      eventType,
+      body: { error: error.name, message: error.message },
+    });
+  });
+
+  it("keeps validation details for clients", () => {
+    const error = captureError(() => z.uuid().parse("invalid"));
+    expect(classifyHttpError(error)).toMatchObject({
+      status: 400,
+      eventType: "http.request.invalid",
+      body: { error: "invalid_request" },
+    });
+  });
+
+  it("leaves unexpected errors to the server's 500 path", () => {
+    expect(classifyHttpError(new Error("unexpected"))).toBeNull();
+  });
+});
+
+function captureError(run: () => void): unknown {
+  try {
+    run();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("Expected operation to fail");
+}

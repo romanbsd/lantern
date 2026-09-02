@@ -17,6 +17,31 @@ RUN PAYLOAD_DATABASE_URL=postgresql://build:build@127.0.0.1/build \
     PAYLOAD_SECRET=build-only-placeholder-value-32-characters \
     ./scripts/build.sh
 
+# Runtime base for the worker image: Python 3.12 (matching the native venv for
+# bounded Growth OS child processes) plus Node.js 26 pinned to the version used
+# by local builds. The build and server stages stay on the lean node image.
+FROM python:3.12-slim-trixie AS runtime-base
+SHELL ["/bin/bash", "-lc"]
+ENV NVM_DIR=/opt/nvm \
+    NODE_VERSION=26.8.1
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates tar xz-utils libatomic1 git \
+    && mkdir -p "$NVM_DIR" \
+    && curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.7/install.sh \
+       | NVM_DIR="$NVM_DIR" bash \
+    && . "$NVM_DIR/nvm.sh" \
+    && nvm install "$NODE_VERSION" \
+    && nvm alias default "$NODE_VERSION" \
+    && node_dir="$(find "$NVM_DIR/versions/node" -mindepth 1 -maxdepth 1 -type d | sort | head -1)" \
+    && for binary in node npm npx corepack; do \
+         ln -s "$node_dir/bin/$binary" "/usr/local/bin/$binary"; \
+       done \
+    && groupadd --gid 1000 node \
+    && useradd --uid 1000 --gid node --shell /usr/sbin/nologin --create-home node \
+    && apt-get purge -y curl \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
+
 FROM node:26-trixie-slim AS server
 ENV NODE_ENV=production \
     LANTERN_HOST=0.0.0.0 \
@@ -31,9 +56,19 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:3210/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
 CMD ["node", "packages/server/dist/index.js"]
 
-FROM server AS worker
-ENV LANTERN_WORKER_HEALTH_HOST=0.0.0.0 \
+FROM runtime-base AS worker
+ENV NODE_ENV=production \
+    LANTERN_WORKER_HEALTH_HOST=0.0.0.0 \
     LANTERN_WORKER_HEALTH_PORT=3212
+WORKDIR /app
+COPY --from=build --chown=node:node /workspace/node_modules ./node_modules
+COPY --from=build --chown=node:node /workspace/package.json ./package.json
+COPY --from=build --chown=node:node /workspace/packages ./packages
+COPY --from=build --chown=node:node /workspace/requirements ./requirements
+RUN python3 -m venv /opt/growth-os \
+    && /opt/growth-os/bin/pip install --no-cache-dir -r requirements/analytics.txt \
+    && rm -rf requirements
+USER node
 EXPOSE 3212
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:3212/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]

@@ -9,16 +9,16 @@ import {
   AgentRunIdSchema,
   type IdempotencyKey,
   MoneyMicrosSchema,
-  ProjectIdSchema,
+  ApplicationIdSchema,
   IdempotencyKeySchema,
 } from "@lantern/contracts";
 import {
   IdempotencyConflictError,
   PostgresBudgetStore,
-  ProjectNotFoundError,
+  ApplicationNotFoundError,
   ReservationStateError,
 } from "../src/budget-store.js";
-import { PostgresProjectStore } from "../src/project-store.js";
+import { PostgresApplicationStore } from "../src/application-store.js";
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -32,7 +32,7 @@ if (!testDatabaseUrl) {
   const schemaName = `lantern_it_${randomBytes(6).toString("hex")}`;
   const migrationSql = [
     "0001_foundation.sql",
-    "0002_project_configurations.sql",
+    "0002_application_configurations.sql",
     "0003_budget_reservations_occurred_at.sql",
     "0004_approvals_pending_asset_unique.sql",
     "0005_autonomous_company_foundation.sql",
@@ -51,31 +51,31 @@ if (!testDatabaseUrl) {
     await sql.unsafe(`SET search_path TO ${quoteIdent(schemaName)}, public`);
   };
 
-  const projectId1 = "a1111111-1111-4111-8111-111111111111";
-  const projectId2 = "a2222222-2222-4222-8222-222222222222";
-  const projectId3 = "a3333333-3333-4333-8333-333333333333";
+  const applicationId1 = "a1111111-1111-4111-8111-111111111111";
+  const applicationId2 = "a2222222-2222-4222-8222-222222222222";
+  const applicationId3 = "a3333333-3333-4333-8333-333333333333";
   const experimentId1 = "e1111111-1111-4111-8111-111111111111";
   const assetId1 = "b1111111-1111-4111-8111-111111111111";
   const approvalId1 = "c1111111-1111-4111-8111-111111111111";
 
-  const createProject = async (
+  const createApplication = async (
     sql: ReturnType<typeof postgres>,
-    projectId: string,
+    applicationId: string,
   ) => {
     await sql`
-      INSERT INTO projects (id, slug, name, status, default_monthly_budget_micros)
-      VALUES (${projectId}, ${projectId}, ${projectId}, 'active', ${"100"})
+      INSERT INTO applications (id, slug, name, status, default_monthly_budget_micros)
+      VALUES (${applicationId}, ${applicationId}, ${applicationId}, 'active', ${"100"})
     `;
   };
 
-  const setProjectLimit = async (
+  const setApplicationLimit = async (
     sql: ReturnType<typeof postgres>,
-    projectId: string,
+    applicationId: string,
     monthlyLimitMicros: string,
   ) => {
     await sql`
-      INSERT INTO budget_limits (project_id, scope, scope_id, monthly_limit_micros)
-      VALUES (${projectId}, 'project', ${projectId}, ${monthlyLimitMicros})
+      INSERT INTO budget_limits (application_id, scope, scope_id, monthly_limit_micros)
+      VALUES (${applicationId}, 'application', ${applicationId}, ${monthlyLimitMicros})
       ON CONFLICT ON CONSTRAINT budget_limits_scope_unique
       DO UPDATE
         SET monthly_limit_micros = EXCLUDED.monthly_limit_micros,
@@ -90,7 +90,7 @@ if (!testDatabaseUrl) {
     monthlyLimitMicros: string,
   ) => {
     await sql`
-      INSERT INTO budget_limits (project_id, scope, scope_id, monthly_limit_micros)
+      INSERT INTO budget_limits (application_id, scope, scope_id, monthly_limit_micros)
       VALUES (NULL, 'portfolio', 'global', ${monthlyLimitMicros})
       ON CONFLICT ON CONSTRAINT budget_limits_scope_unique
       DO UPDATE
@@ -103,36 +103,36 @@ if (!testDatabaseUrl) {
 
   const createExperiment = async (
     sql: ReturnType<typeof postgres>,
-    projectId: string,
+    applicationId: string,
     experimentId: string,
   ) => {
     await sql`
-      INSERT INTO experiments (project_id, id, hypothesis_id, title, specification)
-      VALUES (${projectId}, ${experimentId}, ${randomUUID()}, 'Experiment', '{}')
+      INSERT INTO experiments (application_id, id, hypothesis_id, title, specification)
+      VALUES (${applicationId}, ${experimentId}, ${randomUUID()}, 'Experiment', '{}')
     `;
   };
 
   const createAsset = async (
     sql: ReturnType<typeof postgres>,
-    projectId: string,
+    applicationId: string,
     assetId: string,
     experimentId: string,
   ) => {
     await sql`
       INSERT INTO assets (
-        project_id, id, experiment_id, status, channel, format, title, content,
+        application_id, id, experiment_id, status, channel, format, title, content,
         call_to_action, risk, content_sha256
       )
-      VALUES (${projectId}, ${assetId}, ${experimentId}, 'draft', 'learn', 'article', 'Asset', 'content',
+      VALUES (${applicationId}, ${assetId}, ${experimentId}, 'draft', 'learn', 'article', 'Asset', 'content',
               'Read more', 'low', ${"0".repeat(64)})
     `;
   };
 
   const reservationRequest = (
-    projectId: string,
+    applicationId: string,
     estimatedCostMicros: string,
   ) => ({
-    projectId: ProjectIdSchema.parse(projectId),
+    applicationId: ApplicationIdSchema.parse(applicationId),
     agentRunId: AgentRunIdSchema.parse(randomUUID()),
     agentId: "agent-1",
     toolId: "tool-1",
@@ -140,7 +140,7 @@ if (!testDatabaseUrl) {
     occurredAt: "2026-01-01T00:00:00.000Z",
   });
 
-  const resetProjectData = async (sql: ReturnType<typeof postgres>) => {
+  const resetApplicationData = async (sql: ReturnType<typeof postgres>) => {
     await sql`DELETE FROM budget_reservations`;
     await sql`DELETE FROM experiment_events`;
     await sql`DELETE FROM approvals`;
@@ -148,9 +148,9 @@ if (!testDatabaseUrl) {
     await sql`DELETE FROM experiments`;
     await sql`DELETE FROM budget_limits`;
 
-    await setProjectLimit(sql, projectId1, "100");
-    await setProjectLimit(sql, projectId2, "100");
-    await setProjectLimit(sql, projectId3, "100");
+    await setApplicationLimit(sql, applicationId1, "100");
+    await setApplicationLimit(sql, applicationId2, "100");
+    await setApplicationLimit(sql, applicationId3, "100");
   };
 
   const asIdempotencyKey = (value: string): IdempotencyKey =>
@@ -180,17 +180,17 @@ if (!testDatabaseUrl) {
       await sql.unsafe(migrationSql);
       await setSearchPath(sql);
 
-      await createProject(sql, projectId1);
-      await createProject(sql, projectId2);
-      await createProject(sql, projectId3);
-      await resetProjectData(sql);
+      await createApplication(sql, applicationId1);
+      await createApplication(sql, applicationId2);
+      await createApplication(sql, applicationId3);
+      await resetApplicationData(sql);
 
       store = new PostgresBudgetStore(sql);
     });
 
     beforeEach(async () => {
       await setSearchPath(sql);
-      await resetProjectData(sql);
+      await resetApplicationData(sql);
     });
 
     afterAll(async () => {
@@ -201,22 +201,22 @@ if (!testDatabaseUrl) {
     });
 
     it("applies migration SQL to an isolated schema", async () => {
-      const seededProjects = await sql`
+      const seededApplications = await sql`
         SELECT COUNT(*)::int AS count
-          FROM projects
+          FROM applications
          WHERE id IN ('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222')
       `;
-      expect(seededProjects[0]?.count).toBe(2);
-      const configuredProjects = await sql`
-        SELECT COUNT(*)::int AS count FROM project_configurations
+      expect(seededApplications[0]?.count).toBe(2);
+      const configuredApplications = await sql`
+        SELECT COUNT(*)::int AS count FROM application_configurations
       `;
-      expect(configuredProjects[0]?.count).toBe(2);
+      expect(configuredApplications[0]?.count).toBe(2);
     });
 
-    it("creates a dynamically configured draft project atomically", async () => {
-      const projectStore = new PostgresProjectStore(sql);
+    it("creates a dynamically configured draft application atomically", async () => {
+      const applicationStore = new PostgresApplicationStore(sql);
       const slug = `dynamic-${randomBytes(4).toString("hex")}`;
-      const created = await projectStore.create({
+      const created = await applicationStore.create({
         slug,
         name: "Dynamic Application",
         monthlyLimitMicros: MoneyMicrosSchema.parse("42000000"),
@@ -249,10 +249,10 @@ if (!testDatabaseUrl) {
       const persisted = await sql`
         SELECT p.status, bl.monthly_limit_micros::text,
                pc.external_actions_enabled, cfg.configuration->>'productSummary' AS summary
-          FROM projects p
-          JOIN budget_limits bl ON bl.project_id = p.id AND bl.scope = 'project'
-          JOIN project_controls pc ON pc.project_id = p.id
-          JOIN project_configurations cfg ON cfg.project_id = p.id
+          FROM applications p
+          JOIN budget_limits bl ON bl.application_id = p.id AND bl.scope = 'application'
+          JOIN application_controls pc ON pc.application_id = p.id
+          JOIN application_configurations cfg ON cfg.application_id = p.id
          WHERE p.id = ${created.id}
       `;
       expect(persisted[0]).toMatchObject({
@@ -263,9 +263,9 @@ if (!testDatabaseUrl) {
       });
     });
 
-    it("rejects reservation when project cap is exceeded", async () => {
-      await setProjectLimit(sql, projectId1, "100");
-      const request = reservationRequest(projectId1, "60");
+    it("rejects reservation when application cap is exceeded", async () => {
+      await setApplicationLimit(sql, applicationId1, "100");
+      const request = reservationRequest(applicationId1, "60");
       await store.reserve(request, asIdempotencyKey("idem-over-cap-000000001"));
 
       await expect(
@@ -276,16 +276,16 @@ if (!testDatabaseUrl) {
       ).rejects.toBeInstanceOf(BudgetExceededError);
     });
 
-    it("applies portfolio cap across projects", async () => {
+    it("applies portfolio cap across applications", async () => {
       await setPortfolioLimit(sql, "120");
 
       await store.reserve(
-        reservationRequest(projectId1, "70"),
+        reservationRequest(applicationId1, "70"),
         asIdempotencyKey("idem-portfolio-000000001"),
       );
       await expect(
         store.reserve(
-          reservationRequest(projectId2, "60"),
+          reservationRequest(applicationId2, "60"),
           asIdempotencyKey("idem-portfolio-000000002"),
         ),
       ).rejects.toBeInstanceOf(BudgetExceededError);
@@ -293,7 +293,7 @@ if (!testDatabaseUrl) {
 
     it("returns the same reservation for duplicate idempotency key and rejects payload mismatches", async () => {
       const idempotencyKey = asIdempotencyKey("idem-repeat-000000001");
-      const request = reservationRequest(projectId2, "10");
+      const request = reservationRequest(applicationId2, "10");
       const first = await store.reserve(request, idempotencyKey);
       const second = await store.reserve(request, idempotencyKey);
 
@@ -309,21 +309,21 @@ if (!testDatabaseUrl) {
 
     it("restores usable budget after release", async () => {
       const reservation = await store.reserve(
-        reservationRequest(projectId3, "80"),
+        reservationRequest(applicationId3, "80"),
         asIdempotencyKey("idem-release-000000001"),
       );
 
       await expect(
         store.reserve(
-          reservationRequest(projectId3, "40"),
+          reservationRequest(applicationId3, "40"),
           asIdempotencyKey("idem-release-000000002"),
         ),
       ).rejects.toBeInstanceOf(BudgetExceededError);
 
-      await store.release(projectId3, reservation.reservationId);
+      await store.release(applicationId3, reservation.reservationId);
       await expect(
         store.reserve(
-          reservationRequest(projectId3, "40"),
+          reservationRequest(applicationId3, "40"),
           asIdempotencyKey("idem-release-000000003"),
         ),
       ).resolves.toMatchObject({
@@ -332,73 +332,74 @@ if (!testDatabaseUrl) {
       });
     });
 
-    it("prevents cross-project reserve settlement/release", async () => {
+    it("prevents cross-application reserve settlement/release", async () => {
       const reservation = await store.reserve(
-        reservationRequest(projectId1, "20"),
-        asIdempotencyKey("idem-cross-project-000001"),
+        reservationRequest(applicationId1, "20"),
+        asIdempotencyKey("idem-cross-application-000001"),
       );
 
       await expect(
-        store.release(projectId2, reservation.reservationId),
-      ).rejects.toThrow("Budget reservation not found in project");
+        store.release(applicationId2, reservation.reservationId),
+      ).rejects.toThrow("Budget reservation not found in application");
 
       await expect(
-        store.settle(projectId2, reservation.reservationId, "20"),
-      ).rejects.toThrow("Budget reservation not found in project");
+        store.settle(applicationId2, reservation.reservationId, "20"),
+      ).rejects.toThrow("Budget reservation not found in application");
     });
 
     it("enforces composite foreign keys for experiments, assets, and approvals", async () => {
-      await createExperiment(sql, projectId1, experimentId1);
-      await createAsset(sql, projectId1, assetId1, experimentId1);
+      await createExperiment(sql, applicationId1, experimentId1);
+      await createAsset(sql, applicationId1, assetId1, experimentId1);
 
-      const crossProjectAssetCode = await readErrorCode(
-        createAsset(sql, projectId2, randomUUID(), experimentId1),
+      const crossApplicationAssetCode = await readErrorCode(
+        createAsset(sql, applicationId2, randomUUID(), experimentId1),
       );
-      expect(crossProjectAssetCode).toBe("23503");
+      expect(crossApplicationAssetCode).toBe("23503");
 
       await sql`
-        INSERT INTO approvals (project_id, id, asset_id, status)
-        VALUES (${projectId1}, ${approvalId1}, ${assetId1}, 'pending')
+        INSERT INTO approvals (application_id, id, asset_id, status)
+        VALUES (${applicationId1}, ${approvalId1}, ${assetId1}, 'pending')
       `;
 
-      const crossProjectApprovalCode = await readErrorCode(
+      const crossApplicationApprovalCode = await readErrorCode(
         sql`
-          INSERT INTO approvals (project_id, id, asset_id, status)
-          VALUES (${projectId2}, ${randomUUID()}, ${assetId1}, 'pending')
+          INSERT INTO approvals (application_id, id, asset_id, status)
+          VALUES (${applicationId2}, ${randomUUID()}, ${assetId1}, 'pending')
         `,
       );
-      expect(crossProjectApprovalCode).toBe("23503");
+      expect(crossApplicationApprovalCode).toBe("23503");
     });
 
     it("enforces reservation state transitions", async () => {
       const reservation = await store.reserve(
-        reservationRequest(projectId1, "5"),
+        reservationRequest(applicationId1, "5"),
         asIdempotencyKey("idem-state-000000001"),
       );
-      await store.settle(projectId1, reservation.reservationId, "5");
+      await store.settle(applicationId1, reservation.reservationId, "5");
       await expect(
-        store.release(projectId1, reservation.reservationId),
+        store.release(applicationId1, reservation.reservationId),
       ).rejects.toBeInstanceOf(ReservationStateError);
     });
 
     it("allows a retry to settle a released reservation without double counting", async () => {
+      const request = reservationRequest(applicationId1, "30");
       const reservation = await store.reserve(
-        reservationRequest(projectId1, "30"),
+        request,
         asIdempotencyKey("idem-retry-000000001"),
       );
-      await store.release(projectId1, reservation.reservationId);
+      await store.release(applicationId1, reservation.reservationId);
 
       // The retry replays the same idempotency key and gets the released
       // reservation back, then settles its actual cost.
       const replayed = await store.reserve(
-        reservationRequest(projectId1, "30"),
+        request,
         asIdempotencyKey("idem-retry-000000001"),
       );
       expect(replayed.reservationId).toBe(reservation.reservationId);
       expect(replayed.status).toBe("released");
 
       const settled = await store.settle(
-        projectId1,
+        applicationId1,
         reservation.reservationId,
         "25",
       );
@@ -407,35 +408,35 @@ if (!testDatabaseUrl) {
 
       // Replaying the settled terminal state stays idempotent.
       await expect(
-        store.settle(projectId1, reservation.reservationId, "25"),
+        store.settle(applicationId1, reservation.reservationId, "25"),
       ).resolves.toMatchObject({ status: "settled", actualCostMicros: "25" });
     });
 
-    it("rejects reservations for unknown or inactive projects", async () => {
+    it("rejects reservations for unknown or inactive applications", async () => {
       await expect(
         store.reserve(
           reservationRequest(randomUUID(), "5"),
           asIdempotencyKey("idem-missing-00000001"),
         ),
-      ).rejects.toBeInstanceOf(ProjectNotFoundError);
+      ).rejects.toBeInstanceOf(ApplicationNotFoundError);
 
-      await sql`UPDATE projects SET status = 'paused' WHERE id = ${projectId1}`;
+      await sql`UPDATE applications SET status = 'paused' WHERE id = ${applicationId1}`;
       try {
         await expect(
           store.reserve(
-            reservationRequest(projectId1, "5"),
+            reservationRequest(applicationId1, "5"),
             asIdempotencyKey("idem-missing-00000002"),
           ),
-        ).rejects.toBeInstanceOf(ProjectNotFoundError);
+        ).rejects.toBeInstanceOf(ApplicationNotFoundError);
       } finally {
-        await sql`UPDATE projects SET status = 'active' WHERE id = ${projectId1}`;
+        await sql`UPDATE applications SET status = 'active' WHERE id = ${applicationId1}`;
       }
     });
 
     it("stores the requested occurred_at timestamp", async () => {
       const reservation = await store.reserve(
         {
-          ...reservationRequest(projectId1, "10"),
+          ...reservationRequest(applicationId1, "10"),
           occurredAt: "2026-03-15T08:30:00.000Z",
         },
         asIdempotencyKey("idem-occurred-000001"),
@@ -444,56 +445,56 @@ if (!testDatabaseUrl) {
     });
 
     it("prevents a second pending approval for the same asset", async () => {
-      await createExperiment(sql, projectId1, experimentId1);
-      await createAsset(sql, projectId1, assetId1, experimentId1);
+      await createExperiment(sql, applicationId1, experimentId1);
+      await createAsset(sql, applicationId1, assetId1, experimentId1);
       await sql`
-        INSERT INTO approvals (project_id, id, asset_id, status)
-        VALUES (${projectId1}, ${approvalId1}, ${assetId1}, 'pending')
+        INSERT INTO approvals (application_id, id, asset_id, status)
+        VALUES (${applicationId1}, ${approvalId1}, ${assetId1}, 'pending')
       `;
       const duplicateCode = await readErrorCode(
         sql`
-          INSERT INTO approvals (project_id, id, asset_id, status)
-          VALUES (${projectId1}, ${randomUUID()}, ${assetId1}, 'pending')
+          INSERT INTO approvals (application_id, id, asset_id, status)
+          VALUES (${applicationId1}, ${randomUUID()}, ${assetId1}, 'pending')
         `,
       );
       expect(duplicateCode).toBe("23505");
 
       await sql`
         UPDATE approvals SET status = 'approved'
-         WHERE project_id = ${projectId1} AND id = ${approvalId1}
+         WHERE application_id = ${applicationId1} AND id = ${approvalId1}
       `;
       await expect(
         sql`
-          INSERT INTO approvals (project_id, id, asset_id, status)
-          VALUES (${projectId1}, ${randomUUID()}, ${assetId1}, 'pending')
+          INSERT INTO approvals (application_id, id, asset_id, status)
+          VALUES (${applicationId1}, ${randomUUID()}, ${assetId1}, 'pending')
         `,
       ).resolves.not.toThrow();
     });
 
-    it("keeps a disabled project limit disabled after a budget update", async () => {
-      const projectStore = new PostgresProjectStore(sql);
+    it("keeps a disabled application limit disabled after a budget update", async () => {
+      const applicationStore = new PostgresApplicationStore(sql);
       await sql`
         UPDATE budget_limits SET enabled = false
-         WHERE project_id = ${projectId1} AND scope = 'project'
+         WHERE application_id = ${applicationId1} AND scope = 'application'
       `;
-      await projectStore.updateBudgetLimit(
-        projectId1,
+      await applicationStore.updateBudgetLimit(
+        applicationId1,
         MoneyMicrosSchema.parse("150"),
       );
       const limit = await sql`
         SELECT enabled, monthly_limit_micros::text AS monthly_limit_micros
           FROM budget_limits
-         WHERE project_id = ${projectId1} AND scope = 'project'
+         WHERE application_id = ${applicationId1} AND scope = 'application'
       `;
       expect(limit[0]).toMatchObject({
         enabled: false,
         monthly_limit_micros: "150",
       });
-      const project = await sql`
+      const application = await sql`
         SELECT default_monthly_budget_micros::text AS ceiling
-          FROM projects WHERE id = ${projectId1}
+          FROM applications WHERE id = ${applicationId1}
       `;
-      expect(project[0]?.ceiling).toBe("150");
+      expect(application[0]?.ceiling).toBe("150");
     });
   });
 }

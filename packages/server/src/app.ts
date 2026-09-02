@@ -3,17 +3,18 @@ import express, {
   type Express,
   type RequestHandler,
 } from "express";
-import { ZodError } from "zod";
-import { BudgetExceededError } from "@lantern/core";
 import {
-  IdempotencyConflictError,
+  createAuditRecorder,
+  normalizeError,
+  createLogger,
+  type AuditStore,
+  type LanternLogger,
+} from "@lantern/observability";
+import {
   PostgresBudgetStore,
-  PostgresProjectStore,
-  ProjectConflictError,
-  ProjectNotFoundError,
-  ReservationStateError,
+  PostgresApplicationStore,
   type DatabaseClient,
-  type ProjectStore,
+  type ApplicationStore,
 } from "@lantern/db";
 import type { AuthSession, LanternAuth } from "./auth.js";
 import { createAuthHandler, resolveSession } from "./auth.js";
@@ -24,12 +25,15 @@ import {
   requireTrustedOrigin,
 } from "./http.js";
 import { createApprovalsRouter } from "./routes/approvals.js";
+import { createAuditEventsRouter } from "./routes/audit-events.js";
 import {
   createBudgetsRouter,
   type BudgetReservationStore,
 } from "./routes/budgets.js";
-import { createProjectsRouter } from "./routes/projects.js";
+import { createApplicationsRouter } from "./routes/applications.js";
 import { createRunsRouter, type RunControl } from "./routes/runs.js";
+import { requestLogging } from "./request-logging.js";
+import { classifyHttpError } from "./http-errors.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -39,16 +43,22 @@ export function createApp(options: {
   database: DatabaseClient;
   auth?: LanternAuth;
   sessionResolver?: SessionResolver;
-  projectStore?: ProjectStore;
+  applicationStore?: ApplicationStore;
   budgetStore?: BudgetReservationStore;
   runControl?: RunControl;
+  logger?: LanternLogger;
+  audit?: AuditStore;
   trustedOrigins: readonly string[];
 }): Express {
   const app = express();
+  const logger =
+    options.logger ??
+    createLogger({ service: "lantern-server", level: "silent" });
   const budgetStore =
     options.budgetStore ?? new PostgresBudgetStore(options.database.sql);
-  const projectStore =
-    options.projectStore ?? new PostgresProjectStore(options.database.sql);
+  const applicationStore =
+    options.applicationStore ??
+    new PostgresApplicationStore(options.database.sql);
   const auth = options.auth;
   const sessionResolver =
     options.sessionResolver ??
@@ -61,6 +71,7 @@ export function createApp(options: {
 
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
+  app.use(requestLogging(logger));
   app.use(corsForTrustedOrigins(options.trustedOrigins));
 
   // Better Auth reads the raw request stream, so its handler must be mounted
@@ -80,55 +91,64 @@ export function createApp(options: {
     requireOperator(sessionResolver),
   );
 
+  const recordAudit = createAuditRecorder({
+    audit: options.audit,
+    logger,
+    service: "lantern-server",
+  });
+
   app.get("/api/session", (_request, response) => {
     response.json({ user: operatorFrom(response) });
   });
-  app.use("/api/projects", createProjectsRouter(projectStore));
   app.use(
-    "/api/projects/:projectId/budget-reservations",
-    createBudgetsRouter(budgetStore),
+    "/api/applications",
+    createApplicationsRouter(applicationStore, recordAudit),
   );
   app.use(
-    "/api/projects/:projectId/approvals",
-    createApprovalsRouter(options.database),
+    "/api/applications/:applicationId/budget-reservations",
+    createBudgetsRouter(budgetStore, recordAudit),
+  );
+  app.use(
+    "/api/applications/:applicationId/approvals",
+    createApprovalsRouter(options.database, recordAudit),
   );
   if (options.runControl) {
     app.use(
       "/api/applications/:applicationId/runs",
-      createRunsRouter(options.database, options.runControl),
+      createRunsRouter(options.database, options.runControl, recordAudit),
     );
+  }
+  if (options.audit?.search) {
+    app.use("/api/audit-events", createAuditEventsRouter(options.audit));
   }
 
   // Express identifies error middleware by its four-argument arity.
   const errorHandler: ErrorRequestHandler = (
     error,
-    _request,
+    request,
     response,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     _next,
   ) => {
-    if (error instanceof ZodError) {
-      response
-        .status(400)
-        .json({ error: "invalid_request", issues: error.issues });
+    const normalized = normalizeError(error);
+    const known = classifyHttpError(error);
+    if (known) {
+      logger.warn(
+        { err: normalized, eventType: known.eventType },
+        known.logMessage,
+      );
+      response.status(known.status).json(known.body);
       return;
     }
-    if (error instanceof ProjectConflictError) {
-      response.status(409).json({ error: error.name, message: error.message });
-      return;
-    }
-    if (error instanceof ProjectNotFoundError) {
-      response.status(404).json({ error: error.name, message: error.message });
-      return;
-    }
-    if (
-      error instanceof BudgetExceededError ||
-      error instanceof IdempotencyConflictError ||
-      error instanceof ReservationStateError
-    ) {
-      response.status(409).json({ error: error.name, message: error.message });
-      return;
-    }
+    logger.error(
+      {
+        err: normalized,
+        eventType: "http.request.unhandled_error",
+        method: request.method,
+        path: request.path,
+      },
+      "Unhandled HTTP request error",
+    );
     response.status(500).json({ error: "internal_error" });
   };
   app.use(errorHandler);

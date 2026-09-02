@@ -1,7 +1,7 @@
 import {
   SharedPatternSchema,
   type ExperimentId,
-  type ProjectId,
+  type ApplicationId,
   type SharedPattern,
   type SharedPatternId,
 } from "@lantern/contracts";
@@ -19,7 +19,7 @@ const identifierPatterns: readonly RegExp[] = [
 
 export function promoteSharedPattern(input: {
   id: SharedPatternId;
-  sourceProjectId: ProjectId;
+  sourceApplicationId: ApplicationId;
   sourceExperimentIds: readonly ExperimentId[];
   category: SharedPattern["category"];
   abstractStatement: string;
@@ -56,7 +56,7 @@ export function promoteSharedPattern(input: {
 
   return SharedPatternSchema.parse({
     id: input.id,
-    sourceProjectId: input.sourceProjectId,
+    sourceApplicationId: input.sourceApplicationId,
     sourceExperimentIds: [...input.sourceExperimentIds],
     category: input.category,
     statement: input.abstractStatement,

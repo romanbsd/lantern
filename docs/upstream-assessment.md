@@ -1,6 +1,6 @@
 # Upstream Assessment
 
-Inspected: 2026-08-31. Re-check revisions and licenses before refreshing any imported material.
+Inspected: 2026-09-02. Re-check revisions and licenses before refreshing any imported material.
 
 ## OpenSoul
 
@@ -11,6 +11,10 @@ Inspected: 2026-08-31. Re-check revisions and licenses before refreshing any imp
 - Reusable: authenticated/public deployment mode, Better Auth email/password sessions, tasks, heartbeats, approvals, budgets, audit trails, encrypted secrets, external `DATABASE_URL`.
 - Integration decision: inspected donor rather than a downstream runtime base. Adapt the Better Auth integration with attribution instead of implementing credentials, password hashing, sessions, or OIDC ourselves. OpenSoul's tasks, heartbeats, budget, audit, secret, and dashboard components are candidates for later bounded adoption, but Lantern does not currently claim them as dependencies. Reconcile any future adoption against the pinned revision manually.
 - Conflict: default quickstart favors embedded PostgreSQL/Docker, while Lantern requires external PostgreSQL and native systemd.
+- Logging observed: Pino and `pino-http`, child-process stdout/stderr callbacks,
+  an activity log, and a local pretty-printed file without internal rotation.
+  Lantern reuses the structured-logger shape but routes stdout to Docker or
+  journald; a future OpenSoul fork must disable or externally rotate its file.
 
 ## Growth OS
 
@@ -20,6 +24,11 @@ Inspected: 2026-08-31. Re-check revisions and licenses before refreshing any imp
 - Runtime: Python CLI/MCP with read-side GA4, GSC, and PageSpeed adapters.
 - Reusable: read-only analytics contracts, credential onboarding guidance, portable adapter/MCP boundary.
 - Integration decision: adapt focused read-side code and fixtures; do not adopt its file-based product context as Lantern's database.
+- Logging observed: the bounded CLI emits its result contract on stdout and
+  structured error JSON on failure rather than using a logging framework.
+  Lantern keeps stdout for parsing, captures bounded stderr diagnostics, and
+  logs timeout/exit/parse failures through the shared logger after redacting
+  injected environment secret values.
 
 ## BrandCrew
 
@@ -29,6 +38,10 @@ Inspected: 2026-08-31. Re-check revisions and licenses before refreshing any imp
 - Runtime: shell/skill workflows, cron, Telegram, Supabase, Playwright.
 - Reusable: research → direction → ideation → writing → scoring → approval workflow and performance-pattern feedback.
 - Integration decision: adapt workflow concepts and quality fixtures only. Remove LinkedIn, Telegram, filesystem-memory, and scheduled-content assumptions.
+- Logging observed: the Telegram bot uses Python's standard `logging` with a
+  plain `FileHandler` at `logs/bot.log` and no rotation. BrandCrew is not a
+  Lantern runtime dependency; any future Python adapter must emit structured
+  stdout and inherit Lantern's host/container rotation policy.
 
 ## Marketing Agent OS
 
@@ -63,6 +76,8 @@ Inspected: 2026-08-31. Re-check revisions and licenses before refreshing any imp
 - License: MIT
 - Runtime: Node/Next.js with PostgreSQL adapter, REST API, drafts, versions, and access controls.
 - Integration decision: separate loopback-only publishing service. Lantern owns approval; Payload owns versioned content storage and rendering.
+- Logging integration: Payload accepts a Pino logger instance, so the CMS uses
+  Lantern's shared JSON logger and conservative document-mutation hooks.
 
 ## Adoption rules
 

@@ -1,4 +1,5 @@
 import type { Request, RequestHandler } from "express";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { toNodeHandler } from "better-auth/node";
@@ -22,6 +23,7 @@ export function createAuth(
     baseUrl: string;
     trustedOrigins: readonly string[];
     signupEnabled: boolean;
+    logger: LanternLogger;
   },
 ) {
   return betterAuth({
@@ -46,6 +48,39 @@ export function createAuth(
       enabled: true,
       window: 60,
       max: 10,
+    },
+    logger: {
+      level: "info",
+      disableColors: true,
+      log: (level, message, ...args) => {
+        // Better Auth controls these arguments and may include credential or
+        // session values. Keep useful Error diagnostics, but never forward
+        // arbitrary argument strings or objects to application logs.
+        const fields = {
+          component: "better-auth",
+          argumentCount: args.length,
+          argumentTypes: args.map((argument) =>
+            argument instanceof Error ? "Error" : typeof argument,
+          ),
+          errors: args
+            .filter((argument): argument is Error => argument instanceof Error)
+            .map(normalizeError),
+        };
+        switch (level) {
+          case "debug":
+            options.logger.debug(fields, message);
+            break;
+          case "info":
+            options.logger.info(fields, message);
+            break;
+          case "warn":
+            options.logger.warn(fields, message);
+            break;
+          case "error":
+            options.logger.error(fields, message);
+            break;
+        }
+      },
     },
   });
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lanternLogLevels } from "@lantern/observability";
 
 const EnvironmentSchema = z
   .object({
@@ -12,6 +13,13 @@ const EnvironmentSchema = z
     LANTERN_HOST: z.string().default("127.0.0.1"),
     LANTERN_SIGNUP_ENABLED: z.enum(["true", "false"]).default("false"),
     LANTERN_TRUSTED_ORIGINS: z.string().optional(),
+    LANTERN_LOG_LEVEL: z.enum(lanternLogLevels).default("info"),
+    LANTERN_AUDIT_RETENTION_DAYS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(3650)
+      .default(180),
   })
   .loose();
 
@@ -24,6 +32,8 @@ export type ServerConfig = {
   host: string;
   signupEnabled: boolean;
   trustedOrigins: readonly string[];
+  logLevel: string;
+  auditRetentionDays: number;
 };
 
 export function loadConfig(
@@ -39,9 +49,10 @@ export function loadConfig(
       let candidate: URL;
       try {
         candidate = new URL(trimmed);
-      } catch {
+      } catch (error) {
         throw new Error(
           `LANTERN_TRUSTED_ORIGINS must be http(s) URLs: ${trimmed}`,
+          { cause: error },
         );
       }
       if (candidate.protocol !== "https:" && candidate.protocol !== "http:") {
@@ -67,5 +78,7 @@ export function loadConfig(
     host: value.LANTERN_HOST,
     signupEnabled: value.LANTERN_SIGNUP_ENABLED === "true",
     trustedOrigins: [...new Set(trustedOrigins)],
+    logLevel: value.LANTERN_LOG_LEVEL,
+    auditRetentionDays: value.LANTERN_AUDIT_RETENTION_DAYS,
   };
 }

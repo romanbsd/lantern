@@ -51,7 +51,7 @@ if (!testDatabaseUrl) {
   const schemaName = `lantern_memory_${randomBytes(6).toString("hex")}`;
   const filenames = [
     "0001_foundation.sql",
-    "0002_project_configurations.sql",
+    "0002_application_configurations.sql",
     "0003_budget_reservations_occurred_at.sql",
     "0004_approvals_pending_asset_unique.sql",
     "0005_autonomous_company_foundation.sql",

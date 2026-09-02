@@ -3,7 +3,7 @@ import { IsoDateTimeSchema } from "./common.js";
 import {
   AgentRunIdSchema,
   ExperimentIdSchema,
-  ProjectIdSchema,
+  ApplicationIdSchema,
 } from "./identifiers.js";
 
 export const MoneyMicrosSchema = z
@@ -18,7 +18,7 @@ export const MoneyMicrosSchema = z
 export type MoneyMicros = z.infer<typeof MoneyMicrosSchema>;
 
 export const BudgetScopeSchema = z.enum([
-  "project",
+  "application",
   "agent",
   "experiment",
   "tool",
@@ -28,7 +28,7 @@ export type BudgetScope = z.infer<typeof BudgetScopeSchema>;
 
 export const BudgetLimitSchema = z
   .object({
-    projectId: ProjectIdSchema.nullable(),
+    applicationId: ApplicationIdSchema.nullable(),
     scope: BudgetScopeSchema,
     scopeId: z.string().min(1).max(200),
     monthlyLimitMicros: MoneyMicrosSchema,
@@ -38,18 +38,18 @@ export const BudgetLimitSchema = z
   })
   .strict()
   .superRefine((limit, context) => {
-    if (limit.scope === "portfolio" && limit.projectId !== null) {
+    if (limit.scope === "portfolio" && limit.applicationId !== null) {
       context.addIssue({
         code: "custom",
-        message: "Portfolio limits cannot belong to a project",
-        path: ["projectId"],
+        message: "Portfolio limits cannot belong to an application",
+        path: ["applicationId"],
       });
     }
-    if (limit.scope !== "portfolio" && limit.projectId === null) {
+    if (limit.scope !== "portfolio" && limit.applicationId === null) {
       context.addIssue({
         code: "custom",
-        message: "Non-portfolio limits require a project",
-        path: ["projectId"],
+        message: "Non-portfolio limits require an application",
+        path: ["applicationId"],
       });
     }
   });
@@ -57,7 +57,7 @@ export type BudgetLimit = z.infer<typeof BudgetLimitSchema>;
 
 export const BudgetReservationRequestSchema = z
   .object({
-    projectId: ProjectIdSchema,
+    applicationId: ApplicationIdSchema,
     agentRunId: AgentRunIdSchema,
     experimentId: ExperimentIdSchema.optional(),
     agentId: z.string().min(1).max(200),

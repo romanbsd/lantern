@@ -101,11 +101,11 @@ creator, timestamps, trace/causation/correlation identifiers, schema version,
 and provenance.
 
 The generator emits TypeScript and Python types deterministically. Build checks
-detect hand-edited generated files or schema drift. Existing internal packages
-still contain some older `ProjectId` names around budget and publishing; at
-system boundaries a project is an application, and all new primitives use
-`applicationId`. This terminology can be collapsed later without changing
-persisted identity.
+detect hand-edited generated files or schema drift. Lantern consistently calls
+managed products `Application` records in contracts, persistence, APIs, budget
+scope, publishing, and the operator UI. `OpenSoulProject` remains intentionally
+named after the upstream OpenSoul resource and is translated at its adapter
+boundary.
 
 ## Agent communication
 
@@ -226,13 +226,91 @@ Secrets remain environment or secret-manager references. `OPENAI_API_KEY` is
 read by the worker and is absent from the server container. Manifests contain
 secret references, never values.
 
+## Observability, logging, and audit
+
+Lantern has two deliberately separate evidence channels:
+
+- **Operational logs** are structured Pino JSON written to stdout/stderr by the
+  server, worker, CMS, models, queue, and adapters. Docker's `local` driver or
+  systemd-journald owns files, rotation, retention, and collection.
+- **Audit events** are selected business, security, and lifecycle facts stored
+  in the control PostgreSQL database, with application/run/actor/request/trace
+  scope, redacted JSON metadata, a generated full-text document, and a GIN
+  index.
+
+Writing every diagnostic to PostgreSQL would create a recursion trap when the
+database is failing and turn high-volume debug output into transactional load.
+PostgreSQL therefore contains durable events such as application and ceiling
+changes, budget transitions, approval decisions, and run lifecycle—not every
+dependency stack trace. Audit writes are never silently ignored: request-path
+and worker audit failures are both logged to the independent operational
+channel (`audit.write_failed`) and never change the outcome of the domain
+operation they describe. Authoritative run state remains in its domain tables.
+
+```mermaid
+flowchart LR
+  subgraph processes[Lantern processes]
+    api[Server + Better Auth]
+    worker[Worker + pg-boss + OpenAI]
+    cms[Payload CMS]
+    adapters[OpenSoul / Growth OS / skill adapters]
+  end
+
+  api -->|JSON stdout/stderr| runtime[Docker local driver<br/>or journald]
+  worker -->|JSON stdout/stderr| runtime
+  cms -->|JSON stdout/stderr| runtime
+  adapters -->|normalized diagnostics| runtime
+  runtime --> rotate[bounded rotation and retention]
+  runtime -. optional shipper .-> backend[Loki / OpenSearch / SIEM]
+
+  api -->|important action| audit[(audit_events)]
+  worker -->|run lifecycle| audit
+  audit --> gin[GIN full-text index]
+  gin --> search[authenticated API / psql utility]
+```
+
+Request middleware accepts only bounded safe request IDs, creates missing IDs,
+propagates trace/correlation context with `AsyncLocalStorage`, returns
+`X-Request-Id`, strips query strings from recorded paths, and logs completion
+status and latency. Worker records add company, application, run, job, role,
+trace, and correlation context without passing logger parameters through every
+call. Startup, shutdown, process-fatal, health, queue, model-budget, provider,
+retry, dead-letter, and retention actions use named `eventType` values. Cleanup
+steps run independently, so one shutdown failure does not prevent the remaining
+resources from closing.
+
+Secrets are removed through both recursive metadata sanitization and logger
+redaction. Request bodies, model prompts/results, cookies, authorization values,
+OpenAI keys, Payload keys, and OpenSoul bearer tokens are not logged. Error
+objects retain type, message, stack, and causal information. When a primary
+operation and its cleanup/failure-recording step both fail, both causes are
+logged and preserved in an `AggregateError` rather than replacing the original.
+
+### Integrated subsystem handling
+
+| Subsystem                           | Native behavior                                                                 | Lantern integration                                                                                                                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| pg-boss                             | EventEmitter errors, warnings, worker state, optional persisted warnings/stats  | Adapts all three event types into the worker logger; persists bounded warning and queue-stat history for 30 days; logs queue/job lifecycle without payloads                                  |
+| Payload                             | Pino-compatible logger                                                          | Receives Lantern's shared child logger; CMS mutation hooks log IDs/slugs and operation, never document content                                                                               |
+| Better Auth / OpenSoul auth pattern | Custom logger callback                                                          | Routes levels into Lantern; arbitrary callback arguments are reduced to types and Error diagnostics so sessions/credentials cannot leak                                                      |
+| OpenAI Node SDK                     | Configurable logger and log level                                               | Uses a child logger; defaults to `warn`; Lantern logs request ID, model, usage, and cost but not prompts or output                                                                           |
+| Growth OS                           | JSON CLI output and stderr diagnostics                                          | Runs only as a bounded child process; parses stdout as the contract, normalizes stderr, redacts injected environment secrets, and logs exit/timeout/parse failures                           |
+| OpenSoul adapter                    | HTTP client; inspected upstream uses Pino/Pino HTTP and a local pretty log file | Lantern logs bounded request lifecycle and status only. A future deployed fork must emit JSON stdout and must not retain an unrotated private file                                           |
+| BrandCrew and imported skills       | Source donor; inspected bot uses Python `logging.FileHandler`                   | Not a running Lantern subsystem. Imported files receive provenance/hash audit logs. A future Python adapter must bridge structured stdout instead of inheriting BrandCrew's unrotated file   |
+| Nginx and PostgreSQL                | Native service logs                                                             | Gateway emits JSON access records without query strings; PostgreSQL emits connections, disconnections, lock waits, and statements slower than one second to the same rotated runtime channel |
+
+Audit search uses PostgreSQL `websearch_to_tsquery` and stable `(occurred_at,
+id)` cursor pagination, preventing equal-timestamp rows from being skipped.
+Retention defaults to 180 days and runs daily in the worker; a standalone
+operator script supports maintenance when the worker is unavailable.
+
 ## Compromises
 
 - The current operator API and UI remain available while OpenSoul is not yet a
   pinned, adapted runtime. This is scaffolding, not the target second control
   plane.
-- PostgreSQL uses the existing `projects` table for application records. New
-  company tables and envelopes say application.
+- PostgreSQL stores managed products in the `applications` table and uses
+  `application_id` throughout application-scoped records.
 - pg-boss is the local durable transport, while the research design prefers
   XMPP for organization-wide peer discovery. The transport port preserves the
   seam.
@@ -240,6 +318,16 @@ secret references, never values.
   synthesis. Hindsight synthesis waits for a selected deployment/API contract.
 - Only marketing model capabilities are registered. Public channel writes and
   the full engineering/review/testing company remain policy-gated future work.
+- Business audit records written at HTTP orchestration boundaries are not yet
+  in the same database transaction as every underlying domain mutation. Domain
+  tables remain authoritative and audit failure is visible as a logged
+  `audit.write_failed` event rather than an API error, but a future
+  transactional audit/outbox port should remove this dual-write seam.
+- There is no bundled log aggregation/alerting backend. Docker and journald
+  provide bounded local retention and an explicit stdout seam for a VPS-level
+  Vector/Fluent Bit/Promtail deployment. Browser telemetry is also not collected
+  yet; UI failures are surfaced to the operator and corresponding API failures
+  are recorded server-side.
 
 ## Future work
 
@@ -258,4 +346,5 @@ domain services.
 
 Operational hardening still includes real-PostgreSQL concurrency tests,
 worker restart/dead-letter drills, backup/restore exercises, resource limits,
-TLS/secret management, observability, and a clean-checkout VPS acceptance run.
+TLS/secret management, external log shipping and alert rules, OpenTelemetry
+metrics/traces, and a clean-checkout VPS acceptance run.

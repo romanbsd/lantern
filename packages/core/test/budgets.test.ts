@@ -4,7 +4,7 @@ import type {
   BudgetLimit,
   BudgetReservationRequest,
   MoneyMicros,
-  ProjectId,
+  ApplicationId,
 } from "@lantern/contracts";
 import {
   assertBudgetReservationAllowed,
@@ -14,10 +14,12 @@ import {
   settlementDeltaMicros,
 } from "../src/index.js";
 
-const sporeProjectId = "11111111-1111-4111-8111-111111111111" as ProjectId;
-const mycologistProjectId = "22222222-2222-4222-8222-222222222222" as ProjectId;
+const sporeApplicationId =
+  "11111111-1111-4111-8111-111111111111" as ApplicationId;
+const mycologistApplicationId =
+  "22222222-2222-4222-8222-222222222222" as ApplicationId;
 const request: BudgetReservationRequest = {
-  projectId: sporeProjectId,
+  applicationId: sporeApplicationId,
   agentRunId: "33333333-3333-4333-8333-333333333333" as AgentRunId,
   agentId: "scout",
   toolId: "openai",
@@ -25,11 +27,14 @@ const request: BudgetReservationRequest = {
   occurredAt: "2026-08-31T10:00:00.000Z",
 };
 
-function projectLimit(projectId: ProjectId, limitMicros: string): BudgetLimit {
+function applicationLimit(
+  applicationId: ApplicationId,
+  limitMicros: string,
+): BudgetLimit {
   return {
-    projectId,
-    scope: "project",
-    scopeId: projectId,
+    applicationId,
+    scope: "application",
+    scopeId: applicationId,
     monthlyLimitMicros: limitMicros as MoneyMicros,
     warningPercent: 80,
     enabled: true,
@@ -40,12 +45,12 @@ function projectLimit(projectId: ProjectId, limitMicros: string): BudgetLimit {
 describe("budget evaluation", () => {
   it("matches every nested scope using one shared dimension rule", () => {
     const dimensions = {
-      projectId: sporeProjectId,
+      applicationId: sporeApplicationId,
       agentId: "scout",
       experimentId: "44444444-4444-4444-8444-444444444444",
       toolId: "openai",
     };
-    const base = projectLimit(sporeProjectId, "100000000");
+    const base = applicationLimit(sporeApplicationId, "100000000");
     expect(budgetScopeMatches(base, dimensions)).toBe(true);
     expect(
       budgetScopeMatches(
@@ -88,7 +93,7 @@ describe("budget evaluation", () => {
       budgetScopeMatches(
         {
           ...base,
-          projectId: null,
+          applicationId: null,
           scope: "portfolio",
           scopeId: "global",
         },
@@ -97,17 +102,23 @@ describe("budget evaluation", () => {
     ).toBe(true);
     expect(
       budgetScopeMatches(
-        { ...base, projectId: mycologistProjectId },
+        { ...base, applicationId: mycologistApplicationId },
         dimensions,
       ),
     ).toBe(false);
   });
 
-  it("allows a reservation whose hand-calculated total remains below the project cap", () => {
+  it("allows a reservation whose hand-calculated total remains below the application cap", () => {
     const result = evaluateBudgetReservation(
       request,
-      [projectLimit(sporeProjectId, "100000000")],
-      [{ scope: "project", scopeId: sporeProjectId, usedMicros: "25000000" }],
+      [applicationLimit(sporeApplicationId, "100000000")],
+      [
+        {
+          scope: "application",
+          scopeId: sporeApplicationId,
+          usedMicros: "25000000",
+        },
+      ],
     );
     expect(result.allowed).toBe(true);
     expect(result.requestedMicros).toBe(10_000_000n);
@@ -118,24 +129,30 @@ describe("budget evaluation", () => {
     expect(() =>
       assertBudgetReservationAllowed(
         request,
-        [projectLimit(sporeProjectId, "100000000")],
-        [{ scope: "project", scopeId: sporeProjectId, usedMicros: "95000000" }],
+        [applicationLimit(sporeApplicationId, "100000000")],
+        [
+          {
+            scope: "application",
+            scopeId: sporeApplicationId,
+            usedMicros: "95000000",
+          },
+        ],
       ),
     ).toThrowError(BudgetExceededError);
   });
 
-  it("does not charge one project against another project's cap", () => {
+  it("does not charge one application against another application's cap", () => {
     const result = evaluateBudgetReservation(
       request,
       [
-        projectLimit(sporeProjectId, "100000000"),
-        projectLimit(mycologistProjectId, "1"),
+        applicationLimit(sporeApplicationId, "100000000"),
+        applicationLimit(mycologistApplicationId, "1"),
       ],
       [
-        { scope: "project", scopeId: sporeProjectId, usedMicros: "0" },
+        { scope: "application", scopeId: sporeApplicationId, usedMicros: "0" },
         {
-          scope: "project",
-          scopeId: mycologistProjectId,
+          scope: "application",
+          scopeId: mycologistApplicationId,
           usedMicros: "999999999",
         },
       ],
@@ -143,9 +160,9 @@ describe("budget evaluation", () => {
     expect(result.allowed).toBe(true);
   });
 
-  it("enforces an optional portfolio ceiling across projects", () => {
+  it("enforces an optional portfolio ceiling across applications", () => {
     const portfolioLimit: BudgetLimit = {
-      projectId: null,
+      applicationId: null,
       scope: "portfolio",
       scopeId: "portfolio",
       monthlyLimitMicros: "150000000" as MoneyMicros,
@@ -168,14 +185,14 @@ describe("budget evaluation", () => {
   it("reports warning thresholds with an exact projected percentage", () => {
     const result = evaluateBudgetReservation(
       request,
-      [projectLimit(sporeProjectId, "12500000")],
+      [applicationLimit(sporeApplicationId, "12500000")],
       [],
     );
     expect(result.allowed).toBe(true);
     expect(result.warningScopes).toEqual([
       {
-        scope: "project",
-        scopeId: sporeProjectId,
+        scope: "application",
+        scopeId: sporeApplicationId,
         projectedPercent: 80,
       },
     ]);

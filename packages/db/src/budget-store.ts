@@ -15,7 +15,7 @@ import {
 import type { Sql, TransactionSql } from "postgres";
 
 type StoredReservationRow = {
-  project_id: string;
+  application_id: string;
   id: string;
   idempotency_key: string;
   request_sha256: string;
@@ -33,7 +33,7 @@ type StoredReservationRow = {
 };
 
 export type StoredReservation = {
-  projectId: string;
+  applicationId: string;
   reservationId: string;
   idempotencyKey: string;
   billingMonth: string;
@@ -53,12 +53,12 @@ export class ReservationStateError extends Error {
   override readonly name = "ReservationStateError";
 }
 
-export class ProjectNotFoundError extends Error {
-  override readonly name = "ProjectNotFoundError";
+export class ApplicationNotFoundError extends Error {
+  override readonly name = "ApplicationNotFoundError";
 }
 
 const reservationColumns = (sql: Sql | TransactionSql) => sql`
-  project_id::text, id::text, idempotency_key, request_sha256,
+  application_id::text, id::text, idempotency_key, request_sha256,
   agent_run_id::text, experiment_id::text, agent_id, tool_id,
   billing_month, estimated_cost_micros::text, actual_cost_micros::text,
   occurred_at, status, created_at, settled_at
@@ -66,7 +66,7 @@ const reservationColumns = (sql: Sql | TransactionSql) => sql`
 
 function requestDigest(request: BudgetReservationRequest): string {
   const canonical = JSON.stringify({
-    projectId: request.projectId,
+    applicationId: request.applicationId,
     agentRunId: request.agentRunId,
     experimentId: request.experimentId ?? null,
     agentId: request.agentId,
@@ -78,7 +78,7 @@ function requestDigest(request: BudgetReservationRequest): string {
 
 function mapReservation(row: StoredReservationRow): StoredReservation {
   return {
-    projectId: row.project_id,
+    applicationId: row.application_id,
     reservationId: row.id,
     idempotencyKey: row.idempotency_key,
     billingMonth: row.billing_month,
@@ -114,7 +114,7 @@ export class PostgresBudgetStore {
     const digest = requestDigest(request);
 
     return this.sql.begin(async (tx) => {
-      const projects = await tx<
+      const applications = await tx<
         [
           {
             timezone: string;
@@ -126,24 +126,24 @@ export class PostgresBudgetStore {
         SELECT timezone,
                default_monthly_budget_micros::text,
                to_char(clock_timestamp() AT TIME ZONE timezone, 'YYYY-MM') AS billing_month
-          FROM projects
-         WHERE id = ${request.projectId}
+          FROM applications
+         WHERE id = ${request.applicationId}
            AND status = 'active'
          FOR UPDATE
       `;
-      const project = projects[0];
-      if (!project)
-        throw new ProjectNotFoundError(
-          `Active project not found: ${request.projectId}`,
+      const application = applications[0];
+      if (!application)
+        throw new ApplicationNotFoundError(
+          `Active application not found: ${request.applicationId}`,
         );
 
-      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`budget:portfolio:${project.billing_month}`}, 0))`;
-      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`budget:project:${request.projectId}:${project.billing_month}`}, 0))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`budget:portfolio:${application.billing_month}`}, 0))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`budget:application:${request.applicationId}:${application.billing_month}`}, 0))`;
 
       const existing = await tx<StoredReservationRow[]>`
         SELECT ${reservationColumns(tx)}
           FROM budget_reservations
-         WHERE project_id = ${request.projectId}
+         WHERE application_id = ${request.applicationId}
            AND idempotency_key = ${idempotencyKey}
       `;
       if (existing[0]) {
@@ -157,7 +157,7 @@ export class PostgresBudgetStore {
 
       const limitRows = await tx<
         Array<{
-          project_id: string | null;
+          application_id: string | null;
           scope: BudgetLimit["scope"];
           scope_id: string;
           monthly_limit_micros: string;
@@ -166,17 +166,17 @@ export class PostgresBudgetStore {
           updated_at: Date;
         }>
       >`
-        SELECT project_id::text, scope, scope_id, monthly_limit_micros::text,
+        SELECT application_id::text, scope, scope_id, monthly_limit_micros::text,
                warning_percent, enabled, updated_at
           FROM budget_limits
          WHERE enabled
-           AND (project_id = ${request.projectId} OR scope = 'portfolio')
+           AND (application_id = ${request.applicationId} OR scope = 'portfolio')
          FOR SHARE
       `;
 
       const limits = limitRows.map((row) =>
         BudgetLimitSchema.parse({
-          projectId: row.project_id,
+          applicationId: row.application_id,
           scope: row.scope,
           scopeId: row.scope_id,
           monthlyLimitMicros: row.monthly_limit_micros,
@@ -185,13 +185,13 @@ export class PostgresBudgetStore {
           updatedAt: row.updated_at.toISOString(),
         }),
       );
-      if (!limits.some((limit) => limit.scope === "project")) {
+      if (!limits.some((limit) => limit.scope === "application")) {
         limits.push(
           BudgetLimitSchema.parse({
-            projectId: request.projectId,
-            scope: "project",
-            scopeId: request.projectId,
-            monthlyLimitMicros: project.default_monthly_budget_micros,
+            applicationId: request.applicationId,
+            scope: "application",
+            scopeId: request.applicationId,
+            monthlyLimitMicros: application.default_monthly_budget_micros,
             warningPercent: 80,
             enabled: true,
             updatedAt: new Date().toISOString(),
@@ -199,19 +199,19 @@ export class PostgresBudgetStore {
         );
       }
 
-      // Non-portfolio limits only ever match rows in their own project
-      // (budgetScopeMatches short-circuits on projectId), so fetch just this
-      // project's month rows instead of every project's.
+      // Non-portfolio limits only ever match rows in their own application
+      // (budgetScopeMatches short-circuits on applicationId), so fetch just this
+      // application's month rows instead of every application's.
       const rows = await tx<StoredReservationRow[]>`
         SELECT ${reservationColumns(tx)}
           FROM budget_reservations
-         WHERE billing_month = ${project.billing_month}
-           AND project_id = ${request.projectId}
+         WHERE billing_month = ${application.billing_month}
+           AND application_id = ${request.applicationId}
            AND status <> 'released'
       `;
 
-      // Portfolio spans all projects; compute it as a scalar SUM rather than
-      // materializing every project's rows. CASE mirrors consumedMicros().
+      // Portfolio spans all applications; compute it as a scalar SUM rather than
+      // materializing every application's rows. CASE mirrors consumedMicros().
       let portfolioUsedMicros = 0n;
       if (limits.some((limit) => limit.scope === "portfolio")) {
         const [portfolio] = await tx<[{ used: string }]>`
@@ -221,7 +221,7 @@ export class PostgresBudgetStore {
                  ELSE estimated_cost_micros END
           ), 0)::text AS used
             FROM budget_reservations
-           WHERE billing_month = ${project.billing_month}
+           WHERE billing_month = ${application.billing_month}
              AND status <> 'released'
         `;
         portfolioUsedMicros = BigInt(portfolio.used);
@@ -233,7 +233,7 @@ export class PostgresBudgetStore {
             ? portfolioUsedMicros
             : rows.reduce((total, row) => {
                 const matches = budgetScopeMatches(limit, {
-                  projectId: row.project_id,
+                  applicationId: row.application_id,
                   agentId: row.agent_id,
                   experimentId: row.experiment_id,
                   toolId: row.tool_id,
@@ -251,12 +251,12 @@ export class PostgresBudgetStore {
       const reservationId = randomUUID();
       const inserted = await tx<StoredReservationRow[]>`
         INSERT INTO budget_reservations (
-          project_id, id, idempotency_key, request_sha256, agent_run_id, experiment_id,
+          application_id, id, idempotency_key, request_sha256, agent_run_id, experiment_id,
           agent_id, tool_id, billing_month, estimated_cost_micros, occurred_at
         ) VALUES (
-          ${request.projectId}, ${reservationId}, ${idempotencyKey}, ${digest}, ${request.agentRunId},
+          ${request.applicationId}, ${reservationId}, ${idempotencyKey}, ${digest}, ${request.agentRunId},
           ${request.experimentId ?? null}, ${request.agentId}, ${request.toolId},
-          ${project.billing_month}, ${request.estimatedCostMicros}, ${request.occurredAt}
+          ${application.billing_month}, ${request.estimatedCostMicros}, ${request.occurredAt}
         )
         RETURNING ${reservationColumns(tx)}
       `;
@@ -267,14 +267,14 @@ export class PostgresBudgetStore {
   }
 
   async settle(
-    projectId: string,
+    applicationId: string,
     reservationId: string,
     actualCostMicros: string,
   ): Promise<StoredReservation> {
     if (!/^\d+$/.test(actualCostMicros))
       throw new Error("actualCostMicros must be a non-negative integer string");
     return this.changeStatus(
-      projectId,
+      applicationId,
       reservationId,
       "settled",
       actualCostMicros,
@@ -282,14 +282,14 @@ export class PostgresBudgetStore {
   }
 
   async release(
-    projectId: string,
+    applicationId: string,
     reservationId: string,
   ): Promise<StoredReservation> {
-    return this.changeStatus(projectId, reservationId, "released", null);
+    return this.changeStatus(applicationId, reservationId, "released", null);
   }
 
   private async changeStatus(
-    projectId: string,
+    applicationId: string,
     reservationId: string,
     status: "settled" | "released",
     actualCostMicros: string | null,
@@ -298,11 +298,11 @@ export class PostgresBudgetStore {
       const current = await tx<StoredReservationRow[]>`
         SELECT ${reservationColumns(tx)}
           FROM budget_reservations
-         WHERE project_id = ${projectId} AND id = ${reservationId}
+         WHERE application_id = ${applicationId} AND id = ${reservationId}
          FOR UPDATE
       `;
       if (!current[0])
-        throw new Error("Budget reservation not found in project");
+        throw new Error("Budget reservation not found in application");
       if (current[0].status !== "reserved") {
         // Replaying the same terminal state is idempotent. A released
         // reservation may also be settled by a later retry of the same
@@ -324,7 +324,7 @@ export class PostgresBudgetStore {
       const updated = await tx<StoredReservationRow[]>`
         UPDATE budget_reservations
            SET status = ${status}, actual_cost_micros = ${actualCostMicros}, settled_at = clock_timestamp()
-         WHERE project_id = ${projectId} AND id = ${reservationId}
+         WHERE application_id = ${applicationId} AND id = ${reservationId}
         RETURNING ${reservationColumns(tx)}
       `;
       if (!updated[0])

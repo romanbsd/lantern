@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@lantern/contracts": "workspace:*",
+    "@lantern/observability": "workspace:*",
     "postgres": "^3.4.9",
     "zod": "^4.5.4"
   },

@@ -1,8 +1,20 @@
 import OpenAI from "openai";
+import type { LanternLogger } from "@lantern/observability";
 
-export function createOpenAIClientFromEnvironment(): OpenAI {
+const logLevels = new Set(["debug", "info", "warn", "error", "off"] as const);
+
+export function createOpenAIClientFromEnvironment(
+  logger?: LanternLogger,
+): OpenAI {
   if (!process.env.OPENAI_API_KEY) {
     throw new Error("OPENAI_API_KEY is required in the process environment");
   }
-  return new OpenAI();
+  const configured = process.env.OPENAI_LOG?.trim() ?? "warn";
+  if (!logLevels.has(configured as never)) {
+    throw new Error("OPENAI_LOG must be debug, info, warn, error, or off");
+  }
+  return new OpenAI({
+    ...(logger ? { logger: logger.child({ component: "openai-sdk" }) } : {}),
+    logLevel: configured as "debug" | "info" | "warn" | "error" | "off",
+  });
 }

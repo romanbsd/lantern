@@ -41,7 +41,7 @@ describe("Operator dashboard", () => {
 
   it("renders a stable empty state when no applications exist", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      createJsonResponse({ projects: [] }),
+      createJsonResponse({ applications: [] }),
     );
 
     render(
@@ -51,17 +51,17 @@ describe("Operator dashboard", () => {
       />,
     );
 
-    expect(await screen.findByText("No projects available.")).toBeTruthy();
+    expect(await screen.findByText("No applications available.")).toBeTruthy();
   });
 
-  it("isolates data and control updates by selected project", async () => {
+  it("isolates data and control updates by selected application", async () => {
     const alphaId = "11111111-1111-4111-8111-111111111111";
     const betaId = "22222222-2222-4222-8222-222222222222";
     const sessionPayload = {
       user: { id: "op-1", email: "ops@lantern.test", name: "Ops" },
     };
-    const projectPayload = {
-      projects: [
+    const applicationPayload = {
+      applications: [
         {
           id: alphaId,
           slug: "alpha",
@@ -113,7 +113,7 @@ describe("Operator dashboard", () => {
         approvals: [
           {
             id: "a1111111-1111-4111-8111-111111111111",
-            projectId: alphaId,
+            applicationId: alphaId,
             assetId: "b1111111-1111-4111-8111-111111111111",
             status: "pending",
             requestedAt: "2026-08-31T00:00:00.000Z",
@@ -131,7 +131,7 @@ describe("Operator dashboard", () => {
         approvals: [
           {
             id: "a2222222-2222-4222-8222-222222222222",
-            projectId: betaId,
+            applicationId: betaId,
             assetId: "b2222222-2222-4222-8222-222222222222",
             status: "pending",
             requestedAt: "2026-08-31T00:00:00.000Z",
@@ -151,7 +151,7 @@ describe("Operator dashboard", () => {
 
           if (url.endsWith("/api/session"))
             return createJsonResponse(sessionPayload);
-          if (url.endsWith("/api/projects") && init?.method === "POST")
+          if (url.endsWith("/api/applications") && init?.method === "POST")
             return createJsonResponse({
               id: "33333333-3333-4333-8333-333333333333",
               slug: "third-app",
@@ -174,18 +174,18 @@ describe("Operator dashboard", () => {
                 contentPolicy: { allowedTopics: [], forbiddenTopics: [] },
               },
             });
-          if (url.endsWith("/api/projects"))
-            return createJsonResponse(projectPayload);
-          if (url.endsWith(`/api/projects/${alphaId}/approvals`))
+          if (url.endsWith("/api/applications"))
+            return createJsonResponse(applicationPayload);
+          if (url.endsWith(`/api/applications/${alphaId}/approvals`))
             return createJsonResponse(approvalsPayload[alphaId]);
-          if (url.endsWith(`/api/projects/${betaId}/approvals`))
+          if (url.endsWith(`/api/applications/${betaId}/approvals`))
             return createJsonResponse(approvalsPayload[betaId]);
           if (
-            url.includes(`/api/projects/${alphaId}/approvals/`) &&
+            url.includes(`/api/applications/${alphaId}/approvals/`) &&
             url.endsWith("/resolve")
           )
             return createJsonResponse({ status: "approved" });
-          if (url.endsWith(`/api/projects/${betaId}/controls`))
+          if (url.endsWith(`/api/applications/${betaId}/controls`))
             return createJsonResponse({
               controls: {
                 externalActionsEnabled: false,
@@ -193,7 +193,7 @@ describe("Operator dashboard", () => {
                 publishingEnabled: false,
               },
             });
-          if (url.endsWith(`/api/projects/${betaId}/budget-limit`))
+          if (url.endsWith(`/api/applications/${betaId}/budget-limit`))
             return createJsonResponse({
               monthlyLimitMicros: "250000000",
             });
@@ -241,7 +241,9 @@ describe("Operator dashboard", () => {
     );
 
     await fireEvent.click(
-      screen.getByRole("button", { name: /select project greenhouse beta/i }),
+      screen.getByRole("button", {
+        name: /select application greenhouse beta/i,
+      }),
     );
     await waitFor(() =>
       expect(
@@ -258,7 +260,7 @@ describe("Operator dashboard", () => {
     expect(
       fetchSpy.mock.calls.some(
         ([callUrl, callInit]) =>
-          callUrl.toString().includes(`/api/projects/${betaId}/controls`) &&
+          callUrl.toString().includes(`/api/applications/${betaId}/controls`) &&
           callInit &&
           (callInit as RequestInit).method === "PATCH",
       ),
@@ -268,7 +270,7 @@ describe("Operator dashboard", () => {
       fetchSpy.mock.calls.some(([callUrl]) => {
         const url = callUrl.toString();
         return (
-          url.includes(`/api/projects/${alphaId}`) &&
+          url.includes(`/api/applications/${alphaId}`) &&
           (url.endsWith("/controls") || url.endsWith("/budget-limit"))
         );
       }),
@@ -286,7 +288,7 @@ describe("Operator dashboard", () => {
           ([callUrl, callInit]) =>
             callUrl
               .toString()
-              .includes(`/api/projects/${betaId}/budget-limit`) &&
+              .includes(`/api/applications/${betaId}/budget-limit`) &&
             callInit &&
             (callInit as RequestInit).body ===
               JSON.stringify({ monthlyLimitMicros: "250000000" }),
@@ -315,7 +317,7 @@ describe("Operator dashboard", () => {
     expect(
       fetchSpy.mock.calls.some(
         ([callUrl, callInit]) =>
-          callUrl.toString().endsWith("/api/projects") &&
+          callUrl.toString().endsWith("/api/applications") &&
           callInit?.method === "POST",
       ),
     ).toBe(true);

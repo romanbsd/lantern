@@ -3,4 +3,4 @@ export * from "./errors.js";
 export * from "./evidence.js";
 export * from "./experiment-lifecycle.js";
 export * from "./pattern-promotion.js";
-export * from "./project-scope.js";
+export * from "./application-scope.js";

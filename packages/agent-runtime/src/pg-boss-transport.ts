@@ -1,6 +1,11 @@
 import { PgBoss, type Db, type Job } from "pg-boss";
 import type { Run } from "@lantern/company-model";
 import type { Sql } from "postgres";
+import {
+  normalizeError,
+  sanitizeForLogging,
+  type LanternLogger,
+} from "@lantern/observability";
 import type {
   AgentJobHandler,
   AgentTaskState,
@@ -15,20 +20,59 @@ type JobPayload = { runId: string };
 export class PgBossAgentTransport implements AgentTransport {
   private workerId: string | null = null;
 
-  constructor(private readonly boss: PgBoss) {}
+  constructor(
+    private readonly boss: PgBoss,
+    private readonly logger: LanternLogger,
+  ) {
+    this.boss.on("error", (error) => {
+      this.logger.error(
+        { err: normalizeError(error), eventType: "queue.internal_error" },
+        "pg-boss internal error",
+      );
+    });
+    this.boss.on("warning", (warning) => {
+      this.logger.warn(
+        {
+          eventType: "queue.warning",
+          warning: sanitizeForLogging(warning),
+        },
+        "pg-boss warning",
+      );
+    });
+    this.boss.on("wip", (workers) => {
+      this.logger.debug(
+        {
+          eventType: "queue.work_in_progress",
+          workers: sanitizeForLogging(workers),
+        },
+        "pg-boss worker state changed",
+      );
+    });
+  }
 
-  static fromConnectionString(connectionString: string): PgBossAgentTransport {
+  static fromConnectionString(
+    connectionString: string,
+    logger: LanternLogger,
+  ): PgBossAgentTransport {
     return new PgBossAgentTransport(
       new PgBoss({
         connectionString,
         application_name: "lantern-agent-runtime",
         migrate: true,
         supervise: true,
+        monitorIntervalSeconds: 60,
+        persistWarnings: true,
+        warningRetentionDays: 30,
+        persistQueueStats: true,
+        queueStatRetentionDays: 30,
+        warningQueueSize: 1_000,
       }),
+      logger,
     );
   }
 
   async start(): Promise<void> {
+    this.logger.info({ eventType: "queue.starting" }, "Starting pg-boss");
     await this.boss.start();
     await this.boss.createQueue(AgentRunDeadLetterQueue, {
       policy: "standard",
@@ -42,14 +86,20 @@ export class PgBossAgentTransport implements AgentTransport {
       deadLetter: AgentRunDeadLetterQueue,
       retentionSeconds: 14 * 24 * 60 * 60,
     });
+    this.logger.info(
+      { eventType: "queue.started", queue: AgentRunQueue },
+      "pg-boss started",
+    );
   }
 
   async stop(): Promise<void> {
+    this.logger.info({ eventType: "queue.stopping" }, "Stopping pg-boss");
     if (this.workerId) {
       await this.boss.offWork(AgentRunQueue, { id: this.workerId });
       this.workerId = null;
     }
     await this.boss.stop({ graceful: true, timeout: 30_000 });
+    this.logger.info({ eventType: "queue.stopped" }, "pg-boss stopped");
   }
 
   async enqueue(transaction: Sql, run: Run): Promise<string> {
@@ -68,6 +118,10 @@ export class PgBossAgentTransport implements AgentTransport {
     if (!jobId) {
       throw new Error(`pg-boss refused duplicate run job ${run.id}`);
     }
+    this.logger.info(
+      { eventType: "queue.job.enqueued", jobId, runId: run.id },
+      "Agent run job enqueued",
+    );
     return jobId;
   }
 
@@ -79,6 +133,14 @@ export class PgBossAgentTransport implements AgentTransport {
       { batchSize: 1 },
       async (jobs: Job<JobPayload>[]) => {
         for (const job of jobs) {
+          this.logger.info(
+            {
+              eventType: "queue.job.received",
+              jobId: job.id,
+              runId: job.data.runId,
+            },
+            "Agent run job received",
+          );
           const metadata = (
             await this.boss.findJobs<JobPayload>(AgentRunQueue, { id: job.id })
           )[0];
@@ -95,6 +157,10 @@ export class PgBossAgentTransport implements AgentTransport {
 
   async cancel(jobId: string): Promise<void> {
     await this.boss.cancel(AgentRunQueue, jobId);
+    this.logger.info(
+      { eventType: "queue.job.cancelled", jobId },
+      "Agent run job cancelled",
+    );
   }
 
   async recover(jobId: string): Promise<AgentTaskState> {

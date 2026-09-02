@@ -2,9 +2,14 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { postgresAdapter } from "@payloadcms/db-postgres";
 import { buildConfig, type CollectionConfig } from "payload";
+import { createLogger, parseLogLevel } from "@lantern/observability";
 
 const filename = fileURLToPath(import.meta.url);
 const directory = dirname(filename);
+const logger = createLogger({
+  service: "lantern-cms",
+  level: parseLogLevel(process.env.LANTERN_LOG_LEVEL),
+});
 
 const Users: CollectionConfig = {
   slug: "users",
@@ -27,7 +32,7 @@ const LearnPages: CollectionConfig = {
   slug: "learn-pages",
   admin: {
     useAsTitle: "title",
-    defaultColumns: ["title", "projectSlug", "_status", "updatedAt"],
+    defaultColumns: ["title", "applicationSlug", "_status", "updatedAt"],
   },
   versions: {
     drafts: true,
@@ -42,7 +47,7 @@ const LearnPages: CollectionConfig = {
     { name: "title", type: "text", required: true },
     { name: "slug", type: "text", required: true, unique: true, index: true },
     {
-      name: "projectSlug",
+      name: "applicationSlug",
       type: "text",
       required: true,
       index: true,
@@ -59,8 +64,25 @@ const LearnPages: CollectionConfig = {
       unique: true,
       index: true,
     },
-    { name: "sourceProjectId", type: "text", required: true, index: true },
+    { name: "sourceApplicationId", type: "text", required: true, index: true },
   ],
+  hooks: {
+    afterChange: [
+      ({ doc, operation, req }) => {
+        req.payload.logger.info(
+          {
+            eventType: "cms.learn_page.changed",
+            operation,
+            documentId: doc.id,
+            applicationSlug: doc.applicationSlug,
+            status: doc._status,
+          },
+          "Learn page changed",
+        );
+        return doc;
+      },
+    ],
+  },
 };
 
 const databaseUrl = process.env.PAYLOAD_DATABASE_URL;
@@ -70,6 +92,7 @@ if (!secret || secret.length < 32)
   throw new Error("PAYLOAD_SECRET must contain at least 32 characters");
 
 export default buildConfig({
+  logger,
   admin: {
     user: Users.slug,
     importMap: {

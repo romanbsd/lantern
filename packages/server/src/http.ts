@@ -1,5 +1,6 @@
 import type { RequestHandler, Response } from "express";
 import { z } from "zod";
+import { enrichLogContext } from "@lantern/observability";
 import type { AuthSession } from "./auth.js";
 
 type SessionResolver = (
@@ -24,6 +25,7 @@ export function requireOperator(
       return;
     }
     response.locals.operator = session.user;
+    enrichLogContext({ actorKind: "human", actorId: session.user.id });
     next();
   };
 }

@@ -13,21 +13,21 @@ import {
   type PublishProviderResult,
 } from "../src/index.js";
 
-const projectId =
-  "11111111-1111-4111-8111-111111111111" as PublishRequest["projectId"];
+const applicationId =
+  "11111111-1111-4111-8111-111111111111" as PublishRequest["applicationId"];
 const assetId =
   "22222222-2222-4222-8222-222222222222" as PublishRequest["assetId"];
 const approvalId =
   "33333333-3333-4333-8333-333333333333" as PublishRequest["approvalId"];
 const request: PublishRequest = {
-  projectId,
+  applicationId,
   assetId,
   approvalId,
   idempotencyKey: "publish-spore-00000001" as IdempotencyKey,
 };
 const asset: Asset = {
   id: assetId,
-  projectId,
+  applicationId,
   experimentId: "44444444-4444-4444-8444-444444444444" as Asset["experimentId"],
   status: "approved",
   channel: "learn",
@@ -116,15 +116,15 @@ describe("PublicationCoordinator", () => {
     }
   });
 
-  it("rejects a repository claim for a different project or asset", async () => {
+  it("rejects a repository claim for a different application or asset", async () => {
     const publisher: Publisher = { publish: async () => result };
     const repository: PublicationRepository = {
       claim: async () => ({
         status: "claimed",
         asset: {
           ...asset,
-          projectId:
-            "99999999-9999-4999-8999-999999999999" as Asset["projectId"],
+          applicationId:
+            "99999999-9999-4999-8999-999999999999" as Asset["applicationId"],
         },
       }),
       complete: async () => publication(),
@@ -174,5 +174,31 @@ describe("PublicationCoordinator", () => {
       new PublicationCoordinator(repository, publisher).publish(request),
     ).rejects.toBe("provider failed");
     expect(failures).toEqual(["UnknownPublishError"]);
+  });
+
+  it("preserves provider and failure-recording errors", async () => {
+    const repository: PublicationRepository = {
+      claim: async () => ({ status: "claimed", asset }),
+      complete: async () => publication(),
+      fail: async () => {
+        throw new Error("database unavailable");
+      },
+    };
+    const publisher: Publisher = {
+      publish: async () => {
+        throw new Error("provider unavailable");
+      },
+    };
+    const failure = await new PublicationCoordinator(repository, publisher)
+      .publish(request)
+      .catch((error: unknown) =>
+        error instanceof AggregateError ? error : null,
+      );
+    expect(failure).toBeInstanceOf(AggregateError);
+    const errors = (failure?.errors ?? []) as readonly unknown[];
+    expect(errors.map((error) => (error as Error).message)).toEqual([
+      "provider unavailable",
+      "database unavailable",
+    ]);
   });
 });

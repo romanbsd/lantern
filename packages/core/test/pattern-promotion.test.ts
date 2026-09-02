@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type {
   ExperimentId,
-  ProjectId,
+  ApplicationId,
   SharedPatternId,
 } from "@lantern/contracts";
 import { PatternPromotionError, promoteSharedPattern } from "../src/index.js";
 
 const base = {
   id: "11111111-1111-4111-8111-111111111111" as SharedPatternId,
-  sourceProjectId: "22222222-2222-4222-8222-222222222222" as ProjectId,
+  sourceApplicationId: "22222222-2222-4222-8222-222222222222" as ApplicationId,
   sourceExperimentIds: ["33333333-3333-4333-8333-333333333333" as ExperimentId],
   category: "hook" as const,
   abstractStatement:

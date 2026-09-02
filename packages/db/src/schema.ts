@@ -19,14 +19,14 @@ import {
 import { sql } from "drizzle-orm";
 import type { ApplicationConfiguration } from "@lantern/contracts";
 
-export const projectStatus = pgEnum("project_status", [
+export const applicationStatus = pgEnum("application_status", [
   "draft",
   "active",
   "paused",
   "retired",
 ]);
 export const budgetScope = pgEnum("budget_scope", [
-  "project",
+  "application",
   "agent",
   "experiment",
   "tool",
@@ -118,8 +118,8 @@ export const companies = pgTable("companies", {
     .defaultNow(),
 });
 
-export const projects = pgTable(
-  "projects",
+export const applications = pgTable(
+  "applications",
   {
     id: uuid("id").primaryKey(),
     companyId: uuid("company_id")
@@ -128,12 +128,12 @@ export const projects = pgTable(
       .references(() => companies.id, { onDelete: "restrict" }),
     slug: text("slug").notNull().unique(),
     name: text("name").notNull(),
-    status: projectStatus("status").notNull(),
+    status: applicationStatus("status").notNull(),
     defaultMonthlyBudgetMicros: bigint("default_monthly_budget_micros", {
       mode: "bigint",
     }).notNull(),
     timezone: text("timezone").notNull().default("UTC"),
-    openSoulProjectId: text("opensoul_project_id"),
+    openSoulApplicationId: text("opensoul_application_id"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -143,19 +143,19 @@ export const projects = pgTable(
   },
   (table) => [
     check(
-      "projects_budget_nonnegative",
+      "applications_budget_nonnegative",
       sql`${table.defaultMonthlyBudgetMicros} >= 0`,
     ),
-    uniqueIndex("projects_opensoul_project_unique")
-      .on(table.companyId, table.openSoulProjectId)
-      .where(sql`${table.openSoulProjectId} IS NOT NULL`),
+    uniqueIndex("applications_opensoul_application_unique")
+      .on(table.companyId, table.openSoulApplicationId)
+      .where(sql`${table.openSoulApplicationId} IS NOT NULL`),
   ],
 );
 
-export const projectControls = pgTable("project_controls", {
-  projectId: uuid("project_id")
+export const applicationControls = pgTable("application_controls", {
+  applicationId: uuid("application_id")
     .primaryKey()
-    .references(() => projects.id, { onDelete: "cascade" }),
+    .references(() => applications.id, { onDelete: "cascade" }),
   externalActionsEnabled: boolean("external_actions_enabled")
     .notNull()
     .default(false),
@@ -169,10 +169,10 @@ export const projectControls = pgTable("project_controls", {
   updatedBy: text("updated_by").notNull().default("system"),
 });
 
-export const projectConfigurations = pgTable("project_configurations", {
-  projectId: uuid("project_id")
+export const applicationConfigurations = pgTable("application_configurations", {
+  applicationId: uuid("application_id")
     .primaryKey()
-    .references(() => projects.id, { onDelete: "cascade" }),
+    .references(() => applications.id, { onDelete: "cascade" }),
   configuration: jsonb("configuration")
     .$type<ApplicationConfiguration>()
     .notNull(),
@@ -186,7 +186,7 @@ export const budgetLimits = pgTable(
   "budget_limits",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    projectId: uuid("project_id").references(() => projects.id, {
+    applicationId: uuid("application_id").references(() => applications.id, {
       onDelete: "cascade",
     }),
     scope: budgetScope("scope").notNull(),
@@ -202,13 +202,13 @@ export const budgetLimits = pgTable(
   },
   (table) => [
     unique("budget_limits_scope_unique").on(
-      table.projectId,
+      table.applicationId,
       table.scope,
       table.scopeId,
     ),
     check(
-      "budget_limits_project_scope",
-      sql`(${table.scope} = 'portfolio' AND ${table.projectId} IS NULL) OR (${table.scope} <> 'portfolio' AND ${table.projectId} IS NOT NULL)`,
+      "budget_limits_application_scope",
+      sql`(${table.scope} = 'portfolio' AND ${table.applicationId} IS NULL) OR (${table.scope} <> 'portfolio' AND ${table.applicationId} IS NOT NULL)`,
     ),
     check(
       "budget_limits_amount_nonnegative",
@@ -224,9 +224,9 @@ export const budgetLimits = pgTable(
 export const budgetReservations = pgTable(
   "budget_reservations",
   {
-    projectId: uuid("project_id")
+    applicationId: uuid("application_id")
       .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+      .references(() => applications.id, { onDelete: "cascade" }),
     id: uuid("id").notNull().defaultRandom(),
     idempotencyKey: text("idempotency_key").notNull(),
     requestSha256: text("request_sha256").notNull(),
@@ -249,14 +249,14 @@ export const budgetReservations = pgTable(
     settledAt: timestamp("settled_at", { withTimezone: true }),
   },
   (table) => [
-    primaryKey({ columns: [table.projectId, table.id] }),
+    primaryKey({ columns: [table.applicationId, table.id] }),
     unique("budget_reservations_idempotency_unique").on(
-      table.projectId,
+      table.applicationId,
       table.idempotencyKey,
     ),
     index("budget_reservations_month_idx").on(
       table.billingMonth,
-      table.projectId,
+      table.applicationId,
     ),
     check(
       "budget_reservations_estimate_positive",
@@ -276,9 +276,9 @@ export const budgetReservations = pgTable(
 export const experiments = pgTable(
   "experiments",
   {
-    projectId: uuid("project_id")
+    applicationId: uuid("application_id")
       .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+      .references(() => applications.id, { onDelete: "cascade" }),
     id: uuid("id").notNull(),
     hypothesisId: uuid("hypothesis_id").notNull(),
     title: text("title").notNull(),
@@ -293,9 +293,9 @@ export const experiments = pgTable(
       .defaultNow(),
   },
   (table) => [
-    primaryKey({ columns: [table.projectId, table.id] }),
-    unique("experiments_project_hypothesis_unique").on(
-      table.projectId,
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    unique("experiments_application_hypothesis_unique").on(
+      table.applicationId,
       table.hypothesisId,
     ),
     check("experiments_version_positive", sql`${table.version} > 0`),
@@ -308,7 +308,7 @@ export const experimentEvents = pgTable(
     sequence: bigint("sequence", {
       mode: "number",
     }).generatedAlwaysAsIdentity(),
-    projectId: uuid("project_id").notNull(),
+    applicationId: uuid("application_id").notNull(),
     experimentId: uuid("experiment_id").notNull(),
     fromStatus: experimentStatus("from_status"),
     toStatus: experimentStatus("to_status").notNull(),
@@ -322,15 +322,15 @@ export const experimentEvents = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.sequence] }),
-    index("experiment_events_project_experiment_idx").on(
-      table.projectId,
+    index("experiment_events_application_experiment_idx").on(
+      table.applicationId,
       table.experimentId,
       table.sequence,
     ),
     foreignKey({
       name: "experiment_events_experiment_fk",
-      columns: [table.projectId, table.experimentId],
-      foreignColumns: [experiments.projectId, experiments.id],
+      columns: [table.applicationId, table.experimentId],
+      foreignColumns: [experiments.applicationId, experiments.id],
     }).onDelete("cascade"),
   ],
 );
@@ -338,9 +338,9 @@ export const experimentEvents = pgTable(
 export const assets = pgTable(
   "assets",
   {
-    projectId: uuid("project_id")
+    applicationId: uuid("application_id")
       .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+      .references(() => applications.id, { onDelete: "cascade" }),
     id: uuid("id").notNull(),
     experimentId: uuid("experiment_id").notNull(),
     status: assetStatus("status").notNull(),
@@ -359,11 +359,11 @@ export const assets = pgTable(
       .defaultNow(),
   },
   (table) => [
-    primaryKey({ columns: [table.projectId, table.id] }),
+    primaryKey({ columns: [table.applicationId, table.id] }),
     foreignKey({
       name: "assets_experiment_fk",
-      columns: [table.projectId, table.experimentId],
-      foreignColumns: [experiments.projectId, experiments.id],
+      columns: [table.applicationId, table.experimentId],
+      foreignColumns: [experiments.applicationId, experiments.id],
     }).onDelete("cascade"),
     check("assets_sha256", sql`${table.contentSha256} ~ '^[a-f0-9]{64}$'`),
   ],
@@ -372,9 +372,9 @@ export const assets = pgTable(
 export const approvals = pgTable(
   "approvals",
   {
-    projectId: uuid("project_id")
+    applicationId: uuid("application_id")
       .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+      .references(() => applications.id, { onDelete: "cascade" }),
     id: uuid("id").notNull(),
     assetId: uuid("asset_id").notNull(),
     status: approvalStatus("status").notNull().default("pending"),
@@ -386,19 +386,19 @@ export const approvals = pgTable(
     reason: text("reason"),
   },
   (table) => [
-    primaryKey({ columns: [table.projectId, table.id] }),
+    primaryKey({ columns: [table.applicationId, table.id] }),
     foreignKey({
       name: "approvals_asset_fk",
-      columns: [table.projectId, table.assetId],
-      foreignColumns: [assets.projectId, assets.id],
+      columns: [table.applicationId, table.assetId],
+      foreignColumns: [assets.applicationId, assets.id],
     }).onDelete("cascade"),
     index("approvals_pending_idx").on(
-      table.projectId,
+      table.applicationId,
       table.status,
       table.requestedAt,
     ),
     uniqueIndex("approvals_pending_asset_unique")
-      .on(table.projectId, table.assetId)
+      .on(table.applicationId, table.assetId)
       .where(sql`${table.status} = 'pending'`),
   ],
 );
@@ -406,9 +406,9 @@ export const approvals = pgTable(
 export const publications = pgTable(
   "publications",
   {
-    projectId: uuid("project_id")
+    applicationId: uuid("application_id")
       .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+      .references(() => applications.id, { onDelete: "cascade" }),
     id: uuid("id").notNull().defaultRandom(),
     approvalId: uuid("approval_id").notNull(),
     assetId: uuid("asset_id").notNull(),
@@ -421,23 +421,23 @@ export const publications = pgTable(
       .defaultNow(),
   },
   (table) => [
-    primaryKey({ columns: [table.projectId, table.id] }),
+    primaryKey({ columns: [table.applicationId, table.id] }),
     foreignKey({
       name: "publications_approval_fk",
-      columns: [table.projectId, table.approvalId],
-      foreignColumns: [approvals.projectId, approvals.id],
+      columns: [table.applicationId, table.approvalId],
+      foreignColumns: [approvals.applicationId, approvals.id],
     }).onDelete("restrict"),
     foreignKey({
       name: "publications_asset_fk",
-      columns: [table.projectId, table.assetId],
-      foreignColumns: [assets.projectId, assets.id],
+      columns: [table.applicationId, table.assetId],
+      foreignColumns: [assets.applicationId, assets.id],
     }).onDelete("restrict"),
     unique("publications_idempotency_unique").on(
-      table.projectId,
+      table.applicationId,
       table.idempotencyKey,
     ),
     unique("publications_provider_unique").on(
-      table.projectId,
+      table.applicationId,
       table.provider,
       table.providerPublicationId,
     ),
@@ -447,9 +447,9 @@ export const publications = pgTable(
 export const externalActions = pgTable(
   "external_actions",
   {
-    projectId: uuid("project_id")
+    applicationId: uuid("application_id")
       .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+      .references(() => applications.id, { onDelete: "cascade" }),
     id: uuid("id").notNull().defaultRandom(),
     runId: uuid("run_id"),
     approvalId: uuid("approval_id"),
@@ -468,9 +468,9 @@ export const externalActions = pgTable(
     completedAt: timestamp("completed_at", { withTimezone: true }),
   },
   (table) => [
-    primaryKey({ columns: [table.projectId, table.id] }),
+    primaryKey({ columns: [table.applicationId, table.id] }),
     unique("external_actions_idempotency_unique").on(
-      table.projectId,
+      table.applicationId,
       table.actionType,
       table.idempotencyKey,
     ),
@@ -498,7 +498,7 @@ export const agentRuns = pgTable(
       .references(() => companies.id, { onDelete: "restrict" }),
     applicationId: uuid("application_id")
       .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+      .references(() => applications.id, { onDelete: "cascade" }),
     parentRunId: uuid("parent_run_id"),
     role: text("role").notNull(),
     capability: text("capability").notNull(),
@@ -552,7 +552,7 @@ export const agentMessages = pgTable(
       .references(() => companies.id, { onDelete: "restrict" }),
     applicationId: uuid("application_id")
       .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+      .references(() => applications.id, { onDelete: "cascade" }),
     runId: uuid("run_id")
       .notNull()
       .references(() => agentRuns.id, { onDelete: "cascade" }),
@@ -605,7 +605,7 @@ export const memoryRecords = pgTable(
     companyId: uuid("company_id")
       .notNull()
       .references(() => companies.id, { onDelete: "restrict" }),
-    applicationId: uuid("application_id").references(() => projects.id, {
+    applicationId: uuid("application_id").references(() => applications.id, {
       onDelete: "cascade",
     }),
     memoryClass: memoryClass("memory_class").notNull(),
@@ -686,7 +686,7 @@ export const adapterManifests = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     adapterId: text("adapter_id").notNull(),
     adapterVersion: text("adapter_version").notNull(),
-    applicationId: uuid("application_id").references(() => projects.id, {
+    applicationId: uuid("application_id").references(() => applications.id, {
       onDelete: "cascade",
     }),
     manifest: jsonb("manifest").notNull(),

@@ -1,5 +1,11 @@
 name: lantern
 
+x-logging: &lantern-logging
+  driver: local
+  options:
+    max-size: ${LANTERN_LOG_MAX_SIZE:-20m}
+    max-file: ${LANTERN_LOG_MAX_FILES:-5}
+
 services:
   lantern-db:
     image: postgres:18-alpine
@@ -7,6 +13,16 @@ services:
       POSTGRES_DB: lantern
       POSTGRES_USER: lantern
       POSTGRES_PASSWORD: ${LANTERN_DB_PASSWORD:?Set LANTERN_DB_PASSWORD}
+    command:
+      - postgres
+      - -c
+      - log_connections=on
+      - -c
+      - log_disconnections=on
+      - -c
+      - log_lock_waits=on
+      - -c
+      - log_min_duration_statement=1000
     volumes:
       - lantern-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -16,6 +32,7 @@ services:
       retries: 20
     restart: unless-stopped
     networks: [backend]
+    logging: *lantern-logging
 
   payload-db:
     image: postgres:18-alpine
@@ -23,6 +40,16 @@ services:
       POSTGRES_DB: lantern_payload
       POSTGRES_USER: lantern_payload
       POSTGRES_PASSWORD: ${PAYLOAD_DB_PASSWORD:?Set PAYLOAD_DB_PASSWORD}
+    command:
+      - postgres
+      - -c
+      - log_connections=on
+      - -c
+      - log_disconnections=on
+      - -c
+      - log_lock_waits=on
+      - -c
+      - log_min_duration_statement=1000
     volumes:
       - payload-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -32,6 +59,7 @@ services:
       retries: 20
     restart: unless-stopped
     networks: [backend]
+    logging: *lantern-logging
 
   migrate:
     build:
@@ -45,6 +73,7 @@ services:
         condition: service_healthy
     restart: "no"
     networks: [backend]
+    logging: *lantern-logging
 
   server:
     build:
@@ -58,6 +87,8 @@ services:
       LANTERN_HOST: 0.0.0.0
       LANTERN_PORT: 3210
       LANTERN_SIGNUP_ENABLED: ${LANTERN_SIGNUP_ENABLED:-false}
+      LANTERN_LOG_LEVEL: ${LANTERN_LOG_LEVEL:-info}
+      LANTERN_AUDIT_RETENTION_DAYS: ${LANTERN_AUDIT_RETENTION_DAYS:-180}
       PAYLOAD_SERVER_URL: http://cms:3211
       PAYLOAD_API_KEY: ${PAYLOAD_API_KEY:-}
     depends_on:
@@ -70,6 +101,7 @@ services:
     cap_drop: [ALL]
     restart: unless-stopped
     networks: [backend]
+    logging: *lantern-logging
 
   worker:
     build:
@@ -86,6 +118,9 @@ services:
       LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS: ${LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS:?Set LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS}
       LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS: ${LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS:?Set LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS}
       LANTERN_OPENAI_MAX_OUTPUT_TOKENS: ${LANTERN_OPENAI_MAX_OUTPUT_TOKENS:-4000}
+      LANTERN_LOG_LEVEL: ${LANTERN_LOG_LEVEL:-info}
+      OPENAI_LOG: ${OPENAI_LOG:-warn}
+      LANTERN_AUDIT_RETENTION_DAYS: ${LANTERN_AUDIT_RETENTION_DAYS:-180}
       LANTERN_WORKER_HEALTH_HOST: 0.0.0.0
       LANTERN_WORKER_HEALTH_PORT: 3212
     depends_on:
@@ -98,6 +133,7 @@ services:
     cap_drop: [ALL]
     restart: unless-stopped
     networks: [backend]
+    logging: *lantern-logging
 
   cms:
     build:
@@ -111,6 +147,7 @@ services:
       SPORE_PUBLIC_HOST: ${SPORE_PUBLIC_HOST:-spore.gugl.org}
       MYCOLOGIST_PUBLIC_HOST: ${MYCOLOGIST_PUBLIC_HOST:-mycologist.gugl.org}
       LANTERN_PUBLIC_HOSTS_JSON: ${LANTERN_PUBLIC_HOSTS_JSON:-{"spore.gugl.org":"spore","mycologist.gugl.org":"mycologist"}}
+      LANTERN_LOG_LEVEL: ${LANTERN_LOG_LEVEL:-info}
     depends_on:
       payload-db:
         condition: service_healthy
@@ -123,6 +160,7 @@ services:
     cap_drop: [ALL]
     restart: unless-stopped
     networks: [backend]
+    logging: *lantern-logging
 
   gateway:
     build:
@@ -144,6 +182,7 @@ services:
     cap_drop: [ALL]
     restart: unless-stopped
     networks: [backend]
+    logging: *lantern-logging
 
 volumes:
   lantern-db-data:

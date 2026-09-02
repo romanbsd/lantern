@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LanternDatabase } from "@lantern/db";
+import type { LanternLogger } from "@lantern/observability";
 
 const mocks = vi.hoisted(() => ({
   betterAuth: vi.fn(),
@@ -21,6 +22,13 @@ import {
 } from "../src/auth.js";
 
 describe("authentication integration", () => {
+  const logger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  } as unknown as LanternLogger;
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.drizzleAdapter.mockReturnValue("database-adapter");
@@ -34,6 +42,7 @@ describe("authentication integration", () => {
       baseUrl: "https://lantern.example.com",
       trustedOrigins: ["https://lantern.example.com"],
       signupEnabled: false,
+      logger,
     });
 
     expect(mocks.drizzleAdapter).toHaveBeenCalledWith(
@@ -54,6 +63,43 @@ describe("authentication integration", () => {
     );
     expect(auth).toEqual(
       expect.objectContaining({ options: expect.anything() }),
+    );
+  });
+
+  it("does not forward arbitrary Better Auth arguments into logs", () => {
+    createAuth({} as LanternDatabase, {
+      secret: "a-secure-development-secret-32-chars",
+      baseUrl: "https://lantern.example.com",
+      trustedOrigins: ["https://lantern.example.com"],
+      signupEnabled: false,
+      logger,
+    });
+    const options = mocks.betterAuth.mock.calls[0]?.[0] as {
+      logger: {
+        log(level: "error", message: string, ...args: unknown[]): void;
+      };
+    };
+    options.logger.log(
+      "error",
+      "Authentication failed",
+      "session=secret",
+      { password: "secret" },
+      new Error("database unavailable"),
+    );
+
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        argumentCount: 3,
+        argumentTypes: ["string", "object", "Error"],
+        errors: [expect.objectContaining({ message: "database unavailable" })],
+      }),
+      "Authentication failed",
+    );
+    expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
+      "session=secret",
+    );
+    expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
+      '"password":"secret"',
     );
   });
 

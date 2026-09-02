@@ -1,5 +1,10 @@
 import { spawn } from "node:child_process";
 import { z } from "zod";
+import {
+  normalizeError,
+  sensitiveKeyPattern,
+  type LanternLogger,
+} from "@lantern/observability";
 
 const commandArguments = {
   "ga4:overview": new Set(["days", "property-id"]),
@@ -55,8 +60,9 @@ export class GrowthOsProcessError extends Error {
   constructor(
     message: string,
     readonly exitCode: number | null,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
   }
 }
 
@@ -68,6 +74,7 @@ export class GrowthOsClient {
       environment: Readonly<Record<string, string>>;
       timeoutMs?: number;
       maxOutputBytes?: number;
+      logger?: LanternLogger;
     },
   ) {}
 
@@ -95,20 +102,54 @@ export class GrowthOsClient {
       );
     }
 
-    const raw = await runBoundedProcess({
+    const startedAt = Date.now();
+    this.options.logger?.info(
+      {
+        eventType: "adapter.growth_os.started",
+        adapter,
+        command,
+        argumentNames: Object.keys(argumentsByName).sort(),
+      },
+      "Growth OS command started",
+    );
+    const result = await runBoundedProcess({
       executable: this.options.pythonExecutable,
       args,
       environment: this.options.environment,
       timeoutMs: this.options.timeoutMs ?? 30_000,
       maxOutputBytes: this.options.maxOutputBytes ?? 2_000_000,
+      ...(this.options.logger ? { logger: this.options.logger } : {}),
+      adapter,
+      command,
     });
     let decoded: unknown;
     try {
-      decoded = JSON.parse(raw);
-    } catch {
-      throw new GrowthOsProcessError("Growth OS returned invalid JSON", 0);
+      decoded = JSON.parse(result.stdout);
+    } catch (error) {
+      this.options.logger?.error(
+        {
+          err: normalizeError(error),
+          eventType: "adapter.growth_os.invalid_response",
+          adapter,
+          command,
+        },
+        "Growth OS returned invalid JSON",
+      );
+      throw new GrowthOsProcessError("Growth OS returned invalid JSON", 0, {
+        cause: error,
+      });
     }
-    return ResultSchema.parse(decoded);
+    const parsed = ResultSchema.parse(decoded);
+    this.options.logger?.info(
+      {
+        eventType: "adapter.growth_os.completed",
+        adapter,
+        command,
+        durationMs: Date.now() - startedAt,
+      },
+      "Growth OS command completed",
+    );
+    return parsed;
   }
 }
 
@@ -118,7 +159,10 @@ async function runBoundedProcess(options: {
   environment: Readonly<Record<string, string>>;
   timeoutMs: number;
   maxOutputBytes: number;
-}): Promise<string> {
+  logger?: LanternLogger;
+  adapter: string;
+  command: string;
+}): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(options.executable, [...options.args], {
       shell: false,
@@ -138,6 +182,15 @@ async function runBoundedProcess(options: {
       if (finished) return;
       finished = true;
       child.kill("SIGKILL");
+      options.logger?.error(
+        {
+          err: error,
+          eventType: "adapter.growth_os.process_failed",
+          adapter: options.adapter,
+          command: options.command,
+        },
+        "Growth OS process failed",
+      );
       reject(error);
     };
     const timer = setTimeout(() => {
@@ -170,10 +223,11 @@ async function runBoundedProcess(options: {
       if (finished) return;
       finished = true;
       const standardOutput = Buffer.concat(stdout).toString("utf8");
+      const errorOutput = redactProcessOutput(
+        Buffer.concat(stderr).toString("utf8"),
+        options.environment,
+      );
       if (exitCode !== 0) {
-        const errorOutput = Buffer.concat(stderr)
-          .toString("utf8")
-          .slice(0, 2_000);
         reject(
           new GrowthOsProcessError(
             `Growth OS exited with ${String(exitCode)}: ${errorOutput}`,
@@ -182,7 +236,38 @@ async function runBoundedProcess(options: {
         );
         return;
       }
-      resolve(standardOutput);
+      if (errorOutput) {
+        options.logger?.warn(
+          {
+            eventType: "adapter.growth_os.stderr",
+            adapter: options.adapter,
+            command: options.command,
+            stderr: errorOutput,
+          },
+          "Growth OS wrote to stderr",
+        );
+      }
+      resolve({ stdout: standardOutput, stderr: errorOutput });
     });
   });
+}
+
+function redactProcessOutput(
+  output: string,
+  environment: Readonly<Record<string, string>>,
+): string {
+  let redacted = output;
+  for (const [key, value] of Object.entries(environment)) {
+    if (sensitiveKeyPattern.test(key) && value.length >= 7) {
+      redacted = redacted.replaceAll(value, "[REDACTED]");
+    }
+  }
+  let printable = "";
+  for (let index = 0; index < redacted.length; index += 1) {
+    const code = redacted.charCodeAt(index);
+    if (code === 9 || code === 10 || code === 13 || code >= 32) {
+      printable += redacted.charAt(index);
+    }
+  }
+  return printable.slice(0, 2_000);
 }

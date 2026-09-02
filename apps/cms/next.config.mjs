@@ -4,6 +4,7 @@ import { withPayload } from "@payloadcms/next/withPayload";
 const config = {
   output: "standalone",
   poweredByHeader: false,
+  transpilePackages: ["@lantern/observability"],
 };
 
 export default withPayload(config);

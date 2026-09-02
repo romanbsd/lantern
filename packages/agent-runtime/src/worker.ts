@@ -1,137 +1,226 @@
 import {
   createServer,
   type IncomingMessage,
+  type Server,
   type ServerResponse,
 } from "node:http";
-import pino from "pino";
-import { createDatabaseClient, PostgresRunStore } from "@lantern/db";
+import {
+  createDatabaseClient,
+  PostgresAuditStore,
+  PostgresRunStore,
+  type DatabaseClient,
+} from "@lantern/db";
+import {
+  closeHttpServer,
+  createAuditRecorder,
+  createLogger,
+  installProcessLifecycle,
+  listenHttpServer,
+  normalizeError,
+  runCleanupSteps,
+  type LanternLogger,
+} from "@lantern/observability";
 import { PgBossAgentTransport } from "./pg-boss-transport.js";
 import { registerMarketingCapabilities } from "./marketing.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
+import { loadWorkerConfig } from "./worker-config.js";
 
-const logger = pino();
-const databaseUrl = required("DATABASE_URL");
-const defaultModel = optional("LANTERN_OPENAI_MODEL", "gpt-5-mini");
-const largeModel = optional("LANTERN_OPENAI_LARGE_MODEL", "gpt-5.5");
-const inputPrice = positiveBigInt(
-  "LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS",
-);
-const outputPrice = positiveBigInt(
-  "LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS",
-);
-const largeInputPrice = positiveBigInt(
-  "LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS",
-);
-const largeOutputPrice = positiveBigInt(
-  "LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS",
-);
-const maxOutputTokens = positiveInteger(
-  "LANTERN_OPENAI_MAX_OUTPUT_TOKENS",
-  4_000,
-);
+const logger = createLogger({ service: "lantern-worker", level: "info" });
 
-const database = createDatabaseClient(databaseUrl);
-const transport = PgBossAgentTransport.fromConnectionString(databaseUrl);
-const runtime = new AgentWorkerRuntime(
-  new PostgresRunStore(database.sql),
-  transport,
-);
-registerMarketingCapabilities(runtime, database, {
-  defaultModel: {
-    model: defaultModel,
-    inputMicrosPerMillionTokens: inputPrice,
-    outputMicrosPerMillionTokens: outputPrice,
-  },
-  largeModel: {
-    model: largeModel,
-    inputMicrosPerMillionTokens: largeInputPrice,
-    outputMicrosPerMillionTokens: largeOutputPrice,
-  },
-  maxOutputTokens,
-});
+type WorkerResources = {
+  database: DatabaseClient;
+  healthServer?: Server;
+  retentionTimer?: NodeJS.Timeout;
+  runtime: AgentWorkerRuntime;
+};
 
-await runtime.start();
-const healthHost = optional("LANTERN_WORKER_HEALTH_HOST", "0.0.0.0");
-const healthPort = positiveInteger("LANTERN_WORKER_HEALTH_PORT", 3_212);
-const healthServer = createServer((request, response) => {
-  void handleHealth(request, response);
-});
+let resources: WorkerResources | undefined;
+let shuttingDown = false;
+
+async function main(): Promise<void> {
+  const config = loadWorkerConfig();
+  logger.level = config.logLevel;
+
+  const database = createDatabaseClient(config.databaseUrl);
+  const audit = new PostgresAuditStore(database.sql);
+  const transport = PgBossAgentTransport.fromConnectionString(
+    config.databaseUrl,
+    logger.child({ component: "pg-boss" }),
+  );
+  const runtime = new AgentWorkerRuntime(
+    new PostgresRunStore(database.sql),
+    transport,
+    logger.child({ component: "agent-runtime" }),
+    createAuditRecorder({
+      audit,
+      logger: logger.child({ component: "audit" }),
+      service: "lantern-worker",
+    }),
+  );
+  // Make partial startup resources visible to the shared shutdown path.
+  resources = { database, runtime };
+  registerMarketingCapabilities(
+    runtime,
+    database,
+    {
+      defaultModel: {
+        model: config.defaultModel,
+        inputMicrosPerMillionTokens: config.inputPrice,
+        outputMicrosPerMillionTokens: config.outputPrice,
+      },
+      largeModel: {
+        model: config.largeModel,
+        inputMicrosPerMillionTokens: config.largeInputPrice,
+        outputMicrosPerMillionTokens: config.largeOutputPrice,
+      },
+      maxOutputTokens: config.maxOutputTokens,
+    },
+    logger.child({ component: "marketing-team" }),
+  );
+
+  await runtime.start();
+  const healthHost = config.healthHost;
+  const healthPort = config.healthPort;
+  const healthServer = createServer((request, response) => {
+    void handleHealth(request, response, transport, database, logger).catch(
+      (error: unknown) => {
+        logger.error(
+          { err: normalizeError(error), eventType: "health.response_failed" },
+          "Worker health response failed",
+        );
+        if (!response.headersSent) response.writeHead(500);
+        response.end();
+      },
+    );
+  });
+  await listenHttpServer(healthServer, healthPort, healthHost);
+  resources.healthServer = healthServer;
+
+  const purgeAuditEvents = async () => {
+    try {
+      const deletedCount = await audit.purgeOlderThan(
+        config.auditRetentionDays,
+      );
+      logger.info(
+        {
+          eventType: "audit.retention.completed",
+          deletedCount,
+          retentionDays: config.auditRetentionDays,
+        },
+        "Audit retention completed",
+      );
+    } catch (error) {
+      logger.error(
+        { err: normalizeError(error), eventType: "audit.retention.failed" },
+        "Audit retention failed",
+      );
+    }
+  };
+  await purgeAuditEvents();
+  const retentionTimer = setInterval(
+    () => void purgeAuditEvents(),
+    24 * 60 * 60 * 1_000,
+  );
+  retentionTimer.unref();
+  resources.retentionTimer = retentionTimer;
+
+  logger.info(
+    {
+      eventType: "worker.started",
+      capabilityCount: runtime.registeredCapabilityCount(),
+      defaultModel: config.defaultModel,
+      healthHost,
+      healthPort,
+      largeModel: config.largeModel,
+      auditRetentionDays: config.auditRetentionDays,
+    },
+    "Lantern agent worker started",
+  );
+}
+
 async function handleHealth(
   request: IncomingMessage,
   response: ServerResponse,
+  transport: PgBossAgentTransport,
+  database: DatabaseClient,
+  requestLogger: LanternLogger,
 ): Promise<void> {
   if (request.method !== "GET" || request.url !== "/healthz") {
     response.writeHead(404).end();
     return;
   }
-
   try {
-    await Promise.all([transport.health(), database.sql`SELECT 1`]);
+    const [queue] = await Promise.all([
+      transport.health(),
+      database.sql`SELECT 1`,
+    ]);
+    if (!queue.ready) throw new Error("Agent queue is not ready");
     response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ status: "ok" }));
+    response.end(
+      JSON.stringify({ status: "ok", queueDepth: queue.queueDepth }),
+    );
   } catch (error) {
-    logger.error({ error }, "Lantern agent worker health check failed");
+    requestLogger.error(
+      { err: normalizeError(error), eventType: "health.check_failed" },
+      "Lantern agent worker health check failed",
+    );
     response.writeHead(503, { "content-type": "application/json" });
     response.end(JSON.stringify({ status: "unavailable" }));
   }
 }
-await new Promise<void>((resolve, reject) => {
-  healthServer.once("error", reject);
-  healthServer.listen(healthPort, healthHost, () => {
-    healthServer.off("error", reject);
-    resolve();
-  });
-});
-logger.info(
-  { capabilities: 7, defaultModel, healthHost, healthPort, largeModel },
-  "Lantern agent worker started",
-);
 
-let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  logger.info({ signal }, "Lantern agent worker shutting down");
-  try {
-    await new Promise<void>((resolve, reject) => {
-      healthServer.close((error) => (error ? reject(error) : resolve()));
-    });
-    await runtime.stop();
-    await database.close();
-  } catch (error) {
-    logger.error({ error }, "Lantern agent worker shutdown failed");
-    process.exitCode = 1;
-  }
+  logger.info(
+    { signal, eventType: "worker.stopping" },
+    "Lantern agent worker shutting down",
+  );
+  const current = resources;
+  if (!current) return;
+  if (current.retentionTimer) clearInterval(current.retentionTimer);
+  const healthServer = current.healthServer;
+  const cleanupSteps = [
+    ...(healthServer
+      ? [
+          {
+            eventType: "health.server_close_failed",
+            message: "Worker health server shutdown failed",
+            run: () => closeHttpServer(healthServer),
+          },
+        ]
+      : []),
+    {
+      eventType: "worker.runtime_stop_failed",
+      message: "Agent runtime shutdown failed",
+      run: () => current.runtime.stop(),
+    },
+    {
+      eventType: "database.close_failed",
+      message: "Worker database shutdown failed",
+      run: () => current.database.close(),
+    },
+  ];
+  const failureCount = await runCleanupSteps(logger, cleanupSteps);
+  if (failureCount > 0) process.exitCode = 1;
+  logger.info(
+    { signal, eventType: "worker.stopped", failureCount },
+    "Lantern agent worker stopped",
+  );
 }
 
-process.once("SIGTERM", () => void shutdown("SIGTERM"));
-process.once("SIGINT", () => void shutdown("SIGINT"));
+const lifecycle = installProcessLifecycle({
+  logger,
+  serviceName: "Lantern worker",
+  shutdown,
+});
 
-function required(name: string): string {
-  const value = process.env[name]?.trim();
-  if (!value) throw new Error(`${name} is required`);
-  return value;
-}
-
-function optional(name: string, fallback: string): string {
-  const value = process.env[name]?.trim();
-  return value === undefined || value === "" ? fallback : value;
-}
-
-function positiveBigInt(name: string): bigint {
-  const value = required(name);
-  if (!/^\d+$/.test(value) || BigInt(value) <= 0n) {
-    throw new Error(`${name} must be a positive integer`);
-  }
-  return BigInt(value);
-}
-
-function positiveInteger(name: string, fallback: number): number {
-  const raw = process.env[name]?.trim();
-  if (!raw) return fallback;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value <= 0) {
-    throw new Error(`${name} must be a positive integer`);
-  }
-  return value;
-}
+await main().catch(async (error: unknown) => {
+  logger.fatal(
+    { err: normalizeError(error), eventType: "worker.startup_failed" },
+    "Lantern agent worker failed to start",
+  );
+  process.exitCode = 1;
+  await shutdown("startupFailure");
+  lifecycle.forceExit();
+});

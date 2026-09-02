@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
 
 export type ImportedSkill = {
   sourcePath: string;
@@ -18,9 +19,35 @@ export class SkillSourceAdapter {
     private readonly sourceRoot: string,
     private readonly upstreamRevision: string,
     private readonly allowedRelativePaths: ReadonlySet<string>,
+    private readonly logger?: LanternLogger,
   ) {}
 
   async import(relativePath: string): Promise<ImportedSkill> {
+    this.logger?.info(
+      {
+        eventType: "adapter.skill_source.import_started",
+        sourcePath: relativePath,
+        upstreamRevision: this.upstreamRevision,
+      },
+      "Skill source import started",
+    );
+    try {
+      return await this.importAllowed(relativePath);
+    } catch (error) {
+      this.logger?.error(
+        {
+          err: normalizeError(error),
+          eventType: "adapter.skill_source.import_failed",
+          sourcePath: relativePath,
+          upstreamRevision: this.upstreamRevision,
+        },
+        "Skill source import failed",
+      );
+      throw error;
+    }
+  }
+
+  private async importAllowed(relativePath: string): Promise<ImportedSkill> {
     if (
       isAbsolute(relativePath) ||
       !this.allowedRelativePaths.has(relativePath)
@@ -46,11 +73,22 @@ export class SkillSourceAdapter {
       throw new SkillSourcePolicyError("Skill source exceeds the 1 MB limit");
     }
     const content = await readFile(candidate, "utf8");
-    return {
+    const imported = {
       sourcePath: relativePath,
       content,
       contentSha256: createHash("sha256").update(content).digest("hex"),
       upstreamRevision: this.upstreamRevision,
     };
+    this.logger?.info(
+      {
+        eventType: "adapter.skill_source.import_completed",
+        sourcePath: relativePath,
+        upstreamRevision: this.upstreamRevision,
+        contentSha256: imported.contentSha256,
+        bytes: metadata.size,
+      },
+      "Skill source import completed",
+    );
+    return imported;
   }
 }

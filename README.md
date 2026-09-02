@@ -26,6 +26,25 @@ Common operations:
 
 `down` preserves the PostgreSQL volumes. To use a different environment file or Compose project name, set `LANTERN_COMPOSE_ENV_FILE` or `LANTERN_COMPOSE_PROJECT`.
 
+All services emit one-line JSON logs to stdout/stderr. Compose uses Docker's
+rotating `local` log driver (20 MiB and five files per container by default).
+Override those bounds with `LANTERN_LOG_MAX_SIZE` and
+`LANTERN_LOG_MAX_FILES`; use `LANTERN_LOG_LEVEL` for Lantern, Payload, and
+adapter verbosity, and `OPENAI_LOG` for the OpenAI SDK (default `warn`).
+
+High-value actions are also stored in PostgreSQL as redacted audit events with
+full-text and scoped search. Operator/API search is available at
+`GET /api/audit-events`; command-line operations are:
+
+```sh
+DATABASE_URL=postgresql://... ./scripts/audit-search.sh "publication failed" 50
+DATABASE_URL=postgresql://... LANTERN_AUDIT_RETENTION_DAYS=180 ./scripts/audit-retention.sh
+```
+
+Runtime diagnostics and audit events are intentionally separate: a PostgreSQL
+outage must still be visible in Docker or journald logs, without recursively
+trying to write the database error back to PostgreSQL.
+
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 
 Useful development entrypoints:
