@@ -1,0 +1,498 @@
+/// <reference lib="dom" />
+
+// @vitest-environment jsdom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import type { DashboardSnapshot } from "@lantern/db";
+import type { PayloadOperatorCommand } from "@lantern/contracts";
+import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
+import { DashboardCommands } from "../src/components/DashboardCommands.js";
+
+const refreshMock = vi.fn();
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    refresh: refreshMock,
+  }),
+}));
+
+vi.mock("../src/lantern-command-endpoint.js", () => ({
+  submitLanternCommand: vi.fn(),
+}));
+
+const snapshot: DashboardSnapshot = {
+  generatedAt: "2026-09-02T10:00:00.000Z",
+  summary: {
+    applications: 2,
+    activeApplications: 2,
+    pendingApprovals: 2,
+    activeRuns: 0,
+    attentionRequired: 1,
+    pendingProjections: 0,
+    deadLetteredProjections: 0,
+    monthlyLimitMicros: "0",
+    spentMicros: "0",
+    reservedMicros: "0",
+  },
+  applications: [
+    {
+      id: "app-1",
+      slug: "alpha",
+      name: "Alpha",
+      status: "active",
+      timezone: "UTC",
+      monthlyLimitMicros: "4500000000",
+      spentMicros: "120000000",
+      reservedMicros: "4000000",
+      controls: {
+        modelActionsEnabled: true,
+        externalActionsEnabled: false,
+        publishingEnabled: true,
+      },
+      work: {
+        queuedRuns: 0,
+        activeRuns: 0,
+        failedRuns: 0,
+        pendingApprovals: 0,
+        executingActions: 0,
+        reconcilingActions: 0,
+        failedActions: 0,
+      },
+      knowledge: {
+        evidenceRecords: 0,
+        activeMemoryRecords: 0,
+      },
+      marketing: {
+        runningExperiments: 0,
+        draftAssets: 0,
+        publishedAssets: 0,
+        publications: 0,
+      },
+      lastActivityAt: null,
+    },
+    {
+      id: "app-2",
+      slug: "beta",
+      name: "Beta",
+      status: "active",
+      timezone: "America/New_York",
+      monthlyLimitMicros: "500000000",
+      spentMicros: "100000000",
+      reservedMicros: "5000000",
+      controls: {
+        modelActionsEnabled: false,
+        externalActionsEnabled: true,
+        publishingEnabled: false,
+      },
+      work: {
+        queuedRuns: 0,
+        activeRuns: 0,
+        failedRuns: 0,
+        pendingApprovals: 0,
+        executingActions: 0,
+        reconcilingActions: 0,
+        failedActions: 0,
+      },
+      knowledge: {
+        evidenceRecords: 0,
+        activeMemoryRecords: 0,
+      },
+      marketing: {
+        runningExperiments: 0,
+        draftAssets: 0,
+        publishedAssets: 0,
+        publications: 0,
+      },
+      lastActivityAt: null,
+    },
+  ],
+  pendingApprovals: [
+    {
+      kind: "asset",
+      approvalId: "approval-asset",
+      actionId: null,
+      applicationId: "app-1",
+      applicationName: "Alpha",
+      subject: "Launch campaign",
+      risk: "medium",
+      requestedAt: "2026-09-01T09:00:00.000Z",
+      requestSha256: "sha256:asset-1",
+    },
+    {
+      kind: "external_action",
+      approvalId: "approval-external",
+      actionId: "action-1",
+      applicationId: "app-2",
+      applicationName: "Beta",
+      subject: "Post to x.com",
+      risk: "low",
+      requestedAt: "2026-09-01T09:15:00.000Z",
+      requestSha256: null,
+    },
+  ],
+  recentActivity: [],
+};
+
+async function renderCommands() {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  flushSync(() => {
+    root.render(<DashboardCommands snapshot={snapshot} />);
+  });
+  await waitForNextTick();
+  return { container, root };
+}
+
+function changeInput(
+  element: HTMLInputElement | HTMLTextAreaElement,
+  value: string,
+) {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    element instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype,
+    "value",
+  );
+  descriptor?.set?.call(element, value);
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+  element.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function changeCheckbox(element: HTMLInputElement, checked: boolean) {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "checked",
+  );
+  descriptor?.set?.call(element, checked);
+  element.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function submitForm(form: HTMLFormElement) {
+  const submitEvent = new Event("submit", { bubbles: true, cancelable: true });
+  form.dispatchEvent(submitEvent);
+  return waitForNextTick();
+}
+
+function clickButton(element: HTMLElement) {
+  element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  return waitForNextTick();
+}
+
+function waitForNextTick() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function waitForCommandCall() {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if (vi.mocked(submitLanternCommand).mock.calls.length > 0) {
+      return;
+    }
+    await waitForNextTick();
+  }
+  throw new Error("submitLanternCommand was not called");
+}
+
+beforeEach(() => {
+  refreshMock.mockClear();
+  vi.mocked(submitLanternCommand).mockReset();
+});
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+describe("DashboardCommands", () => {
+  it("submits exact application.create command body", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const { container } = await renderCommands();
+    const form = container.querySelector(
+      'form[data-section="command-create-application"]',
+    ) as HTMLFormElement;
+    const slugInput = container.querySelector<HTMLInputElement>(
+      'input[name="create-slug"]',
+    )!;
+    const nameInput = container.querySelector<HTMLInputElement>(
+      'input[name="create-name"]',
+    )!;
+    const budgetInput = container.querySelector<HTMLInputElement>(
+      'input[name="create-monthly-limit"]',
+    )!;
+    const summaryInput = container.querySelector<HTMLTextAreaElement>(
+      'textarea[name="create-product-summary"]',
+    )!;
+    changeInput(slugInput, "gamma");
+    changeInput(nameInput, "Gamma App");
+    changeInput(budgetInput, "12.500001");
+    changeInput(summaryInput, "Gamma summary");
+
+    await submitForm(form);
+    await waitForCommandCall();
+
+    const command = vi.mocked(submitLanternCommand).mock
+      .calls[0]?.[0] as PayloadOperatorCommand;
+    expect(command).toEqual({
+      type: "application.create",
+      input: {
+        slug: "gamma",
+        name: "Gamma App",
+        monthlyLimitMicros: "12500001",
+        timezone: "UTC",
+        configuration: {
+          publicHost: null,
+          locale: "en",
+          productSummary: "Gamma summary",
+          analytics: {
+            ga4PropertyId: null,
+            searchConsoleSiteUrl: null,
+          },
+          contentPolicy: {
+            allowedTopics: [],
+            forbiddenTopics: [],
+          },
+        },
+      },
+    });
+    expect(form).toBeTruthy();
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects invalid money input before sending a command", async () => {
+    const { container } = await renderCommands();
+    const slugInput = container.querySelector<HTMLInputElement>(
+      'input[name="create-slug"]',
+    )!;
+    const nameInput = container.querySelector<HTMLInputElement>(
+      'input[name="create-name"]',
+    )!;
+    const summaryInput = container.querySelector<HTMLTextAreaElement>(
+      'textarea[name="create-product-summary"]',
+    )!;
+    const monthlyInput = container.querySelector<HTMLInputElement>(
+      'input[name="create-monthly-limit"]',
+    )!;
+
+    changeInput(slugInput, "alpha");
+    changeInput(nameInput, "Alpha App");
+    changeInput(summaryInput, "summary");
+    changeInput(monthlyInput, "1.0000001");
+
+    await submitForm(
+      container.querySelector(
+        'form[data-section="command-create-application"]',
+      ) as HTMLFormElement,
+    );
+
+    expect(vi.mocked(submitLanternCommand)).not.toHaveBeenCalled();
+    const status = container
+      .querySelector('form[data-section="command-create-application"]')
+      ?.querySelector("p[aria-live='polite']");
+    expect(status?.textContent).toContain("at most six decimal places");
+  });
+
+  it("submits exact budget update command body", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const { container } = await renderCommands();
+    const budgetInput = container.querySelector<HTMLInputElement>(
+      'input[name="command-budget-app-1"]',
+    )!;
+    changeInput(budgetInput, "12.5");
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[data-section="command-budget-app-1"]',
+      ) as HTMLFormElement,
+    );
+    await waitForCommandCall();
+
+    const command = vi.mocked(submitLanternCommand).mock
+      .calls[0]?.[0] as PayloadOperatorCommand;
+    expect(command).toEqual({
+      type: "application.budget_limit.update",
+      applicationId: "app-1",
+      input: { monthlyLimitMicros: "12500000" },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("submits exact controls update command body", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const { container } = await renderCommands();
+    const modelCheckbox = container.querySelector<HTMLInputElement>(
+      'input[name="command-control-model-app-1"]',
+    )!;
+    const externalCheckbox = container.querySelector<HTMLInputElement>(
+      'input[name="command-control-external-app-1"]',
+    )!;
+    const publishingCheckbox = container.querySelector<HTMLInputElement>(
+      'input[name="command-control-publishing-app-1"]',
+    )!;
+    await clickButton(modelCheckbox);
+    await clickButton(externalCheckbox);
+    await clickButton(publishingCheckbox);
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[data-section="command-controls-app-1"]',
+      ) as HTMLFormElement,
+    );
+    await waitForCommandCall();
+
+    const command = vi.mocked(submitLanternCommand).mock
+      .calls[0]?.[0] as PayloadOperatorCommand;
+    expect(command).toEqual({
+      type: "application.controls.update",
+      applicationId: "app-1",
+      input: {
+        modelActionsEnabled: false,
+        externalActionsEnabled: true,
+        publishingEnabled: false,
+      },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("submits exact approval resolve command for asset approvals", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const { container } = await renderCommands();
+    const reasonTextarea = container.querySelector<HTMLTextAreaElement>(
+      'textarea[id="approval-reason-approval-asset"]',
+    )!;
+    const approveButton = container.querySelector<HTMLButtonElement>(
+      'button[data-action="approve"][data-approval="approval-asset"]',
+    )!;
+
+    changeInput(reasonTextarea, "looks good");
+    await clickButton(approveButton);
+    await waitForCommandCall();
+
+    const command = vi.mocked(submitLanternCommand).mock
+      .calls[0]?.[0] as PayloadOperatorCommand;
+    expect(command).toEqual({
+      type: "approval.resolve",
+      applicationId: "app-1",
+      approvalId: "approval-asset",
+      input: { status: "approved", reason: "looks good" },
+    });
+  });
+
+  it("submits exact approval resolve command for external actions", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const { container } = await renderCommands();
+    const reasonTextarea = container.querySelector<HTMLTextAreaElement>(
+      'textarea[id="approval-reason-action-1"]',
+    )!;
+    const rejectButton = container.querySelector<HTMLButtonElement>(
+      'button[data-action="reject"][data-approval="action-1"]',
+    )!;
+
+    changeInput(reasonTextarea, "risky");
+    await clickButton(rejectButton);
+    await waitForCommandCall();
+
+    const command = vi.mocked(submitLanternCommand).mock
+      .calls[0]?.[0] as PayloadOperatorCommand;
+    expect(command).toEqual({
+      type: "external_action.resolve",
+      applicationId: "app-2",
+      actionId: "action-1",
+      input: { status: "rejected", reason: "risky" },
+    });
+  });
+
+  it("renders an error message on non-2xx command response", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ error: "denied" }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const { container } = await renderCommands();
+    const budgetInput = container.querySelector<HTMLInputElement>(
+      'input[name="command-budget-app-1"]',
+    )!;
+    changeInput(budgetInput, "1");
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[data-section="command-budget-app-1"]',
+      ) as HTMLFormElement,
+    );
+    await waitForCommandCall();
+
+    expect(refreshMock).not.toHaveBeenCalled();
+    const statusElements = Array.from(
+      container.querySelectorAll("p[role='status'][aria-live='polite']"),
+    );
+    expect(
+      statusElements.some((element) => element.textContent?.includes("denied")),
+    ).toBe(true);
+  });
+
+  it("renders an error on command network rejection", async () => {
+    vi.mocked(submitLanternCommand).mockRejectedValue(
+      new Error("network request failed"),
+    );
+
+    const { container } = await renderCommands();
+    const createForm = container.querySelector<HTMLFormElement>(
+      'form[data-section="command-create-application"]',
+    )!;
+    const monthlyInput = container.querySelector<HTMLInputElement>(
+      'input[name="create-monthly-limit"]',
+    )!;
+    const slugInput = container.querySelector<HTMLInputElement>(
+      'input[name="create-slug"]',
+    )!;
+    const nameInput = container.querySelector<HTMLInputElement>(
+      'input[name="create-name"]',
+    )!;
+    const summaryInput = container.querySelector<HTMLTextAreaElement>(
+      'textarea[name="create-product-summary"]',
+    )!;
+
+    changeInput(slugInput, "failed");
+    changeInput(nameInput, "Failed App");
+    changeInput(monthlyInput, "11");
+    changeInput(summaryInput, "network");
+    await submitForm(createForm);
+
+    await waitForCommandCall();
+
+    const status = createForm.querySelector(
+      "p[role='status'][aria-live='polite']",
+    );
+    expect(status?.textContent).toContain("network request failed");
+    expect(refreshMock).not.toHaveBeenCalled();
+  });
+});

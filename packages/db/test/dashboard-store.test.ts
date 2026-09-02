@@ -7,6 +7,21 @@ describe("PostgresDashboardStore", () => {
     const calls: unknown[][] = [];
     const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
       calls.push(values);
+      if (strings.join("").includes("AS approval_kind")) {
+        return Promise.resolve([
+          {
+            approval_kind: "external_action",
+            approval_id: "99999999-9999-4999-8999-999999999999",
+            action_id: "77777777-7777-4777-8777-777777777777",
+            application_id: "11111111-1111-4111-8111-111111111111",
+            application_name: "Spore",
+            subject: "publisher.write",
+            risk: "2",
+            requested_at: new Date("2026-09-02T12:03:00Z"),
+            request_sha256: "a".repeat(64),
+          },
+        ]);
+      }
       if (strings.join("").includes("FROM audit_events audit")) {
         return Promise.resolve([
           {
@@ -19,6 +34,8 @@ describe("PostgresDashboardStore", () => {
             application_id: "11111111-1111-4111-8111-111111111111",
             application_name: "Spore",
             run_id: "22222222-2222-4222-8222-222222222222",
+            actor_kind: "human",
+            actor_id: "payload-user:7",
           },
         ]);
       }
@@ -92,8 +109,21 @@ describe("PostgresDashboardStore", () => {
       applicationId: "11111111-1111-4111-8111-111111111111",
       applicationName: "Spore",
       runId: "22222222-2222-4222-8222-222222222222",
+      actorKind: "human",
+      actorId: "payload-user:7",
     });
-    expect(calls[1]).toEqual([100]);
+    expect(snapshot.pendingApprovals[0]).toEqual({
+      kind: "external_action",
+      approvalId: "99999999-9999-4999-8999-999999999999",
+      actionId: "77777777-7777-4777-8777-777777777777",
+      applicationId: "11111111-1111-4111-8111-111111111111",
+      applicationName: "Spore",
+      subject: "publisher.write",
+      risk: "2",
+      requestedAt: "2026-09-02T12:03:00.000Z",
+      requestSha256: "a".repeat(64),
+    });
+    expect(calls[2]).toEqual([100]);
   });
 });
 

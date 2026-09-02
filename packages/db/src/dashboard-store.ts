@@ -46,6 +46,20 @@ export type DashboardActivity = {
   applicationId: string | null;
   applicationName: string | null;
   runId: string | null;
+  actorKind: "human" | "agent" | "service" | "system" | null;
+  actorId: string | null;
+};
+
+export type DashboardPendingApproval = {
+  kind: "asset" | "external_action";
+  approvalId: string;
+  actionId: string | null;
+  applicationId: string;
+  applicationName: string;
+  subject: string;
+  risk: string;
+  requestedAt: string;
+  requestSha256: string | null;
 };
 
 export type DashboardSnapshot = {
@@ -63,6 +77,7 @@ export type DashboardSnapshot = {
     reservedMicros: string;
   };
   applications: readonly DashboardApplication[];
+  pendingApprovals: readonly DashboardPendingApproval[];
   recentActivity: readonly DashboardActivity[];
 };
 
@@ -109,6 +124,20 @@ type ActivityRow = {
   application_id: string | null;
   application_name: string | null;
   run_id: string | null;
+  actor_kind: DashboardActivity["actorKind"];
+  actor_id: string | null;
+};
+
+type PendingApprovalRow = {
+  approval_kind: DashboardPendingApproval["kind"];
+  approval_id: string;
+  action_id: string | null;
+  application_id: string;
+  application_name: string;
+  subject: string;
+  risk: string;
+  requested_at: Date;
+  request_sha256: string | null;
 };
 
 export class PostgresDashboardStore {
@@ -116,8 +145,9 @@ export class PostgresDashboardStore {
 
   async snapshot(activityLimit = 30): Promise<DashboardSnapshot> {
     const limit = Math.min(Math.max(activityLimit, 1), 100);
-    const [applicationRows, activityRows, projectionRows] = await Promise.all([
-      this.sql<ApplicationRow[]>`
+    const [applicationRows, approvalRows, activityRows, projectionRows] =
+      await Promise.all([
+        this.sql<ApplicationRow[]>`
         SELECT app.id::text, app.slug, app.name, app.status, app.timezone,
                app.default_monthly_budget_micros::text AS monthly_limit_micros,
                COALESCE(budget.spent_micros, 0)::text AS spent_micros,
@@ -195,16 +225,42 @@ export class PostgresDashboardStore {
           ) activity ON true
          ORDER BY app.slug
       `,
-      this.sql<ActivityRow[]>`
+        this.sql<PendingApprovalRow[]>`
+        SELECT 'asset'::text AS approval_kind, approval.id::text AS approval_id,
+               NULL::text AS action_id, approval.application_id::text,
+               app.name AS application_name, asset.title AS subject,
+               asset.risk::text AS risk, approval.requested_at,
+               NULL::text AS request_sha256
+          FROM approvals approval
+          JOIN applications app ON app.id = approval.application_id
+          JOIN assets asset ON asset.id = approval.asset_id
+                            AND asset.application_id = approval.application_id
+         WHERE approval.status = 'pending'
+        UNION ALL
+        SELECT 'external_action'::text AS approval_kind,
+               approval.id::text AS approval_id, action.id::text AS action_id,
+               approval.application_id::text, app.name AS application_name,
+               action.action_type AS subject, action.risk_class::text AS risk,
+               approval.requested_at, approval.request_sha256
+          FROM external_action_approvals approval
+          JOIN applications app ON app.id = approval.application_id
+          JOIN external_actions action ON action.id = approval.external_action_id
+                                      AND action.application_id = approval.application_id
+         WHERE approval.status = 'pending'
+         ORDER BY requested_at DESC
+         LIMIT 100
+      `,
+        this.sql<ActivityRow[]>`
         SELECT audit.id::text, audit.occurred_at, audit.level, audit.event_type,
                audit.service, audit.message, audit.application_id::text,
-               app.name AS application_name, audit.run_id::text
+               app.name AS application_name, audit.run_id::text,
+               audit.actor_kind, audit.actor_id
           FROM audit_events audit
           LEFT JOIN applications app ON app.id = audit.application_id
          ORDER BY audit.occurred_at DESC, audit.id DESC
         LIMIT ${limit}
       `,
-      this.sql<ProjectionRow[]>`
+        this.sql<ProjectionRow[]>`
         SELECT (
           (SELECT count(*) FROM company_events
             WHERE published_at IS NULL AND dead_lettered_at IS NULL) +
@@ -218,7 +274,7 @@ export class PostgresDashboardStore {
             WHERE dead_lettered_at IS NOT NULL)
         )::int AS dead_lettered_projections
       `,
-    ]);
+      ]);
 
     const applications = applicationRows.map(mapApplication);
     const projection = projectionRows[0] ?? {
@@ -233,6 +289,17 @@ export class PostgresDashboardStore {
         deadLetteredProjections: projection.dead_lettered_projections,
       },
       applications,
+      pendingApprovals: approvalRows.map((row) => ({
+        kind: row.approval_kind,
+        approvalId: row.approval_id,
+        actionId: row.action_id,
+        applicationId: row.application_id,
+        applicationName: row.application_name,
+        subject: row.subject,
+        risk: row.risk,
+        requestedAt: row.requested_at.toISOString(),
+        requestSha256: row.request_sha256,
+      })),
       recentActivity: activityRows.map((row) => ({
         id: row.id,
         occurredAt: row.occurred_at.toISOString(),
@@ -243,6 +310,8 @@ export class PostgresDashboardStore {
         applicationId: row.application_id,
         applicationName: row.application_name,
         runId: row.run_id,
+        actorKind: row.actor_kind,
+        actorId: row.actor_id,
       })),
     };
   }

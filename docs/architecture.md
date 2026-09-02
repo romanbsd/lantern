@@ -78,17 +78,61 @@ flowchart LR
   operator[Authenticated Payload user] --> view[Custom Payload dashboard view]
   view --> query[PostgresDashboardStore]
   query --> control[(Lantern PostgreSQL<br/>authoritative)]
+  view --> relay[Payload command endpoint]
+  relay -->|private bearer credential<br/>actor id + typed command| command[Lantern command service]
+  command --> policy[Validation + policy + audit]
+  policy --> control
   view --> authored[Payload collections]
   authored --> payload[(Payload PostgreSQL<br/>auth + content)]
 ```
 
 Production should give `LANTERN_DATABASE_URL` a login role with `CONNECT`,
 `USAGE` on the Lantern schema, and `SELECT` only on the dashboard's source
-tables. Dashboard mutations will be added as explicit Lantern commands with
-Payload-user attribution, policy checks, and audit events; the read model must
-not acquire write privileges as those commands arrive. The older React console
-remains source code during migration but is no longer the gateway's primary
-route.
+tables. Dashboard mutations are explicit Lantern commands: Payload first
+authenticates the human and enforces same-origin submission, then its server
+relays a schema-validated command to Lantern's private
+`/internal/payload/commands` endpoint. Lantern authenticates that service call,
+revalidates the command, performs the mutation through the same command service
+used by its operator API, and records the namespaced Payload user ID as the
+human audit actor. The shared service credential never reaches browser code and
+Nginx does not expose the internal route.
+
+The first command set covers application creation, per-application monthly
+ceilings, the model/external/publishing kill switches, asset approvals, and
+exact-digest external-action approvals. Application creation is deliberately
+configuration-driven and creates a disabled draft; adding another product does
+not require a source-code registry entry. Pending approval details are part of
+the dashboard read model so decisions always name the exact asset or external
+action being resolved.
+
+The MVP compromise is a rotated high-entropy symmetric service credential
+(`LANTERN_CMS_COMMAND_SECRET`) shared by the Payload and Lantern processes. It
+is materially simpler than implementing another human login path and preserves
+Payload's built-in authentication, but it does not provide independent service
+identity or automatic rotation. Replace it with workload OIDC, mTLS, or a host
+service-identity mechanism when Lantern spans multiple trust domains. The older
+React console remains source code during migration but is no longer the
+gateway's primary route.
+
+```mermaid
+sequenceDiagram
+  actor O as Payload operator
+  participant B as Browser dashboard
+  participant P as Payload server
+  participant L as Lantern command API
+  participant D as Lantern PostgreSQL
+
+  O->>B: Submit budget/control/approval command
+  B->>P: POST /payload-api/lantern/commands + Payload session
+  P->>P: Authenticate user, check Origin, validate schema
+  P->>L: POST private command + service secret + payload-user:id
+  L->>L: Authenticate service, revalidate, apply command policy
+  L->>D: Atomic domain mutation
+  L->>D: Durable audit event with human actor
+  L-->>P: Result or stable policy error
+  P-->>B: Preserve status and response
+  B->>B: Refresh authoritative dashboard snapshot
+```
 
 ### What happens when work is requested
 

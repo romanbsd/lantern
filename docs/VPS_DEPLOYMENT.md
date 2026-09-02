@@ -53,7 +53,7 @@ Additional public applications can be routed without a source-code edit by setti
 
 - `./scripts/quality.sh` runs formatting, lint, all TypeScript checks, unit/API/UI tests, shell syntax checks, and `git diff --check`.
 - `./scripts/test.sh` runs the service/domain suite and the separate jsdom UI suite.
-- `PAYLOAD_DATABASE_URL=... PAYLOAD_SECRET=... ./scripts/build.sh` creates all production artifacts, including the runnable Payload dashboard/CMS standalone tree. The build does not connect to Lantern, but runtime dashboard rendering requires `LANTERN_DATABASE_URL` in `cms.env`.
+- `PAYLOAD_DATABASE_URL=... PAYLOAD_SECRET=... LANTERN_CMS_COMMAND_SECRET=... ./scripts/build.sh` creates all production artifacts, including the runnable Payload dashboard/CMS standalone tree. The build does not connect to Lantern, but runtime dashboard rendering requires `LANTERN_DATABASE_URL` in `cms.env`.
 - `DATABASE_URL=... ./scripts/migrate.sh` compiles and runs the checksum-protected Lantern migrations.
 
 ## First operator and service identity
@@ -72,6 +72,14 @@ Set `LANTERN_DATABASE_URL` in `cms.env` to a dedicated Lantern PostgreSQL role
 with `CONNECT`, schema `USAGE`, and `SELECT` only. It supplies the dashboard read
 model; it must not be the migration/server role and must not be able to mutate
 budgets, approvals, actions, runs, evidence, or memory.
+
+Generate a separate command credential, for example with
+`openssl rand -hex 32`, and set the same `LANTERN_CMS_COMMAND_SECRET` value in
+both `/etc/lantern/server.env` and `/etc/lantern/cms.env`. Set
+`LANTERN_COMMAND_URL=http://127.0.0.1:3210` only in `cms.env`. This credential
+authenticates the Payload process to Lantern; it is not a human login, a
+publishing API key, or a browser-visible variable. Keep port 3210 on loopback
+and do not add `/internal` to the Nginx proxy locations.
 
 `OPENAI_API_KEY` belongs in `/etc/lantern/worker.env` and is read directly from the worker process environment. Do not put it in product packs, the database, the operator UI, or command arguments. Keep `LANTERN_OPENAI_MODEL` and the reviewed per-token price variables in the same root-owned environment file so budget reconciliation reflects the deployed model.
 

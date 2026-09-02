@@ -88,10 +88,11 @@ if (!databaseUrl) {
     await sql`INSERT INTO memory_outbox (memory_id, operation, payload)
       VALUES ('12121212-1212-4212-8212-121212121212', 'retain', '{}')`;
     await sql`INSERT INTO audit_events (
-      id, level, event_type, service, message, company_id, application_id, run_id
+      id, level, event_type, service, message, company_id, application_id, run_id,
+      actor_kind, actor_id
     ) VALUES ('13131313-1313-4313-8313-131313131313', 'warn',
       'external_action.failed', 'lantern-worker', 'Provider rejected the request',
-      ${companyId}, ${applicationId}, ${runId})`;
+      ${companyId}, ${applicationId}, ${runId}, 'human', 'payload-user:7')`;
   });
 
   afterAll(async () => {
@@ -134,6 +135,18 @@ if (!databaseUrl) {
       eventType: "external_action.failed",
       applicationName: "Spore",
       runId,
+      actorKind: "human",
+      actorId: "payload-user:7",
     });
+    expect(snapshot.pendingApprovals).toEqual([
+      expect.objectContaining({
+        kind: "external_action",
+        approvalId: "88888888-8888-4888-8888-888888888888",
+        actionId: "66666666-6666-4666-8666-666666666666",
+        applicationId,
+        subject: "analytics.read",
+        requestSha256: "c".repeat(64),
+      }),
+    ]);
   });
 }

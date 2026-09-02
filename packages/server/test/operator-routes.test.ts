@@ -368,6 +368,9 @@ describe("operator routes", () => {
     expect(resolved.body.status).toBe("approved");
     expect(assetStatus).toBe("approved");
     expect(stale.status).toBe(409);
-    expect(stale.body).toEqual({ error: "approval_not_pending" });
+    expect(stale.body).toEqual({
+      error: "AssetApprovalStateError",
+      message: "Asset approval is no longer pending or does not exist",
+    });
   });
 });

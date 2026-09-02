@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { postgresAdapter } from "@payloadcms/db-postgres";
 import { buildConfig, type CollectionConfig } from "payload";
 import { createLogger, parseLogLevel } from "@lantern/observability";
+import { createLanternCommandEndpoint } from "./src/lantern-command-endpoint";
 
 const filename = fileURLToPath(import.meta.url);
 const directory = dirname(filename);
@@ -87,9 +88,15 @@ const LearnPages: CollectionConfig = {
 
 const databaseUrl = process.env.PAYLOAD_DATABASE_URL;
 const secret = process.env.PAYLOAD_SECRET;
+const commandSecret = process.env.LANTERN_CMS_COMMAND_SECRET;
+const serverUrl = process.env.PAYLOAD_SERVER_URL ?? "http://127.0.0.1:3211";
 if (!databaseUrl) throw new Error("PAYLOAD_DATABASE_URL is required");
 if (!secret || secret.length < 32)
   throw new Error("PAYLOAD_SECRET must contain at least 32 characters");
+if (!commandSecret || commandSecret.length < 32)
+  throw new Error(
+    "LANTERN_CMS_COMMAND_SECRET must contain at least 32 characters",
+  );
 
 export default buildConfig({
   logger,
@@ -108,6 +115,13 @@ export default buildConfig({
     },
   },
   collections: [Users, LearnPages],
+  endpoints: [
+    createLanternCommandEndpoint({
+      lanternUrl: process.env.LANTERN_COMMAND_URL ?? "http://127.0.0.1:3210",
+      secret: commandSecret,
+      payloadOrigin: new URL(serverUrl).origin,
+    }),
+  ],
   db: postgresAdapter({
     pool: { connectionString: databaseUrl },
     push: process.env.PAYLOAD_DB_PUSH === "true",
@@ -118,7 +132,7 @@ export default buildConfig({
     graphQL: "/payload-graphql",
     graphQLPlayground: "/payload-graphql-playground",
   },
-  serverURL: process.env.PAYLOAD_SERVER_URL ?? "http://127.0.0.1:3211",
+  serverURL: serverUrl,
   typescript: {
     outputFile: resolve(directory, "src/payload-types.ts"),
   },

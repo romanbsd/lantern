@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MoneyMicrosSchema } from "./budgets.js";
 import { ApplicationSchema, ApplicationSlugSchema } from "./common.js";
+import { ApplicationIdSchema } from "./identifiers.js";
 import { ApprovalSchema } from "./publishing.js";
 
 /** RFC-1123 hostname (lowercase), max 253 chars total. */
@@ -100,6 +101,62 @@ export const ApprovalResolutionSchema = z
     reason: z.string().max(2_000).nullable().optional(),
   })
   .strict();
+
+export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("application.create"),
+      input: CreateApplicationRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("application.budget_limit.update"),
+      applicationId: ApplicationIdSchema,
+      input: ApplicationBudgetPatchSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("application.controls.update"),
+      applicationId: ApplicationIdSchema,
+      input: ApplicationControlsPatchSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("approval.resolve"),
+      applicationId: ApplicationIdSchema,
+      approvalId: z.uuid(),
+      input: ApprovalResolutionSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("external_action.resolve"),
+      applicationId: ApplicationIdSchema,
+      actionId: z.uuid(),
+      input: ApprovalResolutionSchema,
+    })
+    .strict(),
+]);
+export type PayloadOperatorCommand = z.infer<
+  typeof PayloadOperatorCommandSchema
+>;
+
+export const PayloadOperatorCommandRequestSchema = z
+  .object({
+    actor: z
+      .object({
+        id: z.string().min(1).max(500),
+      })
+      .strict(),
+    command: PayloadOperatorCommandSchema,
+  })
+  .strict();
+export type PayloadOperatorCommandRequest = z.infer<
+  typeof PayloadOperatorCommandRequestSchema
+>;
 
 export const ApplicationsResponseSchema = z
   .object({ applications: z.array(OperatorApplicationSchema) })
