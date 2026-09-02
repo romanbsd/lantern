@@ -29,6 +29,9 @@ export default defineConfig({
           : [
               "packages/db/src/budget-store.ts",
               "packages/db/src/run-store.ts",
+              "packages/db/src/company-event-store.ts",
+              "packages/db/src/evidence-store.ts",
+              "packages/db/src/external-action-store.ts",
               "packages/memory/src/postgres-memory.ts",
               "packages/agent-runtime/src/pg-boss-transport.ts",
             ]),

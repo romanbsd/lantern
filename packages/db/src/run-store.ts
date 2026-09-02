@@ -121,11 +121,40 @@ export class PostgresRunStore {
     return this.transition(runId, ["running", "waiting"], "queued");
   }
 
-  async complete(runId: string, output: unknown): Promise<Run> {
-    return this.transition(runId, ["running", "waiting"], "completed", {
-      output,
-      completed: true,
-    });
+  async completeIfRunning(
+    runId: string,
+    output: unknown,
+  ): Promise<Run | null> {
+    const rows = await this.sql<RunRow[]>`
+      UPDATE agent_runs
+         SET output = ${this.sql.json(toJsonValue(output))},
+             status = 'completed', completed_at = now()
+       WHERE id = ${runId} AND status IN ('running', 'waiting')
+      RETURNING id, company_id, application_id, parent_run_id, role,
+                capability, status, input, output, error, trace_id,
+                causation_id, correlation_id, requested_by_kind,
+                requested_by_id, created_at, started_at, completed_at
+    `;
+    if (!rows[0]) return null;
+    return mapRun(rows[0]);
+  }
+
+  async recordCancelledOutput(runId: string, output: unknown): Promise<Run> {
+    const rows = await this.sql<RunRow[]>`
+      UPDATE agent_runs SET output = ${this.sql.json(toJsonValue(output))}
+       WHERE id = ${runId} AND status = 'cancelled'
+      RETURNING id, company_id, application_id, parent_run_id, role,
+                capability, status, input, output, error, trace_id,
+                causation_id, correlation_id, requested_by_kind,
+                requested_by_id, created_at, started_at, completed_at
+    `;
+    if (!rows[0]) {
+      const current = await this.requireRun(runId);
+      throw new InvalidRunTransitionError(
+        `Cannot record cancelled output for run ${runId} from ${current.status}`,
+      );
+    }
+    return mapRun(rows[0]);
   }
 
   async fail(
@@ -145,11 +174,7 @@ export class PostgresRunStore {
     const rows = await this.sql<RunRow[]>`
       UPDATE agent_runs
          SET status = 'cancelled', cancel_requested_at = now(),
-             completed_at = now(), error = ${this.sql.json({
-               code: "cancelled",
-               message: `Cancelled by ${actorId}`,
-               retryable: false,
-             })}
+             completed_at = now(), cancelled_by = ${actorId}, error = NULL
        WHERE id = ${runId}
          AND status IN ('queued', 'running', 'waiting')
       RETURNING id, company_id, application_id, parent_run_id, role,
@@ -167,7 +192,10 @@ export class PostgresRunStore {
   }
 
   async appendNextMessage(
-    message: Omit<AgentMessage, "id" | "sequence" | "createdAt">,
+    message: Omit<
+      AgentMessage,
+      "id" | "idempotencyKey" | "sequence" | "createdAt"
+    >,
     now = new Date(),
   ): Promise<AgentMessage> {
     return this.sql.begin(async (rawTransaction) => {
@@ -184,6 +212,7 @@ export class PostgresRunStore {
       const next: AgentMessage = {
         ...message,
         id: randomUUID(),
+        idempotencyKey: `${message.runId}:${message.kind}:${String(sequences[0]?.next_sequence ?? 0)}`,
         sequence: sequences[0]?.next_sequence ?? 0,
         createdAt: now.toISOString(),
       };
@@ -213,7 +242,7 @@ export class PostgresRunStore {
              started_at = CASE WHEN ${changes.started ?? false} THEN now() ELSE started_at END,
              completed_at = CASE WHEN ${changes.completed ?? false} THEN now() ELSE completed_at END,
              attempt_count = attempt_count + ${changes.incrementAttempt ? 1 : 0}
-       WHERE id = ${runId} AND status = ANY(${allowed})
+       WHERE id = ${runId} AND status = ANY(${this.sql.array([...allowed])}::agent_run_status[])
       RETURNING id, company_id, application_id, parent_run_id, role,
                 capability, status, input, output, error, trace_id,
                 causation_id, correlation_id, requested_by_kind,

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { ApplicationId } from "@lantern/contracts";
 import { normalizeError, type LanternLogger } from "@lantern/observability";
 
@@ -162,7 +161,7 @@ export class StructuredModelExecutor {
         store: false,
         metadata: {
           lantern_application_id: request.applicationId,
-          lantern_request_id: randomUUID(),
+          lantern_request_id: request.agentRunId,
         },
         text: {
           format: {
@@ -179,8 +178,11 @@ export class StructuredModelExecutor {
       const value = request.outputSchema.parse(
         JSON.parse(response.output_text),
       );
-      const inputTokens = response.usage?.input_tokens ?? 0;
-      const outputTokens = response.usage?.output_tokens ?? 0;
+      const usageEstimated = response.usage == null;
+      const inputTokens =
+        response.usage?.input_tokens ?? Number(estimatedInput);
+      const outputTokens =
+        response.usage?.output_tokens ?? request.maxOutputTokens;
       const actualCost = tokenCostMicros(
         BigInt(inputTokens),
         BigInt(outputTokens),
@@ -200,6 +202,7 @@ export class StructuredModelExecutor {
           responseId: response.id,
           inputTokens,
           outputTokens,
+          usageEstimated,
           actualCostMicros: actualCost.toString(),
         },
         "OpenAI model request completed",

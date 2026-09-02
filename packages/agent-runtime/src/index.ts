@@ -1,4 +1,6 @@
+export * from "./agent-result-processor.js";
 export * from "./coordinator.js";
+export * from "./execution-error.js";
 export * from "./marketing.js";
 export * from "./model-routing.js";
 export * from "./pg-boss-transport.js";

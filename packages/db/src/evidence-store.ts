@@ -1,0 +1,137 @@
+import type { Evidence } from "@lantern/company-model";
+import { parseCompanyDefinition } from "@lantern/company-model";
+import type { Sql } from "postgres";
+import { insertCompanyEvent } from "./company-event-store.js";
+
+type EvidenceRow = {
+  id: string;
+  company_id: string;
+  application_id: string;
+  source: string;
+  observed_at: Date;
+  content_sha256: string;
+  confidence: number;
+  sensitivity: Evidence["sensitivity"];
+  artifact_id: string | null;
+  expires_at: Date | null;
+  provenance: Evidence["provenance"];
+  trace_id: string;
+  causation_id: string | null;
+  correlation_id: string | null;
+  created_by_kind: Evidence["createdBy"]["kind"];
+  created_by_id: string;
+  created_at: Date;
+};
+
+export class EvidenceNotFoundError extends Error {
+  override readonly name = "EvidenceNotFoundError";
+}
+
+export class PostgresEvidenceStore {
+  constructor(private readonly sql: Sql) {}
+
+  async record(raw: Evidence): Promise<Evidence> {
+    const evidence = parseCompanyDefinition<Evidence>("Evidence", raw);
+    return this.sql.begin(async (rawTransaction) => {
+      const transaction = rawTransaction as unknown as Sql;
+      const rows = await transaction<EvidenceRow[]>`
+        INSERT INTO evidence_records (
+          application_id, id, company_id, source, observed_at, content_sha256,
+          confidence, sensitivity, artifact_id, expires_at, provenance,
+          trace_id, causation_id, correlation_id, created_by_kind,
+          created_by_id, created_at
+        ) VALUES (
+          ${evidence.applicationId}, ${evidence.id}, ${evidence.companyId},
+          ${evidence.source}, ${evidence.observedAt}, ${evidence.contentSha256},
+          ${evidence.confidence}, ${evidence.sensitivity}, ${evidence.artifactId ?? null},
+          ${evidence.expiresAt ?? null}, ${transaction.json(evidence.provenance as never)},
+          ${evidence.traceId}, ${evidence.causationId}, ${evidence.correlationId},
+          ${evidence.createdBy.kind}, ${evidence.createdBy.id}, ${evidence.createdAt}
+        )
+        ON CONFLICT (application_id, id) DO UPDATE
+          SET source = EXCLUDED.source
+          WHERE evidence_records.content_sha256 = EXCLUDED.content_sha256
+        RETURNING id, company_id, application_id, source, observed_at,
+                  content_sha256, confidence, sensitivity, artifact_id,
+                  expires_at, provenance, trace_id, causation_id,
+                  correlation_id, created_by_kind, created_by_id, created_at
+      `;
+      const stored = rows[0];
+      if (!stored) {
+        throw new Error(
+          `Evidence ${evidence.id} already exists with different content`,
+        );
+      }
+      await insertCompanyEvent(transaction, {
+        companyId: evidence.companyId,
+        applicationId: evidence.applicationId,
+        runId: evidence.causationId,
+        eventType: "evidence.recorded",
+        aggregateType: "evidence",
+        aggregateId: evidence.id,
+        idempotencyKey: evidence.id,
+        payload: {
+          contentSha256: evidence.contentSha256,
+          source: evidence.source,
+        },
+        occurredAt: evidence.createdAt,
+      });
+      return mapEvidence(stored);
+    });
+  }
+
+  async list(applicationId: string, limit = 100): Promise<readonly Evidence[]> {
+    const rows = await this.sql<EvidenceRow[]>`
+      SELECT id, company_id, application_id, source, observed_at,
+             content_sha256, confidence, sensitivity, artifact_id, expires_at,
+             provenance, trace_id, causation_id, correlation_id,
+             created_by_kind, created_by_id, created_at
+        FROM evidence_records
+       WHERE application_id = ${applicationId}
+       ORDER BY observed_at DESC, id
+       LIMIT ${Math.min(Math.max(limit, 1), 500)}
+    `;
+    return rows.map(mapEvidence);
+  }
+
+  async requireAll(
+    applicationId: string,
+    evidenceIds: readonly string[],
+  ): Promise<void> {
+    if (evidenceIds.length === 0) return;
+    const rows = await this.sql<Array<{ id: string }>>`
+      SELECT id FROM evidence_records
+       WHERE application_id = ${applicationId} AND id = ANY(${this.sql.array([...evidenceIds])}::uuid[])
+    `;
+    const found = new Set(rows.map((row) => row.id));
+    const missing = [...new Set(evidenceIds)].filter((id) => !found.has(id));
+    if (missing.length > 0) {
+      throw new EvidenceNotFoundError(
+        `Evidence is missing from application ${applicationId}: ${missing.join(", ")}`,
+      );
+    }
+  }
+}
+
+function mapEvidence(row: EvidenceRow): Evidence {
+  return parseCompanyDefinition<Evidence>("Evidence", {
+    id: row.id,
+    type: "evidence",
+    schemaVersion: "1.0.0",
+    companyId: row.company_id,
+    applicationId: row.application_id,
+    createdAt: row.created_at.toISOString(),
+    createdBy: { kind: row.created_by_kind, id: row.created_by_id },
+    traceId: row.trace_id,
+    causationId: row.causation_id,
+    correlationId: row.correlation_id,
+    provenance: row.provenance,
+    source: row.source,
+    observedAt: row.observed_at.toISOString(),
+    contentSha256: row.content_sha256,
+    confidence: row.confidence,
+    sensitivity: row.sensitivity,
+    artifactId: row.artifact_id,
+    expiresAt: row.expires_at?.toISOString() ?? null,
+  });
+}

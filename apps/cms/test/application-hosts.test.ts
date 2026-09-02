@@ -30,17 +30,13 @@ describe("applicationSlugForHost", () => {
     ).toBe("third-application");
   });
 
-  it("supports legacy deployment variables and absent hosts", () => {
-    const environment = {
-      SPORE_PUBLIC_HOST: "legacy-spore.example.org",
-    };
+  it("does not hard-code bootstrap applications", () => {
     expect(
-      applicationSlugForHost("legacy-spore.example.org", environment),
-    ).toBe("spore");
-    expect(
-      applicationSlugForHost("unknown.example.org", environment),
+      applicationSlugForHost("spore.example.org", {
+        SPORE_PUBLIC_HOST: "spore.example.org",
+      }),
     ).toBeUndefined();
-    expect(applicationSlugForHost(null, environment)).toBeUndefined();
+    expect(applicationSlugForHost(null, {})).toBeUndefined();
   });
 
   it("rejects non-object and malformed JSON mappings", () => {

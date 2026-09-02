@@ -141,8 +141,11 @@ structured model executor. The executor checks the application kill switch,
 reserves that application's budget before provider I/O, validates `AgentResult`,
 then settles or releases the reservation.
 
-Agent output may propose actions and memory candidates; it cannot authorize a
-public side effect. BrandCrew, Pulse CMO, ASO skills, and similar repositories
+Agent output may propose actions and memory candidates; the worker now
+materializes both after the provider call. It verifies cited evidence, applies
+the retention policy, hashes each action request canonically, creates an exact-
+digest approval for non-zero risk, and writes durable company events. It still
+cannot authorize or execute a public side effect. BrandCrew, Pulse CMO, ASO skills, and similar repositories
 are reviewed role/process sources. Lantern-owned role packs will carry their
 source revision and permissions through adapter manifests. Their filesystems
 never become Lantern's database or memory.
@@ -158,7 +161,7 @@ Mycologist, and later applications.
 
 ```mermaid
 flowchart LR
-  evidence[Evidence / decisions] --> policy[Retention policy]
+  evidence[(evidence_records)] --> policy[Retention policy]
   policy --> records[(memory_records<br/>authoritative)]
   records --> outbox[(memory_outbox)]
   outbox -. later projector .-> hindsight[Hindsight<br/>derived index]
@@ -200,6 +203,11 @@ risk class, approval reference, idempotency key, provider reference, and
 reconciliation states. The existing Payload publication path already claims an
 approved asset transactionally and executes once through an idempotency key.
 Other provider writes remain disabled until their adapters enforce this flow:
+
+The operator API exposes application-scoped evidence ingestion and action
+approval. `company_events` is the transactional durable event/outbox substrate;
+consumers acknowledge publication explicitly, so a later XMPP or external bus
+does not become the source of truth.
 
 ```mermaid
 flowchart LR

@@ -13,7 +13,8 @@ export interface AgentRunStore {
   markRunning(runId: string): Promise<Run>;
   markWaiting(runId: string): Promise<Run>;
   markRetryQueued(runId: string): Promise<Run>;
-  complete(runId: string, output: unknown): Promise<Run>;
+  completeIfRunning(runId: string, output: unknown): Promise<Run | null>;
+  recordCancelledOutput(runId: string, output: unknown): Promise<Run>;
   fail(
     runId: string,
     error: { code: string; message: string; retryable: boolean },
@@ -22,7 +23,10 @@ export interface AgentRunStore {
   requestCancellation(runId: string, actorId: string): Promise<Run>;
   appendMessage(message: AgentMessage): Promise<void>;
   appendNextMessage(
-    message: Omit<AgentMessage, "id" | "sequence" | "createdAt">,
+    message: Omit<
+      AgentMessage,
+      "id" | "idempotencyKey" | "sequence" | "createdAt"
+    >,
     now?: Date,
   ): Promise<AgentMessage>;
 }

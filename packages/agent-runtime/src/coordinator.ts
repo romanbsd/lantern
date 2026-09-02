@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Actor, AgentMessage, Run } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
+import { RunNotFoundError } from "@lantern/db";
 import type { AgentTransport } from "./transport.js";
 import type { AgentRunStore } from "./store.js";
 
@@ -90,7 +91,7 @@ export class AgentRunCoordinator {
     actorId: string,
   ): Promise<Run> {
     const current = await this.store.get(applicationId, runId);
-    if (!current) throw new Error(`Run not found: ${runId}`);
+    if (!current) throw new RunNotFoundError(`Run not found: ${runId}`);
     const cancelled = await this.store.requestCancellation(runId, actorId);
     await this.transport.cancel(runId);
     return cancelled;

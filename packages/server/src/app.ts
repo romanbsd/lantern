@@ -32,6 +32,8 @@ import {
 } from "./routes/budgets.js";
 import { createApplicationsRouter } from "./routes/applications.js";
 import { createRunsRouter, type RunControl } from "./routes/runs.js";
+import { createEvidenceRouter } from "./routes/evidence.js";
+import { createExternalActionsRouter } from "./routes/external-actions.js";
 import { requestLogging } from "./request-logging.js";
 import { classifyHttpError } from "./http-errors.js";
 
@@ -111,6 +113,14 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/approvals",
     createApprovalsRouter(options.database, recordAudit),
+  );
+  app.use(
+    "/api/applications/:applicationId/evidence",
+    createEvidenceRouter(options.database, recordAudit),
+  );
+  app.use(
+    "/api/applications/:applicationId/external-actions",
+    createExternalActionsRouter(options.database, recordAudit),
   );
   if (options.runControl) {
     app.use(
