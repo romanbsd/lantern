@@ -476,6 +476,16 @@ export const externalActions = pgTable(
     createdByKind: text("created_by_kind").notNull().default("agent"),
     createdById: text("created_by_id").notNull().default("lantern-worker"),
     providerReference: text("provider_reference"),
+    executionAttemptCount: integer("execution_attempt_count")
+      .notNull()
+      .default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    executionLeaseId: uuid("execution_lease_id"),
+    executionLeaseExpiresAt: timestamp("execution_lease_expires_at", {
+      withTimezone: true,
+    }),
   },
   (table) => [
     primaryKey({ columns: [table.applicationId, table.id] }),
@@ -613,6 +623,12 @@ export const companyEvents = pgTable(
     publishedAt: timestamp("published_at", { withTimezone: true }),
     publishAttemptCount: integer("publish_attempt_count").notNull().default(0),
     lastError: text("last_error"),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lockedBy: text("locked_by"),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    deadLetteredAt: timestamp("dead_lettered_at", { withTimezone: true }),
   },
   (table) => [
     unique("company_events_idempotency_unique").on(
@@ -818,6 +834,12 @@ export const memoryOutbox = pgTable(
     processedAt: timestamp("processed_at", { withTimezone: true }),
     attemptCount: integer("attempt_count").notNull().default(0),
     lastError: text("last_error"),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lockedBy: text("locked_by"),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    deadLetteredAt: timestamp("dead_lettered_at", { withTimezone: true }),
   },
   (table) => [
     primaryKey({ columns: [table.id] }),

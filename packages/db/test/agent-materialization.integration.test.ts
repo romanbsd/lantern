@@ -121,12 +121,45 @@ if (!databaseUrl) {
       status: "approved",
       requestSha256: action.requestSha256,
     });
+    await sql`
+      UPDATE application_controls SET external_actions_enabled = true
+       WHERE application_id = ${applicationId}
+    `;
+    const claim = await actionStore.claimNextApproved(["social.publish"]);
+    expect(claim).toMatchObject({
+      action: { id: action.id, status: "executing" },
+      attempt: 1,
+    });
+    if (!claim) throw new Error("Expected an external-action claim");
+    await expect(
+      actionStore.succeed(claim, {
+        response: { delivered: true },
+        providerReference: "provider-42",
+      }),
+    ).resolves.toMatchObject({
+      status: "succeeded",
+      providerReference: "provider-42",
+    });
     expect((await events.pending()).map((event) => event.eventType)).toEqual(
       expect.arrayContaining([
         "evidence.recorded",
         "external_action.proposed",
         "external_action.approved",
+        "external_action.succeeded",
       ]),
     );
+    const claimedEvents = await events.claimPending("integration-projector", [
+      "external_action.succeeded",
+    ]);
+    expect(claimedEvents.map((event) => event.eventType)).toEqual([
+      "external_action.succeeded",
+    ]);
+    await events.acknowledge(
+      claimedEvents[0]?.id ?? "missing-event",
+      "integration-projector",
+    );
+    expect(
+      (await events.pending()).map((event) => event.eventType),
+    ).not.toContain("external_action.succeeded");
   });
 }

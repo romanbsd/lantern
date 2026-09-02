@@ -14,7 +14,7 @@ import type {
   MemoryReflection,
 } from "./types.js";
 
-type MemoryRow = {
+export type MemoryRow = {
   id: string;
   company_id: string;
   application_id: string | null;
@@ -102,7 +102,7 @@ export class PostgresCompanyMemory implements CompanyMemory {
        ORDER BY m.confidence DESC, m.valid_from DESC, m.id
        LIMIT ${limit}
     `;
-    return rows.map(mapMemory);
+    return rows.map(mapMemoryRow);
   }
 
   async reflect(
@@ -337,7 +337,7 @@ async function enqueueMemoryOperation(
   `;
 }
 
-function mapMemory(row: MemoryRow): MemoryRecord {
+export function mapMemoryRow(row: MemoryRow): MemoryRecord {
   return parseCompanyDefinition<MemoryRecord>("MemoryRecord", {
     id: row.id,
     type: "memory_record",

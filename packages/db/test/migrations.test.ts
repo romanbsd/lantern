@@ -46,6 +46,19 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines lease-safe governed execution and projection queues", async () => {
+    const source = await readFile(
+      new URL(
+        "../migrations/0008_governed_execution_and_projection.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain("execution_lease_id");
+    expect(source).toContain("company_events_pending_idx");
+    expect(source).toContain("memory_outbox_pending_idx");
+    expect(source).toContain("dead_lettered_at");
+  });
   it("defines searchable, scoped, and retention-friendly audit storage", async () => {
     const source = await readFile(
       new URL(

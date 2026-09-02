@@ -351,7 +351,9 @@
             "causationId": true,
             "correlationId": true,
             "provenance": true,
-            "runId": { "$ref": "#/$defs/Uuid" },
+            "runId": {
+              "oneOf": [{ "$ref": "#/$defs/Uuid" }, { "type": "null" }]
+            },
             "capability": {
               "type": "string",
               "minLength": 1,

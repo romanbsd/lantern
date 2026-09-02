@@ -82,6 +82,73 @@ export class PostgresCompanyEventStore {
     return rows.map(mapEvent);
   }
 
+  async claimPending(
+    workerId: string,
+    eventTypes: readonly string[],
+    limit = 100,
+    leaseDurationMs = 60_000,
+  ): Promise<readonly CompanyEvent[]> {
+    if (eventTypes.length === 0) return [];
+    const lockedUntil = new Date(Date.now() + leaseDurationMs).toISOString();
+    const rows = await this.sql<CompanyEventRow[]>`
+      WITH candidates AS (
+        SELECT id FROM company_events
+         WHERE published_at IS NULL AND dead_lettered_at IS NULL
+           AND next_attempt_at <= now()
+           AND (locked_until IS NULL OR locked_until <= now())
+           AND event_type = ANY(${this.sql.array([...eventTypes])}::text[])
+         ORDER BY next_attempt_at, occurred_at, id
+         FOR UPDATE SKIP LOCKED
+         LIMIT ${Math.min(Math.max(limit, 1), 1_000)}
+      )
+      UPDATE company_events event
+         SET locked_by = ${workerId}, locked_until = ${lockedUntil}
+        FROM candidates
+       WHERE event.id = candidates.id
+      RETURNING event.id, event.company_id, event.application_id, event.run_id,
+                event.event_type, event.aggregate_type, event.aggregate_id,
+                event.idempotency_key, event.payload, event.occurred_at,
+                event.published_at, event.publish_attempt_count, event.last_error
+    `;
+    return rows.map(mapEvent);
+  }
+
+  async acknowledge(id: string, workerId: string): Promise<void> {
+    const rows = await this.sql<Array<{ id: string }>>`
+      UPDATE company_events
+         SET published_at = now(), publish_attempt_count = publish_attempt_count + 1,
+             last_error = NULL, locked_by = NULL, locked_until = NULL
+       WHERE id = ${id} AND published_at IS NULL AND locked_by = ${workerId}
+      RETURNING id
+    `;
+    if (!rows[0]) throw new Error(`Company event lease is stale: ${id}`);
+  }
+
+  async reject(
+    id: string,
+    workerId: string,
+    message: string,
+    maxAttempts = 10,
+    delayMs = 1_000,
+  ): Promise<void> {
+    const nextAttemptAt = new Date(
+      Date.now() + Math.max(delayMs, 0),
+    ).toISOString();
+    const rows = await this.sql<Array<{ id: string }>>`
+      UPDATE company_events
+         SET publish_attempt_count = publish_attempt_count + 1,
+             last_error = ${message.slice(0, 4_000)},
+             next_attempt_at = ${nextAttemptAt},
+             dead_lettered_at = CASE
+               WHEN publish_attempt_count + 1 >= ${maxAttempts} THEN now()
+               ELSE dead_lettered_at END,
+             locked_by = NULL, locked_until = NULL
+       WHERE id = ${id} AND published_at IS NULL AND locked_by = ${workerId}
+      RETURNING id
+    `;
+    if (!rows[0]) throw new Error(`Company event lease is stale: ${id}`);
+  }
+
   async markPublished(id: string): Promise<void> {
     await this.sql`
       UPDATE company_events

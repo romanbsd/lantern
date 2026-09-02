@@ -133,7 +133,7 @@ class ExternalAction(TypedDict, total=False):
     causationId: Required[Uuid | None]
     correlationId: Required[Uuid | None]
     provenance: Required[list[Provenance]]
-    runId: Required[Uuid]
+    runId: Required[Uuid | None]
     capability: Required[str]
     riskClass: Required[int]
     status: Required[Literal["proposed", "pending_approval", "approved", "executing", "succeeded", "failed", "reconciling", "rejected", "cancelled"]]

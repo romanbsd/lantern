@@ -21,6 +21,7 @@ type ClaimRow = {
   approval_asset_id: string;
   external_actions_enabled: boolean;
   publishing_enabled: boolean;
+  company_id: string;
   id: string;
   application_id: string;
   experiment_id: string;
@@ -93,7 +94,7 @@ export class PostgresPublicationRepository implements PublicationRepository {
     return this.sql.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`publish:${request.applicationId}:${request.idempotencyKey}`}, 0))`;
       const rows = await tx<ClaimRow[]>`
-        SELECT ea.status AS action_status, ea.response,
+        SELECT ea.status AS action_status, ea.response, app.company_id::text,
                ap.status AS approval_status, ap.asset_id::text AS approval_asset_id,
                pc.external_actions_enabled, pc.publishing_enabled,
                a.id::text, a.application_id::text, a.experiment_id::text,
@@ -102,6 +103,7 @@ export class PostgresPublicationRepository implements PublicationRepository {
           FROM approvals ap
           JOIN assets a ON a.application_id = ap.application_id AND a.id = ap.asset_id
           JOIN application_controls pc ON pc.application_id = ap.application_id
+          JOIN applications app ON app.id = ap.application_id
           LEFT JOIN external_actions ea
             ON ea.application_id = ap.application_id
            AND ea.action_type = 'payload_publish'
@@ -128,7 +130,7 @@ export class PostgresPublicationRepository implements PublicationRepository {
         throw new PublicationPolicyError("Publishing kill switch is disabled");
       }
 
-      if (row.action_status === "completed") {
+      if (row.action_status === "succeeded") {
         const publications = await tx<Record<string, unknown>[]>`
           SELECT ${publicationColumns(tx)}
             FROM publications
@@ -145,6 +147,7 @@ export class PostgresPublicationRepository implements PublicationRepository {
       }
 
       const requestSha256 = digest(request);
+      const executionLeaseId = randomUUID();
       const existing = await tx<Array<{ request_sha256: string }>>`
         SELECT request_sha256 FROM external_actions
          WHERE application_id = ${request.applicationId}
@@ -159,12 +162,21 @@ export class PostgresPublicationRepository implements PublicationRepository {
 
       await tx`
         INSERT INTO external_actions (
-          application_id, action_type, idempotency_key, request_sha256, status
+          application_id, company_id, action_type, idempotency_key,
+          request_sha256, approved_request_sha256, request, status, risk_class,
+          trace_id, created_by_kind, created_by_id, execution_lease_id,
+          execution_lease_expires_at, execution_attempt_count
         ) VALUES (
-          ${request.applicationId}, 'payload_publish', ${request.idempotencyKey}, ${requestSha256}, 'in_progress'
+          ${request.applicationId}, ${row.company_id}, 'payload_publish',
+          ${request.idempotencyKey}, ${requestSha256}, ${requestSha256},
+          ${tx.json(request)}, 'executing', 2, ${randomUUID()}, 'service',
+          'payload-publication', ${executionLeaseId}, now() + interval '60 seconds', 1
         )
         ON CONFLICT ON CONSTRAINT external_actions_idempotency_unique
-        DO UPDATE SET status = 'in_progress', last_error_code = NULL
+        DO UPDATE SET status = 'executing', last_error_code = NULL,
+          execution_lease_id = ${executionLeaseId},
+          execution_lease_expires_at = now() + interval '60 seconds',
+          execution_attempt_count = external_actions.execution_attempt_count + 1
       `;
       return {
         status: row.action_status === null ? "claimed" : "retry",
@@ -198,7 +210,10 @@ export class PostgresPublicationRepository implements PublicationRepository {
       `;
       await tx`
         UPDATE external_actions
-           SET status = 'completed', response = ${tx.json(result)}, completed_at = clock_timestamp(), last_error_code = NULL
+           SET status = 'succeeded', response = ${tx.json(result)},
+               provider_reference = ${result.providerPublicationId},
+               completed_at = clock_timestamp(), last_error_code = NULL,
+               execution_lease_id = NULL, execution_lease_expires_at = NULL
          WHERE application_id = ${request.applicationId}
            AND action_type = 'payload_publish'
            AND idempotency_key = ${request.idempotencyKey}
@@ -212,11 +227,13 @@ export class PostgresPublicationRepository implements PublicationRepository {
   async fail(request: PublishRequest, errorCode: string): Promise<void> {
     await this.sql`
       UPDATE external_actions
-         SET status = 'failed', last_error_code = ${errorCode}
+         SET status = 'failed', last_error_code = ${errorCode},
+             completed_at = clock_timestamp(), execution_lease_id = NULL,
+             execution_lease_expires_at = NULL
        WHERE application_id = ${request.applicationId}
          AND action_type = 'payload_publish'
          AND idempotency_key = ${request.idempotencyKey}
-         AND status <> 'completed'
+         AND status <> 'succeeded'
     `;
   }
 }

@@ -39,3 +39,18 @@ aspirational schema contract.
 - Add restart-recovery and real pg-boss failure/dead-letter integration tests.
 - Add opportunity, hypothesis, decision, outcome, and learning projections over
   the durable evidence/event substrate.
+
+## Follow-on delivered
+
+- Lease-safe approved-action claiming with final application, control, digest,
+  capability, and retry-time checks.
+- A capability adapter registry and bounded executor with success, retry,
+  terminal failure, and unknown-outcome reconciliation paths.
+- Expired execution leases fail safe into reconciliation.
+- Lease-safe company-event and memory-outbox projectors with bounded retries and
+  durable dead-letter state.
+- Payload publication now uses the governed action status/lease vocabulary.
+
+Provider adapters and the Hindsight backend remain opt-in. With none configured,
+approved actions and projection work remain durably queued rather than granting
+new autonomy.

@@ -121,10 +121,7 @@ export class PostgresRunStore {
     return this.transition(runId, ["running", "waiting"], "queued");
   }
 
-  async completeIfRunning(
-    runId: string,
-    output: unknown,
-  ): Promise<Run | null> {
+  async completeIfRunning(runId: string, output: unknown): Promise<Run | null> {
     const rows = await this.sql<RunRow[]>`
       UPDATE agent_runs
          SET output = ${this.sql.json(toJsonValue(output))},

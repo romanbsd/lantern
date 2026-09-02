@@ -6,6 +6,7 @@ import type { MemoryRecord } from "@lantern/company-model";
 import {
   MemoryPolicyError,
   PostgresCompanyMemory,
+  PostgresMemoryOutboxStore,
   assertMemoryRetentionAllowed,
 } from "../src/index.js";
 
@@ -57,6 +58,7 @@ if (!testDatabaseUrl) {
     "0005_autonomous_company_foundation.sql",
     "0006_production_observability.sql",
     "0007_agent_result_materialization.sql",
+    "0008_governed_execution_and_projection.sql",
   ];
   const migrationSql = filenames
     .map((filename) =>
@@ -164,6 +166,20 @@ if (!testDatabaseUrl) {
       queued: 1,
       scope: { companyId, applicationId: null },
     });
+  });
+
+  it("leases and acknowledges projection work", async () => {
+    const outbox = new PostgresMemoryOutboxStore(sql);
+    const tasks = await outbox.claim("memory-projector-test", 100, 30_000);
+    expect(tasks.length).toBeGreaterThan(0);
+    for (const task of tasks) {
+      await outbox.acknowledge(task.id, "memory-projector-test");
+    }
+    const remaining = await sql<Array<{ count: number }>>`
+      SELECT count(*)::integer AS count FROM memory_outbox
+       WHERE processed_at IS NULL
+    `;
+    expect(remaining[0]?.count).toBe(0);
   });
 }
 

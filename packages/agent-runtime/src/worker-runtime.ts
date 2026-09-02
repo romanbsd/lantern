@@ -154,10 +154,7 @@ export class AgentWorkerRuntime {
         isCancellationRequested: async () =>
           (await this.findRun(running.id)).status === "cancelled",
       });
-      const completed = await this.store.completeIfRunning(
-        running.id,
-        output,
-      );
+      const completed = await this.store.completeIfRunning(running.id, output);
       if (completed) {
         try {
           await this.appendLifecycleMessage(

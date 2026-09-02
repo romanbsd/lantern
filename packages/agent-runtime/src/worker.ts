@@ -8,6 +8,7 @@ import {
   createDatabaseClient,
   PostgresAuditStore,
   PostgresRunStore,
+  PostgresExternalActionStore,
   type DatabaseClient,
 } from "@lantern/db";
 import {
@@ -24,6 +25,10 @@ import { PgBossAgentTransport } from "./pg-boss-transport.js";
 import { registerMarketingCapabilities } from "./marketing.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { loadWorkerConfig } from "./worker-config.js";
+import {
+  ExternalActionAdapterRegistry,
+  ExternalActionRuntime,
+} from "./external-action-runtime.js";
 
 const logger = createLogger({ service: "lantern-worker", level: "info" });
 
@@ -32,6 +37,7 @@ type WorkerResources = {
   healthServer?: Server;
   retentionTimer?: NodeJS.Timeout;
   runtime: AgentWorkerRuntime;
+  actionRuntime: ExternalActionRuntime;
 };
 
 let resources: WorkerResources | undefined;
@@ -57,8 +63,19 @@ async function main(): Promise<void> {
       service: "lantern-worker",
     }),
   );
+  const actionRuntime = new ExternalActionRuntime(
+    new PostgresExternalActionStore(database.sql),
+    new ExternalActionAdapterRegistry(),
+    logger.child({ component: "external-actions" }),
+    {
+      pollIntervalMs: config.externalActionPollMs,
+      leaseDurationMs: config.externalActionLeaseMs,
+      executionTimeoutMs: config.externalActionTimeoutMs,
+      maxAttempts: config.externalActionMaxAttempts,
+    },
+  );
   // Make partial startup resources visible to the shared shutdown path.
-  resources = { database, runtime };
+  resources = { database, runtime, actionRuntime };
   registerMarketingCapabilities(
     runtime,
     database,
@@ -79,6 +96,7 @@ async function main(): Promise<void> {
   );
 
   await runtime.start();
+  await actionRuntime.start();
   const healthHost = config.healthHost;
   const healthPort = config.healthPort;
   const healthServer = createServer((request, response) => {
@@ -133,6 +151,7 @@ async function main(): Promise<void> {
       healthPort,
       largeModel: config.largeModel,
       auditRetentionDays: config.auditRetentionDays,
+      externalActionAdapterCount: 0,
     },
     "Lantern agent worker started",
   );
@@ -179,6 +198,7 @@ async function shutdown(signal: string): Promise<void> {
   const current = resources;
   if (!current) return;
   if (current.retentionTimer) clearInterval(current.retentionTimer);
+  current.actionRuntime.stop();
   const healthServer = current.healthServer;
   const cleanupSteps = [
     ...(healthServer

@@ -156,7 +156,7 @@ export interface ExternalAction {
   causationId: Uuid | null;
   correlationId: Uuid | null;
   provenance: readonly Provenance[];
-  runId: Uuid;
+  runId: Uuid | null;
   capability: string;
   riskClass: number;
   status:
