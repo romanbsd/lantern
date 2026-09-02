@@ -10,7 +10,7 @@ Requirements: Docker with Compose v2.
 ./scripts/docker-local.sh
 ```
 
-On the first run, the script creates `.env.compose` from `.env.compose.example`, builds the images, starts the databases and services, waits for health checks, and serves the operator console at <http://localhost:8080>.
+On the first run, the script creates `.env.compose` from `.env.compose.example`, builds the images, starts the databases and services, waits for health checks, and serves the Payload operator dashboard at <http://localhost:8080/admin>. The root URL redirects there. Payload asks you to create the first operator on an empty database.
 
 The generated file contains development placeholders. Configure reviewed per-model pricing and replace `OPENAI_API_KEY` before exercising model actions; replace every secret before exposing the stack beyond local development. Routine work defaults to `gpt-5-mini`; strategy and quality default to `gpt-5.5`. Both are overridable. Lantern reads the key only from the worker environment; the HTTP server never receives it.
 
@@ -44,6 +44,12 @@ DATABASE_URL=postgresql://... LANTERN_AUDIT_RETENTION_DAYS=180 ./scripts/audit-r
 Runtime diagnostics and audit events are intentionally separate: a PostgreSQL
 outage must still be visible in Docker or journald logs, without recursively
 trying to write the database error back to PostgreSQL.
+
+Payload is the human dashboard, but not the operational source of truth. It
+reads application status, controls, budgets, runs, approvals, external actions,
+evidence, memory, and recent audit activity from Lantern PostgreSQL through
+`LANTERN_DATABASE_URL`; Payload PostgreSQL stores its users and authored
+content. Use a SELECT-only Lantern database role outside local development.
 
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 

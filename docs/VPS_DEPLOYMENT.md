@@ -34,7 +34,7 @@ Additional public applications can be routed without a source-code edit by setti
 
 1. Verify the signed release artifact and unpack it into a new immutable `/opt/lantern/releases/<version>` directory.
 2. Install production Node dependencies from the frozen lockfile and create the Python 3.12 virtual environment from `requirements/analytics.txt`.
-3. Build all TypeScript packages, the operator UI, and the Payload app during release preparation, not in the service startup path. The Payload build runs `scripts/package-cms.sh`, which copies Next's static and public assets into the standalone tree expected by `lantern-cms.service`.
+3. Build all TypeScript packages and the Payload operator dashboard during release preparation, not in the service startup path. The Payload build runs `scripts/package-cms.sh`, which copies Next's static and public assets into the standalone tree expected by `lantern-cms.service`.
 4. Back up both databases. Run the control migration with `DATABASE_URL=... pnpm --filter @lantern/db migrate`, then run reviewed Payload migrations against `PAYLOAD_DATABASE_URL`.
 
 > **Schema migrations are immutable and applied once by filename.** Earlier
@@ -53,18 +53,32 @@ Additional public applications can be routed without a source-code edit by setti
 
 - `./scripts/quality.sh` runs formatting, lint, all TypeScript checks, unit/API/UI tests, shell syntax checks, and `git diff --check`.
 - `./scripts/test.sh` runs the service/domain suite and the separate jsdom UI suite.
-- `PAYLOAD_DATABASE_URL=... PAYLOAD_SECRET=... ./scripts/build.sh` creates all production artifacts, including the runnable CMS standalone tree.
+- `PAYLOAD_DATABASE_URL=... PAYLOAD_SECRET=... ./scripts/build.sh` creates all production artifacts, including the runnable Payload dashboard/CMS standalone tree. The build does not connect to Lantern, but runtime dashboard rendering requires `LANTERN_DATABASE_URL` in `cms.env`.
 - `DATABASE_URL=... ./scripts/migrate.sh` compiles and runs the checksum-protected Lantern migrations.
 
 ## First operator and service identity
 
-Lantern reuses OpenSoul's Better Auth email/password integration. Temporarily set `LANTERN_SIGNUP_ENABLED=true`, create the first operator through the Better Auth endpoint, then set it back to `false` and restart. Do not leave public signup enabled.
+Payload uses its built-in authentication for the operator dashboard. Visit
+`/admin` to create the first user, then manage later users from the authenticated
+admin. Public signup is not enabled. Nginx exposes `/admin`, `/_next`, and the
+renamed `/payload-api` routes required by the dashboard; Lantern's own API keeps
+the `/api` prefix.
 
-Payload uses its built-in authentication. Create a loopback-only Payload user, enable an API key for that user, and place only that key in `PAYLOAD_API_KEY`. Lantern authenticates as `users API-Key <key>`; Payload's admin/API routes are never exposed by Nginx.
+Create a separate Payload service identity with an API key and place only that
+key in the Lantern server's `PAYLOAD_API_KEY`. Lantern uses it for approved CMS
+publishing. Do not reuse a human operator key.
+
+Set `LANTERN_DATABASE_URL` in `cms.env` to a dedicated Lantern PostgreSQL role
+with `CONNECT`, schema `USAGE`, and `SELECT` only. It supplies the dashboard read
+model; it must not be the migration/server role and must not be able to mutate
+budgets, approvals, actions, runs, evidence, or memory.
 
 `OPENAI_API_KEY` belongs in `/etc/lantern/worker.env` and is read directly from the worker process environment. Do not put it in product packs, the database, the operator UI, or command arguments. Keep `LANTERN_OPENAI_MODEL` and the reviewed per-token price variables in the same root-owned environment file so budget reconciliation reflects the deployed model.
 
-New applications created in the operator UI are drafts with model, publishing, and analytics controls disabled. Creating the record does not provision provider credentials or manufacture a safe product policy; review those separately before activation.
+New applications created through Lantern commands are drafts with model,
+publishing, and analytics controls disabled. Creating the record does not
+provision provider credentials or manufacture a safe product policy; review
+those separately before activation.
 
 ## Logs and audit operations
 

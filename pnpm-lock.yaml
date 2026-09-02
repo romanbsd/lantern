@@ -35,6 +35,9 @@ importers:
 
   apps/cms:
     dependencies:
+      '@lantern/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@lantern/observability':
         specifier: workspace:*
         version: link:../../packages/observability

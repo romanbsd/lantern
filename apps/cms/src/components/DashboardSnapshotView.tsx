@@ -1,0 +1,299 @@
+import type { DashboardSnapshot } from "@lantern/db";
+import "./dashboard.scss";
+
+type DashboardSnapshotViewProps = {
+  snapshot: DashboardSnapshot;
+};
+
+const statusLabel: Record<
+  DashboardSnapshot["applications"][number]["status"],
+  string
+> = {
+  active: "Active",
+  paused: "Paused",
+  draft: "Draft",
+  retired: "Retired",
+};
+
+const levelLabel: Record<
+  DashboardSnapshot["recentActivity"][number]["level"],
+  string
+> = {
+  info: "Information",
+  warn: "Warning",
+  error: "Error",
+};
+
+const runHealthLabel = (
+  application: DashboardSnapshot["applications"][number],
+) =>
+  [
+    `Queued: ${application.work.queuedRuns}`,
+    `Active: ${application.work.activeRuns}`,
+    `Failed: ${application.work.failedRuns}`,
+  ].join(" · ");
+
+const actionHealthLabel = (
+  application: DashboardSnapshot["applications"][number],
+) =>
+  [
+    `Executing: ${application.work.executingActions}`,
+    `Reconciling: ${application.work.reconcilingActions}`,
+    `Failed: ${application.work.failedActions}`,
+  ].join(" · ");
+
+const controlLabel = (
+  key: keyof DashboardSnapshot["applications"][number]["controls"],
+) =>
+  ({
+    modelActionsEnabled: "Model actions",
+    externalActionsEnabled: "External actions",
+    publishingEnabled: "Publishing",
+  })[key];
+
+function formatMicrosAsUsd(micros: string): string {
+  const value = BigInt(micros);
+  const dollars = value / 1_000_000n;
+  const fraction = (value % 1_000_000n)
+    .toString()
+    .padStart(6, "0")
+    .replace(/0+$/, "");
+  return fraction ? `${dollars.toString()}.${fraction}` : dollars.toString();
+}
+
+function formatIso(iso: string): string {
+  const value = new Date(iso);
+  if (Number.isNaN(value.getTime())) return iso;
+  return value.toISOString();
+}
+
+export function DashboardSnapshotView({
+  snapshot,
+}: DashboardSnapshotViewProps) {
+  return (
+    <main className="dashboard-snapshot">
+      <header className="dashboard-snapshot__header">
+        <h1>Operational snapshot</h1>
+        <p>Snapshot generated at {formatIso(snapshot.generatedAt)}</p>
+      </header>
+
+      <section
+        aria-labelledby="snapshot-totals"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-totals">Portfolio totals</h2>
+        <dl className="dashboard-snapshot__stats">
+          <div>
+            <dt>Applications / active</dt>
+            <dd>
+              {snapshot.summary.applications} /{" "}
+              {snapshot.summary.activeApplications}
+            </dd>
+          </div>
+          <div>
+            <dt>Pending approvals</dt>
+            <dd>{snapshot.summary.pendingApprovals}</dd>
+          </div>
+          <div>
+            <dt>Active runs</dt>
+            <dd>{snapshot.summary.activeRuns}</dd>
+          </div>
+          <div>
+            <dt>Attention required</dt>
+            <dd>{snapshot.summary.attentionRequired}</dd>
+          </div>
+          <div>
+            <dt>Pending projections</dt>
+            <dd>{snapshot.summary.pendingProjections}</dd>
+          </div>
+          <div>
+            <dt>Dead-lettered projections</dt>
+            <dd>{snapshot.summary.deadLetteredProjections}</dd>
+          </div>
+          <div>
+            <dt>Monthly budget ceiling</dt>
+            <dd>${formatMicrosAsUsd(snapshot.summary.monthlyLimitMicros)}</dd>
+          </div>
+          <div>
+            <dt>Spent this month</dt>
+            <dd>${formatMicrosAsUsd(snapshot.summary.spentMicros)}</dd>
+          </div>
+          <div>
+            <dt>Reserved</dt>
+            <dd>${formatMicrosAsUsd(snapshot.summary.reservedMicros)}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section
+        aria-labelledby="snapshot-applications"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-applications">Applications</h2>
+        {snapshot.applications.length === 0 ? (
+          <p role="status" className="dashboard-snapshot__empty">
+            No applications are currently reporting snapshots.
+          </p>
+        ) : (
+          <div className="dashboard-snapshot__table-wrap">
+            <table className="dashboard-snapshot__applications">
+              <thead>
+                <tr>
+                  <th scope="col">Application</th>
+                  <th scope="col">Budget / Spend / Reserved</th>
+                  <th scope="col">Controls</th>
+                  <th scope="col">Run health</th>
+                  <th scope="col">Action health</th>
+                  <th scope="col">Approvals</th>
+                  <th scope="col">Marketing delivery</th>
+                  <th scope="col">Knowledge</th>
+                  <th scope="col">Last activity</th>
+                </tr>
+              </thead>
+              <tbody>
+                {snapshot.applications.map((application) => (
+                  <tr key={application.id}>
+                    <th scope="row">
+                      <div className="dashboard-snapshot__application-name">
+                        <p>{application.name}</p>
+                        <p className="dashboard-snapshot__muted">
+                          {application.slug} · {statusLabel[application.status]}
+                        </p>
+                      </div>
+                    </th>
+                    <td>
+                      <p>
+                        ${formatMicrosAsUsd(application.monthlyLimitMicros)}
+                      </p>
+                      <p className="dashboard-snapshot__muted">
+                        Spend ${formatMicrosAsUsd(application.spentMicros)}
+                      </p>
+                      <p className="dashboard-snapshot__muted">
+                        Reserved $
+                        {formatMicrosAsUsd(application.reservedMicros)}
+                      </p>
+                    </td>
+                    <td>
+                      <ul className="dashboard-snapshot__list">
+                        {(
+                          Object.entries(application.controls) as Array<
+                            [
+                              keyof DashboardSnapshot["applications"][number]["controls"],
+                              boolean,
+                            ]
+                          >
+                        ).map(([key, enabled]) => (
+                          <li key={key}>
+                            {controlLabel(key)}:{" "}
+                            <span
+                              className={
+                                enabled
+                                  ? "dashboard-snapshot__state on"
+                                  : "dashboard-snapshot__state off"
+                              }
+                            >
+                              {enabled ? "Enabled" : "Disabled"}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </td>
+                    <td>{runHealthLabel(application)}</td>
+                    <td>{actionHealthLabel(application)}</td>
+                    <td>
+                      <p>{application.work.pendingApprovals} pending</p>
+                      <p className="dashboard-snapshot__muted">
+                        Queued agent runs: {application.work.queuedRuns}
+                      </p>
+                    </td>
+                    <td>
+                      <p>
+                        {application.marketing.runningExperiments} running
+                        experiments
+                      </p>
+                      <p className="dashboard-snapshot__muted">
+                        {application.marketing.draftAssets} draft assets ·{" "}
+                        {application.marketing.publishedAssets} published assets
+                      </p>
+                      <p className="dashboard-snapshot__muted">
+                        {application.marketing.publications} publications
+                      </p>
+                    </td>
+                    <td>
+                      <p>
+                        {application.knowledge.evidenceRecords} evidence records
+                      </p>
+                      <p className="dashboard-snapshot__muted">
+                        {application.knowledge.activeMemoryRecords} active
+                        memories
+                      </p>
+                    </td>
+                    <td>
+                      {application.lastActivityAt ? (
+                        <time dateTime={application.lastActivityAt}>
+                          {formatIso(application.lastActivityAt)}
+                        </time>
+                      ) : (
+                        <span className="dashboard-snapshot__muted">
+                          No activity yet
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section
+        aria-labelledby="snapshot-activity"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-activity">Recent audit activity</h2>
+        {snapshot.recentActivity.length === 0 ? (
+          <p role="status" className="dashboard-snapshot__empty">
+            No recent audit activity is available.
+          </p>
+        ) : (
+          <ul className="dashboard-snapshot__activity-list">
+            {snapshot.recentActivity.map((entry) => (
+              <li key={entry.id} className="dashboard-snapshot__activity-item">
+                <header className="dashboard-snapshot__activity-header">
+                  <h3>{entry.eventType}</h3>
+                  <p>
+                    <span
+                      className={`dashboard-snapshot__level dashboard-snapshot__level--${entry.level}`}
+                    >
+                      {levelLabel[entry.level]}
+                    </span>
+                    <span className="dashboard-snapshot__muted">
+                      {entry.service}
+                    </span>
+                  </p>
+                </header>
+                <p>
+                  <time dateTime={entry.occurredAt}>
+                    {formatIso(entry.occurredAt)}
+                  </time>
+                  {entry.applicationName ? (
+                    <>
+                      · <strong>{entry.applicationName}</strong>
+                    </>
+                  ) : null}
+                  {entry.runId ? (
+                    <span>
+                      · Run: <strong>{entry.runId}</strong>
+                    </span>
+                  ) : null}
+                </p>
+                <p>{entry.message}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </main>
+  );
+}
