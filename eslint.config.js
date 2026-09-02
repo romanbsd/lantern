@@ -9,6 +9,8 @@ export default tseslint.config(
       "**/node_modules/**",
       "**/.next/**",
       "apps/cms/**",
+      "packages/company-model/scripts/**",
+      "packages/company-model/src/generated.ts",
       "eslint.config.js",
     ],
   },
@@ -40,6 +42,7 @@ export default tseslint.config(
       "@typescript-eslint/await-thenable": "off",
       "@typescript-eslint/no-unnecessary-type-assertion": "off",
       "@typescript-eslint/require-await": "off",
+      "@typescript-eslint/no-deprecated": "off",
     },
   },
 );

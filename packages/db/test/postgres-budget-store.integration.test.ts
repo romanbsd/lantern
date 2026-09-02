@@ -35,6 +35,7 @@ if (!testDatabaseUrl) {
     "0002_project_configurations.sql",
     "0003_budget_reservations_occurred_at.sql",
     "0004_approvals_pending_asset_unique.sql",
+    "0005_autonomous_company_foundation.sql",
   ]
     .map((filename) =>
       readFileSync(

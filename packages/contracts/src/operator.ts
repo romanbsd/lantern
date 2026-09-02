@@ -35,7 +35,7 @@ export const ApplicationConfigurationSchema = z
         searchConsoleSiteUrl: OptionalIdentifierSchema.default(null),
       })
       .strict()
-      .default({}),
+      .default({ ga4PropertyId: null, searchConsoleSiteUrl: null }),
     contentPolicy: z
       .object({
         allowedTopics: z.array(z.string().min(1).max(200)).max(100).default([]),
@@ -45,7 +45,7 @@ export const ApplicationConfigurationSchema = z
           .default([]),
       })
       .strict()
-      .default({}),
+      .default({ allowedTopics: [], forbiddenTopics: [] }),
   })
   .strict();
 export type ApplicationConfiguration = z.infer<

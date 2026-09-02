@@ -76,7 +76,7 @@ export const PublicationSchema = z
     idempotencyKey: IdempotencyKeySchema,
     provider: z.literal("payload"),
     providerPublicationId: z.string().min(1).max(500),
-    canonicalUrl: z.string().url(),
+    canonicalUrl: z.url(),
     publishedAt: IsoDateTimeSchema,
   })
   .strict();

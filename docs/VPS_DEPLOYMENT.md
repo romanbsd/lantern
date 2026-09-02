@@ -22,7 +22,7 @@ Additional public applications can be routed without a source-code edit by setti
 
 ## Host prerequisites
 
-- Ubuntu 24.04, Node.js 22 LTS, pnpm 9.15.4, Python 3.12, PostgreSQL client tools, AWS CLI, and Nginx.
+- Ubuntu 24.04, Node.js 26, pnpm 9.15.4, Python 3.12, PostgreSQL client tools, AWS CLI, and Nginx.
 - A `lantern` system user with no login shell.
 - `/opt/lantern/releases`, `/opt/lantern/current`, `/etc/lantern`, `/var/lib/lantern`, and `/var/lib/lantern/backups`, owned as narrowly as their purpose permits.
 - Separate PostgreSQL databases and roles for the control plane and Payload. `server.env`, `cms.env`, and `backup.env` must be owned by `root:lantern` and mode `0640`.

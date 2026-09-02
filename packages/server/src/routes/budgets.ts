@@ -49,10 +49,7 @@ export function createBudgetsRouter(
     "/:reservationId/settle",
     async (request, response) => {
       const projectId = ProjectIdSchema.parse(request.params.projectId);
-      const reservationId = z
-        .string()
-        .uuid()
-        .parse(request.params.reservationId);
+      const reservationId = z.uuid().parse(request.params.reservationId);
       const { actualCostMicros } = BudgetSettlementRequestSchema.parse(
         request.body,
       );
@@ -66,10 +63,7 @@ export function createBudgetsRouter(
     "/:reservationId/release",
     async (request, response) => {
       const projectId = ProjectIdSchema.parse(request.params.projectId);
-      const reservationId = z
-        .string()
-        .uuid()
-        .parse(request.params.reservationId);
+      const reservationId = z.uuid().parse(request.params.reservationId);
       response.json(await budgetStore.release(projectId, reservationId));
     },
   );

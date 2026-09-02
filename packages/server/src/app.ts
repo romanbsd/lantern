@@ -29,6 +29,7 @@ import {
   type BudgetReservationStore,
 } from "./routes/budgets.js";
 import { createProjectsRouter } from "./routes/projects.js";
+import { createRunsRouter, type RunControl } from "./routes/runs.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -40,6 +41,7 @@ export function createApp(options: {
   sessionResolver?: SessionResolver;
   projectStore?: ProjectStore;
   budgetStore?: BudgetReservationStore;
+  runControl?: RunControl;
   trustedOrigins: readonly string[];
 }): Express {
   const app = express();
@@ -90,14 +92,21 @@ export function createApp(options: {
     "/api/projects/:projectId/approvals",
     createApprovalsRouter(options.database),
   );
+  if (options.runControl) {
+    app.use(
+      "/api/applications/:applicationId/runs",
+      createRunsRouter(options.database, options.runControl),
+    );
+  }
 
+  // Express identifies error middleware by its four-argument arity.
   const errorHandler: ErrorRequestHandler = (
     error,
     _request,
     response,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     _next,
   ) => {
-    void _next;
     if (error instanceof ZodError) {
       response
         .status(400)

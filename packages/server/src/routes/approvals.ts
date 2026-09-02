@@ -66,7 +66,7 @@ export function createApprovalsRouter(database: DatabaseClient): Router {
     "/:approvalId/resolve",
     async (request, response) => {
       const projectId = ProjectIdSchema.parse(request.params.projectId);
-      const approvalId = z.string().uuid().parse(request.params.approvalId);
+      const approvalId = z.uuid().parse(request.params.approvalId);
       const resolution = ApprovalResolutionSchema.parse(request.body);
       const operatorId = operatorFrom(response).id;
       const resolved = await database.sql.begin(async (transaction) => {

@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { ProjectId } from "@lantern/contracts";
-import type { z } from "zod";
+
+export interface OutputValidator<T> {
+  parse(value: unknown): T;
+}
 
 export type ModelPrice = {
   inputMicrosPerMillionTokens: bigint;
@@ -65,7 +68,7 @@ export type StructuredModelRequest<T> = {
   idempotencyKey: string;
   schemaName: string;
   jsonSchema: Record<string, unknown>;
-  outputSchema: z.ZodType<T>;
+  outputSchema: OutputValidator<T>;
   instructions: string;
   input: string;
   maxOutputTokens: number;

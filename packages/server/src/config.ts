@@ -5,15 +5,15 @@ const EnvironmentSchema = z
     NODE_ENV: z
       .enum(["development", "test", "production"])
       .default("development"),
-    DATABASE_URL: z.string().url(),
+    DATABASE_URL: z.url(),
     BETTER_AUTH_SECRET: z.string().min(32),
-    LANTERN_PUBLIC_URL: z.string().url(),
+    LANTERN_PUBLIC_URL: z.url(),
     LANTERN_PORT: z.coerce.number().int().positive().max(65_535).default(3210),
     LANTERN_HOST: z.string().default("127.0.0.1"),
     LANTERN_SIGNUP_ENABLED: z.enum(["true", "false"]).default("false"),
     LANTERN_TRUSTED_ORIGINS: z.string().optional(),
   })
-  .passthrough();
+  .loose();
 
 export type ServerConfig = {
   nodeEnv: "development" | "test" | "production";

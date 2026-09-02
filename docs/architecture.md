@@ -1,0 +1,261 @@
+# Lantern architecture
+
+Status: implemented foundation and target seams, 2026-09-02
+
+Lantern is the governed execution plane for an autonomous company that operates
+multiple applications. Spore and Mycologist are the initial applications. The
+same records, APIs, policies, queues, and adapters are designed to accept another
+application without adding application-specific orchestration code.
+
+The [reconciled implementation plan](reconciled-autonomous-company-plan.md)
+records sequencing and acceptance criteria. The broader
+[autonomous-company research](autonomous-company-integration-architecture.md)
+is an input to this design, not a statement that every researched component is
+already deployed.
+
+## Architectural position
+
+Lantern owns the invariants that must remain authoritative: application scope,
+run state, model cost, per-application spending ceilings, policy, evidence,
+approvals, memory provenance, and external-action records. OpenSoul is the
+intended company-facing control plane. Provider systems and imported role packs
+are replaceable integrations behind adapters.
+
+Three rules organize the system:
+
+1. Every cross-boundary entity uses the canonical JSON Schema company model.
+2. Agent work is durable and asynchronous; an HTTP request never becomes the
+   lifetime of a model or provider operation.
+3. PostgreSQL facts are authoritative. Semantic memory is derived and
+   rebuildable.
+
+## Runtime topology
+
+```mermaid
+flowchart LR
+  operator[Operator] --> gateway[Nginx gateway]
+  gateway --> ui[React operator UI]
+  gateway --> api[Lantern HTTP API]
+  gateway --> cms[Payload CMS]
+
+  opensoul[OpenSoul control plane<br/>future deployed integration] -->|run API| api
+  api -->|transaction: run + command + job| pg[(Lantern PostgreSQL)]
+  pg --> boss[pg-boss queue]
+  boss --> worker[Lantern worker]
+
+  worker --> openai[OpenAI Responses API]
+  worker --> adapters[Bounded adapters]
+  adapters --> cms
+  adapters --> growth[Growth OS CLI]
+  adapters -. future .-> channels[Stores / lifecycle / social / ads]
+  worker --> pg
+  cms --> payload[(Payload PostgreSQL)]
+```
+
+The Compose deployment runs `gateway`, `server`, `worker`, `migrate`, `cms`, and
+two PostgreSQL services. The worker alone receives `OPENAI_API_KEY`. The server
+has no model credential and cannot accidentally turn a request handler into a
+model execution path.
+
+### What happens when work is requested
+
+```mermaid
+sequenceDiagram
+  actor O as Operator / OpenSoul
+  participant A as Lantern API
+  participant D as PostgreSQL
+  participant Q as pg-boss
+  participant W as Worker
+  participant M as OpenAI / adapter
+
+  O->>A: POST application run
+  A->>A: authenticate, validate scope and capability
+  A->>D: begin transaction
+  A->>D: insert Run + command AgentMessage
+  A->>Q: insert job using same transaction
+  A->>D: commit
+  A-->>O: 202 queued Run
+  Q-->>W: claim job
+  W->>D: mark running + append progress
+  W->>D: reserve application budget
+  W->>M: structured request
+  M-->>W: schema-constrained result and usage
+  W->>D: settle budget + persist result/message
+  O->>A: GET run
+  A->>D: scoped read
+  A-->>O: authoritative state
+```
+
+The HTTP process does **not** invoke Growth OS or OpenAI. It records and queues.
+The worker owns long-running execution, retry, cancellation observation, and
+dead-letter transitions. “Lantern invokes Growth OS” means a worker job will
+spawn one bounded Python CLI process; the HTTP server will not.
+
+## Shared company model
+
+`packages/company-model/schemas/company.schema.json` is the canonical
+cross-language contract. It defines `Company`, `Application`, `Evidence`,
+`Run`, `AgentMessage`, `AgentResult`, `ExternalAction`, `MemoryRecord`, and
+`AdapterManifest`. Every envelope carries company and application scope,
+creator, timestamps, trace/causation/correlation identifiers, schema version,
+and provenance.
+
+The generator emits TypeScript and Python types deterministically. Build checks
+detect hand-edited generated files or schema drift. Existing internal packages
+still contain some older `ProjectId` names around budget and publishing; at
+system boundaries a project is an application, and all new primitives use
+`applicationId`. This terminology can be collapsed later without changing
+persisted identity.
+
+## Agent communication
+
+`AgentTransport` is transport-neutral. The first implementation uses pg-boss
+because it can enqueue a job with the run and command message in one PostgreSQL
+transaction. This avoids a committed run with no job or a job with no run.
+
+Messages carry a schema URI and SHA-256 hash, idempotency key, monotonic sequence,
+deadline, reply reference, and full tracing envelope. Run status is persisted,
+not inferred from an in-memory worker. The transport exposes recovery,
+cancellation, and health operations. An XMPP/ProtoXEP gateway can later implement
+the same lifecycle; it does not replace the authoritative run store.
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued
+  queued --> running
+  running --> completed
+  running --> queued: retryable failure
+  running --> failed: terminal failure
+  running --> waiting: input / approval
+  waiting --> queued: resume
+  queued --> cancelled
+  running --> cancelled
+  queued --> dead_letter: retries exhausted
+```
+
+## Marketing team
+
+The worker currently registers seven generic capabilities: research, strategy,
+content, quality, ASO, lifecycle, and analytics. Each uses the same bounded
+structured model executor. The executor checks the application kill switch,
+reserves that application's budget before provider I/O, validates `AgentResult`,
+then settles or releases the reservation.
+
+Agent output may propose actions and memory candidates; it cannot authorize a
+public side effect. BrandCrew, Pulse CMO, ASO skills, and similar repositories
+are reviewed role/process sources. Lantern-owned role packs will carry their
+source revision and permissions through adapter manifests. Their filesystems
+never become Lantern's database or memory.
+
+## Persistent company memory
+
+`CompanyMemory` separates authoritative retention from derived retrieval.
+`PostgresCompanyMemory` implements retain, recall, reflect, supersede,
+invalidate, and rebuild operations. Retention policy rejects restricted or raw
+personal/health data and requires evidence for semantic memories and decisions.
+Company-wide recall is opt-in, preventing silent leakage between Spore,
+Mycologist, and later applications.
+
+```mermaid
+flowchart LR
+  evidence[Evidence / decisions] --> policy[Retention policy]
+  policy --> records[(memory_records<br/>authoritative)]
+  records --> outbox[(memory_outbox)]
+  outbox -. later projector .-> hindsight[Hindsight<br/>derived index]
+  hindsight -. recall IDs / synthesis .-> memory[CompanyMemory]
+  records --> memory
+  memory --> agent[Bounded agent context]
+```
+
+Hindsight remains a future derived backend. Its index may be discarded and
+rebuilt from PostgreSQL. Business entities do not depend on Hindsight-native
+IDs, and a Hindsight outage must not corrupt operational history.
+
+## Integration adapters
+
+`AdapterManifest` describes identity/version, upstream source and revision,
+capabilities, supported schema versions, secret references, allowed destinations,
+risk classes, timeout, and retry limit. `AdapterRegistry` validates manifests,
+prefers application-specific adapters over company defaults, and rejects
+ambiguous enabled providers.
+
+Implemented boundaries are:
+
+- an inspected OpenSoul project API client with injected bearer-token lookup,
+  timeouts, and bounded diagnostics;
+- a guarded skill-source importer with allowlisting, root/symlink checks, size
+  limits, and content hashes;
+- the existing bounded Growth OS CLI adapter;
+- manifest validation and deterministic hashing.
+
+OpenSoul is not yet checked in as a submodule because deployment requires a
+Lantern-maintained fork and pinned revision. Its inspected approval types do not
+represent Lantern's exact external-action digest. The fork must add that
+contract before it becomes the deployed control plane.
+
+## External actions and approvals
+
+The canonical model and migration provide exact request/approved digests,
+risk class, approval reference, idempotency key, provider reference, and
+reconciliation states. The existing Payload publication path already claims an
+approved asset transactionally and executes once through an idempotency key.
+Other provider writes remain disabled until their adapters enforce this flow:
+
+```mermaid
+flowchart LR
+  proposal[Agent proposal] --> normalize[Deterministic normalize + hash]
+  normalize --> ledger[(External-action ledger)]
+  ledger --> approval{Approval for exact hash?}
+  approval -->|no / expired / changed| stop[Reject or wait]
+  approval -->|yes| recheck[Recheck scope, policy, budget, kill switch]
+  recheck --> execute[Idempotent provider call]
+  execute --> result[(Result or reconciliation state)]
+```
+
+No model output, OpenSoul task, or role pack is authority to spend, publish,
+message users, modify a store listing, or release software.
+
+## Authentication and secrets
+
+The current console uses Better Auth rather than custom password/session code.
+OpenSoul may use its maintained OIDC support where available, or its maintained
+user/password flow for the MVP. Lantern service-to-service authentication will
+be added with the OpenSoul fork adapter; human passwords must not be forwarded.
+
+Secrets remain environment or secret-manager references. `OPENAI_API_KEY` is
+read by the worker and is absent from the server container. Manifests contain
+secret references, never values.
+
+## Compromises
+
+- The current operator API and UI remain available while OpenSoul is not yet a
+  pinned, adapted runtime. This is scaffolding, not the target second control
+  plane.
+- PostgreSQL uses the existing `projects` table for application records. New
+  company tables and envelopes say application.
+- pg-boss is the local durable transport, while the research design prefers
+  XMPP for organization-wide peer discovery. The transport port preserves the
+  seam.
+- PostgreSQL reflection currently returns source records without model
+  synthesis. Hindsight synthesis waits for a selected deployment/API contract.
+- Only marketing model capabilities are registered. Public channel writes and
+  the full engineering/review/testing company remain policy-gated future work.
+
+## Future work
+
+Near-term work is to pin a Lantern OpenSoul fork, implement its signed service
+adapter and exact-digest approval type, add an outbox projector for Hindsight,
+and connect proposed actions/memory candidates from `AgentResult` to deterministic
+policy pipelines. Then add Payload, store/Fastlane, lifecycle, and social-export
+adapters with contract tests and reconciliation.
+
+The later autonomous company adds engineering, review, QA, release, support,
+finance, and operations as capabilities using the same `Run`, `AgentMessage`,
+`Evidence`, `ExternalAction`, memory, budget, and adapter contracts. XMPP becomes
+valuable when independent departmental agents need discovery and remote task
+recovery; it should be introduced through `AgentTransport`, not by rewriting
+domain services.
+
+Operational hardening still includes real-PostgreSQL concurrency tests,
+worker restart/dead-letter drills, backup/restore exercises, resource limits,
+TLS/secret management, observability, and a clean-checkout VPS acceptance run.
