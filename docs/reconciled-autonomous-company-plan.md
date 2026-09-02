@@ -122,6 +122,12 @@ public-write adapter is registered by default.
 
 ## Phase 6 — complete company
 
+Implemented foundation: the application-scoped evidence-to-learning registry
+now persists observations, opportunities, hypotheses, experiments, decisions,
+measured outcomes, and learnings with causal foreign keys, state-machine
+enforcement, idempotent transitions, authenticated APIs, audit events, and
+Payload visibility.
+
 Add engineering, independent review, QA/testing, release, support, operations,
 finance, and legal as role packs/capabilities—not a parallel orchestration
 system. Each uses the same application scope, run/message lifecycle, evidence,

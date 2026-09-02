@@ -33,6 +33,21 @@ export type DashboardApplication = {
     publishedAssets: number;
     publications: number;
   };
+  lifecycle?: {
+    observations: number;
+    opportunities: number;
+    hypotheses: number;
+    experiments: {
+      draft: number;
+      running: number;
+      concluded: number;
+    };
+    latestLearning: {
+      experimentTitle: string;
+      experimentStatus: string;
+      summary: string;
+    } | null;
+  };
   lastActivityAt: string | null;
 };
 
@@ -106,6 +121,15 @@ type ApplicationRow = {
   draft_assets: number;
   published_assets: number;
   publications: number;
+  observations: number;
+  opportunities: number;
+  hypotheses: number;
+  experiments_draft: number;
+  experiments_running: number;
+  experiments_concluded: number;
+  latest_learning_experiment_title: string | null;
+  latest_learning_experiment_status: string | null;
+  latest_learning_summary: string | null;
   last_activity_at: Date | null;
 };
 
@@ -169,6 +193,15 @@ export class PostgresDashboardStore {
                COALESCE(marketing.draft_assets, 0)::int AS draft_assets,
                COALESCE(marketing.published_assets, 0)::int AS published_assets,
                COALESCE(marketing.publications, 0)::int AS publications,
+               COALESCE(lifecycle.observations, 0)::int AS observations,
+               COALESCE(lifecycle.opportunities, 0)::int AS opportunities,
+               COALESCE(lifecycle.hypotheses, 0)::int AS hypotheses,
+               COALESCE(lifecycle.experiments_draft, 0)::int AS experiments_draft,
+               COALESCE(lifecycle.experiments_running, 0)::int AS experiments_running,
+               COALESCE(lifecycle.experiments_concluded, 0)::int AS experiments_concluded,
+               lifecycle.latest_learning_experiment_title,
+               lifecycle.latest_learning_experiment_status,
+               lifecycle.latest_learning_summary,
                activity.last_activity_at
           FROM applications app
           JOIN application_controls controls ON controls.application_id = app.id
@@ -219,6 +252,31 @@ export class PostgresDashboardStore {
               (SELECT count(*) FROM publications
                 WHERE application_id = app.id) AS publications
           ) marketing ON true
+          LEFT JOIN LATERAL (
+            SELECT
+              (SELECT count(*) FROM observations
+                WHERE application_id = app.id) AS observations,
+              (SELECT count(*) FROM opportunities
+                WHERE application_id = app.id) AS opportunities,
+              (SELECT count(*) FROM hypotheses
+                WHERE application_id = app.id) AS hypotheses,
+              count(*) FILTER (WHERE experiment.status = 'draft') AS experiments_draft,
+              count(*) FILTER (WHERE experiment.status IN
+                ('approved', 'running', 'insufficient_data', 'scaled')) AS experiments_running,
+              count(*) FILTER (WHERE experiment.status IN
+                ('won', 'lost', 'inconclusive', 'retired')) AS experiments_concluded,
+              (array_agg(experiment.title ORDER BY experiment.updated_at DESC)
+                FILTER (WHERE NULLIF(experiment.specification ->> 'learning', '') IS NOT NULL))[1]
+                AS latest_learning_experiment_title,
+              (array_agg(experiment.status::text ORDER BY experiment.updated_at DESC)
+                FILTER (WHERE NULLIF(experiment.specification ->> 'learning', '') IS NOT NULL))[1]
+                AS latest_learning_experiment_status,
+              (array_agg(experiment.specification ->> 'learning' ORDER BY experiment.updated_at DESC)
+                FILTER (WHERE NULLIF(experiment.specification ->> 'learning', '') IS NOT NULL))[1]
+                AS latest_learning_summary
+              FROM experiments experiment
+             WHERE experiment.application_id = app.id
+          ) lifecycle ON true
           LEFT JOIN LATERAL (
             SELECT max(occurred_at) AS last_activity_at FROM audit_events
              WHERE application_id = app.id
@@ -350,6 +408,23 @@ function mapApplication(row: ApplicationRow): DashboardApplication {
       draftAssets: row.draft_assets,
       publishedAssets: row.published_assets,
       publications: row.publications,
+    },
+    lifecycle: {
+      observations: row.observations,
+      opportunities: row.opportunities,
+      hypotheses: row.hypotheses,
+      experiments: {
+        draft: row.experiments_draft,
+        running: row.experiments_running,
+        concluded: row.experiments_concluded,
+      },
+      latestLearning: row.latest_learning_experiment_title
+        ? {
+            experimentTitle: row.latest_learning_experiment_title,
+            experimentStatus: row.latest_learning_experiment_status ?? "",
+            summary: row.latest_learning_summary ?? "",
+          }
+        : null,
     },
     lastActivityAt: row.last_activity_at?.toISOString() ?? null,
   };

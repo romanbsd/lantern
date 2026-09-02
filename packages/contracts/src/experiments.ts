@@ -1,12 +1,12 @@
 import { z } from "zod";
 import {
   ConfidenceSchema,
-  EvidenceReferenceSchema,
   IsoDateTimeSchema,
   RiskLevelSchema,
 } from "./common.js";
 import {
   AssetIdSchema,
+  EvidenceIdSchema,
   ExperimentIdSchema,
   HypothesisIdSchema,
   ObservationIdSchema,
@@ -28,7 +28,7 @@ export const ObservationSchema = z
       "experiment",
     ]),
     statement: z.string().min(1).max(4_000),
-    evidence: z.array(EvidenceReferenceSchema).min(1),
+    evidenceIds: z.array(EvidenceIdSchema).min(1),
     confidence: ConfidenceSchema,
     expiresAt: IsoDateTimeSchema.optional(),
   })
@@ -117,3 +117,24 @@ export const ExperimentSchema = z
   })
   .strict();
 export type Experiment = z.infer<typeof ExperimentSchema>;
+
+export const ExperimentOutcomeSchema = z
+  .object({
+    toStatus: z.enum(["won", "lost", "inconclusive"]),
+    result: z.number(),
+    confidence: ConfidenceSchema,
+    decision: z.enum(["stop", "continue", "scale"]),
+    learning: z.string().min(1).max(4_000),
+    evidenceIds: z.array(EvidenceIdSchema).min(1),
+  })
+  .strict()
+  .superRefine((outcome, context) => {
+    if (outcome.toStatus !== "won" && outcome.decision === "scale") {
+      context.addIssue({
+        code: "custom",
+        path: ["decision"],
+        message: "Only a winning experiment can be scaled",
+      });
+    }
+  });
+export type ExperimentOutcome = z.infer<typeof ExperimentOutcomeSchema>;

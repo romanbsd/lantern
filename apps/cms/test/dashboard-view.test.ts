@@ -58,6 +58,17 @@ const baselineSnapshot: DashboardSnapshot = {
         publishedAssets: 3,
         publications: 3,
       },
+      lifecycle: {
+        observations: 6,
+        opportunities: 4,
+        hypotheses: 3,
+        experiments: { draft: 2, running: 2, concluded: 1 },
+        latestLearning: {
+          experimentTitle: "Short onboarding",
+          experimentStatus: "won",
+          summary: "Activation improved without harming retention.",
+        },
+      },
       lastActivityAt: "2026-09-02T09:52:31.000Z",
     },
     {
@@ -163,6 +174,10 @@ describe("DashboardSnapshotView", () => {
     expect(html).toContain("42 evidence records");
     expect(html).toContain("2 running experiments");
     expect(html).toContain("4 draft assets · 3 published assets");
+    expect(html).toContain("Observations: 6");
+    expect(html).toContain("Experiments: Draft 2 · Running 2 · Concluded 1");
+    expect(html).toContain("Learning: Short onboarding (won)");
+    expect(html).toContain("Activation improved without harming retention.");
     expect(html).toContain("run.failed");
     expect(html).toContain("Worker failed while processing 7 queued actions");
     expect(html).toContain("run-77");

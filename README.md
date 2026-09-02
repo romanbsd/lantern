@@ -47,7 +47,8 @@ trying to write the database error back to PostgreSQL.
 
 Payload is the human dashboard, but not the operational source of truth. It
 reads application status, controls, budgets, runs, approvals, external actions,
-evidence, memory, and recent audit activity from Lantern PostgreSQL through
+evidence, lifecycle opportunities/hypotheses/experiments/learnings, memory, and
+recent audit activity from Lantern PostgreSQL through
 `LANTERN_DATABASE_URL`; Payload PostgreSQL stores its users and authored
 content. Use a SELECT-only Lantern database role outside local development.
 Authenticated Payload users can create applications, change per-application

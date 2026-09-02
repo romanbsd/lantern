@@ -15,9 +15,11 @@ import {
   PostgresApplicationStore,
   PostgresAssetApprovalStore,
   PostgresExternalActionStore,
+  PostgresLifecycleStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
+  type LifecycleStore,
 } from "@lantern/db";
 import type { AuthSession, LanternAuth } from "./auth.js";
 import { createAuthHandler, resolveSession } from "./auth.js";
@@ -42,6 +44,7 @@ import { classifyHttpError } from "./http-errors.js";
 import { OperatorCommandService } from "./operator-command-service.js";
 import type { ExternalActionCommandStore } from "./operator-command-service.js";
 import { createPayloadCommandsRouter } from "./routes/payload-commands.js";
+import { createLifecycleRouter } from "./routes/lifecycle.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -54,6 +57,7 @@ export function createApp(options: {
   applicationStore?: ApplicationStore;
   assetApprovalStore?: AssetApprovalStore;
   externalActionStore?: ExternalActionCommandStore;
+  lifecycleStore?: LifecycleStore;
   budgetStore?: BudgetReservationStore;
   runControl?: RunControl;
   logger?: LanternLogger;
@@ -76,6 +80,8 @@ export function createApp(options: {
   const externalActionStore =
     options.externalActionStore ??
     new PostgresExternalActionStore(options.database.sql);
+  const lifecycleStore =
+    options.lifecycleStore ?? new PostgresLifecycleStore(options.database.sql);
   const auth = options.auth;
   const sessionResolver =
     options.sessionResolver ??
@@ -149,6 +155,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/evidence",
     createEvidenceRouter(options.database, recordAudit),
+  );
+  app.use(
+    "/api/applications/:applicationId/lifecycle",
+    createLifecycleRouter(lifecycleStore, recordAudit),
   );
   app.use(
     "/api/applications/:applicationId/external-actions",
