@@ -11,7 +11,16 @@ import {
   canonicalSha256,
   type PostgresEvidenceStore,
   type PostgresExternalActionStore,
+  type PostgresLifecycleStore,
 } from "@lantern/db";
+import {
+  HypothesisSchema,
+  ObservationSchema,
+  OpportunitySchema,
+  type Hypothesis,
+  type Observation,
+  type Opportunity,
+} from "@lantern/contracts";
 import {
   assertMemoryRetentionAllowed,
   type CompanyMemory,
@@ -21,6 +30,9 @@ import { NonRetryableAgentError } from "./execution-error.js";
 export type AgentResultProcessingReport = {
   proposedActions: number;
   retainedMemories: number;
+  materializedObservations: number;
+  materializedOpportunities: number;
+  materializedHypotheses: number;
 };
 
 // Deterministic risk floor per capability. Approval gating never trusts the
@@ -37,6 +49,7 @@ export class AgentResultProcessor {
     private readonly actions: PostgresExternalActionStore,
     private readonly evidence: PostgresEvidenceStore,
     private readonly memory: CompanyMemory,
+    private readonly lifecycle: PostgresLifecycleStore,
     private readonly clock: () => Date = () => new Date(),
     private readonly riskPolicy: ActionRiskPolicy = () => 2,
   ) {}
@@ -106,6 +119,11 @@ export class AgentResultProcessor {
         invalidatedAt: null,
       }),
     );
+    const lifecycle = this.resolveLifecycleCandidates(
+      run,
+      result.lifecycleCandidates,
+      now,
+    );
 
     try {
       for (const memory of memories) {
@@ -115,9 +133,17 @@ export class AgentResultProcessor {
       for (const proposal of result.proposedActions) {
         this.assertValidRiskClass(proposal.riskClass, proposal.capability);
       }
-      // Retain memory before proposing actions: a retention failure must not
-      // leave orphaned action proposals behind. Both phases are idempotent by
-      // run-scoped key, so an interrupted second phase converges on replay.
+      // Each materializer is independently idempotent by a deterministic
+      // run-scoped identity, so an interruption between phases converges on
+      // replay without another provider call.
+      const lifecycleReport = await this.lifecycle.materializeAgentCandidates({
+        applicationId: run.applicationId,
+        runId: run.id,
+        resultSha256,
+        responseId: source.responseId,
+        model: source.model,
+        ...lifecycle,
+      });
       for (const memory of memories) await this.memory.retain(memory);
       for (const [index, proposal] of result.proposedActions.entries()) {
         const riskClass = this.effectiveRiskClass(
@@ -156,6 +182,13 @@ export class AgentResultProcessor {
         );
         await this.actions.propose(action);
       }
+      return {
+        proposedActions: result.proposedActions.length,
+        retainedMemories: memories.length,
+        materializedObservations: lifecycleReport.observationIds.length,
+        materializedOpportunities: lifecycleReport.opportunityIds.length,
+        materializedHypotheses: lifecycleReport.hypothesisIds.length,
+      };
     } catch (error) {
       if (error instanceof NonRetryableAgentError) throw error;
       throw new NonRetryableAgentError(
@@ -165,11 +198,77 @@ export class AgentResultProcessor {
         { cause: error },
       );
     }
+  }
 
-    return {
-      proposedActions: result.proposedActions.length,
-      retainedMemories: memories.length,
-    };
+  private resolveLifecycleCandidates(
+    run: Run,
+    candidates: AgentResult["lifecycleCandidates"],
+    now: string,
+  ): {
+    observations: readonly Observation[];
+    opportunities: readonly Opportunity[];
+    hypotheses: readonly Hypothesis[];
+  } {
+    const observationIds = candidateIds(
+      run.id,
+      "observation",
+      candidates.observations.map((candidate) => candidate.key),
+    );
+    const opportunityIds = candidateIds(
+      run.id,
+      "opportunity",
+      candidates.opportunities.map((candidate) => candidate.key),
+    );
+    const hypothesisIds = candidateIds(
+      run.id,
+      "hypothesis",
+      candidates.hypotheses.map((candidate) => candidate.key),
+    );
+    const observations = candidates.observations.map((candidate) =>
+      ObservationSchema.parse({
+        id: requireCandidateId(observationIds, candidate.key, "observation"),
+        applicationId: run.applicationId,
+        observedAt: now,
+        sourceType: candidate.sourceType,
+        statement: candidate.statement,
+        evidenceIds: candidate.evidenceIds,
+        confidence: candidate.confidence,
+        ...(candidate.expiresAt ? { expiresAt: candidate.expiresAt } : {}),
+      }),
+    );
+    const opportunities = candidates.opportunities.map((candidate) =>
+      OpportunitySchema.parse({
+        id: requireCandidateId(opportunityIds, candidate.key, "opportunity"),
+        applicationId: run.applicationId,
+        observedAt: now,
+        observationIds: candidate.observationKeys.map((key) =>
+          requireCandidateId(observationIds, key, "observation"),
+        ),
+        audience: candidate.audience,
+        topic: candidate.topic,
+        whyNow: candidate.whyNow,
+        productConnection: candidate.productConnection,
+        suggestedHypothesis: candidate.suggestedHypothesis,
+        estimatedHalfLifeDays: candidate.estimatedHalfLifeDays,
+        confidence: candidate.confidence,
+        risk: candidate.risk,
+      }),
+    );
+    const hypotheses = candidates.hypotheses.map((candidate) =>
+      HypothesisSchema.parse({
+        id: requireCandidateId(hypothesisIds, candidate.key, "hypothesis"),
+        applicationId: run.applicationId,
+        opportunityIds: candidate.opportunityKeys.map((key) =>
+          requireCandidateId(opportunityIds, key, "opportunity"),
+        ),
+        statement: candidate.statement,
+        falsificationCondition: candidate.falsificationCondition,
+        audience: candidate.audience,
+        confidence: candidate.confidence,
+        createdAt: now,
+      }),
+    );
+    return { observations, opportunities, hypotheses };
   }
 
   private assertValidRiskClass(riskClass: number, capability: string): void {
@@ -190,6 +289,37 @@ export class AgentResultProcessor {
   ): number {
     return Math.max(this.riskPolicy(capability), modelRiskClass);
   }
+}
+
+function candidateIds(
+  runId: string,
+  kind: "observation" | "opportunity" | "hypothesis",
+  keys: readonly string[],
+): ReadonlyMap<string, string> {
+  const ids = new Map<string, string>();
+  for (const key of keys) {
+    if (ids.has(key)) {
+      throw new NonRetryableAgentError(
+        `Agent returned duplicate ${kind} candidate key: ${key}`,
+      );
+    }
+    ids.set(key, deterministicUuid(`${runId}:${kind}:${key}`));
+  }
+  return ids;
+}
+
+function requireCandidateId(
+  ids: ReadonlyMap<string, string>,
+  key: string,
+  kind: string,
+): string {
+  const id = ids.get(key);
+  if (!id) {
+    throw new NonRetryableAgentError(
+      `Agent referenced unknown ${kind} candidate key: ${key}`,
+    );
+  }
+  return id;
 }
 
 function deterministicUuid(seed: string): string {

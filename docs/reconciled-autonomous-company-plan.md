@@ -128,6 +128,12 @@ measured outcomes, and learnings with causal foreign keys, state-machine
 enforcement, idempotent transitions, authenticated APIs, audit events, and
 Payload visibility.
 
+Implemented worker connection: canonical agent results now carry local-key
+observation, opportunity, and hypothesis candidates. The deterministic worker
+processor resolves run-scoped IDs, rejects broken or cross-scope evidence
+chains, and atomically materializes them with digest/model/response provenance.
+Experiments and outcomes remain outside the model result contract.
+
 Add engineering, independent review, QA/testing, release, support, operations,
 finance, and legal as role packs/capabilities—not a parallel orchestration
 system. Each uses the same application scope, run/message lifecycle, evidence,

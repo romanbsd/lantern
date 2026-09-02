@@ -29,6 +29,23 @@ export type LifecycleActor = {
   requestId: string;
 };
 
+export type AgentLifecycleMaterialization = {
+  applicationId: string;
+  runId: string;
+  resultSha256: string;
+  responseId: string;
+  model: string;
+  observations: readonly Observation[];
+  opportunities: readonly Opportunity[];
+  hypotheses: readonly Hypothesis[];
+};
+
+export type AgentLifecycleMaterializationReport = {
+  observationIds: readonly string[];
+  opportunityIds: readonly string[];
+  hypothesisIds: readonly string[];
+};
+
 export type ExperimentTransition =
   | { toStatus: Exclude<ExperimentStatus, "won" | "lost" | "inconclusive"> }
   | ExperimentOutcome;
@@ -38,6 +55,9 @@ export interface LifecycleStore {
   createObservation(value: Observation): Promise<Observation>;
   createOpportunity(value: Opportunity): Promise<Opportunity>;
   createHypothesis(value: Hypothesis): Promise<Hypothesis>;
+  materializeAgentCandidates(
+    value: AgentLifecycleMaterialization,
+  ): Promise<AgentLifecycleMaterializationReport>;
   createExperiment(
     value: Experiment,
     actor: LifecycleActor,
@@ -200,6 +220,162 @@ export class PostgresLifecycleStore implements LifecycleStore {
         value.id,
       );
       return value;
+    });
+  }
+
+  async materializeAgentCandidates(
+    raw: AgentLifecycleMaterialization,
+  ): Promise<AgentLifecycleMaterializationReport> {
+    const observations = raw.observations.map((value) =>
+      ObservationSchema.parse(value),
+    );
+    const opportunities = raw.opportunities.map((value) =>
+      OpportunitySchema.parse(value),
+    );
+    const hypotheses = raw.hypotheses.map((value) =>
+      HypothesisSchema.parse(value),
+    );
+    const values = [...observations, ...opportunities, ...hypotheses];
+    if (values.some((value) => value.applicationId !== raw.applicationId)) {
+      throw new LifecycleConflictError(
+        "Agent lifecycle candidates must belong to the run application",
+      );
+    }
+    const report: AgentLifecycleMaterializationReport = {
+      observationIds: observations.map((value) => value.id),
+      opportunityIds: opportunities.map((value) => value.id),
+      hypothesisIds: hypotheses.map((value) => value.id),
+    };
+
+    return this.sql.begin(async (rawTransaction) => {
+      const tx = rawTransaction as unknown as Sql;
+      const claimed = await tx<Array<{ run_id: string }>>`
+        INSERT INTO agent_lifecycle_materializations
+          (application_id, run_id, result_sha256, response_id, model, report)
+        VALUES
+          (${raw.applicationId}, ${raw.runId}, ${raw.resultSha256},
+           ${raw.responseId}, ${raw.model}, ${tx.json(report)})
+        ON CONFLICT (run_id) DO NOTHING
+        RETURNING run_id
+      `;
+      if (!claimed[0]) {
+        const existing = await tx<
+          Array<{
+            application_id: string;
+            result_sha256: string;
+            report: unknown;
+          }>
+        >`
+          SELECT application_id, result_sha256, report
+            FROM agent_lifecycle_materializations
+           WHERE run_id = ${raw.runId}
+        `;
+        const existingMaterialization = existing[0];
+        if (
+          existingMaterialization?.application_id !== raw.applicationId ||
+          existingMaterialization.result_sha256 !== raw.resultSha256
+        ) {
+          throw new LifecycleConflictError(
+            "Agent run lifecycle materialization was replayed for a different application or output",
+          );
+        }
+        return parseMaterializationReport(existingMaterialization.report);
+      }
+
+      for (const observation of observations) {
+        await requireIds(
+          tx,
+          "evidence_records",
+          raw.applicationId,
+          observation.evidenceIds,
+          "evidence",
+        );
+        await insertSpecification(
+          tx,
+          "observations",
+          observation,
+          observation.observedAt,
+        );
+        for (const evidenceId of unique(observation.evidenceIds)) {
+          await tx`
+            INSERT INTO observation_evidence
+              (application_id, observation_id, evidence_id)
+            VALUES (${raw.applicationId}, ${observation.id}, ${evidenceId})
+          `;
+        }
+        await appendLifecycleEvent(
+          tx,
+          raw.applicationId,
+          "observation",
+          observation.id,
+          { source: "agent_result" },
+          "observation.recorded",
+          raw.runId,
+        );
+      }
+      for (const opportunity of opportunities) {
+        await requireIds(
+          tx,
+          "observations",
+          raw.applicationId,
+          opportunity.observationIds,
+          "observations",
+        );
+        await insertSpecification(
+          tx,
+          "opportunities",
+          opportunity,
+          opportunity.observedAt,
+        );
+        for (const observationId of unique(opportunity.observationIds)) {
+          await tx`
+            INSERT INTO opportunity_observations
+              (application_id, opportunity_id, observation_id)
+            VALUES (${raw.applicationId}, ${opportunity.id}, ${observationId})
+          `;
+        }
+        await appendLifecycleEvent(
+          tx,
+          raw.applicationId,
+          "opportunity",
+          opportunity.id,
+          { source: "agent_result" },
+          "opportunity.recorded",
+          raw.runId,
+        );
+      }
+      for (const hypothesis of hypotheses) {
+        await requireIds(
+          tx,
+          "opportunities",
+          raw.applicationId,
+          hypothesis.opportunityIds,
+          "opportunities",
+        );
+        await insertSpecification(
+          tx,
+          "hypotheses",
+          hypothesis,
+          hypothesis.createdAt,
+        );
+        for (const opportunityId of unique(hypothesis.opportunityIds)) {
+          await tx`
+            INSERT INTO hypothesis_opportunities
+              (application_id, hypothesis_id, opportunity_id)
+            VALUES (${raw.applicationId}, ${hypothesis.id}, ${opportunityId})
+          `;
+        }
+        await appendLifecycleEvent(
+          tx,
+          raw.applicationId,
+          "hypothesis",
+          hypothesis.id,
+          { source: "agent_result" },
+          "hypothesis.recorded",
+          raw.runId,
+        );
+      }
+      return report;
     });
   }
 
@@ -405,6 +581,7 @@ async function appendLifecycleEvent(
   aggregateId: string,
   payload: Record<string, unknown> = {},
   eventType = `${aggregateType}.recorded`,
+  runId: string | null = null,
 ): Promise<void> {
   const rows = await tx<Array<{ company_id: string }>>`
     SELECT company_id FROM applications WHERE id = ${applicationId}
@@ -417,13 +594,41 @@ async function appendLifecycleEvent(
   await insertCompanyEvent(tx, {
     companyId: rows[0].company_id,
     applicationId,
-    runId: null,
+    runId,
     eventType,
     aggregateType,
     aggregateId,
     idempotencyKey: `${aggregateType}:${aggregateId}:${JSON.stringify(payload)}`,
     payload,
   });
+}
+
+function parseMaterializationReport(
+  value: unknown,
+): AgentLifecycleMaterializationReport {
+  if (!value || typeof value !== "object") {
+    throw new LifecycleConflictError(
+      "Stored agent lifecycle materialization report is invalid",
+    );
+  }
+  const report = value as Record<string, unknown>;
+  const keys = ["observationIds", "opportunityIds", "hypothesisIds"] as const;
+  if (
+    keys.some(
+      (key) =>
+        !Array.isArray(report[key]) ||
+        !report[key].every((item) => typeof item === "string"),
+    )
+  ) {
+    throw new LifecycleConflictError(
+      "Stored agent lifecycle materialization report is invalid",
+    );
+  }
+  return {
+    observationIds: report.observationIds as string[],
+    opportunityIds: report.opportunityIds as string[],
+    hypothesisIds: report.hypothesisIds as string[],
+  };
 }
 
 function unique(ids: readonly string[]): string[] {

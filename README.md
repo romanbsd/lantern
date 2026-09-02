@@ -51,6 +51,9 @@ evidence, lifecycle opportunities/hypotheses/experiments/learnings, memory, and
 recent audit activity from Lantern PostgreSQL through
 `LANTERN_DATABASE_URL`; Payload PostgreSQL stores its users and authored
 content. Use a SELECT-only Lantern database role outside local development.
+Evidence-backed agent research is materialized into the same lifecycle view as
+deterministic observation, opportunity, and hypothesis records; agents cannot
+create experiments or declare outcomes.
 Authenticated Payload users can create applications, change per-application
 budget ceilings and kill switches, and resolve approvals from the dashboard.
 Those writes are relayed to Lantern over a private command endpoint and are

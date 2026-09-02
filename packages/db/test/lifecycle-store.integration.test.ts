@@ -29,6 +29,8 @@ if (!databaseUrl) {
   const otherApplicationId = "16161616-1616-4616-8616-161616161616";
   const evidenceId = "33333333-3333-4333-8333-333333333333";
   const otherEvidenceId = "44444444-4444-4444-8444-444444444444";
+  const agentRunId = "20202020-2020-4020-8020-202020202020";
+  const failingAgentRunId = "21212121-2121-4121-8121-212121212121";
   let sql: ReturnType<typeof postgres>;
 
   beforeAll(async () => {
@@ -58,11 +60,122 @@ if (!databaseUrl) {
       VALUES
       (${applicationId}, ${evidenceId}, ${companyId}, 'metric', now(), ${"a".repeat(64)}, 0.9, 'internal', ${evidenceId}, 'agent', 'analyst'),
       (${otherApplicationId}, ${otherEvidenceId}, ${companyId}, 'other', now(), ${"b".repeat(64)}, 0.8, 'internal', ${otherEvidenceId}, 'agent', 'analyst')`;
+    await sql`INSERT INTO agent_runs
+      (id, company_id, application_id, role, capability, status, input,
+       idempotency_key, trace_id, requested_by_kind, requested_by_id)
+      VALUES
+      (${agentRunId}, ${companyId}, ${applicationId}, 'researcher',
+       'marketing.research', 'running', '{}', 'lifecycle-materialization',
+       ${agentRunId}, 'human', 'operator-1'),
+      (${failingAgentRunId}, ${companyId}, ${applicationId}, 'researcher',
+       'marketing.research', 'running', '{}', 'failing-materialization',
+       ${failingAgentRunId}, 'human', 'operator-1')`;
   });
 
   afterAll(async () => {
     await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
     await sql.end({ timeout: 5 });
+  });
+
+  it("atomically materializes and idempotently replays an agent lifecycle chain", async () => {
+    const store = new PostgresLifecycleStore(sql);
+    const observedAt = "2026-09-03T07:00:00.000Z";
+    const observation = ObservationSchema.parse({
+      id: "22222222-3333-4333-8333-222222222222",
+      applicationId,
+      observedAt,
+      sourceType: "gsc",
+      statement: "Search impressions rose while activation remained flat.",
+      evidenceIds: [evidenceId],
+      confidence: 0.88,
+    });
+    const opportunity = OpportunitySchema.parse({
+      id: "23232323-2323-4323-8323-232323232323",
+      applicationId,
+      observedAt,
+      observationIds: [observation.id],
+      audience: "search visitors",
+      topic: "landing-page intent match",
+      whyNow: "The measured search audience is growing.",
+      productConnection: "Landing copy sets the first product expectation.",
+      suggestedHypothesis: "Intent-matched copy improves activation.",
+      estimatedHalfLifeDays: 21,
+      confidence: 0.79,
+      risk: "low",
+    });
+    const hypothesis = HypothesisSchema.parse({
+      id: "24242424-2424-4424-8424-242424242424",
+      applicationId,
+      opportunityIds: [opportunity.id],
+      statement: "Intent-matched landing copy increases activation by 5%.",
+      falsificationCondition: "Activation improves by less than 2%.",
+      audience: "search visitors",
+      confidence: 0.74,
+      createdAt: observedAt,
+    });
+    const input = {
+      applicationId,
+      runId: agentRunId,
+      resultSha256: "c".repeat(64),
+      responseId: "resp-lifecycle-1",
+      model: "gpt-5-mini",
+      observations: [observation],
+      opportunities: [opportunity],
+      hypotheses: [hypothesis],
+    };
+
+    const report = await store.materializeAgentCandidates(input);
+    expect(report).toEqual({
+      observationIds: [observation.id],
+      opportunityIds: [opportunity.id],
+      hypothesisIds: [hypothesis.id],
+    });
+    await expect(store.materializeAgentCandidates(input)).resolves.toEqual(
+      report,
+    );
+    await expect(
+      store.materializeAgentCandidates({
+        ...input,
+        resultSha256: "d".repeat(64),
+      }),
+    ).rejects.toBeInstanceOf(LifecycleConflictError);
+
+    const counts = await sql<
+      Array<{ materializations: string; linked_events: string }>
+    >`
+      SELECT
+        (SELECT count(*)::text FROM agent_lifecycle_materializations
+          WHERE run_id = ${agentRunId}) AS materializations,
+        (SELECT count(*)::text FROM company_events
+          WHERE run_id = ${agentRunId}) AS linked_events
+    `;
+    expect(counts[0]).toEqual({ materializations: "1", linked_events: "3" });
+
+    const missingEvidenceObservation = ObservationSchema.parse({
+      ...observation,
+      id: "25252525-2525-4525-8525-252525252525",
+      evidenceIds: ["26262626-2626-4626-8626-262626262626"],
+    });
+    await expect(
+      store.materializeAgentCandidates({
+        ...input,
+        runId: failingAgentRunId,
+        resultSha256: "e".repeat(64),
+        observations: [missingEvidenceObservation],
+        opportunities: [],
+        hypotheses: [],
+      }),
+    ).rejects.toBeInstanceOf(LifecycleReferenceError);
+    const rolledBack = await sql<Array<{ count: string }>>`
+      SELECT (
+        (SELECT count(*) FROM agent_lifecycle_materializations
+          WHERE run_id = ${failingAgentRunId}) +
+        (SELECT count(*) FROM observations
+          WHERE application_id = ${applicationId}
+            AND id = ${missingEvidenceObservation.id})
+      )::text AS count
+    `;
+    expect(rolledBack[0]?.count).toBe("0");
   });
 
   it("persists a scoped causal chain and an evidence-backed measured outcome", async () => {
@@ -216,12 +329,18 @@ if (!databaseUrl) {
       decision: "scale",
     });
     const snapshot = await store.snapshot(applicationId);
-    expect(snapshot).toMatchObject({
-      observations: [{ id: observation.id }],
-      opportunities: [{ id: opportunity.id }],
-      hypotheses: [{ id: hypothesis.id }],
-      experiments: [{ id: experiment.id, status: "won", result: 0.47 }],
-    });
+    expect(snapshot.observations.map((value) => value.id)).toContain(
+      observation.id,
+    );
+    expect(snapshot.opportunities.map((value) => value.id)).toContain(
+      opportunity.id,
+    );
+    expect(snapshot.hypotheses.map((value) => value.id)).toContain(
+      hypothesis.id,
+    );
+    expect(
+      snapshot.experiments.find((value) => value.id === experiment.id),
+    ).toMatchObject({ status: "won", result: 0.47 });
     const links = await sql<Array<{ evidence_id: string }>>`
       SELECT evidence_id::text FROM experiment_outcome_evidence
        WHERE application_id = ${applicationId} AND experiment_id = ${experiment.id}

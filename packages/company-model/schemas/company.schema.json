@@ -398,7 +398,8 @@
         "summary",
         "artifacts",
         "proposedActions",
-        "memoryCandidates"
+        "memoryCandidates",
+        "lifecycleCandidates"
       ],
       "properties": {
         "summary": { "type": "string", "minLength": 1, "maxLength": 10000 },
@@ -461,6 +462,176 @@
                 "type": "array",
                 "items": { "$ref": "#/$defs/Uuid" },
                 "uniqueItems": true
+              }
+            }
+          }
+        },
+        "lifecycleCandidates": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["observations", "opportunities", "hypotheses"],
+          "properties": {
+            "observations": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "key",
+                  "sourceType",
+                  "statement",
+                  "evidenceIds",
+                  "confidence"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                  },
+                  "sourceType": {
+                    "enum": ["ga4", "gsc", "pagespeed", "web", "experiment"]
+                  },
+                  "statement": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000
+                  },
+                  "evidenceIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": { "$ref": "#/$defs/Uuid" }
+                  },
+                  "confidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "expiresAt": { "type": "string", "format": "date-time" }
+                }
+              }
+            },
+            "opportunities": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "key",
+                  "observationKeys",
+                  "audience",
+                  "topic",
+                  "whyNow",
+                  "productConnection",
+                  "suggestedHypothesis",
+                  "estimatedHalfLifeDays",
+                  "confidence",
+                  "risk"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                  },
+                  "observationKeys": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                    }
+                  },
+                  "audience": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "topic": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "whyNow": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "productConnection": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "suggestedHypothesis": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "estimatedHalfLifeDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3650
+                  },
+                  "confidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "risk": { "enum": ["low", "medium", "high", "critical"] }
+                }
+              }
+            },
+            "hypotheses": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "key",
+                  "opportunityKeys",
+                  "statement",
+                  "falsificationCondition",
+                  "audience",
+                  "confidence"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                  },
+                  "opportunityKeys": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                    }
+                  },
+                  "statement": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "falsificationCondition": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "audience": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "confidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
               }
             }
           }

@@ -77,8 +77,10 @@ return `409`.
   scheduler.
 - GA4, PostHog, store reviews, GSC, and other collectors still need adapters
   that create evidence before observations.
-- Model agents may propose lifecycle records, but a later materializer must
-  validate them through this same store rather than writing tables directly.
+- Model agents now propose observations, opportunities, and hypotheses through
+  the canonical result contract. The worker resolves local keys to deterministic
+  IDs and atomically validates them through this same store. See
+  [agent-lifecycle-materialization-plan.md](./agent-lifecycle-materialization-plan.md).
 - Payload initially presents lifecycle health and recent learning; richer graph
   exploration and operator authoring can use Lantern commands in a later slice.
 - Evidence expiration and hypothesis invalidation need a scheduled reevaluation

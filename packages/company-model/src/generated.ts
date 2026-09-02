@@ -191,6 +191,36 @@ export interface AgentResult {
     confidence: number;
     evidenceIds: readonly Uuid[];
   }[];
+  lifecycleCandidates: {
+    observations: readonly {
+      key: string;
+      sourceType: "ga4" | "gsc" | "pagespeed" | "web" | "experiment";
+      statement: string;
+      evidenceIds: readonly Uuid[];
+      confidence: number;
+      expiresAt?: string;
+    }[];
+    opportunities: readonly {
+      key: string;
+      observationKeys: readonly string[];
+      audience: string;
+      topic: string;
+      whyNow: string;
+      productConnection: string;
+      suggestedHypothesis: string;
+      estimatedHalfLifeDays: number;
+      confidence: number;
+      risk: "low" | "medium" | "high" | "critical";
+    }[];
+    hypotheses: readonly {
+      key: string;
+      opportunityKeys: readonly string[];
+      statement: string;
+      falsificationCondition: string;
+      audience: string;
+      confidence: number;
+    }[];
+  };
 }
 
 export interface MemoryRecord {

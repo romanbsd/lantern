@@ -87,6 +87,12 @@ type FakeOptions = {
   foundIds?: readonly string[];
   currentExperiment?: Experiment | null;
   previous?: { to_status: string; detail: unknown } | null;
+  claimMaterialization?: boolean;
+  existingMaterialization?: {
+    application_id: string;
+    result_sha256: string;
+    report: unknown;
+  } | null;
 };
 
 function fakeSql(options: FakeOptions = {}) {
@@ -112,6 +118,19 @@ function fakeSql(options: FakeOptions = {}) {
     }
     if (lower.includes("select detail, to_status from experiment_events")) {
       return options.previous ? [options.previous] : [];
+    }
+    if (lower.startsWith("insert into agent_lifecycle_materializations")) {
+      return options.claimMaterialization === false
+        ? []
+        : [{ run_id: "99999999-9999-4999-8999-999999999999" }];
+    }
+    if (
+      lower.startsWith("select application_id, result_sha256, report") &&
+      lower.includes("from agent_lifecycle_materializations")
+    ) {
+      return options.existingMaterialization
+        ? [options.existingMaterialization]
+        : [];
     }
     if (
       lower.includes("select specification from experiments") &&
@@ -206,6 +225,92 @@ describe("PostgresLifecycleStore", () => {
         expect.stringContaining("INSERT INTO experiment_events"),
       ]),
     );
+  });
+
+  it("materializes an agent chain once and returns its exact identifiers", async () => {
+    const { sql, statements } = fakeSql();
+    const report = await new PostgresLifecycleStore(
+      sql,
+    ).materializeAgentCandidates({
+      applicationId,
+      runId: "99999999-9999-4999-8999-999999999999",
+      resultSha256: "a".repeat(64),
+      responseId: "resp-1",
+      model: "gpt-5-mini",
+      observations: [observation],
+      opportunities: [opportunity],
+      hypotheses: [hypothesis],
+    });
+
+    expect(report).toEqual({
+      observationIds: [observationId],
+      opportunityIds: [opportunityId],
+      hypothesisIds: [hypothesisId],
+    });
+    expect(statements).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("INSERT INTO agent_lifecycle_materializations"),
+        expect.stringContaining("INSERT INTO observation_evidence"),
+        expect.stringContaining("INSERT INTO opportunity_observations"),
+        expect.stringContaining("INSERT INTO hypothesis_opportunities"),
+      ]),
+    );
+  });
+
+  it("returns exact materialization replays and rejects conflicts", async () => {
+    const report = {
+      observationIds: [observationId],
+      opportunityIds: [opportunityId],
+      hypothesisIds: [hypothesisId],
+    };
+    const input = {
+      applicationId,
+      runId: "99999999-9999-4999-8999-999999999999",
+      resultSha256: "a".repeat(64),
+      responseId: "resp-1",
+      model: "gpt-5-mini",
+      observations: [observation],
+      opportunities: [opportunity],
+      hypotheses: [hypothesis],
+    };
+    const replay = new PostgresLifecycleStore(
+      fakeSql({
+        claimMaterialization: false,
+        existingMaterialization: {
+          application_id: applicationId,
+          result_sha256: input.resultSha256,
+          report,
+        },
+      }).sql,
+    );
+    await expect(replay.materializeAgentCandidates(input)).resolves.toEqual(
+      report,
+    );
+
+    const conflict = new PostgresLifecycleStore(
+      fakeSql({
+        claimMaterialization: false,
+        existingMaterialization: {
+          application_id: applicationId,
+          result_sha256: "b".repeat(64),
+          report,
+        },
+      }).sql,
+    );
+    await expect(
+      conflict.materializeAgentCandidates(input),
+    ).rejects.toBeInstanceOf(LifecycleConflictError);
+    await expect(
+      new PostgresLifecycleStore(fakeSql().sql).materializeAgentCandidates({
+        ...input,
+        observations: [
+          ObservationSchema.parse({
+            ...observation,
+            applicationId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          }),
+        ],
+      }),
+    ).rejects.toThrow("must belong to the run application");
   });
 
   it("rejects missing application-scoped parents and invalid experiment starts", async () => {
