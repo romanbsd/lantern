@@ -95,8 +95,16 @@ export default buildConfig({
   logger,
   admin: {
     user: Users.slug,
+    components: {
+      views: {
+        dashboard: {
+          Component: "/src/components/LanternDashboard#LanternDashboard",
+        },
+      },
+    },
     importMap: {
       baseDir: resolve(directory),
+      importMapFile: resolve(directory, "src/app/(payload)/admin/importMap.ts"),
     },
   },
   collections: [Users, LearnPages],
@@ -105,6 +113,11 @@ export default buildConfig({
     push: process.env.PAYLOAD_DB_PUSH === "true",
   }),
   secret,
+  routes: {
+    api: "/payload-api",
+    graphQL: "/payload-graphql",
+    graphQLPlayground: "/payload-graphql-playground",
+  },
   serverURL: process.env.PAYLOAD_SERVER_URL ?? "http://127.0.0.1:3211",
   typescript: {
     outputFile: resolve(directory, "src/payload-types.ts"),

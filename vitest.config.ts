@@ -11,6 +11,8 @@ export default defineConfig({
       exclude: [
         "packages/ui/**",
         "apps/cms/src/app/**",
+        "apps/cms/src/components/LanternDashboard.tsx",
+        "apps/cms/src/lantern-dashboard-store.ts",
         "**/src/index.ts",
         "packages/db/src/client.ts",
         "packages/db/src/migrate-cli.ts",
@@ -30,6 +32,7 @@ export default defineConfig({
               "packages/db/src/budget-store.ts",
               "packages/db/src/run-store.ts",
               "packages/db/src/company-event-store.ts",
+              "packages/db/src/dashboard-store.ts",
               "packages/db/src/evidence-store.ts",
               "packages/db/src/external-action-store.ts",
               "packages/memory/src/postgres-memory.ts",

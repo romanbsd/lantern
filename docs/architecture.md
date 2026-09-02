@@ -18,8 +18,9 @@ already deployed.
 Lantern owns the invariants that must remain authoritative: application scope,
 run state, model cost, per-application spending ceilings, policy, evidence,
 approvals, memory provenance, and external-action records. OpenSoul is the
-intended company-facing control plane. Provider systems and imported role packs
-are replaceable integrations behind adapters.
+intended company-facing control plane. Payload is the current operator-facing
+dashboard and content system. Provider systems and imported role packs are
+replaceable integrations behind adapters.
 
 Three rules organize the system:
 
@@ -34,9 +35,9 @@ Three rules organize the system:
 ```mermaid
 flowchart LR
   operator[Operator] --> gateway[Nginx gateway]
-  gateway --> ui[React operator UI]
+  gateway --> dashboard[Payload operator dashboard]
   gateway --> api[Lantern HTTP API]
-  gateway --> cms[Payload CMS]
+  gateway --> cms[Payload content routes]
 
   opensoul[OpenSoul control plane<br/>future deployed integration] -->|run API| api
   api -->|transaction: run + command + job| pg[(Lantern PostgreSQL)]
@@ -49,13 +50,45 @@ flowchart LR
   adapters --> growth[Growth OS CLI]
   adapters -. future .-> channels[Stores / lifecycle / social / ads]
   worker --> pg
+  dashboard -->|read-only operational projection| pg
+  dashboard --> payload
   cms --> payload[(Payload PostgreSQL)]
 ```
 
 The Compose deployment runs `gateway`, `server`, `worker`, `migrate`, `cms`, and
-two PostgreSQL services. The worker alone receives `OPENAI_API_KEY`. The server
-has no model credential and cannot accidentally turn a request handler into a
-model execution path.
+two PostgreSQL services. Nginx redirects the operator root to Payload's
+authenticated `/admin` dashboard. Payload uses its own PostgreSQL database for
+users and authored content, and a separately configured `LANTERN_DATABASE_URL`
+for the read-only operational projection. The worker alone receives
+`OPENAI_API_KEY`. The server and Payload have no model credential and cannot
+accidentally turn a request handler into a model execution path.
+
+### Payload operator dashboard
+
+Payload is the primary human dashboard. Its custom dashboard view reads a
+Lantern-owned snapshot that aggregates each application's lifecycle status,
+kill switches, monthly ceiling, settled and reserved spend, agent-run health,
+approval and external-action queues, experiment/content delivery, evidence and
+memory counts, projector backlog/dead letters, and recent audit activity. This
+is a query projection only: Payload does not copy these
+facts into collections and its database never becomes an execution ledger.
+
+```mermaid
+flowchart LR
+  operator[Authenticated Payload user] --> view[Custom Payload dashboard view]
+  view --> query[PostgresDashboardStore]
+  query --> control[(Lantern PostgreSQL<br/>authoritative)]
+  view --> authored[Payload collections]
+  authored --> payload[(Payload PostgreSQL<br/>auth + content)]
+```
+
+Production should give `LANTERN_DATABASE_URL` a login role with `CONNECT`,
+`USAGE` on the Lantern schema, and `SELECT` only on the dashboard's source
+tables. Dashboard mutations will be added as explicit Lantern commands with
+Payload-user attribution, policy checks, and audit events; the read model must
+not acquire write privileges as those commands arrive. The older React console
+remains source code during migration but is no longer the gateway's primary
+route.
 
 ### What happens when work is requested
 
@@ -251,7 +284,10 @@ message users, modify a store listing, or release software.
 
 ## Authentication and secrets
 
-The current console uses Better Auth rather than custom password/session code.
+Payload's built-in authentication protects the current operator dashboard.
+The older Lantern API console uses Better Auth rather than custom
+password/session code while its remaining command flows are migrated into
+Payload.
 OpenSoul may use its maintained OIDC support where available, or its maintained
 user/password flow for the MVP. Lantern service-to-service authentication will
 be added with the OpenSoul fork adapter; human passwords must not be forwarded.

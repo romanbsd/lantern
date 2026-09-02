@@ -3,6 +3,7 @@ export * from "./budget-store.js";
 export * from "./canonical-json.js";
 export * from "./client.js";
 export * from "./company-event-store.js";
+export * from "./dashboard-store.js";
 export * from "./evidence-store.js";
 export * from "./external-action-store.js";
 export * from "./migrations.js";

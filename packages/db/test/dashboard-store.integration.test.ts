@@ -1,0 +1,139 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PostgresDashboardStore } from "../src/dashboard-store.js";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+if (!databaseUrl) {
+  describe.skip("dashboard PostgreSQL integration", () => {
+    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+  });
+} else {
+  const schema = `lantern_dashboard_${randomBytes(6).toString("hex")}`;
+  const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const applicationId = "14141414-1414-4414-8414-141414141414";
+  const runId = "22222222-2222-4222-8222-222222222222";
+  let sql: ReturnType<typeof postgres>;
+
+  beforeAll(async () => {
+    sql = postgres(databaseUrl, { max: 1, prepare: false });
+    await sql.unsafe(`CREATE SCHEMA ${quote(schema)}`);
+    await sql.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    await sql.unsafe(`SELECT pg_advisory_lock(724651987)`);
+    try {
+      const directory = new URL("../migrations/", import.meta.url);
+      const source = readdirSync(directory)
+        .filter((name) => /^\d+.*\.sql$/.test(name))
+        .sort()
+        .map((name) => readFileSync(new URL(name, directory), "utf8"))
+        .join("\n");
+      await sql.unsafe(source);
+    } finally {
+      await sql.unsafe(`SELECT pg_advisory_unlock(724651987)`);
+    }
+
+    await sql`DELETE FROM applications`;
+    await sql`INSERT INTO applications (
+      id, company_id, slug, name, status, default_monthly_budget_micros, timezone
+    ) VALUES (${applicationId}, ${companyId}, 'dashboard-spore', 'Spore', 'active', 10000000, 'UTC')`;
+    await sql`INSERT INTO application_controls (
+      application_id, model_actions_enabled, external_actions_enabled, publishing_enabled
+    ) VALUES (${applicationId}, true, true, false)`;
+    await sql`INSERT INTO agent_runs (
+      id, company_id, application_id, role, capability, status, input,
+      idempotency_key, trace_id, requested_by_kind, requested_by_id
+    ) VALUES (${runId}, ${companyId}, ${applicationId}, 'analyst', 'analytics.read',
+      'running', '{}', 'dashboard-run', ${runId}, 'human', 'operator')`;
+    await sql`INSERT INTO agent_runs (
+      id, company_id, application_id, role, capability, status, input,
+      idempotency_key, trace_id, requested_by_kind, requested_by_id, completed_at
+    ) VALUES ('33333333-3333-4333-8333-333333333333', ${companyId}, ${applicationId},
+      'analyst', 'analytics.read', 'failed', '{}', 'dashboard-failed-run',
+      '33333333-3333-4333-8333-333333333333', 'human', 'operator', now())`;
+    await sql`INSERT INTO budget_reservations (
+      application_id, id, idempotency_key, request_sha256, agent_run_id,
+      agent_id, tool_id, billing_month, estimated_cost_micros,
+      actual_cost_micros, status
+    ) VALUES
+      (${applicationId}, '44444444-4444-4444-8444-444444444444', 'spent', ${"a".repeat(64)},
+       ${runId}, 'analyst', 'openai', to_char(now(), 'YYYY-MM'), 2000000, 1500000, 'settled'),
+      (${applicationId}, '55555555-5555-4555-8555-555555555555', 'reserved', ${"b".repeat(64)},
+       ${runId}, 'analyst', 'openai', to_char(now(), 'YYYY-MM'), 250000, NULL, 'reserved')`;
+    await sql`INSERT INTO external_actions (
+      application_id, id, company_id, run_id, action_type, risk_class, request,
+      idempotency_key, request_sha256, status, trace_id
+    ) VALUES
+      (${applicationId}, '66666666-6666-4666-8666-666666666666', ${companyId}, ${runId},
+       'analytics.read', 1, '{}', 'pending-action', ${"c".repeat(64)}, 'pending_approval', ${runId}),
+      (${applicationId}, '77777777-7777-4777-8777-777777777777', ${companyId}, ${runId},
+       'publisher.write', 2, '{}', 'failed-action', ${"d".repeat(64)}, 'failed', ${runId})`;
+    await sql`INSERT INTO external_action_approvals (
+      application_id, id, external_action_id, request_sha256
+    ) VALUES (${applicationId}, '88888888-8888-4888-8888-888888888888',
+      '66666666-6666-4666-8666-666666666666', ${"c".repeat(64)})`;
+    await sql`INSERT INTO evidence_records (
+      application_id, id, company_id, source, observed_at, content_sha256,
+      confidence, sensitivity, trace_id, created_by_kind, created_by_id
+    ) VALUES (${applicationId}, '99999999-9999-4999-8999-999999999999', ${companyId},
+      'dashboard-test', now(), ${"e".repeat(64)}, 0.9, 'internal', ${runId}, 'agent', 'analyst')`;
+    await sql`INSERT INTO memory_records (
+      id, company_id, application_id, memory_class, scope, scope_id, sensitivity,
+      content, confidence, valid_from, trace_id, created_by_kind, created_by_id
+    ) VALUES ('12121212-1212-4212-8212-121212121212', ${companyId}, ${applicationId},
+      'semantic', 'application', ${applicationId}, 'internal', 'Activation improved',
+      0.8, now(), ${runId}, 'agent', 'analyst')`;
+    await sql`INSERT INTO memory_outbox (memory_id, operation, payload)
+      VALUES ('12121212-1212-4212-8212-121212121212', 'retain', '{}')`;
+    await sql`INSERT INTO audit_events (
+      id, level, event_type, service, message, company_id, application_id, run_id
+    ) VALUES ('13131313-1313-4313-8313-131313131313', 'warn',
+      'external_action.failed', 'lantern-worker', 'Provider rejected the request',
+      ${companyId}, ${applicationId}, ${runId})`;
+  });
+
+  afterAll(async () => {
+    await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
+    await sql.end({ timeout: 5 });
+  });
+
+  it("assembles authoritative operational state for the Payload dashboard", async () => {
+    const snapshot = await new PostgresDashboardStore(sql).snapshot(10);
+
+    expect(snapshot.summary).toEqual({
+      applications: 1,
+      activeApplications: 1,
+      pendingApprovals: 1,
+      activeRuns: 1,
+      attentionRequired: 2,
+      pendingProjections: 1,
+      deadLetteredProjections: 0,
+      monthlyLimitMicros: "10000000",
+      spentMicros: "1500000",
+      reservedMicros: "250000",
+    });
+    expect(snapshot.applications[0]).toMatchObject({
+      name: "Spore",
+      controls: {
+        modelActionsEnabled: true,
+        externalActionsEnabled: true,
+        publishingEnabled: false,
+      },
+      work: {
+        activeRuns: 1,
+        failedRuns: 1,
+        pendingApprovals: 1,
+        failedActions: 1,
+      },
+      knowledge: { evidenceRecords: 1, activeMemoryRecords: 1 },
+    });
+    expect(snapshot.recentActivity[0]).toMatchObject({
+      level: "warn",
+      eventType: "external_action.failed",
+      applicationName: "Spore",
+      runId,
+    });
+  });
+}

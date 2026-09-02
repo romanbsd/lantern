@@ -1,0 +1,204 @@
+import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { DashboardSnapshot } from "@lantern/db";
+import { DashboardSnapshotView } from "../src/components/DashboardSnapshotView.js";
+
+const baselineSnapshot: DashboardSnapshot = {
+  generatedAt: "2026-09-02T10:00:00.000Z",
+  summary: {
+    applications: 2,
+    activeApplications: 1,
+    pendingApprovals: 5,
+    activeRuns: 3,
+    attentionRequired: 2,
+    pendingProjections: 6,
+    deadLetteredProjections: 1,
+    monthlyLimitMicros: "2500000000",
+    spentMicros: "128400000",
+    reservedMicros: "9000000",
+  },
+  applications: [
+    {
+      id: "app-1",
+      slug: "alpha",
+      name: "Alpha",
+      status: "active",
+      timezone: "UTC",
+      monthlyLimitMicros: "4500000000",
+      spentMicros: "120000000",
+      reservedMicros: "4000000",
+      controls: {
+        modelActionsEnabled: true,
+        externalActionsEnabled: false,
+        publishingEnabled: true,
+      },
+      work: {
+        queuedRuns: 4,
+        activeRuns: 2,
+        failedRuns: 0,
+        pendingApprovals: 3,
+        executingActions: 1,
+        reconcilingActions: 1,
+        failedActions: 1,
+      },
+      knowledge: {
+        evidenceRecords: 42,
+        activeMemoryRecords: 11,
+      },
+      marketing: {
+        runningExperiments: 2,
+        draftAssets: 4,
+        publishedAssets: 3,
+        publications: 3,
+      },
+      lastActivityAt: "2026-09-02T09:52:31.000Z",
+    },
+    {
+      id: "app-2",
+      slug: "beta",
+      name: "Beta",
+      status: "paused",
+      timezone: "America/New_York",
+      monthlyLimitMicros: "500000000",
+      spentMicros: "84000000",
+      reservedMicros: "5000000",
+      controls: {
+        modelActionsEnabled: false,
+        externalActionsEnabled: false,
+        publishingEnabled: false,
+      },
+      work: {
+        queuedRuns: 1,
+        activeRuns: 1,
+        failedRuns: 2,
+        pendingApprovals: 2,
+        executingActions: 3,
+        reconcilingActions: 2,
+        failedActions: 0,
+      },
+      knowledge: {
+        evidenceRecords: 7,
+        activeMemoryRecords: 6,
+      },
+      marketing: {
+        runningExperiments: 0,
+        draftAssets: 1,
+        publishedAssets: 0,
+        publications: 0,
+      },
+      lastActivityAt: null,
+    },
+  ],
+  recentActivity: [
+    {
+      id: "evt-1",
+      occurredAt: "2026-09-02T10:00:00.000Z",
+      level: "warn",
+      eventType: "run.failed",
+      service: "agent-runner",
+      message: "Worker failed while processing 7 queued actions",
+      applicationId: "app-2",
+      applicationName: "Beta",
+      runId: "run-77",
+    },
+    {
+      id: "evt-2",
+      occurredAt: "2026-09-02T09:52:31.000Z",
+      level: "info",
+      eventType: "budget.updated",
+      service: "budget-manager",
+      message: "Monthly budget cap changed for Alpha",
+      applicationId: "app-1",
+      applicationName: "Alpha",
+      runId: null,
+    },
+  ],
+};
+
+describe("DashboardSnapshotView", () => {
+  it("renders portfolio totals and application operational detail", () => {
+    const html = renderToStaticMarkup(
+      createElement(DashboardSnapshotView, { snapshot: baselineSnapshot }),
+    );
+
+    expect(html).toContain("Operational snapshot");
+    expect(html).toContain("Applications / active</dt><dd>2 / 1</dd>");
+    expect(html).toContain("Pending approvals</dt><dd>5</dd>");
+    expect(html).toContain("Active runs</dt><dd>3</dd>");
+    expect(html).toContain("Attention required</dt><dd>2</dd>");
+    expect(html).toContain("Pending projections</dt><dd>6</dd>");
+    expect(html).toContain("Dead-lettered projections</dt><dd>1</dd>");
+    expect(html).toContain("Portfolio totals");
+    expect(html).toContain("$2500");
+    expect(html).toContain("Alpha</p>");
+    expect(html).toContain("alpha");
+    expect(html).toContain("Queued: 4 · Active: 2 · Failed: 0");
+    expect(html).toContain(
+      'Model actions: <span class="dashboard-snapshot__state on">Enabled</span>',
+    );
+    expect(html).toContain("42 evidence records");
+    expect(html).toContain("2 running experiments");
+    expect(html).toContain("4 draft assets · 3 published assets");
+    expect(html).toContain("run.failed");
+    expect(html).toContain("Worker failed while processing 7 queued actions");
+    expect(html).toContain("run-77");
+    expect(html).toContain("No activity yet");
+  });
+
+  it("preserves large micros values without numeric precision loss", () => {
+    const precisionSnapshot: DashboardSnapshot = {
+      ...baselineSnapshot,
+      summary: {
+        ...baselineSnapshot.summary,
+        monthlyLimitMicros: "9007199254740993",
+      },
+      applications: [
+        {
+          ...baselineSnapshot.applications[0]!,
+          monthlyLimitMicros: "9007199254740993",
+          spentMicros: "9007199254740993",
+          reservedMicros: "9007199254740993",
+        },
+        ...baselineSnapshot.applications.slice(1),
+      ],
+      recentActivity: [],
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(DashboardSnapshotView, { snapshot: precisionSnapshot }),
+    );
+
+    expect(html).toContain("$9007199254.740993");
+    expect(html).toContain("9007199254.740993");
+  });
+
+  it("renders clear states when there is no application data or activity", () => {
+    const emptySnapshot: DashboardSnapshot = {
+      generatedAt: "2026-09-02T10:00:00.000Z",
+      summary: {
+        applications: 0,
+        activeApplications: 0,
+        pendingApprovals: 0,
+        activeRuns: 0,
+        attentionRequired: 0,
+        pendingProjections: 0,
+        deadLetteredProjections: 0,
+        monthlyLimitMicros: "0",
+        spentMicros: "0",
+        reservedMicros: "0",
+      },
+      applications: [],
+      recentActivity: [],
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(DashboardSnapshotView, { snapshot: emptySnapshot }),
+    );
+
+    expect(html).toContain(
+      "No applications are currently reporting snapshots.",
+    );
+    expect(html).toContain("No recent audit activity is available.");
+  });
+});

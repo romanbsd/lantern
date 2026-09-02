@@ -145,6 +145,7 @@ services:
       target: cms
     environment:
       PAYLOAD_DATABASE_URL: postgresql://lantern_payload:${PAYLOAD_DB_PASSWORD}@payload-db:5432/lantern_payload
+      LANTERN_DATABASE_URL: postgresql://lantern:${LANTERN_DB_PASSWORD}@lantern-db:5432/lantern
       PAYLOAD_SECRET: ${PAYLOAD_SECRET:?Set PAYLOAD_SECRET}
       PAYLOAD_SERVER_URL: ${PAYLOAD_SERVER_URL:-http://localhost:8080}
       PAYLOAD_DB_PUSH: ${PAYLOAD_DB_PUSH:-true}
@@ -153,6 +154,8 @@ services:
       LANTERN_PUBLIC_HOSTS_JSON: ${LANTERN_PUBLIC_HOSTS_JSON:-{"spore.gugl.org":"spore","mycologist.gugl.org":"mycologist"}}
       LANTERN_LOG_LEVEL: ${LANTERN_LOG_LEVEL:-info}
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       payload-db:
         condition: service_healthy
     init: true

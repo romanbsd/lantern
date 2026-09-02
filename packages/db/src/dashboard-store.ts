@@ -1,0 +1,334 @@
+import type { Sql } from "postgres";
+
+export type DashboardApplication = {
+  id: string;
+  slug: string;
+  name: string;
+  status: "draft" | "active" | "paused" | "retired";
+  timezone: string;
+  monthlyLimitMicros: string;
+  spentMicros: string;
+  reservedMicros: string;
+  controls: {
+    modelActionsEnabled: boolean;
+    externalActionsEnabled: boolean;
+    publishingEnabled: boolean;
+  };
+  work: {
+    queuedRuns: number;
+    activeRuns: number;
+    failedRuns: number;
+    pendingApprovals: number;
+    executingActions: number;
+    reconcilingActions: number;
+    failedActions: number;
+  };
+  knowledge: {
+    evidenceRecords: number;
+    activeMemoryRecords: number;
+  };
+  marketing: {
+    runningExperiments: number;
+    draftAssets: number;
+    publishedAssets: number;
+    publications: number;
+  };
+  lastActivityAt: string | null;
+};
+
+export type DashboardActivity = {
+  id: string;
+  occurredAt: string;
+  level: "info" | "warn" | "error";
+  eventType: string;
+  service: string;
+  message: string;
+  applicationId: string | null;
+  applicationName: string | null;
+  runId: string | null;
+};
+
+export type DashboardSnapshot = {
+  generatedAt: string;
+  summary: {
+    applications: number;
+    activeApplications: number;
+    pendingApprovals: number;
+    activeRuns: number;
+    attentionRequired: number;
+    pendingProjections: number;
+    deadLetteredProjections: number;
+    monthlyLimitMicros: string;
+    spentMicros: string;
+    reservedMicros: string;
+  };
+  applications: readonly DashboardApplication[];
+  recentActivity: readonly DashboardActivity[];
+};
+
+type ApplicationRow = {
+  id: string;
+  slug: string;
+  name: string;
+  status: DashboardApplication["status"];
+  timezone: string;
+  monthly_limit_micros: string;
+  spent_micros: string;
+  reserved_micros: string;
+  model_actions_enabled: boolean;
+  external_actions_enabled: boolean;
+  publishing_enabled: boolean;
+  queued_runs: number;
+  active_runs: number;
+  failed_runs: number;
+  pending_approvals: number;
+  executing_actions: number;
+  reconciling_actions: number;
+  failed_actions: number;
+  evidence_records: number;
+  active_memory_records: number;
+  running_experiments: number;
+  draft_assets: number;
+  published_assets: number;
+  publications: number;
+  last_activity_at: Date | null;
+};
+
+type ProjectionRow = {
+  pending_projections: number;
+  dead_lettered_projections: number;
+};
+
+type ActivityRow = {
+  id: string;
+  occurred_at: Date;
+  level: DashboardActivity["level"];
+  event_type: string;
+  service: string;
+  message: string;
+  application_id: string | null;
+  application_name: string | null;
+  run_id: string | null;
+};
+
+export class PostgresDashboardStore {
+  constructor(private readonly sql: Sql) {}
+
+  async snapshot(activityLimit = 30): Promise<DashboardSnapshot> {
+    const limit = Math.min(Math.max(activityLimit, 1), 100);
+    const [applicationRows, activityRows, projectionRows] = await Promise.all([
+      this.sql<ApplicationRow[]>`
+        SELECT app.id::text, app.slug, app.name, app.status, app.timezone,
+               app.default_monthly_budget_micros::text AS monthly_limit_micros,
+               COALESCE(budget.spent_micros, 0)::text AS spent_micros,
+               COALESCE(budget.reserved_micros, 0)::text AS reserved_micros,
+               controls.model_actions_enabled,
+               controls.external_actions_enabled,
+               controls.publishing_enabled,
+               COALESCE(runs.queued_runs, 0)::int AS queued_runs,
+               COALESCE(runs.active_runs, 0)::int AS active_runs,
+               COALESCE(runs.failed_runs, 0)::int AS failed_runs,
+               (COALESCE(asset_approvals.pending, 0) +
+                COALESCE(action_approvals.pending, 0))::int AS pending_approvals,
+               COALESCE(actions.executing, 0)::int AS executing_actions,
+               COALESCE(actions.reconciling, 0)::int AS reconciling_actions,
+               COALESCE(actions.failed, 0)::int AS failed_actions,
+               COALESCE(evidence.total, 0)::int AS evidence_records,
+               COALESCE(memory.total, 0)::int AS active_memory_records,
+               COALESCE(marketing.running_experiments, 0)::int AS running_experiments,
+               COALESCE(marketing.draft_assets, 0)::int AS draft_assets,
+               COALESCE(marketing.published_assets, 0)::int AS published_assets,
+               COALESCE(marketing.publications, 0)::int AS publications,
+               activity.last_activity_at
+          FROM applications app
+          JOIN application_controls controls ON controls.application_id = app.id
+          LEFT JOIN LATERAL (
+            SELECT
+              COALESCE(sum(actual_cost_micros) FILTER (WHERE status = 'settled'), 0) AS spent_micros,
+              COALESCE(sum(estimated_cost_micros) FILTER (WHERE status = 'reserved'), 0) AS reserved_micros
+              FROM budget_reservations
+             WHERE application_id = app.id
+               AND billing_month = to_char(clock_timestamp(), 'YYYY-MM')
+          ) budget ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE status = 'queued') AS queued_runs,
+                   count(*) FILTER (WHERE status IN ('running', 'waiting')) AS active_runs,
+                   count(*) FILTER (WHERE status IN ('failed', 'dead_letter')) AS failed_runs
+              FROM agent_runs WHERE application_id = app.id
+          ) runs ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE status = 'executing') AS executing,
+                   count(*) FILTER (WHERE status = 'reconciling') AS reconciling,
+                   count(*) FILTER (WHERE status = 'failed') AS failed
+              FROM external_actions WHERE application_id = app.id
+          ) actions ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE status = 'pending') AS pending
+              FROM approvals WHERE application_id = app.id
+          ) asset_approvals ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE status = 'pending') AS pending
+              FROM external_action_approvals WHERE application_id = app.id
+          ) action_approvals ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*) AS total FROM evidence_records
+             WHERE application_id = app.id
+          ) evidence ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*) AS total FROM memory_records
+             WHERE application_id = app.id AND invalidated_at IS NULL
+          ) memory ON true
+          LEFT JOIN LATERAL (
+            SELECT
+              (SELECT count(*) FROM experiments
+                WHERE application_id = app.id AND status = 'running') AS running_experiments,
+              (SELECT count(*) FROM assets
+                WHERE application_id = app.id AND status = 'draft') AS draft_assets,
+              (SELECT count(*) FROM assets
+                WHERE application_id = app.id AND status = 'published') AS published_assets,
+              (SELECT count(*) FROM publications
+                WHERE application_id = app.id) AS publications
+          ) marketing ON true
+          LEFT JOIN LATERAL (
+            SELECT max(occurred_at) AS last_activity_at FROM audit_events
+             WHERE application_id = app.id
+          ) activity ON true
+         ORDER BY app.slug
+      `,
+      this.sql<ActivityRow[]>`
+        SELECT audit.id::text, audit.occurred_at, audit.level, audit.event_type,
+               audit.service, audit.message, audit.application_id::text,
+               app.name AS application_name, audit.run_id::text
+          FROM audit_events audit
+          LEFT JOIN applications app ON app.id = audit.application_id
+         ORDER BY audit.occurred_at DESC, audit.id DESC
+        LIMIT ${limit}
+      `,
+      this.sql<ProjectionRow[]>`
+        SELECT (
+          (SELECT count(*) FROM company_events
+            WHERE published_at IS NULL AND dead_lettered_at IS NULL) +
+          (SELECT count(*) FROM memory_outbox
+            WHERE processed_at IS NULL AND dead_lettered_at IS NULL)
+        )::int AS pending_projections,
+        (
+          (SELECT count(*) FROM company_events
+            WHERE dead_lettered_at IS NOT NULL) +
+          (SELECT count(*) FROM memory_outbox
+            WHERE dead_lettered_at IS NOT NULL)
+        )::int AS dead_lettered_projections
+      `,
+    ]);
+
+    const applications = applicationRows.map(mapApplication);
+    const projection = projectionRows[0] ?? {
+      pending_projections: 0,
+      dead_lettered_projections: 0,
+    };
+    return {
+      generatedAt: new Date().toISOString(),
+      summary: {
+        ...summarize(applications),
+        pendingProjections: projection.pending_projections,
+        deadLetteredProjections: projection.dead_lettered_projections,
+      },
+      applications,
+      recentActivity: activityRows.map((row) => ({
+        id: row.id,
+        occurredAt: row.occurred_at.toISOString(),
+        level: row.level,
+        eventType: row.event_type,
+        service: row.service,
+        message: row.message,
+        applicationId: row.application_id,
+        applicationName: row.application_name,
+        runId: row.run_id,
+      })),
+    };
+  }
+}
+
+function mapApplication(row: ApplicationRow): DashboardApplication {
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    status: row.status,
+    timezone: row.timezone,
+    monthlyLimitMicros: row.monthly_limit_micros,
+    spentMicros: row.spent_micros,
+    reservedMicros: row.reserved_micros,
+    controls: {
+      modelActionsEnabled: row.model_actions_enabled,
+      externalActionsEnabled: row.external_actions_enabled,
+      publishingEnabled: row.publishing_enabled,
+    },
+    work: {
+      queuedRuns: row.queued_runs,
+      activeRuns: row.active_runs,
+      failedRuns: row.failed_runs,
+      pendingApprovals: row.pending_approvals,
+      executingActions: row.executing_actions,
+      reconcilingActions: row.reconciling_actions,
+      failedActions: row.failed_actions,
+    },
+    knowledge: {
+      evidenceRecords: row.evidence_records,
+      activeMemoryRecords: row.active_memory_records,
+    },
+    marketing: {
+      runningExperiments: row.running_experiments,
+      draftAssets: row.draft_assets,
+      publishedAssets: row.published_assets,
+      publications: row.publications,
+    },
+    lastActivityAt: row.last_activity_at?.toISOString() ?? null,
+  };
+}
+
+function summarize(
+  applications: readonly DashboardApplication[],
+): DashboardSnapshot["summary"] {
+  return applications.reduce<DashboardSnapshot["summary"]>(
+    (summary, application) => ({
+      applications: summary.applications + 1,
+      activeApplications:
+        summary.activeApplications + (application.status === "active" ? 1 : 0),
+      pendingApprovals:
+        summary.pendingApprovals + application.work.pendingApprovals,
+      activeRuns: summary.activeRuns + application.work.activeRuns,
+      attentionRequired:
+        summary.attentionRequired +
+        application.work.failedRuns +
+        application.work.failedActions +
+        application.work.reconcilingActions,
+      pendingProjections: summary.pendingProjections,
+      deadLetteredProjections: summary.deadLetteredProjections,
+      monthlyLimitMicros: addMicros(
+        summary.monthlyLimitMicros,
+        application.monthlyLimitMicros,
+      ),
+      spentMicros: addMicros(summary.spentMicros, application.spentMicros),
+      reservedMicros: addMicros(
+        summary.reservedMicros,
+        application.reservedMicros,
+      ),
+    }),
+    {
+      applications: 0,
+      activeApplications: 0,
+      pendingApprovals: 0,
+      activeRuns: 0,
+      attentionRequired: 0,
+      pendingProjections: 0,
+      deadLetteredProjections: 0,
+      monthlyLimitMicros: "0",
+      spentMicros: "0",
+      reservedMicros: "0",
+    },
+  );
+}
+
+function addMicros(left: string, right: string): string {
+  return (BigInt(left) + BigInt(right)).toString();
+}

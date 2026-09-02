@@ -1,0 +1,129 @@
+import { describe, expect, it } from "vitest";
+import type { Sql } from "postgres";
+import { PostgresDashboardStore } from "../src/dashboard-store.js";
+
+describe("PostgresDashboardStore", () => {
+  it("maps application health and derives portfolio totals without losing bigint precision", async () => {
+    const calls: unknown[][] = [];
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      calls.push(values);
+      if (strings.join("").includes("FROM audit_events audit")) {
+        return Promise.resolve([
+          {
+            id: "88888888-8888-4888-8888-888888888888",
+            occurred_at: new Date("2026-09-02T12:05:00Z"),
+            level: "warn",
+            event_type: "external_action.failed",
+            service: "lantern-worker",
+            message: "Provider rejected the request",
+            application_id: "11111111-1111-4111-8111-111111111111",
+            application_name: "Spore",
+            run_id: "22222222-2222-4222-8222-222222222222",
+          },
+        ]);
+      }
+      if (strings.join("").includes("FROM company_events")) {
+        return Promise.resolve([
+          { pending_projections: 6, dead_lettered_projections: 2 },
+        ]);
+      }
+      return Promise.resolve([
+        applicationRow({
+          name: "Spore",
+          slug: "spore",
+          status: "active",
+          monthly_limit_micros: "9007199254740993",
+          spent_micros: "1500000",
+          reserved_micros: "250000",
+          pending_approvals: 2,
+          active_runs: 1,
+          failed_runs: 1,
+          reconciling_actions: 1,
+        }),
+        applicationRow({
+          id: "33333333-3333-4333-8333-333333333333",
+          name: "Mycologist",
+          slug: "mycologist",
+          status: "paused",
+          monthly_limit_micros: "7",
+          spent_micros: "500000",
+          failed_actions: 1,
+        }),
+      ]);
+    }) as unknown as Sql;
+
+    const snapshot = await new PostgresDashboardStore(sql).snapshot(500);
+
+    expect(snapshot.summary).toEqual({
+      applications: 2,
+      activeApplications: 1,
+      pendingApprovals: 2,
+      activeRuns: 1,
+      attentionRequired: 3,
+      pendingProjections: 6,
+      deadLetteredProjections: 2,
+      monthlyLimitMicros: "9007199254741000",
+      spentMicros: "2000000",
+      reservedMicros: "250000",
+    });
+    expect(snapshot.applications[0]).toMatchObject({
+      name: "Spore",
+      controls: {
+        modelActionsEnabled: true,
+        externalActionsEnabled: false,
+        publishingEnabled: false,
+      },
+      knowledge: { evidenceRecords: 4, activeMemoryRecords: 3 },
+      marketing: {
+        runningExperiments: 2,
+        draftAssets: 3,
+        publishedAssets: 4,
+        publications: 5,
+      },
+      lastActivityAt: "2026-09-02T12:00:00.000Z",
+    });
+    expect(snapshot.recentActivity[0]).toEqual({
+      id: "88888888-8888-4888-8888-888888888888",
+      occurredAt: "2026-09-02T12:05:00.000Z",
+      level: "warn",
+      eventType: "external_action.failed",
+      service: "lantern-worker",
+      message: "Provider rejected the request",
+      applicationId: "11111111-1111-4111-8111-111111111111",
+      applicationName: "Spore",
+      runId: "22222222-2222-4222-8222-222222222222",
+    });
+    expect(calls[1]).toEqual([100]);
+  });
+});
+
+function applicationRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "11111111-1111-4111-8111-111111111111",
+    slug: "application",
+    name: "Application",
+    status: "draft",
+    timezone: "UTC",
+    monthly_limit_micros: "0",
+    spent_micros: "0",
+    reserved_micros: "0",
+    model_actions_enabled: true,
+    external_actions_enabled: false,
+    publishing_enabled: false,
+    queued_runs: 0,
+    active_runs: 0,
+    failed_runs: 0,
+    pending_approvals: 0,
+    executing_actions: 0,
+    reconciling_actions: 0,
+    failed_actions: 0,
+    evidence_records: 4,
+    active_memory_records: 3,
+    running_experiments: 2,
+    draft_assets: 3,
+    published_assets: 4,
+    publications: 5,
+    last_activity_at: new Date("2026-09-02T12:00:00Z"),
+    ...overrides,
+  };
+}
