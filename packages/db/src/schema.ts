@@ -737,12 +737,48 @@ export const agentRuns = pgTable(
       table.capability,
       table.idempotencyKey,
     ),
+    unique("agent_runs_application_id_unique").on(
+      table.applicationId,
+      table.id,
+    ),
     index("agent_runs_application_status_idx").on(
       table.applicationId,
       table.status,
       table.createdAt,
     ),
     index("agent_runs_parent_idx").on(table.parentRunId),
+  ],
+);
+
+export const agentLifecycleMaterializations = pgTable(
+  "agent_lifecycle_materializations",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    runId: uuid("run_id").primaryKey(),
+    resultSha256: text("result_sha256").notNull(),
+    responseId: text("response_id").notNull(),
+    model: text("model").notNull(),
+    report: jsonb("report").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: "agent_lifecycle_materializations_run_fk",
+      columns: [table.applicationId, table.runId],
+      foreignColumns: [agentRuns.applicationId, agentRuns.id],
+    }).onDelete("cascade"),
+    check(
+      "agent_lifecycle_materializations_result_sha256",
+      sql`${table.resultSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    index("agent_lifecycle_materializations_application_created_idx").on(
+      table.applicationId,
+      table.createdAt,
+    ),
   ],
 );
 

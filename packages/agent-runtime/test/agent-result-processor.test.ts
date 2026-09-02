@@ -8,6 +8,7 @@ import type {
 import type {
   PostgresEvidenceStore,
   PostgresExternalActionStore,
+  PostgresLifecycleStore,
 } from "@lantern/db";
 import type { CompanyMemory } from "@lantern/memory";
 import { AgentResultProcessor, NonRetryableAgentError } from "../src/index.js";
@@ -32,6 +33,17 @@ function harness(
     return record;
   });
   const recall = vi.fn(async () => retained);
+  const materializeAgentCandidates = vi.fn(
+    async (input: {
+      observations: readonly { id: string }[];
+      opportunities: readonly { id: string }[];
+      hypotheses: readonly { id: string }[];
+    }) => ({
+      observationIds: input.observations.map((value) => value.id),
+      opportunityIds: input.opportunities.map((value) => value.id),
+      hypothesisIds: input.hypotheses.map((value) => value.id),
+    }),
+  );
   const actions = { propose };
   const evidence = { requireAll };
   const memory: CompanyMemory = {
@@ -48,10 +60,12 @@ function harness(
     memory,
     retain,
     recall,
+    materializeAgentCandidates,
     processor: new AgentResultProcessor(
       actions as unknown as PostgresExternalActionStore,
       evidence as unknown as PostgresEvidenceStore,
       memory,
+      { materializeAgentCandidates } as unknown as PostgresLifecycleStore,
       () => new Date("2026-09-02T12:00:00Z"),
       riskPolicy,
     ),
@@ -59,14 +73,41 @@ function harness(
 }
 
 describe("AgentResultProcessor", () => {
-  it("materializes deterministic actions, exact-digest approvals, and memories", async () => {
-    const { processor, actions, evidence, retain } = harness();
+  it("materializes deterministic lifecycle chains, actions, and memories", async () => {
+    const { processor, actions, evidence, retain, materializeAgentCandidates } =
+      harness();
     const report = await processor.process(sampleRun(), sampleResult(), {
       responseId: "resp-1",
       model: "gpt-5-mini",
     });
 
-    expect(report).toEqual({ proposedActions: 2, retainedMemories: 1 });
+    expect(report).toEqual({
+      proposedActions: 2,
+      retainedMemories: 1,
+      materializedObservations: 1,
+      materializedOpportunities: 1,
+      materializedHypotheses: 1,
+    });
+    const lifecycle = materializeAgentCandidates.mock.calls[0]?.[0];
+    expect(lifecycle).toMatchObject({
+      applicationId: sampleRun().applicationId,
+      runId: sampleRun().id,
+      responseId: "resp-1",
+      model: "gpt-5-mini",
+      resultSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      observations: [
+        expect.objectContaining({
+          statement: "Activation declined in the measured cohort.",
+          evidenceIds: [evidenceId],
+        }),
+      ],
+    });
+    expect(lifecycle?.opportunities[0]?.observationIds).toEqual([
+      lifecycle?.observations[0]?.id,
+    ]);
+    expect(lifecycle?.hypotheses[0]?.opportunityIds).toEqual([
+      lifecycle?.opportunities[0]?.id,
+    ]);
     expect(actions.propose).toHaveBeenCalledTimes(2);
     expect(actions.propose.mock.calls[0]?.[0]).toMatchObject({
       status: "approved",
@@ -88,6 +129,55 @@ describe("AgentResultProcessor", () => {
         evidenceIds: [evidenceId],
       }),
     );
+  });
+
+  it("rejects broken lifecycle references before any materialization", async () => {
+    const { processor, actions, retain, materializeAgentCandidates } =
+      harness();
+    const invalid: AgentResult = {
+      ...sampleResult(),
+      lifecycleCandidates: {
+        ...sampleResult().lifecycleCandidates,
+        opportunities: [
+          {
+            ...sampleResult().lifecycleCandidates.opportunities[0]!,
+            observationKeys: ["missing_observation"],
+          },
+        ],
+      },
+    };
+
+    await expect(
+      processor.process(sampleRun(), invalid, {
+        responseId: "resp-broken-chain",
+        model: "gpt-5-mini",
+      }),
+    ).rejects.toThrow("unknown observation candidate key");
+    expect(materializeAgentCandidates).not.toHaveBeenCalled();
+    expect(retain).not.toHaveBeenCalled();
+    expect(actions.propose).not.toHaveBeenCalled();
+  });
+
+  it("rejects duplicate lifecycle keys before any materialization", async () => {
+    const { processor, retain, materializeAgentCandidates } = harness();
+    const observation = sampleResult().lifecycleCandidates.observations[0]!;
+    const invalid: AgentResult = {
+      ...sampleResult(),
+      lifecycleCandidates: {
+        observations: [observation, observation],
+        opportunities: [],
+        hypotheses: [],
+      },
+    };
+
+    await expect(
+      processor.process(sampleRun(), invalid, {
+        responseId: "resp-duplicate-key",
+        model: "gpt-5-mini",
+      }),
+    ).rejects.toThrow("duplicate observation candidate key");
+    expect(materializeAgentCandidates).not.toHaveBeenCalled();
+    expect(retain).not.toHaveBeenCalled();
   });
 
   it("turns policy failures into non-retryable execution failures", async () => {
@@ -220,6 +310,41 @@ function sampleResult(): AgentResult {
         evidenceIds: [evidenceId],
       },
     ],
+    lifecycleCandidates: {
+      observations: [
+        {
+          key: "activation_decline",
+          sourceType: "ga4",
+          statement: "Activation declined in the measured cohort.",
+          evidenceIds: [evidenceId],
+          confidence: 0.91,
+        },
+      ],
+      opportunities: [
+        {
+          key: "onboarding_clarity",
+          observationKeys: ["activation_decline"],
+          audience: "new users",
+          topic: "onboarding clarity",
+          whyNow: "Activation is below target.",
+          productConnection: "The first-run flow controls activation.",
+          suggestedHypothesis: "A shorter flow improves activation.",
+          estimatedHalfLifeDays: 30,
+          confidence: 0.82,
+          risk: "low",
+        },
+      ],
+      hypotheses: [
+        {
+          key: "shorter_onboarding",
+          opportunityKeys: ["onboarding_clarity"],
+          statement: "A shorter onboarding flow increases activation.",
+          falsificationCondition: "Activation improves by less than 3%.",
+          audience: "new users",
+          confidence: 0.76,
+        },
+      ],
+    },
   };
 }
 

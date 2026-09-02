@@ -218,11 +218,13 @@ structured model executor. The executor checks the application kill switch,
 reserves that application's budget before provider I/O, validates `AgentResult`,
 then settles or releases the reservation.
 
-Agent output may propose actions and memory candidates; the worker now
-materializes both after the provider call. It verifies cited evidence, applies
-the retention policy, hashes each action request canonically, creates an exact-
-digest approval for non-zero risk, and writes durable company events. It still
-cannot authorize or execute a public side effect. BrandCrew, Pulse CMO, ASO skills, and similar repositories
+Agent output may propose actions, memory candidates, and evidence-linked
+lifecycle candidates. The worker materializes all three after the provider
+call. It verifies cited evidence, applies retention policy, resolves lifecycle
+local keys to deterministic run-scoped UUIDs, hashes each action request
+canonically, creates an exact-digest approval for non-zero risk, and writes
+durable company events. It still cannot authorize or execute a public side
+effect, create an experiment, or declare an outcome. BrandCrew, Pulse CMO, ASO skills, and similar repositories
 are reviewed role/process sources. Lantern-owned role packs will carry their
 source revision and permissions through adapter manifests. Their filesystems
 never become Lantern's database or memory.
@@ -258,6 +260,25 @@ reusing that request ID for a different target fails closed. A terminal `won`,
 `lost`, or `inconclusive` transition requires a numeric result, confidence,
 explicit stop/continue/scale decision, non-empty learning, and at least one
 authoritative evidence record in the same application.
+
+Structured agent research enters this registry through a separate deterministic
+boundary. `AgentResult.lifecycleCandidates` contains local-key observations,
+opportunities, and hypotheses. The worker validates the whole reference graph,
+then `PostgresLifecycleStore` claims the run and writes the chain atomically.
+The claim stores the result digest, provider response ID, model, and exact
+materialized IDs. Exact replays return that report; digest changes fail closed.
+
+```mermaid
+flowchart LR
+  result[AgentResult candidates] --> validate[Schema + local-key validation]
+  validate --> claim[Run-scoped materialization claim]
+  claim --> chain[Atomic observation / opportunity / hypothesis chain]
+  chain --> events[Run-linked company events]
+  chain -. operator decision .-> experiment[Draft experiment]
+```
+
+The dashed edge is intentional: model research can inform a draft, but only a
+later operator or deterministic policy command may create the experiment.
 
 The authenticated HTTP API is mounted at
 `/api/applications/:applicationId/lifecycle`. Payload reads lifecycle counts and
@@ -489,6 +510,12 @@ Near-term work is to pin a Lantern OpenSoul fork, implement its signed service
 adapter and exact-digest approval type, select and configure the Hindsight
 backend, and add Payload, store/Fastlane, lifecycle, and social-export action
 adapters with contract and reconciliation tests.
+
+For the evidence loop, the next operational gap is collection and measurement:
+provider adapters must create authoritative evidence before agent research, and
+measurement jobs must convert independently observed results into governed
+experiment transitions. Agent lifecycle proposal materialization itself is now
+implemented.
 
 The later autonomous company adds engineering, review, QA, release, support,
 finance, and operations as capabilities using the same `Run`, `AgentMessage`,

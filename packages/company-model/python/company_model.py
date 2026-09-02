@@ -148,6 +148,7 @@ class AgentResult(TypedDict, total=False):
     artifacts: Required[list[dict[str, JsonValue]]]
     proposedActions: Required[list[dict[str, JsonValue]]]
     memoryCandidates: Required[list[dict[str, JsonValue]]]
+    lifecycleCandidates: Required[dict[str, JsonValue]]
 
 class MemoryRecord(TypedDict, total=False):
     id: Required[Uuid]

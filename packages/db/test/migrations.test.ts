@@ -46,6 +46,21 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines run-scoped, provenance-bearing lifecycle materialization", async () => {
+    const source = await readFile(
+      new URL(
+        "../migrations/0010_agent_lifecycle_materialization.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE agent_lifecycle_materializations");
+    expect(source).toContain("result_sha256");
+    expect(source).toContain("response_id");
+    expect(source).toContain("agent_lifecycle_materializations_run_fk");
+    expect(source).toContain("REFERENCES agent_runs(application_id, id)");
+  });
+
   it("defines the application-scoped evidence-to-learning causal chain", async () => {
     const source = await readFile(
       new URL(
