@@ -1,0 +1,91 @@
+import {
+  PayloadOperatorCommandSchema,
+  type PayloadOperatorCommand,
+} from "@lantern/contracts";
+import type { Endpoint, PayloadHandler } from "payload";
+
+type Fetch = typeof fetch;
+
+export function createLanternCommandEndpoint(options: {
+  lanternUrl: string;
+  secret: string;
+  payloadOrigin: string;
+  fetchImpl?: Fetch;
+}): Endpoint {
+  const handler = createLanternCommandHandler(options);
+  return { path: "/lantern/commands", method: "post", handler };
+}
+
+export function createLanternCommandHandler(options: {
+  lanternUrl: string;
+  secret: string;
+  payloadOrigin: string;
+  fetchImpl?: Fetch;
+}): PayloadHandler {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const target = new URL("/internal/payload/commands", options.lanternUrl);
+
+  return async (request) => {
+    if (!request.user) {
+      return Response.json({ error: "unauthorized" }, { status: 401 });
+    }
+    const origin = request.headers.get("origin");
+    if (origin !== options.payloadOrigin) {
+      request.payload.logger.warn(
+        { eventType: "payload.command.untrusted_origin", origin },
+        "Rejected Payload command from untrusted origin",
+      );
+      return Response.json({ error: "untrusted_origin" }, { status: 403 });
+    }
+
+    if (!request.json) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    const command = PayloadOperatorCommandSchema.parse(await request.json());
+    const actorId = `payload-user:${String(request.user.id)}`;
+    const upstream = await fetchImpl(target, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${options.secret}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ actor: { id: actorId }, command }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await parseUpstreamBody(upstream);
+    if (!upstream.ok) {
+      request.payload.logger.warn(
+        {
+          eventType: "payload.command.rejected",
+          commandType: command.type,
+          actorId,
+          upstreamStatus: upstream.status,
+        },
+        "Lantern rejected a Payload operator command",
+      );
+    }
+    return Response.json(body, { status: upstream.status });
+  };
+}
+
+async function parseUpstreamBody(response: Response): Promise<unknown> {
+  const text = await response.text();
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (error) {
+    throw new Error("Lantern command endpoint returned invalid JSON", {
+      cause: error,
+    });
+  }
+}
+
+export async function submitLanternCommand(
+  command: PayloadOperatorCommand,
+): Promise<Response> {
+  return fetch("/payload-api/lantern/commands", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(command),
+  });
+}

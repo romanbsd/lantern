@@ -2,6 +2,7 @@ import { BudgetExceededError } from "@lantern/core";
 import {
   ApplicationConflictError,
   ApplicationNotFoundError,
+  AssetApprovalStateError,
   ExternalActionApprovalStateError,
   ExternalActionConflictError,
   ExternalActionNotFoundError,
@@ -56,7 +57,8 @@ export function classifyHttpError(
     error instanceof IdempotencyConflictError ||
     error instanceof ReservationStateError ||
     error instanceof ExternalActionConflictError ||
-    error instanceof ExternalActionApprovalStateError
+    error instanceof ExternalActionApprovalStateError ||
+    error instanceof AssetApprovalStateError
   ) {
     return knownError(
       error,

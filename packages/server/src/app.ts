@@ -13,8 +13,11 @@ import {
 import {
   PostgresBudgetStore,
   PostgresApplicationStore,
+  PostgresAssetApprovalStore,
+  PostgresExternalActionStore,
   type DatabaseClient,
   type ApplicationStore,
+  type AssetApprovalStore,
 } from "@lantern/db";
 import type { AuthSession, LanternAuth } from "./auth.js";
 import { createAuthHandler, resolveSession } from "./auth.js";
@@ -36,6 +39,9 @@ import { createEvidenceRouter } from "./routes/evidence.js";
 import { createExternalActionsRouter } from "./routes/external-actions.js";
 import { requestLogging } from "./request-logging.js";
 import { classifyHttpError } from "./http-errors.js";
+import { OperatorCommandService } from "./operator-command-service.js";
+import type { ExternalActionCommandStore } from "./operator-command-service.js";
+import { createPayloadCommandsRouter } from "./routes/payload-commands.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -46,10 +52,13 @@ export function createApp(options: {
   auth?: LanternAuth;
   sessionResolver?: SessionResolver;
   applicationStore?: ApplicationStore;
+  assetApprovalStore?: AssetApprovalStore;
+  externalActionStore?: ExternalActionCommandStore;
   budgetStore?: BudgetReservationStore;
   runControl?: RunControl;
   logger?: LanternLogger;
   audit?: AuditStore;
+  payloadCommandSecret?: string;
   trustedOrigins: readonly string[];
 }): Express {
   const app = express();
@@ -61,6 +70,12 @@ export function createApp(options: {
   const applicationStore =
     options.applicationStore ??
     new PostgresApplicationStore(options.database.sql);
+  const assetApprovalStore =
+    options.assetApprovalStore ??
+    new PostgresAssetApprovalStore(options.database.sql);
+  const externalActionStore =
+    options.externalActionStore ??
+    new PostgresExternalActionStore(options.database.sql);
   const auth = options.auth;
   const sessionResolver =
     options.sessionResolver ??
@@ -98,13 +113,30 @@ export function createApp(options: {
     logger,
     service: "lantern-server",
   });
+  const commands = new OperatorCommandService(
+    applicationStore,
+    assetApprovalStore,
+    externalActionStore,
+    recordAudit,
+  );
+
+  if (options.payloadCommandSecret) {
+    app.use(
+      "/internal/payload/commands",
+      createPayloadCommandsRouter({
+        secret: options.payloadCommandSecret,
+        commands,
+        logger,
+      }),
+    );
+  }
 
   app.get("/api/session", (_request, response) => {
     response.json({ user: operatorFrom(response) });
   });
   app.use(
     "/api/applications",
-    createApplicationsRouter(applicationStore, recordAudit),
+    createApplicationsRouter(applicationStore, commands),
   );
   app.use(
     "/api/applications/:applicationId/budget-reservations",
@@ -112,7 +144,7 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/approvals",
-    createApprovalsRouter(options.database, recordAudit),
+    createApprovalsRouter(assetApprovalStore, commands),
   );
   app.use(
     "/api/applications/:applicationId/evidence",
@@ -120,7 +152,7 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/external-actions",
-    createExternalActionsRouter(options.database, recordAudit),
+    createExternalActionsRouter(externalActionStore, commands),
   );
   if (options.runControl) {
     app.use(

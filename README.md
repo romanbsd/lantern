@@ -50,6 +50,13 @@ reads application status, controls, budgets, runs, approvals, external actions,
 evidence, memory, and recent audit activity from Lantern PostgreSQL through
 `LANTERN_DATABASE_URL`; Payload PostgreSQL stores its users and authored
 content. Use a SELECT-only Lantern database role outside local development.
+Authenticated Payload users can create applications, change per-application
+budget ceilings and kill switches, and resolve approvals from the dashboard.
+Those writes are relayed to Lantern over a private command endpoint and are
+validated and audited there; the browser and Payload read model never receive
+write access to Lantern PostgreSQL. Configure the same independent 32-character
+or longer `LANTERN_CMS_COMMAND_SECRET` in the server and CMS environments, and
+set the CMS-only `LANTERN_COMMAND_URL` to Lantern's private service URL.
 
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 

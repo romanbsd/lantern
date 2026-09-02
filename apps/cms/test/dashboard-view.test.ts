@@ -1,8 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DashboardSnapshot } from "@lantern/db";
 import { DashboardSnapshotView } from "../src/components/DashboardSnapshotView.js";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    refresh: vi.fn(),
+  }),
+}));
 
 const baselineSnapshot: DashboardSnapshot = {
   generatedAt: "2026-09-02T10:00:00.000Z",
@@ -90,6 +96,19 @@ const baselineSnapshot: DashboardSnapshot = {
       lastActivityAt: null,
     },
   ],
+  pendingApprovals: [
+    {
+      kind: "asset",
+      approvalId: "approval-asset-1",
+      actionId: null,
+      applicationId: "app-1",
+      applicationName: "Alpha",
+      subject: "Alpha launch deck",
+      risk: "medium",
+      requestedAt: "2026-09-02T09:45:00.000Z",
+      requestSha256: "sha256:alpha-asset",
+    },
+  ],
   recentActivity: [
     {
       id: "evt-1",
@@ -101,6 +120,8 @@ const baselineSnapshot: DashboardSnapshot = {
       applicationId: "app-2",
       applicationName: "Beta",
       runId: "run-77",
+      actorKind: "agent",
+      actorId: "growth-analyst",
     },
     {
       id: "evt-2",
@@ -112,6 +133,8 @@ const baselineSnapshot: DashboardSnapshot = {
       applicationId: "app-1",
       applicationName: "Alpha",
       runId: null,
+      actorKind: "human",
+      actorId: "payload-user:7",
     },
   ],
 };
@@ -143,6 +166,11 @@ describe("DashboardSnapshotView", () => {
     expect(html).toContain("run.failed");
     expect(html).toContain("Worker failed while processing 7 queued actions");
     expect(html).toContain("run-77");
+    expect(html).toContain("agent:growth-analyst");
+    expect(html).toContain("Operator controls");
+    expect(html).toContain("Alpha");
+    expect(html).toContain("asset");
+    expect(html).toContain("Alpha launch deck");
     expect(html).toContain("No activity yet");
   });
 
@@ -189,6 +217,7 @@ describe("DashboardSnapshotView", () => {
         reservedMicros: "0",
       },
       applications: [],
+      pendingApprovals: [],
       recentActivity: [],
     };
 

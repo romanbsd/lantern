@@ -35,6 +35,9 @@ importers:
 
   apps/cms:
     dependencies:
+      '@lantern/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@lantern/db':
         specifier: workspace:*
         version: link:../../packages/db

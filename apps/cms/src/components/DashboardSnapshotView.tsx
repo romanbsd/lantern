@@ -1,4 +1,5 @@
 import type { DashboardSnapshot } from "@lantern/db";
+import { DashboardCommands } from "./DashboardCommands";
 import "./dashboard.scss";
 
 type DashboardSnapshotViewProps = {
@@ -248,6 +249,31 @@ export function DashboardSnapshotView({
       </section>
 
       <section
+        aria-labelledby="snapshot-commands"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-commands">Operator controls</h2>
+        <p className="dashboard-snapshot__muted">
+          Use these controls to issue operator commands.
+        </p>
+        {snapshot.pendingApprovals.length === 0 ? (
+          <p role="status" className="dashboard-snapshot__empty">
+            No pending approvals in the current snapshot.
+          </p>
+        ) : (
+          <ul className="dashboard-snapshot__pending-list">
+            {snapshot.pendingApprovals.map((approval) => (
+              <li key={`${approval.approvalId}-${approval.actionId ?? ""}`}>
+                {approval.applicationName} · {approval.kind} ·{" "}
+                {approval.subject}
+              </li>
+            ))}
+          </ul>
+        )}
+        <DashboardCommands snapshot={snapshot} />
+      </section>
+
+      <section
         aria-labelledby="snapshot-activity"
         className="dashboard-snapshot__card"
       >
@@ -285,6 +311,14 @@ export function DashboardSnapshotView({
                   {entry.runId ? (
                     <span>
                       · Run: <strong>{entry.runId}</strong>
+                    </span>
+                  ) : null}
+                  {entry.actorKind && entry.actorId ? (
+                    <span>
+                      · Actor:{" "}
+                      <strong>
+                        {entry.actorKind}:{entry.actorId}
+                      </strong>
                     </span>
                   ) : null}
                 </p>

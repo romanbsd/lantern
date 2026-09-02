@@ -1,9 +1,11 @@
 import { Router } from "express";
 import { ApplicationIdSchema } from "@lantern/contracts";
-import { PostgresExternalActionStore, type DatabaseClient } from "@lantern/db";
-import type { AuditRecorder } from "@lantern/observability";
 import { z } from "zod";
 import { operatorFrom } from "../http.js";
+import type {
+  ExternalActionCommandStore,
+  OperatorCommandService,
+} from "../operator-command-service.js";
 
 const Resolution = z.object({
   status: z.enum(["approved", "rejected"]),
@@ -11,11 +13,10 @@ const Resolution = z.object({
 });
 
 export function createExternalActionsRouter(
-  database: DatabaseClient,
-  audit: AuditRecorder,
+  store: Pick<ExternalActionCommandStore, "list" | "pendingApprovals">,
+  commands: OperatorCommandService,
 ): Router {
   const router = Router({ mergeParams: true });
-  const store = new PostgresExternalActionStore(database.sql);
   router.get<{ applicationId: string }>("/", async (request, response) => {
     const applicationId = ApplicationIdSchema.parse(
       request.params.applicationId,
@@ -33,23 +34,12 @@ export function createExternalActionsRouter(
       );
       const actionId = z.uuid().parse(request.params.actionId);
       const resolution = Resolution.parse(request.body);
-      const action = await store.resolve(
+      const action = await commands.resolveExternalAction(
         applicationId,
         actionId,
-        resolution.status,
+        resolution,
         operatorFrom(response).id,
-        resolution.reason ?? null,
       );
-      await audit({
-        eventType: `external_action.${resolution.status}`,
-        message: `External action ${resolution.status}`,
-        applicationId,
-        metadata: {
-          actionId,
-          requestSha256: action.requestSha256,
-          reason: resolution.reason ?? null,
-        },
-      });
       response.json(action);
     },
   );

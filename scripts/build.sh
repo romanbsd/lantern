@@ -19,6 +19,7 @@ packages/server/tsconfig.json
 
 : "${PAYLOAD_DATABASE_URL:?PAYLOAD_DATABASE_URL is required to build the Payload app}"
 : "${PAYLOAD_SECRET:?PAYLOAD_SECRET is required to build the Payload app}"
+: "${LANTERN_CMS_COMMAND_SECRET:?LANTERN_CMS_COMMAND_SECRET is required to build the Payload app}"
 
 cd "$repository_root"
 node packages/company-model/scripts/generate.mjs --check

@@ -4,6 +4,7 @@ import { loadConfig } from "../src/config.js";
 const baseEnvironment = {
   DATABASE_URL: "postgresql://lantern:secret@localhost/lantern",
   BETTER_AUTH_SECRET: "a-secure-development-secret-32-chars",
+  LANTERN_CMS_COMMAND_SECRET: "a-secure-cms-command-secret-32-chars",
   LANTERN_PUBLIC_URL: "http://localhost:8080/path-is-ignored",
 };
 
@@ -20,6 +21,7 @@ describe("loadConfig", () => {
       trustedOrigins: ["http://localhost:8080"],
       logLevel: "info",
       auditRetentionDays: 180,
+      cmsCommandSecret: baseEnvironment.LANTERN_CMS_COMMAND_SECRET,
     });
   });
 
@@ -58,6 +60,9 @@ describe("loadConfig", () => {
     ).toThrow();
     expect(() =>
       loadConfig({ ...baseEnvironment, LANTERN_PORT: "70000" }),
+    ).toThrow();
+    expect(() =>
+      loadConfig({ ...baseEnvironment, LANTERN_CMS_COMMAND_SECRET: "short" }),
     ).toThrow();
   });
 

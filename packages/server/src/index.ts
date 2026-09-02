@@ -61,6 +61,7 @@ async function main(): Promise<void> {
       runControl,
       logger,
       audit,
+      payloadCommandSecret: config.cmsCommandSecret,
     });
     const server = createServer(app);
     await listenHttpServer(server, config.port, config.host);

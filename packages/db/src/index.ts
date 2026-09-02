@@ -8,5 +8,6 @@ export * from "./evidence-store.js";
 export * from "./external-action-store.js";
 export * from "./migrations.js";
 export * from "./application-store.js";
+export * from "./asset-approval-store.js";
 export * from "./run-store.js";
 export * from "./schema.js";

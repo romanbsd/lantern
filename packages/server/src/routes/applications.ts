@@ -7,12 +7,12 @@ import {
   UpdateApplicationConfigurationRequestSchema,
 } from "@lantern/contracts";
 import type { ApplicationStore } from "@lantern/db";
-import type { AuditRecorder } from "@lantern/observability";
 import { operatorFrom } from "../http.js";
+import type { OperatorCommandService } from "../operator-command-service.js";
 
 export function createApplicationsRouter(
   applicationStore: ApplicationStore,
-  recordAudit: AuditRecorder,
+  commands: OperatorCommandService,
 ): Router {
   const router = Router();
 
@@ -22,13 +22,10 @@ export function createApplicationsRouter(
 
   router.post("/", async (request, response) => {
     const input = CreateApplicationRequestSchema.parse(request.body);
-    const application = await applicationStore.create(input);
-    await recordAudit({
-      eventType: "application.created",
-      message: `Application ${application.slug} was created`,
-      applicationId: application.id,
-      metadata: { slug: application.slug, name: application.name },
-    });
+    const application = await commands.createApplication(
+      input,
+      operatorFrom(response).id,
+    );
     response.status(201).json(application);
   });
 
@@ -39,20 +36,11 @@ export function createApplicationsRouter(
     const { configuration } = UpdateApplicationConfigurationRequestSchema.parse(
       request.body,
     );
-    const updated = await applicationStore.updateConfiguration(
+    const updated = await commands.updateConfiguration(
       applicationId,
       configuration,
+      operatorFrom(response).id,
     );
-    if (!updated) {
-      response.status(404).json({ error: "application_not_found" });
-      return;
-    }
-    await recordAudit({
-      eventType: "application.configuration.updated",
-      message: "Application configuration was updated",
-      applicationId: applicationId,
-      metadata: { configuredKeys: Object.keys(configuration).sort() },
-    });
     response.json({ configuration: updated });
   });
 
@@ -61,21 +49,11 @@ export function createApplicationsRouter(
       request.params.applicationId,
     );
     const patch = ApplicationControlsPatchSchema.parse(request.body);
-    const updated = await applicationStore.updateControls(
+    const updated = await commands.updateControls(
       applicationId,
       patch,
       operatorFrom(response).id,
     );
-    if (!updated) {
-      response.status(404).json({ error: "application_not_found" });
-      return;
-    }
-    await recordAudit({
-      eventType: "application.controls.updated",
-      message: "Application execution controls were updated",
-      applicationId: applicationId,
-      metadata: { patch },
-    });
     response.json({ controls: updated });
   });
 
@@ -86,20 +64,11 @@ export function createApplicationsRouter(
     const { monthlyLimitMicros } = ApplicationBudgetPatchSchema.parse(
       request.body,
     );
-    const updated = await applicationStore.updateBudgetLimit(
+    const updated = await commands.updateBudgetLimit(
       applicationId,
-      monthlyLimitMicros,
+      { monthlyLimitMicros },
+      operatorFrom(response).id,
     );
-    if (!updated) {
-      response.status(404).json({ error: "application_not_found" });
-      return;
-    }
-    await recordAudit({
-      eventType: "application.budget_limit.updated",
-      message: "Application monthly spending ceiling was updated",
-      applicationId: applicationId,
-      metadata: { monthlyLimitMicros: updated },
-    });
     response.json({ monthlyLimitMicros: updated });
   });
 
