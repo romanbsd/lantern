@@ -46,6 +46,21 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines the application-scoped evidence-to-learning causal chain", async () => {
+    const source = await readFile(
+      new URL(
+        "../migrations/0009_evidence_learning_lifecycle.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE observations");
+    expect(source).toContain("CREATE TABLE opportunity_observations");
+    expect(source).toContain("CREATE TABLE hypothesis_opportunities");
+    expect(source).toContain("CREATE TABLE experiment_outcome_evidence");
+    expect(source).toContain("experiments_hypothesis_fk");
+    expect(source).toContain("experiment_events_application_request_unique");
+  });
   it("defines lease-safe governed execution and projection queues", async () => {
     const source = await readFile(
       new URL(

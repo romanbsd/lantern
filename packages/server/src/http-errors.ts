@@ -1,4 +1,7 @@
-import { BudgetExceededError } from "@lantern/core";
+import {
+  BudgetExceededError,
+  InvalidExperimentTransitionError,
+} from "@lantern/core";
 import {
   ApplicationConflictError,
   ApplicationNotFoundError,
@@ -8,6 +11,9 @@ import {
   ExternalActionNotFoundError,
   IdempotencyConflictError,
   ReservationStateError,
+  LifecycleConflictError,
+  LifecycleNotFoundError,
+  LifecycleReferenceError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 
@@ -43,7 +49,8 @@ export function classifyHttpError(
   }
   if (
     error instanceof ApplicationNotFoundError ||
-    error instanceof ExternalActionNotFoundError
+    error instanceof ExternalActionNotFoundError ||
+    error instanceof LifecycleNotFoundError
   ) {
     return knownError(
       error,
@@ -58,7 +65,10 @@ export function classifyHttpError(
     error instanceof ReservationStateError ||
     error instanceof ExternalActionConflictError ||
     error instanceof ExternalActionApprovalStateError ||
-    error instanceof AssetApprovalStateError
+    error instanceof AssetApprovalStateError ||
+    error instanceof LifecycleConflictError ||
+    error instanceof LifecycleReferenceError ||
+    error instanceof InvalidExperimentTransitionError
   ) {
     return knownError(
       error,

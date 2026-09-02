@@ -52,6 +52,14 @@ const controlLabel = (
     publishingEnabled: "Publishing",
   })[key];
 
+function formatLifecycleCounts(group: {
+  draft: number;
+  running: number;
+  concluded: number;
+}): string {
+  return `Draft ${group.draft} · Running ${group.running} · Concluded ${group.concluded}`;
+}
+
 function formatMicrosAsUsd(micros: string): string {
   const value = BigInt(micros);
   const dollars = value / 1_000_000n;
@@ -148,100 +156,135 @@ export function DashboardSnapshotView({
                   <th scope="col">Approvals</th>
                   <th scope="col">Marketing delivery</th>
                   <th scope="col">Knowledge</th>
+                  <th scope="col">Lifecycle</th>
                   <th scope="col">Last activity</th>
                 </tr>
               </thead>
               <tbody>
-                {snapshot.applications.map((application) => (
-                  <tr key={application.id}>
-                    <th scope="row">
-                      <div className="dashboard-snapshot__application-name">
-                        <p>{application.name}</p>
-                        <p className="dashboard-snapshot__muted">
-                          {application.slug} · {statusLabel[application.status]}
+                {snapshot.applications.map((application) => {
+                  const lifecycle = application.lifecycle;
+                  const experiments = lifecycle?.experiments ?? {
+                    draft: 0,
+                    running: 0,
+                    concluded: 0,
+                  };
+
+                  return (
+                    <tr key={application.id}>
+                      <th scope="row">
+                        <div className="dashboard-snapshot__application-name">
+                          <p>{application.name}</p>
+                          <p className="dashboard-snapshot__muted">
+                            {application.slug} ·{" "}
+                            {statusLabel[application.status]}
+                          </p>
+                        </div>
+                      </th>
+                      <td>
+                        <p>
+                          ${formatMicrosAsUsd(application.monthlyLimitMicros)}
                         </p>
-                      </div>
-                    </th>
-                    <td>
-                      <p>
-                        ${formatMicrosAsUsd(application.monthlyLimitMicros)}
-                      </p>
-                      <p className="dashboard-snapshot__muted">
-                        Spend ${formatMicrosAsUsd(application.spentMicros)}
-                      </p>
-                      <p className="dashboard-snapshot__muted">
-                        Reserved $
-                        {formatMicrosAsUsd(application.reservedMicros)}
-                      </p>
-                    </td>
-                    <td>
-                      <ul className="dashboard-snapshot__list">
-                        {(
-                          Object.entries(application.controls) as Array<
-                            [
-                              keyof DashboardSnapshot["applications"][number]["controls"],
-                              boolean,
-                            ]
-                          >
-                        ).map(([key, enabled]) => (
-                          <li key={key}>
-                            {controlLabel(key)}:{" "}
-                            <span
-                              className={
-                                enabled
-                                  ? "dashboard-snapshot__state on"
-                                  : "dashboard-snapshot__state off"
-                              }
+                        <p className="dashboard-snapshot__muted">
+                          Spend ${formatMicrosAsUsd(application.spentMicros)}
+                        </p>
+                        <p className="dashboard-snapshot__muted">
+                          Reserved $
+                          {formatMicrosAsUsd(application.reservedMicros)}
+                        </p>
+                      </td>
+                      <td>
+                        <ul className="dashboard-snapshot__list">
+                          {(
+                            Object.entries(application.controls) as Array<
+                              [
+                                keyof DashboardSnapshot["applications"][number]["controls"],
+                                boolean,
+                              ]
                             >
-                              {enabled ? "Enabled" : "Disabled"}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </td>
-                    <td>{runHealthLabel(application)}</td>
-                    <td>{actionHealthLabel(application)}</td>
-                    <td>
-                      <p>{application.work.pendingApprovals} pending</p>
-                      <p className="dashboard-snapshot__muted">
-                        Queued agent runs: {application.work.queuedRuns}
-                      </p>
-                    </td>
-                    <td>
-                      <p>
-                        {application.marketing.runningExperiments} running
-                        experiments
-                      </p>
-                      <p className="dashboard-snapshot__muted">
-                        {application.marketing.draftAssets} draft assets ·{" "}
-                        {application.marketing.publishedAssets} published assets
-                      </p>
-                      <p className="dashboard-snapshot__muted">
-                        {application.marketing.publications} publications
-                      </p>
-                    </td>
-                    <td>
-                      <p>
-                        {application.knowledge.evidenceRecords} evidence records
-                      </p>
-                      <p className="dashboard-snapshot__muted">
-                        {application.knowledge.activeMemoryRecords} active
-                        memories
-                      </p>
-                    </td>
-                    <td>
-                      {application.lastActivityAt ? (
-                        <time dateTime={application.lastActivityAt}>
-                          {formatIso(application.lastActivityAt)}
-                        </time>
-                      ) : (
-                        <span className="dashboard-snapshot__muted">
-                          No activity yet
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                          ).map(([key, enabled]) => (
+                            <li key={key}>
+                              {controlLabel(key)}:{" "}
+                              <span
+                                className={
+                                  enabled
+                                    ? "dashboard-snapshot__state on"
+                                    : "dashboard-snapshot__state off"
+                                }
+                              >
+                                {enabled ? "Enabled" : "Disabled"}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </td>
+                      <td>{runHealthLabel(application)}</td>
+                      <td>{actionHealthLabel(application)}</td>
+                      <td>
+                        <p>{application.work.pendingApprovals} pending</p>
+                        <p className="dashboard-snapshot__muted">
+                          Queued agent runs: {application.work.queuedRuns}
+                        </p>
+                      </td>
+                      <td>
+                        <p>
+                          {application.marketing.runningExperiments} running
+                          experiments
+                        </p>
+                        <p className="dashboard-snapshot__muted">
+                          {application.marketing.draftAssets} draft assets ·{" "}
+                          {application.marketing.publishedAssets} published
+                          assets
+                        </p>
+                        <p className="dashboard-snapshot__muted">
+                          {application.marketing.publications} publications
+                        </p>
+                      </td>
+                      <td>
+                        <p>
+                          {application.knowledge.evidenceRecords} evidence
+                          records
+                        </p>
+                        <p className="dashboard-snapshot__muted">
+                          {application.knowledge.activeMemoryRecords} active
+                          memories
+                        </p>
+                      </td>
+                      <td>
+                        <p>Observations: {lifecycle?.observations ?? 0}</p>
+                        <p>Opportunities: {lifecycle?.opportunities ?? 0}</p>
+                        <p>Hypotheses: {lifecycle?.hypotheses ?? 0}</p>
+                        <p>Experiments: {formatLifecycleCounts(experiments)}</p>
+                        {lifecycle?.latestLearning ? (
+                          <>
+                            <p>
+                              Learning:{" "}
+                              {lifecycle.latestLearning.experimentTitle} (
+                              {lifecycle.latestLearning.experimentStatus})
+                            </p>
+                            <p className="dashboard-snapshot__muted">
+                              {lifecycle.latestLearning.summary}
+                            </p>
+                          </>
+                        ) : (
+                          <span className="dashboard-snapshot__muted">
+                            No learning yet
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        {application.lastActivityAt ? (
+                          <time dateTime={application.lastActivityAt}>
+                            {formatIso(application.lastActivityAt)}
+                          </time>
+                        ) : (
+                          <span className="dashboard-snapshot__muted">
+                            No activity yet
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

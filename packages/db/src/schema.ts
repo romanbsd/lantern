@@ -302,6 +302,149 @@ export const experiments = pgTable(
   ],
 );
 
+export const observations = pgTable(
+  "observations",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+    specification: jsonb("specification").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.applicationId, table.id] })],
+);
+
+export const observationEvidence = pgTable(
+  "observation_evidence",
+  {
+    applicationId: uuid("application_id").notNull(),
+    observationId: uuid("observation_id").notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.observationId, table.evidenceId],
+    }),
+    foreignKey({
+      name: "observation_evidence_observation_fk",
+      columns: [table.applicationId, table.observationId],
+      foreignColumns: [observations.applicationId, observations.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "observation_evidence_evidence_fk",
+      columns: [table.applicationId, table.evidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const opportunities = pgTable(
+  "opportunities",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+    specification: jsonb("specification").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.applicationId, table.id] })],
+);
+
+export const opportunityObservations = pgTable(
+  "opportunity_observations",
+  {
+    applicationId: uuid("application_id").notNull(),
+    opportunityId: uuid("opportunity_id").notNull(),
+    observationId: uuid("observation_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.opportunityId, table.observationId],
+    }),
+    foreignKey({
+      name: "opportunity_observations_opportunity_fk",
+      columns: [table.applicationId, table.opportunityId],
+      foreignColumns: [opportunities.applicationId, opportunities.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "opportunity_observations_observation_fk",
+      columns: [table.applicationId, table.observationId],
+      foreignColumns: [observations.applicationId, observations.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const hypotheses = pgTable(
+  "hypotheses",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    specification: jsonb("specification").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.applicationId, table.id] })],
+);
+
+export const hypothesisOpportunities = pgTable(
+  "hypothesis_opportunities",
+  {
+    applicationId: uuid("application_id").notNull(),
+    hypothesisId: uuid("hypothesis_id").notNull(),
+    opportunityId: uuid("opportunity_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.hypothesisId, table.opportunityId],
+    }),
+    foreignKey({
+      name: "hypothesis_opportunities_hypothesis_fk",
+      columns: [table.applicationId, table.hypothesisId],
+      foreignColumns: [hypotheses.applicationId, hypotheses.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "hypothesis_opportunities_opportunity_fk",
+      columns: [table.applicationId, table.opportunityId],
+      foreignColumns: [opportunities.applicationId, opportunities.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const experimentOutcomeEvidence = pgTable(
+  "experiment_outcome_evidence",
+  {
+    applicationId: uuid("application_id").notNull(),
+    experimentId: uuid("experiment_id").notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.experimentId, table.evidenceId],
+    }),
+    foreignKey({
+      name: "experiment_outcome_evidence_experiment_fk",
+      columns: [table.applicationId, table.experimentId],
+      foreignColumns: [experiments.applicationId, experiments.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "experiment_outcome_evidence_evidence_fk",
+      columns: [table.applicationId, table.evidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+  ],
+);
+
 export const experimentEvents = pgTable(
   "experiment_events",
   {
@@ -326,6 +469,10 @@ export const experimentEvents = pgTable(
       table.applicationId,
       table.experimentId,
       table.sequence,
+    ),
+    uniqueIndex("experiment_events_application_request_unique").on(
+      table.applicationId,
+      table.requestId,
     ),
     foreignKey({
       name: "experiment_events_experiment_fk",

@@ -227,6 +227,46 @@ are reviewed role/process sources. Lantern-owned role packs will carry their
 source revision and permissions through adapter manifests. Their filesystems
 never become Lantern's database or memory.
 
+## Evidence-to-learning lifecycle
+
+Lantern stores the causal marketing and product lifecycle as authoritative,
+application-scoped records rather than leaving it inside prompts or agent
+messages. Observations reference existing evidence; opportunities reference
+observations; hypotheses reference opportunities; and experiments reference a
+hypothesis. Composite foreign keys include `application_id`, so an identifier
+from Spore cannot be attached to a Mycologist decision even if an agent supplies
+the UUID directly.
+
+```mermaid
+flowchart LR
+  source[Analytics, research, operator] --> evidence[Evidence record]
+  evidence --> observation[Observation]
+  observation --> opportunity[Opportunity]
+  opportunity --> hypothesis[Hypothesis]
+  hypothesis --> experiment[Experiment]
+  experiment -->|approved then running| measurement[Independent measurement]
+  measurement --> outcome[Result + confidence + decision]
+  outcome --> learning[Evidence-linked learning]
+  learning -. policy-gated .-> memory[Company memory]
+  outcome --> evidence
+```
+
+Experiment transitions run under a row lock and use the shared deterministic
+state machine. The application and client-supplied request ID form the durable
+idempotency boundary. Replaying the same target returns the recorded result;
+reusing that request ID for a different target fails closed. A terminal `won`,
+`lost`, or `inconclusive` transition requires a numeric result, confidence,
+explicit stop/continue/scale decision, non-empty learning, and at least one
+authoritative evidence record in the same application.
+
+The authenticated HTTP API is mounted at
+`/api/applications/:applicationId/lifecycle`. Payload reads lifecycle counts and
+the most recent learning through its SELECT-only dashboard projection. It does
+not own or duplicate these records. Company events and audit events allow future
+OpenSoul, Hindsight, and notification adapters to consume the lifecycle without
+becoming its source of truth. The detailed delivery and verification contract is
+in [evidence-learning-lifecycle-plan.md](./evidence-learning-lifecycle-plan.md).
+
 ## Persistent company memory
 
 `CompanyMemory` separates authoritative retention from derived retrieval.

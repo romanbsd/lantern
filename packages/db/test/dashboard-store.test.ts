@@ -97,6 +97,17 @@ describe("PostgresDashboardStore", () => {
         publishedAssets: 4,
         publications: 5,
       },
+      lifecycle: {
+        observations: 6,
+        opportunities: 5,
+        hypotheses: 4,
+        experiments: { draft: 10, running: 11, concluded: 12 },
+        latestLearning: {
+          experimentTitle: "Short onboarding",
+          experimentStatus: "won",
+          summary: "Activation improved without harming retention.",
+        },
+      },
       lastActivityAt: "2026-09-02T12:00:00.000Z",
     });
     expect(snapshot.recentActivity[0]).toEqual({
@@ -153,6 +164,15 @@ function applicationRow(overrides: Record<string, unknown> = {}) {
     draft_assets: 3,
     published_assets: 4,
     publications: 5,
+    observations: 6,
+    opportunities: 5,
+    hypotheses: 4,
+    experiments_draft: 10,
+    experiments_running: 11,
+    experiments_concluded: 12,
+    latest_learning_experiment_title: "Short onboarding",
+    latest_learning_experiment_status: "won",
+    latest_learning_summary: "Activation improved without harming retention.",
     last_activity_at: new Date("2026-09-02T12:00:00Z"),
     ...overrides,
   };

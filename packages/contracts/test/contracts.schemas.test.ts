@@ -5,6 +5,7 @@ import {
   CreateApplicationRequestSchema,
   EvidenceReferenceSchema,
   ExperimentSchema,
+  ExperimentOutcomeSchema,
   OpportunitySchema,
   PublishRequestSchema,
   SharedPatternSchema,
@@ -358,6 +359,42 @@ describe("PublishRequest schema", () => {
 
     const valid = PublishRequestSchema.safeParse(base);
     expect(valid.success).toBe(true);
+  });
+});
+
+describe("ExperimentOutcome schema", () => {
+  const outcome = {
+    toStatus: "won",
+    result: 0.47,
+    confidence: 0.96,
+    decision: "scale",
+    learning: "Activation improved without harming retention.",
+    evidenceIds: ["b1a7b810-9dad-41d1-80b4-00c04fd430c8"],
+  } as const;
+
+  it("requires measured evidence and learning for terminal outcomes", () => {
+    expect(ExperimentOutcomeSchema.safeParse(outcome).success).toBe(true);
+    expect(
+      ExperimentOutcomeSchema.safeParse({
+        toStatus: "won",
+        result: 0.47,
+        confidence: 0.96,
+        decision: "scale",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("does not permit scaling a losing or inconclusive result", () => {
+    const invalid = ExperimentOutcomeSchema.safeParse({
+      ...outcome,
+      toStatus: "lost",
+    });
+    expect(invalid.success).toBe(false);
+    if (invalid.success) return;
+    expect(invalid.error.issues[0]).toMatchObject({
+      path: ["decision"],
+      message: "Only a winning experiment can be scaled",
+    });
   });
 });
 

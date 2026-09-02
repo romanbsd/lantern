@@ -1,0 +1,265 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  ExperimentSchema,
+  HypothesisSchema,
+  ObservationSchema,
+  OpportunitySchema,
+} from "@lantern/contracts";
+import { InvalidExperimentTransitionError } from "@lantern/core";
+import {
+  LifecycleConflictError,
+  LifecycleReferenceError,
+  PostgresLifecycleStore,
+} from "../src/lifecycle-store.js";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+if (!databaseUrl) {
+  describe.skip("lifecycle PostgreSQL integration", () => {
+    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+  });
+} else {
+  const schema = `lantern_lifecycle_${randomBytes(6).toString("hex")}`;
+  const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const applicationId = "15151515-1515-4515-8515-151515151515";
+  const otherApplicationId = "16161616-1616-4616-8616-161616161616";
+  const evidenceId = "33333333-3333-4333-8333-333333333333";
+  const otherEvidenceId = "44444444-4444-4444-8444-444444444444";
+  let sql: ReturnType<typeof postgres>;
+
+  beforeAll(async () => {
+    sql = postgres(databaseUrl, { max: 1, prepare: false });
+    await sql.unsafe(`CREATE SCHEMA ${quote(schema)}`);
+    await sql.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    await sql.unsafe("SELECT pg_advisory_lock(724651987)");
+    try {
+      const directory = new URL("../migrations/", import.meta.url);
+      const source = readdirSync(directory)
+        .filter((name) => /^\d+.*\.sql$/.test(name))
+        .sort()
+        .map((name) => readFileSync(new URL(name, directory), "utf8"))
+        .join("\n");
+      await sql.unsafe(source);
+    } finally {
+      await sql.unsafe("SELECT pg_advisory_unlock(724651987)");
+    }
+    await sql`INSERT INTO applications
+      (id, company_id, slug, name, status, default_monthly_budget_micros)
+      VALUES
+      (${applicationId}, ${companyId}, 'lifecycle-app', 'Lifecycle App', 'active', 1000000),
+      (${otherApplicationId}, ${companyId}, 'other-app', 'Other App', 'active', 1000000)`;
+    await sql`INSERT INTO evidence_records
+      (application_id, id, company_id, source, observed_at, content_sha256,
+       confidence, sensitivity, trace_id, created_by_kind, created_by_id)
+      VALUES
+      (${applicationId}, ${evidenceId}, ${companyId}, 'metric', now(), ${"a".repeat(64)}, 0.9, 'internal', ${evidenceId}, 'agent', 'analyst'),
+      (${otherApplicationId}, ${otherEvidenceId}, ${companyId}, 'other', now(), ${"b".repeat(64)}, 0.8, 'internal', ${otherEvidenceId}, 'agent', 'analyst')`;
+  });
+
+  afterAll(async () => {
+    await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
+    await sql.end({ timeout: 5 });
+  });
+
+  it("persists a scoped causal chain and an evidence-backed measured outcome", async () => {
+    const store = new PostgresLifecycleStore(sql);
+    const observedAt = "2026-09-03T08:00:00.000Z";
+    const observation = ObservationSchema.parse({
+      id: "55555555-5555-4555-8555-555555555555",
+      applicationId,
+      observedAt,
+      sourceType: "ga4",
+      statement: "Activation is below the launch target.",
+      evidenceIds: [evidenceId],
+      confidence: 0.9,
+    });
+    const opportunity = OpportunitySchema.parse({
+      id: "66666666-6666-4666-8666-666666666666",
+      applicationId,
+      observedAt,
+      observationIds: [observation.id],
+      audience: "new users",
+      topic: "onboarding clarity",
+      whyNow: "The launch cohort is still forming.",
+      productConnection: "The first-run sequence can explain the core habit.",
+      suggestedHypothesis: "A shorter sequence improves activation.",
+      estimatedHalfLifeDays: 30,
+      confidence: 0.8,
+      risk: "low",
+    });
+    const hypothesis = HypothesisSchema.parse({
+      id: "77777777-7777-4777-8777-777777777777",
+      applicationId,
+      opportunityIds: [opportunity.id],
+      statement: "A shorter first-run sequence increases activation by 10%.",
+      falsificationCondition: "Activation improves by less than 3%.",
+      audience: "new users",
+      confidence: 0.75,
+      createdAt: observedAt,
+    });
+    const experiment = ExperimentSchema.parse({
+      id: "88888888-8888-4888-8888-888888888888",
+      applicationId,
+      hypothesisId: hypothesis.id,
+      title: "Short onboarding",
+      status: "draft",
+      audience: "new users",
+      channel: "product",
+      message: "Show the core value in three steps.",
+      mechanism: "Randomized onboarding variant.",
+      assetIds: [],
+      primaryMetric: "activation_rate",
+      guardrails: ["retention_7d"],
+      baseline: 0.4,
+      target: 0.44,
+      minimumSample: 200,
+      timeboxDays: 14,
+      budgetLimitMicros: "500000",
+      autonomyLevel: "L1",
+      result: null,
+      confidence: null,
+      decision: "pending",
+      learning: null,
+      createdAt: observedAt,
+      updatedAt: observedAt,
+    });
+
+    await expect(store.createObservation(observation)).resolves.toEqual(
+      observation,
+    );
+    await expect(store.createOpportunity(opportunity)).resolves.toEqual(
+      opportunity,
+    );
+    await expect(store.createHypothesis(hypothesis)).resolves.toEqual(
+      hypothesis,
+    );
+    await expect(
+      store.createExperiment(experiment, {
+        type: "operator",
+        id: "operator-1",
+        requestId: "99999999-9999-4999-8999-999999999999",
+      }),
+    ).resolves.toEqual(experiment);
+
+    await expect(
+      store.transitionExperiment(
+        applicationId,
+        experiment.id,
+        { toStatus: "running" },
+        {
+          type: "operator",
+          id: "operator-1",
+          requestId: "10101010-1010-4010-8010-101010101010",
+        },
+      ),
+    ).rejects.toBeInstanceOf(InvalidExperimentTransitionError);
+
+    const approved = await store.transitionExperiment(
+      applicationId,
+      experiment.id,
+      { toStatus: "approved" },
+      {
+        type: "operator",
+        id: "operator-1",
+        requestId: "11111111-2222-4222-8222-111111111111",
+      },
+    );
+    await expect(
+      store.transitionExperiment(
+        applicationId,
+        experiment.id,
+        { toStatus: "approved" },
+        {
+          type: "operator",
+          id: "operator-1",
+          requestId: "11111111-2222-4222-8222-111111111111",
+        },
+      ),
+    ).resolves.toEqual(approved);
+    await store.transitionExperiment(
+      applicationId,
+      experiment.id,
+      { toStatus: "running" },
+      {
+        type: "operator",
+        id: "operator-1",
+        requestId: "12121212-1212-4212-8212-121212121212",
+      },
+    );
+    const won = await store.transitionExperiment(
+      applicationId,
+      experiment.id,
+      {
+        toStatus: "won",
+        result: 0.47,
+        confidence: 0.96,
+        decision: "scale",
+        learning:
+          "The shorter sequence improved activation without harming retention.",
+        evidenceIds: [evidenceId],
+      },
+      {
+        type: "operator",
+        id: "operator-1",
+        requestId: "13131313-1313-4313-8313-131313131313",
+      },
+    );
+
+    expect(won).toMatchObject({
+      status: "won",
+      result: 0.47,
+      confidence: 0.96,
+      decision: "scale",
+    });
+    const snapshot = await store.snapshot(applicationId);
+    expect(snapshot).toMatchObject({
+      observations: [{ id: observation.id }],
+      opportunities: [{ id: opportunity.id }],
+      hypotheses: [{ id: hypothesis.id }],
+      experiments: [{ id: experiment.id, status: "won", result: 0.47 }],
+    });
+    const links = await sql<Array<{ evidence_id: string }>>`
+      SELECT evidence_id::text FROM experiment_outcome_evidence
+       WHERE application_id = ${applicationId} AND experiment_id = ${experiment.id}
+    `;
+    expect(links).toEqual([{ evidence_id: evidenceId }]);
+    const events = await sql<Array<{ count: string }>>`
+      SELECT count(*)::text AS count FROM experiment_events
+       WHERE application_id = ${applicationId}
+    `;
+    expect(events[0]?.count).toBe("4");
+  });
+
+  it("rejects cross-application links and conflicting idempotency reuse", async () => {
+    const store = new PostgresLifecycleStore(sql);
+    const crossScoped = ObservationSchema.parse({
+      id: "14141414-1414-4414-8414-141414141414",
+      applicationId,
+      observedAt: "2026-09-03T09:00:00.000Z",
+      sourceType: "operator",
+      statement: "This evidence belongs to another application.",
+      evidenceIds: [otherEvidenceId],
+      confidence: 1,
+    });
+    await expect(store.createObservation(crossScoped)).rejects.toBeInstanceOf(
+      LifecycleReferenceError,
+    );
+
+    await expect(
+      store.transitionExperiment(
+        applicationId,
+        "88888888-8888-4888-8888-888888888888",
+        { toStatus: "retired" },
+        {
+          type: "operator",
+          id: "operator-1",
+          requestId: "13131313-1313-4313-8313-131313131313",
+        },
+      ),
+    ).rejects.toBeInstanceOf(LifecycleConflictError);
+  });
+}

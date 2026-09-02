@@ -38,7 +38,8 @@ aspirational schema contract.
   Hindsight, with retry/dead-letter observability and rebuild tests.
 - Add restart-recovery and real pg-boss failure/dead-letter integration tests.
 - Add opportunity, hypothesis, decision, outcome, and learning projections over
-  the durable evidence/event substrate.
+  the durable evidence/event substrate. Delivered by the authoritative
+  evidence-to-learning lifecycle registry and Payload projection.
 
 ## Follow-on delivered
 

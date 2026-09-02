@@ -93,6 +93,25 @@ if (!databaseUrl) {
     ) VALUES ('13131313-1313-4313-8313-131313131313', 'warn',
       'external_action.failed', 'lantern-worker', 'Provider rejected the request',
       ${companyId}, ${applicationId}, ${runId}, 'human', 'payload-user:7')`;
+    await sql`INSERT INTO observations (application_id, id, observed_at, specification)
+      VALUES (${applicationId}, '14141414-1414-4414-8414-141414141414', now(), '{}')`;
+    await sql`INSERT INTO opportunities (application_id, id, observed_at, specification)
+      VALUES (${applicationId}, '15151515-1515-4515-8515-151515151515', now(), '{}')`;
+    await sql`INSERT INTO opportunity_observations
+      (application_id, opportunity_id, observation_id)
+      VALUES (${applicationId}, '15151515-1515-4515-8515-151515151515',
+        '14141414-1414-4414-8414-141414141414')`;
+    await sql`INSERT INTO hypotheses (application_id, id, specification)
+      VALUES (${applicationId}, '16161616-1616-4616-8616-161616161616', '{}')`;
+    await sql`INSERT INTO hypothesis_opportunities
+      (application_id, hypothesis_id, opportunity_id)
+      VALUES (${applicationId}, '16161616-1616-4616-8616-161616161616',
+        '15151515-1515-4515-8515-151515151515')`;
+    await sql`INSERT INTO experiments
+      (application_id, id, hypothesis_id, title, status, specification)
+      VALUES (${applicationId}, '17171717-1717-4717-8717-171717171717',
+        '16161616-1616-4616-8616-161616161616', 'Short onboarding', 'won',
+        ${sql.json({ learning: "Activation improved without harming retention." })})`;
   });
 
   afterAll(async () => {
@@ -129,6 +148,17 @@ if (!databaseUrl) {
         failedActions: 1,
       },
       knowledge: { evidenceRecords: 1, activeMemoryRecords: 1 },
+      lifecycle: {
+        observations: 1,
+        opportunities: 1,
+        hypotheses: 1,
+        experiments: { draft: 0, running: 0, concluded: 1 },
+        latestLearning: {
+          experimentTitle: "Short onboarding",
+          experimentStatus: "won",
+          summary: "Activation improved without harming retention.",
+        },
+      },
     });
     expect(snapshot.recentActivity[0]).toMatchObject({
       level: "warn",

@@ -6,6 +6,7 @@ export * from "./company-event-store.js";
 export * from "./dashboard-store.js";
 export * from "./evidence-store.js";
 export * from "./external-action-store.js";
+export * from "./lifecycle-store.js";
 export * from "./migrations.js";
 export * from "./application-store.js";
 export * from "./asset-approval-store.js";
