@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 
-FROM node:22-bookworm-slim AS build
+FROM node:26-trixie-slim AS build
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /workspace
 
-RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
+RUN npm install -g pnpm
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm fetch --frozen-lockfile
 
@@ -17,7 +17,7 @@ RUN PAYLOAD_DATABASE_URL=postgresql://build:build@127.0.0.1/build \
     PAYLOAD_SECRET=build-only-placeholder-value-32-characters \
     ./scripts/build.sh
 
-FROM node:22-bookworm-slim AS server
+FROM node:26-trixie-slim AS server
 ENV NODE_ENV=production \
     LANTERN_HOST=0.0.0.0 \
     LANTERN_PORT=3210
@@ -31,7 +31,15 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:3210/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
 CMD ["node", "packages/server/dist/index.js"]
 
-FROM node:22-bookworm-slim AS cms
+FROM server AS worker
+ENV LANTERN_WORKER_HEALTH_HOST=0.0.0.0 \
+    LANTERN_WORKER_HEALTH_PORT=3212
+EXPOSE 3212
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3212/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+CMD ["node", "packages/agent-runtime/dist/worker.js"]
+
+FROM node:26-trixie-slim AS cms
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     HOSTNAME=0.0.0.0 \
@@ -44,7 +52,7 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=5 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:3211/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
 CMD ["node", "apps/cms/server.js"]
 
-FROM nginx:1.29-alpine AS ui
+FROM nginx:stable-alpine AS ui
 COPY deploy/docker/nginx.conf /etc/nginx/nginx.conf
 COPY --from=build /workspace/packages/ui/dist /usr/share/nginx/html
 EXPOSE 8080

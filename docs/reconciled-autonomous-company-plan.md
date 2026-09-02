@@ -1,0 +1,164 @@
+# Reconciled autonomous-company implementation plan
+
+Status: foundation implemented; external integrations phased
+
+## Purpose
+
+This plan reconciles Lantern's growth-lab implementation with the broader
+autonomous-company research. Lantern is the governed execution plane; OpenSoul
+is the intended company control plane; all departments share contracts, durable
+communication, and persistent memory.
+
+## Decisions
+
+| Concern         | Decision                                                          | Reason                                                             |
+| --------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Domain model    | Canonical JSON Schema with generated TypeScript and Python types  | Adapters and future agents can agree without importing one runtime |
+| Work execution  | Separate TypeScript worker with pg-boss and PostgreSQL            | Durable jobs and atomic enqueue fit the existing VPS stack         |
+| Company control | OpenSoul adapter/fork; Lantern authoritative for execution        | Reuse organization/auth UX without duplicating policy or ledgers   |
+| Authentication  | Maintained OIDC when supplied; otherwise maintained user/password | Avoid writing authentication code                                  |
+| Memory          | PostgreSQL authoritative, Hindsight later as derived index        | Auditability and rebuildability precede semantic convenience       |
+| Models          | `gpt-5-mini` normally; `gpt-5.5` for strategy/quality by default  | Economical routine work with an explicit larger-model tier         |
+| Integrations    | Versioned manifests and bounded adapters                          | Subprojects can evolve without leaking their models into Lantern   |
+| Applications    | Generic records; Spore and Mycologist seeded first                | New applications should be configuration, not source branches      |
+
+Both model names and each tier's reviewed token prices are environment/config
+values. `OPENAI_API_KEY` exists only in the worker environment.
+
+## Phase 1 — shared foundation
+
+Implemented:
+
+- canonical schemas for company, application, evidence, runs, messages,
+  results, actions, memory, and adapters;
+- deterministic TypeScript/Python generation checked during builds;
+- company/application scope, tracing, provenance, schema hashes, and
+  idempotency fields;
+- database migration for companies, runs, messages, memory/outbox, adapter
+  manifests, OpenSoul bindings, and external-action digest metadata.
+
+Acceptance: invalid or unscoped cross-boundary entities are rejected and
+generated artifacts are reproducible.
+
+## Phase 2 — durable communication and marketing worker
+
+Implemented:
+
+- transport-neutral `AgentTransport` and pg-boss implementation;
+- run, initial command, and job inserted in one DB transaction;
+- persisted lifecycle messages, retries/dead letters, cancellation, recovery,
+  and health;
+- application-scoped run create/read/cancel HTTP endpoints;
+- research, strategy, content, quality, ASO, lifecycle, and analytics worker
+  capabilities;
+- application budget reserve/settle around every OpenAI call;
+- worker-only OpenAI key and separate default/large model routing.
+
+Acceptance: an API restart does not own or lose job state; work is queryable
+from the authoritative run record.
+
+## Phase 3 — persistent memory
+
+Implemented foundation:
+
+- policy-enforced PostgreSQL retain, recall, reflect, supersede, invalidate,
+  and rebuild operations;
+- evidence requirements for semantic/decision memory;
+- restricted/raw personal and health data rejection;
+- explicit opt-in for company-wide recall;
+- a derived-memory backend seam and transactional outbox.
+
+Remaining: select and deploy a pinned Hindsight version, implement its outbox
+projector and derived recall/synthesis adapter, and verify a full rebuild after
+index loss.
+
+## Phase 4 — OpenSoul and role-pack adapters
+
+Implemented foundation:
+
+- bounded client for the inspected OpenSoul project API;
+- validated adapter manifests, stable hashes, application override resolution,
+  and ambiguity rejection;
+- guarded, revision-aware skill-source importer;
+- Growth OS retained behind a bounded process adapter.
+
+Remaining external work:
+
+1. Select a Lantern OpenSoul fork, pin it as a submodule, and add a
+   `lantern_worker` adapter with signed service identity, run events/polling,
+   cancellation, cost/evidence reporting, and exact-action-digest approval.
+2. Curate BrandCrew, Pulse CMO, ASO, and other source repositories into
+   Lantern-owned versioned role packs. Reference submodules are permitted, but
+   production consumes only reviewed manifests.
+3. Add an XMPP `AgentTransport` when independent departmental agents require
+   discovery/version pinning. pg-boss remains the local durable executor.
+
+Acceptance: OpenSoul creates a queued Lantern run and never runs model/provider
+work in its HTTP process; no source repository can grant itself capabilities.
+
+## Phase 5 — governed external actions
+
+Partially implemented: the canonical action model and migration support exact
+request digests and reconciliation; Payload publication already uses approval
+and idempotent claim/complete behavior.
+
+Remaining:
+
+- persist each proposed action after deterministic normalization;
+- request and record approval for its exact hash;
+- reject expired, mismatched, cross-application, or policy-invalid approval;
+- recheck budget, controls, and policy immediately before execution;
+- reconcile ambiguous provider outcomes before retrying;
+- add Payload, Fastlane/store, lifecycle, and social-export adapters;
+- keep paid media and automatic social publishing disabled until separately
+  reviewed.
+
+## Phase 6 — complete company
+
+Add engineering, independent review, QA/testing, release, support, operations,
+finance, and legal as role packs/capabilities—not a parallel orchestration
+system. Each uses the same application scope, run/message lifecycle, evidence,
+memory, budget, approval, and external-action protocols.
+
+```mermaid
+flowchart LR
+  evidence[Evidence] --> opportunity[Opportunity]
+  opportunity --> decision[Decision / hypothesis]
+  decision --> run[Durable run]
+  run --> artifact[Draft / code / campaign / release]
+  artifact --> review[Independent quality and policy review]
+  review --> approval[Exact-action approval]
+  approval --> outcome[Execution and measured outcome]
+  outcome --> evidence
+  outcome --> memory[Evidence-backed memory]
+```
+
+## Deployment and utilities
+
+The Dockerfile has separate server and worker targets. Compose starts the
+worker with health checks, read-only filesystem, dropped capabilities, and only
+worker-side OpenAI configuration. Common entrypoints are:
+
+- `scripts/docker-local.sh` — build/start/status/logs/stop local Compose;
+- `scripts/worker-local.sh` — run the worker against configured local services;
+- `scripts/generate-company-model.sh` — regenerate or verify shared types;
+- existing migration, quality, coverage, backup/restore, and VPS scripts.
+
+## Verification gates
+
+- generated schema artifacts match source;
+- typecheck, lint, tests, coverage, build, and diff check pass;
+- real PostgreSQL tests cover migrations, atomic enqueue, concurrent budget
+  limits, memory history, restart recovery, and dead letters;
+- Compose validates and all health checks pass from a clean environment;
+- Spore, Mycologist, and a configured third application cannot read, spend,
+  approve, publish, or retain memory across scope;
+- a mocked complete path survives worker restart and does not duplicate an
+  external action.
+
+## Explicit non-claims
+
+This foundation does not claim that OpenSoul, Hindsight, XMPP, BrandCrew,
+Fastlane, lifecycle, social, or paid-media systems are deployed. Their safety
+seams are prepared; each still requires a pinned upstream, adapter, tests, and
+an operational runbook.

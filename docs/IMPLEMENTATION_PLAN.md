@@ -27,7 +27,7 @@ The first production milestone completes Spore's approval-gated loop before appl
 
 ## Development stack
 
-- **Workspace:** pnpm monorepo, strict TypeScript, ESM, Node.js 22 LTS.
+- **Workspace:** pnpm monorepo, strict TypeScript, ESM, Node.js 26.
 - **Server:** Express 5, Zod contracts, Drizzle ORM, `postgres.js`, Pino, and REST/JSON. No GraphQL or WebSocket runtime is required for the MVP currently implemented.
 - **Authentication:** reuse OpenSoul's Better Auth integration and standard database adapter for email/password sessions; do not implement password hashing, session tokens, or identity protocols in Lantern. Keep the provider boundary compatible with a future OIDC provider when one is configured. Lantern owns only deployment configuration, origin checks, and authorization of authenticated operators.
 - **Operator UI:** React 19 and Vite 6 with a deliberately small fetch-based client and plain CSS. Router, query-cache, and component frameworks are deferred until the UI has enough screens or state complexity to justify them.

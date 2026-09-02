@@ -74,7 +74,7 @@ export type BudgetReservationRequest = z.infer<
 >;
 
 export const BudgetReservationSchema = BudgetReservationRequestSchema.extend({
-  reservationId: z.string().uuid(),
+  reservationId: z.uuid(),
   status: z.enum(["reserved", "settled", "released"]),
   actualCostMicros: MoneyMicrosSchema.nullable(),
 }).strict();

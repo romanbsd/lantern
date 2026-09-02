@@ -2,7 +2,7 @@ name: lantern
 
 services:
   lantern-db:
-    image: postgres:17-alpine
+    image: postgres:18-alpine
     environment:
       POSTGRES_DB: lantern
       POSTGRES_USER: lantern
@@ -18,7 +18,7 @@ services:
     networks: [backend]
 
   payload-db:
-    image: postgres:17-alpine
+    image: postgres:18-alpine
     environment:
       POSTGRES_DB: lantern_payload
       POSTGRES_USER: lantern_payload
@@ -58,12 +58,36 @@ services:
       LANTERN_HOST: 0.0.0.0
       LANTERN_PORT: 3210
       LANTERN_SIGNUP_ENABLED: ${LANTERN_SIGNUP_ENABLED:-false}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY}
-      LANTERN_OPENAI_MODEL: ${LANTERN_OPENAI_MODEL:-}
-      LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS: ${LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS:-}
-      LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS: ${LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS:-}
       PAYLOAD_SERVER_URL: http://cms:3211
       PAYLOAD_API_KEY: ${PAYLOAD_API_KEY:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    networks: [backend]
+
+  worker:
+    build:
+      context: .
+      target: worker
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://lantern:${LANTERN_DB_PASSWORD}@lantern-db:5432/lantern
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY}
+      LANTERN_OPENAI_MODEL: ${LANTERN_OPENAI_MODEL:-gpt-5-mini}
+      LANTERN_OPENAI_LARGE_MODEL: ${LANTERN_OPENAI_LARGE_MODEL:-gpt-5.5}
+      LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS: ${LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS:?Set LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS}
+      LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS: ${LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS:?Set LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS}
+      LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS: ${LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS:?Set LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS}
+      LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS: ${LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS:?Set LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS}
+      LANTERN_OPENAI_MAX_OUTPUT_TOKENS: ${LANTERN_OPENAI_MAX_OUTPUT_TOKENS:-4000}
+      LANTERN_WORKER_HEALTH_HOST: 0.0.0.0
+      LANTERN_WORKER_HEALTH_PORT: 3212
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -109,6 +133,8 @@ services:
       - "${LANTERN_HTTP_PORT:-8080}:8080"
     depends_on:
       server:
+        condition: service_healthy
+      worker:
         condition: service_healthy
       cms:
         condition: service_healthy

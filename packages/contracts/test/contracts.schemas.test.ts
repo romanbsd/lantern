@@ -56,12 +56,12 @@ describe("MoneyMicros schema", () => {
     const decimal = MoneyMicrosSchema.safeParse("12.34");
     expect(decimal.success).toBe(false);
     expect(decimal.error.issues[0]?.path).toEqual([]);
-    expect(decimal.error.issues[0]?.code).toBe("invalid_string");
+    expect(decimal.error.issues[0]?.code).toBe("invalid_format");
 
     const negative = MoneyMicrosSchema.safeParse("-5");
     expect(negative.success).toBe(false);
     expect(negative.error.issues[0]?.path).toEqual([]);
-    expect(negative.error.issues[0]?.code).toBe("invalid_string");
+    expect(negative.error.issues[0]?.code).toBe("invalid_format");
   });
 
   it("rejects values outside PostgreSQL bigint range", () => {
@@ -176,9 +176,7 @@ describe("Opportunity schema", () => {
     expect(opportunity.success).toBe(false);
     if (opportunity.success) return;
     expect(opportunity.error.issues[0]?.path).toEqual(["observationIds"]);
-    expect(opportunity.error.issues[0]?.message).toBe(
-      "Array must contain at least 1 element(s)",
-    );
+    expect(opportunity.error.issues[0]?.code).toBe("too_small");
   });
 });
 
@@ -215,9 +213,7 @@ describe("Experiment schema", () => {
     expect(badAutonomy.success).toBe(false);
     if (badAutonomy.success) return;
     expect(badAutonomy.error.issues[0]?.path).toEqual(["autonomyLevel"]);
-    expect(badAutonomy.error.issues[0]?.message).toBe(
-      'Invalid literal value, expected "L1"',
-    );
+    expect(badAutonomy.error.issues[0]?.code).toBe("invalid_value");
   });
 
   it("accepts only L1 experiments and known statuses", () => {
@@ -257,9 +253,7 @@ describe("Experiment schema", () => {
     expect(withInvalidStatus.success).toBe(false);
     if (withInvalidStatus.success) return;
     expect(withInvalidStatus.error.issues[0]?.path).toEqual(["status"]);
-    expect(withInvalidStatus.error.issues[0]?.message).toBe(
-      "Invalid enum value. Expected 'draft' | 'approved' | 'running' | 'insufficient_data' | 'won' | 'lost' | 'inconclusive' | 'scaled' | 'retired', received 'invalid'",
-    );
+    expect(withInvalidStatus.error.issues[0]?.code).toBe("invalid_value");
   });
 });
 
@@ -291,8 +285,8 @@ describe("Evidence schema", () => {
     expect(
       requiresUntrusted.error.issues.find(
         (issue) => issue.path.join(".") === "untrusted",
-      )?.message,
-    ).toBe("Invalid literal value, expected true");
+      )?.code,
+    ).toBe("invalid_value");
 
     const requiresSha256 = EvidenceReferenceSchema.safeParse({
       ...base,
@@ -310,7 +304,7 @@ describe("Evidence schema", () => {
       requiresSha256.error.issues.find(
         (issue) => issue.path.join(".") === "contentSha256",
       )?.code,
-    ).toBe("invalid_string");
+    ).toBe("invalid_format");
   });
 });
 
@@ -331,7 +325,7 @@ describe("PublishRequest schema", () => {
     expect(missingProject.success).toBe(false);
     if (missingProject.success) return;
     expect(missingProject.error.issues[0]?.path).toEqual(["projectId"]);
-    expect(missingProject.error.issues[0]?.message).toBe("Required");
+    expect(missingProject.error.issues[0]?.code).toBe("invalid_type");
 
     const missingAsset = PublishRequestSchema.safeParse({
       projectId,
@@ -389,9 +383,7 @@ describe("SharedPattern schema", () => {
     expect(missingMinimum.success).toBe(false);
     if (missingMinimum.success) return;
     expect(missingMinimum.error.issues[0]?.path).toEqual(["minimumSampleMet"]);
-    expect(missingMinimum.error.issues[0]?.message).toBe(
-      "Invalid literal value, expected true",
-    );
+    expect(missingMinimum.error.issues[0]?.code).toBe("invalid_value");
 
     const missingProhibited = SharedPatternSchema.safeParse({
       ...base,
@@ -402,9 +394,7 @@ describe("SharedPattern schema", () => {
     expect(missingProhibited.error.issues[0]?.path).toEqual([
       "prohibitedFieldsRemoved",
     ]);
-    expect(missingProhibited.error.issues[0]?.message).toBe(
-      "Invalid literal value, expected true",
-    );
+    expect(missingProhibited.error.issues[0]?.code).toBe("invalid_value");
 
     expect(SharedPatternSchema.safeParse(base).success).toBe(true);
   });

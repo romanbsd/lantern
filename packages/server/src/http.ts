@@ -7,7 +7,7 @@ type SessionResolver = (
 ) => Promise<AuthSession | null>;
 
 const OperatorSchema = z
-  .object({ id: z.string(), email: z.string().email(), name: z.string() })
+  .object({ id: z.string(), email: z.email(), name: z.string() })
   .strict();
 
 export function operatorFrom(response: Response): AuthSession["user"] {

@@ -6,16 +6,14 @@ const PayloadDocSchema = z
   .object({
     id: z.union([z.string(), z.number()]),
     slug: z.string().min(1),
-    publishedAt: z.string().datetime({ offset: true }).optional(),
+    publishedAt: z.iso.datetime({ offset: true }).optional(),
   })
-  .passthrough();
+  .loose();
 type PayloadDoc = z.infer<typeof PayloadDocSchema>;
 
-const PayloadResponseSchema = z.object({ doc: PayloadDocSchema }).passthrough();
+const PayloadResponseSchema = z.object({ doc: PayloadDocSchema }).loose();
 
-const PayloadFindSchema = z
-  .object({ docs: z.array(PayloadDocSchema) })
-  .passthrough();
+const PayloadFindSchema = z.object({ docs: z.array(PayloadDocSchema) }).loose();
 
 export class PayloadPublisher implements Publisher {
   private readonly baseUrl: URL;

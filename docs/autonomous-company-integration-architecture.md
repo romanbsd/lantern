@@ -1,0 +1,1926 @@
+# Autonomous Company & Growth System
+
+## Integration Architecture, Shared Domain Model, Agent Fabric, Memory, Adapters, and Implementation Plan
+
+**Status:** Research architecture; see the reconciled implementation plan\
+**Date:** 2026-09-02\
+**Primary use case:** A self-improving autonomous company that discovers
+demand, designs product changes, develops/tests/releases mobile
+applications, markets them across organic and paid channels, measures
+outcomes, learns, and reallocates resources.\
+**Primary agent transport:** XMPP Agent Gateway / ProtoXEP\
+**Research candidate company control plane:** Paperclip\
+**Recommended derived memory engine:** Hindsight behind a stable Company
+Memory API, with a bake-off against Cognee/Graphiti before hard
+coupling.
+
+> Implementation note: Lantern selected OpenSoul—not Paperclip—as its intended
+> company-facing control plane, pg-boss/PostgreSQL as the first durable local
+> transport, and PostgreSQL as authoritative memory. Hindsight and XMPP remain
+> replaceable future adapters. See
+> [`reconciled-autonomous-company-plan.md`](reconciled-autonomous-company-plan.md).
+
+---
+
+## 1. Executive summary
+
+The system should not be built as one giant multi-agent framework and
+should not make any marketing repository the company runtime. Existing
+projects already provide good implementations of most departmental
+capabilities. The missing work is chiefly integration, shared semantics,
+lifecycle policy, and the closed-loop company intelligence layer.
+
+The proposed architecture has five planes:
+
+1.  **Company/control plane --- Paperclip.** Owns companies, goals,
+    organization, assignments, budgets, approvals, heartbeats,
+    auditability, and agent lifecycle.
+2.  **Agent fabric --- XMPP Agent Gateway.** Owns durable, discoverable,
+    version-pinned agent-to-agent tool invocation. Agents expose
+    business capabilities as typed tools over XMPP.
+3.  **Capability/tool plane --- MCP/REST/native APIs.** Existing systems
+    such as PostHog, GrowthBook, Hindsight, UnifAPI, adport, Postiz, and
+    App Store integrations remain tools/services rather than being
+    unnecessarily converted into peer agents.
+4.  **Company data + memory plane.** An immutable evidence/event store
+    and operational database hold authoritative facts. A self-organizing
+    memory engine derives semantic/episodic knowledge, mental models,
+    and lessons without becoming the system of record.
+5.  **Company intelligence loop.** Connects evidence → opportunities →
+    hypotheses → decisions → execution → outcomes → learning → resource
+    allocation.
+
+Three rules keep the system coherent:
+
+> **All departments share the same basic domain models and
+> identifiers.**
+
+> **Evidence is immutable; derived knowledge is disposable and
+> rebuildable.**
+
+> **LLMs propose and interpret. Deterministic systems validate, measure,
+> enforce policy, calculate statistics, and move money.**
+
+---
+
+## 2. Goals and non-goals
+
+### Goals
+
+The complete loop is:
+
+```text
+market/user signals → demand discovery → opportunity ranking
+→ hypothesis + expected outcome → product/marketing/pricing decision
+→ design → implementation → testing → release
+→ promotion/paid acquisition/ASO → measurement + attribution
+→ statistical evaluation → learning → memory consolidation
+→ portfolio/resource reallocation → repeat
+```
+
+The architecture must support multiple apps, later multiple companies,
+and replacement of individual components without rewriting the whole
+organization.
+
+### Non-goals
+
+Do not initially: - invent another general-purpose agent framework; -
+implement an A/B statistics engine; - implement social integrations
+already covered by Postiz; - implement a multi-network ads API already
+covered by adport; - use an LLM as a ledger, metric calculator,
+statistician, or budget-policy engine; - treat memory as authoritative
+operational state; - let agents silently rewrite shared schemas; -
+permit self-modification directly in production without
+evaluation/promotion gates.
+
+---
+
+## 3. Component roles
+
+### Paperclip --- company control plane
+
+Paperclip models a company as a first-order object and supplies
+organization, goals, task hierarchy, budgets/governance, coordination,
+heartbeats, approvals and multiple execution adapters. Its heartbeat is
+intentionally a protocol rather than an agent runtime.
+
+**Owns:** company/org structure, goals, issues, schedules, approvals,
+budgets/costs, audit, human supervision, agent lifecycle.
+
+**Does not own:** semantic memory, peer capability discovery, analytics,
+experiment statistics, channel APIs.
+
+**Required extension:** an `xmpp_gateway` Paperclip adapter.
+
+Source: https://github.com/PaperclipAI/paperclip
+
+### XMPP Agent Gateway --- agent fabric
+
+The existing ProtoXEP gives agents stable identities, discovery,
+immutable/version-pinned manifests, JSON Schema discovery, invocation,
+task IDs, lifecycle events, cancellation, interactive input, and
+authoritative result recovery.
+
+Canonical caller flow:
+
+```text
+discover gateway → list endpoints → inspect endpoint
+→ pin manifest version/hash → list tools → retrieve schema
+→ validate locally → invoke → persist task ID
+→ consume lifecycle events → recover authoritative result
+```
+
+**Recommendation:** keep this as the canonical peer-agent protocol. Do
+not force every MCP server through XMPP: XMPP is for organizational
+actors; MCP/REST is for capabilities used by those actors.
+
+Source:
+https://raw.githubusercontent.com/romanbsd/xmpp-agent-gateway/refs/heads/master/docs/xmpp-client-guide.md
+
+### Hindsight --- initial memory engine
+
+Hindsight provides `retain`, `recall`, `reflect`, entity/fact
+extraction, temporal/graph retrieval, and mental models. It is a strong
+initial self-organizing memory choice.
+
+Use it for episodic/semantic memory, reflections, mental models and
+relevant-context retrieval. Do not use it as the evidence store,
+operational DB, metric ledger, budget source, or experiment ledger.
+
+Crucially, hide it behind `CompanyMemory`; no business entity should
+contain Hindsight-native identifiers except optional provenance
+metadata.
+
+Sources: - https://github.com/vectorize-io/hindsight -
+https://github.com/vectorize-io/hindsight/blob/main/hindsight-docs/blog/2026-03-04-mcp-agent-memory.md
+
+### Cognee / Graphiti --- memory alternatives
+
+Cognee exposes `remember`, `recall`, `forget`, and `improve`, with
+graph/vector knowledge and an explicit self-improvement direction.
+Graphiti is particularly attractive for temporal truth. Keep both viable
+by stabilizing our own memory interface.
+
+Source: https://github.com/topoteretes/cognee
+
+### nanopm --- product process
+
+nanopm supplies typed product-management state, a maintained wiki,
+adversarial gates, discovery, opportunity ranking, objectives, strategy,
+roadmap, solution comparison, PRDs and delivery handoffs.
+
+Import its skills/process rules into Product agents, but normalize
+outputs to the shared domain model rather than making `.nanopm/wiki`
+authoritative.
+
+Source: https://github.com/nmrtn/nanopm
+
+### PostHog --- behavioral observation
+
+Use PostHog for events, funnels, activation/retention, session evidence,
+surveys, errors and cohorts. Normalize useful observations into
+`Evidence` and `MetricObservation`.
+
+Source: https://github.com/PostHog/mcp
+
+### GrowthBook --- experimentation
+
+Use GrowthBook for feature flags, targeting, rollouts and rigorous
+experiment statistics. Its official MCP keeps competence in skills while
+exposing a generic API capability.
+
+Sources: - https://github.com/growthbook/growthbook -
+https://github.com/growthbook/growthbook-mcp
+
+### UnifAPI Agents --- market sensors
+
+Read-only public-data research for SEO, AI visibility, social listening,
+influencers, competitors, customer language and content opportunities.
+Normalize results to evidence/demand models.
+
+Source: https://github.com/unifapi-agent/agents
+
+### Marketing Agent OS + ASO Skills --- skill libraries
+
+Treat these as versioned skill packs, not services. Maintain a Skill
+Registry recording source commit, license, approved version, owning
+department, eval score and permissions.
+
+Sources: - https://github.com/iamwaqargulzar/Marketing-Agent-OS -
+https://github.com/Eronred/aso-skills
+
+### Postiz --- social execution
+
+Use Postiz as execution infrastructure.
+`Campaign + Creative + Publication` maps through a Postiz adapter to
+platform-specific posts.
+
+Sources: - https://github.com/gitroomhq/postiz-app -
+https://github.com/gitroomhq/postiz-docs
+
+### adport --- paid media execution
+
+Use adport as the normalized paid-media control plane. It covers Google,
+Meta, TikTok, Apple, Microsoft and Reddit and uses preview-first
+policy-guarded writes.
+
+Source: https://github.com/ynnickw/adport
+
+### AppAgent + ASO Connect --- store/release execution
+
+Use their App Store/ASO capabilities through adapters. AppAgent is
+broader and AGPL; ASO Connect is narrower and directly MCP-oriented.
+Keep the company model independent of both.
+
+Sources: - https://github.com/ngo275/app-agent -
+https://github.com/szlaskidaniel/aso-connect
+
+### BrandCrew --- creative process source
+
+Mine niche research, direction, ideation, writing, quality scoring,
+design, repurposing and performance-feedback patterns. Do not use its
+filesystem as company memory.
+
+Source: https://github.com/E-mmanuelM/brandcrew
+
+---
+
+## 4. Overall target architecture
+
+```text
+HUMAN BOARD
+ mission • capital limits • irreversible approvals • policy
+        │
+        ▼
+PAPERCLIP CONTROL PLANE
+ company • org • goals • tasks • budgets • approvals • heartbeats • audit
+        │
+        │ custom xmpp_gateway adapter
+        ▼
+XMPP AGENT GATEWAY / PROTOXEP
+ discovery • schemas • versioning • task lifecycle • result recovery
+        │
+ ┌──────┼───────────┬────────────┬───────────────┐
+ ▼      ▼           ▼            ▼               ▼
+CEO    CPO          CMO       Engineering      QA/Release
+ │      │           │            │               │
+ └──────┴───────────┴────────────┴───────────────┘
+        │ agents use MCP/REST/native tool clients
+        ▼
+PostHog • GrowthBook • UnifAPI • Postiz • adport • ASC/ASO • GitHub/Codex
+        │
+        ▼
+NORMALIZATION ADAPTERS
+        │
+        ▼
+COMPANY DOMAIN / EVIDENCE BUS
+        │
+ ┌──────┴─────────────────┐
+ ▼                        ▼
+Operational DB       Immutable evidence/artifact store
+ └──────────┬─────────────┘
+            ▼
+      COMPANY MEMORY API
+       Hindsight initially
+            │
+            ▼
+ COMPANY INTELLIGENCE LOOP
+ attribute • learn • evaluate • allocate
+            │
+            └──────────────→ Paperclip goals/tasks
+```
+
+---
+
+## 5. Paperclip ↔ XMPP Agent Gateway
+
+### Why both?
+
+Paperclip answers organizational questions: **who, why, budget,
+ownership, approval, wake-up**.
+
+XMPP answers capability/RPC questions: **what tools, exact
+schema/version, invocation, task lifecycle, cancellation, authoritative
+result**.
+
+They are complementary.
+
+### Required `xmpp_gateway` Paperclip adapter
+
+Implement a Paperclip adapter/plugin whose config contains:
+
+```yaml
+adapterType: xmpp_gateway
+gatewayJid: agents.example
+agentJid: cmo@agents.example
+tool: heartbeat.run
+requiredApiVersion: "^1.0.0"
+timeoutSec: 900
+cancelOnPaperclipCancel: true
+```
+
+On Paperclip heartbeat:
+
+1.  resolve/configure endpoint JID;
+2.  `disco#info` endpoint;
+3.  retrieve active manifest;
+4.  pin `(endpoint JID, version, manifest hash)`;
+5.  resolve `heartbeat.run`;
+6.  fetch/verify input schema if cache miss;
+7.  construct `AgentHeartbeatContext`;
+8.  validate locally;
+9.  invoke using a cryptographically random request ID;
+10. persist XMPP task ID against Paperclip run ID;
+11. translate progress to Paperclip run events/comments where useful;
+12. on terminal result, validate output and translate to Paperclip run
+    result;
+13. on lost notifications, recover authoritative task state via IQ;
+14. map Paperclip cancel → XMPP task cancellation.
+
+### Canonical heartbeat tool
+
+Every organizational agent should expose:
+
+```json
+{
+  "name": "heartbeat.run",
+  "input": {
+    "run_id": "string",
+    "company_id": "string",
+    "agent_id": "string",
+    "wake_reason": "scheduled|task|comment|approval|manual|event",
+    "paperclip_task_id": "string|null",
+    "deadline": "date-time|null",
+    "trace_id": "string"
+  }
+}
+```
+
+Output:
+
+```json
+{
+  "status": "completed|blocked|delegated|waiting",
+  "summary": "string",
+  "artifacts": [{ "artifact_id": "...", "type": "...", "uri": "..." }],
+  "created_refs": [
+    { "type": "opportunity|decision|campaign|feature|...", "id": "..." }
+  ],
+  "paperclip_updates_applied": true,
+  "followups": []
+}
+```
+
+The heartbeat is only the wake mechanism. The agent should use
+Paperclip's API to retrieve its actual assignments and update them,
+matching Paperclip's normal heartbeat semantics.
+
+### Agent-to-agent invocation
+
+Agents discover and call one another directly over XMPP for typed
+capabilities, e.g.:
+
+```text
+cpo@agents.example
+  → research@agents.example::demand.research
+  → analyst@agents.example::experiment.evaluate
+  → ux@agents.example::prototype.request
+```
+
+Do not tunnel these through Paperclip issues unless the interaction is
+itself accountable work that should appear in the company work graph.
+
+**Rule:** Paperclip is the work ledger; XMPP is the RPC fabric.
+
+---
+
+## 6. Shared Company Domain Model
+
+This is the most important custom package in the architecture.
+
+Create a versioned repository/package, tentatively:
+
+```text
+company-model/
+  schemas/
+  typescript/
+  python/
+  dart/
+  fixtures/
+  migrations/
+  compatibility/
+```
+
+JSON Schema 2020-12 is canonical. Generate TypeScript/Python/Dart
+models. Every schema has `schema_version`; breaking changes require a
+major version.
+
+### 6.1 Common envelope
+
+Every cross-boundary object uses:
+
+```json
+{
+  "id": "01K...",
+  "type": "evidence",
+  "schema_version": "1.0.0",
+  "company_id": "01K...",
+  "product_id": "01K... or null",
+  "created_at": "2026-09-02T10:00:00Z",
+  "created_by": {
+    "kind": "agent|human|service",
+    "id": "cmo@agents.example"
+  },
+  "trace_id": "01K...",
+  "causation_id": "01K... or null",
+  "correlation_id": "01K... or null",
+  "provenance": []
+}
+```
+
+Use ULIDs by default: sortable, globally generatable, transport-neutral.
+
+### 6.2 Core entities
+
+#### Company
+
+```text
+Company
+- id
+- name
+- mission
+- status
+- base_currency
+- risk_policy_id
+- capital_policy_id
+- paperclip_company_id
+```
+
+#### Product
+
+```text
+Product
+- id
+- company_id
+- name
+- kind: mobile_app|web|service|other
+- lifecycle: idea|validation|beta|live|sunset
+- platforms[]
+- repository_refs[]
+- store_refs[]
+- analytics_refs[]
+- strategic_objectives[]
+```
+
+#### Evidence
+
+The universal observation primitive.
+
+```text
+Evidence
+- id
+- product_id?
+- source_type
+- source_ref
+- observed_at
+- ingested_at
+- subject_refs[]
+- content
+- structured_payload
+- artifact_refs[]
+- reliability
+- freshness_class
+- immutable_hash
+```
+
+Examples: App Store review, Reddit thread, PostHog funnel result,
+session replay reference, competitor price, ad report, support
+transcript, interview, crash cluster.
+
+**Evidence is immutable.** Corrections append new evidence linked by
+`corrects`.
+
+#### DemandSignal
+
+```text
+DemandSignal
+- id
+- evidence_ids[]
+- audience
+- problem
+- intensity
+- frequency
+- trend
+- willingness_to_pay_signal?
+- geography?
+- confidence
+```
+
+#### Opportunity
+
+```text
+Opportunity
+- id
+- title
+- problem_statement
+- audience
+- evidence_ids[]
+- demand_signal_ids[]
+- objective_ids[]
+- impact_estimate
+- confidence
+- urgency
+- strategic_fit
+- status
+- competing_opportunity_ids[]
+```
+
+This is the canonical bridge from marketing/research to Product.
+
+#### Hypothesis
+
+```text
+Hypothesis
+- id
+- opportunity_id?
+- statement
+- mechanism
+- expected_effect
+- metric_id
+- target_delta
+- falsification_condition
+- prior_confidence
+- assumptions[]
+- status
+```
+
+Every meaningful initiative should have a falsifiable hypothesis unless
+explicitly marked operational/mandatory.
+
+#### Decision
+
+```text
+Decision
+- id
+- decision_type
+- question
+- alternatives[]
+- selected_alternative
+- evidence_ids[]
+- hypothesis_ids[]
+- rationale
+- expected_outcomes[]
+- decision_maker
+- approved_by[]
+- reversible
+- review_at?
+- supersedes_decision_id?
+```
+
+This becomes the backbone of company learning.
+
+#### Experiment
+
+```text
+Experiment
+- id
+- hypothesis_id
+- kind: product_ab|campaign|aso|pricing|channel|creative|process
+- external_refs[]
+- variants[]
+- population
+- primary_metric_id
+- guardrail_metric_ids[]
+- start_at
+- end_at?
+- status
+- statistical_method
+- stopping_rule
+```
+
+#### MetricDefinition
+
+```text
+MetricDefinition
+- id
+- name
+- semantic_definition
+- unit
+- aggregation
+- window
+- source
+- source_query_ref
+- direction: higher_better|lower_better|target
+```
+
+Definitions are versioned. Never let two departments use "conversion"
+with different denominators under the same metric ID.
+
+#### MetricObservation
+
+```text
+MetricObservation
+- id
+- metric_definition_id
+- subject_ref
+- period
+- value
+- sample_size?
+- uncertainty?
+- dimensions
+- source_ref
+- evidence_id
+```
+
+#### Outcome
+
+```text
+Outcome
+- id
+- experiment_id?
+- decision_id?
+- initiative_ref
+- metric_observation_ids[]
+- expected_vs_actual[]
+- verdict
+- confidence
+- side_effects[]
+```
+
+#### Learning
+
+```text
+Learning
+- id
+- statement
+- scope
+- evidence_ids[]
+- decision_ids[]
+- experiment_ids[]
+- confidence
+- valid_from
+- valid_to?
+- supersedes_learning_id?
+- applicability_conditions[]
+- memory_ref?
+```
+
+This is the bridge into semantic memory.
+
+#### Feature
+
+```text
+Feature
+- id
+- product_id
+- opportunity_ids[]
+- hypothesis_ids[]
+- title
+- outcome_target
+- spec_artifact_id
+- status
+- github_refs[]
+- flag_ref?
+```
+
+#### Release
+
+```text
+Release
+- id
+- product_id
+- version
+- feature_ids[]
+- commit_sha
+- build_refs[]
+- test_run_refs[]
+- store_submission_refs[]
+- released_at?
+- rollout_state
+```
+
+#### Creative
+
+```text
+Creative
+- id
+- product_id
+- concept
+- audience
+- hook
+- message
+- format
+- artifact_refs[]
+- parent_creative_id?
+- generation
+- quality_scores
+- rights/provenance
+```
+
+#### Campaign
+
+```text
+Campaign
+- id
+- product_id
+- objective
+- audience
+- hypothesis_id?
+- channel
+- creative_ids[]
+- budget_id?
+- experiment_id?
+- start/end
+- external_refs[]
+- status
+```
+
+#### Publication
+
+```text
+Publication
+- id
+- campaign_id
+- creative_id
+- channel
+- account_ref
+- scheduled_at
+- published_at?
+- external_post_ref?
+- status
+```
+
+#### Budget / Allocation
+
+```text
+Budget
+- id
+- scope_ref
+- period
+- currency
+- authorized_amount
+- spent
+- reserved
+- policy_id
+
+AllocationDecision
+- id
+- budget_id
+- alternatives[]
+- selected_allocations[]
+- expected_marginal_returns[]
+- constraints[]
+- model_version
+- decision_id
+```
+
+#### AgentEvaluation
+
+```text
+AgentEvaluation
+- id
+- agent_id
+- task_ref
+- prediction_refs[]
+- outcome_refs[]
+- rubric_version
+- scores
+- cost
+- latency
+- policy_violations[]
+- evaluator
+```
+
+### 6.3 Relationship vocabulary
+
+Use a constrained, versioned relation vocabulary:
+
+```text
+SUPPORTED_BY
+CONTRADICTS
+DERIVED_FROM
+CORRECTS
+SUPERSEDES
+ADDRESSES
+TESTS
+CAUSED_BY
+CONTRIBUTED_TO
+PRODUCED
+SHIPPED_AS
+PROMOTED_BY
+TARGETS
+MEASURED_BY
+ALLOCATED_TO
+OWNED_BY
+DEPENDS_ON
+BLOCKED_BY
+```
+
+Do not let agents invent arbitrary graph edge names. Unknown relations
+can be proposed but require schema review.
+
+---
+
+## 7. Authoritative state vs memory
+
+A self-improving company needs several different persistence classes.
+
+### 7.1 Immutable evidence store
+
+Store raw source payloads and artifacts: - API responses; -
+reviews/posts; - screenshots; - audio/transcripts; - experiment
+exports; - ad reports; - generated creatives; - build/test reports.
+
+Use content hashes and source metadata. Object storage is appropriate
+for large artifacts; relational rows index them.
+
+### 7.2 Operational database
+
+Holds current authoritative state: - products; - opportunities; -
+hypotheses; - decisions; - experiments; - campaigns; - releases; -
+metric definitions; - budgets; - mappings to external systems.
+
+PostgreSQL is sufficient initially.
+
+### 7.3 Memory engine
+
+Memory stores what agents should _remember_, not what the company must
+_prove_.
+
+Memory classes:
+
+```text
+EPISODIC    what happened
+SEMANTIC    what we currently believe
+PROCEDURAL  how we do things
+DECISION    what we chose and why
+DIRECTIVE   durable constraints/policies
+```
+
+### 7.4 Self-organization policy
+
+Every retained memory carries: - source entity/evidence refs; - temporal
+scope; - confidence; - memory class; - product/company scope; -
+sensitivity; - supersession links where known.
+
+Run asynchronous maintenance:
+
+```text
+new evidence
+  → extraction
+  → dedup/entity resolution
+  → episodic memory
+  → pattern detection
+  → semantic consolidation
+  → contradiction/reconciliation
+  → reinforcement/decay
+  → mental-model refresh
+```
+
+Never delete immutable evidence as part of memory decay.
+
+### 7.5 Hindsight bank topology
+
+Recommended initial topology:
+
+```text
+company:{company_id}                 shared company memory
+product:{product_id}                 product-specific memory
+department:{company_id}:marketing    reusable department lessons
+department:{company_id}:product
+agent:{agent_id}                     optional private working memory
+```
+
+Avoid one bank per tiny task; it fragments learning. Avoid one global
+bank for everything; it pollutes retrieval.
+
+Create a `MemoryRouter` that decides: - which banks to recall; - which
+banks receive a learning; - which facts are company-wide vs
+product-local; - which memory classes can propagate upward.
+
+### 7.6 CompanyMemory interface
+
+```text
+retain(memory_input) -> MemoryRef
+recall(query, scope, temporal_context, filters, limit) -> MemoryResult[]
+reflect(question, scope, evidence_refs?) -> Reflection
+supersede(old_ref, new_memory) -> MemoryRef
+invalidate(ref, reason) -> void
+refresh_model(model_id) -> MentalModel
+get_model(model_id) -> MentalModel
+maintenance(scope, policy) -> MaintenanceReport
+```
+
+If Hindsight cannot natively implement an operation, the adapter
+implements it using tags/metadata/tombstones and retrieval filtering.
+This is deliberately stronger than the backend's native API.
+
+### 7.7 Mental models
+
+Maintain a small set of explicit, regenerated company models rather than
+thousands of free-form summaries:
+
+- `company.strategy`
+- `company.capital_allocation`
+- `company.failure_patterns`
+- `product.{id}.audiences`
+- `product.{id}.positioning`
+- `product.{id}.retention_drivers`
+- `product.{id}.acquisition_learnings`
+- `product.{id}.pricing_learnings`
+- `marketing.channel_playbook`
+- `engineering.architecture`
+- `engineering.release_risks`
+
+Mental models are derived caches. They are never evidence.
+
+---
+
+## 8. Event/evidence bus
+
+Use an internal event bus so integrations do not call departments
+directly.
+
+Canonical event envelope:
+
+```json
+{
+  "event_id": "01K...",
+  "event_type": "metric.observed",
+  "event_version": "1.0.0",
+  "occurred_at": "...",
+  "emitted_at": "...",
+  "company_id": "...",
+  "product_id": "...",
+  "producer": "posthog-adapter",
+  "trace_id": "...",
+  "causation_id": "...",
+  "payload": {}
+}
+```
+
+Initial event families:
+
+```text
+evidence.ingested
+demand.signal_detected
+opportunity.created|updated|ranked
+hypothesis.created|invalidated
+decision.made|superseded
+experiment.started|stopped|evaluated
+metric.observed
+feature.planned|implemented|released
+release.started|completed|failed
+creative.created|approved
+campaign.created|launched|paused|completed
+publication.published|failed
+budget.allocated|spent|threshold_reached
+learning.created|superseded
+agent.evaluated
+policy.violation
+```
+
+Kafka is unnecessary initially. PostgreSQL outbox + a worker or
+NATS/Redis Streams is enough. The semantic contract matters more than
+the broker.
+
+---
+
+## 9. Department architecture
+
+### 9.1 Executive layer
+
+**CEO agent** - turns mission/board constraints into objectives; -
+resolves cross-department conflicts; - approves strategy within
+delegated authority; - reviews portfolio outcomes; - delegates
+resource-allocation analysis.
+
+**CFO/Capital agent** - reads actual cash/cost/revenue from
+authoritative systems; - runs deterministic allocation optimizer; -
+produces allocation alternatives; - never fabricates financial state; -
+requires approval above policy thresholds.
+
+**Company Analyst** - joins evidence across products/departments; -
+attributes outcomes; - creates `Outcome`, `Learning`, and
+`AgentEvaluation`; - maintains prediction-vs-actual history.
+
+### 9.2 Product department
+
+Suggested agents: - CPO/Product Director; - Demand Researcher; - Product
+Analyst; - PM; - UX/Product Designer.
+
+Flow:
+
+```text
+UnifAPI + reviews + support + PostHog
+→ Evidence/DemandSignal
+→ Product Research
+→ Opportunity
+→ adversarial challenge
+→ Hypothesis
+→ solution comparison
+→ Decision
+→ Feature/PRD
+→ Engineering handoff
+```
+
+nanopm skills should drive the method, while Company Domain objects
+drive persistence.
+
+### 9.3 Marketing department
+
+Suggested roles: - CMO/Growth Director; - Market Intelligence; -
+Brand/Positioning; - Content Strategist; - Creative Producer; - Social
+Channel Manager; - ASO Manager; - Paid Acquisition Manager; -
+Lifecycle/CRM Manager; - Growth Analyst.
+
+Do not create an agent merely because a skill exists. Prefer a small
+number of durable roles with dynamically loaded skills.
+
+### 9.4 Engineering
+
+Engineering agents can be Codex/other coding runtimes, but
+organizationally they are XMPP endpoints and Paperclip employees.
+
+Expose tools such as:
+
+```text
+implementation.plan
+implementation.execute
+code.review
+test.generate
+test.run
+bug.investigate
+release.prepare
+```
+
+GitHub remains authoritative for commits/PRs/issues where appropriate.
+Company entities reference GitHub objects; they do not duplicate source
+control.
+
+### 9.5 QA and Release
+
+QA consumes Feature + PR/build artifacts and produces TestRun evidence
+and release recommendation.
+
+Release agent: - checks required gates; - verifies version/build; -
+performs staged rollout; - updates store metadata through ASO/store
+adapters; - emits `release.completed`; - triggers launch campaign tasks.
+
+---
+
+## 10. External adapters and seams
+
+Every external adapter follows:
+
+```text
+native external schema
+       ↓
+adapter
+       ↓
+Company Domain Model
+       ↓
+event/evidence bus
+```
+
+and for writes:
+
+```text
+Company intent object
+       ↓
+policy validation
+       ↓
+adapter
+       ↓
+preview/diff
+       ↓
+approval if required
+       ↓
+external mutation
+       ↓
+external reference + evidence
+```
+
+### PostHog adapter
+
+**Reads:** events, insights, funnels, cohorts, survey/session/error
+references.\
+**Writes:** generally avoid agent-created analytics mutations except
+managed definitions.
+
+Outputs: - `MetricObservation` - `Evidence` - anomaly events.
+
+Maintain a mapping table from Company `MetricDefinition.id` to PostHog
+query/insight refs.
+
+### GrowthBook adapter
+
+Maps: - Company `Hypothesis` ↔ GrowthBook experiment hypothesis; -
+Company `Experiment` ↔ GrowthBook experiment; - Company `Feature` ↔
+GrowthBook feature flag; - `MetricDefinition` ↔ GrowthBook metric.
+
+GrowthBook is authoritative for statistical result; Company `Outcome`
+stores the normalized result and source ref.
+
+### UnifAPI adapter
+
+Read-only. Store raw result as Evidence artifact, then create normalized
+signals. Include query parameters, observation timestamp, source
+platform and confidence.
+
+### Postiz adapter
+
+Maps Company `Publication` to Postiz scheduling request. Store returned
+integration/post IDs in `ExternalRef`.
+
+Do not use Postiz's content as the canonical creative. Creative
+artifacts live in company artifact storage; Postiz is distribution.
+
+### adport adapter
+
+Maps Company `Campaign`, `Budget`, `Creative`, audience/targeting and
+optimization intent to adport.
+
+Mandatory safeguards: - preview required; - daily/weekly spend caps; -
+max percent budget increase; - allowed accounts; - allowed countries; -
+prohibited content; - automatic pause thresholds; - idempotency keys; -
+immutable audit record of preview + approved mutation.
+
+### App Store adapter
+
+Initially combine ASO Connect capabilities and/or extracted AppAgent
+capabilities.
+
+Normalize: - app/store IDs; - locales; - metadata versions; - keyword
+sets; - rankings; - submissions; - release status.
+
+Every metadata change should be a `Decision` or approved experiment when
+it is optimization-driven, with before/after snapshot stored as
+evidence.
+
+### Skill adapters
+
+Skills are code/instructions, not company state. Build a skill loader
+that: - pins source commit; - checks license; - runs static
+validation; - declares required tools/permissions; - declares expected
+input/output entity types; - records eval score; - makes only approved
+versions visible to production agents.
+
+---
+
+## 11. Complete closed loops
+
+### Demand → feature → release → marketing → learning
+
+```text
+signals → Evidence/DemandSignal → Opportunity → Hypothesis
+→ solution comparison → Decision → Feature → Paperclip engineering work
+→ implementation/GitHub → QA evidence → Release
+→ GrowthBook experiment → PostHog metrics → Outcome → Learning
+→ CompanyMemory consolidation → launch/positioning implication
+→ Campaign/ASO/Paid execution → acquisition/retention/revenue observations
+→ combined Outcome → capital reallocation
+```
+
+Every arrow carries stable IDs. No agent should infer from prose that a
+campaign belonged to a release.
+
+### Organic content
+
+```text
+demand evidence → content Hypothesis → Creative → quality gate
+→ Campaign → Publication → Postiz → channel metrics
+→ MetricObservations → Outcome → Learning → performance mental model
+→ next hypothesis
+```
+
+### Paid acquisition
+
+```text
+audience/opportunity → acquisition Hypothesis → variants/creatives
+→ deterministic budget policy → adport preview → approval if needed
+→ launch → spend/click/install data → downstream retention/revenue
+→ Outcome → marginal-return estimate → pause/scale/iterate Decision
+```
+
+Do not optimize only CPI; use paid conversion, retention and
+contribution margin when available.
+
+### ASO
+
+```text
+rank/competitor evidence → keyword Opportunity → ASO Hypothesis
+→ metadata variant → store adapter → before/after evidence
+→ ranking/store-conversion observations → Outcome → Learning
+```
+
+### Agent self-improvement
+
+Production agents never directly rewrite themselves:
+
+```text
+action/prediction → AgentEvaluation → pattern
+→ improvement proposal → candidate prompt/skill/policy
+→ offline eval → shadow/canary → comparison → approval → promotion
+```
+
+---
+
+## 12. Company Intelligence Loop
+
+This is the principal custom subsystem.
+
+**Inputs:** opportunities, hypotheses, decisions, outcomes, metrics,
+costs, revenue, agent evaluations, memory/mental models, portfolio
+constraints.
+
+**Outputs:** ranked actions, objective-change proposals, allocations,
+experiments, stop/continue/scale decisions, learnings, agent-improvement
+proposals.
+
+```text
+OBSERVE authoritative outcomes
+→ ATTRIBUTE to initiatives/decisions
+→ LEARN scoped Learning objects
+→ ESTIMATE expected marginal value + uncertainty
+→ ALLOCATE with deterministic constrained optimizer
+→ DECIDE among feasible alternatives
+→ PLAN through Paperclip
+→ EXECUTE through departments
+```
+
+The optimizer enforces total cash, channel min/max, maximum spend-rate
+changes, exploration budget, engineering capacity, risk, runway and
+approval thresholds. LLMs propose candidate actions and interpret
+context; deterministic code performs allocation math.
+
+---
+
+## 13. Agent runtime contract
+
+Every organizational agent uses a shared runtime SDK.
+
+### Startup
+
+1.  connect/authenticate to XMPP;
+2.  expose endpoint and `heartbeat.run`;
+3.  expose role-specific tools;
+4.  initialize Paperclip client;
+5.  initialize Company Domain client;
+6.  initialize CompanyMemory;
+7.  initialize approved MCP/native clients;
+8.  publish readiness.
+
+### Heartbeat
+
+```text
+read Paperclip identity/assignment/budget/approval
+→ recall relevant memory
+→ load current authoritative domain state
+→ select approved skills
+→ perform work
+→ call peer agents over XMPP when judgment/delegation is required
+→ call MCP/native tools for infrastructure
+→ persist domain objects/evidence
+→ update Paperclip
+→ retain only durable learning
+→ return heartbeat result
+```
+
+Context precedence is: **task/goal/policy → authoritative domain objects
+→ current observations → memory → skills → working conversation**.
+Authoritative state wins over conflicting memory.
+
+### Peer calls vs tools
+
+Use XMPP when another organizational actor must exercise judgment or own
+accountable work. Use MCP/native API for deterministic/external
+infrastructure.
+
+---
+
+## 14. XMPP tool taxonomy
+
+Use stable names such as:
+
+```text
+heartbeat.run
+research.demand
+research.competitors
+product.opportunity.evaluate
+product.solution.propose
+product.prd.create
+growth.experiment.propose
+growth.experiment.evaluate
+creative.concept.generate
+creative.asset.produce
+creative.quality.evaluate
+engineering.plan
+engineering.implement
+engineering.review
+qa.test.plan
+qa.test.execute
+qa.release.evaluate
+release.prepare
+release.execute
+finance.allocation.propose
+finance.risk.evaluate
+```
+
+Input/output schemas reference shared Company Domain schemas. XMPP pins
+the API surface; Company Model versions pin object semantics.
+
+---
+
+## 15. Security, governance and autonomy
+
+Each agent gets only required XMPP visibility, MCP servers, scoped
+credentials, tenant/product scope and spend/publish permissions.
+
+Action classes:
+
+```text
+0 read-only observation
+1 internal reversible write
+2 external reversible write
+3 financial/public-impact write
+4 irreversible/high-risk action
+```
+
+Policy maps action class + agent + product + amount + environment to
+autonomous/approval/forbidden.
+
+Every mutating operation uses an idempotency key derived from the
+company intent ID. Material actions record initiator, Paperclip
+task/goal, decision/hypothesis, exact tool/schema version, preview/diff,
+approval, request/response hash, external ref, cost and trace ID.
+
+---
+
+## 16. Observability and memory quality
+
+Use OpenTelemetry across Paperclip adapter, XMPP calls, agent runtime,
+MCP calls, adapters, domain writes and memory operations. Propagate
+`trace_id`.
+
+Operational metrics include heartbeat success, XMPP latency/failure,
+schema mismatch, external API failures, ingestion lag, experiment
+evaluation lag, cost per task/goal, policy rejections and duplicate
+mutation prevention.
+
+Because memory deterioration is a first-class risk, additionally
+track: - episodic count; - semantic compression ratio; - duplicate and
+contradiction rates; - superseded-memory retrieval rate; - current-truth
+and historical-truth accuracy; - irrelevant retrieval rate; - retrieval
+tokens/latency; - mental-model freshness; - maintenance cost/backlog; -
+graph/entity growth.
+
+Maintain a permanent temporal memory regression suite and run it against
+Hindsight, Cognee and Graphiti before hard-coupling.
+
+---
+
+## 17. Schema governance
+
+Create `company-model` with canonical JSON Schema 2020-12 and generated
+TypeScript/Python/Dart types.
+
+Rules: 1. globally unique schema `$id`; 2. every persisted object has
+`schema_version`; 3. additive changes are minor; semantic breaks are
+major; 4. unsupported major versions are rejected; 5. contract tests use
+shared fixtures; 6. agents may propose but not merge schema changes; 7.
+metric definitions and relation vocabulary are governed; 8. external IDs
+use `ExternalRef`, never primary IDs.
+
+`ExternalRef`:
+
+```json
+{
+  "system": "posthog|growthbook|postiz|adport|appstore|github|paperclip|...",
+  "kind": "experiment|post|campaign|issue|...",
+  "external_id": "...",
+  "url": null,
+  "metadata": {}
+}
+```
+
+---
+
+## 18. Adapter layout and rules
+
+Suggested layout:
+
+```text
+company-integrations/
+  paperclip-xmpp/
+  posthog/
+  growthbook/
+  unifapi/
+  postiz/
+  adport/
+  appstore/
+  github/
+  hindsight/
+  cognee/
+  graphiti/
+```
+
+Every adapter has a capability manifest, auth config, native↔company
+mappings, policy hooks, idempotency, contract tests, fixtures, health
+check, rate-limit/retry and dead-letter behavior.
+
+No adapter contains strategy. "Should Meta spend increase?" belongs in
+Company Intelligence. "How do we safely change Meta spend?" belongs in
+adport/adapter.
+
+---
+
+## 19. Artifact model
+
+Large content is stored once and referenced:
+
+```text
+Artifact
+- id
+- type
+- media_type
+- storage_uri
+- sha256
+- size
+- created_by
+- source_refs[]
+- rights/license?
+- metadata
+```
+
+PRDs, screenshots, videos, creatives, transcripts, reports, release
+notes and test output travel as Artifact refs, not blobs copied through
+XMPP, Paperclip and memory.
+
+---
+
+## 20. Failure behavior
+
+- **Agent unavailable:** Paperclip retry/degrade/reassign.
+- **XMPP lifecycle notification lost:** recover authoritative
+  state/result through IQ.
+- **External write timeout:** query external state/idempotency before
+  retrying.
+- **Memory unavailable:** continue from authoritative state; memory is
+  not operational truth.
+- **Memory contradiction:** current authoritative state wins;
+  reconciliation work is emitted.
+- **Experiment service unavailable:** evaluation remains pending; no
+  LLM substitute.
+- **Budget service unavailable:** fail closed for spend increases.
+
+---
+
+## 21. Reuse vs custom work
+
+---
+
+Area Reuse Custom extension
+
+---
+
+Company control Paperclip XMPP adapter, domain
+refs
+
+Agent RPC XMPP Agent Gateway shared runtime SDK
+
+Memory Hindsight initially CompanyMemory
+facade/lifecycle
+
+Product process nanopm domain normalization
+
+Analytics PostHog metric/evidence adapter
+
+Experiments GrowthBook domain mapping
+
+Market sensing UnifAPI evidence normalization
+
+Social Postiz Publication adapter
+
+Paid ads adport policy + attribution
+
+ASO/release ASO Connect/AppAgent common store adapter
+capabilities
+
+Marketing skills Marketing Agent OS skill registry/evals
+
+ASO skills ASO Skills skill registry/evals
+
+Creative BrandCrew patterns Creative/Campaign
+workflow
+
+Development Codex/GitHub org/QA/release seams
+
+Intelligence existing algorithms **Company Intelligence
+Loop**
+
+Semantics --- **Company Domain
+Model**
+
+Evidence --- **Evidence Store +
+Bus**
+-----------------------------------------------------------------------
+
+The three bold custom areas are the strategic core.
+
+---
+
+## 22. Implementation sequence
+
+### Phase 0 --- foundations
+
+1.  Create `company-model`.
+2.  Define IDs, envelopes, ExternalRef and Artifact.
+3.  Implement Evidence, Opportunity, Hypothesis, Decision, Experiment,
+    MetricDefinition/Observation, Outcome, Learning, Feature, Release,
+    Creative, Campaign and Budget.
+4.  Generate TS/Python/Dart clients.
+5.  Set up Postgres + object storage + outbox/event worker.
+6.  Add OpenTelemetry conventions.
+
+**Exit:** two dummy services exchange versioned Company objects and pass
+contract tests.
+
+### Phase 1 --- Paperclip + agent fabric
+
+1.  Deploy Paperclip and XMPP Agent Gateway.
+2.  Build organizational agent SDK.
+3.  Implement `heartbeat.run`.
+4.  Implement Paperclip `xmpp_gateway` adapter.
+5.  Implement run/task/cancel/progress mapping.
+6.  Test lost-notification recovery.
+7.  Create CEO/CPO/CMO/Engineer dummy agents.
+
+**Exit:** Paperclip assigns work to an XMPP agent; it calls a peer
+agent; result/audit return correctly.
+
+### Phase 2 --- memory
+
+1.  Implement CompanyMemory.
+2.  Add Hindsight adapter and bank topology.
+3.  Add recall-on-task-start and durable-learning retention.
+4.  Add mental models and supersession/tombstone layer.
+5.  Build temporal memory regression harness.
+6.  Run Hindsight/Cognee/Graphiti bake-off before large-scale ingestion.
+
+**Exit:** historical changes do not pollute current-truth probes.
+
+### Phase 3 --- observation/product discovery
+
+1.  PostHog adapter.
+2.  UnifAPI adapter.
+3.  App review/support ingestion.
+4.  Evidence/DemandSignal normalization.
+5.  Adapt nanopm discovery/opportunity/strategy skills.
+6.  Create Product Research/CPO agents.
+
+**Exit:** real signals automatically produce evidence-backed ranked
+opportunities; feature work requires a falsifiable hypothesis/decision.
+
+### Phase 4 --- engineering/QA/release
+
+1.  GitHub integration.
+2.  Codex engineering agents.
+3.  Feature→implementation handoff.
+4.  QA agent/test evidence.
+5.  release gates.
+6.  App Store adapter.
+7.  staged release.
+
+**Exit:** approved Feature flows through PR, QA and beta/release with
+preserved links.
+
+### Phase 5 --- experimentation
+
+1.  GrowthBook adapter.
+2.  metric registry.
+3.  product experiment lifecycle.
+4.  Outcome/Learning generation.
+5.  PostHog/GrowthBook reconciliation.
+
+**Exit:** shipped feature automatically yields statistically grounded
+Outcome and Learning.
+
+### Phase 6 --- organic growth
+
+1.  Import selected Marketing Agent OS and ASO skills.
+2.  Adapt BrandCrew creative workflow.
+3.  Postiz adapter.
+4.  content experiments.
+5.  social metrics ingestion.
+
+**Exit:** evidence → content hypothesis → publish → measured outcome →
+learning is automatic.
+
+### Phase 7 --- paid acquisition
+
+1.  adport integration.
+2.  spend policies.
+3.  campaign/creative mapping.
+4.  attribution.
+5.  constrained optimizer.
+6.  approval tiers.
+7.  canary budgets.
+
+**Exit:** system autonomously runs a bounded paid experiment and
+physically cannot exceed policy.
+
+### Phase 8 --- company intelligence
+
+1.  cross-domain attribution.
+2.  prediction-vs-actual evaluation.
+3.  AgentEvaluation.
+4.  marginal-value estimates.
+5.  portfolio allocation.
+6.  objective revision proposals.
+7.  self-improvement candidate/eval pipeline.
+
+**Exit:** company reallocates a bounded budget from a losing initiative
+to a stronger one based on authoritative outcomes and records why.
+
+---
+
+## 23. Recommended initial organization
+
+Start smaller than the final conceptual org:
+
+```text
+CEO
+├── CPO
+│   ├── Product Research/Analyst
+│   └── PM/UX
+├── CTO
+│   ├── Engineer
+│   └── QA/Release
+├── CMO
+│   ├── Market/Growth Analyst
+│   ├── Creative/Content
+│   └── Channel Manager
+└── CFO/Capital Analyst
+```
+
+Agents dynamically load skills. Do not create 100 permanent micro-agents
+merely because CompanyOS/Marketing Agent OS contains 100 roles/skills.
+
+---
+
+## 24. Key design decisions to lock early
+
+### Decision A --- XMPP stays the peer-agent fabric
+
+**Recommendation: yes.** The gateway's discovery, immutable manifest
+pinning, schema verification, task IDs, cancellation and authoritative
+recovery are valuable properties for a distributed autonomous
+organization.
+
+A "better way" would need to preserve those properties while adding
+clear benefits. Paperclip HTTP callbacks and MCP do not replace the same
+layer: Paperclip is orchestration; MCP is primarily agent-to-tool.
+Therefore the clean architecture is **Paperclip → XMPP agents →
+MCP/native tools**.
+
+### Decision B --- shared domain model is mandatory
+
+No direct PostHog object should be passed to Product, no Postiz object
+to Analytics, no GrowthBook object to CEO. Normalize at seams.
+
+### Decision C --- Hindsight is replaceable
+
+Use it first if desired, but only through CompanyMemory. The bake-off
+can change the backend without changing agents.
+
+### Decision D --- evidence is immutable
+
+Memory consolidation, decay and self-organization are safe only because
+source evidence remains reconstructable.
+
+### Decision E --- every initiative is traceable
+
+A material action should trace:
+
+```text
+Company Goal
+→ Opportunity
+→ Hypothesis
+→ Decision
+→ Initiative/Feature/Campaign
+→ Experiment
+→ MetricObservations
+→ Outcome
+→ Learning
+→ next Decision
+```
+
+### Decision F --- self-improvement is evaluated deployment
+
+Agents can propose new skills/prompts/policies; a separate pipeline
+evaluates and promotes them. No uncontrolled recursive production
+rewriting.
+
+---
+
+## 25. Open questions / research items
+
+These should be answered during implementation rather than guessed now:
+
+1.  **Hindsight vs Cognee vs Graphiti:** run the long-horizon benchmark.
+2.  **PostHog + GrowthBook overlap:** start with both only if
+    GrowthBook's statistical/flag capabilities materially improve the
+    desired experiment workflow.
+3.  **AppAgent licensing boundary:** because AppAgent is AGPL, decide
+    whether to run it as an isolated service, reimplement only
+    API-facing functionality, or rely more heavily on ASO Connect/native
+    App Store Connect APIs.
+4.  **Postiz licensing/deployment:** review the current license and
+    desired modification/deployment model before coupling internal code.
+5.  **Attribution:** define a pragmatic mobile attribution approach and
+    canonical install/revenue identity before autonomous spend scales.
+6.  **Google Play:** AppAgent states Google Play is forthcoming; a
+    first-class Google Play Console adapter will likely be needed.
+7.  **Creative generation:** select concrete image/video generation
+    providers separately from the creative-agent process.
+8.  **Lifecycle messaging:** add email/push/in-app execution providers
+    when a product has enough active users to justify them.
+9.  **Accounting:** later connect the company budget/cost layer to the
+    existing accounting engine rather than letting Paperclip become the
+    financial ledger.
+10. **Secrets:** select a secret manager and implement
+    short-lived/scoped credentials where providers permit it.
+
+---
+
+## 26. Testing strategy
+
+### Contract tests
+
+Every adapter must pass shared model fixtures and schema-version tests.
+
+### Golden workflow tests
+
+Maintain deterministic scenarios: - demand signal becomes feature; -
+feature experiment loses; - feature experiment wins; - social campaign
+wins views but loses paid conversion; - paid campaign exceeds CPA
+guardrail and pauses; - ASO change deteriorates rank and rolls back; -
+stale memory conflicts with current product state; - external mutation
+times out but actually succeeded; - XMPP progress notification is
+lost; - agent attempts action above authority.
+
+### Simulation
+
+Before granting real spend/publication authority, run weeks of simulated
+company time against synthetic external adapters.
+
+### Canary autonomy
+
+Increase authority gradually:
+
+```text
+read-only
+→ draft-only
+→ execute with approval
+→ autonomous tiny budget
+→ autonomous bounded budget
+→ broader autonomy after demonstrated reliability
+```
+
+---
+
+## 27. Suggested repositories
+
+```text
+company-model                 canonical schemas/generated types
+company-core                  DB, evidence, event bus, policy, intelligence
+company-agent-sdk             XMPP + Paperclip + memory + skill runtime
+company-integrations          external adapters
+company-memory                CompanyMemory facade + backend adapters
+company-skills                curated/pinned approved skill packs
+company-evals                 agent + memory + workflow evaluation suites
+company-infra                 deployment/observability/secrets
+```
+
+Avoid a monorepo containing forks of every upstream project. Integrate
+upstream services at stable boundaries.
+
+---
+
+## 28. Minimal vertical slice
+
+The first useful end-to-end proof should be one real mobile app and one
+narrow loop:
+
+```text
+UnifAPI/app reviews
+→ Evidence
+→ Product Research
+→ Opportunity
+→ CPO Decision
+→ Paperclip Feature task
+→ Codex Engineer
+→ QA
+→ beta/release
+→ PostHog
+→ Outcome/Learning
+→ Hindsight
+→ CMO
+→ one Postiz campaign
+→ measured acquisition
+```
+
+Do **not** start with paid ads. Add adport after the
+evidence/decision/outcome chain is trustworthy.
+
+Success means you can click any final metric and walk backward through
+the exact campaign/release/feature/decision/hypothesis/evidence that
+caused the company to act.
+
+---
+
+## 29. Definition of "self-improving"
+
+The system is not self-improving merely because agents remember things
+or rewrite prompts.
+
+It is self-improving when:
+
+1.  it makes explicit predictions before actions;
+2.  outcomes are measured independently;
+3.  predictions are compared with reality;
+4.  reusable learnings are consolidated with scope/conditions;
+5.  obsolete beliefs are superseded;
+6.  future decisions retrieve applicable learnings;
+7.  agent/skill versions are evaluated on repeated outcomes;
+8.  resources move toward higher expected marginal value;
+9.  the system preserves exploration rather than greedily exploiting one
+    local optimum;
+10. performance remains stable or improves as memory volume and company
+    age increase.
+
+---
+
+## 30. Final recommendation
+
+Build around **three custom contracts**, not around one giant custom
+platform:
+
+1.  **Company Domain Model** --- shared semantics across every
+    department and adapter.
+2.  **CompanyMemory** --- stable self-organizing memory contract with
+    Hindsight as the first backend, but replaceable.
+3.  **Company Intelligence Loop** --- evidence/outcome attribution,
+    learning, evaluation and resource allocation.
+
+Use **Paperclip** as the organizational control plane and **XMPP Agent
+Gateway** as the agent-to-agent fabric. This is preferable to replacing
+XMPP with Paperclip HTTP or MCP because the layers have different
+responsibilities.
+
+Use existing operational systems as tools: - PostHog for behavior; -
+GrowthBook for experiments; - UnifAPI for external intelligence; -
+Postiz for social execution; - adport for paid media; - ASO
+Connect/AppAgent capabilities for App Store operations; - GitHub/Codex
+for engineering; - Hindsight initially for memory.
+
+Use existing repositories such as nanopm, Marketing Agent OS, ASO Skills
+and BrandCrew primarily as **process/skill sources**, with their outputs
+translated into shared domain entities.
+
+The resulting system is not a "crew of marketing bots." It is an
+event-driven autonomous company in which every actor shares the same
+concepts, every important action is causally traceable, external systems
+remain replaceable, and memory can reorganize itself without becoming
+the source of truth.
+
+---
+
+## 31. Primary source index
+
+- XMPP Agent Gateway client guide:
+  https://raw.githubusercontent.com/romanbsd/xmpp-agent-gateway/refs/heads/master/docs/xmpp-client-guide.md
+- Paperclip: https://github.com/PaperclipAI/paperclip
+- Paperclip adapters:
+  https://github.com/paperclipai/paperclip/blob/master/docs/adapters/overview.md
+- Paperclip heartbeat protocol:
+  https://github.com/paperclipai/paperclip/blob/master/docs/guides/agent-developer/heartbeat-protocol.md
+- Hindsight: https://github.com/vectorize-io/hindsight
+- Hindsight MCP/memory overview:
+  https://github.com/vectorize-io/hindsight/blob/main/hindsight-docs/blog/2026-03-04-mcp-agent-memory.md
+- Cognee: https://github.com/topoteretes/cognee
+- nanopm: https://github.com/nmrtn/nanopm
+- PostHog MCP: https://github.com/PostHog/mcp
+- GrowthBook: https://github.com/growthbook/growthbook
+- GrowthBook MCP: https://github.com/growthbook/growthbook-mcp
+- UnifAPI Agents: https://github.com/unifapi-agent/agents
+- Marketing Agent OS:
+  https://github.com/iamwaqargulzar/Marketing-Agent-OS
+- ASO Skills: https://github.com/Eronred/aso-skills
+- Postiz: https://github.com/gitroomhq/postiz-app
+- Postiz docs/API: https://github.com/gitroomhq/postiz-docs
+- adport: https://github.com/ynnickw/adport
+- AppAgent: https://github.com/ngo275/app-agent
+- ASO Connect: https://github.com/szlaskidaniel/aso-connect
+- BrandCrew: https://github.com/E-mmanuelM/brandcrew

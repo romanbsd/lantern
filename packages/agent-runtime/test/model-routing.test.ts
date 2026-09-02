@@ -1,0 +1,26 @@
+import { describe, expect, it } from "vitest";
+import {
+  marketingCapabilities,
+  modelClassForMarketingCapability,
+} from "../src/model-routing.js";
+
+describe("marketing model routing", () => {
+  it("uses the large tier only for judgment-heavy strategy and quality work", () => {
+    expect(
+      Object.fromEntries(
+        marketingCapabilities.map((capability) => [
+          capability,
+          modelClassForMarketingCapability(capability),
+        ]),
+      ),
+    ).toEqual({
+      "marketing.research": "default",
+      "marketing.strategy": "large",
+      "marketing.content": "default",
+      "marketing.quality": "large",
+      "marketing.aso": "default",
+      "marketing.lifecycle": "default",
+      "marketing.analytics": "default",
+    });
+  });
+});

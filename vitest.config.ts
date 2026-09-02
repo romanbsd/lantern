@@ -15,12 +15,23 @@ export default defineConfig({
         "packages/db/src/client.ts",
         "packages/db/src/migrate-cli.ts",
         "packages/db/src/schema.ts",
+        "packages/company-model/src/generated.ts",
+        "packages/agent-runtime/src/worker.ts",
+        "packages/agent-runtime/src/marketing.ts",
+        "packages/agent-runtime/src/store.ts",
+        "packages/agent-runtime/src/transport.ts",
+        "packages/memory/src/types.ts",
         // This store is exercised by the real-PostgreSQL suite. Include it in
         // coverage whenever that suite is enabled rather than grading its SQL
         // branches against a skipped integration test.
         ...(process.env.TEST_DATABASE_URL
           ? []
-          : ["packages/db/src/budget-store.ts"]),
+          : [
+              "packages/db/src/budget-store.ts",
+              "packages/db/src/run-store.ts",
+              "packages/memory/src/postgres-memory.ts",
+              "packages/agent-runtime/src/pg-boss-transport.ts",
+            ]),
       ],
       thresholds: {
         lines: 85,

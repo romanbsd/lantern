@@ -2,6 +2,7 @@ import {
   bigint,
   boolean,
   check,
+  doublePrecision,
   foreignKey,
   index,
   integer,
@@ -66,11 +67,65 @@ export const assetStatus = pgEnum("asset_status", [
   "published",
   "retired",
 ]);
+export const agentRunStatus = pgEnum("agent_run_status", [
+  "queued",
+  "running",
+  "waiting",
+  "completed",
+  "failed",
+  "cancelled",
+  "dead_letter",
+]);
+export const agentMessageKind = pgEnum("agent_message_kind", [
+  "command",
+  "progress",
+  "result",
+  "failure",
+  "cancel",
+  "input_request",
+  "input_response",
+]);
+export const memoryClass = pgEnum("memory_class", [
+  "episodic",
+  "semantic",
+  "procedural",
+  "decision",
+  "directive",
+]);
+export const memoryScope = pgEnum("memory_scope", [
+  "company",
+  "application",
+  "department",
+  "agent",
+]);
+export const dataSensitivity = pgEnum("data_sensitivity", [
+  "public",
+  "internal",
+  "confidential",
+  "restricted",
+]);
+
+export const companies = pgTable("companies", {
+  id: uuid("id").primaryKey(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  status: text("status").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
 
 export const projects = pgTable(
   "projects",
   {
     id: uuid("id").primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .default("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+      .references(() => companies.id, { onDelete: "restrict" }),
     slug: text("slug").notNull().unique(),
     name: text("name").notNull(),
     status: projectStatus("status").notNull(),
@@ -78,6 +133,7 @@ export const projects = pgTable(
       mode: "bigint",
     }).notNull(),
     timezone: text("timezone").notNull().default("UTC"),
+    openSoulProjectId: text("opensoul_project_id"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -90,6 +146,9 @@ export const projects = pgTable(
       "projects_budget_nonnegative",
       sql`${table.defaultMonthlyBudgetMicros} >= 0`,
     ),
+    uniqueIndex("projects_opensoul_project_unique")
+      .on(table.companyId, table.openSoulProjectId)
+      .where(sql`${table.openSoulProjectId} IS NOT NULL`),
   ],
 );
 
@@ -392,9 +451,14 @@ export const externalActions = pgTable(
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
     id: uuid("id").notNull().defaultRandom(),
+    runId: uuid("run_id"),
+    approvalId: uuid("approval_id"),
     actionType: text("action_type").notNull(),
+    riskClass: integer("risk_class").notNull().default(3),
+    request: jsonb("request").notNull().default({}),
     idempotencyKey: text("idempotency_key").notNull(),
     requestSha256: text("request_sha256").notNull(),
+    approvedRequestSha256: text("approved_request_sha256"),
     status: text("status").notNull(),
     response: jsonb("response"),
     lastErrorCode: text("last_error_code"),
@@ -413,6 +477,229 @@ export const externalActions = pgTable(
     check(
       "external_actions_sha256",
       sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "external_actions_approval_digest_match",
+      sql`${table.approvedRequestSha256} IS NULL OR ${table.approvedRequestSha256} = ${table.requestSha256}`,
+    ),
+    check(
+      "external_actions_risk_class",
+      sql`${table.riskClass} BETWEEN 0 AND 4`,
+    ),
+  ],
+);
+
+export const agentRuns = pgTable(
+  "agent_runs",
+  {
+    id: uuid("id").primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    parentRunId: uuid("parent_run_id"),
+    role: text("role").notNull(),
+    capability: text("capability").notNull(),
+    status: agentRunStatus("status").notNull().default("queued"),
+    input: jsonb("input").notNull(),
+    output: jsonb("output"),
+    error: jsonb("error"),
+    idempotencyKey: text("idempotency_key").notNull(),
+    queueJobId: uuid("queue_job_id"),
+    traceId: uuid("trace_id").notNull(),
+    causationId: uuid("causation_id"),
+    correlationId: uuid("correlation_id"),
+    requestedByKind: text("requested_by_kind").notNull(),
+    requestedById: text("requested_by_id").notNull(),
+    attemptCount: integer("attempt_count").notNull().default(0),
+    cancelRequestedAt: timestamp("cancel_requested_at", {
+      withTimezone: true,
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      name: "agent_runs_parent_fk",
+      columns: [table.parentRunId],
+      foreignColumns: [table.id],
+    }).onDelete("set null"),
+    unique("agent_runs_application_idempotency_unique").on(
+      table.applicationId,
+      table.capability,
+      table.idempotencyKey,
+    ),
+    index("agent_runs_application_status_idx").on(
+      table.applicationId,
+      table.status,
+      table.createdAt,
+    ),
+    index("agent_runs_parent_idx").on(table.parentRunId),
+  ],
+);
+
+export const agentMessages = pgTable(
+  "agent_messages",
+  {
+    id: uuid("id").primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: "cascade" }),
+    sender: text("sender").notNull(),
+    recipient: text("recipient").notNull(),
+    kind: agentMessageKind("kind").notNull(),
+    capability: text("capability").notNull(),
+    payload: jsonb("payload").notNull(),
+    schemaRef: text("schema_ref").notNull(),
+    schemaHash: text("schema_hash").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    sequence: bigint("sequence", { mode: "number" }).notNull(),
+    deadline: timestamp("deadline", { withTimezone: true }),
+    replyTo: uuid("reply_to"),
+    traceId: uuid("trace_id").notNull(),
+    causationId: uuid("causation_id"),
+    correlationId: uuid("correlation_id"),
+    createdByKind: text("created_by_kind").notNull(),
+    createdById: text("created_by_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: "agent_messages_reply_to_fk",
+      columns: [table.replyTo],
+      foreignColumns: [table.id],
+    }).onDelete("set null"),
+    unique("agent_messages_run_sequence_unique").on(
+      table.runId,
+      table.sequence,
+    ),
+    unique("agent_messages_idempotency_unique").on(
+      table.runId,
+      table.idempotencyKey,
+    ),
+    check(
+      "agent_messages_schema_hash",
+      sql`${table.schemaHash} ~ '^[a-f0-9]{64}$'`,
+    ),
+    index("agent_messages_run_created_idx").on(table.runId, table.createdAt),
+  ],
+);
+
+export const memoryRecords = pgTable(
+  "memory_records",
+  {
+    id: uuid("id").primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    applicationId: uuid("application_id").references(() => projects.id, {
+      onDelete: "cascade",
+    }),
+    memoryClass: memoryClass("memory_class").notNull(),
+    scope: memoryScope("scope").notNull(),
+    scopeId: text("scope_id"),
+    sensitivity: dataSensitivity("sensitivity").notNull(),
+    content: text("content").notNull(),
+    confidence: doublePrecision("confidence").notNull(),
+    validFrom: timestamp("valid_from", { withTimezone: true }).notNull(),
+    validUntil: timestamp("valid_until", { withTimezone: true }),
+    evidenceIds: uuid("evidence_ids").array().notNull().default([]),
+    provenance: jsonb("provenance").notNull().default([]),
+    supersedesId: uuid("supersedes_id"),
+    invalidatedAt: timestamp("invalidated_at", { withTimezone: true }),
+    invalidationReason: text("invalidation_reason"),
+    traceId: uuid("trace_id").notNull(),
+    causationId: uuid("causation_id"),
+    correlationId: uuid("correlation_id"),
+    createdByKind: text("created_by_kind").notNull(),
+    createdById: text("created_by_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: "memory_records_supersedes_fk",
+      columns: [table.supersedesId],
+      foreignColumns: [table.id],
+    }).onDelete("restrict"),
+    check(
+      "memory_records_confidence",
+      sql`${table.confidence} BETWEEN 0 AND 1`,
+    ),
+    check(
+      "memory_records_scope_application",
+      sql`(${table.scope} = 'company' AND ${table.applicationId} IS NULL) OR (${table.scope} <> 'company' AND ${table.applicationId} IS NOT NULL)`,
+    ),
+    uniqueIndex("memory_records_one_superseder")
+      .on(table.supersedesId)
+      .where(sql`${table.supersedesId} IS NOT NULL`),
+    index("memory_records_recall_idx").on(
+      table.companyId,
+      table.applicationId,
+      table.scope,
+      table.scopeId,
+      table.memoryClass,
+      table.validFrom,
+    ),
+  ],
+);
+
+export const memoryOutbox = pgTable(
+  "memory_outbox",
+  {
+    id: bigint("id", { mode: "number" }).generatedAlwaysAsIdentity(),
+    memoryId: uuid("memory_id").references(() => memoryRecords.id, {
+      onDelete: "cascade",
+    }),
+    operation: text("operation").notNull(),
+    payload: jsonb("payload").notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+    attemptCount: integer("attempt_count").notNull().default(0),
+    lastError: text("last_error"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.id] }),
+    index("memory_outbox_pending_idx").on(table.createdAt, table.id),
+  ],
+);
+
+export const adapterManifests = pgTable(
+  "adapter_manifests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    adapterId: text("adapter_id").notNull(),
+    adapterVersion: text("adapter_version").notNull(),
+    applicationId: uuid("application_id").references(() => projects.id, {
+      onDelete: "cascade",
+    }),
+    manifest: jsonb("manifest").notNull(),
+    manifestSha256: text("manifest_sha256").notNull(),
+    enabled: boolean("enabled").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "adapter_manifests_sha256",
+      sql`${table.manifestSha256} ~ '^[a-f0-9]{64}$'`,
     ),
   ],
 );

@@ -12,7 +12,7 @@ Requirements: Docker with Compose v2.
 
 On the first run, the script creates `.env.compose` from `.env.compose.example`, builds the images, starts the databases and services, waits for health checks, and serves the operator console at <http://localhost:8080>.
 
-The generated file contains development placeholders. Replace `OPENAI_API_KEY` before exercising model actions, and replace every secret before exposing the stack beyond local development. Lantern reads the OpenAI key only from the server process environment.
+The generated file contains development placeholders. Configure reviewed per-model pricing and replace `OPENAI_API_KEY` before exercising model actions; replace every secret before exposing the stack beyond local development. Routine work defaults to `gpt-5-mini`; strategy and quality default to `gpt-5.5`. Both are overridable. Lantern reads the key only from the worker environment; the HTTP server never receives it.
 
 Common operations:
 
@@ -20,12 +20,22 @@ Common operations:
 ./scripts/docker-local.sh status
 ./scripts/docker-local.sh logs
 ./scripts/docker-local.sh logs server
+./scripts/docker-local.sh logs worker
 ./scripts/docker-local.sh down
 ```
 
 `down` preserves the PostgreSQL volumes. To use a different environment file or Compose project name, set `LANTERN_COMPOSE_ENV_FILE` or `LANTERN_COMPOSE_PROJECT`.
 
-For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The implementation scope and current acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
+For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
+
+Useful development entrypoints:
+
+```sh
+./scripts/worker-local.sh
+./scripts/generate-company-model.sh check
+./scripts/migrate.sh
+./scripts/quality.sh
+```
 
 ## Development checks
 

@@ -1,0 +1,649 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lantern.local/schemas/company/1.0.0",
+  "title": "CompanyEntity",
+  "description": "Canonical cross-boundary entities for Lantern's autonomous company.",
+  "oneOf": [
+    { "$ref": "#/$defs/Company" },
+    { "$ref": "#/$defs/Application" },
+    { "$ref": "#/$defs/Evidence" },
+    { "$ref": "#/$defs/Run" },
+    { "$ref": "#/$defs/AgentMessage" },
+    { "$ref": "#/$defs/ExternalAction" },
+    { "$ref": "#/$defs/MemoryRecord" },
+    { "$ref": "#/$defs/AdapterManifest" }
+  ],
+  "$defs": {
+    "Uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "Actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "enum": ["human", "agent", "service"] },
+        "id": { "type": "string", "minLength": 1, "maxLength": 200 }
+      }
+    },
+    "Provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source", "observedAt", "contentSha256"],
+      "properties": {
+        "kind": { "enum": ["evidence", "upstream", "model", "tool", "human"] },
+        "source": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "observedAt": { "type": "string", "format": "date-time" },
+        "contentSha256": { "$ref": "#/$defs/Sha256" },
+        "revision": { "type": ["string", "null"], "maxLength": 200 }
+      }
+    },
+    "EnvelopeFields": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "schemaVersion",
+        "companyId",
+        "applicationId",
+        "createdAt",
+        "createdBy",
+        "traceId",
+        "causationId",
+        "correlationId",
+        "provenance"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/Uuid" },
+        "type": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "schemaVersion": { "const": "1.0.0" },
+        "companyId": { "$ref": "#/$defs/Uuid" },
+        "applicationId": {
+          "oneOf": [{ "$ref": "#/$defs/Uuid" }, { "type": "null" }]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "$ref": "#/$defs/Actor" },
+        "traceId": { "$ref": "#/$defs/Uuid" },
+        "causationId": {
+          "oneOf": [{ "$ref": "#/$defs/Uuid" }, { "type": "null" }]
+        },
+        "correlationId": {
+          "oneOf": [{ "$ref": "#/$defs/Uuid" }, { "type": "null" }]
+        },
+        "provenance": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Provenance" },
+          "maxItems": 1000
+        }
+      }
+    },
+    "Company": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "slug", "status"],
+          "properties": {
+            "id": true,
+            "type": { "const": "company" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": { "type": "null" },
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "slug": {
+              "type": "string",
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "status": { "enum": ["active", "paused", "retired"] }
+          }
+        }
+      ]
+    },
+    "Application": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "slug",
+            "status",
+            "timezone",
+            "defaultMonthlyBudgetMicros"
+          ],
+          "properties": {
+            "id": true,
+            "type": { "const": "application" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": { "$ref": "#/$defs/Uuid" },
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "slug": {
+              "type": "string",
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "status": { "enum": ["draft", "active", "paused", "retired"] },
+            "timezone": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "defaultMonthlyBudgetMicros": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            },
+            "openSoulProjectId": {
+              "type": ["string", "null"],
+              "maxLength": 200
+            }
+          }
+        }
+      ]
+    },
+    "Evidence": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "observedAt",
+            "contentSha256",
+            "confidence",
+            "sensitivity"
+          ],
+          "properties": {
+            "id": true,
+            "type": { "const": "evidence" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": { "$ref": "#/$defs/Uuid" },
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "source": { "type": "string", "minLength": 1, "maxLength": 2000 },
+            "observedAt": { "type": "string", "format": "date-time" },
+            "contentSha256": { "$ref": "#/$defs/Sha256" },
+            "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+            "sensitivity": {
+              "enum": ["public", "internal", "confidential", "restricted"]
+            },
+            "artifactId": {
+              "oneOf": [{ "$ref": "#/$defs/Uuid" }, { "type": "null" }]
+            },
+            "expiresAt": { "type": ["string", "null"], "format": "date-time" }
+          }
+        }
+      ]
+    },
+    "Run": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "role",
+            "capability",
+            "status",
+            "input",
+            "parentRunId",
+            "startedAt",
+            "completedAt"
+          ],
+          "properties": {
+            "id": true,
+            "type": { "const": "run" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": { "$ref": "#/$defs/Uuid" },
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "role": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "capability": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"
+            },
+            "status": {
+              "enum": [
+                "queued",
+                "running",
+                "waiting",
+                "completed",
+                "failed",
+                "cancelled",
+                "dead_letter"
+              ]
+            },
+            "input": {},
+            "output": {},
+            "error": { "type": ["object", "null"] },
+            "parentRunId": {
+              "oneOf": [{ "$ref": "#/$defs/Uuid" }, { "type": "null" }]
+            },
+            "startedAt": { "type": ["string", "null"], "format": "date-time" },
+            "completedAt": { "type": ["string", "null"], "format": "date-time" }
+          }
+        }
+      ]
+    },
+    "AgentMessage": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "runId",
+            "sender",
+            "recipient",
+            "kind",
+            "capability",
+            "payload",
+            "schemaRef",
+            "schemaHash",
+            "idempotencyKey",
+            "sequence",
+            "deadline",
+            "replyTo"
+          ],
+          "properties": {
+            "id": true,
+            "type": { "const": "agent_message" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": { "$ref": "#/$defs/Uuid" },
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "runId": { "$ref": "#/$defs/Uuid" },
+            "sender": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "recipient": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "kind": {
+              "enum": [
+                "command",
+                "progress",
+                "result",
+                "failure",
+                "cancel",
+                "input_request",
+                "input_response"
+              ]
+            },
+            "capability": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "payload": {},
+            "schemaRef": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "schemaHash": { "$ref": "#/$defs/Sha256" },
+            "idempotencyKey": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 200
+            },
+            "sequence": { "type": "integer", "minimum": 0 },
+            "deadline": { "type": ["string", "null"], "format": "date-time" },
+            "replyTo": {
+              "oneOf": [{ "$ref": "#/$defs/Uuid" }, { "type": "null" }]
+            }
+          }
+        }
+      ]
+    },
+    "ExternalAction": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "runId",
+            "capability",
+            "riskClass",
+            "status",
+            "request",
+            "requestSha256",
+            "idempotencyKey",
+            "approvalId",
+            "providerReference"
+          ],
+          "properties": {
+            "id": true,
+            "type": { "const": "external_action" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": { "$ref": "#/$defs/Uuid" },
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "runId": { "$ref": "#/$defs/Uuid" },
+            "capability": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "riskClass": { "type": "integer", "minimum": 0, "maximum": 4 },
+            "status": {
+              "enum": [
+                "proposed",
+                "pending_approval",
+                "approved",
+                "executing",
+                "succeeded",
+                "failed",
+                "reconciling",
+                "rejected",
+                "cancelled"
+              ]
+            },
+            "request": {},
+            "requestSha256": { "$ref": "#/$defs/Sha256" },
+            "idempotencyKey": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 200
+            },
+            "approvalId": {
+              "oneOf": [{ "$ref": "#/$defs/Uuid" }, { "type": "null" }]
+            },
+            "providerReference": {
+              "type": ["string", "null"],
+              "maxLength": 1000
+            }
+          }
+        }
+      ]
+    },
+    "AgentResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "summary",
+        "artifacts",
+        "proposedActions",
+        "memoryCandidates"
+      ],
+      "properties": {
+        "summary": { "type": "string", "minLength": 1, "maxLength": 10000 },
+        "artifacts": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "uri", "sha256"],
+            "properties": {
+              "type": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "uri": { "type": "string", "minLength": 1, "maxLength": 2000 },
+              "sha256": { "$ref": "#/$defs/Sha256" }
+            }
+          }
+        },
+        "proposedActions": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["capability", "riskClass", "request"],
+            "properties": {
+              "capability": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "riskClass": { "type": "integer", "minimum": 0, "maximum": 4 },
+              "request": {}
+            }
+          }
+        },
+        "memoryCandidates": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["memoryClass", "content", "confidence", "evidenceIds"],
+            "properties": {
+              "memoryClass": {
+                "enum": [
+                  "episodic",
+                  "semantic",
+                  "procedural",
+                  "decision",
+                  "directive"
+                ]
+              },
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10000
+              },
+              "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+              "evidenceIds": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/Uuid" },
+                "uniqueItems": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "MemoryRecord": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "memoryClass",
+            "scope",
+            "sensitivity",
+            "content",
+            "confidence",
+            "validFrom",
+            "validUntil",
+            "evidenceIds",
+            "supersedesId",
+            "invalidatedAt"
+          ],
+          "properties": {
+            "id": true,
+            "type": { "const": "memory_record" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": true,
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "memoryClass": {
+              "enum": [
+                "episodic",
+                "semantic",
+                "procedural",
+                "decision",
+                "directive"
+              ]
+            },
+            "scope": {
+              "enum": ["company", "application", "department", "agent"]
+            },
+            "scopeId": { "type": ["string", "null"], "maxLength": 200 },
+            "sensitivity": {
+              "enum": ["public", "internal", "confidential", "restricted"]
+            },
+            "content": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100000
+            },
+            "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+            "validFrom": { "type": "string", "format": "date-time" },
+            "validUntil": { "type": ["string", "null"], "format": "date-time" },
+            "evidenceIds": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/Uuid" },
+              "uniqueItems": true
+            },
+            "supersedesId": {
+              "oneOf": [{ "$ref": "#/$defs/Uuid" }, { "type": "null" }]
+            },
+            "invalidatedAt": {
+              "type": ["string", "null"],
+              "format": "date-time"
+            }
+          }
+        }
+      ]
+    },
+    "AdapterManifest": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "adapterId",
+            "adapterVersion",
+            "adapterType",
+            "upstream",
+            "capabilities",
+            "supportedSchemaVersions",
+            "secretRefs",
+            "allowedDestinations",
+            "riskClasses",
+            "timeoutMs",
+            "maxAttempts"
+          ],
+          "properties": {
+            "id": true,
+            "type": { "const": "adapter_manifest" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": true,
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "adapterId": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"
+            },
+            "adapterVersion": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "adapterType": {
+              "enum": [
+                "control_plane",
+                "agent_transport",
+                "process_tool",
+                "service_connector",
+                "skill_source",
+                "store_release",
+                "engineering"
+              ]
+            },
+            "upstream": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["source", "revision", "license"],
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "revision": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "license": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                }
+              }
+            },
+            "capabilities": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "supportedSchemaVersions": {
+              "type": "array",
+              "items": { "type": "string" },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "secretRefs": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "uniqueItems": true
+            },
+            "allowedDestinations": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1, "maxLength": 1000 },
+              "uniqueItems": true
+            },
+            "riskClasses": {
+              "type": "array",
+              "items": { "type": "integer", "minimum": 0, "maximum": 4 },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600000
+            },
+            "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 100 }
+          }
+        }
+      ]
+    }
+  }
+}

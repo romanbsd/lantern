@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { fireEvent } from "@testing-library/react";
 import App from "../src/App.js";
+import { OperatorDashboard } from "../src/components/OperatorDashboard.js";
 
 const createJsonResponse = (body: object) =>
   new Response(JSON.stringify(body), {
@@ -14,7 +15,43 @@ describe("Operator dashboard", () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("shows an API diagnostic when applications cannot be loaded", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ error: "database_unavailable" }), {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    render(
+      <OperatorDashboard
+        operator={{ id: "op-1", email: "ops@lantern.test", name: "Ops" }}
+        onSignedOut={vi.fn()}
+      />,
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "database_unavailable",
+    );
+  });
+
+  it("renders a stable empty state when no applications exist", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      createJsonResponse({ projects: [] }),
+    );
+
+    render(
+      <OperatorDashboard
+        operator={{ id: "op-1", email: "ops@lantern.test", name: "Ops" }}
+        onSignedOut={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("No projects available.")).toBeTruthy();
   });
 
   it("isolates data and control updates by selected project", async () => {

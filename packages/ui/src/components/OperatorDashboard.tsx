@@ -192,6 +192,7 @@ export function OperatorDashboard({
     } catch (error) {
       throw new Error(
         isApiError(error) ? error.message : "Unable to create application.",
+        { cause: error },
       );
     }
   };

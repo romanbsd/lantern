@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ProjectIdSchema } from "./identifiers.js";
 
-export const IsoDateTimeSchema = z.string().datetime({ offset: true });
+export const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 
 export const ConfidenceSchema = z.number().min(0).max(1);
 
@@ -33,14 +33,14 @@ export const ProjectContextSchema = z
     projectId: ProjectIdSchema,
     actorType: z.enum(["operator", "agent", "system"]),
     actorId: z.string().min(1).max(200),
-    requestId: z.string().uuid(),
+    requestId: z.uuid(),
   })
   .strict();
 export type ProjectContext = z.infer<typeof ProjectContextSchema>;
 
 export const EvidenceReferenceSchema = z
   .object({
-    sourceUrl: z.string().url(),
+    sourceUrl: z.url(),
     observedAt: IsoDateTimeSchema,
     title: z.string().min(1).max(500).optional(),
     excerpt: z.string().min(1).max(2_000).optional(),

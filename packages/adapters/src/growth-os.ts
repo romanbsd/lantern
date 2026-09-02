@@ -15,14 +15,16 @@ export type GrowthOsAdapter = "ga4" | "gsc" | "pagespeed";
 export type GrowthOsCommand = keyof typeof commandArguments;
 export type GrowthOsScalar = string | number | boolean | readonly string[];
 
-const ResultSchema = z.record(z.unknown()).superRefine((value, context) => {
-  if (typeof value.error === "string") {
-    context.addIssue({
-      code: "custom",
-      message: `Growth OS returned an error: ${value.error}`,
-    });
-  }
-});
+const ResultSchema = z
+  .record(z.string(), z.unknown())
+  .superRefine((value, context) => {
+    if (typeof value.error === "string") {
+      context.addIssue({
+        code: "custom",
+        message: `Growth OS returned an error: ${value.error}`,
+      });
+    }
+  });
 
 function isScalarValue(value: unknown): boolean {
   return (
