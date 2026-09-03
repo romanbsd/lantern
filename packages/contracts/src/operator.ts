@@ -131,7 +131,8 @@ const LocaleTagSchema = z
   .string()
   .min(2)
   .max(35)
-  .regex(/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/);
+  .regex(/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/)
+  .transform((value) => value.toLowerCase());
 
 /** Conventional reverse-DNS identifier such as com.example.app. */
 const ReverseDnsIdentifierSchema = z
@@ -152,11 +153,12 @@ const RepositoryUrlSchema = z
   .max(2_048)
   .refine((value) => {
     try {
-      return new URL(value).protocol === "https:";
+      const url = new URL(value);
+      return url.protocol === "https:" && !url.username && !url.password;
     } catch {
       return false;
     }
-  }, "Repository URL must use the https scheme");
+  }, "Repository URL must use HTTPS without embedded credentials");
 
 /** Reviewed-policy or role-pack ID to immutable revision. */
 const VersionRecordSchema = z
@@ -406,7 +408,7 @@ export const ApplicationConfigurationSchema = z
     ) {
       context.addIssue({
         code: "custom",
-        message: "repositories kinds must be unique",
+        message: "repository kinds must be unique",
         path: ["repositories"],
       });
     }
@@ -425,7 +427,7 @@ export const ApplicationConfigurationSchema = z
     ) {
       context.addIssue({
         code: "custom",
-        message: "goals slugs must be unique",
+        message: "goal slugs must be unique",
         path: ["goals"],
       });
     }

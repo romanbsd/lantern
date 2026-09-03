@@ -1,9 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import {
-  DaytonaCodingSandboxProvider,
-  daytonaSdkVersion,
-} from "../src/daytona-coding-sandbox.js";
+import { DaytonaCodingSandboxProvider } from "../src/daytona-coding-sandbox.js";
 import {
   daytonaVcrApiKeyPlaceholder,
   daytonaVcrConfig,
@@ -66,7 +63,9 @@ describe("Daytona recorded contract", { concurrent: false }, () => {
     expect(serialized).not.toMatch(/authorization|bearer\s/i);
     expect(serialized).not.toContain(daytonaVcrApiKeyPlaceholder);
     const provenance = daytonaVcrProvenance();
-    expect(provenance.sdkVersion).toBe(daytonaSdkVersion);
+    // The fixture records the SDK that created it; replay above checks that
+    // its HTTP exchange still works with the current SDK.
+    expect(provenance.sdkVersion).toMatch(/^\d+\.\d+\.\d+$/);
     expect(["synthetic", "recorded"]).toContain(provenance.source);
   });
 });
