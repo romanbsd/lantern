@@ -22,10 +22,12 @@
     "@lantern/core": "workspace:*",
     "@lantern/observability": "workspace:*",
     "drizzle-orm": "^0.45.2",
+    "pg": "^8.23.0",
     "postgres": "^3.4.9"
   },
   "devDependencies": {
     "@types/node": "^26.4.1",
+    "@types/pg": "^8.23.1",
     "typescript": "^6.0.3",
     "vitest": "^4.1.11"
   }

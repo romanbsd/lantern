@@ -64,7 +64,6 @@ async function main(): Promise<void> {
     { name: "DATABASE_URL" },
     { name: "OPENAI_API_KEY" },
     { name: "LANTERN_PAGESPEED_API_KEY", required: false },
-    { name: "LANTERN_MNEMON_DATABASE_URL", required: false },
     { name: "LANTERN_MNEMON_EMBED_API_KEY", required: false },
   ]);
   const config = loadWorkerConfig(environment);
@@ -103,6 +102,7 @@ async function main(): Promise<void> {
     mnemonBackendOptionsFromEnv(
       environment,
       logger.child({ component: "mnemon" }),
+      database.pool,
     ),
   );
   const memoryProjector = new MemoryOutboxProjector(

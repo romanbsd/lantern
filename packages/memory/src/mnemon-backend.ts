@@ -9,12 +9,11 @@ import {
   type Mnemon,
 } from "@lantern/mnemon";
 import { normalizeError, type LanternLogger } from "@lantern/observability";
-import { Pool } from "pg";
+import type { Pool } from "pg";
 import type { DerivedMemoryBackend, MemoryRecallQuery } from "./types.js";
 
 export type MnemonDerivedMemoryBackendOptions = {
-  databaseUrl?: string;
-  pool?: Pool;
+  pool: Pool;
   schema?: string;
   embeddingProvider?: EmbeddingProvider;
   embeddingFailureMode?: "fail" | "keyword";
@@ -42,17 +41,13 @@ export function mnemonNamespace(scope: {
 export function mnemonBackendOptionsFromEnv(
   env: MnemonEnvironment,
   logger: LanternLogger,
+  pool: Pool,
 ): MnemonDerivedMemoryBackendOptions {
-  const databaseUrl =
-    nonEmpty(env.LANTERN_MNEMON_DATABASE_URL) ?? nonEmpty(env.DATABASE_URL);
-  if (!databaseUrl) {
-    throw new Error("LANTERN_MNEMON_DATABASE_URL or DATABASE_URL is required");
-  }
   const protocol = optionalProtocol(
     env.LANTERN_MNEMON_EMBED_PROTOCOL ?? "llamacpp",
   );
   return {
-    databaseUrl,
+    pool,
     schema: env.LANTERN_MNEMON_SCHEMA ?? "mnemon",
     ...(protocol
       ? {
@@ -83,16 +78,6 @@ export function mnemonBackendOptionsFromEnv(
     embeddingFailureMode: embeddingFailureMode(
       env.LANTERN_MNEMON_EMBED_FAILURE_MODE,
     ),
-    connectionTimeoutMs:
-      optionalPositiveInt(
-        env.LANTERN_MNEMON_CONNECTION_TIMEOUT_MS,
-        "LANTERN_MNEMON_CONNECTION_TIMEOUT_MS",
-      ) ?? 5_000,
-    queryTimeoutMs:
-      optionalPositiveInt(
-        env.LANTERN_MNEMON_QUERY_TIMEOUT_MS,
-        "LANTERN_MNEMON_QUERY_TIMEOUT_MS",
-      ) ?? 15_000,
     logger,
   };
 }
@@ -100,24 +85,13 @@ export function mnemonBackendOptionsFromEnv(
 export class MnemonDerivedMemoryBackend implements DerivedMemoryBackend {
   readonly name = "mnemon";
   private readonly pool: Pool;
-  private readonly ownsPool: boolean;
   private readonly schema: string;
   private readonly clients = new Map<string, Promise<Mnemon>>();
   private initializationTail: Promise<void> = Promise.resolve();
   private degradedReason: string | undefined;
 
   constructor(private readonly options: MnemonDerivedMemoryBackendOptions) {
-    if ((options.pool === undefined) === (options.databaseUrl === undefined)) {
-      throw new Error("Exactly one of pool or databaseUrl is required");
-    }
-    this.ownsPool = options.pool === undefined;
-    this.pool =
-      options.pool ??
-      new Pool({
-        connectionString: options.databaseUrl,
-        connectionTimeoutMillis: options.connectionTimeoutMs ?? 5_000,
-        query_timeout: options.queryTimeoutMs ?? 15_000,
-      });
+    this.pool = options.pool;
     this.schema = options.schema ?? "mnemon";
   }
 
@@ -132,6 +106,22 @@ export class MnemonDerivedMemoryBackend implements DerivedMemoryBackend {
   async remove(record: MemoryRecord): Promise<void> {
     const client = await this.clientFor(record, false);
     await client.forget(record.id);
+  }
+
+  async replace(
+    scope: { companyId: string; applicationId: string | null },
+    records: readonly MemoryRecord[],
+  ): Promise<void> {
+    const keywordClient = await this.clientFor(scope, false);
+    const current = await keywordClient.list({
+      source: "lantern-memory",
+      limit: 10_000,
+    });
+    const canonicalIds = new Set(records.map((record) => record.id));
+    for (const insight of current) {
+      if (!canonicalIds.has(insight.id)) await keywordClient.forget(insight.id);
+    }
+    for (const record of records) await this.index(record);
   }
 
   async recall(
@@ -202,7 +192,6 @@ export class MnemonDerivedMemoryBackend implements DerivedMemoryBackend {
       ),
     );
     this.clients.clear();
-    if (this.ownsPool) await this.pool.end();
   }
 
   private async clientFor(

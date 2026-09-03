@@ -52,7 +52,6 @@ async function main(): Promise<void> {
       minLength: 32,
       required: false,
     },
-    { name: "LANTERN_MNEMON_DATABASE_URL", required: false },
     { name: "LANTERN_MNEMON_EMBED_API_KEY", required: false },
   ]);
   const config = loadConfig(environment);
@@ -78,6 +77,7 @@ async function main(): Promise<void> {
     mnemonBackendOptionsFromEnv(
       environment,
       logger.child({ component: "mnemon" }),
+      database.pool,
     ),
   );
   try {

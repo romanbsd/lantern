@@ -343,17 +343,70 @@ The in-house TypeScript Mnemon package is the selected derived backend.
 company/application UUIDs and maps each authoritative memory UUID directly to
 one managed Mnemon insight. Class, sensitivity, confidence, evidence IDs,
 provenance, validity, and tracing metadata travel with the projection. Managed
-upserts and soft deletion make retain, supersede, invalidate, rebuild, and
-complete outbox replay idempotent. Normal Mnemon memories retain their separate
+upserts and soft deletion make retain, supersede, invalidate, and complete
+outbox replay idempotent. Rebuild is a scope replacement: stale managed entries
+are removed before every current canonical record is reindexed. Normal Mnemon memories retain their separate
 content-deduplication semantics.
+
+Mnemon is not a separately deployed datastore. Its schema uses the same
+`DATABASE_URL`, credentials, PostgreSQL instance, backup, and restore lifecycle
+as Lantern. Each server or worker process owns one shared `pg` compatibility
+pool and passes it into every Mnemon namespace client. Lantern repositories
+still use the `postgres-js` pool because their tagged-query and Drizzle APIs are
+not interchangeable with Mnemon's `pg` API; both resources are owned and closed
+by the same `DatabaseClient`. Pools cannot be shared across the separate server
+and worker OS processes.
 
 Every storage, retrieval, mutation, and graph query is namespace-bound;
 free-form `source` remains only a within-namespace content filter. Embeddings
 are optional. A configured embedding service has bounded timeouts and can
 degrade to keyword/entity/graph retrieval with a structured warning. The index
 may be discarded and rebuilt from PostgreSQL, and business entities do not
-depend on Mnemon state. Production recall still waits for the next slice's
-authoritative hydration and policy filter.
+depend on Mnemon state. Ranked IDs are always hydrated through PostgreSQL's
+scope and policy filters before entering agent context.
+
+## Backup and crash recovery
+
+The Lantern database, including its integral Mnemon schema, and the Payload
+database are the backup inputs. Mnemon has no separate database URL or
+credential. The backup process validates both custom-format dumps, records
+their plaintext digests and mandatory restore order in a manifest, packages
+them, and encrypts the package to an age recipient before either local
+retention or S3 upload. The private age identity is not present in the running
+application environment.
+
+```mermaid
+sequenceDiagram
+  actor O as Recovery operator
+  participant B as Encrypted backup
+  participant L as Isolated Lantern DB<br/>(control + Mnemon)
+  participant P as Isolated Payload DB
+  participant A as Action reconciliation
+  participant M as Mnemon projector
+
+  O->>B: verify ciphertext SHA-256 and age-decrypt
+  B-->>O: manifest + validated custom dumps
+  O->>L: restore Lantern state first
+  O->>P: restore dashboard/CMS state second
+  O->>A: expire executing leases into reconciling
+  Note over A: succeeded actions remain terminal
+  O->>M: reconcile every namespace from memory_records
+  M-->>O: zero pending and zero dead letters
+```
+
+The restore command refuses targets whose database names do not contain an
+explicit `restore` or `drill` segment. It supersedes pre-backup projection work
+before inserting one reconciliation task per company and application scope, so
+stale derived entries cannot survive a recovery. An external action interrupted after
+provider I/O has an unknown outcome and therefore moves to `reconciling`, never
+back to `approved`; this is the exact-once safety boundary for remote effects.
+
+pg-boss remains in the restored control database. If a worker dies while a job
+is active, pg-boss redelivery may meet an authoritative run still marked
+`running`; that transition is accepted as a new attempt while terminal states
+remain closed. A deliberate dead-letter replay uses pg-boss's installed retry
+operation and changes `agent_runs` back to `queued` in the same PostgreSQL
+transaction. A missing or non-failed queue job rolls the run update back.
 
 ## Integration adapters
 
@@ -426,9 +479,9 @@ stateDiagram-v2
 `company_events` and `memory_outbox` now use lease-safe `SKIP LOCKED` claims,
 bounded exponential retry, and durable dead-letter timestamps. Projectors
 acknowledge only after their handler or derived-memory backend succeeds.
-Unsupported company-event types are never claimed. The Mnemon adapter is
-complete, but it is not enabled in the production worker until scoped recall,
-authoritative hydration, and operator health controls land in M01-S04.
+Unsupported company-event types are never claimed. The production worker runs
+the Mnemon projector and scoped recall path, while authoritative hydration and
+operator health controls keep derived ranking outside the trust boundary.
 
 No model output, OpenSoul task, or role pack is authority to spend, publish,
 message users, modify a store listing, or release software.
@@ -564,8 +617,8 @@ provider, projection, or execution failure.
   XMPP for organization-wide peer discovery. The transport port preserves the
   seam.
 - PostgreSQL reflection currently returns source records without model
-  synthesis. Mnemon outbox projection is implemented, but agent recall still
-  uses PostgreSQL until ranked IDs are rehydrated and re-authorized.
+  synthesis. Mnemon-ranked recall is rehydrated and re-authorized from canonical
+  PostgreSQL rows before it enters agent context.
 - Only marketing model capabilities plus the PageSpeed evidence collector are
   registered. Public channel writes and
   the full engineering/review/testing company remain policy-gated future work.
@@ -584,8 +637,8 @@ provider, projection, or execution failure.
 
 ## Future work
 
-Near-term work is to activate scoped Mnemon recall with PostgreSQL hydration,
-projection operations, and consistency health, then pin a Lantern OpenSoul fork, implement its signed service
+Near-term work is to complete dynamic application onboarding, then pin a
+Lantern OpenSoul fork, implement its signed service
 adapter and exact-digest approval type, and add Payload, store/Fastlane,
 lifecycle, and social-export adapters with contract and reconciliation tests.
 The dependency-ordered slices are in the
@@ -604,7 +657,7 @@ valuable when independent departmental agents need discovery and remote task
 recovery; it should be introduced through `AgentTransport`, not by rewriting
 domain services.
 
-Operational hardening still includes real-PostgreSQL concurrency tests,
-worker restart/dead-letter drills, backup/restore exercises, resource limits,
-TLS/secret management, an installed collector, paging delivery and alert rules,
-and a clean-checkout VPS acceptance run.
+Operational hardening still includes recording a full encrypted restore on a
+clean Ubuntu host, resource limits, TLS/secret management, an installed
+collector, paging delivery and alert rules, and a clean-checkout VPS acceptance
+run.

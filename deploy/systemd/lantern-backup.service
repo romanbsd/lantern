@@ -1,5 +1,7 @@
 [Unit]
 Description=Back up Lantern PostgreSQL databases to S3-compatible storage
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot

@@ -29,7 +29,7 @@ Additional public applications can be routed without a source-code edit by setti
 
 ## Host prerequisites
 
-- Ubuntu 24.04, Node.js 26, pnpm 11.25.0, Python 3.12, PostgreSQL client tools, AWS CLI, and Nginx.
+- Ubuntu 24.04, Node.js 26, pnpm 11.25.0, Python 3.12, PostgreSQL client tools, `age`, AWS CLI, and Nginx.
 - A `lantern` system user with no login shell.
 - `/opt/lantern/releases`, `/opt/lantern/current`, `/etc/lantern`, `/var/lib/lantern`, and `/var/lib/lantern/backups`, owned as narrowly as their purpose permits.
 - Separate `lantern_migrator`, `lantern_api`, `lantern_worker`,
@@ -178,9 +178,56 @@ run or application needed for investigation.
 
 ## Backup and restore
 
-Enable `lantern-backup.timer`. The backup job creates custom-format dumps for both databases, records SHA-256 checksums, uploads them to `LANTERN_BACKUP_S3_URI`, and retains local copies for seven days. Configure bucket-side encryption, object locking/versioning, and lifecycle retention separately.
+Create an age identity on a separate trusted machine and put only its public
+recipient in `/etc/lantern/backup.env` as
+`LANTERN_BACKUP_AGE_RECIPIENT`. The file also contains the migrator URLs for
+`DATABASE_URL` and `PAYLOAD_DATABASE_URL`, `LANTERN_BACKUP_S3_URI`, and optional
+local retention settings. Keep the private identity outside the application
+environment and restrict it to the recovery operator.
 
-Test restore into disposable databases before launch and after any schema change. `scripts/restore.sh` requires an explicit `--yes`, a target database URL, and an existing dump path.
+Enable `lantern-backup.timer`. The job validates both custom-format dumps. The
+Lantern dump includes the integral Mnemon schema; there is no separate Mnemon
+database or credential. The job writes an internal manifest with plaintext
+digests and recovery order, encrypts the complete bundle with age, and uploads
+the encrypted artifact followed by its SHA-256 completion marker.
+Only encrypted artifacts are retained locally. Bucket encryption, object
+locking/versioning, access logging, and lifecycle retention remain independent
+defense-in-depth controls.
+
+For a drill, create two empty disposable databases whose names contain
+`restore` or `drill`. Copy the encrypted artifact, its adjacent `.sha256` file,
+and the age identity to paths readable only by the recovery operator. Configure
+`/etc/lantern/recovery.env`:
+
+```sh
+LANTERN_RESTORE_CONTROL_DATABASE_URL=postgresql://.../lantern_restore_202609
+LANTERN_RESTORE_PAYLOAD_DATABASE_URL=postgresql://.../payload_restore_202609
+LANTERN_RESTORE_ARTIFACT=/var/lib/lantern/backups/lantern-backup-....tar.age
+LANTERN_BACKUP_AGE_IDENTITY=/run/credentials/lantern-backup-identity
+```
+
+After building the release artifacts, run
+`systemctl start lantern-recovery-drill.service` and inspect its journal. The
+service verifies the encrypted and plaintext digests, restores Lantern
+(including Mnemon) before Payload, moves expired external-action leases to
+`reconciling`, reconciles each Mnemon namespace from authoritative memory, and
+fails if projection work is pending or dead-lettered. It never accepts an
+ordinary production database name. Remove the disposable databases after
+recording the drill evidence.
+
+Worker termination may leave a run marked `running`; pg-boss redelivery now
+resumes that row as a new attempt. An expired external-action lease is never
+blindly retried because the provider may already have applied it: startup moves
+it to manual reconciliation while leaving `succeeded` actions terminal. After
+the provider outcome is reconciled, retry a genuine agent-run dead letter with:
+
+```sh
+DATABASE_URL=postgresql://lantern_migrator:...@127.0.0.1:5432/lantern \
+  node scripts/replay-agent-run.mjs --yes RUN_UUID
+```
+
+The replay updates pg-boss and `agent_runs` in one PostgreSQL transaction and
+refuses non-dead-letter runs or missing failed queue jobs.
 
 ## Service hardening
 

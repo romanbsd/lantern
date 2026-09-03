@@ -323,12 +323,29 @@ paging products remain replaceable deployment choices.
 
 Build: automate encrypted PostgreSQL backup/validation/isolated restore; verify
 Payload/Lantern recovery order, pg-boss leases/dead-letter replay, and external
-action reconciliation after worker termination; rebuild Mnemon rather than
-making it critical backup state; add systemd units and VPS verification while
-keeping Compose for local/optional deployment.
+action reconciliation after worker termination; back up Mnemon as an integral
+Lantern schema and reconcile it from canonical records after restore; add
+systemd units and VPS verification while keeping Compose for local/optional
+deployment.
 
 Exit: a scripted disaster drill restores authoritative state, rebuilds Mnemon,
 and resumes work without repeating a recorded remote side effect.
+
+Implemented: backup now produces a validated age-encrypted bundle containing
+the Lantern dump (including Mnemon), the Payload custom-format dump, and an
+explicit recovery-order manifest. Restore is restricted to isolated database
+names, verifies encrypted and plaintext digests, restores Lantern before
+Payload, reconciles expired external-action leases, and reconciles Mnemon
+namespaces from canonical memory. Worker-crash redelivery accepts a persisted
+`running` run as a new attempt, while dead-letter replay changes pg-boss and the
+authoritative run atomically. Native systemd has nightly backup and explicit
+operator-run recovery-drill units; Compose remains unchanged for local use.
+
+Exit automated: focused tests exercise encrypted-bundle contents, restore
+ordering and target refusal, exact Mnemon replacement, run resumption,
+transactional dead-letter replay, and the no-repeat reconciliation state. A
+real disposable PostgreSQL drill and a clean Ubuntu/systemd drill are required
+before production launch and must be recorded as deployment evidence.
 
 ## M03 — Dynamic portfolio and integrations
 
@@ -853,9 +870,8 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 ## Immediate order
 
-M01 through M02-S02 are delivered. Continue with M02-S03 backup, restore, and
-crash recovery, then complete M03
-onboarding before adding live credentials. M04-S01 then unlocks the provider
+M01 through M02-S03 are delivered. Complete M03 onboarding before adding live
+credentials. M04-S01 then unlocks the provider
 collectors.
 
 At every gate, mark delivered slices, record deviations and evidence, remove

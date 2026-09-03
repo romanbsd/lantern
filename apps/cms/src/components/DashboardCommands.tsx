@@ -4,11 +4,11 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import type { DashboardSnapshot } from "@lantern/db";
-import type {
-  ApplicationConfiguration,
-  ApplicationId,
-  MoneyMicros,
-  PayloadOperatorCommand,
+import {
+  ApplicationConfigurationSchema,
+  type ApplicationId,
+  type MoneyMicros,
+  type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
 
@@ -142,19 +142,20 @@ function CreateApplicationControls() {
           name: name.trim(),
           monthlyLimitMicros: asMoneyMicros(monthlyLimitMicros),
           timezone: timezone.trim() || "UTC",
-          configuration: {
+          configuration: ApplicationConfigurationSchema.parse({
             publicHost: publicHost.trim() || null,
             locale: locale.trim() || "en",
             productSummary: productSummary.trim(),
             analytics: {
               ga4PropertyId: null,
               searchConsoleSiteUrl: null,
+              firstPartyAnalyticsId: null,
             },
             contentPolicy: {
               allowedTopics: [],
               forbiddenTopics: [],
             },
-          } satisfies ApplicationConfiguration,
+          }),
         },
       },
       setStatus,

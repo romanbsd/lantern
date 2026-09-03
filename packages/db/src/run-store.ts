@@ -25,6 +25,7 @@ type RunRow = {
 };
 
 export type TransactionalEnqueue = (transaction: Sql) => Promise<string>;
+export type TransactionalReplay = (transaction: Sql) => Promise<boolean>;
 
 export class RunNotFoundError extends Error {
   override readonly name = "RunNotFoundError";
@@ -107,9 +108,46 @@ export class PostgresRunStore {
   }
 
   async markRunning(runId: string): Promise<Run> {
-    return this.transition(runId, ["queued"], "running", {
+    // pg-boss can redeliver after a worker dies while the durable run is still
+    // marked running. Treat that state as a new attempt; terminal states remain
+    // protected by the transition predicate.
+    return this.transition(runId, ["queued", "running"], "running", {
       started: true,
       incrementAttempt: true,
+    });
+  }
+
+  async requeueDeadLetter(
+    runId: string,
+    replay: TransactionalReplay,
+  ): Promise<Run> {
+    return this.sql.begin(async (rawTransaction) => {
+      const transaction = rawTransaction as unknown as Sql;
+      const locked = await transaction<Array<{ status: Run["status"] }>>`
+        SELECT status FROM agent_runs WHERE id = ${runId} FOR UPDATE
+      `;
+      if (!locked[0]) throw new RunNotFoundError(`Run not found: ${runId}`);
+      if (locked[0].status !== "dead_letter") {
+        throw new InvalidRunTransitionError(
+          `Cannot replay run ${runId} from ${locked[0].status}`,
+        );
+      }
+      if (!(await replay(transaction))) {
+        throw new InvalidRunTransitionError(
+          `Queue job ${runId} is not in a replayable failed state`,
+        );
+      }
+      const rows = await transaction<RunRow[]>`
+        UPDATE agent_runs
+           SET status = 'queued', output = NULL, error = NULL, completed_at = NULL
+         WHERE id = ${runId} AND status = 'dead_letter'
+        RETURNING id, company_id, application_id, parent_run_id, role,
+                  capability, status, input, output, error, trace_id,
+                  causation_id, correlation_id, requested_by_kind,
+                  requested_by_id, created_at, started_at, completed_at
+      `;
+      if (!rows[0]) throw new Error("Dead-letter replay lost its row lock");
+      return mapRun(rows[0]);
     });
   }
 
@@ -202,15 +240,20 @@ export class PostgresRunStore {
       `;
       if (!locked[0])
         throw new RunNotFoundError(`Run not found: ${message.runId}`);
-      const sequences = await transaction<Array<{ next_sequence: number }>>`
+      const sequences = await transaction<
+        Array<{ next_sequence: number | string }>
+      >`
         SELECT COALESCE(MAX(sequence), -1) + 1 AS next_sequence
           FROM agent_messages WHERE run_id = ${message.runId}
       `;
+      // PostgreSQL returns bigint aggregates as strings; normalize before the
+      // canonical message validator and idempotency-key construction.
+      const nextSequence = Number(sequences[0]?.next_sequence ?? 0);
       const next: AgentMessage = {
         ...message,
         id: randomUUID(),
-        idempotencyKey: `${message.runId}:${message.kind}:${String(sequences[0]?.next_sequence ?? 0)}`,
-        sequence: sequences[0]?.next_sequence ?? 0,
+        idempotencyKey: `${message.runId}:${message.kind}:${String(nextSequence)}`,
+        sequence: nextSequence,
         createdAt: now.toISOString(),
       };
       parseCompanyDefinition<AgentMessage>("AgentMessage", next);

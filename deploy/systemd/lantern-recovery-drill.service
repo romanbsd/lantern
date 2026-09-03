@@ -1,0 +1,17 @@
+[Unit]
+Description=Restore and verify a Lantern backup in isolated databases
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=lantern
+Group=lantern
+EnvironmentFile=/etc/lantern/recovery.env
+ExecStart=/opt/lantern/current/scripts/recovery-drill.sh
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/var/lib/lantern/backups
+UMask=0077

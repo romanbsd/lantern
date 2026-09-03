@@ -185,6 +185,20 @@ export class PgBossAgentTransport implements AgentTransport {
     return job?.state ?? "unknown";
   }
 
+  async replayDeadLetter(transaction: Sql, jobId: string): Promise<boolean> {
+    const response = (await this.boss.retry(AgentRunQueue, jobId, {
+      db: postgresJsTransaction(transaction),
+    })) as unknown as { affected?: number };
+    const replayed = response.affected === 1;
+    this.logger.info(
+      { eventType: "queue.dead_letter.replayed", jobId, replayed },
+      replayed
+        ? "Agent run dead letter replayed"
+        : "Agent run dead letter was not replayable",
+    );
+    return replayed;
+  }
+
   async health(): Promise<{ ready: boolean; queueDepth: number }> {
     const [installed, queueDepth, deadLetters] = await Promise.all([
       this.boss.isInstalled(),

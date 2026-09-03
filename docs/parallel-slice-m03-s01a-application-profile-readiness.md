@@ -222,7 +222,7 @@ commit after M02-S02 and will own the later persistence/status/Payload workflow.
   `tsc -p apps/cms` fails (two TS errors). This slice explicitly forbids
   modifying Payload components, so the primary agent must resolve it during
   integration — either by adding the normalized default fields to the literal
-  or by typing it against the configuration *input* shape instead of the
+  or by typing it against the configuration _input_ shape instead of the
   normalized output shape. This is the only blocker to a clean
   `./scripts/typecheck.sh`.
 

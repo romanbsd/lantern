@@ -94,6 +94,15 @@ instances have restarted.
 
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 
+Operational recovery utilities are intentionally explicit: `scripts/backup.sh`
+creates a validated age-encrypted dual-database bundle,
+`scripts/recovery-drill.sh` restores only to database names containing a
+`restore` or `drill` segment and reconciles the restored Mnemon schema from
+canonical memory, and
+`scripts/replay-agent-run.mjs --yes <run-id>` atomically returns a failed
+pg-boss job and its authoritative run to the queue. See the VPS guide for the
+required environment files and drill sequence.
+
 Useful development entrypoints:
 
 ```sh
@@ -114,9 +123,11 @@ After installing the pnpm workspace dependencies:
 
 The test command enforces at least 85% line, function, and statement coverage plus 80% branch coverage for both service logic and the operator UI. Framework-generated Next/Payload entrypoints, declarative Drizzle schema definitions, and thin process bootstraps are outside the unit-coverage denominator. The real PostgreSQL integration suite runs when `TEST_DATABASE_URL` is set; when enabled, its SQL-backed budget repository is included in coverage. The Docker stack also exercises migrations and service health checks.
 
-Mnemon is owned in `packages/mnemon`; the worker continuously projects its
-durable outbox and uses Mnemon-ranked IDs only after authoritative PostgreSQL
-rehydration. The default llama.cpp-compatible embedding endpoint is
+Mnemon is owned in `packages/mnemon` and is an integral schema in Lantern's
+`DATABASE_URL`; it has no separate database or credentials. Each process passes
+its application-owned `pg` compatibility pool into all Mnemon clients. The
+worker continuously projects its durable outbox and uses Mnemon-ranked IDs only
+after authoritative PostgreSQL rehydration. The default llama.cpp-compatible embedding endpoint is
 `https://nomic-embed-text-ah1w.onrender.com`; override it with
 `LANTERN_MNEMON_EMBED_ENDPOINT`, or change the protocol/model/dimensions with
 the adjacent variables in `.env.example`. Embedding failures fall back to

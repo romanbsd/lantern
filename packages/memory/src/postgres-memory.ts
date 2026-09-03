@@ -253,15 +253,7 @@ export class PostgresCompanyMemory implements CompanyMemory {
     const rows = await this.sql<Array<{ count: number }>>`
       WITH queued AS (
         INSERT INTO memory_outbox (memory_id, operation, payload)
-        SELECT id, 'rebuild', ${this.sql.json(toJsonValue(scope))}
-          FROM memory_records
-         WHERE company_id = ${scope.companyId}
-           AND application_id IS NOT DISTINCT FROM ${scope.applicationId}
-           AND invalidated_at IS NULL
-           AND NOT EXISTS (
-             SELECT 1 FROM memory_records newer
-              WHERE newer.supersedes_id = memory_records.id
-           )
+        VALUES (NULL, 'rebuild', ${this.sql.json(toJsonValue(scope))})
         RETURNING 1
       ) SELECT count(*)::integer AS count FROM queued
     `;

@@ -21,24 +21,21 @@ describe("Mnemon backend configuration", () => {
     ).toThrow(/canonical lowercase UUID/);
   });
 
-  it("defaults to keyword retrieval and validates environment numbers", () => {
+  it("defaults to keyword retrieval and validates environment options", () => {
     const logger = createLogger({ service: "test", level: "silent" });
-    expect(
-      mnemonBackendOptionsFromEnv({ DATABASE_URL: "postgres://test" }, logger),
-    ).toMatchObject({
-      databaseUrl: "postgres://test",
+    const pool = {} as never;
+    expect(mnemonBackendOptionsFromEnv({}, logger, pool)).toMatchObject({
+      pool,
       schema: "mnemon",
       embeddingFailureMode: "keyword",
-      connectionTimeoutMs: 5_000,
-      queryTimeoutMs: 15_000,
     });
     expect(() =>
       mnemonBackendOptionsFromEnv(
         {
-          DATABASE_URL: "postgres://test",
-          LANTERN_MNEMON_QUERY_TIMEOUT_MS: "zero",
+          LANTERN_MNEMON_EMBED_DIMENSIONS: "zero",
         },
         logger,
+        pool,
       ),
     ).toThrow(/positive integer/);
     expect(() =>
@@ -48,6 +45,7 @@ describe("Mnemon backend configuration", () => {
           LANTERN_MNEMON_EMBED_FAILURE_MODE: "ignore",
         },
         logger,
+        pool,
       ),
     ).toThrow(/EMBED_FAILURE_MODE is invalid/);
   });

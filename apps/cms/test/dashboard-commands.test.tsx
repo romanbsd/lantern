@@ -256,11 +256,25 @@ describe("DashboardCommands", () => {
           analytics: {
             ga4PropertyId: null,
             searchConsoleSiteUrl: null,
+            firstPartyAnalyticsId: null,
           },
           contentPolicy: {
             allowedTopics: [],
             forbiddenTopics: [],
           },
+          platforms: [],
+          packageIdentifiers: {
+            iosBundleId: null,
+            androidPackageName: null,
+          },
+          locales: { primary: "en", supported: ["en"] },
+          hosts: { primary: null, additional: [] },
+          repositories: [],
+          stores: { appleAppId: null, googlePlayPackage: null },
+          lifecycleStage: "idea",
+          goals: [],
+          policyVersions: {},
+          rolePackVersions: {},
         },
       },
     });
