@@ -12,8 +12,14 @@ import {
   type ApplicationId,
   type ApplicationControls,
   type ApplicationControlsPatch,
+  type ApplicationLifecycleAction,
 } from "@lantern/contracts";
-import type { Sql } from "postgres";
+import {
+  evaluateApplicationReadiness,
+  transitionApplicationLifecycle,
+  type ApplicationReadiness,
+} from "@lantern/core";
+import type { Sql, TransactionSql } from "postgres";
 
 type OperatorApplicationRow = {
   id: string;
@@ -49,8 +55,64 @@ function mapApplication(row: OperatorApplicationRow): OperatorApplication {
   });
 }
 
+async function assertHostsAvailable(
+  transaction: TransactionSql,
+  applicationId: ApplicationId,
+  configuration: ApplicationConfiguration,
+): Promise<void> {
+  const hostnames = [
+    configuration.hosts.primary,
+    ...configuration.hosts.additional,
+  ]
+    .filter((hostname): hostname is string => Boolean(hostname))
+    .sort();
+  for (const hostname of hostnames) {
+    await transaction`SELECT pg_advisory_xact_lock(hashtextextended(${hostname}, 0))`;
+    const conflicts = await transaction<Array<{ id: string }>>`
+      SELECT app.id::text
+        FROM applications app
+        JOIN application_configurations configured
+          ON configured.application_id = app.id
+       WHERE app.status = 'active'
+         AND app.id <> ${applicationId}
+         AND (
+           lower(COALESCE(
+             configured.configuration #>> '{hosts,primary}',
+             configured.configuration ->> 'publicHost'
+           )) = ${hostname}
+           OR EXISTS (
+             SELECT 1
+               FROM jsonb_array_elements_text(COALESCE(
+                 configured.configuration #> '{hosts,additional}',
+                 '[]'::jsonb
+               )) AS configured_host(host)
+              WHERE lower(configured_host.host) = ${hostname}
+           )
+         )
+       LIMIT 1
+    `;
+    if (conflicts[0]) throw new ApplicationHostConflictError(hostname);
+  }
+}
+
 export class ApplicationConflictError extends Error {
   override readonly name = "ApplicationConflictError";
+}
+
+export class ApplicationReadinessError extends Error {
+  override readonly name = "ApplicationReadinessError";
+
+  constructor(readonly readiness: ApplicationReadiness) {
+    super("Application is not ready for activation");
+  }
+}
+
+export class ApplicationHostConflictError extends Error {
+  override readonly name = "ApplicationHostConflictError";
+
+  constructor(readonly hostname: string) {
+    super(`Host ${hostname} is already assigned to an active application`);
+  }
 }
 
 export interface ApplicationStore {
@@ -69,9 +131,13 @@ export interface ApplicationStore {
     applicationId: ApplicationId,
     monthlyLimitMicros: MoneyMicros,
   ): Promise<MoneyMicros | null>;
+  transitionLifecycle(
+    applicationId: ApplicationId,
+    action: ApplicationLifecycleAction,
+  ): Promise<OperatorApplication | null>;
 }
 
-export class PostgresApplicationStore {
+export class PostgresApplicationStore implements ApplicationStore {
   constructor(private readonly sql: Sql) {}
 
   async list(): Promise<readonly OperatorApplication[]> {
@@ -162,17 +228,34 @@ export class PostgresApplicationStore {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
     const configuration =
       ApplicationConfigurationSchema.parse(rawConfiguration);
-    const rows = await this.sql<Array<{ configuration: unknown }>>`
-      UPDATE application_configurations
-         SET configuration = ${this.sql.json(configuration)},
-             version = version + 1,
-             updated_at = clock_timestamp()
-       WHERE application_id = ${applicationId}
-       RETURNING configuration
-    `;
-    return rows[0]
-      ? ApplicationConfigurationSchema.parse(rows[0].configuration)
-      : null;
+    return this.sql.begin(async (transaction) => {
+      const applications = await transaction<Array<{ status: string }>>`
+        SELECT status FROM applications
+         WHERE id = ${applicationId}
+         FOR UPDATE
+      `;
+      const application = applications[0];
+      if (!application) return null;
+      if (application.status === "active") {
+        const readiness = evaluateApplicationReadiness(
+          configuration,
+          "activation",
+        );
+        if (!readiness.ready) throw new ApplicationReadinessError(readiness);
+        await assertHostsAvailable(transaction, applicationId, configuration);
+      }
+      const rows = await transaction<Array<{ configuration: unknown }>>`
+        UPDATE application_configurations
+           SET configuration = ${transaction.json(configuration)},
+               version = version + 1,
+               updated_at = clock_timestamp()
+         WHERE application_id = ${applicationId}
+         RETURNING configuration
+      `;
+      const row = rows[0];
+      if (!row) throw new Error("Application configuration returned no record");
+      return ApplicationConfigurationSchema.parse(row.configuration);
+    });
   }
 
   async updateControls(
@@ -229,5 +312,60 @@ export class PostgresApplicationStore {
     return rows[0]
       ? MoneyMicrosSchema.parse(rows[0].monthly_limit_micros)
       : null;
+  }
+
+  async transitionLifecycle(
+    rawApplicationId: ApplicationId,
+    action: ApplicationLifecycleAction,
+  ): Promise<OperatorApplication | null> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    return this.sql.begin(async (transaction) => {
+      const rows = await transaction<OperatorApplicationRow[]>`
+        SELECT p.id::text, p.slug, p.name, p.status,
+               p.default_monthly_budget_micros::text,
+               p.timezone, p.created_at, p.updated_at,
+               c.external_actions_enabled, c.model_actions_enabled,
+               c.publishing_enabled, pc.configuration
+          FROM applications p
+          JOIN application_controls c ON c.application_id = p.id
+          JOIN application_configurations pc ON pc.application_id = p.id
+         WHERE p.id = ${applicationId}
+           FOR UPDATE OF p
+      `;
+      const row = rows[0];
+      if (!row) return null;
+
+      const application = mapApplication(row);
+      if (action === "activate") {
+        const readiness = evaluateApplicationReadiness(
+          application.configuration,
+          "activation",
+        );
+        if (!readiness.ready) throw new ApplicationReadinessError(readiness);
+        await assertHostsAvailable(
+          transaction,
+          applicationId,
+          application.configuration,
+        );
+      }
+      const nextStatus = transitionApplicationLifecycle(
+        application.status,
+        action,
+      );
+      const updatedRows = await transaction<Array<{ updated_at: Date }>>`
+        UPDATE applications
+           SET status = ${nextStatus}, updated_at = clock_timestamp()
+         WHERE id = ${applicationId}
+         RETURNING updated_at
+      `;
+      const updated = updatedRows[0];
+      if (!updated)
+        throw new Error("Application transition returned no record");
+      return OperatorApplicationSchema.parse({
+        ...application,
+        status: nextStatus,
+        updatedAt: updated.updated_at.toISOString(),
+      });
+    });
   }
 }

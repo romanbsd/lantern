@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { getPayload } from "payload";
 import config from "@payload-config";
-import { applicationSlugForHost } from "../../../../application-hosts";
+import { getLanternDashboardStore } from "../../../../lantern-dashboard-store";
 
 export default async function LearnPage({
   params,
@@ -10,7 +10,10 @@ export default async function LearnPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const applicationSlug = applicationSlugForHost((await headers()).get("host"));
+  const applicationSlug =
+    await getLanternDashboardStore().applicationSlugForHost(
+      (await headers()).get("host"),
+    );
   if (!applicationSlug) notFound();
   const payload = await getPayload({ config });
   const result = await payload.find({

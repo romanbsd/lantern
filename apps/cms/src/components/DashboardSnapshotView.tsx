@@ -7,13 +7,14 @@ type DashboardSnapshotViewProps = {
 };
 
 const statusLabel: Record<
-  DashboardSnapshot["applications"][number]["status"],
+  DashboardSnapshot["applications"][number]["onboardingState"],
   string
 > = {
   active: "Active",
   paused: "Paused",
   draft: "Draft",
-  retired: "Retired",
+  valid: "Ready to activate",
+  archived: "Archived",
 };
 
 const levelLabel: Record<
@@ -254,7 +255,7 @@ export function DashboardSnapshotView({
                           <p>{application.name}</p>
                           <p className="dashboard-snapshot__muted">
                             {application.slug} ·{" "}
-                            {statusLabel[application.status]}
+                            {statusLabel[application.onboardingState]}
                           </p>
                         </div>
                       </th>

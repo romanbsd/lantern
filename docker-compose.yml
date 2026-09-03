@@ -197,9 +197,6 @@ services:
       LANTERN_COMMAND_URL: http://server:3210
       PAYLOAD_SERVER_URL: ${PAYLOAD_SERVER_URL:-http://localhost:8080}
       PAYLOAD_DB_PUSH: ${PAYLOAD_DB_PUSH:-true}
-      SPORE_PUBLIC_HOST: ${SPORE_PUBLIC_HOST:-spore.example.com}
-      MYCOLOGIST_PUBLIC_HOST: ${MYCOLOGIST_PUBLIC_HOST:-mycologist.example.com}
-      LANTERN_PUBLIC_HOSTS_JSON: ${LANTERN_PUBLIC_HOSTS_JSON:-{"spore.example.com":"spore","mycologist.example.com":"mycologist"}}
       LANTERN_LOG_LEVEL: ${LANTERN_LOG_LEVEL:-info}
     depends_on:
       provision:

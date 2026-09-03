@@ -4,11 +4,13 @@ import {
   ApplicationBudgetPatchSchema,
   ApplicationControlsPatchSchema,
   ApplicationIdSchema,
+  ApplicationLifecycleTransitionRequestSchema,
   CreateApplicationRequestSchema,
   PayloadOperatorCommandSchema,
   UpdateApplicationConfigurationRequestSchema,
   type ApplicationConfiguration,
   type ApplicationControls,
+  type ApplicationLifecycleAction,
   type MoneyMicros,
   type OperatorApplication,
   type PayloadOperatorCommand,
@@ -65,10 +67,22 @@ export class OperatorCommandService {
           command.input,
           actorId,
         );
+      case "application.configuration.update":
+        return this.updateConfiguration(
+          command.applicationId,
+          command.input.configuration,
+          actorId,
+        );
       case "application.controls.update":
         return this.updateControls(
           command.applicationId,
           command.input,
+          actorId,
+        );
+      case "application.lifecycle.transition":
+        return this.transitionApplicationLifecycle(
+          command.applicationId,
+          command.input.action,
           actorId,
         );
       case "approval.resolve":
@@ -195,6 +209,30 @@ export class OperatorCommandService {
       metadata: { monthlyLimitMicros: updated },
     });
     return updated;
+  }
+
+  async transitionApplicationLifecycle(
+    rawApplicationId: string,
+    rawAction: ApplicationLifecycleAction,
+    actorId: string,
+  ): Promise<OperatorApplication> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const { action } = ApplicationLifecycleTransitionRequestSchema.parse({
+      action: rawAction,
+    });
+    const application = await this.applications.transitionLifecycle(
+      applicationId,
+      action,
+    );
+    if (!application) throw missingApplication(applicationId);
+    await this.audit({
+      eventType: `application.lifecycle.${action}`,
+      message: `Application lifecycle action ${action} completed`,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: { action, status: application.status },
+    });
+    return application;
   }
 
   async resolveAssetApproval(

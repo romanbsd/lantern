@@ -2,6 +2,11 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  ApplicationConfigurationSchema,
+  CreateApplicationRequestSchema,
+} from "@lantern/contracts";
+import { PostgresApplicationStore } from "../src/application-store.js";
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
 import { PostgresOperationalAlertStore } from "../src/operational-alert-store.js";
 
@@ -43,6 +48,26 @@ if (!databaseUrl) {
     await sql`INSERT INTO application_controls (
       application_id, model_actions_enabled, external_actions_enabled, publishing_enabled
     ) VALUES (${applicationId}, true, true, false)`;
+    await sql`INSERT INTO application_configurations (application_id, configuration)
+      VALUES (${applicationId}, ${sql.json({
+        productSummary: "A mushroom wellness application.",
+        platforms: ["web"],
+        locales: { primary: "en", supported: ["en"] },
+        hosts: {
+          primary: "dashboard-spore.example.org",
+          additional: ["learn.dashboard-spore.example.org"],
+        },
+        lifecycleStage: "growth",
+        goals: [
+          {
+            slug: "grow",
+            title: "Grow",
+            description: "Grow qualified acquisition.",
+          },
+        ],
+        policyVersions: { product: "v1" },
+        rolePackVersions: { marketing: "v1" },
+      })})`;
     await sql`INSERT INTO agent_runs (
       id, company_id, application_id, role, capability, status, input,
       idempotency_key, trace_id, requested_by_kind, requested_by_id
@@ -204,5 +229,58 @@ if (!databaseUrl) {
         requestSha256: "c".repeat(64),
       }),
     ]);
+  });
+
+  it("routes primary and additional hosts from the active application profile", async () => {
+    const store = new PostgresDashboardStore(sql);
+    await expect(
+      store.applicationSlugForHost("dashboard-spore.example.org"),
+    ).resolves.toBe("dashboard-spore");
+    await expect(
+      store.applicationSlugForHost("learn.dashboard-spore.example.org:443"),
+    ).resolves.toBe("dashboard-spore");
+    await expect(
+      store.applicationSlugForHost("unknown.example.org"),
+    ).resolves.toBeNull();
+  });
+
+  it("onboards and activates a third application without source configuration", async () => {
+    const applications = new PostgresApplicationStore(sql);
+    const created = await applications.create(
+      CreateApplicationRequestSchema.parse({
+        slug: "forest-guide",
+        name: "Forest Guide",
+        monthlyLimitMicros: "5000000",
+        timezone: "UTC",
+        configuration: ApplicationConfigurationSchema.parse({
+          productSummary: "A field guide for forest enthusiasts.",
+          platforms: ["web"],
+          locales: { primary: "en", supported: ["en"] },
+          hosts: { primary: "forest.example.org", additional: [] },
+          lifecycleStage: "prelaunch",
+          goals: [
+            {
+              slug: "launch",
+              title: "Launch",
+              description: "Prepare the guide for its first audience.",
+            },
+          ],
+          policyVersions: { product: "v1" },
+          rolePackVersions: { marketing: "v1" },
+        }),
+      }),
+    );
+    expect(created.status).toBe("draft");
+
+    const activated = await applications.transitionLifecycle(
+      created.id,
+      "activate",
+    );
+    expect(activated?.status).toBe("active");
+    await expect(
+      new PostgresDashboardStore(sql).applicationSlugForHost(
+        "forest.example.org",
+      ),
+    ).resolves.toBe("forest-guide");
   });
 }

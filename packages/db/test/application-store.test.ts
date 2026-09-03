@@ -9,6 +9,8 @@ import type { DatabaseClient } from "../src/client.js";
 import {
   PostgresApplicationStore,
   ApplicationConflictError,
+  ApplicationHostConflictError,
+  ApplicationReadinessError,
 } from "../src/application-store.js";
 
 const applicationId = ApplicationIdSchema.parse(
@@ -24,6 +26,39 @@ const createInput = CreateApplicationRequestSchema.parse({
   monthlyLimitMicros: "42000000",
   configuration,
 });
+const readyConfiguration = ApplicationConfigurationSchema.parse({
+  productSummary: "A ready web application.",
+  platforms: ["web"],
+  locales: { primary: "en", supported: ["en"] },
+  hosts: { primary: "third.example.org", additional: [] },
+  lifecycleStage: "growth",
+  goals: [
+    {
+      slug: "grow",
+      title: "Grow",
+      description: "Grow qualified acquisition.",
+    },
+  ],
+  policyVersions: { product: "v1" },
+  rolePackVersions: { marketing: "v1" },
+});
+
+function operatorRow(configurationValue: unknown, status = "draft") {
+  return {
+    id: applicationId,
+    slug: "third-app",
+    name: "Third App",
+    status,
+    default_monthly_budget_micros: "42000000",
+    timezone: "UTC",
+    created_at: now,
+    updated_at: now,
+    external_actions_enabled: false,
+    model_actions_enabled: false,
+    publishing_enabled: false,
+    configuration: configurationValue,
+  };
+}
 
 function taggedSql(
   handler: (statement: string, values: readonly unknown[]) => Promise<unknown>,
@@ -34,6 +69,10 @@ function taggedSql(
       values,
     )) as unknown as DatabaseClient["sql"];
   sql.json = ((value: unknown) => value) as typeof sql.json;
+  sql.begin = async (callback) => {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+    return callback(sql);
+  };
   return sql;
 }
 
@@ -134,6 +173,9 @@ describe("PostgresApplicationStore", () => {
 
   it("updates configuration, controls, and the matching application budget", async () => {
     const sql = taggedSql(async (statement) => {
+      if (statement.includes("select status from applications")) {
+        return [{ status: "draft" }];
+      }
       if (statement.includes("update application_configurations")) {
         return [{ configuration }];
       }
@@ -190,5 +232,110 @@ describe("PostgresApplicationStore", () => {
     await expect(
       store.updateBudgetLimit(applicationId, MoneyMicrosSchema.parse("1")),
     ).resolves.toBeNull();
+  });
+
+  it("does not let a profile edit invalidate an active application", async () => {
+    const sql = taggedSql(async (statement) =>
+      statement.includes("select status from applications")
+        ? [{ status: "active" }]
+        : [],
+    );
+    await expect(
+      new PostgresApplicationStore(sql).updateConfiguration(
+        applicationId,
+        configuration,
+      ),
+    ).rejects.toBeInstanceOf(ApplicationReadinessError);
+  });
+
+  it("activates a ready application in one locked transaction", async () => {
+    const statements: string[] = [];
+    const sql = taggedSql(async () => []);
+    sql.begin = async (callback) => {
+      const transaction = taggedSql(async (statement) => {
+        statements.push(statement);
+        if (statement.includes("from applications p")) {
+          return [operatorRow(readyConfiguration)];
+        }
+        if (statement.includes("select app.id::text")) return [];
+        if (statement.includes("update applications")) {
+          return [{ updated_at: new Date("2026-09-01T00:00:00.000Z") }];
+        }
+        return [];
+      });
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+      return callback(transaction);
+    };
+
+    await expect(
+      new PostgresApplicationStore(sql).transitionLifecycle(
+        applicationId,
+        "activate",
+      ),
+    ).resolves.toMatchObject({ status: "active" });
+    expect(
+      statements.some((statement) => statement.includes("for update of p")),
+    ).toBe(true);
+    expect(
+      statements.some((statement) =>
+        statement.includes("pg_advisory_xact_lock"),
+      ),
+    ).toBe(true);
+  });
+
+  it("returns exact readiness failures without changing application status", async () => {
+    let updated = false;
+    const sql = taggedSql(async () => []);
+    sql.begin = async (callback) => {
+      const transaction = taggedSql(async (statement) => {
+        if (statement.includes("from applications p")) {
+          return [operatorRow(configuration)];
+        }
+        if (statement.includes("update applications")) updated = true;
+        return [];
+      });
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+      return callback(transaction);
+    };
+
+    const transition = new PostgresApplicationStore(sql).transitionLifecycle(
+      applicationId,
+      "activate",
+    );
+    await expect(transition).rejects.toMatchObject({
+      name: "ApplicationReadinessError",
+      readiness: {
+        ready: false,
+        issues: expect.arrayContaining([
+          expect.objectContaining({ code: "activation.platform.missing" }),
+          expect.objectContaining({ code: "activation.host.primaryMissing" }),
+        ]),
+      },
+    } satisfies Partial<ApplicationReadinessError>);
+    expect(updated).toBe(false);
+  });
+
+  it("rejects activation when another active application owns the host", async () => {
+    const sql = taggedSql(async () => []);
+    sql.begin = async (callback) => {
+      const transaction = taggedSql(async (statement) => {
+        if (statement.includes("from applications p")) {
+          return [operatorRow(readyConfiguration)];
+        }
+        if (statement.includes("select app.id::text")) {
+          return [{ id: "b1111111-1111-4111-8111-111111111111" }];
+        }
+        return [];
+      });
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+      return callback(transaction);
+    };
+
+    await expect(
+      new PostgresApplicationStore(sql).transitionLifecycle(
+        applicationId,
+        "activate",
+      ),
+    ).rejects.toBeInstanceOf(ApplicationHostConflictError);
   });
 });

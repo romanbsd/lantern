@@ -23,7 +23,7 @@ docker compose --env-file .env.compose up --build
 
 Compose passes `OPENAI_API_KEY` only to the Lantern worker process. It is neither a Docker build argument nor copied into an image layer.
 
-Additional public applications can be routed without a source-code edit by setting `LANTERN_PUBLIC_HOSTS_JSON` to a JSON object whose keys are hostnames and values are application slugs, for example `{"spore.example.com":"spore","mycologist.example.com":"mycologist","third.example.org":"third-app"}`. Keep the mapping aligned with the application's stored `publicHost`; automatic control-database-to-CMS synchronization is deliberately deferred.
+Public application routing comes from each active application's stored primary and additional hosts. Configure the profile and activate it in Payload; the CMS uses its read-only Lantern database pool and needs no source edit, restart, or environment host map. Activation rejects a hostname already owned by another active application.
 
 `PAYLOAD_DB_PUSH=true` is provided only as a convenient first-run/development bootstrap because this repository does not yet contain a reviewed Payload migration set. Before a VPS production launch, generate and review Payload migrations, set `PAYLOAD_DB_PUSH=false`, set `NODE_ENV=production`, use an HTTPS `LANTERN_PUBLIC_URL`, terminate TLS in a host reverse proxy, and pin base images by digest. Back up both named volumes/databases before upgrades.
 

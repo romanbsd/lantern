@@ -1,6 +1,6 @@
 # Lantern architecture
 
-Status: implemented foundation and target seams, 2026-09-02
+Status: implemented foundation and target seams, 2026-09-03
 
 Lantern is the governed execution plane for an autonomous company that operates
 multiple applications. Spore and Mycologist are the initial applications. The
@@ -98,13 +98,39 @@ used by its operator API, and records the namespaced Payload user ID as the
 human audit actor. The shared service credential never reaches browser code and
 Nginx does not expose the internal route.
 
-The first command set covers application creation, per-application monthly
-ceilings, the model/external/publishing kill switches, asset approvals, and
-exact-digest external-action approvals. Application creation is deliberately
-configuration-driven and creates a disabled draft; adding another product does
-not require a source-code registry entry. Pending approval details are part of
-the dashboard read model so decisions always name the exact asset or external
-action being resolved.
+The first command set covers application creation, activation/pause/archive,
+per-application monthly ceilings, the model/external/publishing kill switches,
+asset approvals, and exact-digest external-action approvals. Application
+creation is deliberately configuration-driven and creates a disabled draft;
+adding another product does not require a source-code registry entry. Pending
+approval details are part of the dashboard read model so decisions always name
+the exact asset or external action being resolved.
+
+Application onboarding separates authoritative operational status from derived
+readiness. `draft`, `active`, `paused`, and terminal `retired` are persisted;
+Payload presents a ready draft as `valid` and retired as `archived`. Activation
+locks the application, evaluates the normalized profile, serializes on the
+primary hostname, checks for an active owner, and only then updates status.
+Publishing and external-action controls remain independently disabled until an
+operator enables them.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Draft
+  Draft --> Valid: readiness complete (derived)
+  Valid --> Active: audited activate command
+  Active --> Paused: audited pause command
+  Paused --> Active: readiness-gated activate command
+  Draft --> Archived: archive
+  Valid --> Archived: archive
+  Active --> Archived: archive
+  Paused --> Archived: archive
+```
+
+The public CMS resolves the request hostname from active application profiles
+through its existing read-only Lantern PostgreSQL pool. Workers resolve the
+same stored profile before PageSpeed collection. There is no parallel
+Spore/Mycologist or environment-maintained host registry.
 
 The MVP compromise is a named Payload service identity plus a rotated
 high-entropy symmetric credential. Payload sends `LANTERN_CMS_SERVICE_ID` and
@@ -637,9 +663,9 @@ provider, projection, or execution failure.
 
 ## Future work
 
-Near-term work is to complete dynamic application onboarding, then pin a
-Lantern OpenSoul fork, implement its signed service
-adapter and exact-digest approval type, and add Payload, store/Fastlane,
+Near-term work is to add the scoped integration-connection inventory and health
+workflow, then pin a Lantern OpenSoul fork, implement its signed service adapter
+and exact-digest approval type, and add Payload, store/Fastlane,
 lifecycle, and social-export adapters with contract and reconciliation tests.
 The dependency-ordered slices are in the
 [autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md).
