@@ -15,12 +15,9 @@ export type ApplicationReadiness = {
   issues: readonly ApplicationReadinessIssue[];
 };
 
-const activatableLifecycleStages: ReadonlySet<string> = new Set([
-  "prelaunch",
-  "launched",
-  "growth",
-  "maintenance",
-]);
+const nonActivatableLifecycleStages: ReadonlySet<
+  ApplicationConfiguration["lifecycleStage"]
+> = new Set(["idea", "sunset"]);
 
 function activationIssues(
   configuration: ApplicationConfiguration,
@@ -91,7 +88,7 @@ function activationIssues(
       message: "A marketing role-pack revision is required for activation",
     });
   }
-  if (!activatableLifecycleStages.has(configuration.lifecycleStage)) {
+  if (nonActivatableLifecycleStages.has(configuration.lifecycleStage)) {
     issues.push({
       code: "activation.lifecycleStage.unsupported",
       path: "lifecycleStage",
@@ -116,14 +113,19 @@ function pagespeedIssues(
   return issues;
 }
 
+const readinessChecks: Record<
+  ApplicationReadinessTarget,
+  (configuration: ApplicationConfiguration) => ApplicationReadinessIssue[]
+> = {
+  activation: activationIssues,
+  "evidence.collect.pagespeed": pagespeedIssues,
+};
+
 export function evaluateApplicationReadiness(
   configuration: ApplicationConfiguration,
   target: ApplicationReadinessTarget,
 ): ApplicationReadiness {
-  const issues: ApplicationReadinessIssue[] =
-    target === "activation"
-      ? activationIssues(configuration)
-      : pagespeedIssues(configuration);
+  const issues = readinessChecks[target](configuration);
   issues.sort(
     (left, right) =>
       left.code.localeCompare(right.code) ||

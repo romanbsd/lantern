@@ -621,6 +621,25 @@ describe("application configuration profile", () => {
     expect(configRejected(badLocale)).toBe(true);
   });
 
+  it("normalizes locale casing before comparing aliases and supported locales", () => {
+    const parsed = ApplicationConfigurationSchema.parse({
+      ...forestNotes,
+      locale: "EN-us",
+      locales: { primary: "en-US", supported: ["EN-US", "es"] },
+    });
+    expect(parsed.locale).toBe("en-us");
+    expect(parsed.locales).toEqual({
+      primary: "en-us",
+      supported: ["en-us", "es"],
+    });
+    expect(
+      configRejected({
+        ...forestNotes,
+        locales: { primary: "en-US", supported: ["en-US", "EN-us"] },
+      }),
+    ).toBe(true);
+  });
+
   it("rejects duplicate platforms, locales, hosts, repository kinds, and goals", () => {
     const duplicatePlatforms = {
       ...forestNotes,
@@ -683,6 +702,20 @@ describe("application configuration profile", () => {
       repositories: [{ kind: "source", url: "http://git.example.com/a.git" }],
     };
     expect(configRejected(httpRepository)).toBe(true);
+  });
+
+  it("rejects repository URLs with embedded credentials", () => {
+    for (const url of [
+      "https://operator:password@git.example.com/repo.git",
+      "https://token@git.example.com/repo.git",
+    ]) {
+      expect(
+        configRejected({
+          ...forestNotes,
+          repositories: [{ kind: "source", url }],
+        }),
+      ).toBe(true);
+    }
   });
 
   it("rejects empty policy/role revisions and unsupported lifecycle stages", () => {
