@@ -402,6 +402,7 @@ describe("createApp", () => {
       updateConfiguration: async () => null,
       updateControls: async () => null,
       updateBudgetLimit: async () => null,
+      transitionLifecycle: async () => null,
     };
     const database = buildDatabase({
       applicationRows: [],

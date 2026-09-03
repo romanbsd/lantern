@@ -307,6 +307,19 @@ export const ApplicationBudgetPatchSchema = z
   .object({ monthlyLimitMicros: MoneyMicrosSchema })
   .strict();
 
+export const ApplicationLifecycleActionSchema = z.enum([
+  "activate",
+  "pause",
+  "archive",
+]);
+export type ApplicationLifecycleAction = z.infer<
+  typeof ApplicationLifecycleActionSchema
+>;
+
+export const ApplicationLifecycleTransitionRequestSchema = z
+  .object({ action: ApplicationLifecycleActionSchema })
+  .strict();
+
 export const BudgetSettlementRequestSchema = z
   .object({ actualCostMicros: MoneyMicrosSchema })
   .strict();
@@ -334,9 +347,23 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
     .strict(),
   z
     .object({
+      type: z.literal("application.configuration.update"),
+      applicationId: ApplicationIdSchema,
+      input: UpdateApplicationConfigurationRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal("application.controls.update"),
       applicationId: ApplicationIdSchema,
       input: ApplicationControlsPatchSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("application.lifecycle.transition"),
+      applicationId: ApplicationIdSchema,
+      input: ApplicationLifecycleTransitionRequestSchema,
     })
     .strict(),
   z

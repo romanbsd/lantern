@@ -1,3 +1,14 @@
+import {
+  ApplicationConfigurationSchema,
+  HostnamePattern,
+  type ApplicationConfiguration,
+} from "@lantern/contracts";
+import {
+  applicationOnboardingState,
+  evaluateApplicationReadiness,
+  type ApplicationOnboardingState,
+  type ApplicationReadiness,
+} from "@lantern/core";
 import type { Sql } from "postgres";
 
 export type DashboardApplication = {
@@ -5,7 +16,13 @@ export type DashboardApplication = {
   slug: string;
   name: string;
   status: "draft" | "active" | "paused" | "retired";
+  onboardingState: ApplicationOnboardingState;
+  readiness: {
+    activation: ApplicationReadiness;
+    pagespeed: ApplicationReadiness;
+  };
   timezone: string;
+  configuration: ApplicationConfiguration;
   monthlyLimitMicros: string;
   spentMicros: string;
   reservedMicros: string;
@@ -122,6 +139,7 @@ type ApplicationRow = {
   slug: string;
   name: string;
   status: DashboardApplication["status"];
+  configuration: unknown;
   timezone: string;
   monthly_limit_micros: string;
   spent_micros: string;
@@ -220,6 +238,7 @@ export class PostgresDashboardStore {
     ] = await Promise.all([
       this.sql<ApplicationRow[]>`
         SELECT app.id::text, app.slug, app.name, app.status, app.timezone,
+               configuration.configuration,
                app.default_monthly_budget_micros::text AS monthly_limit_micros,
                COALESCE(budget.spent_micros, 0)::text AS spent_micros,
                COALESCE(budget.reserved_micros, 0)::text AS reserved_micros,
@@ -252,6 +271,8 @@ export class PostgresDashboardStore {
                activity.last_activity_at
           FROM applications app
           JOIN application_controls controls ON controls.application_id = app.id
+          JOIN application_configurations configuration
+            ON configuration.application_id = app.id
           LEFT JOIN LATERAL (
             SELECT
               COALESCE(sum(actual_cost_micros) FILTER (WHERE status = 'settled'), 0) AS spent_micros,
@@ -472,15 +493,58 @@ export class PostgresDashboardStore {
       })),
     };
   }
+
+  async applicationSlugForHost(
+    rawHostname: string | null,
+  ): Promise<string | null> {
+    const hostname = rawHostname?.split(":")[0]?.trim().toLowerCase();
+    if (!hostname || !HostnamePattern.test(hostname)) return null;
+    const rows = await this.sql<Array<{ slug: string }>>`
+      SELECT app.slug
+        FROM applications app
+        JOIN application_configurations configuration
+          ON configuration.application_id = app.id
+       WHERE app.status = 'active'
+         AND (
+           lower(COALESCE(
+             configuration.configuration #>> '{hosts,primary}',
+             configuration.configuration ->> 'publicHost'
+           )) = ${hostname}
+           OR EXISTS (
+             SELECT 1
+               FROM jsonb_array_elements_text(COALESCE(
+                 configuration.configuration #> '{hosts,additional}',
+                 '[]'::jsonb
+               )) AS configured_host(host)
+              WHERE lower(configured_host.host) = ${hostname}
+           )
+         )
+       ORDER BY app.slug
+       LIMIT 2
+    `;
+    if (rows.length > 1) {
+      throw new Error(`Multiple active applications claim host ${hostname}`);
+    }
+    return rows[0]?.slug ?? null;
+  }
 }
 
 function mapApplication(row: ApplicationRow): DashboardApplication {
+  const configuration = ApplicationConfigurationSchema.parse(row.configuration);
+  const activation = evaluateApplicationReadiness(configuration, "activation");
+  const pagespeed = evaluateApplicationReadiness(
+    configuration,
+    "evidence.collect.pagespeed",
+  );
   return {
     id: row.id,
     slug: row.slug,
     name: row.name,
     status: row.status,
+    onboardingState: applicationOnboardingState(row.status, activation.ready),
+    readiness: { activation, pagespeed },
     timezone: row.timezone,
+    configuration,
     monthlyLimitMicros: row.monthly_limit_micros,
     spentMicros: row.spent_micros,
     reservedMicros: row.reserved_micros,

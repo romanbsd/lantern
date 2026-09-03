@@ -1,9 +1,12 @@
 import {
   BudgetExceededError,
   InvalidExperimentTransitionError,
+  InvalidApplicationLifecycleTransitionError,
 } from "@lantern/core";
 import {
   ApplicationConflictError,
+  ApplicationHostConflictError,
+  ApplicationReadinessError,
   ApplicationNotFoundError,
   AssetApprovalStateError,
   ExternalActionApprovalStateError,
@@ -39,13 +42,28 @@ export function classifyHttpError(
       body: { error: "invalid_request", issues: error.issues },
     };
   }
-  if (error instanceof ApplicationConflictError) {
+  if (
+    error instanceof ApplicationConflictError ||
+    error instanceof ApplicationHostConflictError
+  ) {
     return knownError(
       error,
       409,
       "http.request.conflict",
       "HTTP request conflicted with current state",
     );
+  }
+  if (error instanceof ApplicationReadinessError) {
+    return {
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      logMessage: "Application activation was rejected by readiness policy",
+      body: {
+        error: error.name,
+        message: error.message,
+        readiness: error.readiness,
+      },
+    };
   }
   if (
     error instanceof ApplicationNotFoundError ||
@@ -68,7 +86,8 @@ export function classifyHttpError(
     error instanceof AssetApprovalStateError ||
     error instanceof LifecycleConflictError ||
     error instanceof LifecycleReferenceError ||
-    error instanceof InvalidExperimentTransitionError
+    error instanceof InvalidExperimentTransitionError ||
+    error instanceof InvalidApplicationLifecycleTransitionError
   ) {
     return knownError(
       error,

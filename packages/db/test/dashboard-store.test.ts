@@ -108,6 +108,11 @@ describe("PostgresDashboardStore", () => {
     });
     expect(snapshot.applications[0]).toMatchObject({
       name: "Spore",
+      onboardingState: "active",
+      readiness: {
+        activation: { ready: false },
+        pagespeed: { ready: false },
+      },
       controls: {
         modelActionsEnabled: true,
         externalActionsEnabled: false,
@@ -164,6 +169,40 @@ describe("PostgresDashboardStore", () => {
     });
     expect(calls[2]).toEqual([100]);
   });
+
+  it("resolves an active application from its stored host configuration", async () => {
+    const values: unknown[][] = [];
+    const sql = (async (
+      _strings: TemplateStringsArray,
+      ...parameters: unknown[]
+    ) => {
+      values.push(parameters);
+      return [{ slug: "third-app" }];
+    }) as unknown as Sql;
+    const store = new PostgresDashboardStore(sql);
+
+    await expect(
+      store.applicationSlugForHost("Third.Example.org:443"),
+    ).resolves.toBe("third-app");
+    expect(values).toEqual([["third.example.org", "third.example.org"]]);
+  });
+
+  it("rejects invalid or ambiguous public host routing", async () => {
+    let calls = 0;
+    const sql = (async () => {
+      calls += 1;
+      return [{ slug: "one" }, { slug: "two" }];
+    }) as unknown as Sql;
+    const store = new PostgresDashboardStore(sql);
+
+    await expect(
+      store.applicationSlugForHost("not a host"),
+    ).resolves.toBeNull();
+    expect(calls).toBe(0);
+    await expect(
+      store.applicationSlugForHost("shared.example.org"),
+    ).rejects.toThrow(/Multiple active applications/);
+  });
 });
 
 function applicationRow(overrides: Record<string, unknown> = {}) {
@@ -172,6 +211,7 @@ function applicationRow(overrides: Record<string, unknown> = {}) {
     slug: "application",
     name: "Application",
     status: "draft",
+    configuration: { productSummary: "Application summary." },
     timezone: "UTC",
     monthly_limit_micros: "0",
     spent_micros: "0",

@@ -2,7 +2,22 @@ import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DashboardSnapshot } from "@lantern/db";
+import { ApplicationConfigurationSchema } from "@lantern/contracts";
 import { DashboardSnapshotView } from "../src/components/DashboardSnapshotView.js";
+
+const ready = {
+  target: "activation" as const,
+  ready: true,
+  issues: [],
+};
+const pagespeedReady = {
+  target: "evidence.collect.pagespeed" as const,
+  ready: true,
+  issues: [],
+};
+const configuration = ApplicationConfigurationSchema.parse({
+  productSummary: "A test application.",
+});
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -32,6 +47,9 @@ const baselineSnapshot: DashboardSnapshot = {
       slug: "alpha",
       name: "Alpha",
       status: "active",
+      onboardingState: "active",
+      readiness: { activation: ready, pagespeed: pagespeedReady },
+      configuration,
       timezone: "UTC",
       monthlyLimitMicros: "4500000000",
       spentMicros: "120000000",
@@ -78,6 +96,9 @@ const baselineSnapshot: DashboardSnapshot = {
       slug: "beta",
       name: "Beta",
       status: "paused",
+      onboardingState: "paused",
+      readiness: { activation: ready, pagespeed: pagespeedReady },
+      configuration,
       timezone: "America/New_York",
       monthlyLimitMicros: "500000000",
       spentMicros: "84000000",

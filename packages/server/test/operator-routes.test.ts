@@ -4,9 +4,12 @@ import {
   ApplicationConfigurationSchema,
   MoneyMicrosSchema,
   ApplicationIdSchema,
+  OperatorApplicationSchema,
 } from "@lantern/contracts";
+import { evaluateApplicationReadiness } from "@lantern/core";
 import {
   ApplicationConflictError,
+  ApplicationReadinessError,
   ApplicationNotFoundError,
   ReservationStateError,
   type DatabaseClient,
@@ -50,6 +53,7 @@ function applicationStore(
       publishingEnabled: false,
     }),
     updateBudgetLimit: async () => MoneyMicrosSchema.parse("1000000"),
+    transitionLifecycle: async () => null,
     ...overrides,
   };
 }
@@ -211,6 +215,58 @@ describe("operator routes", () => {
     expect(conflict.body.error).toBe("ApplicationConflictError");
     expect(controls.status).toBe(404);
     expect(budget.status).toBe(404);
+  });
+
+  it("transitions application lifecycle and exposes exact readiness failures", async () => {
+    const transitioned = OperatorApplicationSchema.parse({
+      id: applicationId,
+      slug: "third-app",
+      name: "Third App",
+      status: "paused",
+      defaultMonthlyBudgetMicros: "1000000",
+      timezone: "UTC",
+      createdAt: "2026-09-03T00:00:00.000Z",
+      updatedAt: "2026-09-03T00:01:00.000Z",
+      controls: {
+        modelActionsEnabled: false,
+        externalActionsEnabled: false,
+        publishingEnabled: false,
+      },
+      configuration,
+    });
+    const transitionLifecycle = vi
+      .fn<ApplicationStore["transitionLifecycle"]>()
+      .mockResolvedValueOnce(transitioned)
+      .mockRejectedValueOnce(
+        new ApplicationReadinessError(
+          evaluateApplicationReadiness(configuration, "activation"),
+        ),
+      );
+    const application = app({
+      applications: applicationStore({ transitionLifecycle }),
+    });
+
+    const paused = await request(application)
+      .post(`/api/applications/${applicationId}/lifecycle-transitions`)
+      .set("Origin", trustedOrigin)
+      .send({ action: "pause" });
+    const rejected = await request(application)
+      .post(`/api/applications/${applicationId}/lifecycle-transitions`)
+      .set("Origin", trustedOrigin)
+      .send({ action: "activate" });
+
+    expect(paused.status).toBe(200);
+    expect(paused.body.application.status).toBe("paused");
+    expect(rejected.status).toBe(409);
+    expect(rejected.body).toMatchObject({
+      error: "ApplicationReadinessError",
+      readiness: { ready: false },
+    });
+    expect(rejected.body.readiness.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "activation.platform.missing" }),
+      ]),
+    );
   });
 
   it("reserves, settles, and releases budget through validated routes", async () => {

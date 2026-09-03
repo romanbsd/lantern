@@ -6,11 +6,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { DashboardSnapshot } from "@lantern/db";
-import type { PayloadOperatorCommand } from "@lantern/contracts";
+import {
+  ApplicationConfigurationSchema,
+  type PayloadOperatorCommand,
+} from "@lantern/contracts";
 import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
 import { DashboardCommands } from "../src/components/DashboardCommands.js";
 
 const refreshMock = vi.fn();
+
+const ready = {
+  target: "activation" as const,
+  ready: true,
+  issues: [],
+};
+const pagespeedReady = {
+  target: "evidence.collect.pagespeed" as const,
+  ready: true,
+  issues: [],
+};
+const configuration = ApplicationConfigurationSchema.parse({
+  productSummary: "A test application.",
+});
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -44,6 +61,9 @@ const snapshot: DashboardSnapshot = {
       slug: "alpha",
       name: "Alpha",
       status: "active",
+      onboardingState: "active",
+      readiness: { activation: ready, pagespeed: pagespeedReady },
+      configuration,
       timezone: "UTC",
       monthlyLimitMicros: "4500000000",
       spentMicros: "120000000",
@@ -79,6 +99,9 @@ const snapshot: DashboardSnapshot = {
       slug: "beta",
       name: "Beta",
       status: "active",
+      onboardingState: "active",
+      readiness: { activation: ready, pagespeed: pagespeedReady },
+      configuration,
       timezone: "America/New_York",
       monthlyLimitMicros: "500000000",
       spentMicros: "100000000",
@@ -345,6 +368,37 @@ describe("DashboardCommands", () => {
     expect(refreshMock).toHaveBeenCalledTimes(1);
   });
 
+  it("validates and submits an application profile update", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const { container } = await renderCommands();
+    const profile = container.querySelector<HTMLTextAreaElement>(
+      'textarea[name="command-configuration-app-1"]',
+    )!;
+    changeInput(
+      profile,
+      JSON.stringify({ productSummary: "Updated generic profile." }),
+    );
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[data-section="command-configuration-app-1"]',
+      )!,
+    );
+    await waitForCommandCall();
+
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "application.configuration.update",
+      applicationId: "app-1",
+      input: {
+        configuration: ApplicationConfigurationSchema.parse({
+          productSummary: "Updated generic profile.",
+        }),
+      },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
   it("submits exact controls update command body", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), {
@@ -383,6 +437,26 @@ describe("DashboardCommands", () => {
         externalActionsEnabled: true,
         publishingEnabled: false,
       },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("submits an explicit application lifecycle command", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const { container } = await renderCommands();
+    const pause = container.querySelector<HTMLButtonElement>(
+      'button[data-command="pause-app-1"]',
+    )!;
+
+    await clickButton(pause);
+    await waitForCommandCall();
+
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "application.lifecycle.transition",
+      applicationId: "app-1",
+      input: { action: "pause" },
     });
     expect(refreshMock).toHaveBeenCalledTimes(1);
   });

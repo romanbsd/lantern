@@ -4,6 +4,7 @@ import {
   ApplicationBudgetPatchSchema,
   ApplicationControlsPatchSchema,
   ApplicationIdSchema,
+  ApplicationLifecycleTransitionRequestSchema,
   UpdateApplicationConfigurationRequestSchema,
 } from "@lantern/contracts";
 import type { ApplicationStore } from "@lantern/db";
@@ -71,6 +72,24 @@ export function createApplicationsRouter(
     );
     response.json({ monthlyLimitMicros: updated });
   });
+
+  router.post(
+    "/:applicationId/lifecycle-transitions",
+    async (request, response) => {
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      );
+      const { action } = ApplicationLifecycleTransitionRequestSchema.parse(
+        request.body,
+      );
+      const application = await commands.transitionApplicationLifecycle(
+        applicationId,
+        action,
+        operatorFrom(response).id,
+      );
+      response.json({ application });
+    },
+  );
 
   return router;
 }

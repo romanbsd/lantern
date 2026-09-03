@@ -53,6 +53,22 @@ function asApplicationId(value: string): ApplicationId {
 function messageFromResponseBody(status: number, body: unknown): string {
   if (typeof body === "object" && body !== null) {
     const record = body as Record<string, unknown>;
+    const readiness = record.readiness;
+    if (typeof readiness === "object" && readiness !== null) {
+      const issues = (readiness as { issues?: unknown }).issues;
+      if (Array.isArray(issues)) {
+        const details = issues
+          .map((issue) =>
+            typeof issue === "object" && issue !== null
+              ? String((issue as { message?: unknown }).message ?? "")
+              : "",
+          )
+          .filter(Boolean)
+          .join("; ");
+        if (details) return details;
+      }
+    }
+    if (typeof record.message === "string") return record.message;
     if (typeof record.error === "string") return record.error;
   }
   return `Command failed with status ${status}`;
@@ -350,6 +366,86 @@ function ApplicationBudgetForm({
   );
 }
 
+function ApplicationConfigurationForm({
+  applicationId,
+  initialConfiguration,
+}: {
+  applicationId: string;
+  initialConfiguration: DashboardSnapshot["applications"][number]["configuration"];
+}) {
+  const router = useRouter();
+  const [source, setSource] = useState(
+    JSON.stringify(initialConfiguration, null, 2),
+  );
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (status.kind === "loading") return;
+    let configuration;
+    try {
+      configuration = ApplicationConfigurationSchema.parse(JSON.parse(source));
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Invalid application profile",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "application.configuration.update",
+        applicationId: asApplicationId(applicationId),
+        input: { configuration },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <form
+      className="dashboard-snapshot__command-form"
+      onSubmit={onSubmit}
+      data-section={`command-configuration-${applicationId}`}
+    >
+      {formLabel(
+        "Application profile (JSON)",
+        `command-configuration-${applicationId}`,
+      )}
+      <textarea
+        id={`command-configuration-${applicationId}`}
+        name={`command-configuration-${applicationId}`}
+        value={source}
+        onChange={(event) => setSource(event.target.value)}
+        rows={12}
+        spellCheck={false}
+        disabled={status.kind === "loading"}
+      />
+      <button
+        type="submit"
+        className="dashboard-snapshot__button"
+        data-command={`update-configuration-${applicationId}`}
+        disabled={status.kind === "loading"}
+      >
+        Validate and save profile
+      </button>
+      <p
+        role="status"
+        aria-live="polite"
+        className="dashboard-snapshot__status"
+      >
+        {status.kind === "success" || status.kind === "error"
+          ? status.message
+          : ""}
+      </p>
+    </form>
+  );
+}
+
 function ApplicationControlsForm({
   applicationId,
   initialControls,
@@ -614,6 +710,90 @@ function MemoryProjectionControls({
   );
 }
 
+function ApplicationLifecycleControls({
+  application,
+}: {
+  application: DashboardSnapshot["applications"][number];
+}) {
+  const router = useRouter();
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const readiness = application.readiness.activation;
+
+  async function transition(action: "activate" | "pause" | "archive") {
+    const ok = await executeCommand(
+      {
+        type: "application.lifecycle.transition",
+        applicationId: asApplicationId(application.id),
+        input: { action },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <section
+      className="dashboard-snapshot__command-form"
+      aria-label={`Lifecycle for ${application.name}`}
+    >
+      <h5>Onboarding: {application.onboardingState}</h5>
+      {readiness.ready ? (
+        <p role="status">Activation checklist complete.</p>
+      ) : (
+        <ul aria-label="Activation checklist">
+          {readiness.issues.map((issue) => (
+            <li key={`${issue.code}:${issue.path}`}>{issue.message}</li>
+          ))}
+        </ul>
+      )}
+      <div className="dashboard-snapshot__button-row">
+        {application.status === "draft" || application.status === "paused" ? (
+          <button
+            type="button"
+            className="dashboard-snapshot__button"
+            data-command={`activate-${application.id}`}
+            disabled={status.kind === "loading" || !readiness.ready}
+            onClick={() => void transition("activate")}
+          >
+            Activate
+          </button>
+        ) : null}
+        {application.status === "active" ? (
+          <button
+            type="button"
+            className="dashboard-snapshot__button"
+            data-command={`pause-${application.id}`}
+            disabled={status.kind === "loading"}
+            onClick={() => void transition("pause")}
+          >
+            Pause
+          </button>
+        ) : null}
+        {application.status !== "retired" ? (
+          <button
+            type="button"
+            className="dashboard-snapshot__button dashboard-snapshot__button--danger"
+            data-command={`archive-${application.id}`}
+            disabled={status.kind === "loading"}
+            onClick={() => void transition("archive")}
+          >
+            Archive
+          </button>
+        ) : null}
+      </div>
+      <p
+        role="status"
+        aria-live="polite"
+        className="dashboard-snapshot__status"
+      >
+        {status.kind === "success" || status.kind === "error"
+          ? status.message
+          : ""}
+      </p>
+    </section>
+  );
+}
+
 export function DashboardCommands({
   snapshot,
 }: {
@@ -633,6 +813,10 @@ export function DashboardCommands({
             >
               <h4>{application.name}</h4>
               <p>{application.slug}</p>
+              <ApplicationConfigurationForm
+                applicationId={application.id}
+                initialConfiguration={application.configuration}
+              />
               <ApplicationBudgetForm
                 applicationId={application.id}
                 initialMonthlyLimitMicros={application.monthlyLimitMicros}
@@ -641,6 +825,7 @@ export function DashboardCommands({
                 applicationId={application.id}
                 initialControls={application.controls}
               />
+              <ApplicationLifecycleControls application={application} />
               <MemoryProjectionControls applicationId={application.id} />
             </article>
           ))}

@@ -61,12 +61,14 @@ function stores() {
   const updateBudgetLimit = vi.fn(async () =>
     MoneyMicrosSchema.parse("2000000"),
   );
+  const updateConfiguration = vi.fn(async () => configuration);
   const applications: ApplicationStore = {
     list: async () => [],
     create,
-    updateConfiguration: vi.fn(async () => configuration),
+    updateConfiguration,
     updateControls,
     updateBudgetLimit,
+    transitionLifecycle: vi.fn(async () => operatorApplication()),
   };
   const resolveAssetApproval = vi.fn(
     async (
@@ -110,6 +112,7 @@ function stores() {
     create,
     updateControls,
     updateBudgetLimit,
+    updateConfiguration,
     resolveAssetApproval,
   };
 }
@@ -208,6 +211,29 @@ describe("Payload command boundary", () => {
         eventType: "application.created",
         actor: { kind: "human", id: "payload-user:7" },
       }),
+    );
+  });
+
+  it("updates the generic application profile through the typed command", async () => {
+    const state = stores();
+    const { app } = application({ stores: state });
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "application.configuration.update",
+          applicationId,
+          input: { configuration },
+        },
+      });
+
+    expect(response.status).toBe(200);
+    expect(state.updateConfiguration).toHaveBeenCalledWith(
+      applicationId,
+      configuration,
     );
   });
 

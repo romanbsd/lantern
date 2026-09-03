@@ -354,13 +354,27 @@ workflows.
 
 ### M03-S01 — Complete application onboarding
 
-Build: add platforms, bundle/package IDs, locales, hosts, repositories, stores,
-analytics identity, lifecycle stage, goals, and policy/role versions; add
-draft/valid/active/paused/archived states and a Payload readiness checklist;
-migrate and remove remaining Spore/Mycologist environment fallbacks.
+Implemented: application profiles include platforms, native identifiers,
+locales, primary/additional hosts, repositories, stores, analytics identity,
+lifecycle stage, goals, and versioned product-policy and marketing-role packs.
+`valid` is derived from the activation checklist rather than persisted, and
+`archived` is the operator name for the terminal `retired` operational status.
+PostgreSQL locks each transition, rejects invalid state changes, returns stable
+ordered readiness issues, and serializes activation by hostname so two active
+applications cannot claim the same public route.
 
-Exit: a generated third app activates and runs PageSpeed without source changes;
-invalid activation reports the exact missing configuration.
+Payload now displays each application's readiness checklist and provides
+explicit activate, pause, and archive commands through Lantern's audited
+command boundary. Public content routing reads active application hosts from
+the same Lantern PostgreSQL profiles used by workers; the Spore/Mycologist and
+generic environment host maps have been removed.
+
+Exit automated: unit and HTTP tests prove transition policy and exact readiness
+failures; real-PostgreSQL coverage creates and activates a generated
+`forest-guide` application and resolves its public host without source or
+deployment-map changes. The existing generic PageSpeed capability loads that
+same stored host and requires the application to be active. A live provider
+call remains an environment-dependent smoke test.
 
 ### M03-S02 — `IntegrationConnection` and health
 
@@ -870,9 +884,9 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 ## Immediate order
 
-M01 through M02-S03 are delivered. Complete M03 onboarding before adding live
-credentials. M04-S01 then unlocks the provider
-collectors.
+M01 through M03-S01 are delivered. Implement M03-S02 connection inventory and
+health before adding live credentials. M03-S03 then supplies the OpenSoul
+organizational adapter, while M04-S01 unlocks normalized provider collectors.
 
 At every gate, mark delivered slices, record deviations and evidence, remove
 obsolete work instead of retaining compatibility layers, and choose the next

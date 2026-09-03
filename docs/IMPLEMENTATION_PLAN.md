@@ -88,9 +88,9 @@ Lantern reuses rather than redevelops:
 
 An operator can create an application with a name, stable slug, product summary, optional public host, locale, and per-project monthly ceiling. Creation is one database transaction that also creates its configuration, budget, and disabled control switches. New applications therefore start as drafts and cannot perform model, publishing, or analytics actions until their product-specific policy and integrations have been reviewed.
 
-Application configuration intentionally excludes credentials. Provider secrets remain deployment-managed, and the stored analytics fields contain only non-secret GA4 property and GSC site identifiers. Public-host routing is deployment-configured through `LANTERN_PUBLIC_HOSTS_JSON`, allowing additional application slugs without changing CMS source code.
+Application configuration intentionally excludes credentials. Provider secrets remain deployment-managed, and the stored analytics fields contain only non-secret GA4 property and GSC site identifiers. Public-host routing resolves active applications directly from their stored primary and additional hosts through Payload's read-only Lantern database pool. Adding another application therefore requires no CMS source edit or deployment host map.
 
-This is minimal preparation, not a complete generic product-pack editor. Spore and Mycologist still supply the first reviewed filesystem policy packs. A later milestone must add persisted/versioned product policies, credential references, policy validation, and an activation workflow before a newly created draft can enter the autonomous loop.
+Spore and Mycologist still supply the first reviewed filesystem policy packs. Application activation is now an explicit, audited workflow: a draft becomes visibly `valid` only when its profile satisfies the stable readiness contract, and PostgreSQL alone may transition it to active. Persisted product-policy bodies, credential references, and connection health remain later milestones.
 
 ## Execution ledger
 

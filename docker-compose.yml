@@ -197,9 +197,6 @@ services:
       LANTERN_COMMAND_URL: http://server:3210
       PAYLOAD_SERVER_URL: ${PAYLOAD_SERVER_URL:-http://localhost:8080}
       PAYLOAD_DB_PUSH: ${PAYLOAD_DB_PUSH:-true}
-      SPORE_PUBLIC_HOST: ${SPORE_PUBLIC_HOST:-spore.gugl.org}
-      MYCOLOGIST_PUBLIC_HOST: ${MYCOLOGIST_PUBLIC_HOST:-mycologist.gugl.org}
-      LANTERN_PUBLIC_HOSTS_JSON: ${LANTERN_PUBLIC_HOSTS_JSON:-{"spore.gugl.org":"spore","mycologist.gugl.org":"mycologist"}}
       LANTERN_LOG_LEVEL: ${LANTERN_LOG_LEVEL:-info}
     depends_on:
       provision:
