@@ -77,6 +77,7 @@ export function registerMarketingCapabilities(
   config: MarketingModelConfig,
   logger: LanternLogger,
   memory: CompanyMemory = new PostgresCompanyMemory(database.sql),
+  environment: NodeJS.ProcessEnv = process.env,
 ): void {
   const budgetStore = new PostgresBudgetStore(database.sql);
   const evidenceStore = new PostgresEvidenceStore(database.sql);
@@ -130,7 +131,7 @@ export function registerMarketingCapabilities(
       }
     },
   };
-  const client = createOpenAIClientFromEnvironment(logger);
+  const client = createOpenAIClientFromEnvironment(logger, environment);
   const executors = {
     default: createExecutor(config.defaultModel),
     large: createExecutor(config.largeModel),

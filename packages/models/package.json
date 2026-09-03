@@ -14,6 +14,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@lantern/config": "workspace:*",
     "@lantern/contracts": "workspace:*",
     "@lantern/observability": "workspace:*",
     "openai": "^7.9.0",

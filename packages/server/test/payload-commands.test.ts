@@ -16,6 +16,8 @@ import { createApp } from "../src/app.js";
 import type { ExternalActionCommandStore } from "../src/operator-command-service.js";
 
 const commandSecret = "payload-command-secret-at-least-32-characters";
+const previousCommandSecret = "previous-command-secret-at-least-32-characters";
+const serviceId = "payload-cms";
 const applicationId = ApplicationIdSchema.parse(
   "a1111111-1111-4111-8111-111111111111",
 );
@@ -131,7 +133,8 @@ function application(options: {
       sessionResolver: async () => null,
       trustedOrigins: ["https://trusted.example"],
       audit,
-      payloadCommandSecret: commandSecret,
+      payloadCommandSecrets: [commandSecret, previousCommandSecret],
+      payloadServiceId: serviceId,
     }),
     record,
   };
@@ -156,10 +159,17 @@ describe("Payload command boundary", () => {
     const incorrect = await request(app)
       .post("/internal/payload/commands")
       .set("Authorization", "Bearer incorrect")
+      .set("X-Lantern-Service-Id", serviceId)
+      .send(command);
+    const incorrectIdentity = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", "unknown-service")
       .send(command);
 
     expect(absent.status).toBe(401);
     expect(incorrect.status).toBe(401);
+    expect(incorrectIdentity.status).toBe(401);
     expect(state.updateControls).not.toHaveBeenCalled();
   });
 
@@ -170,6 +180,7 @@ describe("Payload command boundary", () => {
     const response = await request(app)
       .post("/internal/payload/commands")
       .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
       .send({
         actor: { id: "payload-user:7" },
         command: {
@@ -205,7 +216,8 @@ describe("Payload command boundary", () => {
     const { app } = application({ stores: state });
     const response = await request(app)
       .post("/internal/payload/commands")
-      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("Authorization", `Bearer ${previousCommandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
       .send({
         actor: { id: "payload-user:9" },
         command: {
@@ -232,6 +244,7 @@ describe("Payload command boundary", () => {
     const response = await request(app)
       .post("/internal/payload/commands")
       .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
       .send({
         actor: { id: "payload-user:7" },
         command: {

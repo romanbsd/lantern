@@ -164,7 +164,7 @@ describe("createOpenAIClientFromEnvironment", () => {
     try {
       delete process.env.OPENAI_API_KEY;
       expect(() => createOpenAIClientFromEnvironment()).toThrow(
-        "OPENAI_API_KEY is required in the process environment",
+        "OPENAI_API_KEY or OPENAI_API_KEY_FILE is required",
       );
 
       process.env.OPENAI_API_KEY = "test-key-not-used-for-a-network-call";

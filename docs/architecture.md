@@ -106,14 +106,15 @@ not require a source-code registry entry. Pending approval details are part of
 the dashboard read model so decisions always name the exact asset or external
 action being resolved.
 
-The MVP compromise is a rotated high-entropy symmetric service credential
-(`LANTERN_CMS_COMMAND_SECRET`) shared by the Payload and Lantern processes. It
-is materially simpler than implementing another human login path and preserves
-Payload's built-in authentication, but it does not provide independent service
-identity or automatic rotation. Replace it with workload OIDC, mTLS, or a host
-service-identity mechanism when Lantern spans multiple trust domains. The older
-React console remains source code during migration but is no longer the
-gateway's primary route.
+The MVP compromise is a named Payload service identity plus a rotated
+high-entropy symmetric credential. Payload sends `LANTERN_CMS_SERVICE_ID` and
+`LANTERN_CMS_COMMAND_SECRET`; Lantern requires both. During rotation the server
+accepts exactly the current secret and one explicit previous secret, while the
+CMS emits only the current value. Removing the previous setting closes the
+window. This preserves Payload's built-in human authentication without adding
+a login implementation. Replace the service credential with workload OIDC or
+mTLS when Lantern spans multiple trust domains. The older React console remains
+source code during migration but is no longer the gateway's primary route.
 
 ```mermaid
 sequenceDiagram
@@ -440,11 +441,25 @@ password/session code while its remaining command flows are migrated into
 Payload.
 OpenSoul may use its maintained OIDC support where available, or its maintained
 user/password flow for the MVP. Lantern service-to-service authentication will
-be added with the OpenSoul fork adapter; human passwords must not be forwarded.
+consume an upstream-maintained OIDC integration when one is available; human
+passwords must not be forwarded and Lantern will not implement an identity
+provider.
 
-Secrets remain environment or secret-manager references. `OPENAI_API_KEY` is
-read by the worker and is absent from the server container. Manifests contain
-secret references, never values.
+`@lantern/config` resolves each secret from `NAME` or `NAME_FILE` and fails
+closed when both, neither, an unreadable/non-regular/over-permissive file, or an
+invalid value is supplied. Resolved values redact themselves during JSON and
+runtime inspection. `OPENAI_API_KEY` is read by the worker and is absent from
+the server container. Manifests contain secret references, never values.
+
+Database authority is split by process: `lantern_migrator` owns migrations,
+one-shot pg-boss schema initialization, and role provisioning; `lantern_api`
+and `lantern_worker` can mutate Lantern's public schema; the API can enqueue and
+the worker can operate/supervise queues without either performing queue DDL;
+`lantern_dashboard` can only read Lantern tables; and `lantern_payload` owns the
+separate Payload database. The role provisioner also installs default grants so
+later migrations do not silently revoke runtime access. The Compose bootstrap
+makes the migrator PostgreSQL's initialization principal; a managed production
+database should instead supply a narrowly privileged migration identity.
 
 ## Observability, logging, and audit
 

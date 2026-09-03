@@ -4,6 +4,7 @@ import { createLanternCommandHandler } from "../src/lantern-command-endpoint.js"
 
 const payloadOrigin = "https://lantern.example";
 const secret = "payload-command-secret-at-least-32-characters";
+const serviceId = "payload-cms";
 
 function payloadRequest(
   body: unknown,
@@ -34,6 +35,7 @@ describe("Payload Lantern command endpoint", () => {
     const handler = createLanternCommandHandler({
       lanternUrl: "http://127.0.0.1:3210",
       secret,
+      serviceId,
       payloadOrigin,
       fetchImpl,
     });
@@ -51,6 +53,7 @@ describe("Payload Lantern command endpoint", () => {
     const handler = createLanternCommandHandler({
       lanternUrl: "http://127.0.0.1:3210",
       secret,
+      serviceId,
       payloadOrigin,
       fetchImpl,
     });
@@ -72,6 +75,7 @@ describe("Payload Lantern command endpoint", () => {
     const handler = createLanternCommandHandler({
       lanternUrl: "http://server:3210",
       secret,
+      serviceId,
       payloadOrigin,
       fetchImpl,
     });
@@ -94,6 +98,7 @@ describe("Payload Lantern command endpoint", () => {
       headers: {
         authorization: `Bearer ${secret}`,
         "content-type": "application/json",
+        "x-lantern-service-id": serviceId,
       },
     });
     expect(JSON.parse(String(init?.body))).toEqual({
@@ -114,6 +119,7 @@ describe("Payload Lantern command endpoint", () => {
     const handler = createLanternCommandHandler({
       lanternUrl: "http://server:3210",
       secret,
+      serviceId,
       payloadOrigin,
       fetchImpl,
     });

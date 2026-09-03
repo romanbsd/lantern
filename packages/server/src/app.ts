@@ -63,7 +63,8 @@ export function createApp(options: {
   runControl?: RunControl;
   logger?: LanternLogger;
   audit?: AuditStore;
-  payloadCommandSecret?: string;
+  payloadCommandSecrets?: readonly string[];
+  payloadServiceId?: string;
   memoryProjectionCommands?: MemoryProjectionCommands;
   trustedOrigins: readonly string[];
 }): Express {
@@ -129,11 +130,12 @@ export function createApp(options: {
     options.memoryProjectionCommands,
   );
 
-  if (options.payloadCommandSecret) {
+  if (options.payloadCommandSecrets?.length) {
     app.use(
       "/internal/payload/commands",
       createPayloadCommandsRouter({
-        secret: options.payloadCommandSecret,
+        secrets: options.payloadCommandSecrets,
+        serviceId: options.payloadServiceId ?? "payload-cms",
         commands,
         logger,
       }),

@@ -4,6 +4,15 @@ import { postgresAdapter } from "@payloadcms/db-postgres";
 import { buildConfig, type CollectionConfig } from "payload";
 import { createLogger, parseLogLevel } from "@lantern/observability";
 import { createLanternCommandEndpoint } from "./src/lantern-command-endpoint";
+import { materializeSecretEnvironment } from "@lantern/config";
+
+const environment = materializeSecretEnvironment(process.env, [
+  { name: "PAYLOAD_DATABASE_URL" },
+  { name: "LANTERN_DATABASE_URL" },
+  { name: "PAYLOAD_SECRET", minLength: 32 },
+  { name: "LANTERN_CMS_COMMAND_SECRET", minLength: 32 },
+  { name: "PAYLOAD_API_KEY", required: false },
+]);
 
 const filename = fileURLToPath(import.meta.url);
 const directory = dirname(filename);
@@ -86,10 +95,10 @@ const LearnPages: CollectionConfig = {
   },
 };
 
-const databaseUrl = process.env.PAYLOAD_DATABASE_URL;
-const secret = process.env.PAYLOAD_SECRET;
-const commandSecret = process.env.LANTERN_CMS_COMMAND_SECRET;
-const serverUrl = process.env.PAYLOAD_SERVER_URL ?? "http://127.0.0.1:3211";
+const databaseUrl = environment.PAYLOAD_DATABASE_URL;
+const secret = environment.PAYLOAD_SECRET;
+const commandSecret = environment.LANTERN_CMS_COMMAND_SECRET;
+const serverUrl = environment.PAYLOAD_SERVER_URL ?? "http://127.0.0.1:3211";
 if (!databaseUrl) throw new Error("PAYLOAD_DATABASE_URL is required");
 if (!secret || secret.length < 32)
   throw new Error("PAYLOAD_SECRET must contain at least 32 characters");
@@ -117,8 +126,9 @@ export default buildConfig({
   collections: [Users, LearnPages],
   endpoints: [
     createLanternCommandEndpoint({
-      lanternUrl: process.env.LANTERN_COMMAND_URL ?? "http://127.0.0.1:3210",
+      lanternUrl: environment.LANTERN_COMMAND_URL ?? "http://127.0.0.1:3210",
       secret: commandSecret,
+      serviceId: environment.LANTERN_CMS_SERVICE_ID ?? "payload-cms",
       payloadOrigin: new URL(serverUrl).origin,
     }),
   ],

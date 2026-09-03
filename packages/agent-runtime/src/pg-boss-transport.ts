@@ -53,13 +53,14 @@ export class PgBossAgentTransport implements AgentTransport {
   static fromConnectionString(
     connectionString: string,
     logger: LanternLogger,
+    options: { migrate?: boolean; supervise?: boolean } = {},
   ): PgBossAgentTransport {
     return new PgBossAgentTransport(
       new PgBoss({
         connectionString,
         application_name: "lantern-agent-runtime",
-        migrate: true,
-        supervise: true,
+        migrate: options.migrate ?? true,
+        supervise: options.supervise ?? true,
         monitorIntervalSeconds: 60,
         persistWarnings: true,
         warningRetentionDays: 30,

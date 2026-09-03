@@ -21,6 +21,11 @@ const EnvironmentSchema = z
       .max(3650)
       .default(180),
     LANTERN_CMS_COMMAND_SECRET: z.string().min(32),
+    LANTERN_CMS_COMMAND_PREVIOUS_SECRET: z.string().min(32).optional(),
+    LANTERN_CMS_SERVICE_ID: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{2,63}$/u)
+      .default("payload-cms"),
   })
   .loose();
 
@@ -35,7 +40,8 @@ export type ServerConfig = {
   trustedOrigins: readonly string[];
   logLevel: string;
   auditRetentionDays: number;
-  cmsCommandSecret: string;
+  cmsCommandSecrets: readonly string[];
+  cmsServiceId: string;
 };
 
 export function loadConfig(
@@ -82,6 +88,12 @@ export function loadConfig(
     trustedOrigins: [...new Set(trustedOrigins)],
     logLevel: value.LANTERN_LOG_LEVEL,
     auditRetentionDays: value.LANTERN_AUDIT_RETENTION_DAYS,
-    cmsCommandSecret: value.LANTERN_CMS_COMMAND_SECRET,
+    cmsCommandSecrets: [
+      value.LANTERN_CMS_COMMAND_SECRET,
+      ...(value.LANTERN_CMS_COMMAND_PREVIOUS_SECRET
+        ? [value.LANTERN_CMS_COMMAND_PREVIOUS_SECRET]
+        : []),
+    ],
+    cmsServiceId: value.LANTERN_CMS_SERVICE_ID,
   };
 }

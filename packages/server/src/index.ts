@@ -18,6 +18,7 @@ import {
   runCleanupSteps,
 } from "@lantern/observability";
 import { createApp } from "./app.js";
+import { materializeSecretEnvironment } from "@lantern/config";
 import {
   MemoryProjectionOperations,
   MnemonDerivedMemoryBackend,
@@ -39,17 +40,30 @@ let resources: ServerResources | undefined;
 let shuttingDown = false;
 
 async function main(): Promise<void> {
-  const config = loadConfig();
+  const environment = materializeSecretEnvironment(process.env, [
+    { name: "DATABASE_URL" },
+    { name: "BETTER_AUTH_SECRET", minLength: 32 },
+    { name: "LANTERN_CMS_COMMAND_SECRET", minLength: 32 },
+    {
+      name: "LANTERN_CMS_COMMAND_PREVIOUS_SECRET",
+      minLength: 32,
+      required: false,
+    },
+    { name: "LANTERN_MNEMON_DATABASE_URL", required: false },
+    { name: "LANTERN_MNEMON_EMBED_API_KEY", required: false },
+  ]);
+  const config = loadConfig(environment);
   logger.level = config.logLevel;
   const database = createDatabaseClient(config.databaseUrl);
   const audit = new PostgresAuditStore(database.sql);
   const runTransport = PgBossAgentTransport.fromConnectionString(
     config.databaseUrl,
     logger.child({ component: "pg-boss" }),
+    { migrate: false, supervise: false },
   );
   const memoryBackend = new MnemonDerivedMemoryBackend(
     mnemonBackendOptionsFromEnv(
-      process.env,
+      environment,
       logger.child({ component: "mnemon" }),
     ),
   );
@@ -73,7 +87,8 @@ async function main(): Promise<void> {
       runControl,
       logger,
       audit,
-      payloadCommandSecret: config.cmsCommandSecret,
+      payloadCommandSecrets: config.cmsCommandSecrets,
+      payloadServiceId: config.cmsServiceId,
       memoryProjectionCommands: new MemoryProjectionOperations(
         database.sql,
         memoryBackend,

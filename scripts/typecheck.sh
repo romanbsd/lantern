@@ -4,6 +4,7 @@ set -eu
 repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 typescript_projects="
 packages/company-model/tsconfig.json
+packages/config/tsconfig.json
 packages/contracts/tsconfig.json
 packages/core/tsconfig.json
 packages/observability/tsconfig.json

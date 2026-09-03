@@ -14,6 +14,13 @@ On the first run, the script creates `.env.compose` from `.env.compose.example`,
 
 The generated file contains development placeholders. Configure reviewed per-model pricing and replace `OPENAI_API_KEY` before exercising model actions; replace every secret before exposing the stack beyond local development. Routine work defaults to `gpt-5-mini`; strategy and quality default to `gpt-5.5`. Both are overridable. Lantern reads the key only from the worker environment; the HTTP server never receives it.
 
+Every runtime secret accepts either `NAME` or `NAME_FILE`, never both. File
+references are intended for systemd credentials, Docker secrets, or another
+mounted secret store and must point to a private regular file. Compose uses
+distinct migration, API, worker, Payload, and dashboard database logins. Run
+`./scripts/provision-database-roles.sh` with the migrator URL and the three
+runtime password variables after migrations when deploying without Compose.
+
 To enable authoritative web-performance collection, set the optional
 worker-only `LANTERN_PAGESPEED_API_KEY`. Runs with capability
 `evidence.collect.pagespeed` measure the application configuration's
@@ -56,7 +63,8 @@ reads application status, controls, budgets, runs, approvals, external actions,
 evidence, lifecycle opportunities/hypotheses/experiments/learnings, memory, and
 recent audit activity from Lantern PostgreSQL through
 `LANTERN_DATABASE_URL`; Payload PostgreSQL stores its users and authored
-content. Use a SELECT-only Lantern database role outside local development.
+content. The supplied Compose topology provisions this as the SELECT-only
+`lantern_dashboard` role.
 Evidence-backed agent research is materialized into the same lifecycle view as
 deterministic observation, opportunity, and hypothesis records; agents cannot
 create experiments or declare outcomes.
@@ -68,8 +76,12 @@ budget ceilings and kill switches, and resolve approvals from the dashboard.
 Those writes are relayed to Lantern over a private command endpoint and are
 validated and audited there; the browser and Payload read model never receive
 write access to Lantern PostgreSQL. Configure the same independent 32-character
-or longer `LANTERN_CMS_COMMAND_SECRET` in the server and CMS environments, and
-set the CMS-only `LANTERN_COMMAND_URL` to Lantern's private service URL.
+or longer `LANTERN_CMS_COMMAND_SECRET` in the server and CMS environments, set
+the same `LANTERN_CMS_SERVICE_ID`, and set the CMS-only `LANTERN_COMMAND_URL` to
+Lantern's private service URL. During rotation, put the replacement in the CMS
+and server current-secret setting; the server may temporarily accept the old
+value via `LANTERN_CMS_COMMAND_PREVIOUS_SECRET`. Remove it after all CMS
+instances have restarted.
 
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 
