@@ -4,7 +4,7 @@ import { quoteIdent } from "../config.js";
 import { MnemonConfigurationError } from "../errors.js";
 import { wrapDatabaseError, withTransaction } from "./transaction.js";
 
-export const MIGRATION_VERSION = 1;
+export const MIGRATION_VERSION = 2;
 
 export async function runMigrations(
   pool: Pool,
@@ -33,24 +33,32 @@ export async function runMigrations(
     `);
 
     const existing = await client.query<{ version: number }>(
-      `SELECT version FROM ${s}.schema_migrations WHERE version = $1`,
-      [MIGRATION_VERSION],
+      `SELECT version FROM ${s}.schema_migrations ORDER BY version DESC LIMIT 1`,
     );
-    if ((existing.rowCount ?? 0) > 0) {
+    const currentVersion = existing.rows[0]?.version;
+    if (currentVersion === MIGRATION_VERSION) {
       return MIGRATION_VERSION;
+    }
+    if (currentVersion !== undefined) {
+      throw new MnemonConfigurationError(
+        `Mnemon schema version ${currentVersion} is incompatible with ${MIGRATION_VERSION}; recreate the pre-production schema`,
+      );
     }
 
     const tables = [
       `
       CREATE TABLE IF NOT EXISTS ${s}.settings (
-          key          text PRIMARY KEY,
+          namespace    text NOT NULL CHECK (char_length(namespace) BETWEEN 1 AND 200),
+          key          text NOT NULL,
           value        jsonb NOT NULL,
-          updated_at   timestamptz NOT NULL DEFAULT clock_timestamp()
+          updated_at   timestamptz NOT NULL DEFAULT clock_timestamp(),
+          PRIMARY KEY (namespace, key)
       )
     `,
       `
       CREATE TABLE IF NOT EXISTS ${s}.insights (
-          id                    uuid PRIMARY KEY,
+          namespace             text NOT NULL CHECK (char_length(namespace) BETWEEN 1 AND 200),
+          id                    uuid NOT NULL,
           content               text NOT NULL,
           normalized_content    text NOT NULL,
           content_hash          text NOT NULL,
@@ -73,13 +81,15 @@ export async function runMigrations(
           search_tsv            tsvector GENERATED ALWAYS AS (
                                   setweight(to_tsvector('english'::regconfig, coalesce(content, '')), 'A')
                                 ) STORED,
-          effective_importance  double precision NOT NULL DEFAULT 0.5
+          effective_importance  double precision NOT NULL DEFAULT 0.5,
+          PRIMARY KEY (namespace, id)
       )
     `,
       `
       CREATE TABLE IF NOT EXISTS ${s}.edges (
-          source_id   uuid NOT NULL REFERENCES ${s}.insights(id) ON DELETE CASCADE,
-          target_id   uuid NOT NULL REFERENCES ${s}.insights(id) ON DELETE CASCADE,
+          namespace   text NOT NULL CHECK (char_length(namespace) BETWEEN 1 AND 200),
+          source_id   uuid NOT NULL,
+          target_id   uuid NOT NULL,
           edge_type   text NOT NULL
                       CHECK (edge_type IN ('temporal','semantic','causal','entity')),
           weight      double precision NOT NULL DEFAULT 1.0
@@ -87,17 +97,24 @@ export async function runMigrations(
           metadata    jsonb NOT NULL DEFAULT '{}'::jsonb
                       CHECK (jsonb_typeof(metadata) = 'object'),
           created_at  timestamptz NOT NULL,
-          PRIMARY KEY (source_id, target_id, edge_type),
-          CHECK (source_id <> target_id)
+          PRIMARY KEY (namespace, source_id, target_id, edge_type),
+          CHECK (source_id <> target_id),
+          FOREIGN KEY (namespace, source_id)
+            REFERENCES ${s}.insights(namespace, id) ON DELETE CASCADE,
+          FOREIGN KEY (namespace, target_id)
+            REFERENCES ${s}.insights(namespace, id) ON DELETE CASCADE
       )
     `,
       `
       CREATE TABLE IF NOT EXISTS ${s}.oplog (
           id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          namespace   text NOT NULL CHECK (char_length(namespace) BETWEEN 1 AND 200),
           operation   text NOT NULL,
           insight_id  uuid,
           detail      jsonb NOT NULL DEFAULT '{}'::jsonb,
-          created_at  timestamptz NOT NULL
+          created_at  timestamptz NOT NULL,
+          FOREIGN KEY (namespace, insight_id)
+            REFERENCES ${s}.insights(namespace, id)
       )
     `,
     ];
@@ -108,17 +125,17 @@ export async function runMigrations(
     const indexes = [
       `
       CREATE UNIQUE INDEX IF NOT EXISTS insights_active_content_hash_uq
-          ON ${s}.insights (content_hash)
+          ON ${s}.insights (namespace, content_hash)
           WHERE deleted_at IS NULL
     `,
       `
       CREATE INDEX IF NOT EXISTS insights_active_created_idx
-          ON ${s}.insights (created_at DESC, id)
+          ON ${s}.insights (namespace, created_at DESC, id)
           WHERE deleted_at IS NULL
     `,
       `
       CREATE INDEX IF NOT EXISTS insights_active_source_created_idx
-          ON ${s}.insights (source, created_at DESC, id)
+          ON ${s}.insights (namespace, source, created_at DESC, id)
           WHERE deleted_at IS NULL
     `,
       `
@@ -138,20 +155,20 @@ export async function runMigrations(
     `,
       `
       CREATE INDEX IF NOT EXISTS insights_active_embedding_present_idx
-          ON ${s}.insights (id)
+          ON ${s}.insights (namespace, id)
           WHERE deleted_at IS NULL AND embedding IS NOT NULL
     `,
       `
       CREATE INDEX IF NOT EXISTS edges_target_type_idx
-          ON ${s}.edges (target_id, edge_type)
+          ON ${s}.edges (namespace, target_id, edge_type)
     `,
       `
       CREATE INDEX IF NOT EXISTS edges_source_type_idx
-          ON ${s}.edges (source_id, edge_type)
+          ON ${s}.edges (namespace, source_id, edge_type)
     `,
       `
       CREATE INDEX IF NOT EXISTS oplog_created_idx
-          ON ${s}.oplog (created_at DESC, id DESC)
+          ON ${s}.oplog (namespace, created_at DESC, id DESC)
     `,
     ];
     for (const ddl of indexes) {

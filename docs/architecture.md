@@ -337,11 +337,14 @@ flowchart LR
   memory --> agent[Bounded agent context]
 ```
 
-The in-house TypeScript Mnemon package is the selected derived backend. It must
-gain hard company/application namespaces before activation; its inherited
-free-form `source` filter is not a tenant boundary. Its index may be discarded
-and rebuilt from PostgreSQL, business entities do not depend on Mnemon-native
-IDs, and a Mnemon outage must not corrupt operational history.
+The in-house TypeScript Mnemon package is the selected derived backend. It now
+requires a hard application/company namespace for every instance and enforces
+that namespace in storage, retrieval, mutation, and graph foreign keys; its
+free-form `source` filter is only a within-namespace content filter. Mnemon
+remains inactive until the derived adapter and projector are implemented. Its
+index may be discarded and rebuilt from PostgreSQL, business entities do not
+depend on Mnemon-native IDs, and a Mnemon outage must not corrupt operational
+history.
 
 ## Integration adapters
 

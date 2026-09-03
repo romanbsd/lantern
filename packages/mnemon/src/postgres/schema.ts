@@ -1,6 +1,7 @@
 import type { EdgeType, InsightCategory } from "../types.js";
 
 export interface InsightRecord {
+  namespace: string;
   id: string;
   content: string;
   normalizedContent: string;
@@ -39,6 +40,7 @@ export interface NewInsightRecord {
 }
 
 export interface EdgeRecord {
+  namespace: string;
   sourceId: string;
   targetId: string;
   edgeType: EdgeType;
@@ -47,7 +49,7 @@ export interface EdgeRecord {
   createdAt: Date;
 }
 
-export type NewEdgeRecord = EdgeRecord;
+export type NewEdgeRecord = Omit<EdgeRecord, "namespace">;
 
 export interface KeywordHit {
   id: string;
@@ -105,6 +107,7 @@ export interface SearchStoreHit {
 }
 
 export interface OpLogRecord {
+  namespace: string;
   id: string;
   operation: string;
   insightId: string | null;

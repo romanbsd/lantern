@@ -136,7 +136,11 @@ class MnemonService implements Mnemon {
           }
         },
       });
-    this.store = new PostgresMnemonStore(this.pool, config.schema);
+    this.store = new PostgresMnemonStore(
+      this.pool,
+      config.schema,
+      config.namespace,
+    );
   }
 
   async initialize(): Promise<void> {
@@ -610,6 +614,7 @@ class MnemonService implements Mnemon {
     const model = await this.store.getSetting("embedding_model");
     const dimensions = await this.store.getSetting("embedding_dimensions");
     const status: MnemonStatus = {
+      namespace: this.config.namespace,
       schema: this.config.schema,
       algorithmVersion: ALGORITHM_VERSION,
       insights: counts.insights,
