@@ -8,6 +8,7 @@ export * from "./database-roles.js";
 export * from "./evidence-store.js";
 export * from "./external-action-store.js";
 export * from "./lifecycle-store.js";
+export * from "./integration-connection-store.js";
 export * from "./migrations.js";
 export * from "./operational-alert-store.js";
 export * from "./application-store.js";

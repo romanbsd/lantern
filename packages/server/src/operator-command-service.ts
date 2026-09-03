@@ -1,4 +1,10 @@
-import type { ExternalAction } from "@lantern/company-model";
+import {
+  CompanySchemaId,
+  companySchemaDocument,
+  type ExternalAction,
+  type IntegrationConnection,
+  type Run,
+} from "@lantern/company-model";
 import {
   ApprovalResolutionSchema,
   ApplicationBudgetPatchSchema,
@@ -14,15 +20,22 @@ import {
   type MoneyMicros,
   type OperatorApplication,
   type PayloadOperatorCommand,
+  type IntegrationConnectionInput,
+  type IntegrationConnectionPatch,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
+  IntegrationConnectionNotFoundError,
   type ExternalActionApproval,
   type ApplicationStore,
   type AssetApprovalStore,
+  type IntegrationConnectionStore,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
+import { randomUUID } from "node:crypto";
+import { schemaHash } from "@lantern/agent-runtime";
+import type { RunControl } from "./routes/runs.js";
 
 export interface ExternalActionCommandStore {
   list(applicationId: string): Promise<readonly ExternalAction[]>;
@@ -51,6 +64,8 @@ export class OperatorCommandService {
     private readonly externalActions: ExternalActionCommandStore,
     private readonly audit: AuditRecorder,
     private readonly memoryProjections?: MemoryProjectionCommands,
+    private readonly integrationConnections?: IntegrationConnectionStore,
+    private readonly runControl?: RunControl,
   ) {}
 
   async execute(
@@ -105,7 +120,149 @@ export class OperatorCommandService {
         return this.memoryCommand("retry", command.applicationId, actorId);
       case "memory.projection.rebuild":
         return this.memoryCommand("rebuild", command.applicationId, actorId);
+      case "integration_connection.create":
+        return this.createIntegrationConnection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "integration_connection.update":
+        return this.updateIntegrationConnection(
+          command.applicationId,
+          command.connectionId,
+          command.input,
+          actorId,
+        );
+      case "integration_connection.enabled":
+        return this.setIntegrationConnectionEnabled(
+          command.applicationId,
+          command.connectionId,
+          command.input.enabled,
+          actorId,
+        );
+      case "integration_connection.check":
+        return this.checkIntegrationConnection(
+          command.applicationId,
+          command.input.connectionId,
+          actorId,
+        );
     }
+  }
+
+  async createIntegrationConnection(
+    applicationId: string,
+    input: IntegrationConnectionInput,
+    actorId: string,
+  ): Promise<IntegrationConnection> {
+    const store = this.integrationStore();
+    const connection = await store.create(applicationId, input, actorId);
+    await this.audit({
+      eventType: "integration.connection.created",
+      message: `Integration connection ${connection.provider} was created`,
+      companyId: connection.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        connectionId: connection.id,
+        provider: connection.provider,
+        scope: connection.scope,
+        secretRef: connection.secretRef,
+      },
+    });
+    return connection;
+  }
+
+  async updateIntegrationConnection(
+    applicationId: string,
+    connectionId: string,
+    patch: IntegrationConnectionPatch,
+    actorId: string,
+  ): Promise<IntegrationConnection> {
+    const connection = await this.integrationStore().update(
+      applicationId,
+      connectionId,
+      patch,
+    );
+    await this.audit({
+      eventType: "integration.connection.updated",
+      message: `Integration connection ${connection.provider} was updated`,
+      companyId: connection.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: { connectionId, changedFields: Object.keys(patch).sort() },
+    });
+    return connection;
+  }
+
+  async setIntegrationConnectionEnabled(
+    applicationId: string,
+    connectionId: string,
+    enabled: boolean,
+    actorId: string,
+  ): Promise<IntegrationConnection> {
+    const connection = await this.integrationStore().setEnabled(
+      applicationId,
+      connectionId,
+      enabled,
+    );
+    await this.audit({
+      eventType: enabled
+        ? "integration.connection.enabled"
+        : "integration.connection.disabled",
+      message: `Integration connection ${connection.provider} was ${enabled ? "enabled" : "disabled"}`,
+      companyId: connection.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: { connectionId },
+    });
+    return connection;
+  }
+
+  async checkIntegrationConnection(
+    applicationId: string,
+    connectionId: string,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.runControl)
+      throw new Error("Integration health checks are unavailable");
+    const connection = await this.integrationStore().get(
+      applicationId,
+      connectionId,
+    );
+    if (!connection)
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    const run = await this.runControl.create({
+      companyId: connection.companyId,
+      applicationId,
+      role: "integration-monitor",
+      capability: "integration.health.check",
+      input: { connectionId },
+      recipient: "worker",
+      idempotencyKey: `integration-health:${connectionId}:${randomUUID()}`,
+      requestedBy: { kind: "human", id: actorId },
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.audit({
+      eventType: "integration.health.queued",
+      message: `Integration health check queued for ${connection.provider}`,
+      companyId: connection.companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: { connectionId, provider: connection.provider },
+    });
+    return run;
+  }
+
+  private integrationStore(): IntegrationConnectionStore {
+    if (!this.integrationConnections)
+      throw new Error("Integration connections are unavailable");
+    return this.integrationConnections;
   }
 
   private async memoryCommand(

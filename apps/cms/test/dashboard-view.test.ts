@@ -90,6 +90,7 @@ const baselineSnapshot: DashboardSnapshot = {
         },
       },
       lastActivityAt: "2026-09-02T09:52:31.000Z",
+      integrationConnections: [],
     },
     {
       id: "app-2",
@@ -128,6 +129,7 @@ const baselineSnapshot: DashboardSnapshot = {
         publications: 0,
       },
       lastActivityAt: null,
+      integrationConnections: [],
     },
   ],
   pendingApprovals: [

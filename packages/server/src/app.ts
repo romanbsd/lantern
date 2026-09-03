@@ -16,10 +16,12 @@ import {
   PostgresAssetApprovalStore,
   PostgresExternalActionStore,
   PostgresLifecycleStore,
+  PostgresIntegrationConnectionStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
   type LifecycleStore,
+  type IntegrationConnectionStore,
 } from "@lantern/db";
 import type { AuthSession, LanternAuth } from "./auth.js";
 import { createAuthHandler, resolveSession } from "./auth.js";
@@ -46,6 +48,7 @@ import type { ExternalActionCommandStore } from "./operator-command-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-service.js";
 import { createPayloadCommandsRouter } from "./routes/payload-commands.js";
 import { createLifecycleRouter } from "./routes/lifecycle.js";
+import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -59,6 +62,7 @@ export function createApp(options: {
   assetApprovalStore?: AssetApprovalStore;
   externalActionStore?: ExternalActionCommandStore;
   lifecycleStore?: LifecycleStore;
+  integrationConnectionStore?: IntegrationConnectionStore;
   budgetStore?: BudgetReservationStore;
   runControl?: RunControl;
   logger?: LanternLogger;
@@ -85,6 +89,9 @@ export function createApp(options: {
     new PostgresExternalActionStore(options.database.sql);
   const lifecycleStore =
     options.lifecycleStore ?? new PostgresLifecycleStore(options.database.sql);
+  const integrationConnectionStore =
+    options.integrationConnectionStore ??
+    new PostgresIntegrationConnectionStore(options.database.sql);
   const auth = options.auth;
   const sessionResolver =
     options.sessionResolver ??
@@ -128,6 +135,8 @@ export function createApp(options: {
     externalActionStore,
     recordAudit,
     options.memoryProjectionCommands,
+    integrationConnectionStore,
+    options.runControl,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -148,6 +157,10 @@ export function createApp(options: {
   app.use(
     "/api/applications",
     createApplicationsRouter(applicationStore, commands),
+  );
+  app.use(
+    "/api/applications/:applicationId/integration-connections",
+    createIntegrationConnectionsRouter(integrationConnectionStore, commands),
   );
   app.use(
     "/api/applications/:applicationId/budget-reservations",

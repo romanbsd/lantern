@@ -33,6 +33,13 @@ export type SharedPatternId = z.infer<typeof SharedPatternIdSchema>;
 export const AgentRunIdSchema = z.uuid().brand<"AgentRunId">();
 export type AgentRunId = z.infer<typeof AgentRunIdSchema>;
 
+export const IntegrationConnectionIdSchema = z
+  .uuid()
+  .brand<"IntegrationConnectionId">();
+export type IntegrationConnectionId = z.infer<
+  typeof IntegrationConnectionIdSchema
+>;
+
 export const IdempotencyKeySchema = z
   .string()
   .min(16)

@@ -3,6 +3,13 @@ import { MoneyMicrosSchema } from "./budgets.js";
 import { ApplicationSchema, ApplicationSlugSchema } from "./common.js";
 import { ApplicationIdSchema } from "./identifiers.js";
 import { ApprovalSchema } from "./publishing.js";
+import {
+  IntegrationConnectionCheckInputSchema,
+  IntegrationConnectionEnabledSchema,
+  IntegrationConnectionInputSchema,
+  IntegrationConnectionPatchSchema,
+} from "./integrations.js";
+import { IntegrationConnectionIdSchema } from "./identifiers.js";
 
 /** RFC-1123 hostname (lowercase), max 253 chars total. */
 export const HostnamePattern =
@@ -398,6 +405,36 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("memory.projection.rebuild"),
       applicationId: ApplicationIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("integration_connection.create"),
+      applicationId: ApplicationIdSchema,
+      input: IntegrationConnectionInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("integration_connection.update"),
+      applicationId: ApplicationIdSchema,
+      connectionId: IntegrationConnectionIdSchema,
+      input: IntegrationConnectionPatchSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("integration_connection.enabled"),
+      applicationId: ApplicationIdSchema,
+      connectionId: IntegrationConnectionIdSchema,
+      input: IntegrationConnectionEnabledSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("integration_connection.check"),
+      applicationId: ApplicationIdSchema,
+      input: IntegrationConnectionCheckInputSchema,
     })
     .strict(),
 ]);

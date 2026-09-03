@@ -66,6 +66,17 @@ export type DashboardApplication = {
     } | null;
   };
   lastActivityAt: string | null;
+  integrationConnections: readonly {
+    id: string;
+    scope: "application" | "portfolio";
+    provider: string;
+    displayName: string;
+    accountIdentity: string;
+    secretRef: string | null;
+    enabled: boolean;
+    healthStatus: string;
+    lastCheckedAt: string | null;
+  }[];
 };
 
 export type DashboardActivity = {
@@ -170,6 +181,17 @@ type ApplicationRow = {
   latest_learning_experiment_status: string | null;
   latest_learning_summary: string | null;
   last_activity_at: Date | null;
+  integration_connections: Array<{
+    id: string;
+    scope: "application" | "portfolio";
+    provider: string;
+    displayName: string;
+    accountIdentity: string;
+    secretRef: string | null;
+    enabled: boolean;
+    healthStatus: string;
+    lastCheckedAt: string | null;
+  }>;
 };
 
 type ProjectionRow = {
@@ -268,7 +290,8 @@ export class PostgresDashboardStore {
                lifecycle.latest_learning_experiment_title,
                lifecycle.latest_learning_experiment_status,
                lifecycle.latest_learning_summary,
-               activity.last_activity_at
+               activity.last_activity_at,
+               COALESCE(connections.items, '[]'::jsonb) AS integration_connections
           FROM applications app
           JOIN application_controls controls ON controls.application_id = app.id
           JOIN application_configurations configuration
@@ -349,6 +372,22 @@ export class PostgresDashboardStore {
             SELECT max(occurred_at) AS last_activity_at FROM audit_events
              WHERE application_id = app.id
           ) activity ON true
+          LEFT JOIN LATERAL (
+            SELECT jsonb_agg(jsonb_build_object(
+              'id', connection.id::text,
+              'scope', connection.scope,
+              'provider', connection.provider,
+              'displayName', connection.display_name,
+              'accountIdentity', connection.account_identity,
+              'secretRef', connection.secret_ref,
+              'enabled', connection.enabled,
+              'healthStatus', connection.health_status,
+              'lastCheckedAt', connection.last_checked_at
+            ) ORDER BY connection.scope, connection.provider) AS items
+              FROM integration_connections connection
+             WHERE connection.company_id = app.company_id
+               AND (connection.application_id = app.id OR connection.scope = 'portfolio')
+          ) connections ON true
          ORDER BY app.slug
       `,
       this.sql<PendingApprovalRow[]>`
@@ -590,6 +629,7 @@ function mapApplication(row: ApplicationRow): DashboardApplication {
         : null,
     },
     lastActivityAt: row.last_activity_at?.toISOString() ?? null,
+    integrationConnections: row.integration_connections,
   };
 }
 

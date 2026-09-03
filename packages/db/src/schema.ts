@@ -104,6 +104,20 @@ export const dataSensitivity = pgEnum("data_sensitivity", [
   "confidential",
   "restricted",
 ]);
+export const integrationConnectionScope = pgEnum(
+  "integration_connection_scope",
+  ["application", "portfolio"],
+);
+export const integrationHealthStatus = pgEnum("integration_health_status", [
+  "unchecked",
+  "checking",
+  "healthy",
+  "expired",
+  "under_scoped",
+  "rate_limited",
+  "misconfigured",
+  "unavailable",
+]);
 
 export const companies = pgTable("companies", {
   id: uuid("id").primaryKey(),
@@ -181,6 +195,50 @@ export const applicationConfigurations = pgTable("application_configurations", {
     .notNull()
     .defaultNow(),
 });
+
+export const integrationConnections = pgTable(
+  "integration_connections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    applicationId: uuid("application_id").references(() => applications.id, {
+      onDelete: "cascade",
+    }),
+    scope: integrationConnectionScope("scope").notNull(),
+    provider: text("provider").notNull(),
+    displayName: text("display_name").notNull(),
+    capabilities: jsonb("capabilities").$type<readonly string[]>().notNull(),
+    secretRef: text("secret_ref"),
+    grantedScopes: jsonb("granted_scopes").$type<readonly string[]>().notNull(),
+    accountIdentity: text("account_identity").notNull(),
+    manifestRevision: text("manifest_revision").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    healthStatus: integrationHealthStatus("health_status")
+      .notNull()
+      .default("unchecked"),
+    healthCode: text("health_code"),
+    healthMessage: text("health_message"),
+    retryAt: timestamp("retry_at", { withTimezone: true }),
+    lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    createdBy: text("created_by").notNull(),
+    traceId: uuid("trace_id").notNull().defaultRandom(),
+    version: integer("version").notNull().default(1),
+  },
+  (table) => [
+    check(
+      "integration_connections_scope_application_check",
+      sql`(${table.scope} = 'application' AND ${table.applicationId} IS NOT NULL) OR (${table.scope} = 'portfolio' AND ${table.applicationId} IS NULL)`,
+    ),
+  ],
+);
 
 export const budgetLimits = pgTable(
   "budget_limits",

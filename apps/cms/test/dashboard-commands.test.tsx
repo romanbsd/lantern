@@ -93,6 +93,7 @@ const snapshot: DashboardSnapshot = {
         publications: 0,
       },
       lastActivityAt: null,
+      integrationConnections: [],
     },
     {
       id: "app-2",
@@ -131,6 +132,7 @@ const snapshot: DashboardSnapshot = {
         publications: 0,
       },
       lastActivityAt: null,
+      integrationConnections: [],
     },
   ],
   pendingApprovals: [

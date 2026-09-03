@@ -61,6 +61,7 @@ export class PageSpeedCollectorError extends Error {
     message: string,
     readonly retryable: boolean,
     options?: ErrorOptions,
+    readonly statusCode: number | null = null,
   ) {
     super(message, options);
   }
@@ -112,6 +113,8 @@ export class PageSpeedCollector {
         throw new PageSpeedCollectorError(
           `PageSpeed request failed with ${String(response.status)}: ${(await response.text()).slice(0, 1_000)}`,
           retryable,
+          undefined,
+          response.status,
         );
       }
       const result = normalizePageSpeedResponse(

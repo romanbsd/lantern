@@ -200,8 +200,8 @@ spawn one bounded Python CLI process; the HTTP server will not.
 
 `packages/company-model/schemas/company.schema.json` is the canonical
 cross-language contract. It defines `Company`, `Application`, `Evidence`,
-`Run`, `AgentMessage`, `AgentResult`, `ExternalAction`, `MemoryRecord`, and
-`AdapterManifest`. Every envelope carries company and application scope,
+`Run`, `AgentMessage`, `AgentResult`, `ExternalAction`, `MemoryRecord`,
+`IntegrationConnection`, and `AdapterManifest`. Every envelope carries company and application scope,
 creator, timestamps, trace/causation/correlation identifiers, schema version,
 and provenance.
 
@@ -442,6 +442,39 @@ risk classes, timeout, and retry limit. `AdapterRegistry` validates manifests,
 prefers application-specific adapters over company defaults, and rejects
 ambiguous enabled providers.
 
+`IntegrationConnection` is the installed-account side of that seam. It records
+the provider, capabilities, immutable manifest revision, account identity,
+granted scopes, enabled state, and normalized health. It stores only an opaque
+environment-variable reference such as `LANTERN_PAGESPEED_API_KEY`; the worker
+resolves that reference at execution time. Application scope is the default.
+Portfolio sharing must be selected explicitly and is constrained to the same
+company. Disabling is reversible; destructive deletion is intentionally absent
+from the MVP audit surface.
+
+```mermaid
+sequenceDiagram
+  actor O as Payload operator
+  participant P as Payload dashboard
+  participant A as Lantern HTTP API
+  participant Q as PostgreSQL + pg-boss
+  participant W as Lantern worker
+  participant V as Provider
+
+  O->>P: Create connection with secret reference
+  P->>A: Typed service command
+  A->>Q: Persist scoped connection + audit
+  O->>P: Check health
+  P->>A: Queue health command
+  A->>Q: Atomic Run + AgentMessage + job
+  Q-->>W: Claim integration.health.check
+  W->>Q: Load scoped connection; mark checking
+  W->>W: Resolve secret reference from worker environment
+  W->>V: Bounded provider probe
+  V-->>W: Success or provider failure
+  W->>Q: Persist normalized health + last check + run result
+  P->>Q: Read safe dashboard projection
+```
+
 Implemented boundaries are:
 
 - an inspected OpenSoul project API client with injected bearer-token lookup,
@@ -663,8 +696,7 @@ provider, projection, or execution failure.
 
 ## Future work
 
-Near-term work is to add the scoped integration-connection inventory and health
-workflow, then pin a Lantern OpenSoul fork, implement its signed service adapter
+Near-term work is to pin a Lantern OpenSoul fork, implement its signed service adapter
 and exact-digest approval type, and add Payload, store/Fastlane,
 lifecycle, and social-export adapters with contract and reconciliation tests.
 The dependency-ordered slices are in the

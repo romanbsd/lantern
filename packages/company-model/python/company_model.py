@@ -175,6 +175,31 @@ class MemoryRecord(TypedDict, total=False):
     supersedesId: Required[Uuid | None]
     invalidatedAt: Required[str | None]
 
+class IntegrationConnection(TypedDict, total=False):
+    id: Required[Uuid]
+    type: Required[Literal["integration_connection"]]
+    schemaVersion: Required[Literal["1.0.0"]]
+    companyId: Required[Uuid]
+    applicationId: Required[Uuid | None]
+    createdAt: Required[str]
+    createdBy: Required[Actor]
+    traceId: Required[Uuid]
+    causationId: Required[Uuid | None]
+    correlationId: Required[Uuid | None]
+    provenance: Required[list[Provenance]]
+    scope: Required[Literal["application", "portfolio"]]
+    provider: Required[str]
+    displayName: Required[str]
+    capabilities: Required[list[str]]
+    secretRef: Required[str | None]
+    grantedScopes: Required[list[str]]
+    accountIdentity: Required[str]
+    manifestRevision: Required[str]
+    enabled: Required[bool]
+    health: Required[dict[str, JsonValue]]
+    lastCheckedAt: Required[str | None]
+    updatedAt: Required[str]
+
 class AdapterManifest(TypedDict, total=False):
     id: Required[Uuid]
     type: Required[Literal["adapter_manifest"]]
@@ -199,4 +224,4 @@ class AdapterManifest(TypedDict, total=False):
     timeoutMs: Required[int]
     maxAttempts: Required[int]
 
-CompanyEntity: TypeAlias = Company | Application | Evidence | Run | AgentMessage | ExternalAction | MemoryRecord | AdapterManifest
+CompanyEntity: TypeAlias = Company | Application | Evidence | Run | AgentMessage | ExternalAction | MemoryRecord | AdapterManifest | IntegrationConnection

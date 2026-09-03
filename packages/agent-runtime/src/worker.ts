@@ -38,6 +38,7 @@ import { registerMarketingCapabilities } from "./marketing.js";
 import { registerEvidenceCollectionCapabilities } from "./evidence-collection.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { loadWorkerConfig } from "./worker-config.js";
+import { registerIntegrationHealthCapabilities } from "./integration-health.js";
 import {
   ExternalActionAdapterRegistry,
   ExternalActionRuntime,
@@ -173,6 +174,13 @@ async function main(): Promise<void> {
       pageSpeedTimeoutMs: config.pageSpeedTimeoutMs,
     },
     logger.child({ component: "evidence-collection" }),
+  );
+  registerIntegrationHealthCapabilities(
+    runtime,
+    database,
+    environment,
+    config.pageSpeedTimeoutMs,
+    logger.child({ component: "integration-health" }),
   );
 
   await runtime.start();

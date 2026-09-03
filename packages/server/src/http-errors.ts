@@ -17,6 +17,9 @@ import {
   LifecycleConflictError,
   LifecycleNotFoundError,
   LifecycleReferenceError,
+  IntegrationConnectionConflictError,
+  IntegrationConnectionNotFoundError,
+  IntegrationConnectionStateError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 
@@ -44,7 +47,8 @@ export function classifyHttpError(
   }
   if (
     error instanceof ApplicationConflictError ||
-    error instanceof ApplicationHostConflictError
+    error instanceof ApplicationHostConflictError ||
+    error instanceof IntegrationConnectionConflictError
   ) {
     return knownError(
       error,
@@ -68,7 +72,8 @@ export function classifyHttpError(
   if (
     error instanceof ApplicationNotFoundError ||
     error instanceof ExternalActionNotFoundError ||
-    error instanceof LifecycleNotFoundError
+    error instanceof LifecycleNotFoundError ||
+    error instanceof IntegrationConnectionNotFoundError
   ) {
     return knownError(
       error,
@@ -87,7 +92,8 @@ export function classifyHttpError(
     error instanceof LifecycleConflictError ||
     error instanceof LifecycleReferenceError ||
     error instanceof InvalidExperimentTransitionError ||
-    error instanceof InvalidApplicationLifecycleTransitionError
+    error instanceof InvalidApplicationLifecycleTransitionError ||
+    error instanceof IntegrationConnectionStateError
   ) {
     return knownError(
       error,
