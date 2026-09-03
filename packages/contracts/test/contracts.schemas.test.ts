@@ -11,6 +11,7 @@ import {
   SharedPatternSchema,
   MoneyMicrosSchema,
   ApplicationSchema,
+  ApplicationConfigurationSchema,
 } from "../src/index.js";
 
 const applicationId = "550e8400-e29b-41d4-a716-446655440000";
@@ -434,5 +435,289 @@ describe("SharedPattern schema", () => {
     expect(missingProhibited.error.issues[0]?.code).toBe("invalid_value");
 
     expect(SharedPatternSchema.safeParse(base).success).toBe(true);
+  });
+});
+
+function configRejected(value: unknown): boolean {
+  return !ApplicationConfigurationSchema.safeParse(value).success;
+}
+
+describe("application configuration profile", () => {
+  const forestNotes = {
+    productSummary:
+      "Forest Notes is a structured journal for garden observations.",
+    contentPolicy: { allowedTopics: ["gardening"], forbiddenTopics: [] },
+    platforms: ["ios", "android", "web"],
+    packageIdentifiers: {
+      iosBundleId: "com.example.forestnotes",
+      androidPackageName: "com.example.forestnotes",
+    },
+    locales: { primary: "en", supported: ["en", "es"] },
+    hosts: {
+      primary: "forestnotes.example.com",
+      additional: ["www.forestnotes.example.com"],
+    },
+    repositories: [
+      { kind: "source", url: "https://git.example.com/forest-notes.git" },
+      { kind: "website", url: "https://forestnotes.example.com" },
+    ],
+    stores: {
+      appleAppId: "123456789",
+      googlePlayPackage: "com.example.forestnotes",
+    },
+    analytics: {
+      ga4PropertyId: "G-FORESTNOTES",
+      searchConsoleSiteUrl: "https://forestnotes.example.com/",
+      firstPartyAnalyticsId: "forestnotes-site-1",
+    },
+    lifecycleStage: "launched",
+    goals: [
+      {
+        slug: "retention",
+        title: "Improve weekly journaling retention",
+        targetMetric: "week-one retention",
+        description:
+          "Increase the share of writers who journal again within a week.",
+      },
+      {
+        slug: "new-writers",
+        title: "Grow the writer base",
+        targetMetric: "weekly signups",
+        description: "Grow active journaling users each week.",
+      },
+    ],
+    policyVersions: { product: "product-v1", safety: "safety-v1" },
+    rolePackVersions: { marketing: "marketing-v1", growth: "growth-v1" },
+  };
+
+  const spore = {
+    productSummary: "Spore is a privacy-first tracking product.",
+    contentPolicy: { allowedTopics: ["privacy"], forbiddenTopics: [] },
+    platforms: ["web"],
+    packageIdentifiers: {
+      iosBundleId: "com.example.spore",
+      androidPackageName: "com.example.spore",
+    },
+    locales: { primary: "en", supported: ["en"] },
+    hosts: { primary: "spore.example.com", additional: [] },
+    repositories: [
+      { kind: "source", url: "https://git.example.com/spore.git" },
+    ],
+    stores: { appleAppId: "223456789", googlePlayPackage: "com.example.spore" },
+    analytics: {
+      ga4PropertyId: "G-SPORE",
+      searchConsoleSiteUrl: "https://spore.example.com/",
+      firstPartyAnalyticsId: "spore-site-1",
+    },
+    lifecycleStage: "prelaunch",
+    goals: [
+      {
+        slug: "activation",
+        title: "Complete onboarding",
+        description: "Drive a privacy-safe first record event.",
+      },
+    ],
+    policyVersions: { product: "product-v1" },
+    rolePackVersions: { marketing: "marketing-v1" },
+  };
+
+  const mycologist = {
+    productSummary: "Mycologist is a privacy-conscious cultivation tracker.",
+    contentPolicy: {
+      allowedTopics: ["cultivation"],
+      forbiddenTopics: [],
+    },
+    platforms: ["ios", "android"],
+    packageIdentifiers: {
+      iosBundleId: "com.example.mycologist",
+      androidPackageName: "com.example.mycologist",
+    },
+    locales: { primary: "en", supported: ["en"] },
+    hosts: { primary: "mycologist.example.com", additional: [] },
+    repositories: [
+      { kind: "source", url: "https://git.example.com/mycologist.git" },
+      { kind: "ios", url: "https://github.com/example/mycologist-ios" },
+    ],
+    stores: {
+      appleAppId: "323456789",
+      googlePlayPackage: "com.example.mycologist",
+    },
+    analytics: {
+      ga4PropertyId: "G-MYCOLOGIST",
+      searchConsoleSiteUrl: "https://mycologist.example.com/",
+      firstPartyAnalyticsId: "mycologist-site-1",
+    },
+    lifecycleStage: "launched",
+    goals: [
+      {
+        slug: "batch-created",
+        title: "Create first batch",
+        targetMetric: "batches created",
+        description: "Drive the first batch-created activation event.",
+      },
+    ],
+    policyVersions: { product: "product-v1" },
+    rolePackVersions: { marketing: "marketing-v1" },
+  };
+
+  it("parses Spore, Mycologist, and a generated third application identically", () => {
+    for (const fixture of [spore, mycologist, forestNotes]) {
+      expect(ApplicationConfigurationSchema.safeParse(fixture).success).toBe(
+        true,
+      );
+    }
+    const sporeParsed = ApplicationConfigurationSchema.parse(spore);
+    const mycologistParsed = ApplicationConfigurationSchema.parse(mycologist);
+    const forestNotesParsed = ApplicationConfigurationSchema.parse(forestNotes);
+    const shape = (value: Record<string, unknown>) =>
+      Object.keys(value).sort().join(",");
+    expect(shape(forestNotesParsed)).toBe(shape(sporeParsed));
+    expect(shape(forestNotesParsed)).toBe(shape(mycologistParsed));
+  });
+
+  it("parses a complete generated third application without product references", () => {
+    const parsed = ApplicationConfigurationSchema.parse(forestNotes);
+    const serialized = JSON.stringify(parsed).toLowerCase();
+    expect(serialized).not.toContain("spore");
+    expect(serialized).not.toContain("mycologist");
+    expect(parsed.platforms).toEqual(["android", "ios", "web"]);
+  });
+
+  it("derives deterministic defaults from a minimal legacy configuration", () => {
+    const parsed = ApplicationConfigurationSchema.parse({
+      productSummary: "A legacy product.",
+      locale: "fr",
+      publicHost: "legacy.example.com",
+    });
+    expect(parsed).toMatchObject({
+      locale: "fr",
+      publicHost: "legacy.example.com",
+      platforms: [],
+      packageIdentifiers: { iosBundleId: null, androidPackageName: null },
+      locales: { primary: "fr", supported: ["fr"] },
+      hosts: { primary: "legacy.example.com", additional: [] },
+      repositories: [],
+      stores: { appleAppId: null, googlePlayPackage: null },
+      lifecycleStage: "idea",
+      goals: [],
+      policyVersions: {},
+      rolePackVersions: {},
+    });
+  });
+
+  it("rejects conflicting legacy and normalized primary host or locale values", () => {
+    const badHost = {
+      ...forestNotes,
+      publicHost: "conflict.example.com",
+      hosts: { primary: "forestnotes.example.com", additional: [] },
+    };
+    expect(configRejected(badHost)).toBe(true);
+
+    const badLocale = {
+      ...forestNotes,
+      locale: "de",
+      locales: { primary: "en", supported: ["en"] },
+    };
+    expect(configRejected(badLocale)).toBe(true);
+  });
+
+  it("rejects duplicate platforms, locales, hosts, repository kinds, and goals", () => {
+    const duplicatePlatforms = {
+      ...forestNotes,
+      platforms: ["ios", "ios"],
+    };
+    expect(configRejected(duplicatePlatforms)).toBe(true);
+
+    const duplicateLocales = {
+      ...forestNotes,
+      locales: { primary: "en", supported: ["en", "en"] },
+    };
+    expect(configRejected(duplicateLocales)).toBe(true);
+
+    const missingPrimaryLocale = {
+      ...forestNotes,
+      locales: { primary: "en", supported: ["es"] },
+    };
+    expect(configRejected(missingPrimaryLocale)).toBe(true);
+
+    const duplicateHosts = {
+      ...forestNotes,
+      hosts: {
+        primary: "forestnotes.example.com",
+        additional: ["www.example.com", "www.example.com"],
+      },
+    };
+    expect(configRejected(duplicateHosts)).toBe(true);
+
+    const primaryInAdditional = {
+      ...forestNotes,
+      hosts: {
+        primary: "forestnotes.example.com",
+        additional: ["forestnotes.example.com"],
+      },
+    };
+    expect(configRejected(primaryInAdditional)).toBe(true);
+
+    const duplicateRepositoryKinds = {
+      ...forestNotes,
+      repositories: [
+        { kind: "source", url: "https://git.example.com/a.git" },
+        { kind: "source", url: "https://git.example.com/b.git" },
+      ],
+    };
+    expect(configRejected(duplicateRepositoryKinds)).toBe(true);
+
+    const duplicateGoalSlugs = {
+      ...forestNotes,
+      goals: [
+        { slug: "retention", title: "One", description: "First" },
+        { slug: "retention", title: "Two", description: "Second" },
+      ],
+    };
+    expect(configRejected(duplicateGoalSlugs)).toBe(true);
+  });
+
+  it("rejects unsafe HTTP repository URLs", () => {
+    const httpRepository = {
+      ...forestNotes,
+      repositories: [{ kind: "source", url: "http://git.example.com/a.git" }],
+    };
+    expect(configRejected(httpRepository)).toBe(true);
+  });
+
+  it("rejects empty policy/role revisions and unsupported lifecycle stages", () => {
+    const emptyPolicy = {
+      ...forestNotes,
+      policyVersions: { product: "", safety: "safety-v1" },
+    };
+    expect(configRejected(emptyPolicy)).toBe(true);
+
+    const emptyRolePack = {
+      ...forestNotes,
+      rolePackVersions: { marketing: "" },
+    };
+    expect(configRejected(emptyRolePack)).toBe(true);
+
+    const unsupportedStage = {
+      ...forestNotes,
+      lifecycleStage: "unsupported",
+    };
+    expect(configRejected(unsupportedStage)).toBe(true);
+  });
+
+  it("serializes normalized configuration without undefined or secret-like values", () => {
+    const serialized = JSON.stringify(
+      ApplicationConfigurationSchema.parse(forestNotes),
+    );
+    expect(serialized).not.toContain("undefined");
+    for (const forbidden of [
+      "token",
+      "password",
+      "secret",
+      "apiKey",
+      "credential",
+    ]) {
+      expect(serialized.toLowerCase()).not.toContain(forbidden);
+    }
   });
 });

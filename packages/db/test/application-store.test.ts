@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ApplicationConfigurationSchema,
   CreateApplicationRequestSchema,
   MoneyMicrosSchema,
   ApplicationIdSchema,
@@ -14,13 +15,9 @@ const applicationId = ApplicationIdSchema.parse(
   "a1111111-1111-4111-8111-111111111111",
 );
 const now = new Date("2026-08-31T00:00:00.000Z");
-const configuration = {
-  publicHost: null,
-  locale: "en",
+const configuration = ApplicationConfigurationSchema.parse({
   productSummary: "A configurable application.",
-  analytics: { ga4PropertyId: null, searchConsoleSiteUrl: null },
-  contentPolicy: { allowedTopics: [], forbiddenTopics: [] },
-};
+});
 const createInput = CreateApplicationRequestSchema.parse({
   slug: "third-app",
   name: "Third App",
