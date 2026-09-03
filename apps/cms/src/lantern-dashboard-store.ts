@@ -3,6 +3,7 @@ import {
   PostgresDashboardStore,
   type DatabaseClient,
 } from "@lantern/db";
+import { resolveSecret } from "@lantern/config";
 
 type DashboardResources = {
   database: DatabaseClient;
@@ -17,12 +18,9 @@ export function getLanternDashboardStore(): PostgresDashboardStore {
   if (dashboardGlobal.lanternDashboardResources)
     return dashboardGlobal.lanternDashboardResources.store;
 
-  const databaseUrl = process.env.LANTERN_DATABASE_URL;
-  if (!databaseUrl) {
-    throw new Error(
-      "LANTERN_DATABASE_URL is required for the Payload operator dashboard",
-    );
-  }
+  const databaseUrl = resolveSecret(process.env, {
+    name: "LANTERN_DATABASE_URL",
+  }).reveal();
   const database = createDatabaseClient(databaseUrl);
   const store = new PostgresDashboardStore(
     database.sql,

@@ -7,7 +7,11 @@ checks, artifacts, and external-state boundaries are suitable for containers.
 
 ## Docker Compose option
 
-The root [Dockerfile](../Dockerfile) has independent `server`, `cms`, and `ui` targets. [docker-compose.yml](../docker-compose.yml) adds isolated PostgreSQL services, a one-shot checksum-protected Lantern migration, health-gated startup, persistent database volumes, and an unprivileged gateway on port 8080.
+The root [Dockerfile](../Dockerfile) has independent `server`, `worker`, `cms`,
+and `ui` targets. [docker-compose.yml](../docker-compose.yml) adds isolated
+PostgreSQL services, one-shot migration/queue-initialization/role-provisioning
+jobs, health-gated startup, persistent database volumes, and an unprivileged
+gateway on port 8080.
 
 For a local stack:
 
@@ -28,14 +32,21 @@ Additional public applications can be routed without a source-code edit by setti
 - Ubuntu 24.04, Node.js 26, pnpm 11.25.0, Python 3.12, PostgreSQL client tools, AWS CLI, and Nginx.
 - A `lantern` system user with no login shell.
 - `/opt/lantern/releases`, `/opt/lantern/current`, `/etc/lantern`, `/var/lib/lantern`, and `/var/lib/lantern/backups`, owned as narrowly as their purpose permits.
-- Separate PostgreSQL databases and roles for the control plane and Payload. `server.env`, `cms.env`, and `backup.env` must be owned by `root:lantern` and mode `0640`.
+- Separate `lantern_migrator`, `lantern_api`, `lantern_worker`,
+  `lantern_dashboard`, and `lantern_payload` PostgreSQL roles. Service
+  environment files must be owned by `root:lantern` and mode `0640`.
 
 ## Release procedure
 
 1. Verify the signed release artifact and unpack it into a new immutable `/opt/lantern/releases/<version>` directory.
 2. Install production Node dependencies from the frozen lockfile and create the Python 3.12 virtual environment from `requirements/analytics.txt`.
 3. Build all TypeScript packages and the Payload operator dashboard during release preparation, not in the service startup path. The Payload build runs `scripts/package-cms.sh`, which copies Next's static and public assets into the standalone tree expected by `lantern-cms.service`.
-4. Back up both databases. Run the control migration with `DATABASE_URL=... pnpm --filter @lantern/db migrate`, then run reviewed Payload migrations against `PAYLOAD_DATABASE_URL`.
+4. Back up both databases. Run `./scripts/migrate.sh` with the migrator URL,
+   initialize pg-boss once with
+   `node packages/agent-runtime/dist/queue-init.js` and that same URL, then run
+   `./scripts/provision-database-roles.sh` with the migrator URL and the API,
+   worker, and dashboard password variables. Run reviewed Payload migrations
+   against `PAYLOAD_DATABASE_URL`.
 
 > **Schema migrations are immutable and applied once by filename.** Earlier
 > releases created `projects`/`project_controls`/`project_configurations` and
@@ -53,8 +64,9 @@ Additional public applications can be routed without a source-code edit by setti
 
 - `./scripts/quality.sh` runs formatting, lint, all TypeScript checks, unit/API/UI tests, shell syntax checks, and `git diff --check`.
 - `./scripts/test.sh` runs the service/domain suite and the separate jsdom UI suite.
-- `PAYLOAD_DATABASE_URL=... PAYLOAD_SECRET=... LANTERN_CMS_COMMAND_SECRET=... ./scripts/build.sh` creates all production artifacts, including the runnable Payload dashboard/CMS standalone tree. The build does not connect to Lantern, but runtime dashboard rendering requires `LANTERN_DATABASE_URL` in `cms.env`.
+- `PAYLOAD_DATABASE_URL=... LANTERN_DATABASE_URL=... PAYLOAD_SECRET=... LANTERN_CMS_COMMAND_SECRET=... ./scripts/build.sh` creates all production artifacts, including the runnable Payload dashboard/CMS standalone tree. Build URLs are validated but not connected; runtime dashboard rendering requires the read-only URL in `cms.env`.
 - `DATABASE_URL=... ./scripts/migrate.sh` compiles and runs the checksum-protected Lantern migrations.
+- `DATABASE_URL=... LANTERN_API_DB_PASSWORD=... LANTERN_WORKER_DB_PASSWORD=... LANTERN_DASHBOARD_DB_PASSWORD=... ./scripts/provision-database-roles.sh` creates or rotates runtime roles and reapplies grants.
 
 ## First operator and service identity
 
@@ -76,12 +88,22 @@ budgets, approvals, actions, runs, evidence, or memory.
 Generate a separate command credential, for example with
 `openssl rand -hex 32`, and set the same `LANTERN_CMS_COMMAND_SECRET` value in
 both `/etc/lantern/server.env` and `/etc/lantern/cms.env`. Set
+`LANTERN_CMS_SERVICE_ID=payload-cms` in both files. To rotate, deploy the new
+current value to both services while temporarily setting the old value as
+`LANTERN_CMS_COMMAND_PREVIOUS_SECRET` on the server. Restart the CMS, verify
+commands, then remove the previous value and restart the server. Set
 `LANTERN_COMMAND_URL=http://127.0.0.1:3210` only in `cms.env`. This credential
 authenticates the Payload process to Lantern; it is not a human login, a
 publishing API key, or a browser-visible variable. Keep port 3210 on loopback
 and do not add `/internal` to the Nginx proxy locations.
 
-`OPENAI_API_KEY` belongs in `/etc/lantern/worker.env` and is read directly from the worker process environment. Do not put it in product packs, the database, the operator UI, or command arguments. Keep `LANTERN_OPENAI_MODEL` and the reviewed per-token price variables in the same root-owned environment file so budget reconciliation reflects the deployed model.
+All secrets accept either `NAME` or `NAME_FILE`, never both. File-backed values
+must be private regular files and are suitable for systemd credentials or a
+secret manager mount. `OPENAI_API_KEY` (or `OPENAI_API_KEY_FILE`) belongs only
+in the worker environment. Do not put it in product packs, the database, the
+operator UI, or command arguments. Keep `LANTERN_OPENAI_MODEL` and the reviewed
+per-token price variables in the same root-owned environment file so budget
+reconciliation reflects the deployed model.
 
 To enable `evidence.collect.pagespeed`, add `LANTERN_PAGESPEED_API_KEY` only to
 `/etc/lantern/worker.env`; optionally set `LANTERN_PAGESPEED_TIMEOUT_MS`

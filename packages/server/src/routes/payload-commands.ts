@@ -5,7 +5,8 @@ import { enrichLogContext, type LanternLogger } from "@lantern/observability";
 import type { OperatorCommandService } from "../operator-command-service.js";
 
 export function createPayloadCommandsRouter(options: {
-  secret: string;
+  secrets: readonly string[];
+  serviceId: string;
   commands: OperatorCommandService;
   logger: LanternLogger;
 }): Router {
@@ -16,9 +17,15 @@ export function createPayloadCommandsRouter(options: {
     const supplied = authorization.startsWith("Bearer ")
       ? authorization.slice("Bearer ".length)
       : "";
-    if (!safeEqual(supplied, options.secret)) {
+    const serviceId = request.header("x-lantern-service-id") ?? "";
+    const credentialsMatch = options.secrets
+      .map((secret) => safeEqual(supplied, secret))
+      .reduce((matched, candidate) => matched || candidate, false);
+    const authenticated =
+      safeEqual(serviceId, options.serviceId) && credentialsMatch;
+    if (!authenticated) {
       options.logger.warn(
-        { eventType: "payload.command.unauthorized" },
+        { eventType: "payload.command.unauthorized", serviceId },
         "Rejected unauthenticated Payload command",
       );
       response.status(401).json({ error: "unauthorized" });
@@ -36,6 +43,7 @@ export function createPayloadCommandsRouter(options: {
         eventType: "payload.command.completed",
         commandType: input.command.type,
         actorId: input.actor.id,
+        serviceId,
       },
       "Payload operator command completed",
     );

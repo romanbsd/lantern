@@ -279,6 +279,22 @@ available and their maintained password fallback otherwise—never new auth code
 Exit: log/serialization tests cover every resolver path and services fail closed
 with useful health state when a secret or scope is absent.
 
+Implemented: `@lantern/config` provides redacting environment/file-backed
+secret resolution and startup failure diagnostics. Migration, API, worker,
+Payload, and read-only dashboard database identities are separate; an
+idempotent provisioner rotates runtime database passwords and maintains grants.
+Payload commands require a named service identity and a bounded current/previous
+credential window. Human authentication remains in maintained Payload and
+Better Auth implementations; future OpenSoul federation must use an
+upstream-maintained OIDC integration or its maintained password fallback.
+
+Exit met: unit/API tests cover environment, file, ambiguity, permission,
+content, serialization, named-identity, and rotation paths. A clean PostgreSQL
+18 acceptance run proved migrations, one-shot queue initialization, runtime
+role provisioning and password rotation, restricted API/worker queue startup,
+and dashboard write denial. Missing required material terminates startup with a
+named, redacted diagnostic, leaving the orchestrator health check failed.
+
 ### M02-S02 — Telemetry and actionable alerts
 
 Build: add OpenTelemetry across API, queue, worker, model, memory, and adapters;
@@ -823,10 +839,9 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 ## Immediate order
 
-M01-S01 through M01-S03 are delivered. Prepare M02-S01's secret model and
-M03-S01's onboarding shape, but avoid overlapping production migrations.
-Complete M01-S04, M02,
-and M03 before adding live credentials. M04-S01 then unlocks the provider
+M01 and M02-S01 are delivered. Continue with M02-S02 telemetry and actionable
+alerts, then complete the remaining M02 recovery/deployment gates and M03
+onboarding before adding live credentials. M04-S01 then unlocks the provider
 collectors.
 
 At every gate, mark delivered slices, record deviations and evidence, remove

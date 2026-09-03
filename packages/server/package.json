@@ -17,6 +17,7 @@
   "dependencies": {
     "@lantern/agent-runtime": "workspace:*",
     "@lantern/company-model": "workspace:*",
+    "@lantern/config": "workspace:*",
     "@lantern/contracts": "workspace:*",
     "@lantern/core": "workspace:*",
     "@lantern/db": "workspace:*",

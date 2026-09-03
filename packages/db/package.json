@@ -12,9 +12,11 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "migrate": "node dist/migrate-cli.js",
+    "provision:roles": "node dist/provision-roles-cli.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@lantern/config": "workspace:*",
     "@lantern/company-model": "workspace:*",
     "@lantern/contracts": "workspace:*",
     "@lantern/core": "workspace:*",

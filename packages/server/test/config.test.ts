@@ -21,7 +21,25 @@ describe("loadConfig", () => {
       trustedOrigins: ["http://localhost:8080"],
       logLevel: "info",
       auditRetentionDays: 180,
-      cmsCommandSecret: baseEnvironment.LANTERN_CMS_COMMAND_SECRET,
+      cmsCommandSecrets: [baseEnvironment.LANTERN_CMS_COMMAND_SECRET],
+      cmsServiceId: "payload-cms",
+    });
+  });
+
+  it("accepts a bounded previous service credential during rotation", () => {
+    expect(
+      loadConfig({
+        ...baseEnvironment,
+        LANTERN_CMS_COMMAND_PREVIOUS_SECRET:
+          "previous-cms-command-secret-32-characters",
+        LANTERN_CMS_SERVICE_ID: "payload-cms-blue",
+      }),
+    ).toMatchObject({
+      cmsCommandSecrets: [
+        baseEnvironment.LANTERN_CMS_COMMAND_SECRET,
+        "previous-cms-command-secret-32-characters",
+      ],
+      cmsServiceId: "payload-cms-blue",
     });
   });
 

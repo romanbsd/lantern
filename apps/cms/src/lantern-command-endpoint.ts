@@ -9,6 +9,7 @@ type Fetch = typeof fetch;
 export function createLanternCommandEndpoint(options: {
   lanternUrl: string;
   secret: string;
+  serviceId: string;
   payloadOrigin: string;
   fetchImpl?: Fetch;
 }): Endpoint {
@@ -19,6 +20,7 @@ export function createLanternCommandEndpoint(options: {
 export function createLanternCommandHandler(options: {
   lanternUrl: string;
   secret: string;
+  serviceId: string;
   payloadOrigin: string;
   fetchImpl?: Fetch;
 }): PayloadHandler {
@@ -47,6 +49,7 @@ export function createLanternCommandHandler(options: {
       method: "POST",
       headers: {
         authorization: `Bearer ${options.secret}`,
+        "x-lantern-service-id": options.serviceId,
         "content-type": "application/json",
       },
       body: JSON.stringify({ actor: { id: actorId }, command }),

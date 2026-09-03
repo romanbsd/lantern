@@ -29,6 +29,7 @@ import {
   RankedCompanyMemory,
   mnemonBackendOptionsFromEnv,
 } from "@lantern/memory";
+import { materializeSecretEnvironment } from "@lantern/config";
 import { PgBossAgentTransport } from "./pg-boss-transport.js";
 import { registerMarketingCapabilities } from "./marketing.js";
 import { registerEvidenceCollectionCapabilities } from "./evidence-collection.js";
@@ -55,7 +56,14 @@ let resources: WorkerResources | undefined;
 let shuttingDown = false;
 
 async function main(): Promise<void> {
-  const config = loadWorkerConfig();
+  const environment = materializeSecretEnvironment(process.env, [
+    { name: "DATABASE_URL" },
+    { name: "OPENAI_API_KEY" },
+    { name: "LANTERN_PAGESPEED_API_KEY", required: false },
+    { name: "LANTERN_MNEMON_DATABASE_URL", required: false },
+    { name: "LANTERN_MNEMON_EMBED_API_KEY", required: false },
+  ]);
+  const config = loadWorkerConfig(environment);
   logger.level = config.logLevel;
 
   const database = createDatabaseClient(config.databaseUrl);
@@ -63,6 +71,7 @@ async function main(): Promise<void> {
   const transport = PgBossAgentTransport.fromConnectionString(
     config.databaseUrl,
     logger.child({ component: "pg-boss" }),
+    { migrate: false },
   );
   const runtime = new AgentWorkerRuntime(
     new PostgresRunStore(database.sql),
@@ -76,7 +85,7 @@ async function main(): Promise<void> {
   );
   const memoryBackend = new MnemonDerivedMemoryBackend(
     mnemonBackendOptionsFromEnv(
-      process.env,
+      environment,
       logger.child({ component: "mnemon" }),
     ),
   );
@@ -133,6 +142,7 @@ async function main(): Promise<void> {
     },
     logger.child({ component: "marketing-team" }),
     companyMemory,
+    environment,
   );
   registerEvidenceCollectionCapabilities(
     runtime,

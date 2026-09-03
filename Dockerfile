@@ -14,6 +14,7 @@ RUN pnpm install --offline --frozen-lockfile
 # Payload validates these non-secret placeholders at build time; real values are
 # supplied only to the runtime container.
 RUN PAYLOAD_DATABASE_URL=postgresql://build:build@127.0.0.1/build \
+    LANTERN_DATABASE_URL=postgresql://build:build@127.0.0.1/build \
     PAYLOAD_SECRET=build-only-placeholder-value-32-characters \
     LANTERN_CMS_COMMAND_SECRET=build-only-command-value-32-characters \
     ./scripts/build.sh

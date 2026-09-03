@@ -17,6 +17,7 @@
   "dependencies": {
     "@lantern/adapters": "workspace:*",
     "@lantern/company-model": "workspace:*",
+    "@lantern/config": "workspace:*",
     "@lantern/contracts": "workspace:*",
     "@lantern/db": "workspace:*",
     "@lantern/memory": "workspace:*",

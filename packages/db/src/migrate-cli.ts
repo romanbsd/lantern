@@ -1,10 +1,12 @@
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import postgres from "postgres";
+import { resolveSecret } from "@lantern/config";
 import { applyMigrations } from "./migrations.js";
 
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) throw new Error("DATABASE_URL is required");
+const databaseUrl = resolveSecret(process.env, {
+  name: "DATABASE_URL",
+}).reveal();
 const defaultDirectory = fileURLToPath(
   new URL("../migrations", import.meta.url),
 );

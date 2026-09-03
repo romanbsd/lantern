@@ -4,6 +4,7 @@ set -eu
 repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 typescript_projects="
 packages/company-model/tsconfig.json
+packages/config/tsconfig.json
 packages/contracts/tsconfig.json
 packages/core/tsconfig.json
 packages/observability/tsconfig.json
@@ -19,6 +20,7 @@ packages/server/tsconfig.json
 "
 
 : "${PAYLOAD_DATABASE_URL:?PAYLOAD_DATABASE_URL is required to build the Payload app}"
+: "${LANTERN_DATABASE_URL:?LANTERN_DATABASE_URL is required to build the Payload app}"
 : "${PAYLOAD_SECRET:?PAYLOAD_SECRET is required to build the Payload app}"
 : "${LANTERN_CMS_COMMAND_SECRET:?LANTERN_CMS_COMMAND_SECRET is required to build the Payload app}"
 

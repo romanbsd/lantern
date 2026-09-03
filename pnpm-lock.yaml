@@ -38,6 +38,9 @@ importers:
 
   apps/cms:
     dependencies:
+      '@lantern/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@lantern/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -109,6 +112,9 @@ importers:
       '@lantern/company-model':
         specifier: workspace:*
         version: link:../company-model
+      '@lantern/config':
+        specifier: workspace:*
+        version: link:../config
       '@lantern/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -160,6 +166,18 @@ importers:
         specifier: ^4.1.11
         version: 4.1.11(@types/node@26.4.1)(@vitest/coverage-v8@4.1.11)(jsdom@30.0.1(@noble/hashes@2.4.0))(vite@8.2.2(@types/node@26.4.1)(esbuild@0.28.2)(sass@1.77.4)(tsx@4.22.4)(yaml@2.9.0))
 
+  packages/config:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.4.1
+        version: 26.4.1
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: ^4.1.11
+        version: 4.1.11(@types/node@26.4.1)(@vitest/coverage-v8@4.1.11)(jsdom@30.0.1(@noble/hashes@2.4.0))(vite@8.2.2(@types/node@26.4.1)(esbuild@0.28.2)(sass@1.77.4)(tsx@4.22.4)(yaml@2.9.0))
+
   packages/contracts:
     dependencies:
       zod:
@@ -191,6 +209,9 @@ importers:
       '@lantern/company-model':
         specifier: workspace:*
         version: link:../company-model
+      '@lantern/config':
+        specifier: workspace:*
+        version: link:../config
       '@lantern/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -269,6 +290,9 @@ importers:
 
   packages/models:
     dependencies:
+      '@lantern/config':
+        specifier: workspace:*
+        version: link:../config
       '@lantern/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -354,6 +378,9 @@ importers:
       '@lantern/company-model':
         specifier: workspace:*
         version: link:../company-model
+      '@lantern/config':
+        specifier: workspace:*
+        version: link:../config
       '@lantern/contracts':
         specifier: workspace:*
         version: link:../contracts
