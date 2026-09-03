@@ -16,7 +16,7 @@ export type MemoryReflection = {
   query: string;
   records: readonly MemoryRecord[];
   synthesis: string | null;
-  backend: "postgres" | "hindsight";
+  backend: "postgres" | "mnemon";
 };
 
 export type MemoryRebuildReport = {
@@ -45,8 +45,11 @@ export interface CompanyMemory {
 export interface DerivedMemoryBackend {
   readonly name: string;
   index(record: MemoryRecord): Promise<string>;
-  remove(memoryId: string): Promise<void>;
-  recall(query: MemoryRecallQuery): Promise<readonly string[]>;
+  remove(record: MemoryRecord): Promise<void>;
+  recall(
+    query: MemoryRecallQuery & { text: string },
+  ): Promise<readonly string[]>;
   reflect(question: string, records: readonly MemoryRecord[]): Promise<string>;
-  health(): Promise<{ ready: boolean }>;
+  health(): Promise<{ ready: boolean; degraded?: boolean; reason?: string }>;
+  close(): Promise<void>;
 }

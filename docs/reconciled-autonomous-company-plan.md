@@ -70,9 +70,12 @@ Implemented foundation:
 - production worker recall plus policy-enforced materialization of model memory
   candidates linked to authoritative evidence records.
 
-The in-house Mnemon package now has hard company/application namespaces.
-Remaining: implement its outbox projection and derived recall adapter, then
-verify a full rebuild after index loss. See the
+The in-house Mnemon package now has hard company/application namespaces,
+canonical managed upserts, and an outbox-backed derived adapter. Real
+PostgreSQL tests prove retain, supersede, invalidate, rebuild, and full queue
+replay without projection duplicates. Remaining: hydrate ranked IDs through
+authoritative PostgreSQL policy, expose operations, and verify recovery after
+dropping the entire index. See the
 [milestone roadmap](autonomous-mobile-app-company-milestone-plan.md).
 
 ## Phase 4 — OpenSoul and role-pack adapters

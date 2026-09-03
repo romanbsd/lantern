@@ -50,6 +50,7 @@ import { sortedSearchTokens, sortedTokens } from "./engine/tokenize.js";
 import {
   validateEmbedding,
   validateLinkInput,
+  validateMetadata,
   validateListInput,
   validateLogInput,
   validateRecallInput,
@@ -77,6 +78,7 @@ import {
   type ForgetResult,
   type Insight,
   type LinkInput,
+  type ManagedInsightInput,
   type ListInput,
   type LogInput,
   type Mnemon,
@@ -270,6 +272,8 @@ class MnemonService implements Mnemon {
             tags: validated.tags,
             entities,
             source: validated.source,
+            metadata: {},
+            managed: false,
             createdAt,
             updatedAt: now,
             embedding: embedding ?? null,
@@ -319,6 +323,85 @@ class MnemonService implements Mnemon {
       }
       throw error;
     }
+  }
+
+  async upsert(input: ManagedInsightInput): Promise<Insight> {
+    await this.ready();
+    const id = validateUuid(input.id, "id");
+    const validated = validateRememberInput(input, this.config.defaults);
+    const metadata = validateMetadata(input.metadata);
+    const now = this.config.clock.now();
+    const createdAt = validated.createdAt ?? now;
+    const normalized = normalizeContent(validated.content);
+    const embedding = this.config.embeddingProvider
+      ? await this.embed(validated.content, "document")
+      : undefined;
+    const known = new Set(await this.store.listKnownEntities());
+    const entities = mergeEntities(
+      validated.entities,
+      extractEntitiesIndexed(validated.content, known),
+    );
+    const generated = await this.generateEdges(
+      {
+        id,
+        content: validated.content,
+        source: validated.source,
+        createdAt,
+        entities,
+        embedding,
+      },
+      now,
+    );
+    const insight = await this.store.withTransaction(async (tx) => {
+      if (embedding && this.config.embeddingProvider) {
+        await tx.establishEmbeddingSettings(
+          this.config.embeddingProvider.dimensions,
+          this.config.embeddingProvider.model,
+          now,
+        );
+      }
+      const persisted = await tx.upsertManagedInsight({
+        id,
+        content: validated.content,
+        normalizedContent: normalized,
+        contentHash: contentHash(normalized),
+        searchTokens: sortedSearchTokens(
+          validated.content,
+          validated.tags,
+          entities,
+        ),
+        category: validated.category,
+        importance: validated.importance,
+        tags: validated.tags,
+        entities,
+        source: validated.source,
+        metadata,
+        managed: true,
+        createdAt,
+        updatedAt: now,
+        embedding: embedding ?? null,
+        effectiveImportance: 0.5,
+      });
+      const edges = await tx.upsertEdges(
+        generated.map((edge) => ({ ...edge, createdAt: now })),
+      );
+      const importance = effectiveImportance({
+        importance: persisted.importance,
+        accessCount: persisted.accessCount,
+        daysSinceAccess: 0,
+        edgeCount: edges.length,
+      });
+      await tx.setEffectiveImportance(id, importance);
+      persisted.effectiveImportance = importance;
+      await tx.appendOp(
+        "upsert",
+        id,
+        { edge_counts: countEdgesByType(edges) },
+        now,
+      );
+      return persisted;
+    });
+    return toPublicInsight(insight);
   }
 
   async recall(input: RecallInput): Promise<RecallResult> {
@@ -714,8 +797,9 @@ class MnemonService implements Mnemon {
         ...vectorHits.map((h) => h.id),
       ]),
     ];
-    return (await this.store.loadInsightsByIds(ids, { embedding: true })).map(
-      (ins) => ({
+    return (await this.store.loadInsightsByIds(ids, { embedding: true }))
+      .filter((insight) => !insight.managed)
+      .map((ins) => ({
         id: ins.id,
         content: ins.content,
         ...scoreDuplicateCandidate(
@@ -724,8 +808,7 @@ class MnemonService implements Mnemon {
           embedding,
           ins.embedding ?? undefined,
         ),
-      }),
-    );
+      }));
   }
 
   private async generateEdges(

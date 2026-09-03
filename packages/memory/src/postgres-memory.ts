@@ -220,6 +220,10 @@ export class PostgresCompanyMemory implements CompanyMemory {
          WHERE company_id = ${scope.companyId}
            AND application_id IS NOT DISTINCT FROM ${scope.applicationId}
            AND invalidated_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM memory_records newer
+              WHERE newer.supersedes_id = memory_records.id
+           )
         RETURNING 1
       ) SELECT count(*)::integer AS count FROM queued
     `;

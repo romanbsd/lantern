@@ -34,6 +34,12 @@ function asStringMap(value: unknown): Record<string, string> {
   return {};
 }
 
+function asObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
 function asEmbedding(value: unknown): number[] | null {
   if (value == null) {
     return null;
@@ -57,6 +63,8 @@ export function mapInsightRow(row: Record<string, unknown>): InsightRecord {
     tags: asStringArray(row.tags),
     entities: asStringArray(row.entities),
     source: String(row.source),
+    metadata: asObject(row.metadata),
+    managed: row.managed === true,
     accessCount: Number(row.access_count),
     storedAt: asDate(row.stored_at),
     createdAt: asDate(row.created_at),
@@ -90,6 +98,7 @@ export function toPublicInsight(record: InsightRecord): Insight {
     tags: record.tags,
     entities: record.entities,
     source: record.source,
+    metadata: record.metadata,
     accessCount: record.accessCount,
     storedAt: record.storedAt.toISOString(),
     createdAt: record.createdAt.toISOString(),

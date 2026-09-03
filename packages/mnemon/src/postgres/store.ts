@@ -59,7 +59,7 @@ const TOKEN_OVERLAP_LEFT = `
 
 const INSIGHT_COLS = `
           namespace, id, content, normalized_content, content_hash, search_tokens, category, importance,
-          tags, entities, source, access_count, stored_at, created_at, updated_at, deleted_at,
+          tags, entities, source, metadata, managed, access_count, stored_at, created_at, updated_at, deleted_at,
           last_accessed_at, effective_importance`;
 
 function insightSelect(embedding: boolean): string {
@@ -148,6 +148,7 @@ export interface MnemonStore {
 
 export interface MnemonStoreTx {
   insertInsight(record: NewInsightRecord): Promise<InsightRecord>;
+  upsertManagedInsight(record: NewInsightRecord): Promise<InsightRecord>;
   upsertEdges(edges: readonly NewEdgeRecord[]): Promise<EdgeRecord[]>;
   appendOp(
     operation: string,
@@ -224,7 +225,9 @@ export class PostgresMnemonStore implements MnemonStore {
   }
 
   async findExactDuplicate(contentHash: string): Promise<InsightRecord | null> {
-    return this.queryInsight("content_hash = $2", [contentHash]);
+    return this.queryInsight("content_hash = $2 AND managed = false", [
+      contentHash,
+    ]);
   }
 
   private async queryInsights(
@@ -887,9 +890,9 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
         `
         INSERT INTO ${this.s}.insights (
           namespace, id, content, normalized_content, content_hash, search_tokens, category, importance,
-          tags, entities, source, created_at, updated_at, embedding, effective_importance
+          tags, entities, source, metadata, managed, created_at, updated_at, embedding, effective_importance
         ) VALUES (
-          $1, $2::uuid, $3, $4, $5, $6::text[], $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14::vector, $15
+          $1, $2::uuid, $3, $4, $5, $6::text[], $7, $8, $9::jsonb, $10::jsonb, $11, $12::jsonb, $13, $14, $15, $16::vector, $17
         )
         RETURNING ${insightSelect(false)}
         `,
@@ -905,6 +908,8 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
           JSON.stringify(record.tags),
           JSON.stringify(record.entities),
           record.source,
+          JSON.stringify(record.metadata),
+          record.managed,
           record.createdAt,
           record.updatedAt,
           record.embedding ? vec(record.embedding) : null,
@@ -925,6 +930,65 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
       }
       throw wrapDatabaseError(error);
     }
+  }
+
+  async upsertManagedInsight(record: NewInsightRecord): Promise<InsightRecord> {
+    const result = await this.client.query<Record<string, unknown>>(
+      `
+      INSERT INTO ${this.s}.insights (
+        namespace, id, content, normalized_content, content_hash, search_tokens,
+        category, importance, tags, entities, source, metadata, managed,
+        created_at, updated_at, embedding, effective_importance
+      ) VALUES (
+        $1, $2::uuid, $3, $4, $5, $6::text[], $7, $8, $9::jsonb, $10::jsonb,
+        $11, $12::jsonb, true, $13, $14, $15::vector, $16
+      )
+      ON CONFLICT (namespace, id) DO UPDATE SET
+        content = EXCLUDED.content,
+        normalized_content = EXCLUDED.normalized_content,
+        content_hash = EXCLUDED.content_hash,
+        search_tokens = EXCLUDED.search_tokens,
+        category = EXCLUDED.category,
+        importance = EXCLUDED.importance,
+        tags = EXCLUDED.tags,
+        entities = EXCLUDED.entities,
+        source = EXCLUDED.source,
+        metadata = EXCLUDED.metadata,
+        updated_at = EXCLUDED.updated_at,
+        deleted_at = NULL,
+        embedding = EXCLUDED.embedding,
+        effective_importance = EXCLUDED.effective_importance
+      WHERE ${this.s}.insights.managed = true
+      RETURNING ${insightSelect(false)}
+      `,
+      [
+        this.namespace,
+        record.id,
+        record.content,
+        record.normalizedContent,
+        record.contentHash,
+        record.searchTokens,
+        record.category,
+        record.importance,
+        JSON.stringify(record.tags),
+        JSON.stringify(record.entities),
+        record.source,
+        JSON.stringify(record.metadata),
+        record.createdAt,
+        record.updatedAt,
+        record.embedding ? vec(record.embedding) : null,
+        record.effectiveImportance,
+      ],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      throw new MnemonDatabaseError(
+        `insight ${record.id} is not managed and cannot be replaced`,
+      );
+    }
+    const persisted = mapInsightRow(row);
+    persisted.embedding = record.embedding;
+    return persisted;
   }
 
   private async lockActiveInsightIds(

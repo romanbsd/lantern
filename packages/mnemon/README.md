@@ -14,13 +14,19 @@ tenant-safety work required before production activation.
 import { createMnemon, LlamaCppEmbeddingProvider } from "@lantern/mnemon";
 
 const mnemon = createMnemon({
-  // Required and opaque: use the canonical Lantern application UUID.
-  namespace: applicationId,
+  // Required and opaque. Lantern's adapter derives its composite value from
+  // canonical company/application UUIDs; never accept model-provided values.
+  namespace,
   databaseUrl: process.env.MNEMON_DATABASE_URL,
   embeddingProvider: new LlamaCppEmbeddingProvider(),
 });
 
 await mnemon.remember({ content: "Prefer TypeScript for new services." });
+await mnemon.upsert({
+  id: canonicalMemoryId,
+  content: "Evidence-backed lifecycle learning",
+  metadata: { confidence: 0.9, evidenceIds: [evidenceId] },
+});
 const { results } = await mnemon.recall({ query: "language preference" });
 const brief = await mnemon.recall({
   query: "language preference",
@@ -47,10 +53,17 @@ pnpm --filter @lantern/mnemon test:unit
 MNEMON_DATABASE_URL=postgresql://... pnpm --filter @lantern/mnemon test:integration
 ```
 
+`upsert` is the replay-safe primitive for caller-owned records: it preserves a
+stable UUID, stores JSON metadata, permits distinct managed records with equal
+content, and revives a previously forgotten projection without duplicating its
+row. Normal `remember` calls retain content deduplication.
+
 The library works without embeddings. If configured, document texts are
 prefixed with `search_document: ` and queries with `search_query: `.
 `OpenAIEmbeddingProvider` talks to an explicitly configured OpenAI-compatible
 `/v1/embeddings` endpoint and accepts an optional `MNEMON_EMBED_API_KEY`.
+Embedding HTTP calls default to a 10-second timeout, configurable with
+`timeoutMs` or `MNEMON_EMBED_TIMEOUT_MS`.
 `recall({ brief: true })` flattens whitespace and truncates content to 240 code
 points; full text remains available through `get(id)`.
 

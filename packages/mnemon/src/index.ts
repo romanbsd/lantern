@@ -34,6 +34,7 @@ export type {
   LinkInput,
   ListInput,
   LogInput,
+  ManagedInsightInput,
   Mnemon,
   MnemonStatus,
   OpLogEntry,

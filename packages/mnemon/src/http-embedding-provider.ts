@@ -11,6 +11,7 @@ export interface HttpEmbeddingProviderOptions {
   dimensions?: number;
   apiKey?: string;
   protocol?: EmbeddingProtocol;
+  timeoutMs?: number;
 }
 
 type Purpose = "document" | "query";
@@ -144,6 +145,7 @@ export class HttpEmbeddingProvider implements EmbeddingProvider {
   readonly protocol: EmbeddingProtocol;
   private readonly endpoint: string;
   private readonly apiKey?: string;
+  private readonly timeoutMs: number;
 
   constructor(options: HttpEmbeddingProviderOptions = {}) {
     this.protocol = options.protocol ?? "llamacpp";
@@ -158,6 +160,11 @@ export class HttpEmbeddingProvider implements EmbeddingProvider {
     this.dimensions = resolveDimensions(options.dimensions, this.protocol);
     const key = options.apiKey ?? process.env.MNEMON_EMBED_API_KEY;
     this.apiKey = key && key.length > 0 ? key : undefined;
+    this.timeoutMs = requirePositiveInt(
+      options.timeoutMs ??
+        Number(process.env.MNEMON_EMBED_TIMEOUT_MS ?? 10_000),
+      "timeoutMs",
+    );
   }
 
   async embed(text: string, purpose: Purpose): Promise<readonly number[]> {
@@ -186,6 +193,7 @@ export class HttpEmbeddingProvider implements EmbeddingProvider {
         method: "POST",
         headers,
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
       throw new MnemonEmbeddingError(`${spec.label} embedding request failed`, {

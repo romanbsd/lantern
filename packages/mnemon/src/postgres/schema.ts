@@ -12,6 +12,8 @@ export interface InsightRecord {
   tags: string[];
   entities: string[];
   source: string;
+  metadata: Record<string, unknown>;
+  managed: boolean;
   accessCount: number;
   storedAt: Date;
   createdAt: Date;
@@ -33,6 +35,8 @@ export interface NewInsightRecord {
   tags: string[];
   entities: string[];
   source: string;
+  metadata: Record<string, unknown>;
+  managed: boolean;
   createdAt: Date;
   updatedAt: Date;
   embedding: number[] | null;

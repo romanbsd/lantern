@@ -2,7 +2,7 @@
 
 Status: approved direction; implementation roadmap as of 2026-09-03
 
-Delivery: M01-S01 and M01-S02 complete; M01-S03 is the next implementation
+Delivery: M01-S01 through M01-S03 complete; M01-S04 is the next implementation
 slice.
 
 This is the execution roadmap from Lantern's current foundation to autonomous
@@ -227,15 +227,19 @@ cross-namespace edge insert fails with foreign-key violation `23503`.
 
 ### M01-S03 — Implement `MnemonDerivedMemoryBackend`
 
-Build: connect the existing workspace package to `@lantern/memory`; map
-canonical memory IDs, class,
-sensitivity, confidence, evidence IDs, and provenance; derive namespace only
-from canonical UUIDs; make projection/rebuild/remove idempotent; configure
-schema, embedding provider, dimensions, timeouts, and degraded mode. Start with
-keyword/entity/graph retrieval; local embeddings are optional.
+Implemented: `@lantern/memory` owns a configurable Mnemon adapter backed by
+canonical managed upserts. Namespaces are derived only from lowercase company
+and application UUIDs. Projection carries memory class, sensitivity,
+confidence, evidence IDs, provenance, validity, and trace metadata. Supersede
+removes the prior projection; invalidate loads the canonical record to select
+the correct namespace; rebuild excludes invalidated and superseded history.
+Schema, connection/query/embedding timeouts, embedding protocol/model/
+dimensions/key, and fail-versus-keyword degradation are configurable. Keyword,
+entity, and graph retrieval require no embedding service.
 
-Exit: real-PostgreSQL tests project retain, supersede, invalidate, and rebuild;
-replaying every outbox item creates no duplicates.
+Exit met: real-PostgreSQL tests cover retain, supersede, invalidate, duplicate
+rebuild requests, embedding degradation, and replay of every outbox item. Each
+canonical UUID has one Mnemon row and only current memory remains active.
 
 ### M01-S04 — Scoped recall and operations
 
@@ -806,9 +810,9 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 ## Immediate order
 
-Start with M01-S01 test/utility integration, then M01-S02 namespaces. Prepare
-M02-S01's secret model and M03-S01's onboarding shape, but avoid overlapping
-production migrations until Mnemon's migration is fixed. Complete M01-S04, M02,
+M01-S01 through M01-S03 are delivered. Prepare M02-S01's secret model and
+M03-S01's onboarding shape, but avoid overlapping production migrations.
+Complete M01-S04, M02,
 and M03 before adding live credentials. M04-S01 then unlocks the provider
 collectors.
 

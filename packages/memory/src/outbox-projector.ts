@@ -87,8 +87,12 @@ export class PostgresMemoryOutboxStore {
     const rows = await this.sql<MemoryRow[]>`
       ${memorySelect(this.sql)}
        WHERE company_id = ${scope.companyId}
-         AND (${scope.applicationId}::uuid IS NULL OR application_id = ${scope.applicationId})
+         AND application_id IS NOT DISTINCT FROM ${scope.applicationId}
          AND invalidated_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM memory_records newer
+            WHERE newer.supersedes_id = memory_records.id
+         )
        ORDER BY created_at, id
     `;
     return rows.map(mapMemoryRow);
@@ -190,11 +194,25 @@ export class MemoryOutboxProjector {
     try {
       if (task.operation === "invalidate") {
         if (!task.memoryId) throw new Error("Invalidate task has no memory ID");
-        await this.backend.remove(task.memoryId);
+        const [record] = await this.store.records(task);
+        if (!record) throw new Error("Memory projection record was not found");
+        await this.backend.remove(record);
       } else {
         const records = await this.store.records(task);
         if (records.length === 0 && task.operation !== "rebuild")
           throw new Error("Memory projection record was not found");
+        if (task.operation === "supersede") {
+          const previousId = parsePreviousId(task.payload);
+          const [previous] = await this.store.records({
+            ...task,
+            memoryId: previousId,
+          });
+          if (!previous)
+            throw new Error(
+              "Superseded memory projection record was not found",
+            );
+          await this.backend.remove(previous);
+        }
         for (const record of records) await this.backend.index(record);
       }
       await this.store.acknowledge(task.id, this.workerId);
@@ -218,6 +236,15 @@ export class MemoryOutboxProjector {
       );
     }
   }
+}
+
+function parsePreviousId(payload: unknown): string {
+  if (!payload || typeof payload !== "object")
+    throw new Error("Invalid supersede payload");
+  const previousId = (payload as Record<string, unknown>).previousId;
+  if (typeof previousId !== "string")
+    throw new Error("Invalid supersede payload");
+  return previousId;
 }
 
 function memorySelect(sql: Sql) {

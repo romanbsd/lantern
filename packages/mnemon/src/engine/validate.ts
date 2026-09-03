@@ -35,6 +35,20 @@ export interface ValidatedRemember {
   deduplicate: boolean;
 }
 
+export function validateMetadata(
+  value: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (value === undefined) return {};
+  if (typeof value !== "object" || Array.isArray(value)) {
+    fail("metadata", "invalid", "metadata must be an object");
+  }
+  try {
+    return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+  } catch {
+    fail("metadata", "invalid", "metadata must be JSON serializable");
+  }
+}
+
 export interface ValidatedRecall {
   query: string;
   limit: number;

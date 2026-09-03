@@ -15,10 +15,13 @@
   },
   "dependencies": {
     "@lantern/company-model": "workspace:*",
+    "@lantern/mnemon": "workspace:*",
     "@lantern/observability": "workspace:*",
+    "pg": "^8.23.0",
     "postgres": "^3.4.9"
   },
   "devDependencies": {
+    "@types/pg": "^8.23.1",
     "typescript": "^6.0.3",
     "vitest": "^4.1.11"
   }
