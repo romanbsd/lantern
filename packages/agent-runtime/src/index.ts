@@ -1,5 +1,6 @@
 export * from "./agent-result-processor.js";
 export * from "./coordinator.js";
+export * from "./evidence-collection.js";
 export * from "./execution-error.js";
 export * from "./external-action-runtime.js";
 export * from "./company-event-projector.js";

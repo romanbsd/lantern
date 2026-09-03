@@ -55,6 +55,7 @@ const redactPaths = [
   "config.token",
   "config.apiKey",
   "environment.OPENAI_API_KEY",
+  "environment.LANTERN_PAGESPEED_API_KEY",
   "environment.PAYLOAD_API_KEY",
   ...["password", "passwd", "secret", "token", "apiKey", "api_key"].flatMap(
     (key) => [`*.${key}`, `*.*.${key}`, `*.*.*.${key}`],

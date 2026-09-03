@@ -55,11 +55,11 @@ if (!databaseUrl) {
       (${applicationId}, ${companyId}, 'lifecycle-app', 'Lifecycle App', 'active', 1000000),
       (${otherApplicationId}, ${companyId}, 'other-app', 'Other App', 'active', 1000000)`;
     await sql`INSERT INTO evidence_records
-      (application_id, id, company_id, source, observed_at, content_sha256,
+      (application_id, id, company_id, source, observed_at, content, content_sha256,
        confidence, sensitivity, trace_id, created_by_kind, created_by_id)
       VALUES
-      (${applicationId}, ${evidenceId}, ${companyId}, 'metric', now(), ${"a".repeat(64)}, 0.9, 'internal', ${evidenceId}, 'agent', 'analyst'),
-      (${otherApplicationId}, ${otherEvidenceId}, ${companyId}, 'other', now(), ${"b".repeat(64)}, 0.8, 'internal', ${otherEvidenceId}, 'agent', 'analyst')`;
+      (${applicationId}, ${evidenceId}, ${companyId}, 'metric', now(), '{"metric":"activation"}', ${"a".repeat(64)}, 0.9, 'internal', ${evidenceId}, 'agent', 'analyst'),
+      (${otherApplicationId}, ${otherEvidenceId}, ${companyId}, 'other', now(), '{"metric":"other"}', ${"b".repeat(64)}, 0.8, 'internal', ${otherEvidenceId}, 'agent', 'analyst')`;
     await sql`INSERT INTO agent_runs
       (id, company_id, application_id, role, capability, status, input,
        idempotency_key, trace_id, requested_by_kind, requested_by_id)

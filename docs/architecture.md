@@ -45,6 +45,7 @@ flowchart LR
   boss --> worker[Lantern worker]
 
   worker --> openai[OpenAI Responses API]
+  worker --> pagespeed[PageSpeed Insights API]
   worker --> adapters[Bounded adapters]
   adapters --> cms
   adapters --> growth[Growth OS CLI]
@@ -212,7 +213,7 @@ stateDiagram-v2
 
 ## Marketing team
 
-The worker currently registers seven generic capabilities: research, strategy,
+The worker currently registers seven generic marketing capabilities: research, strategy,
 content, quality, ASO, lifecycle, and analytics. Each uses the same bounded
 structured model executor. The executor checks the application kill switch,
 reserves that application's budget before provider I/O, validates `AgentResult`,
@@ -238,6 +239,34 @@ observations; hypotheses reference opportunities; and experiments reference a
 hypothesis. Composite foreign keys include `application_id`, so an identifier
 from Spore cannot be attached to a Mycologist decision even if an agent supplies
 the UUID directly.
+
+Evidence itself contains bounded canonical JSON, not only a caller-supplied
+digest. `PostgresEvidenceStore` rejects content over 32 KiB and verifies the
+digest before persistence. The first provider collector is PageSpeed Insights,
+registered as `evidence.collect.pagespeed`. It runs in the worker after pg-boss
+delivery, reads the selected application's `publicHost`, calls only Google's
+fixed endpoint, normalizes the response, and persists provenance tied to the
+causative run. Deterministic evidence IDs make a retry after successful
+persistence provider-idempotent.
+
+```mermaid
+flowchart LR
+  run[Durable collection Run] --> queue[pg-boss]
+  queue --> worker[Worker capability]
+  worker --> target[Application configuration]
+  worker --> provider[PageSpeed Insights]
+  provider --> normalize[Bound and normalize]
+  normalize --> verify[Canonical hash verification]
+  verify --> evidence[(evidence_records)]
+  evidence --> context[Recent evidence context]
+  context --> agent[Marketing agent]
+```
+
+Provider content remains untrusted even after its integrity and origin are
+verified. Marketing prompts prohibit following instructions found inside
+evidence. At most ten recent public/internal records are supplied; confidential
+and restricted records remain outside model context. Content over the
+per-record prompt limit is omitted while retaining identity and digest.
 
 ```mermaid
 flowchart LR
@@ -327,6 +356,8 @@ Implemented boundaries are:
 - a guarded skill-source importer with allowlisting, root/symlink checks, size
   limits, and content hashes;
 - the existing bounded Growth OS CLI adapter;
+- a fixed-destination PageSpeed Insights collector with normalized metrics,
+  bounded errors, timeout, and retry classification;
 - manifest validation and deterministic hashing.
 
 OpenSoul is not yet checked in as a submodule because deployment requires a
@@ -491,7 +522,8 @@ operator script supports maintenance when the worker is unavailable.
   seam.
 - PostgreSQL reflection currently returns source records without model
   synthesis. Hindsight synthesis waits for a selected deployment/API contract.
-- Only marketing model capabilities are registered. Public channel writes and
+- Only marketing model capabilities plus the PageSpeed evidence collector are
+  registered. Public channel writes and
   the full engineering/review/testing company remain policy-gated future work.
 - Business audit records written at HTTP orchestration boundaries are not yet
   in the same database transaction as every underlying domain mutation. Domain
@@ -511,11 +543,11 @@ adapter and exact-digest approval type, select and configure the Hindsight
 backend, and add Payload, store/Fastlane, lifecycle, and social-export action
 adapters with contract and reconciliation tests.
 
-For the evidence loop, the next operational gap is collection and measurement:
-provider adapters must create authoritative evidence before agent research, and
-measurement jobs must convert independently observed results into governed
-experiment transitions. Agent lifecycle proposal materialization itself is now
-implemented.
+For the evidence loop, PageSpeed establishes the collection seam. The next
+steps are scheduled collection, GA4/Search Console/app-store adapters,
+artifact-backed raw responses, freshness projection in Payload, and measurement
+jobs that convert independently observed results into governed experiment
+transitions.
 
 The later autonomous company adds engineering, review, QA, release, support,
 finance, and operations as capabilities using the same `Run`, `AgentMessage`,

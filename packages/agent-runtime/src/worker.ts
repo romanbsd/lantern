@@ -23,6 +23,7 @@ import {
 } from "@lantern/observability";
 import { PgBossAgentTransport } from "./pg-boss-transport.js";
 import { registerMarketingCapabilities } from "./marketing.js";
+import { registerEvidenceCollectionCapabilities } from "./evidence-collection.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { loadWorkerConfig } from "./worker-config.js";
 import {
@@ -94,6 +95,17 @@ async function main(): Promise<void> {
     },
     logger.child({ component: "marketing-team" }),
   );
+  registerEvidenceCollectionCapabilities(
+    runtime,
+    database,
+    {
+      ...(config.pageSpeedApiKey
+        ? { pageSpeedApiKey: config.pageSpeedApiKey }
+        : {}),
+      pageSpeedTimeoutMs: config.pageSpeedTimeoutMs,
+    },
+    logger.child({ component: "evidence-collection" }),
+  );
 
   await runtime.start();
   await actionRuntime.start();
@@ -152,6 +164,7 @@ async function main(): Promise<void> {
       largeModel: config.largeModel,
       auditRetentionDays: config.auditRetentionDays,
       externalActionAdapterCount: 0,
+      pageSpeedConfigured: config.pageSpeedApiKey !== undefined,
     },
     "Lantern agent worker started",
   );

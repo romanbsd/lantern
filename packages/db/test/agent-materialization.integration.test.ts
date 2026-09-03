@@ -60,6 +60,7 @@ if (!databaseUrl) {
     const actionStore = new PostgresExternalActionStore(sql);
     const events = new PostgresCompanyEventStore(sql);
     const now = "2026-09-02T12:00:00Z";
+    const evidenceContent = { metric: "activation", value: 0.42 };
     const evidence: Evidence = {
       id: "55555555-5555-4555-8555-555555555555",
       type: "evidence",
@@ -74,13 +75,35 @@ if (!databaseUrl) {
       provenance: [],
       source: "integration-test",
       observedAt: now,
-      contentSha256: "e".repeat(64),
+      content: evidenceContent,
+      contentSha256: canonicalSha256(evidenceContent),
       confidence: 0.9,
       sensitivity: "internal",
       artifactId: null,
       expiresAt: null,
     };
     await evidenceStore.record(evidence);
+    await expect(
+      evidenceStore.get(applicationId, evidence.id),
+    ).resolves.toMatchObject({
+      id: evidence.id,
+      content: evidenceContent,
+      contentSha256: evidence.contentSha256,
+    });
+    await expect(evidenceStore.list(applicationId, 1)).resolves.toEqual([
+      expect.objectContaining({
+        id: evidence.id,
+        content: evidenceContent,
+        contentSha256: evidence.contentSha256,
+      }),
+    ]);
+    await expect(
+      evidenceStore.record({
+        ...evidence,
+        id: "56565656-5656-4656-8656-565656565656",
+        contentSha256: "e".repeat(64),
+      }),
+    ).rejects.toThrow(/digest does not match/);
     await expect(
       evidenceStore.requireAll(applicationId, [evidence.id]),
     ).resolves.toBeUndefined();

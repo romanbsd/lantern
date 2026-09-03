@@ -83,6 +83,12 @@ and do not add `/internal` to the Nginx proxy locations.
 
 `OPENAI_API_KEY` belongs in `/etc/lantern/worker.env` and is read directly from the worker process environment. Do not put it in product packs, the database, the operator UI, or command arguments. Keep `LANTERN_OPENAI_MODEL` and the reviewed per-token price variables in the same root-owned environment file so budget reconciliation reflects the deployed model.
 
+To enable `evidence.collect.pagespeed`, add `LANTERN_PAGESPEED_API_KEY` only to
+`/etc/lantern/worker.env`; optionally set `LANTERN_PAGESPEED_TIMEOUT_MS`
+(default `30000`). The server and CMS do not need this credential. Leaving the
+key unset keeps the worker healthy but makes PageSpeed runs fail permanently
+with an explicit configuration error rather than retrying forever.
+
 New applications created through Lantern commands are drafts with model,
 publishing, and analytics controls disabled. Creating the record does not
 provision provider credentials or manufacture a safe product policy; review

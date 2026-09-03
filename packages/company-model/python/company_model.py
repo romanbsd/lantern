@@ -68,6 +68,7 @@ class Evidence(TypedDict, total=False):
     provenance: Required[list[Provenance]]
     source: Required[str]
     observedAt: Required[str]
+    content: Required[JsonValue]
     contentSha256: Required[Sha256]
     confidence: Required[float]
     sensitivity: Required[Literal["public", "internal", "confidential", "restricted"]]
