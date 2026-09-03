@@ -58,7 +58,7 @@ const TOKEN_OVERLAP_LEFT = `
       ) AS matched ON true`;
 
 const INSIGHT_COLS = `
-          id, content, normalized_content, content_hash, search_tokens, category, importance,
+          namespace, id, content, normalized_content, content_hash, search_tokens, category, importance,
           tags, entities, source, access_count, stored_at, created_at, updated_at, deleted_at,
           last_accessed_at, effective_importance`;
 
@@ -187,26 +187,30 @@ export class PostgresMnemonStore implements MnemonStore {
   constructor(
     private readonly pool: Pool,
     schema: string,
+    private readonly namespace: string,
   ) {
     this.s = quoteIdent(schema);
   }
 
   async withTransaction<T>(fn: (tx: MnemonStoreTx) => Promise<T>): Promise<T> {
     return withTransaction(this.pool, async (client) =>
-      fn(new PostgresMnemonStoreTx(client, this.s)),
+      fn(new PostgresMnemonStoreTx(client, this.s, this.namespace)),
     );
   }
 
   private edgeHopJoin(fromCol: string): string {
     return `
-      JOIN ${this.s}.edges AS e ON e.source_id = ${fromCol} OR e.target_id = ${fromCol}
+      JOIN ${this.s}.edges AS e
+        ON e.namespace = $1
+       AND (e.source_id = ${fromCol} OR e.target_id = ${fromCol})
       JOIN ${this.s}.insights AS neigh
-        ON neigh.id = CASE WHEN e.source_id = ${fromCol} THEN e.target_id ELSE e.source_id END
+        ON neigh.namespace = e.namespace
+       AND neigh.id = CASE WHEN e.source_id = ${fromCol} THEN e.target_id ELSE e.source_id END
        AND neigh.deleted_at IS NULL`;
   }
 
   async getActiveInsight(id: string): Promise<InsightRecord | null> {
-    return this.queryInsight("id = $1::uuid", [id]);
+    return this.queryInsight("id = $2::uuid", [id]);
   }
 
   async loadInsightsByIds(
@@ -216,11 +220,11 @@ export class PostgresMnemonStore implements MnemonStore {
     if (ids.length === 0) {
       return [];
     }
-    return this.queryInsights("id = ANY($1::uuid[])", [ids], options);
+    return this.queryInsights("id = ANY($2::uuid[])", [ids], options);
   }
 
   async findExactDuplicate(contentHash: string): Promise<InsightRecord | null> {
-    return this.queryInsight("content_hash = $1", [contentHash]);
+    return this.queryInsight("content_hash = $2", [contentHash]);
   }
 
   private async queryInsights(
@@ -229,8 +233,8 @@ export class PostgresMnemonStore implements MnemonStore {
     options?: { embedding?: boolean },
   ): Promise<InsightRecord[]> {
     const result = await this.pool.query<Record<string, unknown>>(
-      `SELECT ${insightSelect(options?.embedding === true)} FROM ${this.s}.insights WHERE deleted_at IS NULL AND ${where}`,
-      params,
+      `SELECT ${insightSelect(options?.embedding === true)} FROM ${this.s}.insights WHERE namespace = $1 AND deleted_at IS NULL AND ${where}`,
+      [this.namespace, ...params],
     );
     return result.rows.map((row) => mapInsightRow(row));
   }
@@ -253,7 +257,7 @@ export class PostgresMnemonStore implements MnemonStore {
     const result = await this.pool.query<Record<string, unknown>>(
       `
       WITH q AS (
-          SELECT $1::text[] AS tokens, cardinality($1::text[]) AS token_count
+          SELECT $2::text[] AS tokens, cardinality($2::text[]) AS token_count
       )
       SELECT i.id,
              matched.count::double precision / NULLIF(q.token_count, 0) AS keyword_score
@@ -261,12 +265,13 @@ export class PostgresMnemonStore implements MnemonStore {
       CROSS JOIN q
       ${TOKEN_OVERLAP}
       WHERE i.deleted_at IS NULL
+        AND i.namespace = $1
         AND q.token_count > 0
         AND i.search_tokens && q.tokens
       ORDER BY keyword_score DESC, i.importance DESC, i.created_at DESC, i.id ASC
-      LIMIT $2
+      LIMIT $3
       `,
-      [queryTokens, limit],
+      [this.namespace, queryTokens, limit],
     );
     return result.rows.map((row) => ({
       id: String(row.id),
@@ -280,16 +285,18 @@ export class PostgresMnemonStore implements MnemonStore {
   ): Promise<VectorHit[]> {
     const result = await this.pool.query<Record<string, unknown>>(
       `
-      SELECT id, 1 - (embedding <=> $1::vector) AS cosine_similarity
+      SELECT id, 1 - (embedding <=> $2::vector) AS cosine_similarity
       FROM ${this.s}.insights
-      WHERE deleted_at IS NULL
+      WHERE namespace = $1
+        AND deleted_at IS NULL
         AND embedding IS NOT NULL
-        AND ($2::uuid IS NULL OR id <> $2::uuid)
-        AND ($4::float8 IS NULL OR 1 - (embedding <=> $1::vector) >= $4)
-      ORDER BY embedding <=> $1::vector, id ASC
-      LIMIT $3
+        AND ($3::uuid IS NULL OR id <> $3::uuid)
+        AND ($5::float8 IS NULL OR 1 - (embedding <=> $2::vector) >= $5)
+      ORDER BY embedding <=> $2::vector, id ASC
+      LIMIT $4
       `,
       [
+        this.namespace,
         vec(vector),
         options.excludeId ?? null,
         options.limit,
@@ -313,9 +320,9 @@ export class PostgresMnemonStore implements MnemonStore {
       `
       WITH
       q AS (
-          SELECT $1::text[] AS tokens,
-                 cardinality($1::text[]) AS token_count,
-                 $2::vector AS embedding
+          SELECT $2::text[] AS tokens,
+                 cardinality($2::text[]) AS token_count,
+                 $3::vector AS embedding
       ),
       keyword_scored AS (
           SELECT i.id,
@@ -324,15 +331,16 @@ export class PostgresMnemonStore implements MnemonStore {
           CROSS JOIN q
           ${TOKEN_OVERLAP}
           WHERE i.deleted_at IS NULL
+            AND i.namespace = $1
             AND q.token_count > 0
             AND i.search_tokens && q.tokens
-            AND ($4::text IS NULL OR i.source = $4)
+            AND ($5::text IS NULL OR i.source = $5)
       ),
       keyword_ranked AS (
           SELECT id, row_number() OVER (ORDER BY score DESC, id ASC) AS rank
           FROM keyword_scored
           ORDER BY score DESC, id ASC
-          LIMIT $3
+          LIMIT $4
       ),
       vector_ranked AS (
           SELECT i.id,
@@ -340,20 +348,22 @@ export class PostgresMnemonStore implements MnemonStore {
           FROM ${this.s}.insights AS i
           CROSS JOIN q
           WHERE q.embedding IS NOT NULL
+            AND i.namespace = $1
             AND i.deleted_at IS NULL
             AND i.embedding IS NOT NULL
             AND 1 - (i.embedding <=> q.embedding) > ${VECTOR_ANCHOR_MIN_COSINE}
-            AND ($4::text IS NULL OR i.source = $4)
+            AND ($5::text IS NULL OR i.source = $5)
           ORDER BY i.embedding <=> q.embedding, i.id ASC
-          LIMIT $3
+          LIMIT $4
       ),
       time_ranked AS (
           SELECT id, row_number() OVER (ORDER BY created_at DESC, id ASC) AS rank
           FROM ${this.s}.insights
-          WHERE deleted_at IS NULL
-            AND ($4::text IS NULL OR source = $4)
+          WHERE namespace = $1
+            AND deleted_at IS NULL
+            AND ($5::text IS NULL OR source = $5)
           ORDER BY created_at DESC, id ASC
-          LIMIT $3
+          LIMIT $4
       ),
       signals AS (
           SELECT id, rank, 'keyword'::text AS signal FROM keyword_ranked
@@ -380,6 +390,7 @@ export class PostgresMnemonStore implements MnemonStore {
       ORDER BY n.score DESC, n.id ASC
       `,
       [
+        this.namespace,
         input.queryTokens,
         input.queryVector ? vec(input.queryVector) : null,
         limit,
@@ -398,9 +409,9 @@ export class PostgresMnemonStore implements MnemonStore {
     const result = await this.pool.query<Record<string, unknown>>(
       `
       WITH q AS (
-          SELECT $1::text[] AS tokens,
-                 cardinality($1::text[]) AS token_count,
-                 plainto_tsquery('english', $2) AS fts
+          SELECT $2::text[] AS tokens,
+                 cardinality($2::text[]) AS token_count,
+                 plainto_tsquery('english', $3) AS fts
       )
       SELECT i.id,
              COALESCE(matched.count, 0)::double precision / NULLIF(q.token_count, 0) AS keyword,
@@ -409,7 +420,8 @@ export class PostgresMnemonStore implements MnemonStore {
       CROSS JOIN q
       ${TOKEN_OVERLAP_LEFT}
       WHERE i.deleted_at IS NULL
-        AND ($4::text IS NULL OR i.source = $4)
+        AND i.namespace = $1
+        AND ($5::text IS NULL OR i.source = $5)
         AND (
           (q.token_count > 0 AND i.search_tokens && q.tokens)
           OR (q.fts <> ''::tsquery AND i.search_tsv @@ q.fts)
@@ -418,9 +430,15 @@ export class PostgresMnemonStore implements MnemonStore {
         (COALESCE(matched.count, 0)::double precision / NULLIF(q.token_count, 0) * ${SEARCH_KEYWORD_WEIGHT}
          + CASE WHEN q.fts <> ''::tsquery THEN ts_rank_cd(i.search_tsv, q.fts) ELSE 0 END * ${SEARCH_FTS_WEIGHT}) DESC NULLS LAST,
         i.id ASC
-      LIMIT $3
+      LIMIT $4
       `,
-      [input.queryTokens, input.query, input.limit, input.source ?? null],
+      [
+        this.namespace,
+        input.queryTokens,
+        input.query,
+        input.limit,
+        input.source ?? null,
+      ],
     );
     return result.rows.map((row) => ({
       id: String(row.id),
@@ -440,15 +458,17 @@ export class PostgresMnemonStore implements MnemonStore {
       `
       SELECT ${insightSelect(false)}
       FROM ${this.s}.insights
-      WHERE deleted_at IS NULL
-        AND ($2::text IS NULL OR source = $2)
-        AND ($3::text IS NULL OR category = $3)
-        AND ($4::timestamptz IS NULL OR created_at >= $4)
-        AND ($5::timestamptz IS NULL OR created_at <= $5)
+      WHERE namespace = $1
+        AND deleted_at IS NULL
+        AND ($3::text IS NULL OR source = $3)
+        AND ($4::text IS NULL OR category = $4)
+        AND ($5::timestamptz IS NULL OR created_at >= $5)
+        AND ($6::timestamptz IS NULL OR created_at <= $6)
       ORDER BY created_at DESC, id ASC
-      LIMIT $1
+      LIMIT $2
       `,
       [
+        this.namespace,
         input.limit,
         input.source ?? null,
         input.category ?? null,
@@ -467,13 +487,15 @@ export class PostgresMnemonStore implements MnemonStore {
       `
       SELECT id, operation, insight_id, detail, created_at
       FROM ${this.s}.oplog
-      WHERE ($2::text IS NULL OR operation = $2)
+      WHERE namespace = $1
+        AND ($3::text IS NULL OR operation = $3)
       ORDER BY created_at DESC, id DESC
-      LIMIT $1
+      LIMIT $2
       `,
-      [input.limit, input.operation ?? null],
+      [this.namespace, input.limit, input.operation ?? null],
     );
     return result.rows.map((row) => ({
+      namespace: this.namespace,
       id: String(row.id),
       operation: String(row.operation),
       insightId:
@@ -487,10 +509,11 @@ export class PostgresMnemonStore implements MnemonStore {
     const result = await this.pool.query<Record<string, unknown>>(
       `
       SELECT
-        (SELECT count(*)::int FROM ${this.s}.insights WHERE deleted_at IS NULL) AS insights,
-        (SELECT count(*)::int FROM ${this.s}.insights WHERE deleted_at IS NULL AND embedding IS NOT NULL) AS embeddings,
-        (SELECT count(*)::int FROM ${this.s}.edges) AS edges
+        (SELECT count(*)::int FROM ${this.s}.insights WHERE namespace = $1 AND deleted_at IS NULL) AS insights,
+        (SELECT count(*)::int FROM ${this.s}.insights WHERE namespace = $1 AND deleted_at IS NULL AND embedding IS NOT NULL) AS embeddings,
+        (SELECT count(*)::int FROM ${this.s}.edges WHERE namespace = $1) AS edges
       `,
+      [this.namespace],
     );
     const row = result.rows[0] ?? {};
     return {
@@ -517,27 +540,29 @@ export class PostgresMnemonStore implements MnemonStore {
     const result = await this.pool.query<Record<string, unknown>>(
       `
       SELECT ${insightSelect(false)},
-             COALESCE(tok.count, 0)::double precision / NULLIF(cardinality($2::text[]), 0) AS keyword,
-             COALESCE(ent.count, 0)::double precision / GREATEST(1, cardinality($3::text[])) AS entity,
+             COALESCE(tok.count, 0)::double precision / NULLIF(cardinality($3::text[]), 0) AS keyword,
+             COALESCE(ent.count, 0)::double precision / GREATEST(1, cardinality($4::text[])) AS entity,
              CASE
-               WHEN $4::vector IS NULL OR i.embedding IS NULL THEN 0
-               ELSE GREATEST(0, 1 - (i.embedding <=> $4::vector))
+               WHEN $5::vector IS NULL OR i.embedding IS NULL THEN 0
+               ELSE GREATEST(0, 1 - (i.embedding <=> $5::vector))
              END AS similarity
       FROM ${this.s}.insights AS i
       LEFT JOIN LATERAL (
           SELECT count(*) AS count
           FROM unnest(i.search_tokens) AS token
-          WHERE token = ANY($2::text[])
+          WHERE token = ANY($3::text[])
       ) AS tok ON true
       LEFT JOIN LATERAL (
           SELECT count(*) AS count
           FROM jsonb_array_elements_text(i.entities) AS e
-          WHERE lower(e) = ANY($3::text[])
+          WHERE lower(e) = ANY($4::text[])
       ) AS ent ON true
       WHERE i.deleted_at IS NULL
-        AND i.id = ANY($1::uuid[])
+        AND i.namespace = $1
+        AND i.id = ANY($2::uuid[])
       `,
       [
+        this.namespace,
         input.ids,
         input.queryTokens,
         queryEntities,
@@ -575,13 +600,13 @@ export class PostgresMnemonStore implements MnemonStore {
       const hop = await this.pool.query<Record<string, unknown>>(
         `
         SELECT DISTINCT ON (neigh.id) neigh.id, e.weight, e.edge_type AS via
-        FROM unnest($1::uuid[]) AS f(id)
+        FROM unnest($2::uuid[]) AS f(id)
         ${this.edgeHopJoin("f.id")}
-        WHERE ($2::text IS NULL OR e.edge_type = $2)
-          AND NOT neigh.id = ANY ($3::uuid[])
+        WHERE ($3::text IS NULL OR e.edge_type = $3)
+          AND NOT neigh.id = ANY ($4::uuid[])
         ORDER BY neigh.id, e.created_at ASC, e.ctid ASC
         `,
-        [frontier, input.edgeType ?? null, [...seen]],
+        [this.namespace, frontier, input.edgeType ?? null, [...seen]],
       );
       frontier = [];
       for (const row of hop.rows) {
@@ -619,31 +644,32 @@ export class PostgresMnemonStore implements MnemonStore {
       latest AS (
           SELECT id, content, created_at
           FROM ${this.s}.insights
-          WHERE deleted_at IS NULL AND id <> $1::uuid AND source = $2
+          WHERE namespace = $1 AND deleted_at IS NULL AND id <> $2::uuid AND source = $3
           ORDER BY created_at DESC, id ASC
           LIMIT 1
       ),
       windowed AS (
           SELECT id, content, created_at
           FROM ${this.s}.insights
-          WHERE deleted_at IS NULL AND id <> $1::uuid AND created_at >= $3
+          WHERE namespace = $1 AND deleted_at IS NULL AND id <> $2::uuid AND created_at >= $4
           ORDER BY created_at DESC, id ASC
-          LIMIT $4
+          LIMIT $5
       ),
       causal AS (
           SELECT id, content, created_at
           FROM ${this.s}.insights
-          WHERE deleted_at IS NULL AND id <> $1::uuid AND source = $2
+          WHERE namespace = $1 AND deleted_at IS NULL AND id <> $2::uuid AND source = $3
           ORDER BY created_at DESC, id ASC
-          LIMIT $5
+          LIMIT $6
       ),
       entity_ranked AS (
           SELECT e.entity, e.ord, i.id AS target_id,
                  row_number() OVER (PARTITION BY e.entity ORDER BY i.created_at DESC, i.id ASC) AS rn
-          FROM unnest($6::text[]) WITH ORDINALITY AS e(entity, ord)
+          FROM unnest($7::text[]) WITH ORDINALITY AS e(entity, ord)
           JOIN ${this.s}.insights AS i
-            ON i.deleted_at IS NULL
-           AND i.id <> $1::uuid
+            ON i.namespace = $1
+           AND i.deleted_at IS NULL
+           AND i.id <> $2::uuid
            AND EXISTS (
                  SELECT 1
                  FROM jsonb_array_elements_text(i.entities) AS stored
@@ -659,10 +685,11 @@ export class PostgresMnemonStore implements MnemonStore {
       UNION ALL
       SELECT 'entity', NULL::uuid, NULL::text, NULL::timestamptz, entity, target_id, ord::int, rn::int
       FROM entity_ranked
-      WHERE rn <= $7
+      WHERE rn <= $8
       ORDER BY bucket, created_at DESC NULLS LAST, ord ASC NULLS LAST, rn ASC NULLS LAST, id ASC NULLS LAST
       `,
       [
+        this.namespace,
         input.excludeId,
         input.source,
         input.since,
@@ -720,9 +747,10 @@ export class PostgresMnemonStore implements MnemonStore {
     const result = await this.pool.query<Record<string, unknown>>(
       `
       SELECT * FROM ${this.s}.edges
-      WHERE source_id = ANY($1::uuid[]) OR target_id = ANY($1::uuid[])
+      WHERE namespace = $1
+        AND (source_id = ANY($2::uuid[]) OR target_id = ANY($2::uuid[]))
       `,
-      [ids],
+      [this.namespace, ids],
     );
     return result.rows.map((row) => mapEdgeRow(row));
   }
@@ -733,8 +761,10 @@ export class PostgresMnemonStore implements MnemonStore {
       SELECT DISTINCT e AS entity
       FROM ${this.s}.insights AS i,
            jsonb_array_elements_text(i.entities) AS e
-      WHERE i.deleted_at IS NULL
+      WHERE i.namespace = $1
+        AND i.deleted_at IS NULL
       `,
+      [this.namespace],
     );
     return result.rows.map((row) => dbString(row.entity, "entity"));
   }
@@ -774,17 +804,18 @@ export class PostgresMnemonStore implements MnemonStore {
       const hop = await this.pool.query<Record<string, unknown>>(
         `
         SELECT s.anchor_id, neigh.id,
-               s.score + $1::float8 * COALESCE(($2::jsonb ->> e.edge_type)::float8, 0) * e.weight
-                        + $3::float8 * CASE
-                          WHEN $4::vector IS NULL OR neigh.embedding IS NULL THEN 0::float8
-                          ELSE GREATEST(0::float8, 1 - (neigh.embedding <=> $4::vector))
+               s.score + $2::float8 * COALESCE(($3::jsonb ->> e.edge_type)::float8, 0) * e.weight
+                        + $4::float8 * CASE
+                          WHEN $5::vector IS NULL OR neigh.embedding IS NULL THEN 0::float8
+                          ELSE GREATEST(0::float8, 1 - (neigh.embedding <=> $5::vector))
                         END AS score,
                e.edge_type AS via
-        FROM unnest($5::uuid[], $6::uuid[], $7::float8[]) AS s(id, anchor_id, score)
+        FROM unnest($6::uuid[], $7::uuid[], $8::float8[]) AS s(id, anchor_id, score)
         ${this.edgeHopJoin("s.id")}
         ORDER BY 3 DESC, neigh.id ASC, s.anchor_id ASC, e.edge_type ASC
         `,
         [
+          this.namespace,
           GRAPH_LAMBDA1,
           JSON.stringify(weights),
           GRAPH_LAMBDA2,
@@ -836,8 +867,8 @@ export class PostgresMnemonStore implements MnemonStore {
 
   async getSetting(key: string): Promise<unknown> {
     const result = await this.pool.query<Record<string, unknown>>(
-      `SELECT value FROM ${this.s}.settings WHERE key = $1`,
-      [key],
+      `SELECT value FROM ${this.s}.settings WHERE namespace = $1 AND key = $2`,
+      [this.namespace, key],
     );
     return result.rows[0]?.value;
   }
@@ -847,6 +878,7 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
   constructor(
     private readonly client: PoolClient,
     private readonly s: string,
+    private readonly namespace: string,
   ) {}
 
   async insertInsight(record: NewInsightRecord): Promise<InsightRecord> {
@@ -854,14 +886,15 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
       const result = await this.client.query<Record<string, unknown>>(
         `
         INSERT INTO ${this.s}.insights (
-          id, content, normalized_content, content_hash, search_tokens, category, importance,
+          namespace, id, content, normalized_content, content_hash, search_tokens, category, importance,
           tags, entities, source, created_at, updated_at, embedding, effective_importance
         ) VALUES (
-          $1::uuid, $2, $3, $4, $5::text[], $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12, $13::vector, $14
+          $1, $2::uuid, $3, $4, $5, $6::text[], $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14::vector, $15
         )
         RETURNING ${insightSelect(false)}
         `,
         [
+          this.namespace,
           record.id,
           record.content,
           record.normalizedContent,
@@ -908,11 +941,12 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
       `
       SELECT id, deleted_at
       FROM ${this.s}.insights
-      WHERE id = ANY($1::uuid[])
+      WHERE namespace = $1
+        AND id = ANY($2::uuid[])
       ORDER BY id
       FOR UPDATE
       `,
-      [unique],
+      [this.namespace, unique],
     );
     return new Set(
       result.rows.filter((row) => row.deleted_at == null).map((row) => row.id),
@@ -950,17 +984,18 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
     const created = edges.map((e) => e.createdAt);
     const result = await this.client.query<Record<string, unknown>>(
       `
-      INSERT INTO ${this.s}.edges (source_id, target_id, edge_type, weight, metadata, created_at)
-      SELECT *
-      FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::float8[], $5::jsonb[], $6::timestamptz[])
-      ON CONFLICT (source_id, target_id, edge_type)
+      INSERT INTO ${this.s}.edges (namespace, source_id, target_id, edge_type, weight, metadata, created_at)
+      SELECT $1, edge_rows.*
+      FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::float8[], $6::jsonb[], $7::timestamptz[])
+        AS edge_rows(source_id, target_id, edge_type, weight, metadata, created_at)
+      ON CONFLICT (namespace, source_id, target_id, edge_type)
       DO UPDATE SET
           weight = EXCLUDED.weight,
           metadata = EXCLUDED.metadata,
           created_at = EXCLUDED.created_at
       RETURNING *
       `,
-      [sourceIds, targetIds, types, weights, metas, created],
+      [this.namespace, sourceIds, targetIds, types, weights, metas, created],
     );
     return result.rows.map((row) => mapEdgeRow(row));
   }
@@ -972,15 +1007,15 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
     at: Date,
   ): Promise<void> {
     await this.client.query(
-      `INSERT INTO ${this.s}.oplog (operation, insight_id, detail, created_at) VALUES ($1, $2, $3::jsonb, $4)`,
-      [operation, insightId, JSON.stringify(detail), at],
+      `INSERT INTO ${this.s}.oplog (namespace, operation, insight_id, detail, created_at) VALUES ($1, $2, $3, $4::jsonb, $5)`,
+      [this.namespace, operation, insightId, JSON.stringify(detail), at],
     );
   }
 
   async setEffectiveImportance(id: string, value: number): Promise<void> {
     await this.client.query(
-      `UPDATE ${this.s}.insights SET effective_importance = $2 WHERE id = $1::uuid`,
-      [id, value],
+      `UPDATE ${this.s}.insights SET effective_importance = $3 WHERE namespace = $1 AND id = $2::uuid`,
+      [this.namespace, id, value],
     );
   }
 
@@ -992,20 +1027,20 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
     const dim = await this.client.query<Record<string, unknown>>(
       `
       WITH ins_dim AS (
-        INSERT INTO ${this.s}.settings (key, value, updated_at)
-        VALUES ('embedding_dimensions', to_jsonb($1::int), $3)
-        ON CONFLICT (key) DO UPDATE SET key = ${this.s}.settings.key
+        INSERT INTO ${this.s}.settings (namespace, key, value, updated_at)
+        VALUES ($1, 'embedding_dimensions', to_jsonb($2::int), $4)
+        ON CONFLICT (namespace, key) DO UPDATE SET key = ${this.s}.settings.key
         RETURNING value
       ),
       ins_model AS (
-        INSERT INTO ${this.s}.settings (key, value, updated_at)
-        VALUES ('embedding_model', to_jsonb($2::text), $3)
-        ON CONFLICT (key) DO UPDATE SET key = ${this.s}.settings.key
+        INSERT INTO ${this.s}.settings (namespace, key, value, updated_at)
+        VALUES ($1, 'embedding_model', to_jsonb($3::text), $4)
+        ON CONFLICT (namespace, key) DO UPDATE SET key = ${this.s}.settings.key
         RETURNING value
       )
       SELECT ins_dim.value AS dimensions, ins_model.value AS model FROM ins_dim, ins_model
       `,
-      [dimensions, model, at],
+      [this.namespace, dimensions, model, at],
     );
     const stored = dim.rows[0];
     if (Number(stored?.dimensions) !== dimensions) {
@@ -1056,8 +1091,8 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
 
   async forgetAndLog(id: string, at: Date): Promise<boolean> {
     const locked = await this.client.query(
-      `SELECT id FROM ${this.s}.insights WHERE id = $1::uuid AND deleted_at IS NULL FOR UPDATE`,
-      [id],
+      `SELECT id FROM ${this.s}.insights WHERE namespace = $1 AND id = $2::uuid AND deleted_at IS NULL FOR UPDATE`,
+      [this.namespace, id],
     );
     if ((locked.rowCount ?? 0) === 0) {
       return false;
@@ -1066,18 +1101,19 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
       `
       WITH tombstone AS (
         UPDATE ${this.s}.insights
-        SET deleted_at = $2, updated_at = $2
-        WHERE id = $1::uuid AND deleted_at IS NULL
+        SET deleted_at = $3, updated_at = $3
+        WHERE namespace = $1 AND id = $2::uuid AND deleted_at IS NULL
         RETURNING id
       ),
       removed AS (
         DELETE FROM ${this.s}.edges
-        WHERE source_id = $1::uuid OR target_id = $1::uuid
+        WHERE namespace = $1
+          AND (source_id = $2::uuid OR target_id = $2::uuid)
       )
-      INSERT INTO ${this.s}.oplog (operation, insight_id, detail, created_at)
-      SELECT 'forget', id, '{}'::jsonb, $2 FROM tombstone
+      INSERT INTO ${this.s}.oplog (namespace, operation, insight_id, detail, created_at)
+      SELECT $1, 'forget', id, '{}'::jsonb, $3 FROM tombstone
       `,
-      [id, at],
+      [this.namespace, id, at],
     );
     return true;
   }
@@ -1090,12 +1126,13 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
       `
       UPDATE ${this.s}.insights
       SET access_count = access_count + 1,
-          last_accessed_at = $2,
-          updated_at = GREATEST(updated_at, $2)
-      WHERE id = ANY($1::uuid[])
+          last_accessed_at = $3,
+          updated_at = GREATEST(updated_at, $3)
+      WHERE namespace = $1
+        AND id = ANY($2::uuid[])
         AND deleted_at IS NULL
       `,
-      [ids, at],
+      [this.namespace, ids, at],
     );
   }
 }

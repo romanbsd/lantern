@@ -2,7 +2,8 @@
 
 Status: approved direction; implementation roadmap as of 2026-09-03
 
-Delivery: M01-S01 complete; M01-S02 is the next implementation slice.
+Delivery: M01-S01 and M01-S02 complete; M01-S03 is the next implementation
+slice.
 
 This is the execution roadmap from Lantern's current foundation to autonomous
 promotion and lifecycle management for any number of mobile applications.
@@ -211,14 +212,18 @@ database; embedding-provider parity remains an explicit optional gate.
 
 ### M01-S02 — Add hard namespaces to in-house Mnemon
 
-Build: add required opaque `namespace` inputs/storage; include it in active
-content uniqueness and indexes; constrain all queries, duplicate candidates,
-entity lookup, edge creation/traversal, scoring, mutations, and oplog; prevent
-cross-namespace edges at the database layer. Upstreamability is welcome but is
-not a design constraint.
+Implemented: every Mnemon instance requires one validated opaque `namespace`.
+Settings, insights, edges, and operation logs store it; uniqueness and ordered
+indexes include it; every duplicate candidate, entity lookup, recall signal,
+graph traversal, read, mutation, count, and log query binds it. Composite
+PostgreSQL foreign keys require both edge endpoints to exist in the edge's
+namespace. Namespace values remain case-sensitive and are never derived from
+agent output.
 
-Exit: identical content/entities may exist in three namespaces, no recall
-signal returns a foreign record, and forced cross-namespace edges fail.
+Exit met: real-PostgreSQL tests store identical content and entities in three
+namespaces and prove recall, search, list, related traversal, logs, reads,
+forget, embedding settings, and entity dictionaries cannot cross scope. A raw
+cross-namespace edge insert fails with foreign-key violation `23503`.
 
 ### M01-S03 — Implement `MnemonDerivedMemoryBackend`
 

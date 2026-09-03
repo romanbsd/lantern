@@ -1,4 +1,5 @@
 import type { Edge, Insight } from "../types.js";
+import { MnemonDatabaseError } from "../errors.js";
 import type { EdgeRecord, InsightRecord } from "./schema.js";
 
 export function asDate(value: unknown): Date {
@@ -13,6 +14,13 @@ function asStringArray(value: unknown): string[] {
     return value.map(String);
   }
   return [];
+}
+
+function asRequiredString(value: unknown, column: string): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  throw new MnemonDatabaseError(`database column ${column} is not text`);
 }
 
 function asStringMap(value: unknown): Record<string, string> {
@@ -38,6 +46,7 @@ function asEmbedding(value: unknown): number[] | null {
 
 export function mapInsightRow(row: Record<string, unknown>): InsightRecord {
   return {
+    namespace: asRequiredString(row.namespace, "namespace"),
     id: String(row.id),
     content: String(row.content),
     normalizedContent: String(row.normalized_content),
@@ -62,6 +71,7 @@ export function mapInsightRow(row: Record<string, unknown>): InsightRecord {
 
 export function mapEdgeRow(row: Record<string, unknown>): EdgeRecord {
   return {
+    namespace: asRequiredString(row.namespace, "namespace"),
     sourceId: String(row.source_id),
     targetId: String(row.target_id),
     edgeType: row.edge_type as EdgeRecord["edgeType"],

@@ -6,6 +6,7 @@ import { MnemonConfigurationError } from "./errors.js";
 import type { InsightCategory } from "./types.js";
 
 export interface MnemonConfig {
+  namespace: string;
   databaseUrl?: string;
   pool?: Pool;
   schema?: string;
@@ -25,6 +26,7 @@ export interface MnemonConfig {
 }
 
 export interface ResolvedConfig {
+  namespace: string;
   databaseUrl?: string;
   pool?: Pool;
   schema: string;
@@ -52,6 +54,16 @@ function requirePositiveInt(value: number, label: string): void {
 }
 
 export function resolveConfig(config: MnemonConfig): ResolvedConfig {
+  if (
+    typeof config.namespace !== "string" ||
+    config.namespace.trim().length === 0 ||
+    config.namespace.length > 200
+  ) {
+    throw new MnemonConfigurationError(
+      "namespace must be a non-blank string of at most 200 characters",
+    );
+  }
+
   const hasUrl =
     typeof config.databaseUrl === "string" && config.databaseUrl.length > 0;
   const hasPool = config.pool !== undefined;
@@ -97,6 +109,7 @@ export function resolveConfig(config: MnemonConfig): ResolvedConfig {
   }
 
   return {
+    namespace: config.namespace,
     databaseUrl: config.databaseUrl,
     pool: config.pool,
     schema,

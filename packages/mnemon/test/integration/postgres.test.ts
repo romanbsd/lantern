@@ -16,9 +16,220 @@ const available = await postgresAvailable();
 describe.skipIf(!available)("postgres integration", () => {
   const clock = new FakeClock(new Date("2024-06-01T00:00:00Z"));
 
+  it("isolates identical content, retrieval, graph traversal, logs, and mutations across three namespaces", async () => {
+    await withMnemon(
+      { clock, namespace: "application-alpha" },
+      async (alpha, { pool, schema }) => {
+        const beta = createMnemon({
+          namespace: "application-beta",
+          pool,
+          schema,
+          clock,
+        });
+        const gamma = createMnemon({
+          namespace: "application-gamma",
+          pool,
+          schema,
+          clock,
+        });
+        await Promise.all([beta.initialize(), gamma.initialize()]);
+
+        const scopedClients = [
+          { client: alpha, namespace: "application-alpha" },
+          { client: beta, namespace: "application-beta" },
+          { client: gamma, namespace: "application-gamma" },
+        ] as const;
+        const namespaces = scopedClients.map(({ namespace }) => namespace);
+        const ids = new Map<string, Set<string>>();
+
+        for (const { client, namespace } of scopedClients) {
+          const shared = await client.remember({
+            content: "Shared lifecycle observation",
+            entities: ["SharedEntity"],
+          });
+          const unique = await client.remember({
+            content: `Private ${namespace} lifecycle detail`,
+            entities: ["SharedEntity", `${namespace}-only`],
+          });
+          expect(shared.action).toBe("added");
+          ids.set(namespace, new Set([shared.insight.id, unique.insight.id]));
+        }
+
+        for (const { client, namespace } of scopedClients) {
+          const ownIds = ids.get(namespace) ?? new Set<string>();
+          const recalled = await client.recall({
+            query: "SharedEntity lifecycle",
+            limit: 20,
+          });
+          const searched = await client.search({
+            query: "lifecycle",
+            limit: 20,
+          });
+          const listed = await client.list({ limit: 20 });
+          const related = await client.related([...ownIds][0] ?? "");
+          const logged = await client.log({ limit: 20 });
+
+          expect(recalled.results.length).toBeGreaterThan(0);
+          expect(
+            recalled.results.every((hit) => ownIds.has(hit.insight.id)),
+          ).toBe(true);
+          expect(
+            searched.results.every((hit) => ownIds.has(hit.insight.id)),
+          ).toBe(true);
+          expect(listed.map((insight) => insight.id).sort()).toEqual(
+            [...ownIds].sort(),
+          );
+          expect(related.every((insight) => ownIds.has(insight.id))).toBe(true);
+          expect(logged).toHaveLength(3);
+          expect(logged.map((entry) => entry.operation).sort()).toEqual([
+            "recall",
+            "remember",
+            "remember",
+          ]);
+          expect(
+            logged.every(
+              (entry) =>
+                entry.insightId === undefined || ownIds.has(entry.insightId),
+            ),
+          ).toBe(true);
+          const status = await client.status();
+          expect(status).toMatchObject({
+            namespace,
+            insights: 2,
+            embeddings: 0,
+          });
+          expect(status.edges).toBeGreaterThan(0);
+        }
+
+        const alphaIds = ids.get("application-alpha") ?? new Set<string>();
+        const betaIds = ids.get("application-beta") ?? new Set<string>();
+        const alphaId = [...alphaIds][0] ?? "";
+        const betaId = [...betaIds][0] ?? "";
+        expect(await alpha.get(betaId)).toBeNull();
+        expect(await alpha.forget(betaId)).toEqual({
+          forgotten: false,
+          id: betaId,
+        });
+        await expect(
+          alpha.link({
+            sourceId: alphaId,
+            targetId: betaId,
+            edgeType: "entity",
+          }),
+        ).rejects.toThrow(/not found/u);
+        expect(await beta.get(betaId)).not.toBeNull();
+
+        const grouped = await pool.query<{ namespace: string; count: number }>(
+          `SELECT namespace, count(*)::int AS count FROM "${schema}".insights GROUP BY namespace ORDER BY namespace`,
+        );
+        expect(grouped.rows).toEqual(
+          namespaces.map((namespace) => ({ namespace, count: 2 })),
+        );
+
+        await expect(
+          pool.query(
+            `INSERT INTO "${schema}".edges
+              (namespace, source_id, target_id, edge_type, weight, metadata, created_at)
+             VALUES ($1, $2::uuid, $3::uuid, 'entity', 1, '{}'::jsonb, $4)`,
+            ["application-alpha", alphaId, betaId, clock.now()],
+          ),
+        ).rejects.toMatchObject({ code: "23503" });
+
+        await Promise.all([beta.close(), gamma.close()]);
+      },
+    );
+  });
+
+  it("keeps embedding configuration independent per namespace", async () => {
+    const alphaProvider = new FakeEmbeddingProvider("alpha-model", 4, {
+      "document:alpha vector": unitVector(4, 0),
+      "query:vector lookup": unitVector(4, 0),
+    });
+    await withMnemon(
+      {
+        clock,
+        namespace: "application-alpha",
+        embeddingProvider: alphaProvider,
+      },
+      async (alpha, { pool, schema }) => {
+        const alphaInsight = await alpha.remember({ content: "alpha vector" });
+        const beta = createMnemon({
+          namespace: "application-beta",
+          pool,
+          schema,
+          clock,
+          embeddingProvider: new FakeEmbeddingProvider("beta-model", 8, {
+            "document:beta vector": unitVector(8, 1),
+            "query:vector lookup": unitVector(8, 1),
+          }),
+        });
+        await beta.initialize();
+        const betaInsight = await beta.remember({ content: "beta vector" });
+
+        expect(
+          (
+            await alpha.recall({ query: "vector lookup", limit: 10 })
+          ).results.map((hit) => hit.insight.id),
+        ).toEqual([alphaInsight.insight.id]);
+        expect(
+          (
+            await beta.recall({ query: "vector lookup", limit: 10 })
+          ).results.map((hit) => hit.insight.id),
+        ).toEqual([betaInsight.insight.id]);
+
+        expect(await alpha.status()).toMatchObject({
+          namespace: "application-alpha",
+          embeddingModel: "alpha-model",
+          embeddingDimensions: 4,
+        });
+        expect(await beta.status()).toMatchObject({
+          namespace: "application-beta",
+          embeddingModel: "beta-model",
+          embeddingDimensions: 8,
+        });
+        await beta.close();
+      },
+    );
+  });
+
+  it("does not use another namespace as an entity dictionary", async () => {
+    await withMnemon(
+      { clock, namespace: "application-alpha" },
+      async (alpha, { pool, schema }) => {
+        const beta = createMnemon({
+          namespace: "application-beta",
+          pool,
+          schema,
+          clock,
+        });
+        await beta.initialize();
+        await beta.remember({
+          content: "private beta vocabulary",
+          entities: ["betamarker"],
+        });
+
+        const alphaResult = await alpha.remember({
+          content: "betamarker appears only as ordinary text here",
+        });
+        expect(alphaResult.insight.entities).not.toContain("betamarker");
+        const alphaEntityEdges = await pool.query<{ count: number }>(
+          `SELECT count(*)::int AS count FROM "${schema}".edges WHERE namespace = $1 AND edge_type = 'entity'`,
+          ["application-alpha"],
+        );
+        expect(alphaEntityEdges.rows[0]?.count).toBe(0);
+        await beta.close();
+      },
+    );
+  });
+
   it("runs migrations idempotently", async () => {
     await withMnemon({ clock }, async (_mnemon, { pool, schema }) => {
-      const second = createMnemon({ pool, schema, clock });
+      const second = createMnemon({
+        namespace: "test-application",
+        pool,
+        schema,
+        clock,
+      });
       await second.initialize();
     });
   });
@@ -247,6 +458,7 @@ describe.skipIf(!available)("postgres integration", () => {
       async (mnemon, { pool, schema }) => {
         await mnemon.remember({ content: "dim" });
         const second = createMnemon({
+          namespace: "test-application",
           pool,
           schema,
           embeddingProvider: new FakeEmbeddingProvider("b", 8, {
@@ -267,6 +479,7 @@ describe.skipIf(!available)("postgres integration", () => {
       async (mnemon, { pool, schema }) => {
         await mnemon.remember({ content: "dim" });
         const second = createMnemon({
+          namespace: "test-application",
           pool,
           schema,
           embeddingProvider: new FakeEmbeddingProvider("b", 4, {

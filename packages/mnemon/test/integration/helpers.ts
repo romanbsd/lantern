@@ -34,6 +34,7 @@ export function uniqueSchema(): string {
 
 export async function withMnemon(
   options: {
+    namespace?: string;
     clock?: Clock;
     embeddingProvider?: EmbeddingProvider;
     pool?: Pool;
@@ -49,6 +50,7 @@ export async function withMnemon(
       connectionString: options.databaseUrl ?? TEST_DATABASE_URL,
     });
   const mnemon = createMnemon({
+    namespace: options.namespace ?? "test-application",
     pool,
     schema,
     clock: options.clock,

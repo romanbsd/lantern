@@ -178,6 +178,7 @@ export interface OpLogEntry {
 }
 
 export interface MnemonStatus {
+  namespace: string;
   schema: string;
   algorithmVersion: AlgorithmVersion;
   insights: number;

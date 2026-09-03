@@ -14,6 +14,8 @@ tenant-safety work required before production activation.
 import { createMnemon, LlamaCppEmbeddingProvider } from "@lantern/mnemon";
 
 const mnemon = createMnemon({
+  // Required and opaque: use the canonical Lantern application UUID.
+  namespace: applicationId,
   databaseUrl: process.env.MNEMON_DATABASE_URL,
   embeddingProvider: new LlamaCppEmbeddingProvider(),
 });
@@ -26,6 +28,12 @@ const brief = await mnemon.recall({
 });
 await mnemon.close();
 ```
+
+Every Mnemon instance is permanently scoped to one required namespace. All
+insights, settings, operations, searches, and graph traversals include that
+namespace, and PostgreSQL composite foreign keys reject edges whose endpoints
+do not exist in it. Do not accept a namespace from agent output; Lantern's
+adapter must derive it from the authoritative application UUID.
 
 The current imported API requires Node.js 22+ and PostgreSQL with the `vector`
 extension. From the Lantern repository root:
