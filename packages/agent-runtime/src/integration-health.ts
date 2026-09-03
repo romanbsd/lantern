@@ -1,0 +1,228 @@
+import { PageSpeedCollector, PageSpeedCollectorError } from "@lantern/adapters";
+import type { IntegrationConnection } from "@lantern/company-model";
+import { resolveSecret, SecretResolutionError } from "@lantern/config";
+import { IntegrationConnectionCheckInputSchema } from "@lantern/contracts";
+import {
+  PostgresIntegrationConnectionStore,
+  type DatabaseClient,
+  type IntegrationConnectionStore,
+  type IntegrationHealthUpdate,
+} from "@lantern/db";
+import type { LanternLogger } from "@lantern/observability";
+import type {
+  AgentCapabilityHandler,
+  AgentWorkerRuntime,
+} from "./worker-runtime.js";
+
+export const integrationHealthCapability = "integration.health.check";
+
+export type IntegrationHealthChecker = (
+  connection: IntegrationConnection,
+  applicationId: string,
+) => Promise<void>;
+
+export class IntegrationHealthCheckError extends Error {
+  override readonly name = "IntegrationHealthCheckError";
+  constructor(
+    readonly kind:
+      | "authentication"
+      | "authorization_scope"
+      | "rate_limit"
+      | "configuration"
+      | "outage",
+    readonly retryAt: Date | null = null,
+    options?: ErrorOptions,
+  ) {
+    super(kind, options);
+  }
+}
+
+export class IntegrationHealthCheckerRegistry {
+  private readonly checkers = new Map<string, IntegrationHealthChecker>();
+  register(provider: string, checker: IntegrationHealthChecker): void {
+    if (this.checkers.has(provider))
+      throw new Error(`Integration checker already registered: ${provider}`);
+    this.checkers.set(provider, checker);
+  }
+  resolve(provider: string): IntegrationHealthChecker | undefined {
+    return this.checkers.get(provider);
+  }
+}
+
+export function normalizeIntegrationHealthError(
+  error: unknown,
+): IntegrationHealthUpdate {
+  if (error instanceof IntegrationHealthCheckError) {
+    const mapped = {
+      authentication: [
+        "expired",
+        "provider_authentication_failed",
+        "Provider credentials are expired or invalid.",
+      ],
+      authorization_scope: [
+        "under_scoped",
+        "provider_scope_insufficient",
+        "Provider access does not grant all required scopes.",
+      ],
+      rate_limit: [
+        "rate_limited",
+        "provider_rate_limited",
+        "Provider rate limit was reached.",
+      ],
+      configuration: [
+        "misconfigured",
+        "provider_configuration_invalid",
+        "Provider connection configuration is incomplete or invalid.",
+      ],
+      outage: [
+        "unavailable",
+        "provider_unavailable",
+        "Provider is temporarily unavailable.",
+      ],
+    } as const;
+    const [status, code, message] = mapped[error.kind];
+    return { status, code, message, retryAt: error.retryAt };
+  }
+  return {
+    status: "unavailable",
+    code: "provider_unavailable",
+    message: "Provider is temporarily unavailable.",
+    retryAt: null,
+  };
+}
+
+export function createIntegrationHealthHandler(dependencies: {
+  store: IntegrationConnectionStore;
+  registry: IntegrationHealthCheckerRegistry;
+}): AgentCapabilityHandler {
+  return async ({ run, progress }) => {
+    const { connectionId } = IntegrationConnectionCheckInputSchema.parse(
+      run.input,
+    );
+    const connection = await dependencies.store.markChecking(
+      run.applicationId,
+      connectionId,
+    );
+    await progress({
+      stage: "integration_health_started",
+      connectionId,
+      provider: connection.provider,
+    });
+    const checker = dependencies.registry.resolve(connection.provider);
+    let health: IntegrationHealthUpdate;
+    if (!checker) {
+      health = normalizeIntegrationHealthError(
+        new IntegrationHealthCheckError("configuration"),
+      );
+    } else {
+      try {
+        await checker(connection, run.applicationId);
+        health = {
+          status: "healthy",
+          code: "provider_healthy",
+          message: "Provider connection is healthy.",
+          retryAt: null,
+        };
+      } catch (error) {
+        health = normalizeIntegrationHealthError(error);
+      }
+    }
+    const updated = await dependencies.store.recordHealth(
+      run.applicationId,
+      connectionId,
+      health,
+    );
+    await progress({
+      stage: "integration_health_completed",
+      connectionId,
+      status: updated.health.status,
+    });
+    return {
+      connectionId,
+      provider: updated.provider,
+      health: updated.health,
+      lastCheckedAt: updated.lastCheckedAt,
+    };
+  };
+}
+
+export function registerIntegrationHealthCapabilities(
+  runtime: AgentWorkerRuntime,
+  database: DatabaseClient,
+  environment: NodeJS.ProcessEnv,
+  pageSpeedTimeoutMs: number,
+  logger: LanternLogger,
+): void {
+  const store = new PostgresIntegrationConnectionStore(database.sql);
+  const registry = new IntegrationHealthCheckerRegistry();
+  registry.register(
+    "google-pagespeed-insights",
+    createPageSpeedIntegrationHealthChecker({
+      environment,
+      pageSpeedTimeoutMs,
+      logger,
+      loadConfiguration: async (applicationId) => {
+        const rows = await database.sql<Array<{ configuration: unknown }>>`
+          SELECT configuration FROM application_configurations WHERE application_id = ${applicationId}
+        `;
+        return rows[0]?.configuration;
+      },
+    }),
+  );
+  runtime.register(
+    integrationHealthCapability,
+    createIntegrationHealthHandler({ store, registry }),
+  );
+}
+
+export function createPageSpeedIntegrationHealthChecker(dependencies: {
+  environment: NodeJS.ProcessEnv;
+  pageSpeedTimeoutMs: number;
+  logger?: LanternLogger;
+  fetchImplementation?: typeof fetch;
+  loadConfiguration(applicationId: string): Promise<unknown>;
+}): IntegrationHealthChecker {
+  return async (connection, applicationId) => {
+    if (!connection.secretRef)
+      throw new IntegrationHealthCheckError("configuration");
+    let apiKey: string;
+    try {
+      apiKey = resolveSecret(dependencies.environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      if (error instanceof SecretResolutionError)
+        throw new IntegrationHealthCheckError("configuration", null, {
+          cause: error,
+        });
+      throw error;
+    }
+    const configuration = (await dependencies.loadConfiguration(
+      applicationId,
+    )) as { hosts?: { primary?: unknown }; publicHost?: unknown } | undefined;
+    const host = configuration?.hosts?.primary ?? configuration?.publicHost;
+    if (typeof host !== "string" || host.length === 0)
+      throw new IntegrationHealthCheckError("configuration");
+    try {
+      await new PageSpeedCollector(
+        apiKey,
+        dependencies.pageSpeedTimeoutMs,
+        dependencies.fetchImplementation ?? fetch,
+        dependencies.logger,
+      ).collect(`https://${host}/`, "mobile");
+    } catch (error) {
+      if (error instanceof PageSpeedCollectorError) {
+        const kind =
+          error.statusCode === 429
+            ? "rate_limit"
+            : error.statusCode === 401 || error.statusCode === 403
+              ? "authentication"
+              : error.retryable
+                ? "outage"
+                : "configuration";
+        throw new IntegrationHealthCheckError(kind, null, { cause: error });
+      }
+      throw error;
+    }
+  };
+}

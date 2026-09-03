@@ -7,6 +7,7 @@ import type { DashboardSnapshot } from "@lantern/db";
 import {
   ApplicationConfigurationSchema,
   type ApplicationId,
+  type IntegrationConnectionId,
   type MoneyMicros,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
@@ -26,6 +27,11 @@ function formatMicrosAsUsd(micros: string): string {
     .padStart(6, "0")
     .replace(/0+$/, "");
   return fraction ? `${dollars.toString()}.${fraction}` : dollars.toString();
+}
+
+function formatIso(iso: string): string {
+  const value = new Date(iso);
+  return Number.isNaN(value.getTime()) ? iso : value.toISOString();
 }
 
 function parseUsdToMicros(usdText: string): string | null {
@@ -48,6 +54,10 @@ function asMoneyMicros(value: string): MoneyMicros {
 
 function asApplicationId(value: string): ApplicationId {
   return value as ApplicationId;
+}
+
+function asIntegrationConnectionId(value: string): IntegrationConnectionId {
+  return value as IntegrationConnectionId;
 }
 
 function messageFromResponseBody(status: number, body: unknown): string {
@@ -710,6 +720,175 @@ function MemoryProjectionControls({
   );
 }
 
+function IntegrationConnectionControls({
+  application,
+}: {
+  application: DashboardSnapshot["applications"][number];
+}) {
+  const router = useRouter();
+  const [provider, setProvider] = useState("google-pagespeed-insights");
+  const [displayName, setDisplayName] = useState("PageSpeed Insights");
+  const [accountIdentity, setAccountIdentity] = useState("default");
+  const [secretRef, setSecretRef] = useState("LANTERN_PAGESPEED_API_KEY");
+  const [portfolio, setPortfolio] = useState(false);
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const ok = await executeCommand(
+      {
+        type: "integration_connection.create",
+        applicationId: asApplicationId(application.id),
+        input: {
+          scope: portfolio ? "portfolio" : "application",
+          provider: provider.trim(),
+          displayName: displayName.trim(),
+          capabilities: ["evidence.collect.pagespeed"],
+          secretRef: secretRef.trim() || null,
+          grantedScopes: [],
+          accountIdentity: accountIdentity.trim(),
+          manifestRevision: "v1",
+        },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  async function command(
+    connectionId: string,
+    action: "check" | "enable" | "disable",
+  ) {
+    const ok = await executeCommand(
+      action === "check"
+        ? {
+            type: "integration_connection.check",
+            applicationId: asApplicationId(application.id),
+            input: { connectionId: asIntegrationConnectionId(connectionId) },
+          }
+        : {
+            type: "integration_connection.enabled",
+            applicationId: asApplicationId(application.id),
+            connectionId: asIntegrationConnectionId(connectionId),
+            input: { enabled: action === "enable" },
+          },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <section
+      className="dashboard-snapshot__command-form"
+      aria-label={`Integrations for ${application.name}`}
+    >
+      <h5>Provider connections</h5>
+      {application.integrationConnections.length === 0 ? (
+        <p>No connections configured.</p>
+      ) : null}
+      {application.integrationConnections.map((connection) => (
+        <article
+          key={connection.id}
+          className="dashboard-snapshot__pending-card"
+        >
+          <strong>{connection.displayName}</strong>
+          <p>
+            {connection.provider} · {connection.scope} ·{" "}
+            {connection.accountIdentity}
+          </p>
+          <p>
+            Health: {connection.healthStatus}
+            {connection.lastCheckedAt
+              ? ` · ${formatIso(connection.lastCheckedAt)}`
+              : ""}
+          </p>
+          <p>Secret source: {connection.secretRef ?? "none"}</p>
+          <div className="dashboard-snapshot__button-row">
+            <button
+              type="button"
+              className="dashboard-snapshot__button"
+              disabled={!connection.enabled || status.kind === "loading"}
+              onClick={() => void command(connection.id, "check")}
+            >
+              Check health
+            </button>
+            <button
+              type="button"
+              className="dashboard-snapshot__button"
+              disabled={status.kind === "loading"}
+              onClick={() =>
+                void command(
+                  connection.id,
+                  connection.enabled ? "disable" : "enable",
+                )
+              }
+            >
+              {connection.enabled ? "Disable" : "Enable"}
+            </button>
+          </div>
+        </article>
+      ))}
+      <form onSubmit={create} className="dashboard-snapshot__command-form">
+        {formLabel("Provider", `integration-provider-${application.id}`)}
+        <input
+          id={`integration-provider-${application.id}`}
+          value={provider}
+          onChange={(event) => setProvider(event.target.value)}
+          required
+        />
+        {formLabel("Display name", `integration-name-${application.id}`)}
+        <input
+          id={`integration-name-${application.id}`}
+          value={displayName}
+          onChange={(event) => setDisplayName(event.target.value)}
+          required
+        />
+        {formLabel("Account identity", `integration-account-${application.id}`)}
+        <input
+          id={`integration-account-${application.id}`}
+          value={accountIdentity}
+          onChange={(event) => setAccountIdentity(event.target.value)}
+          required
+        />
+        {formLabel(
+          "Secret environment reference",
+          `integration-secret-${application.id}`,
+        )}
+        <input
+          id={`integration-secret-${application.id}`}
+          value={secretRef}
+          onChange={(event) => setSecretRef(event.target.value)}
+          placeholder="PROVIDER_API_KEY"
+        />
+        <label>
+          <input
+            type="checkbox"
+            checked={portfolio}
+            onChange={(event) => setPortfolio(event.target.checked)}
+          />{" "}
+          Explicitly share across this company portfolio
+        </label>
+        <button
+          type="submit"
+          className="dashboard-snapshot__button"
+          disabled={status.kind === "loading"}
+        >
+          Add connection
+        </button>
+      </form>
+      <p
+        role="status"
+        aria-live="polite"
+        className="dashboard-snapshot__status"
+      >
+        {status.kind === "success" || status.kind === "error"
+          ? status.message
+          : ""}
+      </p>
+    </section>
+  );
+}
+
 function ApplicationLifecycleControls({
   application,
 }: {
@@ -826,6 +1005,7 @@ export function DashboardCommands({
                 initialControls={application.controls}
               />
               <ApplicationLifecycleControls application={application} />
+              <IntegrationConnectionControls application={application} />
               <MemoryProjectionControls applicationId={application.id} />
             </article>
           ))}

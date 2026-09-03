@@ -10,7 +10,9 @@ import type {
   ApplicationStore,
   AssetApprovalStore,
   DatabaseClient,
+  IntegrationConnectionStore,
 } from "@lantern/db";
+import type { IntegrationConnection, Run } from "@lantern/company-model";
 import type { AuditStore } from "@lantern/observability";
 import { createApp } from "../src/app.js";
 import type { ExternalActionCommandStore } from "../src/operator-command-service.js";
@@ -23,6 +25,7 @@ const applicationId = ApplicationIdSchema.parse(
 );
 const approvalId = "b1111111-1111-4111-8111-111111111111";
 const actionId = "c1111111-1111-4111-8111-111111111111";
+const integrationConnectionId = "e1111111-1111-4111-8111-111111111111";
 const configuration = ApplicationConfigurationSchema.parse({
   productSummary: "A configurable application.",
 });
@@ -105,6 +108,52 @@ function stores() {
         }) as never,
     ),
   };
+  const integrationConnection: IntegrationConnection = {
+    id: integrationConnectionId,
+    type: "integration_connection",
+    schemaVersion: "1.0.0",
+    companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    applicationId,
+    createdAt: "2026-09-02T00:00:00.000Z",
+    createdBy: { kind: "human", id: "payload-user:7" },
+    traceId: "f1111111-1111-4111-8111-111111111111",
+    causationId: null,
+    correlationId: null,
+    provenance: [],
+    scope: "application",
+    provider: "fake-provider",
+    displayName: "Fake Provider",
+    capabilities: ["marketing.analytics"],
+    secretRef: "FAKE_PROVIDER_KEY",
+    grantedScopes: ["read"],
+    accountIdentity: "account-1",
+    manifestRevision: "v1",
+    enabled: true,
+    health: { status: "unchecked", code: null, message: null, retryAt: null },
+    lastCheckedAt: null,
+    updatedAt: "2026-09-02T00:00:00.000Z",
+  };
+  const createIntegrationConnection = vi.fn(async () => integrationConnection);
+  const updateIntegrationConnection = vi.fn(async () => integrationConnection);
+  const setIntegrationConnectionEnabled = vi.fn(
+    async () => integrationConnection,
+  );
+  const integrationConnections: IntegrationConnectionStore = {
+    list: async () => [integrationConnection],
+    get: async () => integrationConnection,
+    create: createIntegrationConnection,
+    update: updateIntegrationConnection,
+    setEnabled: setIntegrationConnectionEnabled,
+    markChecking: async () => integrationConnection,
+    recordHealth: async () => integrationConnection,
+  };
+  const queuedRun = {
+    id: "12121212-1212-4212-8212-121212121212",
+    companyId: integrationConnection.companyId,
+    applicationId,
+    capability: "integration.health.check",
+  } as Run;
+  const createRun = vi.fn(async () => queuedRun);
   return {
     applications,
     assetApprovals,
@@ -114,6 +163,11 @@ function stores() {
     updateBudgetLimit,
     updateConfiguration,
     resolveAssetApproval,
+    integrationConnections,
+    createIntegrationConnection,
+    updateIntegrationConnection,
+    setIntegrationConnectionEnabled,
+    createRun,
   };
 }
 
@@ -133,6 +187,12 @@ function application(options: {
       applicationStore: options.stores.applications,
       assetApprovalStore: options.stores.assetApprovals,
       externalActionStore: options.stores.externalActions,
+      integrationConnectionStore: options.stores.integrationConnections,
+      runControl: {
+        create: options.stores.createRun,
+        get: async () => null,
+        cancel: async () => ({ id: "unused" }) as Run,
+      },
       sessionResolver: async () => null,
       trustedOrigins: ["https://trusted.example"],
       audit,
@@ -234,6 +294,99 @@ describe("Payload command boundary", () => {
     expect(state.updateConfiguration).toHaveBeenCalledWith(
       applicationId,
       configuration,
+    );
+  });
+
+  it("creates scoped connections and queues worker health checks through Payload", async () => {
+    const state = stores();
+    const { app } = application({ stores: state });
+    const headers = {
+      Authorization: `Bearer ${commandSecret}`,
+      "X-Lantern-Service-Id": serviceId,
+    };
+    const created = await request(app)
+      .post("/internal/payload/commands")
+      .set(headers)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "integration_connection.create",
+          applicationId,
+          input: {
+            scope: "application",
+            provider: "fake-provider",
+            displayName: "Fake Provider",
+            capabilities: ["marketing.analytics"],
+            secretRef: "FAKE_PROVIDER_KEY",
+            grantedScopes: ["read"],
+            accountIdentity: "account-1",
+            manifestRevision: "v1",
+          },
+        },
+      });
+    expect(created.status).toBe(200);
+    expect(state.createIntegrationConnection).toHaveBeenCalledWith(
+      applicationId,
+      expect.objectContaining({
+        scope: "application",
+        secretRef: "FAKE_PROVIDER_KEY",
+      }),
+      "payload-user:7",
+    );
+    const updated = await request(app)
+      .post("/internal/payload/commands")
+      .set(headers)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "integration_connection.update",
+          applicationId,
+          connectionId: integrationConnectionId,
+          input: { displayName: "Renamed Provider" },
+        },
+      });
+    expect(updated.status).toBe(200);
+    expect(state.updateIntegrationConnection).toHaveBeenCalledWith(
+      applicationId,
+      integrationConnectionId,
+      { displayName: "Renamed Provider" },
+    );
+    const disabled = await request(app)
+      .post("/internal/payload/commands")
+      .set(headers)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "integration_connection.enabled",
+          applicationId,
+          connectionId: integrationConnectionId,
+          input: { enabled: false },
+        },
+      });
+    expect(disabled.status).toBe(200);
+    expect(state.setIntegrationConnectionEnabled).toHaveBeenCalledWith(
+      applicationId,
+      integrationConnectionId,
+      false,
+    );
+    const checked = await request(app)
+      .post("/internal/payload/commands")
+      .set(headers)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "integration_connection.check",
+          applicationId,
+          input: { connectionId: integrationConnectionId },
+        },
+      });
+    expect(checked.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        capability: "integration.health.check",
+        recipient: "worker",
+      }),
     );
   });
 

@@ -3,6 +3,7 @@ export * from "./coordinator.js";
 export * from "./evidence-collection.js";
 export * from "./execution-error.js";
 export * from "./external-action-runtime.js";
+export * from "./integration-health.js";
 export * from "./company-event-projector.js";
 export * from "./marketing.js";
 export * from "./model-routing.js";

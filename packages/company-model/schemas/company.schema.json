@@ -11,7 +11,8 @@
     { "$ref": "#/$defs/AgentMessage" },
     { "$ref": "#/$defs/ExternalAction" },
     { "$ref": "#/$defs/MemoryRecord" },
-    { "$ref": "#/$defs/AdapterManifest" }
+    { "$ref": "#/$defs/AdapterManifest" },
+    { "$ref": "#/$defs/IntegrationConnection" }
   ],
   "$defs": {
     "Uuid": {
@@ -706,6 +707,122 @@
               "type": ["string", "null"],
               "format": "date-time"
             }
+          }
+        }
+      ]
+    },
+    "IntegrationConnection": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scope",
+            "provider",
+            "displayName",
+            "capabilities",
+            "secretRef",
+            "grantedScopes",
+            "accountIdentity",
+            "manifestRevision",
+            "enabled",
+            "health",
+            "lastCheckedAt",
+            "updatedAt"
+          ],
+          "properties": {
+            "id": true,
+            "type": { "const": "integration_connection" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": true,
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "scope": { "enum": ["application", "portfolio"] },
+            "provider": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+              "maxLength": 120
+            },
+            "displayName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "capabilities": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "minItems": 1,
+              "maxItems": 100,
+              "uniqueItems": true
+            },
+            "secretRef": {
+              "type": ["string", "null"],
+              "pattern": "^[A-Z][A-Z0-9_]{2,127}$"
+            },
+            "grantedScopes": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "maxItems": 100,
+              "uniqueItems": true
+            },
+            "accountIdentity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "manifestRevision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "enabled": { "type": "boolean" },
+            "health": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "code", "message", "retryAt"],
+              "properties": {
+                "status": {
+                  "enum": [
+                    "unchecked",
+                    "checking",
+                    "healthy",
+                    "expired",
+                    "under_scoped",
+                    "rate_limited",
+                    "misconfigured",
+                    "unavailable"
+                  ]
+                },
+                "code": { "type": ["string", "null"], "maxLength": 120 },
+                "message": { "type": ["string", "null"], "maxLength": 1000 },
+                "retryAt": { "type": ["string", "null"], "format": "date-time" }
+              }
+            },
+            "lastCheckedAt": {
+              "type": ["string", "null"],
+              "format": "date-time"
+            },
+            "updatedAt": { "type": "string", "format": "date-time" }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": { "scope": { "const": "application" } }
+          },
+          "then": {
+            "type": "object",
+            "properties": { "applicationId": { "$ref": "#/$defs/Uuid" } }
+          },
+          "else": {
+            "type": "object",
+            "properties": { "applicationId": { "type": "null" } }
           }
         }
       ]

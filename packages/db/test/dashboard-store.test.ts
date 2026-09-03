@@ -73,6 +73,19 @@ describe("PostgresDashboardStore", () => {
           active_runs: 1,
           failed_runs: 1,
           reconciling_actions: 1,
+          integration_connections: [
+            {
+              id: "55555555-5555-4555-8555-555555555555",
+              scope: "application",
+              provider: "google-pagespeed-insights",
+              displayName: "PageSpeed Insights",
+              accountIdentity: "default",
+              secretRef: "LANTERN_PAGESPEED_API_KEY",
+              enabled: true,
+              healthStatus: "healthy",
+              lastCheckedAt: "2026-09-02T12:04:00.000Z",
+            },
+          ],
         }),
         applicationRow({
           id: "33333333-3333-4333-8333-333333333333",
@@ -118,6 +131,13 @@ describe("PostgresDashboardStore", () => {
         externalActionsEnabled: false,
         publishingEnabled: false,
       },
+      integrationConnections: [
+        expect.objectContaining({
+          provider: "google-pagespeed-insights",
+          healthStatus: "healthy",
+          secretRef: "LANTERN_PAGESPEED_API_KEY",
+        }),
+      ],
       knowledge: { evidenceRecords: 4, activeMemoryRecords: 3 },
       marketing: {
         runningExperiments: 2,
@@ -242,6 +262,7 @@ function applicationRow(overrides: Record<string, unknown> = {}) {
     latest_learning_experiment_status: "won",
     latest_learning_summary: "Activation improved without harming retention.",
     last_activity_at: new Date("2026-09-02T12:00:00Z"),
+    integration_connections: [],
     ...overrides,
   };
 }

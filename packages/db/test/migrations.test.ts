@@ -46,6 +46,20 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines explicitly scoped integration connections without credential values", async () => {
+    const source = await readFile(
+      new URL(
+        "../migrations/0013_integration_connections.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE integration_connections");
+    expect(source).toContain("scope = 'portfolio' AND application_id IS NULL");
+    expect(source).toContain("NULLS NOT DISTINCT");
+    expect(source).toContain("secret_ref text");
+    expect(source).not.toContain("secret_value");
+  });
   it("defines searchable and deduplicated operational alert state", async () => {
     const source = await readFile(
       new URL("../migrations/0012_operational_alerts.sql", import.meta.url),

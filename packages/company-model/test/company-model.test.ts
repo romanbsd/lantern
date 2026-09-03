@@ -4,6 +4,7 @@ import {
   parseCompanyDefinition,
   parseCompanyEntity,
   type AgentMessage,
+  type IntegrationConnection,
   type MemoryRecord,
 } from "../src/index.js";
 
@@ -100,5 +101,37 @@ describe("company model", () => {
         payloadInternalCollectionId: "must-not-leak",
       }),
     ).toThrow(/additional properties/);
+  });
+
+  it("requires application binding unless a connection is explicitly portfolio-scoped", () => {
+    const base = {
+      ...envelope,
+      type: "integration_connection",
+      provider: "fake-provider",
+      displayName: "Fake Provider",
+      capabilities: ["marketing.analytics"],
+      secretRef: "FAKE_PROVIDER_KEY",
+      grantedScopes: ["read"],
+      accountIdentity: "account-1",
+      manifestRevision: "v1",
+      enabled: true,
+      health: { status: "unchecked", code: null, message: null, retryAt: null },
+      lastCheckedAt: null,
+      updatedAt: envelope.createdAt,
+    };
+    expect(
+      parseCompanyDefinition<IntegrationConnection>("IntegrationConnection", {
+        ...base,
+        scope: "portfolio",
+        applicationId: null,
+      }).applicationId,
+    ).toBeNull();
+    expect(() =>
+      parseCompanyDefinition("IntegrationConnection", {
+        ...base,
+        scope: "application",
+        applicationId: null,
+      }),
+    ).toThrow(/applicationId/);
   });
 });

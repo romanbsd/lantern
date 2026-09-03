@@ -75,6 +75,7 @@ describe("PageSpeedCollector", () => {
         .catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(PageSpeedCollectorError);
       expect((error as PageSpeedCollectorError).retryable).toBe(retryable);
+      expect((error as PageSpeedCollectorError).statusCode).toBe(status);
     },
   );
 

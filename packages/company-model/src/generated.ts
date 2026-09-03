@@ -250,6 +250,45 @@ export interface MemoryRecord {
   invalidatedAt: string | null;
 }
 
+export interface IntegrationConnection {
+  id: Uuid;
+  type: "integration_connection";
+  schemaVersion: "1.0.0";
+  companyId: Uuid;
+  applicationId: Uuid | null;
+  createdAt: string;
+  createdBy: Actor;
+  traceId: Uuid;
+  causationId: Uuid | null;
+  correlationId: Uuid | null;
+  provenance: readonly Provenance[];
+  scope: "application" | "portfolio";
+  provider: string;
+  displayName: string;
+  capabilities: readonly string[];
+  secretRef: string | null;
+  grantedScopes: readonly string[];
+  accountIdentity: string;
+  manifestRevision: string;
+  enabled: boolean;
+  health: {
+    status:
+      | "unchecked"
+      | "checking"
+      | "healthy"
+      | "expired"
+      | "under_scoped"
+      | "rate_limited"
+      | "misconfigured"
+      | "unavailable";
+    code: string | null;
+    message: string | null;
+    retryAt: string | null;
+  };
+  lastCheckedAt: string | null;
+  updatedAt: string;
+}
+
 export interface AdapterManifest {
   id: Uuid;
   type: "adapter_manifest";
@@ -290,4 +329,5 @@ export type CompanyEntity =
   | AgentMessage
   | ExternalAction
   | MemoryRecord
-  | AdapterManifest;
+  | AdapterManifest
+  | IntegrationConnection;

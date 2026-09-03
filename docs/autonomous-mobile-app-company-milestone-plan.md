@@ -378,6 +378,8 @@ call remains an environment-dependent smoke test.
 
 ### M03-S02 — `IntegrationConnection` and health
 
+Status: **delivered**.
+
 Build: persist provider, capabilities, app scope, secret ref, granted scopes,
 account identity, manifest revision, health, and last check; add Payload CRUD,
 disable, and worker-run checks; normalize auth/rate-limit/scope/config/outage
@@ -385,6 +387,17 @@ failures; disallow shared connections unless explicitly portfolio-scoped.
 
 Exit: fake providers demonstrate healthy, expired, under-scoped, rate-limited,
 and unavailable states without exposing credentials.
+
+Delivered: the canonical connection contract and PostgreSQL store distinguish
+adapter code from an installed provider account. Connections bind to one
+application by default; company-wide visibility requires an explicit portfolio
+scope. Payload and operator APIs create, edit, reversibly disable, inspect, and
+queue health checks. The worker owns credential resolution and provider I/O and
+normalizes successful, expired, under-scoped, rate-limited, misconfigured, and
+unavailable outcomes. The dashboard exposes only opaque environment-variable
+references, never credential values. Unit coverage uses fake providers for
+every normalized outcome; PostgreSQL coverage proves isolation and explicit
+portfolio sharing.
 
 ### M03-S03 — OpenSoul organizational adapter
 
@@ -884,8 +897,7 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 ## Immediate order
 
-M01 through M03-S01 are delivered. Implement M03-S02 connection inventory and
-health before adding live credentials. M03-S03 then supplies the OpenSoul
+M01 through M03-S02 are delivered. M03-S03 supplies the OpenSoul
 organizational adapter, while M04-S01 unlocks normalized provider collectors.
 
 At every gate, mark delivered slices, record deviations and evidence, remove

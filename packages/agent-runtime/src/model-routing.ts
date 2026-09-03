@@ -18,9 +18,12 @@ export const evidenceCollectionCapabilities = [
   "evidence.collect.pagespeed",
 ] as const;
 
+export const integrationCapabilities = ["integration.health.check"] as const;
+
 export const knownCapabilities = [
   ...marketingCapabilities,
   ...evidenceCollectionCapabilities,
+  ...integrationCapabilities,
 ] as const;
 
 const largeModelCapabilities = new Set<MarketingCapability>([
