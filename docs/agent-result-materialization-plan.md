@@ -35,7 +35,7 @@ aspirational schema contract.
 - Execute only approved actions through capability-specific adapters after a
   final scope, policy, budget, kill-switch, and digest check.
 - Project `company_events` and `memory_outbox` to optional transports and
-  Hindsight, with retry/dead-letter observability and rebuild tests.
+  Mnemon, with retry/dead-letter observability and rebuild tests.
 - Add restart-recovery and real pg-boss failure/dead-letter integration tests.
 - Add opportunity, hypothesis, decision, outcome, and learning projections over
   the durable evidence/event substrate. Delivered by the authoritative
@@ -52,6 +52,7 @@ aspirational schema contract.
   durable dead-letter state.
 - Payload publication now uses the governed action status/lease vocabulary.
 
-Provider adapters and the Hindsight backend remain opt-in. With none configured,
-approved actions and projection work remain durably queued rather than granting
-new autonomy.
+External-action provider adapters remain opt-in. Mnemon is active in the worker
+with a configurable semantic endpoint and deterministic keyword/PostgreSQL
+fallback; approved actions remain durably queued when their execution adapter
+is not configured.

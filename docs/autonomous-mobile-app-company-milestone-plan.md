@@ -252,6 +252,19 @@ runtime documentation/configuration.
 Exit: dropping the Mnemon schema and rebuilding restores equivalent scoped
 recall; a Mnemon outage degrades ranking but loses no work or facts.
 
+Implemented: marketing runs now send a bounded task-derived query to Mnemon,
+then hydrate ranked IDs through current PostgreSQL company/application,
+sensitivity, validity, invalidation, and supersession policy. Failures are
+logged and fall back to PostgreSQL recall. The worker continuously projects the
+transactional outbox. Mnemon uses the in-house llama.cpp-compatible
+`nomic-embed-text` endpoint by default with keyword fallback, and all endpoint,
+model, protocol, dimension, timeout, and failure-mode settings remain
+overridable.
+
+Payload commands expose per-application status/consistency (lag, dead letters,
+latency, index size, last rebuild, missing/stale IDs), dead-letter retry, and
+rebuild operations. Each command is authenticated and audit recorded.
+
 ## M02 — Production platform certification
 
 Goal: make live provider integration safe on a Linux VPS.

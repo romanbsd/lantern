@@ -9,6 +9,7 @@ import {
   companyDefinitionSchema,
   parseCompanyDefinition,
   type AgentResult,
+  type MemoryRecord,
 } from "@lantern/company-model";
 import {
   PostgresBudgetStore,
@@ -17,7 +18,7 @@ import {
   PostgresLifecycleStore,
   type DatabaseClient,
 } from "@lantern/db";
-import { PostgresCompanyMemory } from "@lantern/memory";
+import { PostgresCompanyMemory, type CompanyMemory } from "@lantern/memory";
 import {
   StructuredModelExecutor,
   createOpenAIClientFromEnvironment,
@@ -75,13 +76,14 @@ export function registerMarketingCapabilities(
   database: DatabaseClient,
   config: MarketingModelConfig,
   logger: LanternLogger,
+  memory: CompanyMemory = new PostgresCompanyMemory(database.sql),
 ): void {
   const budgetStore = new PostgresBudgetStore(database.sql);
   const evidenceStore = new PostgresEvidenceStore(database.sql);
   const resultProcessor = new AgentResultProcessor(
     new PostgresExternalActionStore(database.sql),
     evidenceStore,
-    new PostgresCompanyMemory(database.sql),
+    memory,
     new PostgresLifecycleStore(database.sql),
     () => new Date(),
     marketingActionRiskPolicy,
@@ -181,13 +183,7 @@ export function registerMarketingCapabilities(
         ].join("\n"),
         input: JSON.stringify({
           task: run.input,
-          recalledMemory: recalledMemory.map((record) => ({
-            id: record.id,
-            memoryClass: record.memoryClass,
-            content: record.content,
-            confidence: record.confidence,
-            evidenceIds: record.evidenceIds,
-          })),
+          recalledMemory: boundedMemory(recalledMemory),
           recentEvidence: recentEvidence.map((evidence) => ({
             id: evidence.id,
             source: evidence.source,
@@ -234,4 +230,24 @@ export function registerMarketingCapabilities(
       }),
     });
   }
+}
+
+const MAX_MEMORY_CONTEXT_CHARS = 12_000;
+
+function boundedMemory(records: readonly MemoryRecord[]) {
+  let remaining = MAX_MEMORY_CONTEXT_CHARS;
+  return records.flatMap((record) => {
+    if (remaining <= 0) return [];
+    const content = record.content.slice(0, remaining);
+    remaining -= content.length;
+    return [
+      {
+        id: record.id,
+        memoryClass: record.memoryClass,
+        content,
+        confidence: record.confidence,
+        evidenceIds: record.evidenceIds,
+      },
+    ];
+  });
 }

@@ -105,6 +105,44 @@ export class PostgresCompanyMemory implements CompanyMemory {
     return rows.map(mapMemoryRow);
   }
 
+  /** Re-authorize derived-index IDs against current canonical rows. */
+  async hydrate(
+    ids: readonly string[],
+    query: MemoryRecallQuery,
+  ): Promise<readonly MemoryRecord[]> {
+    if (ids.length === 0) return [];
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+    const temporal = query.temporalContext ?? new Date().toISOString();
+    const permitted = query.permittedSensitivity ?? [
+      "public",
+      "internal",
+      "confidential",
+    ];
+    const rows = await this.sql<MemoryRow[]>`
+      SELECT m.id, m.company_id, m.application_id, m.memory_class, m.scope,
+             m.scope_id, m.sensitivity, m.content, m.confidence, m.valid_from,
+             m.valid_until, m.evidence_ids, m.provenance, m.supersedes_id,
+             m.invalidated_at, m.trace_id, m.causation_id, m.correlation_id,
+             m.created_by_kind, m.created_by_id, m.created_at
+        FROM memory_records m
+       WHERE m.id = ANY(${this.sql.array([...ids])}::uuid[])
+         AND m.company_id = ${query.companyId}
+         AND (m.application_id = ${query.applicationId}
+           OR (${query.includeCompanyMemory === true} AND m.application_id IS NULL))
+         AND (${query.memoryClass ?? null}::memory_class IS NULL OR m.memory_class = ${query.memoryClass ?? null}::memory_class)
+         AND (${query.scope ?? null}::memory_scope IS NULL OR m.scope = ${query.scope ?? null}::memory_scope)
+         AND (${query.scopeId ?? null}::text IS NULL OR m.scope_id = ${query.scopeId ?? null})
+         AND m.sensitivity = ANY(${this.sql.array([...permitted])}::data_sensitivity[])
+         AND m.invalidated_at IS NULL
+         AND m.valid_from <= ${temporal}
+         AND (m.valid_until IS NULL OR m.valid_until > ${temporal})
+         AND NOT EXISTS (SELECT 1 FROM memory_records newer WHERE newer.supersedes_id = m.id)
+       ORDER BY array_position(${this.sql.array([...ids])}::uuid[], m.id)
+       LIMIT ${limit}
+    `;
+    return rows.map(mapMemoryRow);
+  }
+
   async reflect(
     question: string,
     query: MemoryRecallQuery,

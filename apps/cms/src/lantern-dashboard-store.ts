@@ -24,7 +24,10 @@ export function getLanternDashboardStore(): PostgresDashboardStore {
     );
   }
   const database = createDatabaseClient(databaseUrl);
-  const store = new PostgresDashboardStore(database.sql);
+  const store = new PostgresDashboardStore(
+    database.sql,
+    process.env.LANTERN_MNEMON_SCHEMA ?? "mnemon",
+  );
   dashboardGlobal.lanternDashboardResources = { database, store };
   return store;
 }

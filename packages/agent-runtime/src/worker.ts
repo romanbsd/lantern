@@ -21,6 +21,14 @@ import {
   runCleanupSteps,
   type LanternLogger,
 } from "@lantern/observability";
+import {
+  MemoryOutboxProjector,
+  MnemonDerivedMemoryBackend,
+  PostgresCompanyMemory,
+  PostgresMemoryOutboxStore,
+  RankedCompanyMemory,
+  mnemonBackendOptionsFromEnv,
+} from "@lantern/memory";
 import { PgBossAgentTransport } from "./pg-boss-transport.js";
 import { registerMarketingCapabilities } from "./marketing.js";
 import { registerEvidenceCollectionCapabilities } from "./evidence-collection.js";
@@ -39,6 +47,8 @@ type WorkerResources = {
   retentionTimer?: NodeJS.Timeout;
   runtime: AgentWorkerRuntime;
   actionRuntime: ExternalActionRuntime;
+  memoryProjector: MemoryOutboxProjector;
+  memoryBackend: MnemonDerivedMemoryBackend;
 };
 
 let resources: WorkerResources | undefined;
@@ -64,6 +74,28 @@ async function main(): Promise<void> {
       service: "lantern-worker",
     }),
   );
+  const memoryBackend = new MnemonDerivedMemoryBackend(
+    mnemonBackendOptionsFromEnv(
+      process.env,
+      logger.child({ component: "mnemon" }),
+    ),
+  );
+  const memoryProjector = new MemoryOutboxProjector(
+    new PostgresMemoryOutboxStore(database.sql),
+    memoryBackend,
+    logger.child({ component: "memory-projector" }),
+    {
+      pollIntervalMs: config.memoryProjectorPollMs,
+      leaseDurationMs: config.memoryProjectorLeaseMs,
+      batchSize: config.memoryProjectorBatchSize,
+      maxAttempts: config.memoryProjectorMaxAttempts,
+    },
+  );
+  const companyMemory = new RankedCompanyMemory(
+    new PostgresCompanyMemory(database.sql),
+    memoryBackend,
+    logger.child({ component: "memory-recall" }),
+  );
   const actionRuntime = new ExternalActionRuntime(
     new PostgresExternalActionStore(database.sql),
     new ExternalActionAdapterRegistry(),
@@ -76,7 +108,13 @@ async function main(): Promise<void> {
     },
   );
   // Make partial startup resources visible to the shared shutdown path.
-  resources = { database, runtime, actionRuntime };
+  resources = {
+    database,
+    runtime,
+    actionRuntime,
+    memoryProjector,
+    memoryBackend,
+  };
   registerMarketingCapabilities(
     runtime,
     database,
@@ -94,6 +132,7 @@ async function main(): Promise<void> {
       maxOutputTokens: config.maxOutputTokens,
     },
     logger.child({ component: "marketing-team" }),
+    companyMemory,
   );
   registerEvidenceCollectionCapabilities(
     runtime,
@@ -108,6 +147,7 @@ async function main(): Promise<void> {
   );
 
   await runtime.start();
+  memoryProjector.start();
   await actionRuntime.start();
   const healthHost = config.healthHost;
   const healthPort = config.healthPort;
@@ -212,6 +252,7 @@ async function shutdown(signal: string): Promise<void> {
   if (!current) return;
   if (current.retentionTimer) clearInterval(current.retentionTimer);
   current.actionRuntime.stop();
+  current.memoryProjector.stop();
   const healthServer = current.healthServer;
   const cleanupSteps = [
     ...(healthServer
@@ -227,6 +268,11 @@ async function shutdown(signal: string): Promise<void> {
       eventType: "worker.runtime_stop_failed",
       message: "Agent runtime shutdown failed",
       run: () => current.runtime.stop(),
+    },
+    {
+      eventType: "memory.backend_close_failed",
+      message: "Mnemon memory backend shutdown failed",
+      run: () => current.memoryBackend.close(),
     },
     {
       eventType: "database.close_failed",

@@ -139,6 +139,24 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       input: ApprovalResolutionSchema,
     })
     .strict(),
+  z
+    .object({
+      type: z.literal("memory.projection.status"),
+      applicationId: ApplicationIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("memory.projection.retry"),
+      applicationId: ApplicationIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("memory.projection.rebuild"),
+      applicationId: ApplicationIdSchema,
+    })
+    .strict(),
 ]);
 export type PayloadOperatorCommand = z.infer<
   typeof PayloadOperatorCommandSchema

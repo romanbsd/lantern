@@ -93,9 +93,13 @@ After installing the pnpm workspace dependencies:
 
 The test command enforces at least 85% line, function, and statement coverage plus 80% branch coverage for both service logic and the operator UI. Framework-generated Next/Payload entrypoints, declarative Drizzle schema definitions, and thin process bootstraps are outside the unit-coverage denominator. The real PostgreSQL integration suite runs when `TEST_DATABASE_URL` is set; when enabled, its SQL-backed budget repository is included in coverage. The Docker stack also exercises migrations and service health checks.
 
-Mnemon is owned in `packages/mnemon`; its derived-memory adapter and durable
-outbox projection are implemented, while production worker activation and
-authoritative hydration are the next slice. Use
+Mnemon is owned in `packages/mnemon`; the worker continuously projects its
+durable outbox and uses Mnemon-ranked IDs only after authoritative PostgreSQL
+rehydration. The default llama.cpp-compatible embedding endpoint is
+`https://nomic-embed-text-ah1w.onrender.com`; override it with
+`LANTERN_MNEMON_EMBED_ENDPOINT`, or change the protocol/model/dimensions with
+the adjacent variables in `.env.example`. Embedding failures fall back to
+keyword ranking, and Mnemon failures fall back to PostgreSQL recall. Use
 `./scripts/mnemon.sh build`, `typecheck`, `test-unit`, or `test-integration` for
 focused work. Integration tests require `MNEMON_DATABASE_URL` or `DATABASE_URL`
 pointing to PostgreSQL with pgvector. `origin-check SOURCE_PATH REVISION`

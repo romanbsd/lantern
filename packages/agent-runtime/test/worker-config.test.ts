@@ -29,6 +29,10 @@ describe("loadWorkerConfig", () => {
       externalActionTimeoutMs: 30_000,
       externalActionMaxAttempts: 5,
       pageSpeedTimeoutMs: 30_000,
+      memoryProjectorPollMs: 1_000,
+      memoryProjectorLeaseMs: 60_000,
+      memoryProjectorBatchSize: 25,
+      memoryProjectorMaxAttempts: 5,
     });
   });
 

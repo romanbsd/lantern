@@ -18,6 +18,11 @@ import {
   runCleanupSteps,
 } from "@lantern/observability";
 import { createApp } from "./app.js";
+import {
+  MemoryProjectionOperations,
+  MnemonDerivedMemoryBackend,
+  mnemonBackendOptionsFromEnv,
+} from "@lantern/memory";
 import { createAuth } from "./auth.js";
 import { loadConfig } from "./config.js";
 
@@ -27,6 +32,7 @@ type ServerResources = {
   database: DatabaseClient;
   runTransport: PgBossAgentTransport;
   server: Server;
+  memoryBackend: MnemonDerivedMemoryBackend;
 };
 
 let resources: ServerResources | undefined;
@@ -40,6 +46,12 @@ async function main(): Promise<void> {
   const runTransport = PgBossAgentTransport.fromConnectionString(
     config.databaseUrl,
     logger.child({ component: "pg-boss" }),
+  );
+  const memoryBackend = new MnemonDerivedMemoryBackend(
+    mnemonBackendOptionsFromEnv(
+      process.env,
+      logger.child({ component: "mnemon" }),
+    ),
   );
   try {
     await runTransport.start();
@@ -62,10 +74,14 @@ async function main(): Promise<void> {
       logger,
       audit,
       payloadCommandSecret: config.cmsCommandSecret,
+      memoryProjectionCommands: new MemoryProjectionOperations(
+        database.sql,
+        memoryBackend,
+      ),
     });
     const server = createServer(app);
     await listenHttpServer(server, config.port, config.host);
-    resources = { database, runTransport, server };
+    resources = { database, runTransport, server, memoryBackend };
     logger.info(
       {
         eventType: "server.started",
@@ -81,6 +97,11 @@ async function main(): Promise<void> {
         eventType: "queue.shutdown_failed",
         message: "Failed to stop queue transport after server startup error",
         run: () => runTransport.stop(),
+      },
+      {
+        eventType: "memory.backend_close_failed",
+        message: "Failed to close Mnemon after server startup error",
+        run: () => memoryBackend.close(),
       },
       {
         eventType: "database.close_failed",
@@ -111,6 +132,11 @@ async function shutdown(signal: string): Promise<void> {
       eventType: "queue.shutdown_failed",
       message: "Queue transport shutdown failed",
       run: () => current.runTransport.stop(),
+    },
+    {
+      eventType: "memory.backend_close_failed",
+      message: "Server Mnemon backend shutdown failed",
+      run: () => current.memoryBackend.close(),
     },
     {
       eventType: "database.close_failed",

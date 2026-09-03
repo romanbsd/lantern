@@ -37,7 +37,7 @@ flowchart LR
 Every edge is stored with the application ID in its key and foreign key. A UUID
 from another application therefore cannot be used to construct a local causal
 chain. PostgreSQL is authoritative; company events, Payload views, semantic
-memory, Hindsight, and future OpenSoul tasks are projections or consumers.
+memory, Mnemon, and future OpenSoul tasks are projections or consumers.
 
 An experiment is not allowed to claim a win, loss, or inconclusive result from
 model prose alone. A terminal transition must cite an independently stored
@@ -86,4 +86,4 @@ return `409`.
 - Evidence expiration and hypothesis invalidation need a scheduled reevaluation
   policy.
 - Reusable learning can be promoted into persistent memory only through the
-  existing evidence-aware memory policy; Hindsight remains a derived index.
+  existing evidence-aware memory policy; Mnemon remains a derived index.

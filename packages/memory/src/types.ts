@@ -10,6 +10,8 @@ export type MemoryRecallQuery = {
   temporalContext?: string;
   permittedSensitivity?: readonly MemoryRecord["sensitivity"][];
   limit?: number;
+  /** Natural-language ranking query. PostgreSQL ignores it; derived indexes use it. */
+  text?: string;
 };
 
 export type MemoryReflection = {
@@ -51,5 +53,9 @@ export interface DerivedMemoryBackend {
   ): Promise<readonly string[]>;
   reflect(question: string, records: readonly MemoryRecord[]): Promise<string>;
   health(): Promise<{ ready: boolean; degraded?: boolean; reason?: string }>;
+  inspect(scope: {
+    companyId: string;
+    applicationId: string | null;
+  }): Promise<{ ids: readonly string[]; indexSize: number }>;
   close(): Promise<void>;
 }

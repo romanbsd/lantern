@@ -70,6 +70,30 @@ const EnvironmentSchema = z
       .min(1_000)
       .max(120_000)
       .default(30_000),
+    LANTERN_MEMORY_PROJECTOR_POLL_MS: z.coerce
+      .number()
+      .int()
+      .min(100)
+      .max(60_000)
+      .default(1_000),
+    LANTERN_MEMORY_PROJECTOR_LEASE_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(3_600_000)
+      .default(60_000),
+    LANTERN_MEMORY_PROJECTOR_BATCH_SIZE: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .default(25),
+    LANTERN_MEMORY_PROJECTOR_MAX_ATTEMPTS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(20)
+      .default(5),
   })
   .loose();
 
@@ -92,6 +116,10 @@ export type WorkerConfig = {
   externalActionMaxAttempts: number;
   pageSpeedApiKey?: string;
   pageSpeedTimeoutMs: number;
+  memoryProjectorPollMs: number;
+  memoryProjectorLeaseMs: number;
+  memoryProjectorBatchSize: number;
+  memoryProjectorMaxAttempts: number;
 };
 
 export function loadWorkerConfig(
@@ -120,5 +148,9 @@ export function loadWorkerConfig(
       ? { pageSpeedApiKey: value.LANTERN_PAGESPEED_API_KEY }
       : {}),
     pageSpeedTimeoutMs: value.LANTERN_PAGESPEED_TIMEOUT_MS,
+    memoryProjectorPollMs: value.LANTERN_MEMORY_PROJECTOR_POLL_MS,
+    memoryProjectorLeaseMs: value.LANTERN_MEMORY_PROJECTOR_LEASE_MS,
+    memoryProjectorBatchSize: value.LANTERN_MEMORY_PROJECTOR_BATCH_SIZE,
+    memoryProjectorMaxAttempts: value.LANTERN_MEMORY_PROJECTOR_MAX_ATTEMPTS,
   };
 }
