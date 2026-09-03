@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import type { MemoryRecord } from "@lantern/company-model";
 import { MnemonEmbeddingError, type EmbeddingProvider } from "@lantern/mnemon";
 import { createLogger } from "@lantern/observability";
+import { Pool } from "pg";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -24,6 +25,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
   const quoteIdent = (value: string): string =>
     `"${value.replaceAll('"', '""')}"`;
   let sql: ReturnType<typeof postgres>;
+  let pool: Pool;
   let memory: PostgresCompanyMemory;
   let backend: MnemonDerivedMemoryBackend;
   let projector: MemoryOutboxProjector;
@@ -31,6 +33,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
 
   beforeAll(async () => {
     sql = postgres(testDatabaseUrl ?? "", { max: 1, prepare: false });
+    pool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
     cleanupTasks.push(async () => {
       await sql.unsafe(
         `DROP SCHEMA IF EXISTS ${quoteIdent(tenantSchema)} CASCADE`,
@@ -39,6 +42,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
         `DROP SCHEMA IF EXISTS ${quoteIdent(mnemonSchema)} CASCADE`,
       );
       await sql.end({ timeout: 5 });
+      await pool.end();
     });
     await sql.unsafe(`CREATE SCHEMA ${quoteIdent(tenantSchema)}`);
     await sql.unsafe(`SET search_path TO ${quoteIdent(tenantSchema)}, public`);
@@ -68,7 +72,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     `;
     memory = new PostgresCompanyMemory(sql);
     backend = new MnemonDerivedMemoryBackend({
-      databaseUrl: testDatabaseUrl,
+      pool,
       schema: mnemonSchema,
       logger: createLogger({ service: "test", level: "silent" }),
     });
@@ -168,7 +172,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
       },
     };
     const degraded = new MnemonDerivedMemoryBackend({
-      databaseUrl: testDatabaseUrl,
+      pool,
       schema: degradedSchema,
       embeddingProvider,
       embeddingFailureMode: "keyword",
@@ -206,7 +210,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     );
 
     backend = new MnemonDerivedMemoryBackend({
-      databaseUrl: testDatabaseUrl,
+      pool,
       schema: mnemonSchema,
       logger: createLogger({ service: "test", level: "silent" }),
     });

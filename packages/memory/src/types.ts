@@ -48,6 +48,10 @@ export interface DerivedMemoryBackend {
   readonly name: string;
   index(record: MemoryRecord): Promise<string>;
   remove(record: MemoryRecord): Promise<void>;
+  replace(
+    scope: { companyId: string; applicationId: string | null },
+    records: readonly MemoryRecord[],
+  ): Promise<void>;
   recall(
     query: MemoryRecallQuery & { text: string },
   ): Promise<readonly string[]>;

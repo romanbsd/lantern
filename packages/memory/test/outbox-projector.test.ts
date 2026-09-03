@@ -123,8 +123,15 @@ describe("MemoryOutboxProjector", () => {
     );
   });
 
-  it("indexes every record in a rebuild task", async () => {
-    const task = { ...outboxTask("rebuild"), memoryId: null };
+  it("replaces a derived scope from canonical records in a rebuild task", async () => {
+    const task = {
+      ...outboxTask("rebuild"),
+      memoryId: null,
+      payload: {
+        companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        applicationId: "11111111-1111-4111-8111-111111111111",
+      },
+    };
     const records = [
       memoryRecord(),
       { ...memoryRecord(), id: "88888888-8888-4888-8888-888888888888" },
@@ -133,7 +140,14 @@ describe("MemoryOutboxProjector", () => {
 
     await createProjector(store, backend).drain();
 
-    expect(backend.index).toHaveBeenCalledTimes(2);
+    expect(backend.replace).toHaveBeenCalledWith(
+      {
+        companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        applicationId: "11111111-1111-4111-8111-111111111111",
+      },
+      records,
+    );
+    expect(backend.index).not.toHaveBeenCalled();
     expect(store.acknowledge).toHaveBeenCalledOnce();
   });
 
@@ -173,6 +187,7 @@ function harness(task: MemoryOutboxTask, records: readonly MemoryRecord[]) {
     name: "test-derived",
     index: vi.fn(async (record: MemoryRecord): Promise<string> => record.id),
     remove: vi.fn(async () => undefined),
+    replace: vi.fn(async () => undefined),
     recall: vi.fn(async () => []),
     reflect: vi.fn(async () => ""),
     health: vi.fn(async () => ({ ready: true })),

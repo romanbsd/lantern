@@ -28,16 +28,10 @@ const mocks = vi.hoisted(() => {
     poolEnd,
     clients,
     failEmbedding: false,
+    listedIds: ["99999999-9999-4999-8999-999999999999"],
     healthError: undefined as Error | undefined,
   };
 });
-
-vi.mock("pg", () => ({
-  Pool: class {
-    query = mocks.poolQuery;
-    end = mocks.poolEnd;
-  },
-}));
 
 vi.mock("@lantern/mnemon", () => ({
   MnemonEmbeddingError: mocks.EmbeddingError,
@@ -69,9 +63,7 @@ vi.mock("@lantern/mnemon", () => ({
               : [hit("shared"), hit("77777777-7777-4777-8777-777777777777")],
           };
         }),
-        list: vi.fn(async () => [
-          { id: "99999999-9999-4999-8999-999999999999" },
-        ]),
+        list: vi.fn(async () => mocks.listedIds.map((id) => ({ id }))),
         status: vi.fn(async () => ({ insights: 1 })),
         close: vi.fn(async () => undefined),
       };
@@ -84,11 +76,13 @@ vi.mock("@lantern/mnemon", () => ({
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const logger = createLogger({ service: "test", level: "silent" });
+const pool = { query: mocks.poolQuery } as never;
 
 describe("MnemonDerivedMemoryBackend runtime boundary", () => {
   beforeEach(() => {
     mocks.clients.length = 0;
     mocks.failEmbedding = false;
+    mocks.listedIds = ["99999999-9999-4999-8999-999999999999"];
     mocks.poolQuery.mockReset().mockResolvedValue({ rows: [{ ok: 1 }] });
     mocks.poolEnd.mockReset().mockResolvedValue(undefined);
     vi.mocked(createMnemon).mockClear();
@@ -96,7 +90,7 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
 
   it("maps canonical records and routes mutations through their scope", async () => {
     const backend = new MnemonDerivedMemoryBackend({
-      databaseUrl: "postgres://fixture",
+      pool,
       logger,
     });
     const record = memoryRecord();
@@ -127,12 +121,12 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
     );
     expect(() => backend.reflect(" ", [])).toThrow(/question is required/);
     await backend.close();
-    expect(mocks.poolEnd).toHaveBeenCalledOnce();
+    expect(mocks.poolEnd).not.toHaveBeenCalled();
   });
 
   it("merges application and opt-in company recall without duplicate IDs", async () => {
     const backend = new MnemonDerivedMemoryBackend({
-      databaseUrl: "postgres://fixture",
+      pool,
       logger,
     });
     await expect(
@@ -163,11 +157,30 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
     await backend.close();
   });
 
+  it("replaces a scope by removing stale entries and reindexing canonical records", async () => {
+    mocks.listedIds = ["88888888-8888-4888-8888-888888888888"];
+    const backend = new MnemonDerivedMemoryBackend({
+      pool,
+      logger,
+    });
+    const record = memoryRecord();
+
+    await backend.replace({ companyId, applicationId }, [record]);
+
+    expect(mocks.clients[0]?.forget).toHaveBeenCalledWith(
+      "88888888-8888-4888-8888-888888888888",
+    );
+    expect(mocks.clients[1]?.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ id: record.id }),
+    );
+    await backend.close();
+  });
+
   it("falls back only for embedding failures and reports recovery", async () => {
     mocks.failEmbedding = true;
     const warn = vi.spyOn(logger, "warn");
     const backend = new MnemonDerivedMemoryBackend({
-      databaseUrl: "postgres://fixture",
+      pool,
       embeddingProvider: { model: "fixture", dimensions: 4, embed: vi.fn() },
       embeddingFailureMode: "keyword",
       logger,
@@ -193,7 +206,7 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
   it("fails closed when configured and reports database health failures", async () => {
     mocks.failEmbedding = true;
     const backend = new MnemonDerivedMemoryBackend({
-      databaseUrl: "postgres://fixture",
+      pool,
       embeddingProvider: { model: "fixture", dimensions: 4, embed: vi.fn() },
       embeddingFailureMode: "fail",
       logger,
@@ -209,23 +222,9 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
     await backend.close();
   });
 
-  it("validates resource ownership and fully configured environment input", async () => {
-    expect(() => new MnemonDerivedMemoryBackend({ logger })).toThrow(
-      /Exactly one/,
-    );
-    expect(
-      () =>
-        new MnemonDerivedMemoryBackend({
-          databaseUrl: "postgres://fixture",
-          pool: {} as never,
-          logger,
-        }),
-    ).toThrow(/Exactly one/);
-
+  it("uses the application-owned pool and fully configured environment input", async () => {
     const options = mnemonBackendOptionsFromEnv(
       {
-        DATABASE_URL: "postgres://fallback",
-        LANTERN_MNEMON_DATABASE_URL: "",
         LANTERN_MNEMON_SCHEMA: "memory_index",
         LANTERN_MNEMON_EMBED_PROTOCOL: "ollama",
         LANTERN_MNEMON_EMBED_ENDPOINT: "http://embedding",
@@ -234,17 +233,14 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
         LANTERN_MNEMON_EMBED_TIMEOUT_MS: "2500",
         LANTERN_MNEMON_EMBED_API_KEY: "secret",
         LANTERN_MNEMON_EMBED_FAILURE_MODE: "fail",
-        LANTERN_MNEMON_CONNECTION_TIMEOUT_MS: "900",
-        LANTERN_MNEMON_QUERY_TIMEOUT_MS: "1200",
       },
       logger,
+      pool,
     );
     expect(options).toMatchObject({
-      databaseUrl: "postgres://fallback",
+      pool,
       schema: "memory_index",
       embeddingFailureMode: "fail",
-      connectionTimeoutMs: 900,
-      queryTimeoutMs: 1200,
     });
     expect(options.embeddingProvider).toBeDefined();
     expect(() =>
@@ -254,11 +250,9 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
           LANTERN_MNEMON_EMBED_PROTOCOL: "bad",
         },
         logger,
+        pool,
       ),
     ).toThrow(/EMBED_PROTOCOL is invalid/);
-    expect(() => mnemonBackendOptionsFromEnv({}, logger)).toThrow(
-      /is required/,
-    );
   });
 });
 

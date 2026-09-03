@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Evidence, ExternalAction } from "@lantern/company-model";
 import {
   canonicalSha256,
   PostgresCompanyEventStore,
   PostgresEvidenceStore,
   PostgresExternalActionStore,
+  PostgresRunStore,
 } from "../src/index.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -53,6 +54,48 @@ if (!databaseUrl) {
   afterAll(async () => {
     await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
     await sql.end({ timeout: 5 });
+  });
+
+  it("resumes a run left running by a terminated worker as a new attempt", async () => {
+    const store = new PostgresRunStore(sql);
+
+    await expect(store.markRunning(runId)).resolves.toMatchObject({
+      id: runId,
+      status: "running",
+    });
+    const rows = await sql<Array<{ attempt_count: number }>>`
+      SELECT attempt_count FROM agent_runs WHERE id = ${runId}
+    `;
+    expect(rows[0]?.attempt_count).toBe(1);
+  });
+
+  it("requeues a dead letter atomically only when pg-boss accepts its retry", async () => {
+    const store = new PostgresRunStore(sql);
+    await sql`
+      UPDATE agent_runs SET status = 'dead_letter', completed_at = now(),
+        error = '{"code":"agent_execution_failed","retryable":false}'
+       WHERE id = ${runId}
+    `;
+    const replay = vi.fn(async () => true);
+    await expect(store.requeueDeadLetter(runId, replay)).resolves.toMatchObject(
+      {
+        status: "queued",
+        error: null,
+        completedAt: null,
+      },
+    );
+    expect(replay).toHaveBeenCalledOnce();
+
+    await sql`
+      UPDATE agent_runs SET status = 'dead_letter', completed_at = now()
+       WHERE id = ${runId}
+    `;
+    await expect(
+      store.requeueDeadLetter(runId, async () => false),
+    ).rejects.toThrow(/not in a replayable failed state/);
+    await expect(store.getById(runId)).resolves.toMatchObject({
+      status: "dead_letter",
+    });
   });
 
   it("persists evidence, exact-digest approval, and durable events", async () => {
@@ -163,12 +206,50 @@ if (!databaseUrl) {
       status: "succeeded",
       providerReference: "provider-42",
     });
+
+    const interruptedAction: ExternalAction = {
+      ...action,
+      id: "68686868-6868-4686-8686-686868686868",
+      status: "approved",
+      riskClass: 0,
+      approvalId: null,
+      request: { channel: "social", text: "Interrupted delivery" },
+      requestSha256: canonicalSha256({
+        channel: "social",
+        text: "Interrupted delivery",
+      }),
+      idempotencyKey: `${runId}:action:interrupted`,
+    };
+    await actionStore.propose(interruptedAction);
+    const interruptedClaim = await actionStore.claimNextApproved([
+      "social.publish",
+    ]);
+    expect(interruptedClaim?.action.id).toBe(interruptedAction.id);
+    await sql`
+      UPDATE external_actions SET execution_lease_expires_at = now() - interval '1 second'
+       WHERE id = ${interruptedAction.id}
+    `;
+
+    await expect(actionStore.recoverExpiredLeases()).resolves.toBe(1);
+    await expect(
+      actionStore.claimNextApproved(["social.publish"]),
+    ).resolves.toBeNull();
+    expect(await actionStore.list(applicationId)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: action.id, status: "succeeded" }),
+        expect.objectContaining({
+          id: interruptedAction.id,
+          status: "reconciling",
+        }),
+      ]),
+    );
     expect((await events.pending()).map((event) => event.eventType)).toEqual(
       expect.arrayContaining([
         "evidence.recorded",
         "external_action.proposed",
         "external_action.approved",
         "external_action.succeeded",
+        "external_action.reconciling",
       ]),
     );
     const claimedEvents = await events.claimPending("integration-projector", [

@@ -285,7 +285,11 @@ export class MemoryOutboxProjector {
             );
           await this.backend.remove(previous);
         }
-        for (const record of records) await this.backend.index(record);
+        if (task.operation === "rebuild") {
+          await this.backend.replace(parseRebuildScope(task.payload), records);
+        } else {
+          for (const record of records) await this.backend.index(record);
+        }
       }
       await this.store.acknowledge(task.id, this.workerId);
       await resolveOperationalAlert(

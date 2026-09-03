@@ -10,6 +10,7 @@ export default tseslint.config(
       "**/.next/**",
       "apps/cms/**",
       "packages/company-model/scripts/**",
+      "scripts/*.mjs",
       "packages/company-model/src/generated.ts",
       "eslint.config.js",
     ],
