@@ -2,20 +2,39 @@ import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
 import { ApplicationIdSchema } from "@lantern/contracts";
-import { PostgresEvidenceStore, type DatabaseClient } from "@lantern/db";
+import {
+  canonicalJson,
+  canonicalSha256,
+  MAX_EVIDENCE_CONTENT_BYTES,
+  PostgresEvidenceStore,
+  type DatabaseClient,
+} from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
 import { z } from "zod";
 import { operatorFrom } from "../http.js";
 
-const EvidenceInput = z.object({
-  source: z.string().min(1).max(2_000),
-  observedAt: z.iso.datetime(),
-  contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  confidence: z.number().min(0).max(1),
-  sensitivity: z.enum(["public", "internal", "confidential", "restricted"]),
-  artifactId: z.uuid().nullable().optional(),
-  expiresAt: z.iso.datetime().nullable().optional(),
-});
+const EvidenceInput = z
+  .object({
+    source: z.string().min(1).max(2_000),
+    observedAt: z.iso.datetime(),
+    content: z.json(),
+    confidence: z.number().min(0).max(1),
+    sensitivity: z.enum(["public", "internal", "confidential", "restricted"]),
+    artifactId: z.uuid().nullable().optional(),
+    expiresAt: z.iso.datetime().nullable().optional(),
+  })
+  .superRefine((input, context) => {
+    if (
+      Buffer.byteLength(canonicalJson(input.content)) >
+      MAX_EVIDENCE_CONTENT_BYTES
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["content"],
+        message: `Evidence content exceeds ${String(MAX_EVIDENCE_CONTENT_BYTES)} bytes`,
+      });
+    }
+  });
 
 export function createEvidenceRouter(
   database: DatabaseClient,
@@ -43,6 +62,7 @@ export function createEvidenceRouter(
       return;
     }
     const now = new Date().toISOString();
+    const contentSha256 = canonicalSha256(input.content);
     const operator = operatorFrom(response);
     const evidence = parseCompanyDefinition<Evidence>("Evidence", {
       id: randomUUID(),
@@ -60,11 +80,12 @@ export function createEvidenceRouter(
           kind: "human",
           source: "operator-api",
           observedAt: now,
-          contentSha256: input.contentSha256,
+          contentSha256,
           revision: null,
         },
       ],
       ...input,
+      contentSha256,
       artifactId: input.artifactId ?? null,
       expiresAt: input.expiresAt ?? null,
     });

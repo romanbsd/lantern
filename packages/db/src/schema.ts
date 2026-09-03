@@ -895,6 +895,7 @@ export const evidenceRecords = pgTable(
       .references(() => companies.id, { onDelete: "restrict" }),
     source: text("source").notNull(),
     observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+    content: jsonb("content").notNull(),
     contentSha256: text("content_sha256").notNull(),
     confidence: doublePrecision("confidence").notNull(),
     sensitivity: dataSensitivity("sensitivity").notNull(),

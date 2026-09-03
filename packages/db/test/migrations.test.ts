@@ -46,6 +46,20 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("adds bounded authoritative evidence content with a legacy backfill", async () => {
+    const source = await readFile(
+      new URL(
+        "../migrations/0011_authoritative_evidence_content.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain("ADD COLUMN content jsonb");
+    expect(source).toContain("legacyContentSha256");
+    expect(source).toContain("ALTER COLUMN content SET NOT NULL");
+    expect(source).toContain("USING gin (content jsonb_path_ops)");
+  });
+
   it("defines run-scoped, provenance-bearing lifecycle materialization", async () => {
     const source = await readFile(
       new URL(

@@ -74,6 +74,7 @@ export interface Evidence {
   provenance: readonly Provenance[];
   source: string;
   observedAt: string;
+  content: JsonValue;
   contentSha256: Sha256;
   confidence: number;
   sensitivity: "public" | "internal" | "confidential" | "restricted";

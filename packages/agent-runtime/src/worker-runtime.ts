@@ -20,8 +20,8 @@ const lifecycleSchemaHash = schemaHash(companySchemaDocument());
 
 export type AgentExecutionContext = {
   run: Run;
-  progress(payload: unknown): Promise<void>;
-  isCancellationRequested(): Promise<boolean>;
+  progress: (payload: unknown) => Promise<void>;
+  isCancellationRequested: () => Promise<boolean>;
 };
 
 export type AgentCapabilityHandler = (

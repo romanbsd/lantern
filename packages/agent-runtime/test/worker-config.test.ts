@@ -28,6 +28,7 @@ describe("loadWorkerConfig", () => {
       externalActionLeaseMs: 60_000,
       externalActionTimeoutMs: 30_000,
       externalActionMaxAttempts: 5,
+      pageSpeedTimeoutMs: 30_000,
     });
   });
 
@@ -46,6 +47,8 @@ describe("loadWorkerConfig", () => {
         LANTERN_EXTERNAL_ACTION_LEASE_MS: "120000",
         LANTERN_EXTERNAL_ACTION_TIMEOUT_MS: "45000",
         LANTERN_EXTERNAL_ACTION_MAX_ATTEMPTS: "7",
+        LANTERN_PAGESPEED_API_KEY: "pagespeed-secret",
+        LANTERN_PAGESPEED_TIMEOUT_MS: "15000",
       }),
     ).toMatchObject({
       defaultModel: "gpt-small",
@@ -59,6 +62,8 @@ describe("loadWorkerConfig", () => {
       externalActionLeaseMs: 120_000,
       externalActionTimeoutMs: 45_000,
       externalActionMaxAttempts: 7,
+      pageSpeedApiKey: "pagespeed-secret",
+      pageSpeedTimeoutMs: 15_000,
     });
   });
 

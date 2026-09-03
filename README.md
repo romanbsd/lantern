@@ -14,6 +14,12 @@ On the first run, the script creates `.env.compose` from `.env.compose.example`,
 
 The generated file contains development placeholders. Configure reviewed per-model pricing and replace `OPENAI_API_KEY` before exercising model actions; replace every secret before exposing the stack beyond local development. Routine work defaults to `gpt-5-mini`; strategy and quality default to `gpt-5.5`. Both are overridable. Lantern reads the key only from the worker environment; the HTTP server never receives it.
 
+To enable authoritative web-performance collection, set the optional
+worker-only `LANTERN_PAGESPEED_API_KEY`. Runs with capability
+`evidence.collect.pagespeed` measure the application configuration's
+`publicHost`, persist normalized evidence, and never expose the provider key to
+the HTTP server or Payload. `LANTERN_PAGESPEED_TIMEOUT_MS` defaults to 30000.
+
 Common operations:
 
 ```sh
@@ -54,6 +60,9 @@ content. Use a SELECT-only Lantern database role outside local development.
 Evidence-backed agent research is materialized into the same lifecycle view as
 deterministic observation, opportunity, and hypothesis records; agents cannot
 create experiments or declare outcomes.
+Evidence records retain bounded canonical JSON as well as its verified digest,
+and recent application evidence is passed to marketing agents only as untrusted
+context. See [the evidence collection plan](docs/authoritative-evidence-collection-plan.md).
 Authenticated Payload users can create applications, change per-application
 budget ceilings and kill switches, and resolve approvals from the dashboard.
 Those writes are relayed to Lantern over a private command endpoint and are

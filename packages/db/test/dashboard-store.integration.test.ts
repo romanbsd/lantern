@@ -75,10 +75,10 @@ if (!databaseUrl) {
     ) VALUES (${applicationId}, '88888888-8888-4888-8888-888888888888',
       '66666666-6666-4666-8666-666666666666', ${"c".repeat(64)})`;
     await sql`INSERT INTO evidence_records (
-      application_id, id, company_id, source, observed_at, content_sha256,
+      application_id, id, company_id, source, observed_at, content, content_sha256,
       confidence, sensitivity, trace_id, created_by_kind, created_by_id
     ) VALUES (${applicationId}, '99999999-9999-4999-8999-999999999999', ${companyId},
-      'dashboard-test', now(), ${"e".repeat(64)}, 0.9, 'internal', ${runId}, 'agent', 'analyst')`;
+      'dashboard-test', now(), '{"metric":"dashboard"}', ${"e".repeat(64)}, 0.9, 'internal', ${runId}, 'agent', 'analyst')`;
     await sql`INSERT INTO memory_records (
       id, company_id, application_id, memory_class, scope, scope_id, sensitivity,
       content, confidence, valid_from, trace_id, created_by_kind, created_by_id

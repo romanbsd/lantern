@@ -60,6 +60,16 @@ const EnvironmentSchema = z
       .min(1)
       .max(20)
       .default(5),
+    LANTERN_PAGESPEED_API_KEY: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().trim().min(1).optional(),
+    ),
+    LANTERN_PAGESPEED_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(120_000)
+      .default(30_000),
   })
   .loose();
 
@@ -80,6 +90,8 @@ export type WorkerConfig = {
   externalActionLeaseMs: number;
   externalActionTimeoutMs: number;
   externalActionMaxAttempts: number;
+  pageSpeedApiKey?: string;
+  pageSpeedTimeoutMs: number;
 };
 
 export function loadWorkerConfig(
@@ -104,5 +116,9 @@ export function loadWorkerConfig(
     externalActionLeaseMs: value.LANTERN_EXTERNAL_ACTION_LEASE_MS,
     externalActionTimeoutMs: value.LANTERN_EXTERNAL_ACTION_TIMEOUT_MS,
     externalActionMaxAttempts: value.LANTERN_EXTERNAL_ACTION_MAX_ATTEMPTS,
+    ...(value.LANTERN_PAGESPEED_API_KEY
+      ? { pageSpeedApiKey: value.LANTERN_PAGESPEED_API_KEY }
+      : {}),
+    pageSpeedTimeoutMs: value.LANTERN_PAGESPEED_TIMEOUT_MS,
   };
 }

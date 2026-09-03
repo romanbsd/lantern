@@ -164,6 +164,7 @@
           "required": [
             "source",
             "observedAt",
+            "content",
             "contentSha256",
             "confidence",
             "sensitivity"
@@ -182,6 +183,7 @@
             "provenance": true,
             "source": { "type": "string", "minLength": 1, "maxLength": 2000 },
             "observedAt": { "type": "string", "format": "date-time" },
+            "content": {},
             "contentSha256": { "$ref": "#/$defs/Sha256" },
             "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
             "sensitivity": {

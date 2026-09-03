@@ -1,7 +1,10 @@
 import type { Evidence } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
 import type { Sql } from "postgres";
+import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
+
+export const MAX_EVIDENCE_CONTENT_BYTES = 32 * 1_024;
 
 type EvidenceRow = {
   id: string;
@@ -9,6 +12,7 @@ type EvidenceRow = {
   application_id: string;
   source: string;
   observed_at: Date;
+  content: Evidence["content"];
   content_sha256: string;
   confidence: number;
   sensitivity: Evidence["sensitivity"];
@@ -27,22 +31,41 @@ export class EvidenceNotFoundError extends Error {
   override readonly name = "EvidenceNotFoundError";
 }
 
+export class EvidenceContentTooLargeError extends Error {
+  override readonly name = "EvidenceContentTooLargeError";
+}
+
+export class EvidenceDigestMismatchError extends Error {
+  override readonly name = "EvidenceDigestMismatchError";
+}
+
 export class PostgresEvidenceStore {
   constructor(private readonly sql: Sql) {}
 
   async record(raw: Evidence): Promise<Evidence> {
     const evidence = parseCompanyDefinition<Evidence>("Evidence", raw);
+    const contentBytes = Buffer.byteLength(canonicalJson(evidence.content));
+    if (contentBytes > MAX_EVIDENCE_CONTENT_BYTES) {
+      throw new EvidenceContentTooLargeError(
+        `Evidence content exceeds ${String(MAX_EVIDENCE_CONTENT_BYTES)} bytes`,
+      );
+    }
+    if (canonicalSha256(evidence.content) !== evidence.contentSha256) {
+      throw new EvidenceDigestMismatchError(
+        `Evidence ${evidence.id} content digest does not match contentSha256`,
+      );
+    }
     return this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction as unknown as Sql;
       const rows = await transaction<EvidenceRow[]>`
         INSERT INTO evidence_records (
-          application_id, id, company_id, source, observed_at, content_sha256,
+          application_id, id, company_id, source, observed_at, content, content_sha256,
           confidence, sensitivity, artifact_id, expires_at, provenance,
           trace_id, causation_id, correlation_id, created_by_kind,
           created_by_id, created_at
         ) VALUES (
           ${evidence.applicationId}, ${evidence.id}, ${evidence.companyId},
-          ${evidence.source}, ${evidence.observedAt}, ${evidence.contentSha256},
+          ${evidence.source}, ${evidence.observedAt}, ${transaction.json(evidence.content)}, ${evidence.contentSha256},
           ${evidence.confidence}, ${evidence.sensitivity}, ${evidence.artifactId ?? null},
           ${evidence.expiresAt ?? null}, ${transaction.json(evidence.provenance as never)},
           ${evidence.traceId}, ${evidence.causationId}, ${evidence.correlationId},
@@ -51,7 +74,7 @@ export class PostgresEvidenceStore {
         ON CONFLICT (application_id, id) DO UPDATE
           SET source = EXCLUDED.source
           WHERE evidence_records.content_sha256 = EXCLUDED.content_sha256
-        RETURNING id, company_id, application_id, source, observed_at,
+        RETURNING id, company_id, application_id, source, observed_at, content,
                   content_sha256, confidence, sensitivity, artifact_id,
                   expires_at, provenance, trace_id, causation_id,
                   correlation_id, created_by_kind, created_by_id, created_at
@@ -82,7 +105,7 @@ export class PostgresEvidenceStore {
 
   async list(applicationId: string, limit = 100): Promise<readonly Evidence[]> {
     const rows = await this.sql<EvidenceRow[]>`
-      SELECT id, company_id, application_id, source, observed_at,
+      SELECT id, company_id, application_id, source, observed_at, content,
              content_sha256, confidence, sensitivity, artifact_id, expires_at,
              provenance, trace_id, causation_id, correlation_id,
              created_by_kind, created_by_id, created_at
@@ -92,6 +115,18 @@ export class PostgresEvidenceStore {
        LIMIT ${Math.min(Math.max(limit, 1), 500)}
     `;
     return rows.map(mapEvidence);
+  }
+
+  async get(applicationId: string, id: string): Promise<Evidence | null> {
+    const rows = await this.sql<EvidenceRow[]>`
+      SELECT id, company_id, application_id, source, observed_at, content,
+             content_sha256, confidence, sensitivity, artifact_id, expires_at,
+             provenance, trace_id, causation_id, correlation_id,
+             created_by_kind, created_by_id, created_at
+        FROM evidence_records
+       WHERE application_id = ${applicationId} AND id = ${id}
+    `;
+    return rows[0] ? mapEvidence(rows[0]) : null;
   }
 
   async requireAll(
@@ -128,6 +163,7 @@ function mapEvidence(row: EvidenceRow): Evidence {
     provenance: row.provenance,
     source: row.source,
     observedAt: row.observed_at.toISOString(),
+    content: row.content,
     contentSha256: row.content_sha256,
     confidence: row.confidence,
     sensitivity: row.sensitivity,
