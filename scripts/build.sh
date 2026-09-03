@@ -9,6 +9,7 @@ packages/core/tsconfig.json
 packages/observability/tsconfig.json
 packages/db/tsconfig.json
 packages/memory/tsconfig.json
+packages/mnemon/tsconfig.build.json
 packages/adapters/tsconfig.json
 packages/models/tsconfig.json
 packages/product-policies/tsconfig.json

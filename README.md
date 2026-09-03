@@ -79,6 +79,7 @@ Useful development entrypoints:
 ./scripts/worker-local.sh
 ./scripts/generate-company-model.sh check
 ./scripts/migrate.sh
+./scripts/mnemon.sh test-unit
 ./scripts/quality.sh
 ```
 
@@ -91,3 +92,10 @@ After installing the pnpm workspace dependencies:
 ```
 
 The test command enforces at least 85% line, function, and statement coverage plus 80% branch coverage for both service logic and the operator UI. Framework-generated Next/Payload entrypoints, declarative Drizzle schema definitions, and thin process bootstraps are outside the unit-coverage denominator. The real PostgreSQL integration suite runs when `TEST_DATABASE_URL` is set; when enabled, its SQL-backed budget repository is included in coverage. The Docker stack also exercises migrations and service health checks.
+
+Mnemon is owned in `packages/mnemon` and is not production-enabled yet. Use
+`./scripts/mnemon.sh build`, `typecheck`, `test-unit`, or `test-integration` for
+focused work. Integration tests require `MNEMON_DATABASE_URL` or `DATABASE_URL`
+pointing to PostgreSQL with pgvector. `origin-check SOURCE_PATH REVISION`
+verifies the recorded clean source revision and retained MIT license; it never
+updates or overwrites the in-house package.

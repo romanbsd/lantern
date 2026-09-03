@@ -123,10 +123,20 @@ const RELATED_KEYS = [
   "ts-services",
 ] as const;
 const DEAD_EMBED = "http://127.0.0.1:1";
-export const OLLAMA_ENDPOINT =
-  process.env.MNEMON_EMBED_ENDPOINT || "http://127.0.0.1:11434";
-export const OLLAMA_MODEL =
-  process.env.MNEMON_EMBED_MODEL || "nomic-embed-text";
+
+function envOrDefault(value: string | undefined, fallback: string): string {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : fallback;
+}
+
+export const OLLAMA_ENDPOINT = envOrDefault(
+  process.env.MNEMON_EMBED_ENDPOINT,
+  "http://127.0.0.1:11434",
+);
+export const OLLAMA_MODEL = envOrDefault(
+  process.env.MNEMON_EMBED_MODEL,
+  "nomic-embed-text",
+);
 
 export function loadFixtures(): Fixtures {
   const corpus = JSON.parse(
@@ -229,7 +239,7 @@ export async function ollamaAvailable(
       return false;
     }
     const body = (await tags.json()) as { models?: Array<{ name?: string }> };
-    const names = (body.models ?? []).map((m) => String(m.name ?? ""));
+    const names = (body.models ?? []).map((m) => m.name ?? "");
     const stem = model.replace(/:latest$/u, "");
     return names.some(
       (name) => name === model || name === `${stem}:latest` || name === stem,
@@ -456,12 +466,12 @@ export function runReferenceCli(
         );
       }
       const action = (raw.action ?? "added") as RememberAction;
-      const id = String(raw.id ?? "");
+      const id = raw.id ?? "";
       if (action === "added" || action === "updated") {
         idToKey.set(id, memory.key);
       }
       if (action === "updated" && raw.replaced_id) {
-        idToKey.delete(String(raw.replaced_id));
+        idToKey.delete(raw.replaced_id);
       }
       remembers.push({
         key: memory.key,
@@ -469,7 +479,7 @@ export function runReferenceCli(
         diffSuggestion: raw.diff_suggestion,
         entities: normalizeEntities(raw.entities),
         id,
-        content: String(raw.content ?? memory.content),
+        content: raw.content ?? memory.content,
       });
     }
 
@@ -506,15 +516,15 @@ export function runReferenceCli(
         intent: raw.meta?.intent ?? "GENERAL",
         hits: (raw.results ?? []).map((hit) => ({
           key:
-            idToKey.get(String(hit.insight?.id ?? "")) ??
-            keyOf(String(hit.insight?.content ?? ""), byContent),
-          score: Number(hit.score ?? 0),
-          intent: String(hit.intent ?? raw.meta?.intent ?? "GENERAL"),
+            idToKey.get(hit.insight?.id ?? "") ??
+            keyOf(hit.insight?.content ?? "", byContent),
+          score: hit.score ?? 0,
+          intent: hit.intent ?? raw.meta?.intent ?? "GENERAL",
           signals: {
-            keyword: Number(hit.signals?.keyword ?? 0),
-            entity: Number(hit.signals?.entity ?? 0),
-            similarity: Number(hit.signals?.similarity ?? 0),
-            graph: Number(hit.signals?.graph ?? 0),
+            keyword: hit.signals?.keyword ?? 0,
+            entity: hit.signals?.entity ?? 0,
+            similarity: hit.signals?.similarity ?? 0,
+            graph: hit.signals?.graph ?? 0,
           },
         })),
       };
@@ -571,8 +581,7 @@ export function runReferenceCli(
       related[key] = (Array.isArray(raw) ? raw : [])
         .map(
           (node) =>
-            idToKey.get(String(node.id ?? "")) ??
-            keyOf(String(node.content ?? ""), byContent),
+            idToKey.get(node.id ?? "") ?? keyOf(node.content ?? "", byContent),
         )
         .filter((k): k is string => k !== undefined && k !== key)
         .sort();

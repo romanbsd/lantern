@@ -93,6 +93,13 @@ import {
   type SimilarMemory,
 } from "./types.js";
 
+function primitiveSetting(value: unknown): string {
+  if (typeof value === "string" || typeof value === "number") {
+    return String(value);
+  }
+  throw new MnemonConfigurationError("stored embedding setting is invalid");
+}
+
 export function createMnemon(config: MnemonConfig): Mnemon {
   return new MnemonService(resolveConfig(config));
 }
@@ -110,11 +117,22 @@ class MnemonService implements Mnemon {
       config.pool ??
       new Pool({
         connectionString: config.databaseUrl,
+        // pg-pool awaits promises returned by this hook even though @types/pg
+        // currently declares the callback as void-returning.
+        // eslint-disable-next-line @typescript-eslint/no-misused-promises
         onConnect: async (client) => {
           try {
             await pgvector.registerTypes(client);
-          } catch {
-            // vector type is registered again after CREATE EXTENSION
+          } catch (error) {
+            if (
+              error instanceof Error &&
+              error.message === "vector type not found in the database"
+            ) {
+              // The first connection can precede CREATE EXTENSION. initialize()
+              // registers that client after migrations; later failures propagate.
+              return;
+            }
+            throw error;
           }
         },
       });
@@ -122,12 +140,10 @@ class MnemonService implements Mnemon {
   }
 
   async initialize(): Promise<void> {
-    if (!this.initPromise) {
-      this.initPromise = this.doInitialize().catch((error: unknown) => {
-        this.initPromise = undefined;
-        throw error;
-      });
-    }
+    this.initPromise ??= this.doInitialize().catch((error: unknown) => {
+      this.initPromise = undefined;
+      throw error;
+    });
     return this.initPromise;
   }
 
@@ -154,9 +170,9 @@ class MnemonService implements Mnemon {
     label: string,
   ): Promise<void> {
     const stored = await this.store.getSetting(key);
-    if (stored !== undefined && String(stored) !== String(expected)) {
+    if (stored !== undefined && primitiveSetting(stored) !== String(expected)) {
       throw new MnemonConfigurationError(
-        `${label} ${String(expected)} does not match store ${String(stored)}`,
+        `${label} ${String(expected)} does not match store ${primitiveSetting(stored)}`,
       );
     }
   }
@@ -620,7 +636,12 @@ class MnemonService implements Mnemon {
     text: string,
     purpose: "document" | "query",
   ): Promise<number[]> {
-    const provider = this.config.embeddingProvider!;
+    const provider = this.config.embeddingProvider;
+    if (!provider) {
+      throw new MnemonConfigurationError(
+        "embedding provider is not configured",
+      );
+    }
     try {
       const vector = await provider.embed(text, purpose);
       return validateEmbedding(vector, provider.dimensions);

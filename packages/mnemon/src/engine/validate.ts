@@ -199,7 +199,7 @@ export function validateRememberInput(
     fail(
       "category",
       "invalid_enum",
-      `invalid category "${String(category)}"; valid: ${INSIGHT_CATEGORIES.join(", ")}`,
+      `invalid category "${category}"; valid: ${INSIGHT_CATEGORIES.join(", ")}`,
     );
   }
   const importance = requireLimit(
@@ -251,7 +251,7 @@ export function validateRecallInput(
     input.intent &&
     !["WHY", "WHEN", "ENTITY", "GENERAL"].includes(input.intent)
   ) {
-    fail("intent", "invalid_enum", `invalid intent "${String(input.intent)}"`);
+    fail("intent", "invalid_enum", `invalid intent "${input.intent}"`);
   }
   const brief = input.brief === true;
   const excerptChars = input.excerptChars ?? DEFAULT_BRIEF_EXCERPT_CHARS;
@@ -314,7 +314,7 @@ export function validateListInput(input?: {
     fail(
       "category",
       "invalid_enum",
-      `invalid category "${String(input.category)}"; valid: ${INSIGHT_CATEGORIES.join(", ")}`,
+      `invalid category "${input.category}"; valid: ${INSIGHT_CATEGORIES.join(", ")}`,
     );
   }
   const since = input?.since ? parseTimestamp(input.since, "since") : undefined;
@@ -362,11 +362,7 @@ export function validateLinkInput(input: {
     fail("targetId", "self_link", "cannot link an insight to itself");
   }
   if (!EDGE_TYPES.includes(input.edgeType)) {
-    fail(
-      "edgeType",
-      "invalid_enum",
-      `invalid edgeType "${String(input.edgeType)}"`,
-    );
+    fail("edgeType", "invalid_enum", `invalid edgeType "${input.edgeType}"`);
   }
   const metadata = input.metadata ?? {};
   for (const v of Object.values(metadata)) {

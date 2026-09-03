@@ -139,7 +139,7 @@ export interface MnemonStore {
     since: Date;
     entities: readonly string[];
   }): Promise<EdgeContext>;
-  getSetting(key: string): Promise<unknown | undefined>;
+  getSetting(key: string): Promise<unknown>;
   loadInsightsByIds(
     ids: readonly string[],
     options?: { embedding?: boolean },
@@ -172,6 +172,13 @@ function vec(values: readonly number[]): string {
     throw new Error("invalid embedding vector");
   }
   return sql;
+}
+
+function dbString(value: unknown, column: string): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  throw new MnemonDatabaseError(`database column ${column} is not text`);
 }
 
 export class PostgresMnemonStore implements MnemonStore {
@@ -221,13 +228,11 @@ export class PostgresMnemonStore implements MnemonStore {
     params: unknown[],
     options?: { embedding?: boolean },
   ): Promise<InsightRecord[]> {
-    const result = await this.pool.query(
+    const result = await this.pool.query<Record<string, unknown>>(
       `SELECT ${insightSelect(options?.embedding === true)} FROM ${this.s}.insights WHERE deleted_at IS NULL AND ${where}`,
       params,
     );
-    return result.rows.map((row) =>
-      mapInsightRow(row as Record<string, unknown>),
-    );
+    return result.rows.map((row) => mapInsightRow(row));
   }
 
   private async queryInsight(
@@ -245,7 +250,7 @@ export class PostgresMnemonStore implements MnemonStore {
     if (queryTokens.length === 0) {
       return [];
     }
-    const result = await this.pool.query(
+    const result = await this.pool.query<Record<string, unknown>>(
       `
       WITH q AS (
           SELECT $1::text[] AS tokens, cardinality($1::text[]) AS token_count
@@ -273,7 +278,7 @@ export class PostgresMnemonStore implements MnemonStore {
     vector: readonly number[],
     options: { excludeId?: string; limit: number; minCosine?: number },
   ): Promise<VectorHit[]> {
-    const result = await this.pool.query(
+    const result = await this.pool.query<Record<string, unknown>>(
       `
       SELECT id, 1 - (embedding <=> $1::vector) AS cosine_similarity
       FROM ${this.s}.insights
@@ -304,7 +309,7 @@ export class PostgresMnemonStore implements MnemonStore {
     source?: string;
   }): Promise<AnchorHit[]> {
     const limit = input.limitPerSignal || ANCHOR_TOP_K;
-    const result = await this.pool.query(
+    const result = await this.pool.query<Record<string, unknown>>(
       `
       WITH
       q AS (
@@ -390,7 +395,7 @@ export class PostgresMnemonStore implements MnemonStore {
     limit: number;
     source?: string;
   }): Promise<SearchStoreHit[]> {
-    const result = await this.pool.query(
+    const result = await this.pool.query<Record<string, unknown>>(
       `
       WITH q AS (
           SELECT $1::text[] AS tokens,
@@ -431,7 +436,7 @@ export class PostgresMnemonStore implements MnemonStore {
     since?: Date;
     until?: Date;
   }): Promise<InsightRecord[]> {
-    const result = await this.pool.query(
+    const result = await this.pool.query<Record<string, unknown>>(
       `
       SELECT ${insightSelect(false)}
       FROM ${this.s}.insights
@@ -451,16 +456,14 @@ export class PostgresMnemonStore implements MnemonStore {
         input.until ?? null,
       ],
     );
-    return result.rows.map((row) =>
-      mapInsightRow(row as Record<string, unknown>),
-    );
+    return result.rows.map((row) => mapInsightRow(row));
   }
 
   async listOps(input: {
     limit: number;
     operation?: string;
   }): Promise<OpLogRecord[]> {
-    const result = await this.pool.query(
+    const result = await this.pool.query<Record<string, unknown>>(
       `
       SELECT id, operation, insight_id, detail, created_at
       FROM ${this.s}.oplog
@@ -473,14 +476,15 @@ export class PostgresMnemonStore implements MnemonStore {
     return result.rows.map((row) => ({
       id: String(row.id),
       operation: String(row.operation),
-      insightId: row.insight_id == null ? null : String(row.insight_id),
+      insightId:
+        row.insight_id == null ? null : dbString(row.insight_id, "insight_id"),
       detail: (row.detail ?? {}) as Record<string, unknown>,
       createdAt: asDate(row.created_at),
     }));
   }
 
   async counts(): Promise<StoreCounts> {
-    const result = await this.pool.query(
+    const result = await this.pool.query<Record<string, unknown>>(
       `
       SELECT
         (SELECT count(*)::int FROM ${this.s}.insights WHERE deleted_at IS NULL) AS insights,
@@ -510,7 +514,7 @@ export class PostgresMnemonStore implements MnemonStore {
         .map((e) => e.toLowerCase())
         .filter((e) => e.length > 0),
     );
-    const result = await this.pool.query(
+    const result = await this.pool.query<Record<string, unknown>>(
       `
       SELECT ${insightSelect(false)},
              COALESCE(tok.count, 0)::double precision / NULLIF(cardinality($2::text[]), 0) AS keyword,
@@ -541,7 +545,7 @@ export class PostgresMnemonStore implements MnemonStore {
       ],
     );
     return result.rows.map((row) => {
-      const rec = row as Record<string, unknown>;
+      const rec = row;
       return {
         insight: mapInsightRow(rec),
         signals: {
@@ -568,7 +572,7 @@ export class PostgresMnemonStore implements MnemonStore {
       depth <= input.maxDepth && frontier.length > 0;
       depth++
     ) {
-      const hop = await this.pool.query(
+      const hop = await this.pool.query<Record<string, unknown>>(
         `
         SELECT DISTINCT ON (neigh.id) neigh.id, e.weight, e.edge_type AS via
         FROM unnest($1::uuid[]) AS f(id)
@@ -591,7 +595,7 @@ export class PostgresMnemonStore implements MnemonStore {
           id,
           depth,
           weight: Number(row.weight),
-          viaEdgeType: row.via == null ? undefined : String(row.via),
+          viaEdgeType: row.via == null ? undefined : dbString(row.via, "via"),
         });
       }
     }
@@ -609,7 +613,7 @@ export class PostgresMnemonStore implements MnemonStore {
     since: Date;
     entities: readonly string[];
   }): Promise<EdgeContext> {
-    const result = await this.pool.query(
+    const result = await this.pool.query<Record<string, unknown>>(
       `
       WITH
       latest AS (
@@ -679,20 +683,20 @@ export class PostgresMnemonStore implements MnemonStore {
       const bucket = String(row.bucket);
       if (bucket === "latest" && row.id) {
         context.latestSameSource = {
-          id: String(row.id),
-          content: String(row.content),
+          id: dbString(row.id, "id"),
+          content: dbString(row.content, "content"),
           createdAt: asDate(row.created_at),
         };
       } else if (bucket === "window" && row.id) {
         context.recentWithin24h.push({
-          id: String(row.id),
-          content: String(row.content),
+          id: dbString(row.id, "id"),
+          content: dbString(row.content, "content"),
           createdAt: asDate(row.created_at),
         });
       } else if (bucket === "causal" && row.id) {
         context.causalPrevious.push({
-          id: String(row.id),
-          content: String(row.content),
+          id: dbString(row.id, "id"),
+          content: dbString(row.content, "content"),
         });
       } else if (
         bucket === "entity" &&
@@ -701,8 +705,8 @@ export class PostgresMnemonStore implements MnemonStore {
         context.entityPairs.length < maxPairs
       ) {
         context.entityPairs.push({
-          entity: String(row.entity),
-          targetId: String(row.target_id),
+          entity: dbString(row.entity, "entity"),
+          targetId: dbString(row.target_id, "target_id"),
         });
       }
     }
@@ -713,18 +717,18 @@ export class PostgresMnemonStore implements MnemonStore {
     if (ids.length === 0) {
       return [];
     }
-    const result = await this.pool.query(
+    const result = await this.pool.query<Record<string, unknown>>(
       `
       SELECT * FROM ${this.s}.edges
       WHERE source_id = ANY($1::uuid[]) OR target_id = ANY($1::uuid[])
       `,
       [ids],
     );
-    return result.rows.map((row) => mapEdgeRow(row as Record<string, unknown>));
+    return result.rows.map((row) => mapEdgeRow(row));
   }
 
   async listKnownEntities(): Promise<string[]> {
-    const result = await this.pool.query(
+    const result = await this.pool.query<Record<string, unknown>>(
       `
       SELECT DISTINCT e AS entity
       FROM ${this.s}.insights AS i,
@@ -732,7 +736,7 @@ export class PostgresMnemonStore implements MnemonStore {
       WHERE i.deleted_at IS NULL
       `,
     );
-    return result.rows.map((row) => String(row.entity));
+    return result.rows.map((row) => dbString(row.entity, "entity"));
   }
 
   async walkRecallGraph(input: {
@@ -767,7 +771,7 @@ export class PostgresMnemonStore implements MnemonStore {
       if (open.length === 0) {
         break;
       }
-      const hop = await this.pool.query(
+      const hop = await this.pool.query<Record<string, unknown>>(
         `
         SELECT s.anchor_id, neigh.id,
                s.score + $1::float8 * COALESCE(($2::jsonb ->> e.edge_type)::float8, 0) * e.weight
@@ -830,8 +834,8 @@ export class PostgresMnemonStore implements MnemonStore {
       .map(([id, row]) => ({ id, score: row.score, via: row.via }));
   }
 
-  async getSetting(key: string): Promise<unknown | undefined> {
-    const result = await this.pool.query(
+  async getSetting(key: string): Promise<unknown> {
+    const result = await this.pool.query<Record<string, unknown>>(
       `SELECT value FROM ${this.s}.settings WHERE key = $1`,
       [key],
     );
@@ -847,7 +851,7 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
 
   async insertInsight(record: NewInsightRecord): Promise<InsightRecord> {
     try {
-      const result = await this.client.query(
+      const result = await this.client.query<Record<string, unknown>>(
         `
         INSERT INTO ${this.s}.insights (
           id, content, normalized_content, content_hash, search_tokens, category, importance,
@@ -874,7 +878,11 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
           record.effectiveImportance,
         ],
       );
-      const inserted = mapInsightRow(result.rows[0] as Record<string, unknown>);
+      const row = result.rows[0];
+      if (!row) {
+        throw new MnemonDatabaseError("insert did not return an insight");
+      }
+      const inserted = mapInsightRow(row);
       inserted.embedding = record.embedding;
       return inserted;
     } catch (error) {
@@ -907,9 +915,7 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
       [unique],
     );
     return new Set(
-      result.rows
-        .filter((row) => row.deleted_at == null)
-        .map((row) => String(row.id)),
+      result.rows.filter((row) => row.deleted_at == null).map((row) => row.id),
     );
   }
 
@@ -942,7 +948,7 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
     const weights = edges.map((e) => e.weight);
     const metas = edges.map((e) => JSON.stringify(e.metadata));
     const created = edges.map((e) => e.createdAt);
-    const result = await this.client.query(
+    const result = await this.client.query<Record<string, unknown>>(
       `
       INSERT INTO ${this.s}.edges (source_id, target_id, edge_type, weight, metadata, created_at)
       SELECT *
@@ -956,7 +962,7 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
       `,
       [sourceIds, targetIds, types, weights, metas, created],
     );
-    return result.rows.map((row) => mapEdgeRow(row as Record<string, unknown>));
+    return result.rows.map((row) => mapEdgeRow(row));
   }
 
   async appendOp(
@@ -983,7 +989,7 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
     model: string,
     at: Date,
   ): Promise<void> {
-    const dim = await this.client.query(
+    const dim = await this.client.query<Record<string, unknown>>(
       `
       WITH ins_dim AS (
         INSERT INTO ${this.s}.settings (key, value, updated_at)

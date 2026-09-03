@@ -17,7 +17,7 @@ export function makeBriefExcerpt(content: string, maxChars: number): string {
     throw new RangeError("maxChars must be a positive integer");
   }
   const flat = flattenWhitespace(content);
-  const points = [...flat];
+  const points = Array.from(flat);
   if (points.length <= maxChars) {
     return flat;
   }

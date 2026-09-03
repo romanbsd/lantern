@@ -41,8 +41,11 @@ export function cosineSimilarity(
   let na = 0;
   let nb = 0;
   for (let i = 0; i < a.length; i++) {
-    const x = a[i]!;
-    const y = b[i]!;
+    const x = a[i];
+    const y = b[i];
+    if (x === undefined || y === undefined) {
+      return 0;
+    }
     if (!Number.isFinite(x) || !Number.isFinite(y)) {
       return 0;
     }

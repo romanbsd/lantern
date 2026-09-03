@@ -34,7 +34,6 @@ function negationMarks(text: string): string {
 export function isSafeDuplicate(
   newContent: string,
   existingContent: string,
-  cosine = 0,
 ): boolean {
   const newTokens = tokenize(newContent);
   const existingTokens = tokenize(existingContent);
@@ -51,7 +50,6 @@ export function isSafeDuplicate(
   if (negationMarks(newContent) !== negationMarks(existingContent)) {
     return false;
   }
-  void cosine;
   return setsEqual(newTokens, existingTokens);
 }
 
@@ -77,9 +75,7 @@ export function classifySafeDuplicate(
   candidates: readonly DuplicateCandidate[],
 ): DuplicateCandidate | undefined {
   for (const candidate of candidates) {
-    if (
-      isSafeDuplicate(newContent, candidate.content, candidate.cosineSimilarity)
-    ) {
+    if (isSafeDuplicate(newContent, candidate.content)) {
       return candidate;
     }
   }

@@ -222,7 +222,11 @@ describe.skipIf(!available)("postgres integration", () => {
       await mnemon.remember({ content: "stable row" });
       await expect(
         (
-          mnemon as unknown as { store: { withTransaction: Function } }
+          mnemon as unknown as {
+            store: {
+              withTransaction<T>(operation: () => Promise<T>): Promise<T>;
+            };
+          }
         ).store.withTransaction(async () => {
           throw new Error("boom");
         }),
@@ -315,10 +319,10 @@ describe.skipIf(!available)("postgres integration", () => {
       });
       const stemmed = await mnemon.search({ query: "where do embeddings run" });
       expect(
-        stemmed.results.some((r) => /Ollama runs/.test(r.insight.content)),
+        stemmed.results.some((r) => r.insight.content.includes("Ollama runs")),
       ).toBe(true);
       expect(
-        stemmed.results.some((r) => /embedding/.test(r.insight.content)),
+        stemmed.results.some((r) => r.insight.content.includes("embedding")),
       ).toBe(true);
       const ops = await mnemon.log({ operation: "remember", limit: 10 });
       expect(ops.length).toBe(2);

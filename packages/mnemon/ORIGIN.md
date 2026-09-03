@@ -24,3 +24,11 @@ process or copied into a production image. Milestone M01 in
 first adds hard tenant namespaces and the Lantern adapter, then enables it.
 Until that slice is complete, PostgreSQL `memory_records` and the existing
 `CompanyMemory` implementation remain the only production memory path.
+
+To verify the original clean checkout without synchronizing from it:
+
+```sh
+./scripts/mnemon.sh origin-check \
+  /home/user/projects/mnemon-cpp/.worktrees/mnemon-ts/mnemon \
+  d2c57d4eaf45c09e8c6f4bca4e6b1314bc0e619b
+```
