@@ -6,6 +6,7 @@ import {
 import {
   createDatabaseClient,
   PostgresAuditStore,
+  PostgresOpenSoulTaskStore,
   PostgresRunStore,
   type DatabaseClient,
 } from "@lantern/db";
@@ -28,6 +29,7 @@ import {
 } from "@lantern/memory";
 import { createAuth } from "./auth.js";
 import { loadConfig } from "./config.js";
+import { OpenSoulTaskService } from "./opensoul-task-service.js";
 
 const logger = createLogger({ service: "lantern-server", level: "info" });
 
@@ -49,6 +51,12 @@ async function main(): Promise<void> {
     { name: "LANTERN_CMS_COMMAND_SECRET", minLength: 32 },
     {
       name: "LANTERN_CMS_COMMAND_PREVIOUS_SECRET",
+      minLength: 32,
+      required: false,
+    },
+    { name: "LANTERN_OPENSOUL_SIGNING_SECRET", minLength: 32 },
+    {
+      name: "LANTERN_OPENSOUL_PREVIOUS_SIGNING_SECRET",
       minLength: 32,
       required: false,
     },
@@ -86,6 +94,13 @@ async function main(): Promise<void> {
       new PostgresRunStore(database.sql),
       runTransport,
     );
+    const openSoulTaskStore = new PostgresOpenSoulTaskStore(database.sql);
+    const openSoulTaskService = new OpenSoulTaskService(
+      openSoulTaskStore,
+      runControl,
+      logger,
+    );
+    await openSoulTaskService.recoverPending();
     const auth = createAuth(database.db, {
       secret: config.authSecret,
       baseUrl: config.publicUrl,
@@ -102,6 +117,10 @@ async function main(): Promise<void> {
       audit,
       payloadCommandSecrets: config.cmsCommandSecrets,
       payloadServiceId: config.cmsServiceId,
+      openSoulTaskStore,
+      openSoulTaskService,
+      openSoulSigningSecrets: config.openSoulSigningSecrets,
+      openSoulServiceId: config.openSoulServiceId,
       memoryProjectionCommands: new MemoryProjectionOperations(
         database.sql,
         memoryBackend,
@@ -209,3 +228,8 @@ await main().catch(async (error: unknown) => {
 export { createApp } from "./app.js";
 export { createAuth, resolveSession } from "./auth.js";
 export { loadConfig } from "./config.js";
+export { OpenSoulTaskService } from "./opensoul-task-service.js";
+export {
+  authenticateOpenSoulRequest,
+  signOpenSoulRequest,
+} from "./opensoul-signature.js";

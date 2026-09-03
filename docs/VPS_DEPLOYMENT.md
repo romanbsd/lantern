@@ -97,6 +97,15 @@ authenticates the Payload process to Lantern; it is not a human login, a
 publishing API key, or a browser-visible variable. Keep port 3210 on loopback
 and do not add `/internal` to the Nginx proxy locations.
 
+Generate a different 32-byte credential for the OpenSoul bridge. Set
+`LANTERN_OPENSOUL_SIGNING_SECRET` and
+`LANTERN_OPENSOUL_SERVICE_ID=opensoul` in the Lantern server and future
+OpenSoul-fork environments. Lantern may temporarily accept the old value as
+`LANTERN_OPENSOUL_PREVIOUS_SIGNING_SECRET` during rotation. OpenSoul is
+currently pinned only as an inspected submodule reference; do not deploy it
+until the Lantern fork adapter and restart E2E test in the
+[OpenSoul adapter guide](opensoul-organizational-adapter.md) are complete.
+
 All secrets accept either `NAME` or `NAME_FILE`, never both. File-backed values
 must be private regular files and are suitable for systemd credentials or a
 secret manager mount. `OPENAI_API_KEY` (or `OPENAI_API_KEY_FILE`) belongs only

@@ -163,6 +163,61 @@ export const applications = pgTable(
     uniqueIndex("applications_opensoul_application_unique")
       .on(table.companyId, table.openSoulApplicationId)
       .where(sql`${table.openSoulApplicationId} IS NOT NULL`),
+    unique("applications_company_id_unique").on(table.companyId, table.id),
+  ],
+);
+
+export const openSoulCompanyBindings = pgTable("opensoul_company_bindings", {
+  companyId: uuid("company_id")
+    .primaryKey()
+    .references(() => companies.id, { onDelete: "cascade" }),
+  openSoulCompanyId: text("opensoul_company_id").notNull().unique(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const openSoulAgentBindings = pgTable(
+  "opensoul_agent_bindings",
+  {
+    companyId: uuid("company_id").notNull(),
+    applicationId: uuid("application_id").notNull(),
+    openSoulAgentId: text("opensoul_agent_id").notNull(),
+    lanternRole: text("lantern_role").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.openSoulAgentId] }),
+    foreignKey({
+      name: "opensoul_agents_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const openSoulRequestNonces = pgTable(
+  "opensoul_request_nonces",
+  {
+    serviceId: text("service_id").notNull(),
+    nonce: uuid("nonce").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.serviceId, table.nonce] }),
+    index("opensoul_request_nonces_expiry_idx").on(table.expiresAt),
   ],
 );
 
@@ -805,6 +860,51 @@ export const agentRuns = pgTable(
       table.createdAt,
     ),
     index("agent_runs_parent_idx").on(table.parentRunId),
+  ],
+);
+
+export const openSoulTasks = pgTable(
+  "opensoul_tasks",
+  {
+    companyId: uuid("company_id").notNull(),
+    applicationId: uuid("application_id").notNull(),
+    openSoulTaskId: text("opensoul_task_id").notNull(),
+    openSoulAgentId: text("opensoul_agent_id").notNull(),
+    runId: uuid("run_id"),
+    requestSha256: text("request_sha256").notNull(),
+    command: jsonb("command").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.companyId, table.openSoulTaskId] }),
+    unique("opensoul_tasks_run_unique").on(table.runId),
+    foreignKey({
+      name: "opensoul_tasks_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "opensoul_tasks_run_fk",
+      columns: [table.applicationId, table.runId],
+      foreignColumns: [agentRuns.applicationId, agentRuns.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "opensoul_tasks_agent_fk",
+      columns: [table.applicationId, table.openSoulAgentId],
+      foreignColumns: [
+        openSoulAgentBindings.applicationId,
+        openSoulAgentBindings.openSoulAgentId,
+      ],
+    }).onDelete("restrict"),
+    index("opensoul_tasks_application_idx").on(
+      table.applicationId,
+      table.updatedAt,
+    ),
   ],
 );
 

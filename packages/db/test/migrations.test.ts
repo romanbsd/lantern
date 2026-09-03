@@ -46,6 +46,19 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines durable OpenSoul bindings, task recovery, and replay protection", async () => {
+    const source = await readFile(
+      new URL("../migrations/0014_opensoul_bridge.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE opensoul_company_bindings");
+    expect(source).toContain("CREATE TABLE opensoul_agent_bindings");
+    expect(source).toContain("CREATE TABLE opensoul_tasks");
+    expect(source).toContain("opensoul_tasks_run_fk");
+    expect(source).toContain("WHERE run_id IS NULL");
+    expect(source).toContain("CREATE TABLE opensoul_request_nonces");
+    expect(source).toContain("PRIMARY KEY (service_id, nonce)");
+  });
   it("defines explicitly scoped integration connections without credential values", async () => {
     const source = await readFile(
       new URL(

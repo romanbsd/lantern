@@ -1,6 +1,6 @@
 # Upstream Assessment
 
-Inspected: 2026-09-02. Re-check revisions and licenses before refreshing any imported material.
+Inspected: 2026-09-03. Re-check revisions and licenses before refreshing any imported material.
 
 ## OpenSoul
 
@@ -9,7 +9,9 @@ Inspected: 2026-09-02. Re-check revisions and licenses before refreshing any imp
 - License: MIT
 - Runtime: Node.js 20+, pnpm workspace, PostgreSQL via Drizzle, server and React/Vite UI.
 - Reusable: authenticated/public deployment mode, Better Auth email/password sessions, tasks, heartbeats, approvals, budgets, audit trails, encrypted secrets, external `DATABASE_URL`.
-- Integration decision: inspected donor rather than a downstream runtime base. Adapt the Better Auth integration with attribution instead of implementing credentials, password hashing, sessions, or OIDC ourselves. OpenSoul's tasks, heartbeats, budget, audit, secret, and dashboard components are candidates for later bounded adoption, but Lantern does not currently claim them as dependencies. Reconcile any future adoption against the pinned revision manually.
+- Current pin: `vendor/opensoul` at `32c1d1cbcb84bffbca39068367ef1ec33daa33c2`.
+- Upstream drift: as verified on 2026-09-03, OpenSoul is now a preconfigured Paperclip marketing distribution. The older assumed `/api/companies/:id/projects` client was removed because it no longer had verified compatibility.
+- Integration decision: the pin is an inspected reference, while Lantern owns a stable signed task anti-corruption boundary. A production deployment still requires a reviewed Lantern-maintained fork with a thin Paperclip/OpenSoul adapter. The fork may use maintained authentication, organization, task, heartbeat, and dashboard facilities, but it cannot become authoritative for Lantern runs, budgets, evidence, policies, approvals, or external actions.
 - Conflict: default quickstart favors embedded PostgreSQL/Docker, while Lantern requires external PostgreSQL and native systemd.
 - Logging observed: Pino and `pino-http`, child-process stdout/stderr callbacks,
   an activity log, and a local pretty-printed file without internal rotation.

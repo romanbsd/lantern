@@ -409,6 +409,18 @@ approval in the fork or leave approval solely in Payload until supported.
 Exit: an OpenSoul task creates queued Lantern work, survives restarts, and never
 executes a model/provider in either HTTP process.
 
+Delivered with one explicit deployment deviation: Lantern pins upstream
+OpenSoul at `32c1d1cbcb84bffbca39068367ef1ec33daa33c2` as the current inspection
+reference because upstream is now a Paperclip distribution; a production
+Lantern-maintained fork does not yet exist. The stable Lantern-side bridge binds
+company/project/agent/task identities, authenticates canonical requests with
+short-lived HMAC signatures and durable nonces, persists a recoverable intent,
+queues only through the atomic run/message/pg-boss path, and reconciles ordered
+progress, terminal result, cost, evidence references, and cancellation. Startup
+recovers unattached intents. Exact-digest approval remains solely in Payload and
+is explicitly identified in every snapshot. The fork adapter and deployment are
+tracked in [the adapter guide](opensoul-organizational-adapter.md).
+
 ## M04 — Unified measurement
 
 Goal: drive decisions with independent normalized product and marketing data.
@@ -897,8 +909,9 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 ## Immediate order
 
-M01 through M03-S02 are delivered. M03-S03 supplies the OpenSoul
-organizational adapter, while M04-S01 unlocks normalized provider collectors.
+M01 through M03-S03 are delivered at the Lantern boundary; the production
+OpenSoul fork/deployment deviation is documented in M03-S03. M04-S01 unlocks
+normalized provider collectors.
 
 At every gate, mark delivered slices, record deviations and evidence, remove
 obsolete work instead of retaining compatibility layers, and choose the next

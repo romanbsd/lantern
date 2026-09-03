@@ -38,6 +38,12 @@ const EnvironmentSchema = z
       .string()
       .regex(/^[a-z][a-z0-9-]{2,63}$/u)
       .default("payload-cms"),
+    LANTERN_OPENSOUL_SIGNING_SECRET: z.string().min(32),
+    LANTERN_OPENSOUL_PREVIOUS_SIGNING_SECRET: z.string().min(32).optional(),
+    LANTERN_OPENSOUL_SERVICE_ID: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{2,63}$/u)
+      .default("opensoul"),
   })
   .loose();
 
@@ -58,6 +64,8 @@ export type ServerConfig = {
   auditRetentionDays: number;
   cmsCommandSecrets: readonly string[];
   cmsServiceId: string;
+  openSoulSigningSecrets: readonly string[];
+  openSoulServiceId: string;
 };
 
 export function loadConfig(
@@ -117,5 +125,12 @@ export function loadConfig(
         : []),
     ],
     cmsServiceId: value.LANTERN_CMS_SERVICE_ID,
+    openSoulSigningSecrets: [
+      value.LANTERN_OPENSOUL_SIGNING_SECRET,
+      ...(value.LANTERN_OPENSOUL_PREVIOUS_SIGNING_SECRET
+        ? [value.LANTERN_OPENSOUL_PREVIOUS_SIGNING_SECRET]
+        : []),
+    ],
+    openSoulServiceId: value.LANTERN_OPENSOUL_SERVICE_ID,
   };
 }

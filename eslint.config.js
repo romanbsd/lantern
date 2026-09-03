@@ -8,6 +8,7 @@ export default tseslint.config(
       "**/coverage/**",
       "**/node_modules/**",
       "**/.next/**",
+      "vendor/**",
       "apps/cms/**",
       "packages/company-model/scripts/**",
       "scripts/*.mjs",

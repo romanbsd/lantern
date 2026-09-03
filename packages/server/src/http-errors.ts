@@ -20,6 +20,9 @@ import {
   IntegrationConnectionConflictError,
   IntegrationConnectionNotFoundError,
   IntegrationConnectionStateError,
+  OpenSoulApplicationNotActiveError,
+  OpenSoulBindingConflictError,
+  OpenSoulTaskNotFoundError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 
@@ -48,7 +51,8 @@ export function classifyHttpError(
   if (
     error instanceof ApplicationConflictError ||
     error instanceof ApplicationHostConflictError ||
-    error instanceof IntegrationConnectionConflictError
+    error instanceof IntegrationConnectionConflictError ||
+    error instanceof OpenSoulBindingConflictError
   ) {
     return knownError(
       error,
@@ -73,7 +77,8 @@ export function classifyHttpError(
     error instanceof ApplicationNotFoundError ||
     error instanceof ExternalActionNotFoundError ||
     error instanceof LifecycleNotFoundError ||
-    error instanceof IntegrationConnectionNotFoundError
+    error instanceof IntegrationConnectionNotFoundError ||
+    error instanceof OpenSoulTaskNotFoundError
   ) {
     return knownError(
       error,
@@ -93,7 +98,8 @@ export function classifyHttpError(
     error instanceof LifecycleReferenceError ||
     error instanceof InvalidExperimentTransitionError ||
     error instanceof InvalidApplicationLifecycleTransitionError ||
-    error instanceof IntegrationConnectionStateError
+    error instanceof IntegrationConnectionStateError ||
+    error instanceof OpenSoulApplicationNotActiveError
   ) {
     return knownError(
       error,
