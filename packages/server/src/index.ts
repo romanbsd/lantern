@@ -16,6 +16,8 @@ import {
   listenHttpServer,
   normalizeError,
   runCleanupSteps,
+  startTelemetry,
+  type TelemetryRuntime,
 } from "@lantern/observability";
 import { createApp } from "./app.js";
 import { materializeSecretEnvironment } from "@lantern/config";
@@ -34,6 +36,7 @@ type ServerResources = {
   runTransport: PgBossAgentTransport;
   server: Server;
   memoryBackend: MnemonDerivedMemoryBackend;
+  telemetry: TelemetryRuntime;
 };
 
 let resources: ServerResources | undefined;
@@ -54,6 +57,16 @@ async function main(): Promise<void> {
   ]);
   const config = loadConfig(environment);
   logger.level = config.logLevel;
+  const telemetry = startTelemetry({
+    service: "lantern-server",
+    environment: config.nodeEnv,
+    metricsHost: config.metricsHost,
+    metricsPort: config.metricsPort,
+    ...(config.otlpTraceEndpoint
+      ? { otlpTraceEndpoint: config.otlpTraceEndpoint }
+      : {}),
+    disabled: config.telemetryDisabled,
+  });
   const database = createDatabaseClient(config.databaseUrl);
   const audit = new PostgresAuditStore(database.sql);
   const runTransport = PgBossAgentTransport.fromConnectionString(
@@ -96,18 +109,24 @@ async function main(): Promise<void> {
     });
     const server = createServer(app);
     await listenHttpServer(server, config.port, config.host);
-    resources = { database, runTransport, server, memoryBackend };
+    resources = { database, runTransport, server, memoryBackend, telemetry };
     logger.info(
       {
         eventType: "server.started",
         host: config.host,
         port: config.port,
         auditRetentionDays: config.auditRetentionDays,
+        metricsUrl: telemetry.metricsUrl,
       },
       "Lantern server listening",
     );
   } catch (error) {
     await runCleanupSteps(logger, [
+      {
+        eventType: "telemetry.shutdown_failed",
+        message: "Failed to stop telemetry after server startup error",
+        run: () => telemetry.shutdown(),
+      },
       {
         eventType: "queue.shutdown_failed",
         message: "Failed to stop queue transport after server startup error",
@@ -138,6 +157,11 @@ async function shutdown(signal: string): Promise<void> {
   const current = resources;
   if (!current) return;
   const failureCount = await runCleanupSteps(logger, [
+    {
+      eventType: "telemetry.shutdown_failed",
+      message: "Telemetry shutdown failed",
+      run: () => current.telemetry.shutdown(),
+    },
     {
       eventType: "server.close_failed",
       message: "HTTP server shutdown failed",

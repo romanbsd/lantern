@@ -15,6 +15,7 @@ export type AgentJob = {
   runId: string;
   retryCount: number;
   retryLimit: number;
+  createdAt?: string;
 };
 
 export type AgentJobHandler = (job: AgentJob) => Promise<void>;

@@ -18,6 +18,8 @@ const baselineSnapshot: DashboardSnapshot = {
     pendingApprovals: 5,
     activeRuns: 3,
     attentionRequired: 2,
+    openAlerts: 1,
+    criticalAlerts: 1,
     pendingProjections: 6,
     deadLetteredProjections: 1,
     monthlyLimitMicros: "2500000000",
@@ -120,6 +122,21 @@ const baselineSnapshot: DashboardSnapshot = {
       requestSha256: "sha256:alpha-asset",
     },
   ],
+  operationalAlerts: [
+    {
+      id: "alert-1",
+      fingerprint: "memory-projection:41:failed",
+      kind: "memory_projection.dead_lettered",
+      severity: "critical",
+      message: "Embedding provider rejected the record",
+      applicationId: "app-1",
+      applicationName: "Alpha",
+      runId: null,
+      occurrenceCount: 3,
+      firstSeenAt: "2026-09-02T09:00:00.000Z",
+      lastSeenAt: "2026-09-02T09:05:00.000Z",
+    },
+  ],
   recentActivity: [
     {
       id: "evt-1",
@@ -157,6 +174,9 @@ describe("DashboardSnapshotView", () => {
     );
 
     expect(html).toContain("Operational snapshot");
+    expect(html).toContain("Operational alerts");
+    expect(html).toContain("Embedding provider rejected the record");
+    expect(html).toContain("CRITICAL");
     expect(html).toContain("Applications / active</dt><dd>2 / 1</dd>");
     expect(html).toContain("Pending approvals</dt><dd>5</dd>");
     expect(html).toContain("Active runs</dt><dd>3</dd>");
@@ -225,6 +245,8 @@ describe("DashboardSnapshotView", () => {
         pendingApprovals: 0,
         activeRuns: 0,
         attentionRequired: 0,
+        openAlerts: 0,
+        criticalAlerts: 0,
         pendingProjections: 0,
         deadLetteredProjections: 0,
         monthlyLimitMicros: "0",
@@ -233,6 +255,7 @@ describe("DashboardSnapshotView", () => {
       },
       applications: [],
       pendingApprovals: [],
+      operationalAlerts: [],
       recentActivity: [],
     };
 

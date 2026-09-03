@@ -2,7 +2,9 @@ import { PgBoss, type Db, type Job } from "pg-boss";
 import type { Run } from "@lantern/company-model";
 import type { Sql } from "postgres";
 import {
+  addTelemetryCounter,
   normalizeError,
+  recordTelemetryHistogram,
   sanitizeForLogging,
   type LanternLogger,
 } from "@lantern/observability";
@@ -25,12 +27,14 @@ export class PgBossAgentTransport implements AgentTransport {
     private readonly logger: LanternLogger,
   ) {
     this.boss.on("error", (error) => {
+      addTelemetryCounter("lantern_queue_internal_errors_total");
       this.logger.error(
         { err: normalizeError(error), eventType: "queue.internal_error" },
         "pg-boss internal error",
       );
     });
     this.boss.on("warning", (warning) => {
+      addTelemetryCounter("lantern_queue_warnings_total");
       this.logger.warn(
         {
           eventType: "queue.warning",
@@ -145,11 +149,21 @@ export class PgBossAgentTransport implements AgentTransport {
           const metadata = (
             await this.boss.findJobs<JobPayload>(AgentRunQueue, { id: job.id })
           )[0];
+          if (metadata?.createdOn) {
+            recordTelemetryHistogram(
+              "lantern_queue_age_milliseconds",
+              Math.max(0, Date.now() - metadata.createdOn.getTime()),
+              { queue: AgentRunQueue },
+            );
+          }
           await handler({
             jobId: job.id,
             runId: job.data.runId,
             retryCount: metadata?.retryCount ?? 0,
             retryLimit: metadata?.retryLimit ?? 0,
+            ...(metadata?.createdOn
+              ? { createdAt: metadata.createdOn.toISOString() }
+              : {}),
           });
         }
       },
@@ -172,10 +186,21 @@ export class PgBossAgentTransport implements AgentTransport {
   }
 
   async health(): Promise<{ ready: boolean; queueDepth: number }> {
-    const [installed, queueDepth] = await Promise.all([
+    const [installed, queueDepth, deadLetters] = await Promise.all([
       this.boss.isInstalled(),
       this.boss.getQueue(AgentRunQueue),
+      this.boss.getQueue(AgentRunDeadLetterQueue),
     ]);
+    recordTelemetryHistogram(
+      "lantern_queue_depth",
+      queueDepth?.readyCount ?? 0,
+      { queue: AgentRunQueue },
+    );
+    recordTelemetryHistogram(
+      "lantern_queue_dead_letters",
+      deadLetters?.readyCount ?? 0,
+      { queue: AgentRunDeadLetterQueue },
+    );
     return {
       ready: installed,
       queueDepth: queueDepth?.readyCount ?? 0,

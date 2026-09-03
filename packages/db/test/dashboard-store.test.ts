@@ -44,6 +44,23 @@ describe("PostgresDashboardStore", () => {
           { pending_projections: 6, dead_lettered_projections: 2 },
         ]);
       }
+      if (strings.join("").includes("FROM operational_alerts alert")) {
+        return Promise.resolve([
+          {
+            id: "aaaaaaaa-1111-4111-8111-111111111111",
+            fingerprint: "external-action:action-1:reconcile",
+            kind: "external_action.reconciliation_required",
+            severity: "critical",
+            message: "Provider outcome is unknown",
+            application_id: "11111111-1111-4111-8111-111111111111",
+            application_name: "Spore",
+            run_id: "22222222-2222-4222-8222-222222222222",
+            occurrence_count: 2,
+            first_seen_at: new Date("2026-09-02T12:01:00Z"),
+            last_seen_at: new Date("2026-09-02T12:04:00Z"),
+          },
+        ]);
+      }
       return Promise.resolve([
         applicationRow({
           name: "Spore",
@@ -76,7 +93,9 @@ describe("PostgresDashboardStore", () => {
       activeApplications: 1,
       pendingApprovals: 2,
       activeRuns: 1,
-      attentionRequired: 3,
+      attentionRequired: 4,
+      openAlerts: 1,
+      criticalAlerts: 1,
       pendingProjections: 6,
       deadLetteredProjections: 2,
       projectionLagSeconds: null,
@@ -137,6 +156,11 @@ describe("PostgresDashboardStore", () => {
       risk: "2",
       requestedAt: "2026-09-02T12:03:00.000Z",
       requestSha256: "a".repeat(64),
+    });
+    expect(snapshot.operationalAlerts[0]).toMatchObject({
+      severity: "critical",
+      occurrenceCount: 2,
+      applicationName: "Spore",
     });
     expect(calls[2]).toEqual([100]);
   });

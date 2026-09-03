@@ -539,6 +539,20 @@ id)` cursor pagination, preventing equal-timestamp rows from being skipped.
 Retention defaults to 180 days and runs daily in the worker; a standalone
 operator script supports maintenance when the worker is unavailable.
 
+The API and worker initialize the shared OpenTelemetry SDK. Hand-written spans
+cover HTTP requests, run execution, model calls, memory projection, and external
+actions; Prometheus instruments queue age/depth/dead letters, request and
+provider latency/errors, model cost, run outcomes, and projection lag. An
+optional OTLP/HTTP exporter is the replaceable trace-collector seam. Trace,
+span, request, correlation, run, application, and job identifiers are added to
+structured logs when available.
+
+`operational_alerts` is current state, distinct from the append-oriented audit
+history. Producers use stable failure fingerprints; PostgreSQL upserts repeated
+occurrences into one open row and Payload presents the row with its application
+or run target. Alert-write failure is logged but cannot mask the primary
+provider, projection, or execution failure.
+
 ## Compromises
 
 - The current operator API and UI remain available while OpenSoul is not yet a
@@ -560,11 +574,13 @@ operator script supports maintenance when the worker is unavailable.
   tables remain authoritative and audit failure is visible as a logged
   `audit.write_failed` event rather than an API error, but a future
   transactional audit/outbox port should remove this dual-write seam.
-- There is no bundled log aggregation/alerting backend. Docker and journald
-  provide bounded local retention and an explicit stdout seam for a VPS-level
-  Vector/Fluent Bit/Promtail deployment. Browser telemetry is also not collected
-  yet; UI failures are surfaced to the operator and corresponding API failures
-  are recorded server-side.
+- There is no bundled metrics, trace, or log collector. Docker and journald
+  provide bounded local log retention, Prometheus endpoints remain private, and
+  OTLP/HTTP plus structured stdout are explicit seams for a VPS-level collector.
+  PostgreSQL provides deduplicated alert state but does not yet deliver paging
+  notifications. Browser telemetry is also not collected yet; UI failures are
+  surfaced to the operator and corresponding API failures are recorded
+  server-side.
 
 ## Future work
 
@@ -590,5 +606,5 @@ domain services.
 
 Operational hardening still includes real-PostgreSQL concurrency tests,
 worker restart/dead-letter drills, backup/restore exercises, resource limits,
-TLS/secret management, external log shipping and alert rules, OpenTelemetry
-metrics/traces, and a clean-checkout VPS acceptance run.
+TLS/secret management, an installed collector, paging delivery and alert rules,
+and a clean-checkout VPS acceptance run.

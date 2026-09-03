@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { RequestHandler } from "express";
 import {
+  addTelemetryCounter,
+  recordTelemetryHistogram,
+  startTelemetrySpan,
   withLogContext,
   type LanternLogger,
   type LogContext,
 } from "@lantern/observability";
 
 const safeRequestId = /^[A-Za-z0-9._:-]{8,128}$/;
-const traceParent = /^00-([a-f0-9]{32})-[a-f0-9]{16}-[a-f0-9]{2}$/i;
+const traceParent = /^00-([a-f0-9]{32})-([a-f0-9]{16})-([a-f0-9]{2})$/i;
 
 export function requestLogging(logger: LanternLogger): RequestHandler {
   return (request, response, next) => {
@@ -18,10 +21,28 @@ export function requestLogging(logger: LanternLogger): RequestHandler {
         ? suppliedRequestId
         : randomUUID();
     const suppliedCorrelationId = request.header("x-correlation-id");
-    const traceId = traceParent.exec(request.header("traceparent") ?? "")?.[1];
+    const incomingTrace = traceParent.exec(request.header("traceparent") ?? "");
+    const incomingTraceId = incomingTrace?.[1];
+    const incomingSpanId = incomingTrace?.[2];
+    const incomingTraceFlags = incomingTrace?.[3];
+    const telemetrySpan = startTelemetrySpan(
+      "lantern.http.request",
+      {
+        "http.request.method": request.method,
+        "url.path": request.path,
+      },
+      incomingTraceId && incomingSpanId && incomingTraceFlags
+        ? {
+            traceId: incomingTraceId,
+            spanId: incomingSpanId,
+            traceFlags: Number.parseInt(incomingTraceFlags, 16),
+          }
+        : undefined,
+    );
     const context: LogContext = {
       requestId,
-      traceId: traceId ?? requestId,
+      traceId: telemetrySpan.traceId ?? incomingTraceId ?? requestId,
+      ...(telemetrySpan.spanId ? { spanId: telemetrySpan.spanId } : {}),
       correlationId:
         suppliedCorrelationId && safeRequestId.test(suppliedCorrelationId)
           ? suppliedCorrelationId
@@ -45,6 +66,22 @@ export function requestLogging(logger: LanternLogger): RequestHandler {
           remoteAddress: request.ip,
           userAgent: request.header("user-agent")?.slice(0, 512),
         };
+        addTelemetryCounter("lantern_http_requests_total", 1, {
+          method: request.method,
+          status_code: response.statusCode,
+        });
+        recordTelemetryHistogram(
+          "lantern_http_request_duration_milliseconds",
+          durationMs,
+          { method: request.method, status_code: response.statusCode },
+        );
+        telemetrySpan.end(
+          aborted || response.statusCode >= 500
+            ? new Error(
+                `HTTP request failed with ${String(response.statusCode)}`,
+              )
+            : undefined,
+        );
         if (aborted || response.statusCode >= 500) {
           logger.error(fields, "HTTP request failed");
         } else if (response.statusCode >= 400) {

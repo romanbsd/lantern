@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
+import { PostgresOperationalAlertStore } from "../src/operational-alert-store.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -53,6 +54,18 @@ if (!databaseUrl) {
     ) VALUES ('33333333-3333-4333-8333-333333333333', ${companyId}, ${applicationId},
       'analyst', 'analytics.read', 'failed', '{}', 'dashboard-failed-run',
       '33333333-3333-4333-8333-333333333333', 'human', 'operator', now())`;
+    const alerts = new PostgresOperationalAlertStore(sql);
+    const alert = {
+      fingerprint: `agent-run:${runId}:failed`,
+      kind: "agent_run.permanent_failure",
+      severity: "error" as const,
+      message: "Provider failed permanently",
+      companyId,
+      applicationId,
+      runId,
+    };
+    await alerts.raise(alert);
+    await alerts.raise(alert);
     await sql`INSERT INTO budget_reservations (
       application_id, id, idempotency_key, request_sha256, agent_run_id,
       agent_id, tool_id, billing_month, estimated_cost_micros,
@@ -127,13 +140,26 @@ if (!databaseUrl) {
       activeApplications: 1,
       pendingApprovals: 1,
       activeRuns: 1,
-      attentionRequired: 2,
+      attentionRequired: 3,
+      openAlerts: 1,
+      criticalAlerts: 0,
       pendingProjections: 1,
       deadLetteredProjections: 0,
+      projectionLagSeconds: expect.any(Number),
+      projectionLatencyMs: null,
+      memoryIndexSize: 0,
+      lastMemoryRebuildAt: null,
       monthlyLimitMicros: "10000000",
       spentMicros: "1500000",
       reservedMicros: "250000",
     });
+    expect(snapshot.operationalAlerts).toEqual([
+      expect.objectContaining({
+        fingerprint: `agent-run:${runId}:failed`,
+        occurrenceCount: 2,
+        applicationName: "Spore",
+      }),
+    ]);
     expect(snapshot.applications[0]).toMatchObject({
       name: "Spore",
       controls: {

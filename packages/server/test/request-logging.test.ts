@@ -37,13 +37,18 @@ describe("requestLogging", () => {
     const { app, lines } = appWithCapturedLogs();
     const response = await request(app)
       .get("/ok?secret=not-logged")
-      .set("x-request-id", "external-request-123");
+      .set("x-request-id", "external-request-123")
+      .set(
+        "traceparent",
+        "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
+      );
     expect(response.header["x-request-id"]).toBe("external-request-123");
     const event = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
     expect(event).toMatchObject({
       level: "info",
       eventType: "http.request.completed",
       requestId: "external-request-123",
+      traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       method: "GET",
       path: "/ok",
       statusCode: 200,

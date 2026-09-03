@@ -1,5 +1,11 @@
 import type { ApplicationId } from "@lantern/contracts";
-import { normalizeError, type LanternLogger } from "@lantern/observability";
+import {
+  addTelemetryCounter,
+  normalizeError,
+  recordTelemetryHistogram,
+  withTelemetrySpan,
+  type LanternLogger,
+} from "@lantern/observability";
 
 export interface OutputValidator<T> {
   parse(value: unknown): T;
@@ -112,6 +118,17 @@ export class StructuredModelExecutor {
   async execute<T>(
     request: StructuredModelRequest<T>,
   ): Promise<StructuredModelResult<T>> {
+    return withTelemetrySpan(
+      "lantern.model.execute",
+      { "gen_ai.request.model": this.dependencies.model },
+      () => this.executeRequest(request),
+    );
+  }
+
+  private async executeRequest<T>(
+    request: StructuredModelRequest<T>,
+  ): Promise<StructuredModelResult<T>> {
+    const startedAt = process.hrtime.bigint();
     await this.dependencies.guard.assertAllowed(request.applicationId);
     const estimatedInput = estimatedTokens(
       `${request.instructions}\n${request.input}`,
@@ -207,6 +224,20 @@ export class StructuredModelExecutor {
         },
         "OpenAI model request completed",
       );
+      addTelemetryCounter("lantern_model_requests_total", 1, {
+        model: this.dependencies.model,
+        outcome: "completed",
+      });
+      recordTelemetryHistogram(
+        "lantern_model_request_duration_milliseconds",
+        Number(process.hrtime.bigint() - startedAt) / 1e6,
+        { model: this.dependencies.model, outcome: "completed" },
+      );
+      recordTelemetryHistogram(
+        "lantern_model_cost_micros",
+        Number(actualCost),
+        { model: this.dependencies.model },
+      );
       return {
         responseId: response.id,
         value,
@@ -255,6 +286,15 @@ export class StructuredModelExecutor {
           reservationId: reservation.reservationId,
         },
         "OpenAI model request failed; budget reservation released",
+      );
+      addTelemetryCounter("lantern_model_requests_total", 1, {
+        model: this.dependencies.model,
+        outcome: "failed",
+      });
+      recordTelemetryHistogram(
+        "lantern_model_request_duration_milliseconds",
+        Number(process.hrtime.bigint() - startedAt) / 1e6,
+        { model: this.dependencies.model, outcome: "failed" },
       );
       throw error;
     }

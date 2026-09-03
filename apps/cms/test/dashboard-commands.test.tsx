@@ -30,6 +30,8 @@ const snapshot: DashboardSnapshot = {
     pendingApprovals: 2,
     activeRuns: 0,
     attentionRequired: 1,
+    openAlerts: 0,
+    criticalAlerts: 0,
     pendingProjections: 0,
     deadLetteredProjections: 0,
     monthlyLimitMicros: "0",
@@ -132,6 +134,7 @@ const snapshot: DashboardSnapshot = {
       requestSha256: null,
     },
   ],
+  operationalAlerts: [],
   recentActivity: [],
 };
 

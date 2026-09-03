@@ -9,6 +9,9 @@ const PositiveBigIntSchema = z
 
 const EnvironmentSchema = z
   .object({
+    NODE_ENV: z
+      .enum(["development", "test", "production"])
+      .default("development"),
     DATABASE_URL: z.url(),
     LANTERN_OPENAI_MODEL: z.string().trim().min(1).default("gpt-5-mini"),
     LANTERN_OPENAI_LARGE_MODEL: z.string().trim().min(1).default("gpt-5.5"),
@@ -23,6 +26,18 @@ const EnvironmentSchema = z
       .max(100_000)
       .default(4_000),
     LANTERN_LOG_LEVEL: z.enum(lanternLogLevels).default("info"),
+    LANTERN_METRICS_HOST: z.string().trim().min(1).default("127.0.0.1"),
+    LANTERN_WORKER_METRICS_PORT: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(65_535)
+      .default(9465),
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.url().optional(),
+    ),
+    OTEL_SDK_DISABLED: z.enum(["true", "false"]).default("false"),
     LANTERN_AUDIT_RETENTION_DAYS: z.coerce
       .number()
       .int()
@@ -98,6 +113,7 @@ const EnvironmentSchema = z
   .loose();
 
 export type WorkerConfig = {
+  nodeEnv: "development" | "test" | "production";
   databaseUrl: string;
   defaultModel: string;
   largeModel: string;
@@ -107,6 +123,10 @@ export type WorkerConfig = {
   largeOutputPrice: bigint;
   maxOutputTokens: number;
   logLevel: LanternLogLevel;
+  metricsHost: string;
+  metricsPort: number;
+  otlpTraceEndpoint?: string;
+  telemetryDisabled: boolean;
   auditRetentionDays: number;
   healthHost: string;
   healthPort: number;
@@ -127,6 +147,7 @@ export function loadWorkerConfig(
 ): WorkerConfig {
   const value = EnvironmentSchema.parse(environment);
   return {
+    nodeEnv: value.NODE_ENV,
     databaseUrl: value.DATABASE_URL,
     defaultModel: value.LANTERN_OPENAI_MODEL,
     largeModel: value.LANTERN_OPENAI_LARGE_MODEL,
@@ -137,6 +158,12 @@ export function loadWorkerConfig(
       value.LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS,
     maxOutputTokens: value.LANTERN_OPENAI_MAX_OUTPUT_TOKENS,
     logLevel: value.LANTERN_LOG_LEVEL,
+    metricsHost: value.LANTERN_METRICS_HOST,
+    metricsPort: value.LANTERN_WORKER_METRICS_PORT,
+    ...(value.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+      ? { otlpTraceEndpoint: value.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT }
+      : {}),
+    telemetryDisabled: value.OTEL_SDK_DISABLED === "true",
     auditRetentionDays: value.LANTERN_AUDIT_RETENTION_DAYS,
     healthHost: value.LANTERN_WORKER_HEALTH_HOST,
     healthPort: value.LANTERN_WORKER_HEALTH_PORT,

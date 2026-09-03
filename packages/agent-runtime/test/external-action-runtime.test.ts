@@ -30,6 +30,7 @@ function harness(attempt = 1) {
     recoverExpiredLeases: vi.fn(async () => 0),
   };
   const registry = new ExternalActionAdapterRegistry();
+  const alerts = { raise: vi.fn(async () => undefined) };
   const runtime = new ExternalActionRuntime(
     store,
     registry,
@@ -40,8 +41,9 @@ function harness(attempt = 1) {
       executionTimeoutMs: 10_000,
       maxAttempts: 3,
     },
+    alerts,
   );
-  return { claim, registry, runtime, store };
+  return { alerts, claim, registry, runtime, store };
 }
 
 describe("ExternalActionRuntime", () => {
@@ -108,7 +110,7 @@ describe("ExternalActionRuntime", () => {
   });
 
   it("moves unknown outcomes to reconciliation instead of retrying", async () => {
-    const { registry, runtime, store } = harness();
+    const { alerts, registry, runtime, store } = harness();
     registry.register("analytics.read", {
       execute: async () => {
         throw new ExternalActionExecutionError(
@@ -127,6 +129,14 @@ describe("ExternalActionRuntime", () => {
       "provider_outcome_unknown",
     );
     expect(store.retry).not.toHaveBeenCalled();
+    expect(alerts.raise).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fingerprint:
+          "external-action:66666666-6666-4666-8666-666666666666:reconcile",
+        kind: "external_action.reconciliation_required",
+        severity: "critical",
+      }),
+    );
   });
 
   it("fails a retryable action after the configured attempt ceiling", async () => {

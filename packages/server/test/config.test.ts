@@ -20,6 +20,9 @@ describe("loadConfig", () => {
       signupEnabled: false,
       trustedOrigins: ["http://localhost:8080"],
       logLevel: "info",
+      metricsHost: "127.0.0.1",
+      metricsPort: 9464,
+      telemetryDisabled: false,
       auditRetentionDays: 180,
       cmsCommandSecrets: [baseEnvironment.LANTERN_CMS_COMMAND_SECRET],
       cmsServiceId: "payload-cms",
@@ -50,12 +53,20 @@ describe("loadConfig", () => {
       LANTERN_PORT: "4321",
       LANTERN_HOST: "0.0.0.0",
       LANTERN_SIGNUP_ENABLED: "true",
+      LANTERN_METRICS_HOST: "0.0.0.0",
+      LANTERN_METRICS_PORT: "9564",
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://collector:4318/v1/traces",
+      OTEL_SDK_DISABLED: "true",
     });
     expect(config).toMatchObject({
       nodeEnv: "test",
       port: 4321,
       host: "0.0.0.0",
       signupEnabled: true,
+      metricsHost: "0.0.0.0",
+      metricsPort: 9564,
+      otlpTraceEndpoint: "http://collector:4318/v1/traces",
+      telemetryDisabled: true,
     });
   });
 

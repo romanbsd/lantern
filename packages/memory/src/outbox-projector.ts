@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { Sql } from "postgres";
-import { normalizeError, type LanternLogger } from "@lantern/observability";
+import {
+  addTelemetryCounter,
+  normalizeError,
+  recordOperationalAlert,
+  recordTelemetryHistogram,
+  resolveOperationalAlert,
+  withTelemetrySpan,
+  type LanternLogger,
+  type OperationalAlertRecorder,
+} from "@lantern/observability";
 import { mapMemoryRow, type MemoryRow } from "./postgres-memory.js";
 import type { DerivedMemoryBackend } from "./types.js";
 
@@ -29,6 +38,11 @@ export interface MemoryOutboxProjectionStore {
     maxAttempts: number,
     delayMs: number,
   ): Promise<void>;
+  health?(): Promise<{
+    pending: number;
+    deadLettered: number;
+    lagSeconds: number | null;
+  }>;
 }
 
 type TaskRow = {
@@ -133,6 +147,35 @@ export class PostgresMemoryOutboxStore {
     if (!rows[0])
       throw new Error(`Memory outbox lease is stale: ${String(id)}`);
   }
+
+  async health(): Promise<{
+    pending: number;
+    deadLettered: number;
+    lagSeconds: number | null;
+  }> {
+    const [row] = await this.sql<
+      Array<{
+        pending: number;
+        dead_lettered: number;
+        lag_seconds: number | null;
+      }>
+    >`
+      SELECT count(*) FILTER (
+               WHERE processed_at IS NULL AND dead_lettered_at IS NULL
+             )::int AS pending,
+             count(*) FILTER (WHERE dead_lettered_at IS NOT NULL)::int
+               AS dead_lettered,
+             extract(epoch FROM now() - min(created_at) FILTER (
+               WHERE processed_at IS NULL AND dead_lettered_at IS NULL
+             ))::float8 AS lag_seconds
+        FROM memory_outbox
+    `;
+    return {
+      pending: row?.pending ?? 0,
+      deadLettered: row?.dead_lettered ?? 0,
+      lagSeconds: row?.lag_seconds ?? null,
+    };
+  }
 }
 
 export class MemoryOutboxProjector {
@@ -150,6 +193,7 @@ export class MemoryOutboxProjector {
       batchSize: number;
       maxAttempts: number;
     },
+    private readonly alerts?: OperationalAlertRecorder,
   ) {}
 
   start(): void {
@@ -183,7 +227,34 @@ export class MemoryOutboxProjector {
         this.options.batchSize,
         this.options.leaseDurationMs,
       );
-      for (const task of tasks) await this.process(task);
+      for (const task of tasks) {
+        await withTelemetrySpan(
+          "lantern.memory.project",
+          { "lantern.memory.operation": task.operation },
+          () => this.process(task),
+        );
+      }
+      recordTelemetryHistogram(
+        "lantern_memory_projection_batch_size",
+        tasks.length,
+      );
+      if (this.store.health) {
+        const health = await this.store.health();
+        recordTelemetryHistogram(
+          "lantern_memory_projection_pending",
+          health.pending,
+        );
+        recordTelemetryHistogram(
+          "lantern_memory_projection_dead_lettered",
+          health.deadLettered,
+        );
+        if (health.lagSeconds !== null) {
+          recordTelemetryHistogram(
+            "lantern_memory_projection_lag_seconds",
+            health.lagSeconds,
+          );
+        }
+      }
       return tasks.length;
     } finally {
       this.draining = false;
@@ -191,6 +262,7 @@ export class MemoryOutboxProjector {
   }
 
   private async process(task: MemoryOutboxTask): Promise<void> {
+    const startedAt = process.hrtime.bigint();
     try {
       if (task.operation === "invalidate") {
         if (!task.memoryId) throw new Error("Invalidate task has no memory ID");
@@ -216,6 +288,15 @@ export class MemoryOutboxProjector {
         for (const record of records) await this.backend.index(record);
       }
       await this.store.acknowledge(task.id, this.workerId);
+      await resolveOperationalAlert(
+        this.alerts,
+        this.logger,
+        `memory-projection:${String(task.id)}:failed`,
+      );
+      addTelemetryCounter("lantern_memory_projections_total", 1, {
+        operation: task.operation,
+        outcome: "succeeded",
+      });
     } catch (error) {
       await this.store.reject(
         task.id,
@@ -233,6 +314,33 @@ export class MemoryOutboxProjector {
           outboxId: task.id,
         },
         "Memory projection failed",
+      );
+      const deadLettered = task.attemptCount + 1 >= this.options.maxAttempts;
+      addTelemetryCounter("lantern_memory_projections_total", 1, {
+        operation: task.operation,
+        outcome: deadLettered ? "dead_lettered" : "retry",
+      });
+      await recordOperationalAlert(this.alerts, this.logger, {
+        fingerprint: `memory-projection:${String(task.id)}:failed`,
+        kind: deadLettered
+          ? "memory_projection.dead_lettered"
+          : "memory_projection.retrying",
+        severity: deadLettered ? "critical" : "warning",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unknown memory projection failure",
+        details: {
+          outboxId: task.id,
+          operation: task.operation,
+          attempt: task.attemptCount + 1,
+        },
+      });
+    } finally {
+      recordTelemetryHistogram(
+        "lantern_memory_projection_duration_milliseconds",
+        Number(process.hrtime.bigint() - startedAt) / 1e6,
+        { operation: task.operation },
       );
     }
   }

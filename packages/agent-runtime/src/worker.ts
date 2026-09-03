@@ -9,6 +9,7 @@ import {
   PostgresAuditStore,
   PostgresRunStore,
   PostgresExternalActionStore,
+  PostgresOperationalAlertStore,
   type DatabaseClient,
 } from "@lantern/db";
 import {
@@ -19,7 +20,9 @@ import {
   listenHttpServer,
   normalizeError,
   runCleanupSteps,
+  startTelemetry,
   type LanternLogger,
+  type TelemetryRuntime,
 } from "@lantern/observability";
 import {
   MemoryOutboxProjector,
@@ -50,6 +53,7 @@ type WorkerResources = {
   actionRuntime: ExternalActionRuntime;
   memoryProjector: MemoryOutboxProjector;
   memoryBackend: MnemonDerivedMemoryBackend;
+  telemetry: TelemetryRuntime;
 };
 
 let resources: WorkerResources | undefined;
@@ -65,9 +69,20 @@ async function main(): Promise<void> {
   ]);
   const config = loadWorkerConfig(environment);
   logger.level = config.logLevel;
+  const telemetry = startTelemetry({
+    service: "lantern-worker",
+    environment: config.nodeEnv,
+    metricsHost: config.metricsHost,
+    metricsPort: config.metricsPort,
+    ...(config.otlpTraceEndpoint
+      ? { otlpTraceEndpoint: config.otlpTraceEndpoint }
+      : {}),
+    disabled: config.telemetryDisabled,
+  });
 
   const database = createDatabaseClient(config.databaseUrl);
   const audit = new PostgresAuditStore(database.sql);
+  const alerts = new PostgresOperationalAlertStore(database.sql);
   const transport = PgBossAgentTransport.fromConnectionString(
     config.databaseUrl,
     logger.child({ component: "pg-boss" }),
@@ -82,6 +97,7 @@ async function main(): Promise<void> {
       logger: logger.child({ component: "audit" }),
       service: "lantern-worker",
     }),
+    alerts,
   );
   const memoryBackend = new MnemonDerivedMemoryBackend(
     mnemonBackendOptionsFromEnv(
@@ -99,6 +115,7 @@ async function main(): Promise<void> {
       batchSize: config.memoryProjectorBatchSize,
       maxAttempts: config.memoryProjectorMaxAttempts,
     },
+    alerts,
   );
   const companyMemory = new RankedCompanyMemory(
     new PostgresCompanyMemory(database.sql),
@@ -115,6 +132,7 @@ async function main(): Promise<void> {
       executionTimeoutMs: config.externalActionTimeoutMs,
       maxAttempts: config.externalActionMaxAttempts,
     },
+    alerts,
   );
   // Make partial startup resources visible to the shared shutdown path.
   resources = {
@@ -123,6 +141,7 @@ async function main(): Promise<void> {
     actionRuntime,
     memoryProjector,
     memoryBackend,
+    telemetry,
   };
   registerMarketingCapabilities(
     runtime,
@@ -215,6 +234,7 @@ async function main(): Promise<void> {
       auditRetentionDays: config.auditRetentionDays,
       externalActionAdapterCount: 0,
       pageSpeedConfigured: config.pageSpeedApiKey !== undefined,
+      metricsUrl: telemetry.metricsUrl,
     },
     "Lantern agent worker started",
   );
@@ -274,6 +294,11 @@ async function shutdown(signal: string): Promise<void> {
           },
         ]
       : []),
+    {
+      eventType: "telemetry.shutdown_failed",
+      message: "Worker telemetry shutdown failed",
+      run: () => current.telemetry.shutdown(),
+    },
     {
       eventType: "worker.runtime_stop_failed",
       message: "Agent runtime shutdown failed",

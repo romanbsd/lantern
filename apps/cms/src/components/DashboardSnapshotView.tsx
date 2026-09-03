@@ -112,6 +112,12 @@ export function DashboardSnapshotView({
             <dd>{snapshot.summary.attentionRequired}</dd>
           </div>
           <div>
+            <dt>Open alerts / critical</dt>
+            <dd>
+              {snapshot.summary.openAlerts} / {snapshot.summary.criticalAlerts}
+            </dd>
+          </div>
+          <div>
             <dt>Pending projections</dt>
             <dd>{snapshot.summary.pendingProjections}</dd>
           </div>
@@ -160,6 +166,50 @@ export function DashboardSnapshotView({
             <dd>${formatMicrosAsUsd(snapshot.summary.reservedMicros)}</dd>
           </div>
         </dl>
+      </section>
+
+      <section
+        aria-labelledby="snapshot-alerts"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-alerts">Operational alerts</h2>
+        {snapshot.operationalAlerts.length === 0 ? (
+          <p role="status" className="dashboard-snapshot__empty">
+            No open operational alerts.
+          </p>
+        ) : (
+          <div className="dashboard-snapshot__table-wrap">
+            <table className="dashboard-snapshot__applications">
+              <thead>
+                <tr>
+                  <th scope="col">Severity</th>
+                  <th scope="col">Application</th>
+                  <th scope="col">Failure</th>
+                  <th scope="col">Occurrences</th>
+                  <th scope="col">Last seen</th>
+                  <th scope="col">Trace target</th>
+                </tr>
+              </thead>
+              <tbody>
+                {snapshot.operationalAlerts.map((alert) => (
+                  <tr key={alert.id}>
+                    <td>{alert.severity.toUpperCase()}</td>
+                    <td>{alert.applicationName ?? "Platform"}</td>
+                    <td>
+                      <p>{alert.message}</p>
+                      <p className="dashboard-snapshot__muted">{alert.kind}</p>
+                    </td>
+                    <td>{alert.occurrenceCount}</td>
+                    <td>{formatIso(alert.lastSeenAt)}</td>
+                    <td>
+                      {alert.runId ? `Run ${alert.runId}` : alert.fingerprint}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <section

@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 export type LogContext = {
   requestId?: string;
   traceId?: string;
+  spanId?: string;
   correlationId?: string;
   companyId?: string;
   applicationId?: string;

@@ -58,9 +58,18 @@ Runtime diagnostics and audit events are intentionally separate: a PostgreSQL
 outage must still be visible in Docker or journald logs, without recursively
 trying to write the database error back to PostgreSQL.
 
+The API and worker also expose Prometheus metrics on private listeners
+(`127.0.0.1:9464/metrics` and `127.0.0.1:9465/metrics` by default). Set
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to send traces to any OTLP/HTTP collector;
+set `OTEL_SDK_DISABLED=true` only for a deliberately uninstrumented runtime.
+Repeated terminal failures are deduplicated in PostgreSQL by fingerprint and
+shown as open operational alerts in Payload. Audit events remain the immutable
+history; alerts represent current operator work.
+
 Payload is the human dashboard, but not the operational source of truth. It
 reads application status, controls, budgets, runs, approvals, external actions,
-evidence, lifecycle opportunities/hypotheses/experiments/learnings, memory, and
+evidence, lifecycle opportunities/hypotheses/experiments/learnings, memory,
+open operational alerts, and
 recent audit activity from Lantern PostgreSQL through
 `LANTERN_DATABASE_URL`; Payload PostgreSQL stores its users and authored
 content. The supplied Compose topology provisions this as the SELECT-only
