@@ -2,3 +2,4 @@ export * from "./policy.js";
 export * from "./postgres-memory.js";
 export * from "./types.js";
 export * from "./outbox-projector.js";
+export * from "./mnemon-backend.js";

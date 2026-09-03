@@ -36,15 +36,39 @@ describe("MemoryOutboxProjector", () => {
     expect(store.reject).not.toHaveBeenCalled();
   });
 
-  it("removes invalidated memory without reloading its content", async () => {
+  it("removes invalidated memory in its canonical namespace", async () => {
     const task = outboxTask("invalidate");
-    const { backend, store } = harness(task, []);
+    const record = memoryRecord();
+    const { backend, store } = harness(task, [record]);
     const projector = createProjector(store, backend);
 
     await projector.drain();
 
-    expect(backend.remove).toHaveBeenCalledWith(task.memoryId);
-    expect(store.records).not.toHaveBeenCalled();
+    expect(backend.remove).toHaveBeenCalledWith(record);
+    expect(store.records).toHaveBeenCalledWith(task);
+  });
+
+  it("removes the previous record before projecting a superseding record", async () => {
+    const previous = memoryRecord();
+    const replacement = {
+      ...memoryRecord(),
+      id: "77777777-7777-4777-8777-777777777777",
+      supersedesId: previous.id,
+    };
+    const task = {
+      ...outboxTask("supersede"),
+      memoryId: replacement.id,
+      payload: { previousId: previous.id },
+    };
+    const { backend, store } = harness(task, [replacement]);
+    vi.mocked(store.records).mockImplementation(async (requested) =>
+      requested.memoryId === previous.id ? [previous] : [replacement],
+    );
+
+    await createProjector(store, backend).drain();
+
+    expect(backend.remove).toHaveBeenCalledWith(previous);
+    expect(backend.index).toHaveBeenCalledWith(replacement);
   });
 
   it("retains failed work for retry instead of acknowledging it", async () => {
@@ -120,6 +144,7 @@ function harness(task: MemoryOutboxTask, records: readonly MemoryRecord[]) {
     recall: vi.fn(async () => []),
     reflect: vi.fn(async () => ""),
     health: vi.fn(async () => ({ ready: true })),
+    close: vi.fn(async () => undefined),
   };
   return { backend, store };
 }

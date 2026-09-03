@@ -219,13 +219,22 @@ importers:
       '@lantern/company-model':
         specifier: workspace:*
         version: link:../company-model
+      '@lantern/mnemon':
+        specifier: workspace:*
+        version: link:../mnemon
       '@lantern/observability':
         specifier: workspace:*
         version: link:../observability
+      pg:
+        specifier: ^8.23.0
+        version: 8.23.0
       postgres:
         specifier: ^3.4.9
         version: 3.4.9
     devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
       typescript:
         specifier: ^6.0.3
         version: 6.0.3

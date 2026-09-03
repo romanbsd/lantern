@@ -249,6 +249,59 @@ describe.skipIf(!available)("postgres integration", () => {
     });
   });
 
+  it("idempotently upserts and revives caller-managed insights", async () => {
+    await withMnemon({ clock }, async (mnemon, { pool, schema }) => {
+      const id = randomUUID();
+      const first = await mnemon.upsert({
+        id,
+        content: "Canonical lifecycle learning",
+        category: "fact",
+        metadata: { confidence: 0.8, evidenceIds: [randomUUID()] },
+      });
+      const replay = await mnemon.upsert({
+        id,
+        content: "Canonical lifecycle learning",
+        category: "fact",
+        metadata: { confidence: 0.8, evidenceIds: first.metadata.evidenceIds },
+      });
+      expect(replay).toMatchObject({ id, metadata: first.metadata });
+
+      const sameContent = await mnemon.upsert({
+        id: randomUUID(),
+        content: "Canonical lifecycle learning",
+      });
+      expect(sameContent.id).not.toBe(id);
+      const ordinary = await mnemon.remember({
+        content: "Canonical lifecycle learning",
+      });
+      expect(ordinary.action).toBe("added");
+      await expect(
+        mnemon.remember({ content: "Canonical lifecycle learning" }),
+      ).resolves.toMatchObject({
+        action: "skipped",
+        duplicateOf: ordinary.insight.id,
+      });
+
+      await mnemon.forget(id);
+      expect(await mnemon.get(id)).toBeNull();
+      await mnemon.upsert({
+        id,
+        content: "Canonical lifecycle learning",
+        metadata: first.metadata,
+      });
+      expect(await mnemon.get(id)).toMatchObject({
+        id,
+        metadata: first.metadata,
+      });
+
+      const rows = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM "${schema}".insights WHERE namespace = $1 AND id = $2`,
+        ["test-application", id],
+      );
+      expect(rows.rows[0]?.count).toBe(1);
+    });
+  });
+
   it("does not discard extensions or corrections", async () => {
     await withMnemon({ clock }, async (mnemon) => {
       const base = await mnemon.remember({

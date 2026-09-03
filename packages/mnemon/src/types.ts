@@ -31,6 +31,7 @@ export interface Insight {
   tags: string[];
   entities: string[];
   source: string;
+  metadata: Record<string, unknown>;
   accessCount: number;
   storedAt: string;
   createdAt: string;
@@ -56,6 +57,15 @@ export interface RememberInput {
   source?: string;
   createdAt?: string;
   deduplicate?: boolean;
+}
+
+/** A caller-owned record projected into Mnemon under a stable UUID. */
+export interface ManagedInsightInput extends Omit<
+  RememberInput,
+  "deduplicate"
+> {
+  id: string;
+  metadata?: Record<string, unknown>;
 }
 
 export interface SimilarMemory {
@@ -196,6 +206,7 @@ export interface RelatedInsight extends Insight {
 export interface Mnemon {
   initialize(): Promise<void>;
   remember(input: RememberInput): Promise<RememberResult>;
+  upsert(input: ManagedInsightInput): Promise<Insight>;
   recall(input: RecallInput): Promise<RecallResult>;
   link(input: LinkInput): Promise<Edge>;
   related(

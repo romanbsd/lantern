@@ -4,7 +4,7 @@ import { quoteIdent } from "../config.js";
 import { MnemonConfigurationError } from "../errors.js";
 import { wrapDatabaseError, withTransaction } from "./transaction.js";
 
-export const MIGRATION_VERSION = 2;
+export const MIGRATION_VERSION = 3;
 
 export async function runMigrations(
   pool: Pool,
@@ -71,6 +71,9 @@ export async function runMigrations(
           entities              jsonb NOT NULL DEFAULT '[]'::jsonb
                                 CHECK (jsonb_typeof(entities) = 'array'),
           source                text NOT NULL,
+          metadata              jsonb NOT NULL DEFAULT '{}'::jsonb
+                                CHECK (jsonb_typeof(metadata) = 'object'),
+          managed               boolean NOT NULL DEFAULT false,
           access_count          integer NOT NULL DEFAULT 0 CHECK (access_count >= 0),
           stored_at             timestamptz NOT NULL DEFAULT clock_timestamp(),
           created_at            timestamptz NOT NULL,
@@ -126,7 +129,7 @@ export async function runMigrations(
       `
       CREATE UNIQUE INDEX IF NOT EXISTS insights_active_content_hash_uq
           ON ${s}.insights (namespace, content_hash)
-          WHERE deleted_at IS NULL
+          WHERE deleted_at IS NULL AND managed = false
     `,
       `
       CREATE INDEX IF NOT EXISTS insights_active_created_idx

@@ -337,14 +337,22 @@ flowchart LR
   memory --> agent[Bounded agent context]
 ```
 
-The in-house TypeScript Mnemon package is the selected derived backend. It now
-requires a hard application/company namespace for every instance and enforces
-that namespace in storage, retrieval, mutation, and graph foreign keys; its
-free-form `source` filter is only a within-namespace content filter. Mnemon
-remains inactive until the derived adapter and projector are implemented. Its
-index may be discarded and rebuilt from PostgreSQL, business entities do not
-depend on Mnemon-native IDs, and a Mnemon outage must not corrupt operational
-history.
+The in-house TypeScript Mnemon package is the selected derived backend.
+`MnemonDerivedMemoryBackend` derives a hard namespace only from canonical
+company/application UUIDs and maps each authoritative memory UUID directly to
+one managed Mnemon insight. Class, sensitivity, confidence, evidence IDs,
+provenance, validity, and tracing metadata travel with the projection. Managed
+upserts and soft deletion make retain, supersede, invalidate, rebuild, and
+complete outbox replay idempotent. Normal Mnemon memories retain their separate
+content-deduplication semantics.
+
+Every storage, retrieval, mutation, and graph query is namespace-bound;
+free-form `source` remains only a within-namespace content filter. Embeddings
+are optional. A configured embedding service has bounded timeouts and can
+degrade to keyword/entity/graph retrieval with a structured warning. The index
+may be discarded and rebuilt from PostgreSQL, and business entities do not
+depend on Mnemon state. Production recall still waits for the next slice's
+authoritative hydration and policy filter.
 
 ## Integration adapters
 
@@ -417,8 +425,9 @@ stateDiagram-v2
 `company_events` and `memory_outbox` now use lease-safe `SKIP LOCKED` claims,
 bounded exponential retry, and durable dead-letter timestamps. Projectors
 acknowledge only after their handler or derived-memory backend succeeds.
-Unsupported company-event types are never claimed. The Mnemon backend is not
-enabled in the production worker until its tenant-safe adapter is complete.
+Unsupported company-event types are never claimed. The Mnemon adapter is
+complete, but it is not enabled in the production worker until scoped recall,
+authoritative hydration, and operator health controls land in M01-S04.
 
 No model output, OpenSoul task, or role pack is authority to spend, publish,
 message users, modify a store listing, or release software.
@@ -526,8 +535,8 @@ operator script supports maintenance when the worker is unavailable.
   XMPP for organization-wide peer discovery. The transport port preserves the
   seam.
 - PostgreSQL reflection currently returns source records without model
-  synthesis. Mnemon recall waits for its tenant-safe adapter and outbox
-  integration.
+  synthesis. Mnemon outbox projection is implemented, but agent recall still
+  uses PostgreSQL until ranked IDs are rehydrated and re-authorized.
 - Only marketing model capabilities plus the PageSpeed evidence collector are
   registered. Public channel writes and
   the full engineering/review/testing company remain policy-gated future work.
@@ -544,8 +553,8 @@ operator script supports maintenance when the worker is unavailable.
 
 ## Future work
 
-Near-term work is to add hard tenant scoping and derived recall to the in-house
-Mnemon package, then pin a Lantern OpenSoul fork, implement its signed service
+Near-term work is to activate scoped Mnemon recall with PostgreSQL hydration,
+projection operations, and consistency health, then pin a Lantern OpenSoul fork, implement its signed service
 adapter and exact-digest approval type, and add Payload, store/Fastlane,
 lifecycle, and social-export adapters with contract and reconciliation tests.
 The dependency-ordered slices are in the
