@@ -1,9 +1,5 @@
 export class MnemonError extends Error {
   override readonly name: string = "MnemonError";
-
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-  }
 }
 
 export class MnemonValidationError extends MnemonError {

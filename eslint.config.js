@@ -11,9 +11,6 @@ export default tseslint.config(
       "apps/cms/**",
       "packages/company-model/scripts/**",
       "packages/company-model/src/generated.ts",
-      // Imported in-house Mnemon is typechecked and tested now; M01-S01 aligns
-      // its inherited style rules before it joins the root lint gate.
-      "packages/mnemon/**",
       "eslint.config.js",
     ],
   },
@@ -46,6 +43,15 @@ export default tseslint.config(
       "@typescript-eslint/no-unnecessary-type-assertion": "off",
       "@typescript-eslint/require-await": "off",
       "@typescript-eslint/no-deprecated": "off",
+    },
+  },
+  {
+    files: ["packages/mnemon/**/*.ts"],
+    rules: {
+      "@typescript-eslint/restrict-template-expressions": [
+        "error",
+        { allowNumber: true },
+      ],
     },
   },
 );

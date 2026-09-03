@@ -2,6 +2,8 @@
 
 Status: approved direction; implementation roadmap as of 2026-09-03
 
+Delivery: M01-S01 complete; M01-S02 is the next implementation slice.
+
 This is the execution roadmap from Lantern's current foundation to autonomous
 promotion and lifecycle management for any number of mobile applications.
 Spore and Mycologist are the first production applications, but neither is
@@ -195,14 +197,17 @@ contract.
 
 ### M01-S01 — Import, own, and prove the baseline
 
-Build: maintain the copied source in the in-house `packages/mnemon` workspace
-package; retain origin revision and license for provenance, not update
-authority; add root scripts for its build, unit, and PostgreSQL tests; keep it
-outside production images until enabled. The owned source and provenance file
-ship with this roadmap; script integration is the remaining implementation.
+Implemented: the copied source is an in-house `packages/mnemon` workspace
+package; its recorded origin revision and retained license establish provenance,
+not update authority. `scripts/mnemon.sh` provides focused build, typecheck,
+unit, PostgreSQL integration, parity, and fail-closed origin checks. Root build,
+typecheck, lint, formatting, and test gates include the owned source, while it
+remains outside production images until explicitly enabled.
 
-Exit: a clean checkout reproduces tests and contains no copied dependencies,
-caches, generated `dist`, standalone Compose stack, or second lockfile.
+Exit met: a clean checkout reproduces the build and tests and contains no
+copied dependencies, caches, generated `dist`, standalone Compose stack, or
+second lockfile. The PostgreSQL suite passes against an isolated pgvector
+database; embedding-provider parity remains an explicit optional gate.
 
 ### M01-S02 — Add hard namespaces to in-house Mnemon
 

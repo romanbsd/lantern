@@ -4,8 +4,12 @@ export function minMaxNormalize(values: readonly number[]): number[] {
   if (values.length === 0) {
     return [];
   }
-  let min = values[0]!;
-  let max = values[0]!;
+  const first = values[0];
+  if (first === undefined) {
+    return [];
+  }
+  let min = first;
+  let max = first;
   for (const v of values) {
     if (v < min) min = v;
     if (v > max) max = v;
@@ -100,7 +104,7 @@ export function causalTopologicalOrder<T extends { id: string; score: number }>(
   }
   for (const e of causalEdges) {
     if (ids.has(e.sourceId) && ids.has(e.targetId)) {
-      adj.get(e.sourceId)!.push(e.targetId);
+      adj.get(e.sourceId)?.push(e.targetId);
       indeg.set(e.targetId, (indeg.get(e.targetId) ?? 0) + 1);
     }
   }
@@ -112,14 +116,19 @@ export function causalTopologicalOrder<T extends { id: string; score: number }>(
   const remaining = new Map(indeg);
 
   while (ready.length > 0) {
-    const next = ready.shift()!;
+    const next = ready.shift();
+    if (!next) {
+      break;
+    }
     ordered.push(next);
     for (const tgt of adj.get(next.id) ?? []) {
       const d = (remaining.get(tgt) ?? 0) - 1;
       remaining.set(tgt, d);
       if (d === 0) {
-        const node = byId.get(tgt)!;
-        ready.push(node);
+        const node = byId.get(tgt);
+        if (node) {
+          ready.push(node);
+        }
         ready.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
       }
     }

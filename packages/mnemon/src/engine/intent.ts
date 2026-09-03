@@ -11,7 +11,9 @@ function countTerm(haystack: string, term: string): number {
   if (term.length === 0) {
     return 0;
   }
-  if (/[^\u0000-\u007f]/u.test(term)) {
+  if (
+    Array.from(term).some((character) => (character.codePointAt(0) ?? 0) > 0x7f)
+  ) {
     let count = 0;
     let pos = 0;
     while (pos <= haystack.length - term.length) {

@@ -10,10 +10,13 @@ function isLetterOrDigit(ch: string): boolean {
 
 function flushCjk(buf: string[], tokens: Set<string>): void {
   if (buf.length === 1) {
-    tokens.add(buf[0]!);
+    const token = buf[0];
+    if (token) tokens.add(token);
   } else if (buf.length >= 2) {
     for (let i = 0; i + 1 < buf.length; i++) {
-      tokens.add(buf[i]! + buf[i + 1]!);
+      const first = buf[i];
+      const second = buf[i + 1];
+      if (first && second) tokens.add(first + second);
     }
   }
   buf.length = 0;

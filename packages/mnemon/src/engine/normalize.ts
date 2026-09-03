@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 export function codePointLength(value: string): number {
-  return [...value].length;
+  return Array.from(value).length;
 }
 
 export function normalizeContent(content: string): string {
