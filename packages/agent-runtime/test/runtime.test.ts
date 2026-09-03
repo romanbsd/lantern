@@ -304,7 +304,14 @@ describe("agent worker runtime", () => {
     const store = new MemoryRunStore();
     store.run = sampleRun();
     const transport = new FakeTransport();
-    const worker = new AgentWorkerRuntime(store, transport);
+    const alerts = { raise: vi.fn(async () => undefined) };
+    const worker = new AgentWorkerRuntime(
+      store,
+      transport,
+      undefined,
+      undefined,
+      alerts,
+    );
     worker.register("marketing.plan", async () => {
       throw new Error("provider unavailable");
     });
@@ -321,6 +328,14 @@ describe("agent worker runtime", () => {
       status: "dead_letter",
       error: { code: "agent_execution_failed", retryable: false },
     });
+    expect(alerts.raise).toHaveBeenCalledTimes(1);
+    expect(alerts.raise).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fingerprint: `agent-run:${runId}:failed`,
+        kind: "agent_run.permanent_failure",
+        applicationId,
+      }),
+    );
   });
 
   it("fails unknown capabilities without executing arbitrary work", async () => {

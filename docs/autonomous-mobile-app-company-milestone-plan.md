@@ -305,6 +305,20 @@ collector while retaining bounded rotation/journald; link alerts to Payload.
 Exit: controlled model, poisoned-job, projector, and budget failures each yield
 correlated logs, metrics, dashboard state, and one non-duplicated alert.
 
+Implemented: the API and worker initialize OpenTelemetry with private
+Prometheus listeners and an optional OTLP/HTTP trace exporter. HTTP, pg-boss,
+agent runs, model execution, memory projection, and external actions report
+correlated spans and bounded-cardinality metrics. Stable fingerprints upsert
+terminal run failures, external-action reconciliation gaps, and projection
+failures into searchable PostgreSQL alert state; Payload shows open/critical
+totals and actionable run/application context without replacing the audit log.
+
+Exit met: focused unit and real-PostgreSQL-gated tests cover configuration,
+error preservation, failure-path alert production, fingerprint deduplication,
+occurrence counts, dashboard mapping, and alert rendering. Structured stdout
+remains the canonical log stream with Docker/journald rotation; collector and
+paging products remain replaceable deployment choices.
+
 ### M02-S03 — Backup, restore, and crash recovery
 
 Build: automate encrypted PostgreSQL backup/validation/isolated restore; verify
@@ -839,8 +853,8 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 ## Immediate order
 
-M01 and M02-S01 are delivered. Continue with M02-S02 telemetry and actionable
-alerts, then complete the remaining M02 recovery/deployment gates and M03
+M01 through M02-S02 are delivered. Continue with M02-S03 backup, restore, and
+crash recovery, then complete M03
 onboarding before adding live credentials. M04-S01 then unlocks the provider
 collectors.
 

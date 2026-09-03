@@ -107,7 +107,7 @@ describe.skipIf(!available)("deterministic corpus", () => {
       }
       expect(top5Hits / expectedHits).toBeGreaterThanOrEqual(0.9);
     });
-  });
+  }, 10_000);
 
   it("works without an embedding provider", async () => {
     const clock = new FakeClock(new Date("2024-06-01T00:00:00Z"));

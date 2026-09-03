@@ -163,6 +163,19 @@ HTTP 5xx, dead-letter, queue warning, model failure, and publication failure
 event types. PostgreSQL audit search complements operational logs; it does not
 replace them, so database outages remain diagnosable.
 
+Lantern exposes Prometheus metrics separately from its public HTTP and health
+ports. Keep `LANTERN_METRICS_HOST=127.0.0.1`, use port `9464` for the API and
+`LANTERN_WORKER_METRICS_PORT=9465` for the worker, and let a local collector
+scrape both. To export traces, set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` in the
+server and worker environment files to the collector's OTLP/HTTP `/v1/traces`
+endpoint. Do not expose either metrics port through Nginx.
+
+Terminal run failures, external-action reconciliation gaps, and memory
+projection failures create `operational_alerts`. Repeated delivery attempts
+upsert one fingerprint and increment its occurrence count, while `audit_events`
+retains the event history. Payload displays the open alert state alongside the
+run or application needed for investigation.
+
 ## Backup and restore
 
 Enable `lantern-backup.timer`. The backup job creates custom-format dumps for both databases, records SHA-256 checksums, uploads them to `LANTERN_BACKUP_S3_URI`, and retains local copies for seven days. Configure bucket-side encryption, object locking/versioning, and lifecycle retention separately.

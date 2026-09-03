@@ -3,7 +3,15 @@ import type {
   ExternalActionClaim,
   ExternalActionExecutionResult,
 } from "@lantern/db";
-import { normalizeError, type LanternLogger } from "@lantern/observability";
+import {
+  addTelemetryCounter,
+  normalizeError,
+  recordOperationalAlert,
+  recordTelemetryHistogram,
+  withTelemetrySpan,
+  type LanternLogger,
+  type OperationalAlertRecorder,
+} from "@lantern/observability";
 
 export type ExternalActionAdapterContext = {
   action: ExternalAction;
@@ -91,6 +99,7 @@ export class ExternalActionRuntime {
       executionTimeoutMs: number;
       maxAttempts: number;
     },
+    private readonly alerts?: OperationalAlertRecorder,
   ) {}
 
   async start(): Promise<void> {
@@ -146,15 +155,39 @@ export class ExternalActionRuntime {
     const adapter = this.registry.resolve(claim.action.capability);
     if (!adapter) {
       await this.store.failExecution(claim, "adapter_not_registered");
+      addTelemetryCounter("lantern_external_actions_total", 1, {
+        capability: claim.action.capability,
+        outcome: "failed",
+      });
+      await recordOperationalAlert(this.alerts, this.logger, {
+        fingerprint: `external-action:${claim.action.id}:failed`,
+        kind: "external_action.permanent_failure",
+        severity: "error",
+        message: `No adapter registered for ${claim.action.capability}`,
+        companyId: claim.action.companyId,
+        applicationId: claim.action.applicationId,
+        ...(claim.action.runId ? { runId: claim.action.runId } : {}),
+        details: { capability: claim.action.capability },
+      });
       return true;
     }
+    const startedAt = process.hrtime.bigint();
     try {
-      const result = await adapter.execute({
-        action: claim.action,
-        idempotencyKey: claim.action.idempotencyKey,
-        signal: AbortSignal.timeout(this.options.executionTimeoutMs),
-      });
+      const result = await withTelemetrySpan(
+        "lantern.external_action.execute",
+        { "lantern.capability": claim.action.capability },
+        () =>
+          adapter.execute({
+            action: claim.action,
+            idempotencyKey: claim.action.idempotencyKey,
+            signal: AbortSignal.timeout(this.options.executionTimeoutMs),
+          }),
+      );
       await this.store.succeed(claim, result);
+      addTelemetryCounter("lantern_external_actions_total", 1, {
+        capability: claim.action.capability,
+        outcome: "succeeded",
+      });
       this.logger.info(
         {
           eventType: "external_action.succeeded",
@@ -168,6 +201,9 @@ export class ExternalActionRuntime {
       );
     } catch (error) {
       const classified = classifyExecutionError(error);
+      const finalFailure =
+        !classified.outcomeUnknown &&
+        (!classified.retryable || claim.attempt >= this.options.maxAttempts);
       if (classified.outcomeUnknown) {
         await this.store.reconcile(claim, classified.code);
       } else if (
@@ -195,7 +231,38 @@ export class ExternalActionRuntime {
         },
         "External action execution failed",
       );
+      addTelemetryCounter("lantern_external_actions_total", 1, {
+        capability: claim.action.capability,
+        outcome: classified.outcomeUnknown
+          ? "reconciliation_required"
+          : finalFailure
+            ? "failed"
+            : "retry",
+      });
+      if (classified.outcomeUnknown || finalFailure) {
+        await recordOperationalAlert(this.alerts, this.logger, {
+          fingerprint: `external-action:${claim.action.id}:${classified.outcomeUnknown ? "reconcile" : "failed"}`,
+          kind: classified.outcomeUnknown
+            ? "external_action.reconciliation_required"
+            : "external_action.permanent_failure",
+          severity: classified.outcomeUnknown ? "critical" : "error",
+          message: classified.message,
+          companyId: claim.action.companyId,
+          applicationId: claim.action.applicationId,
+          ...(claim.action.runId ? { runId: claim.action.runId } : {}),
+          details: {
+            capability: claim.action.capability,
+            code: classified.code,
+            attempt: claim.attempt,
+          },
+        });
+      }
     }
+    recordTelemetryHistogram(
+      "lantern_external_action_duration_milliseconds",
+      Number(process.hrtime.bigint() - startedAt) / 1e6,
+      { capability: claim.action.capability },
+    );
     return true;
   }
 }

@@ -36,6 +36,19 @@ describe("MemoryOutboxProjector", () => {
     expect(store.reject).not.toHaveBeenCalled();
   });
 
+  it("resolves a prior retry alert after projection succeeds", async () => {
+    const task = outboxTask("retain");
+    const { backend, store } = harness(task, [memoryRecord()]);
+    const alerts = {
+      raise: vi.fn(async () => undefined),
+      resolve: vi.fn(async () => true),
+    };
+
+    await createProjector(store, backend, alerts).drain();
+
+    expect(alerts.resolve).toHaveBeenCalledWith("memory-projection:1:failed");
+  });
+
   it("removes invalidated memory in its canonical namespace", async () => {
     const task = outboxTask("invalidate");
     const record = memoryRecord();
@@ -89,6 +102,25 @@ describe("MemoryOutboxProjector", () => {
       1_000,
     );
     expect(store.acknowledge).not.toHaveBeenCalled();
+  });
+
+  it("deduplicates a dead-letter alert by outbox task fingerprint", async () => {
+    const task = { ...outboxTask("retain"), attemptCount: 2 };
+    const { backend, store } = harness(task, [memoryRecord()]);
+    vi.mocked(backend.index).mockRejectedValueOnce(
+      new Error("backend offline"),
+    );
+    const alerts = { raise: vi.fn(async () => undefined) };
+
+    await createProjector(store, backend, alerts).drain();
+
+    expect(alerts.raise).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fingerprint: "memory-projection:1:failed",
+        kind: "memory_projection.dead_lettered",
+        severity: "critical",
+      }),
+    );
   });
 
   it("indexes every record in a rebuild task", async () => {
@@ -152,6 +184,10 @@ function harness(task: MemoryOutboxTask, records: readonly MemoryRecord[]) {
 function createProjector(
   store: MemoryOutboxProjectionStore,
   backend: DerivedMemoryBackend,
+  alerts?: {
+    raise(input: unknown): Promise<void>;
+    resolve?(fingerprint: string): Promise<boolean>;
+  },
 ) {
   return new MemoryOutboxProjector(
     store,
@@ -163,6 +199,7 @@ function createProjector(
       batchSize: 10,
       maxAttempts: 3,
     },
+    alerts,
   );
 }
 

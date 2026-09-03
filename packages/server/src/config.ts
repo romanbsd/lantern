@@ -14,6 +14,18 @@ const EnvironmentSchema = z
     LANTERN_SIGNUP_ENABLED: z.enum(["true", "false"]).default("false"),
     LANTERN_TRUSTED_ORIGINS: z.string().optional(),
     LANTERN_LOG_LEVEL: z.enum(lanternLogLevels).default("info"),
+    LANTERN_METRICS_HOST: z.string().trim().min(1).default("127.0.0.1"),
+    LANTERN_METRICS_PORT: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(65_535)
+      .default(9464),
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.url().optional(),
+    ),
+    OTEL_SDK_DISABLED: z.enum(["true", "false"]).default("false"),
     LANTERN_AUDIT_RETENTION_DAYS: z.coerce
       .number()
       .int()
@@ -39,6 +51,10 @@ export type ServerConfig = {
   signupEnabled: boolean;
   trustedOrigins: readonly string[];
   logLevel: string;
+  metricsHost: string;
+  metricsPort: number;
+  otlpTraceEndpoint?: string;
+  telemetryDisabled: boolean;
   auditRetentionDays: number;
   cmsCommandSecrets: readonly string[];
   cmsServiceId: string;
@@ -87,6 +103,12 @@ export function loadConfig(
     signupEnabled: value.LANTERN_SIGNUP_ENABLED === "true",
     trustedOrigins: [...new Set(trustedOrigins)],
     logLevel: value.LANTERN_LOG_LEVEL,
+    metricsHost: value.LANTERN_METRICS_HOST,
+    metricsPort: value.LANTERN_METRICS_PORT,
+    ...(value.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+      ? { otlpTraceEndpoint: value.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT }
+      : {}),
+    telemetryDisabled: value.OTEL_SDK_DISABLED === "true",
     auditRetentionDays: value.LANTERN_AUDIT_RETENTION_DAYS,
     cmsCommandSecrets: [
       value.LANTERN_CMS_COMMAND_SECRET,

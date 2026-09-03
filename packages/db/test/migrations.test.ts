@@ -46,6 +46,18 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines searchable and deduplicated operational alert state", async () => {
+    const source = await readFile(
+      new URL("../migrations/0012_operational_alerts.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE operational_alerts");
+    expect(source).toContain("fingerprint text NOT NULL UNIQUE");
+    expect(source).toContain("occurrence_count integer NOT NULL DEFAULT 1");
+    expect(source).toContain("operational_alerts_open_idx");
+    expect(source).toContain("USING gin (search_document)");
+  });
+
   it("adds bounded authoritative evidence content with a legacy backfill", async () => {
     const source = await readFile(
       new URL(

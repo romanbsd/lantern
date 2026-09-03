@@ -9,11 +9,16 @@ import { schemaHash } from "./coordinator.js";
 import { isNonRetryableAgentError } from "./execution-error.js";
 import type { AgentRunStore } from "./store.js";
 import {
+  addTelemetryCounter,
   normalizeError,
+  recordOperationalAlert,
+  recordTelemetryHistogram,
+  withTelemetrySpan,
   withLogContext,
   type AuditRecorder,
   type AuditRecorderEvent,
   type LanternLogger,
+  type OperationalAlertRecorder,
 } from "@lantern/observability";
 
 const lifecycleSchemaHash = schemaHash(companySchemaDocument());
@@ -41,6 +46,7 @@ export class AgentWorkerRuntime {
     private readonly transport: AgentTransport,
     private readonly logger?: LanternLogger,
     private readonly recordAudit?: AuditRecorder,
+    private readonly alerts?: OperationalAlertRecorder,
   ) {}
 
   readonly register = (
@@ -85,11 +91,20 @@ export class AgentWorkerRuntime {
         actorKind: "agent",
         actorId: initial.role,
       },
-      () => this.executeInContext(job, initial),
+      () =>
+        withTelemetrySpan(
+          "lantern.agent_run.execute",
+          {
+            "lantern.capability": initial.capability,
+            "lantern.attempt": job.retryCount + 1,
+          },
+          () => this.executeInContext(job, initial),
+        ),
     );
   }
 
   private async executeInContext(job: AgentJob, initial: Run): Promise<void> {
+    const startedAt = process.hrtime.bigint();
     if (initial.status === "cancelled") {
       this.logger?.info(
         { eventType: "run.skipped_cancelled" },
@@ -119,6 +134,19 @@ export class AgentWorkerRuntime {
         eventType: "run.failed",
         level: "error",
         message: "Agent run failed because its capability was not registered",
+      });
+      addTelemetryCounter("lantern_agent_runs_failed_total", 1, {
+        reason: "capability_not_registered",
+      });
+      await recordOperationalAlert(this.alerts, this.logger, {
+        fingerprint: `agent-run:${initial.id}:failed`,
+        kind: "agent_run.permanent_failure",
+        severity: "error",
+        message: `No handler registered for ${initial.capability}`,
+        companyId: initial.companyId,
+        applicationId: initial.applicationId,
+        runId: initial.id,
+        details: { capability: initial.capability },
       });
       return;
     }
@@ -180,6 +208,14 @@ export class AgentWorkerRuntime {
           eventType: "run.completed",
           message: `Agent run completed for ${running.capability}`,
         });
+        addTelemetryCounter("lantern_agent_runs_completed_total", 1, {
+          capability: running.capability,
+        });
+        recordTelemetryHistogram(
+          "lantern_agent_run_duration_milliseconds",
+          Number(process.hrtime.bigint() - startedAt) / 1e6,
+          { capability: running.capability, outcome: "completed" },
+        );
         return;
       }
       // The conditional completion lost the race against a state change. A
@@ -264,6 +300,38 @@ export class AgentWorkerRuntime {
           retryable: failure.retryable,
         },
       });
+      addTelemetryCounter(
+        failure.retryable
+          ? "lantern_agent_run_retries_total"
+          : "lantern_agent_runs_failed_total",
+        1,
+        { capability: running.capability },
+      );
+      if (!failure.retryable) {
+        addTelemetryCounter("lantern_agent_dead_letters_total", 1, {
+          capability: running.capability,
+        });
+      }
+      recordTelemetryHistogram(
+        "lantern_agent_run_duration_milliseconds",
+        Number(process.hrtime.bigint() - startedAt) / 1e6,
+        {
+          capability: running.capability,
+          outcome: failure.retryable ? "retry" : "failed",
+        },
+      );
+      if (!failure.retryable) {
+        await recordOperationalAlert(this.alerts, this.logger, {
+          fingerprint: `agent-run:${running.id}:failed`,
+          kind: "agent_run.permanent_failure",
+          severity: "error",
+          message: failure.message,
+          companyId: running.companyId,
+          applicationId: running.applicationId,
+          runId: running.id,
+          details: { capability: running.capability, code: failure.code },
+        });
+      }
       if (nonRetryable) return;
       throw error;
     }

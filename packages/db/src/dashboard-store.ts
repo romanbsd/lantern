@@ -77,6 +77,20 @@ export type DashboardPendingApproval = {
   requestSha256: string | null;
 };
 
+export type DashboardOperationalAlert = {
+  id: string;
+  fingerprint: string;
+  kind: string;
+  severity: "warning" | "error" | "critical";
+  message: string;
+  applicationId: string | null;
+  applicationName: string | null;
+  runId: string | null;
+  occurrenceCount: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+};
+
 export type DashboardSnapshot = {
   generatedAt: string;
   summary: {
@@ -85,6 +99,8 @@ export type DashboardSnapshot = {
     pendingApprovals: number;
     activeRuns: number;
     attentionRequired: number;
+    openAlerts: number;
+    criticalAlerts: number;
     pendingProjections: number;
     deadLetteredProjections: number;
     projectionLagSeconds?: number | null;
@@ -97,6 +113,7 @@ export type DashboardSnapshot = {
   };
   applications: readonly DashboardApplication[];
   pendingApprovals: readonly DashboardPendingApproval[];
+  operationalAlerts: readonly DashboardOperationalAlert[];
   recentActivity: readonly DashboardActivity[];
 };
 
@@ -172,6 +189,20 @@ type PendingApprovalRow = {
   request_sha256: string | null;
 };
 
+type OperationalAlertRow = {
+  id: string;
+  fingerprint: string;
+  kind: string;
+  severity: DashboardOperationalAlert["severity"];
+  message: string;
+  application_id: string | null;
+  application_name: string | null;
+  run_id: string | null;
+  occurrence_count: number;
+  first_seen_at: Date;
+  last_seen_at: Date;
+};
+
 export class PostgresDashboardStore {
   constructor(
     private readonly sql: Sql,
@@ -180,9 +211,14 @@ export class PostgresDashboardStore {
 
   async snapshot(activityLimit = 30): Promise<DashboardSnapshot> {
     const limit = Math.min(Math.max(activityLimit, 1), 100);
-    const [applicationRows, approvalRows, activityRows, projectionRows] =
-      await Promise.all([
-        this.sql<ApplicationRow[]>`
+    const [
+      applicationRows,
+      approvalRows,
+      activityRows,
+      projectionRows,
+      alertRows,
+    ] = await Promise.all([
+      this.sql<ApplicationRow[]>`
         SELECT app.id::text, app.slug, app.name, app.status, app.timezone,
                app.default_monthly_budget_micros::text AS monthly_limit_micros,
                COALESCE(budget.spent_micros, 0)::text AS spent_micros,
@@ -294,7 +330,7 @@ export class PostgresDashboardStore {
           ) activity ON true
          ORDER BY app.slug
       `,
-        this.sql<PendingApprovalRow[]>`
+      this.sql<PendingApprovalRow[]>`
         SELECT 'asset'::text AS approval_kind, approval.id::text AS approval_id,
                NULL::text AS action_id, approval.application_id::text,
                app.name AS application_name, asset.title AS subject,
@@ -319,7 +355,7 @@ export class PostgresDashboardStore {
          ORDER BY requested_at DESC
          LIMIT 100
       `,
-        this.sql<ActivityRow[]>`
+      this.sql<ActivityRow[]>`
         SELECT audit.id::text, audit.occurred_at, audit.level, audit.event_type,
                audit.service, audit.message, audit.application_id::text,
                app.name AS application_name, audit.run_id::text,
@@ -329,7 +365,7 @@ export class PostgresDashboardStore {
          ORDER BY audit.occurred_at DESC, audit.id DESC
         LIMIT ${limit}
       `,
-        this.sql<ProjectionRow[]>`
+      this.sql<ProjectionRow[]>`
         SELECT (
           (SELECT count(*) FROM company_events
             WHERE published_at IS NULL AND dead_lettered_at IS NULL) +
@@ -353,7 +389,21 @@ export class PostgresDashboardStore {
         (SELECT max(processed_at) FROM memory_outbox
           WHERE operation = 'rebuild') AS last_memory_rebuild_at
       `,
-      ]);
+      this.sql<OperationalAlertRow[]>`
+        SELECT alert.id::text, alert.fingerprint, alert.kind, alert.severity,
+               alert.message, alert.application_id::text,
+               app.name AS application_name, alert.run_id::text,
+               alert.occurrence_count, alert.first_seen_at, alert.last_seen_at
+          FROM operational_alerts alert
+          LEFT JOIN applications app ON app.id = alert.application_id
+         WHERE alert.status = 'open'
+         ORDER BY CASE alert.severity
+                    WHEN 'critical' THEN 1 WHEN 'error' THEN 2 ELSE 3
+                  END,
+                  alert.last_seen_at DESC, alert.id DESC
+         LIMIT 100
+      `,
+    ]);
 
     const applications = applicationRows.map(mapApplication);
     const projection = projectionRows[0] ?? {
@@ -364,10 +414,16 @@ export class PostgresDashboardStore {
       memory_index_size: 0,
       last_memory_rebuild_at: null,
     };
+    const applicationSummary = summarize(applications);
     return {
       generatedAt: new Date().toISOString(),
       summary: {
-        ...summarize(applications),
+        ...applicationSummary,
+        attentionRequired:
+          applicationSummary.attentionRequired + alertRows.length,
+        openAlerts: alertRows.length,
+        criticalAlerts: alertRows.filter((row) => row.severity === "critical")
+          .length,
         pendingProjections: projection.pending_projections,
         deadLetteredProjections: projection.dead_lettered_projections,
         projectionLagSeconds: projection.projection_lag_seconds ?? null,
@@ -387,6 +443,19 @@ export class PostgresDashboardStore {
         risk: row.risk,
         requestedAt: row.requested_at.toISOString(),
         requestSha256: row.request_sha256,
+      })),
+      operationalAlerts: alertRows.map((row) => ({
+        id: row.id,
+        fingerprint: row.fingerprint,
+        kind: row.kind,
+        severity: row.severity,
+        message: row.message,
+        applicationId: row.application_id,
+        applicationName: row.application_name,
+        runId: row.run_id,
+        occurrenceCount: row.occurrence_count,
+        firstSeenAt: row.first_seen_at.toISOString(),
+        lastSeenAt: row.last_seen_at.toISOString(),
       })),
       recentActivity: activityRows.map((row) => ({
         id: row.id,
@@ -476,6 +545,8 @@ function summarize(
         application.work.failedRuns +
         application.work.failedActions +
         application.work.reconcilingActions,
+      openAlerts: summary.openAlerts,
+      criticalAlerts: summary.criticalAlerts,
       pendingProjections: summary.pendingProjections,
       deadLetteredProjections: summary.deadLetteredProjections,
       projectionLagSeconds: summary.projectionLagSeconds ?? null,
@@ -498,6 +569,8 @@ function summarize(
       pendingApprovals: 0,
       activeRuns: 0,
       attentionRequired: 0,
+      openAlerts: 0,
+      criticalAlerts: 0,
       pendingProjections: 0,
       deadLetteredProjections: 0,
       projectionLagSeconds: null,

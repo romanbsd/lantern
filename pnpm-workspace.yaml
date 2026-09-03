@@ -4,6 +4,7 @@ packages:
 
 allowBuilds:
   esbuild: true
+  protobufjs: false
 
 overrides:
   "@types/pg": 8.23.1

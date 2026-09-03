@@ -1031,6 +1031,49 @@ export const memoryOutbox = pgTable(
   ],
 );
 
+export const operationalAlerts = pgTable(
+  "operational_alerts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    fingerprint: text("fingerprint").notNull().unique(),
+    kind: text("kind").notNull(),
+    severity: text("severity")
+      .$type<"warning" | "error" | "critical">()
+      .notNull(),
+    status: text("status")
+      .$type<"open" | "resolved">()
+      .notNull()
+      .default("open"),
+    message: text("message").notNull(),
+    companyId: uuid("company_id").references(() => companies.id, {
+      onDelete: "set null",
+    }),
+    applicationId: uuid("application_id").references(() => applications.id, {
+      onDelete: "set null",
+    }),
+    runId: uuid("run_id").references(() => agentRuns.id, {
+      onDelete: "set null",
+    }),
+    details: jsonb("details").notNull().default({}),
+    occurrenceCount: integer("occurrence_count").notNull().default(1),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("operational_alerts_open_idx").on(table.severity, table.lastSeenAt),
+    index("operational_alerts_application_idx").on(
+      table.applicationId,
+      table.status,
+      table.lastSeenAt,
+    ),
+  ],
+);
+
 export const adapterManifests = pgTable(
   "adapter_manifests",
   {
