@@ -200,7 +200,8 @@ spawn one bounded Python CLI process; the HTTP server will not.
 
 `packages/company-model/schemas/company.schema.json` is the canonical
 cross-language contract. It defines `Company`, `Application`, `Evidence`,
-`Run`, `AgentMessage`, `AgentResult`, `ExternalAction`, `MemoryRecord`,
+`RawArtifact`, `MetricSeries`, `MetricObservation`, `CollectionCursor`, `Run`,
+`AgentMessage`, `AgentResult`, `ExternalAction`, `MemoryRecord`,
 `IntegrationConnection`, and `AdapterManifest`. Every envelope carries company and application scope,
 creator, timestamps, trace/causation/correlation identifiers, schema version,
 and provenance.
@@ -343,6 +344,76 @@ not own or duplicate these records. Company events and audit events allow future
 OpenSoul, Mnemon, and notification adapters to consume the lifecycle without
 becoming its source of truth. The detailed delivery and verification contract is
 in [evidence-learning-lifecycle-plan.md](./evidence-learning-lifecycle-plan.md).
+
+## Unified measurement
+
+Provider measurement is stored in four layers with different mutation rules.
+`RawArtifact` retains the source bytes as UTF-8 or canonical base64 plus their
+SHA-256 digest, provider source identifier, media type, collection time, source
+update time, sensitivity, and provenance. PostgreSQL is the initial artifact
+store and enforces a 512 KiB limit; an object-storage backend can later preserve
+the same content-addressed contract for larger reports. Provider secrets and
+personal identities are never artifact metadata.
+
+The evidence-to-artifact foreign key is introduced as `NOT VALID`: PostgreSQL
+enforces it for new and changed evidence immediately, while a deployment with
+pre-contract, non-null legacy artifact identifiers can migrate without deleting
+or rewriting that historical evidence. A later audited migration may validate
+the constraint after legacy references are reconciled.
+
+`MetricSeries` identifies one provider/stream/metric/unit/dimension tuple. Its
+definition digest prevents an adapter from silently changing the meaning of an
+existing series. `MetricObservation` is append-only and records an exact decimal
+value, bounded identity coverage and attribution confidence, half-open time
+window, freshness deadline, raw-artifact reference, and normalization revision.
+Interpretations such as an opportunity, decision, or learning remain in the
+lifecycle model; they are not columns that can rewrite a measurement.
+
+```mermaid
+flowchart LR
+  provider[Provider response] --> artifact[(RawArtifact<br/>immutable bytes + digest)]
+  artifact --> normalizeV1[Normalizer revision v1]
+  artifact --> normalizeV2[Normalizer revision v2]
+  series[(MetricSeries<br/>definition digest)] --> observationV1[(Observation v1)]
+  series --> observationV2[(Observation v2)]
+  normalizeV1 --> observationV1
+  normalizeV2 --> observationV2
+  artifact --> observationV1
+  artifact --> observationV2
+  observationV1 -. remains cited .-> decision[Existing decision]
+  observationV2 -. informs new evaluation .-> decision2[Later interpretation]
+```
+
+`PostgresMeasurementStore.ingest` commits an artifact, all series and
+observations, the next `CollectionCursor` version, and a company event in one
+transaction. The cursor row is locked and advances by exactly one version;
+replaying the identical version is idempotent, while gaps or changed state fail
+closed. A failed collection is recorded separately and retains the last
+successful cursor and watermark supplied by the adapter. Consequently a crash
+or validation error cannot publish a cursor for data that was not stored.
+
+```mermaid
+sequenceDiagram
+  participant W as Collector worker
+  participant M as Measurement store
+  participant D as PostgreSQL
+  participant P as Payload dashboard
+
+  W->>M: artifact + series + observations + cursor N+1
+  M->>M: validate scope, bounds, digests, time windows
+  M->>D: BEGIN; lock cursor N
+  M->>D: insert immutable facts
+  M->>D: update cursor N+1 + event; COMMIT
+  P->>D: read counts and cursor deadlines
+  D-->>P: healthy / stale / failed collection freshness
+```
+
+Payload derives effective staleness at query time from `fresh_until`; it also
+shows failed collection errors, raw-artifact/series/observation counts, and
+portfolio stale/failed totals. This is a read projection only. The current
+PageSpeed evidence collector still uses the older bounded evidence path; GA4,
+Search Console, store reporting, and a later PageSpeed migration will consume
+the unified measurement store in their own slices.
 
 ## Persistent company memory
 
@@ -731,8 +802,8 @@ The dependency-ordered slices are in the
 [autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md).
 
 For the evidence loop, PageSpeed establishes the collection seam. The next
-steps are scheduled collection, GA4/Search Console/app-store adapters,
-artifact-backed raw responses, freshness projection in Payload, and measurement
+steps are scheduled collection and GA4/Search Console/app-store adapters using
+the delivered artifact, metric, cursor, and freshness contracts, plus measurement
 jobs that convert independently observed results into governed experiment
 transitions.
 

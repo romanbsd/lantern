@@ -119,6 +119,13 @@ export function DashboardSnapshotView({
             </dd>
           </div>
           <div>
+            <dt>Stale / failed collections</dt>
+            <dd>
+              {snapshot.summary.staleCollections} /{" "}
+              {snapshot.summary.failedCollections}
+            </dd>
+          </div>
+          <div>
             <dt>Pending projections</dt>
             <dd>{snapshot.summary.pendingProjections}</dd>
           </div>
@@ -235,6 +242,7 @@ export function DashboardSnapshotView({
                   <th scope="col">Approvals</th>
                   <th scope="col">Marketing delivery</th>
                   <th scope="col">Knowledge</th>
+                  <th scope="col">Measurement freshness</th>
                   <th scope="col">Lifecycle</th>
                   <th scope="col">Last activity</th>
                 </tr>
@@ -327,6 +335,39 @@ export function DashboardSnapshotView({
                           {application.knowledge.activeMemoryRecords} active
                           memories
                         </p>
+                      </td>
+                      <td>
+                        <p>
+                          {application.measurement.observations} observations ·{" "}
+                          {application.measurement.series} series
+                        </p>
+                        <p className="dashboard-snapshot__muted">
+                          {application.measurement.rawArtifacts} raw artifacts
+                        </p>
+                        {application.measurement.collections.length === 0 ? (
+                          <span className="dashboard-snapshot__muted">
+                            No collection cursor
+                          </span>
+                        ) : (
+                          <ul className="dashboard-snapshot__list">
+                            {application.measurement.collections.map(
+                              (collection) => (
+                                <li
+                                  key={`${collection.provider}:${collection.stream}`}
+                                >
+                                  {collection.provider} / {collection.stream}:{" "}
+                                  {collection.status}
+                                  {collection.freshUntil
+                                    ? ` until ${formatIso(collection.freshUntil)}`
+                                    : ""}
+                                  {collection.errorMessage
+                                    ? ` — ${collection.errorMessage}`
+                                    : ""}
+                                </li>
+                              ),
+                            )}
+                          </ul>
+                        )}
                       </td>
                       <td>
                         <p>Observations: {lifecycle?.observations ?? 0}</p>

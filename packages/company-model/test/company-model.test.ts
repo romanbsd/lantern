@@ -6,6 +6,8 @@ import {
   type AgentMessage,
   type IntegrationConnection,
   type MemoryRecord,
+  type MetricObservation,
+  type RawArtifact,
 } from "../src/index.js";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -133,5 +135,41 @@ describe("company model", () => {
         applicationId: null,
       }),
     ).toThrow(/applicationId/);
+  });
+
+  it("validates bounded raw artifacts and explicit measurement quality metadata", () => {
+    const artifact = parseCompanyDefinition<RawArtifact>("RawArtifact", {
+      ...envelope,
+      type: "raw_artifact",
+      provider: "fixture-provider",
+      stream: "daily-users",
+      sourceId: "report-2026-09-01",
+      mediaType: "application/json",
+      encoding: "utf8",
+      content: '{"activeUsers":10}',
+      contentSha256: "a".repeat(64),
+      byteSize: 18,
+      collectedAt: envelope.createdAt,
+      sourceUpdatedAt: null,
+      sensitivity: "internal",
+    });
+    expect(artifact.stream).toBe("daily-users");
+
+    expect(() =>
+      parseCompanyDefinition<MetricObservation>("MetricObservation", {
+        ...envelope,
+        type: "metric_observation",
+        seriesId: id,
+        windowStart: "2026-09-01T00:00:00Z",
+        windowEnd: "2026-09-02T00:00:00Z",
+        value: "10",
+        identityCoverage: 1.01,
+        attributionConfidence: 0.8,
+        rawArtifactId: id,
+        normalizationRevision: "fixture-v1",
+        normalizedAt: envelope.createdAt,
+        freshUntil: "2026-09-03T00:00:00Z",
+      }),
+    ).toThrow(/identityCoverage/);
   });
 });

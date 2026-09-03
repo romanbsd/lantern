@@ -82,6 +82,102 @@ export interface Evidence {
   expiresAt?: string | null;
 }
 
+export interface RawArtifact {
+  id: Uuid;
+  type: "raw_artifact";
+  schemaVersion: "1.0.0";
+  companyId: Uuid;
+  applicationId: Uuid;
+  createdAt: string;
+  createdBy: Actor;
+  traceId: Uuid;
+  causationId: Uuid | null;
+  correlationId: Uuid | null;
+  provenance: readonly Provenance[];
+  provider: string;
+  stream: string;
+  sourceId: string;
+  mediaType: string;
+  encoding: "utf8" | "base64";
+  content: string;
+  contentSha256: Sha256;
+  byteSize: number;
+  collectedAt: string;
+  sourceUpdatedAt: string | null;
+  sensitivity: "public" | "internal" | "confidential" | "restricted";
+}
+
+export interface MetricSeries {
+  id: Uuid;
+  type: "metric_series";
+  schemaVersion: "1.0.0";
+  companyId: Uuid;
+  applicationId: Uuid;
+  createdAt: string;
+  createdBy: Actor;
+  traceId: Uuid;
+  causationId: Uuid | null;
+  correlationId: Uuid | null;
+  provenance: readonly Provenance[];
+  provider: string;
+  stream: string;
+  metric: string;
+  unit: string;
+  dimensions: Record<string, JsonValue>;
+  definitionSha256: Sha256;
+}
+
+export interface MetricObservation {
+  id: Uuid;
+  type: "metric_observation";
+  schemaVersion: "1.0.0";
+  companyId: Uuid;
+  applicationId: Uuid;
+  createdAt: string;
+  createdBy: Actor;
+  traceId: Uuid;
+  causationId: Uuid | null;
+  correlationId: Uuid | null;
+  provenance: readonly Provenance[];
+  seriesId: Uuid;
+  windowStart: string;
+  windowEnd: string;
+  value: string;
+  identityCoverage: number;
+  attributionConfidence: number;
+  rawArtifactId: Uuid;
+  normalizationRevision: string;
+  normalizedAt: string;
+  freshUntil: string;
+}
+
+export interface CollectionCursor {
+  id: Uuid;
+  type: "collection_cursor";
+  schemaVersion: "1.0.0";
+  companyId: Uuid;
+  applicationId: Uuid;
+  createdAt: string;
+  createdBy: Actor;
+  traceId: Uuid;
+  causationId: Uuid | null;
+  correlationId: Uuid | null;
+  provenance: readonly Provenance[];
+  provider: string;
+  stream: string;
+  cursor: JsonValue;
+  cursorSha256: Sha256;
+  watermarkAt: string | null;
+  lastAttemptAt: string;
+  lastSuccessAt: string | null;
+  freshUntil: string | null;
+  status: "never" | "healthy" | "stale" | "failed";
+  errorCode: string | null;
+  errorMessage: string | null;
+  updatedAt: string;
+  version: number;
+}
+
 export interface Run {
   id: Uuid;
   type: "run";
@@ -325,6 +421,10 @@ export type CompanyEntity =
   | Company
   | Application
   | Evidence
+  | RawArtifact
+  | MetricSeries
+  | MetricObservation
+  | CollectionCursor
   | Run
   | AgentMessage
   | ExternalAction

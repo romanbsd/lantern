@@ -46,6 +46,21 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines immutable measurement facts, content-addressed artifacts, and versioned cursors", async () => {
+    const source = await readFile(
+      new URL("../migrations/0015_unified_measurement.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE raw_artifacts");
+    expect(source).toContain("CREATE TABLE metric_series");
+    expect(source).toContain("CREATE TABLE metric_observations");
+    expect(source).toContain("CREATE TABLE collection_cursors");
+    expect(source).toContain("metric_observations_normalization_unique");
+    expect(source).toContain("collection_cursors_stream_unique");
+    expect(source).toContain("evidence_records_raw_artifact_fk");
+    expect(source).toContain("ON DELETE RESTRICT NOT VALID");
+    expect(source).not.toMatch(/UPDATE metric_observations/);
+  });
   it("defines durable OpenSoul bindings, task recovery, and replay protection", async () => {
     const source = await readFile(
       new URL("../migrations/0014_opensoul_bridge.sql", import.meta.url),

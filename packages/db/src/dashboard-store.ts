@@ -44,6 +44,22 @@ export type DashboardApplication = {
     evidenceRecords: number;
     activeMemoryRecords: number;
   };
+  measurement: {
+    rawArtifacts: number;
+    series: number;
+    observations: number;
+    collections: readonly {
+      provider: string;
+      stream: string;
+      status: "never" | "healthy" | "stale" | "failed";
+      watermarkAt: string | null;
+      lastAttemptAt: string;
+      lastSuccessAt: string | null;
+      freshUntil: string | null;
+      errorCode: string | null;
+      errorMessage: string | null;
+    }[];
+  };
   marketing: {
     runningExperiments: number;
     draftAssets: number;
@@ -129,6 +145,8 @@ export type DashboardSnapshot = {
     attentionRequired: number;
     openAlerts: number;
     criticalAlerts: number;
+    staleCollections: number;
+    failedCollections: number;
     pendingProjections: number;
     deadLetteredProjections: number;
     projectionLagSeconds?: number | null;
@@ -167,6 +185,10 @@ type ApplicationRow = {
   failed_actions: number;
   evidence_records: number;
   active_memory_records: number;
+  raw_artifacts: number;
+  metric_series: number;
+  metric_observations: number;
+  collection_freshness: DashboardApplication["measurement"]["collections"];
   running_experiments: number;
   draft_assets: number;
   published_assets: number;
@@ -277,6 +299,10 @@ export class PostgresDashboardStore {
                COALESCE(actions.failed, 0)::int AS failed_actions,
                COALESCE(evidence.total, 0)::int AS evidence_records,
                COALESCE(memory.total, 0)::int AS active_memory_records,
+               COALESCE(measurement.raw_artifacts, 0)::int AS raw_artifacts,
+               COALESCE(measurement.metric_series, 0)::int AS metric_series,
+               COALESCE(measurement.metric_observations, 0)::int AS metric_observations,
+               COALESCE(measurement.collection_freshness, '[]'::jsonb) AS collection_freshness,
                COALESCE(marketing.running_experiments, 0)::int AS running_experiments,
                COALESCE(marketing.draft_assets, 0)::int AS draft_assets,
                COALESCE(marketing.published_assets, 0)::int AS published_assets,
@@ -332,6 +358,33 @@ export class PostgresDashboardStore {
             SELECT count(*) AS total FROM memory_records
              WHERE application_id = app.id AND invalidated_at IS NULL
           ) memory ON true
+          LEFT JOIN LATERAL (
+            SELECT
+              (SELECT count(*) FROM raw_artifacts
+                WHERE application_id = app.id) AS raw_artifacts,
+              (SELECT count(*) FROM metric_series
+                WHERE application_id = app.id) AS metric_series,
+              (SELECT count(*) FROM metric_observations
+                WHERE application_id = app.id) AS metric_observations,
+              (SELECT jsonb_agg(jsonb_build_object(
+                'provider', cursor.provider,
+                'stream', cursor.stream,
+                'status', CASE
+                  WHEN cursor.status = 'failed' THEN 'failed'
+                  WHEN cursor.last_success_at IS NULL THEN 'never'
+                  WHEN cursor.fresh_until <= now() THEN 'stale'
+                  ELSE 'healthy'
+                END,
+                'watermarkAt', cursor.watermark_at,
+                'lastAttemptAt', cursor.last_attempt_at,
+                'lastSuccessAt', cursor.last_success_at,
+                'freshUntil', cursor.fresh_until,
+                'errorCode', cursor.error_code,
+                'errorMessage', cursor.error_message
+              ) ORDER BY cursor.provider, cursor.stream)
+                FROM collection_cursors cursor
+               WHERE cursor.application_id = app.id) AS collection_freshness
+          ) measurement ON true
           LEFT JOIN LATERAL (
             SELECT
               (SELECT count(*) FROM experiments
@@ -484,6 +537,8 @@ export class PostgresDashboardStore {
         openAlerts: alertRows.length,
         criticalAlerts: alertRows.filter((row) => row.severity === "critical")
           .length,
+        staleCollections: applicationSummary.staleCollections,
+        failedCollections: applicationSummary.failedCollections,
         pendingProjections: projection.pending_projections,
         deadLetteredProjections: projection.dead_lettered_projections,
         projectionLagSeconds: projection.projection_lag_seconds ?? null,
@@ -605,6 +660,19 @@ function mapApplication(row: ApplicationRow): DashboardApplication {
       evidenceRecords: row.evidence_records,
       activeMemoryRecords: row.active_memory_records,
     },
+    measurement: {
+      rawArtifacts: row.raw_artifacts,
+      series: row.metric_series,
+      observations: row.metric_observations,
+      collections: row.collection_freshness.map((collection) => ({
+        ...collection,
+        watermarkAt: normalizeIso(collection.watermarkAt),
+        lastAttemptAt:
+          normalizeIso(collection.lastAttemptAt) ?? collection.lastAttemptAt,
+        lastSuccessAt: normalizeIso(collection.lastSuccessAt),
+        freshUntil: normalizeIso(collection.freshUntil),
+      })),
+    },
     marketing: {
       runningExperiments: row.running_experiments,
       draftAssets: row.draft_assets,
@@ -633,6 +701,12 @@ function mapApplication(row: ApplicationRow): DashboardApplication {
   };
 }
 
+function normalizeIso(value: string | null): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toISOString();
+}
+
 function summarize(
   applications: readonly DashboardApplication[],
 ): DashboardSnapshot["summary"] {
@@ -648,9 +722,22 @@ function summarize(
         summary.attentionRequired +
         application.work.failedRuns +
         application.work.failedActions +
-        application.work.reconcilingActions,
+        application.work.reconcilingActions +
+        application.measurement.collections.filter(
+          (item) => item.status === "stale" || item.status === "failed",
+        ).length,
       openAlerts: summary.openAlerts,
       criticalAlerts: summary.criticalAlerts,
+      staleCollections:
+        summary.staleCollections +
+        application.measurement.collections.filter(
+          (item) => item.status === "stale",
+        ).length,
+      failedCollections:
+        summary.failedCollections +
+        application.measurement.collections.filter(
+          (item) => item.status === "failed",
+        ).length,
       pendingProjections: summary.pendingProjections,
       deadLetteredProjections: summary.deadLetteredProjections,
       projectionLagSeconds: summary.projectionLagSeconds ?? null,
@@ -675,6 +762,8 @@ function summarize(
       attentionRequired: 0,
       openAlerts: 0,
       criticalAlerts: 0,
+      staleCollections: 0,
+      failedCollections: 0,
       pendingProjections: 0,
       deadLetteredProjections: 0,
       projectionLagSeconds: null,

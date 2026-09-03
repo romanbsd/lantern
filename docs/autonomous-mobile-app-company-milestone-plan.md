@@ -427,13 +427,21 @@ Goal: drive decisions with independent normalized product and marketing data.
 
 ### M04-S01 — Metric and raw-artifact contracts
 
-Build: define series, dimensions, windows, units, identity coverage, freshness,
-and attribution confidence; store bounded normalized values plus
-content-addressed raw artifacts; add collection cursors and dashboard freshness;
-keep immutable observations separate from interpretation.
+Implemented: the shared company schema defines content-addressed raw artifacts,
+metric series and dimensions, exact decimal observations and windows, units,
+identity coverage, attribution confidence, normalization revisions, freshness,
+and versioned collection cursors. PostgreSQL stores bounded raw bytes and
+append-only observations. One transaction writes or reuses the artifact and
+series, appends observations, advances a locked cursor by exactly one version,
+and emits the durable event; a failure records explicit error state without
+silently inventing data. Payload shows per-application collection freshness and
+portfolio stale/failed totals from Lantern's read projection.
 
-Exit: fixtures re-normalize under a new adapter version without rewriting source
-evidence or past decisions.
+Exit met: a real-PostgreSQL fixture re-normalizes the same artifact with v1 and
+v2 normalizers and proves the source artifact, v1 observation, linked evidence,
+and existing experiment decision remain unchanged. Separate cases prove
+cross-application rejection, digest validation, cursor conflict rollback, and
+failed-collection watermark retention.
 
 ### M04-S02 — GA4 read-only collector
 

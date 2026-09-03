@@ -7,6 +7,10 @@
     { "$ref": "#/$defs/Company" },
     { "$ref": "#/$defs/Application" },
     { "$ref": "#/$defs/Evidence" },
+    { "$ref": "#/$defs/RawArtifact" },
+    { "$ref": "#/$defs/MetricSeries" },
+    { "$ref": "#/$defs/MetricObservation" },
+    { "$ref": "#/$defs/CollectionCursor" },
     { "$ref": "#/$defs/Run" },
     { "$ref": "#/$defs/AgentMessage" },
     { "$ref": "#/$defs/ExternalAction" },
@@ -194,6 +198,248 @@
               "oneOf": [{ "$ref": "#/$defs/Uuid" }, { "type": "null" }]
             },
             "expiresAt": { "type": ["string", "null"], "format": "date-time" }
+          }
+        }
+      ]
+    },
+    "RawArtifact": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "provider",
+            "stream",
+            "sourceId",
+            "mediaType",
+            "encoding",
+            "content",
+            "contentSha256",
+            "byteSize",
+            "collectedAt",
+            "sourceUpdatedAt",
+            "sensitivity"
+          ],
+          "properties": {
+            "id": true,
+            "type": { "const": "raw_artifact" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": { "$ref": "#/$defs/Uuid" },
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "provider": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+              "maxLength": 120
+            },
+            "stream": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+              "maxLength": 160
+            },
+            "sourceId": { "type": "string", "minLength": 1, "maxLength": 1000 },
+            "mediaType": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "encoding": { "enum": ["utf8", "base64"] },
+            "content": { "type": "string", "maxLength": 700000 },
+            "contentSha256": { "$ref": "#/$defs/Sha256" },
+            "byteSize": { "type": "integer", "minimum": 0, "maximum": 524288 },
+            "collectedAt": { "type": "string", "format": "date-time" },
+            "sourceUpdatedAt": {
+              "type": ["string", "null"],
+              "format": "date-time"
+            },
+            "sensitivity": {
+              "enum": ["public", "internal", "confidential", "restricted"]
+            }
+          }
+        }
+      ]
+    },
+    "MetricSeries": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "provider",
+            "stream",
+            "metric",
+            "unit",
+            "dimensions",
+            "definitionSha256"
+          ],
+          "properties": {
+            "id": true,
+            "type": { "const": "metric_series" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": { "$ref": "#/$defs/Uuid" },
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "provider": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+              "maxLength": 120
+            },
+            "stream": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+              "maxLength": 160
+            },
+            "metric": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+              "maxLength": 160
+            },
+            "unit": { "type": "string", "minLength": 1, "maxLength": 80 },
+            "dimensions": {
+              "type": "object",
+              "maxProperties": 32,
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+                "maxLength": 80
+              },
+              "additionalProperties": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "definitionSha256": { "$ref": "#/$defs/Sha256" }
+          }
+        }
+      ]
+    },
+    "MetricObservation": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "seriesId",
+            "windowStart",
+            "windowEnd",
+            "value",
+            "identityCoverage",
+            "attributionConfidence",
+            "rawArtifactId",
+            "normalizationRevision",
+            "normalizedAt",
+            "freshUntil"
+          ],
+          "properties": {
+            "id": true,
+            "type": { "const": "metric_observation" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": { "$ref": "#/$defs/Uuid" },
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "seriesId": { "$ref": "#/$defs/Uuid" },
+            "windowStart": { "type": "string", "format": "date-time" },
+            "windowEnd": { "type": "string", "format": "date-time" },
+            "value": {
+              "type": "string",
+              "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$",
+              "maxLength": 100
+            },
+            "identityCoverage": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "attributionConfidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "rawArtifactId": { "$ref": "#/$defs/Uuid" },
+            "normalizationRevision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "normalizedAt": { "type": "string", "format": "date-time" },
+            "freshUntil": { "type": "string", "format": "date-time" }
+          }
+        }
+      ]
+    },
+    "CollectionCursor": {
+      "allOf": [
+        { "$ref": "#/$defs/EnvelopeFields" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "provider",
+            "stream",
+            "cursor",
+            "cursorSha256",
+            "watermarkAt",
+            "lastAttemptAt",
+            "lastSuccessAt",
+            "freshUntil",
+            "status",
+            "errorCode",
+            "errorMessage",
+            "updatedAt",
+            "version"
+          ],
+          "properties": {
+            "id": true,
+            "type": { "const": "collection_cursor" },
+            "schemaVersion": true,
+            "companyId": true,
+            "applicationId": { "$ref": "#/$defs/Uuid" },
+            "createdAt": true,
+            "createdBy": true,
+            "traceId": true,
+            "causationId": true,
+            "correlationId": true,
+            "provenance": true,
+            "provider": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+              "maxLength": 120
+            },
+            "stream": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+              "maxLength": 160
+            },
+            "cursor": {},
+            "cursorSha256": { "$ref": "#/$defs/Sha256" },
+            "watermarkAt": {
+              "type": ["string", "null"],
+              "format": "date-time"
+            },
+            "lastAttemptAt": { "type": "string", "format": "date-time" },
+            "lastSuccessAt": {
+              "type": ["string", "null"],
+              "format": "date-time"
+            },
+            "freshUntil": { "type": ["string", "null"], "format": "date-time" },
+            "status": { "enum": ["never", "healthy", "stale", "failed"] },
+            "errorCode": { "type": ["string", "null"], "maxLength": 200 },
+            "errorMessage": { "type": ["string", "null"], "maxLength": 2000 },
+            "updatedAt": { "type": "string", "format": "date-time" },
+            "version": { "type": "integer", "minimum": 1 }
           }
         }
       ]

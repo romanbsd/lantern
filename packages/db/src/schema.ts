@@ -7,6 +7,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
   primaryKey,
@@ -1084,6 +1085,226 @@ export const evidenceRecords = pgTable(
       table.applicationId,
       table.observedAt,
       table.id,
+    ),
+  ],
+);
+
+export const rawArtifacts = pgTable(
+  "raw_artifacts",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    provider: text("provider").notNull(),
+    stream: text("stream").notNull(),
+    sourceId: text("source_id").notNull(),
+    mediaType: text("media_type").notNull(),
+    encoding: text("encoding").notNull(),
+    content: text("content").notNull(),
+    contentSha256: text("content_sha256").notNull(),
+    byteSize: integer("byte_size").notNull(),
+    collectedAt: timestamp("collected_at", { withTimezone: true }).notNull(),
+    sourceUpdatedAt: timestamp("source_updated_at", { withTimezone: true }),
+    sensitivity: dataSensitivity("sensitivity").notNull(),
+    provenance: jsonb("provenance").notNull().default([]),
+    traceId: uuid("trace_id").notNull(),
+    causationId: uuid("causation_id"),
+    correlationId: uuid("correlation_id"),
+    createdByKind: text("created_by_kind").notNull(),
+    createdById: text("created_by_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "raw_artifacts_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    uniqueIndex("raw_artifacts_source_content_unique").on(
+      table.applicationId,
+      table.provider,
+      table.stream,
+      table.sourceId,
+      table.contentSha256,
+    ),
+    index("raw_artifacts_application_collected_idx").on(
+      table.applicationId,
+      table.collectedAt,
+      table.id,
+    ),
+  ],
+);
+
+export const metricSeries = pgTable(
+  "metric_series",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    provider: text("provider").notNull(),
+    stream: text("stream").notNull(),
+    metric: text("metric").notNull(),
+    unit: text("unit").notNull(),
+    dimensions: jsonb("dimensions").notNull(),
+    definitionSha256: text("definition_sha256").notNull(),
+    provenance: jsonb("provenance").notNull().default([]),
+    traceId: uuid("trace_id").notNull(),
+    causationId: uuid("causation_id"),
+    correlationId: uuid("correlation_id"),
+    createdByKind: text("created_by_kind").notNull(),
+    createdById: text("created_by_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "metric_series_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    uniqueIndex("metric_series_definition_unique").on(
+      table.applicationId,
+      table.definitionSha256,
+    ),
+    index("metric_series_application_metric_idx").on(
+      table.applicationId,
+      table.metric,
+      table.id,
+    ),
+  ],
+);
+
+export const metricObservations = pgTable(
+  "metric_observations",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    seriesId: uuid("series_id").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    windowEnd: timestamp("window_end", { withTimezone: true }).notNull(),
+    value: numeric("value").notNull(),
+    identityCoverage: doublePrecision("identity_coverage").notNull(),
+    attributionConfidence: doublePrecision("attribution_confidence").notNull(),
+    rawArtifactId: uuid("raw_artifact_id").notNull(),
+    normalizationRevision: text("normalization_revision").notNull(),
+    normalizedAt: timestamp("normalized_at", { withTimezone: true }).notNull(),
+    freshUntil: timestamp("fresh_until", { withTimezone: true }).notNull(),
+    provenance: jsonb("provenance").notNull().default([]),
+    traceId: uuid("trace_id").notNull(),
+    causationId: uuid("causation_id"),
+    correlationId: uuid("correlation_id"),
+    createdByKind: text("created_by_kind").notNull(),
+    createdById: text("created_by_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "metric_observations_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "metric_observations_series_fk",
+      columns: [table.applicationId, table.seriesId],
+      foreignColumns: [metricSeries.applicationId, metricSeries.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "metric_observations_artifact_fk",
+      columns: [table.applicationId, table.rawArtifactId],
+      foreignColumns: [rawArtifacts.applicationId, rawArtifacts.id],
+    }).onDelete("restrict"),
+    uniqueIndex("metric_observations_normalization_unique").on(
+      table.applicationId,
+      table.seriesId,
+      table.windowStart,
+      table.windowEnd,
+      table.rawArtifactId,
+      table.normalizationRevision,
+    ),
+    index("metric_observations_series_window_idx").on(
+      table.applicationId,
+      table.seriesId,
+      table.windowEnd,
+      table.id,
+    ),
+  ],
+);
+
+export const collectionCursors = pgTable(
+  "collection_cursors",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    provider: text("provider").notNull(),
+    stream: text("stream").notNull(),
+    cursor: jsonb("cursor").notNull(),
+    cursorSha256: text("cursor_sha256").notNull(),
+    watermarkAt: timestamp("watermark_at", { withTimezone: true }),
+    lastAttemptAt: timestamp("last_attempt_at", {
+      withTimezone: true,
+    }).notNull(),
+    lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+    freshUntil: timestamp("fresh_until", { withTimezone: true }),
+    status: text("status").notNull(),
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    provenance: jsonb("provenance").notNull().default([]),
+    traceId: uuid("trace_id").notNull(),
+    causationId: uuid("causation_id"),
+    correlationId: uuid("correlation_id"),
+    createdByKind: text("created_by_kind").notNull(),
+    createdById: text("created_by_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    version: integer("version").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "collection_cursors_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    uniqueIndex("collection_cursors_stream_unique").on(
+      table.applicationId,
+      table.provider,
+      table.stream,
+    ),
+    index("collection_cursors_freshness_idx").on(
+      table.applicationId,
+      table.freshUntil,
+      table.provider,
+      table.stream,
     ),
   ],
 );

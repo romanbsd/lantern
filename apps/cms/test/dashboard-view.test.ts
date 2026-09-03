@@ -35,6 +35,8 @@ const baselineSnapshot: DashboardSnapshot = {
     attentionRequired: 2,
     openAlerts: 1,
     criticalAlerts: 1,
+    staleCollections: 1,
+    failedCollections: 0,
     pendingProjections: 6,
     deadLetteredProjections: 1,
     monthlyLimitMicros: "2500000000",
@@ -71,6 +73,24 @@ const baselineSnapshot: DashboardSnapshot = {
       knowledge: {
         evidenceRecords: 42,
         activeMemoryRecords: 11,
+      },
+      measurement: {
+        rawArtifacts: 4,
+        series: 6,
+        observations: 24,
+        collections: [
+          {
+            provider: "fixture-provider",
+            stream: "daily-users",
+            status: "stale",
+            watermarkAt: "2026-09-01T00:00:00.000Z",
+            lastAttemptAt: "2026-09-02T00:00:00.000Z",
+            lastSuccessAt: "2026-09-02T00:00:00.000Z",
+            freshUntil: "2026-09-02T06:00:00.000Z",
+            errorCode: null,
+            errorMessage: null,
+          },
+        ],
       },
       marketing: {
         runningExperiments: 2,
@@ -121,6 +141,12 @@ const baselineSnapshot: DashboardSnapshot = {
       knowledge: {
         evidenceRecords: 7,
         activeMemoryRecords: 6,
+      },
+      measurement: {
+        rawArtifacts: 0,
+        series: 0,
+        observations: 0,
+        collections: [],
       },
       marketing: {
         runningExperiments: 0,
@@ -204,6 +230,14 @@ describe("DashboardSnapshotView", () => {
     expect(html).toContain("Pending approvals</dt><dd>5</dd>");
     expect(html).toContain("Active runs</dt><dd>3</dd>");
     expect(html).toContain("Attention required</dt><dd>2</dd>");
+    expect(html).toContain("Stale / failed collections</dt><dd>1 / 0</dd>");
+    expect(html).toContain("fixture-provider / daily-users: stale");
+    expect(html).toContain(
+      'scope="col">Knowledge</th><th scope="col">Measurement freshness</th>',
+    );
+    expect(html.indexOf("11 active memories")).toBeLessThan(
+      html.indexOf("fixture-provider / daily-users: stale"),
+    );
     expect(html).toContain("Pending projections</dt><dd>6</dd>");
     expect(html).toContain("Dead-lettered projections</dt><dd>1</dd>");
     expect(html).toContain("Portfolio totals");
@@ -270,6 +304,8 @@ describe("DashboardSnapshotView", () => {
         attentionRequired: 0,
         openAlerts: 0,
         criticalAlerts: 0,
+        staleCollections: 0,
+        failedCollections: 0,
         pendingProjections: 0,
         deadLetteredProjections: 0,
         monthlyLimitMicros: "0",
