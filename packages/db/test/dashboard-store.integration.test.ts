@@ -168,6 +168,8 @@ if (!databaseUrl) {
       attentionRequired: 3,
       openAlerts: 1,
       criticalAlerts: 0,
+      staleCollections: 0,
+      failedCollections: 0,
       pendingProjections: 1,
       deadLetteredProjections: 0,
       projectionLagSeconds: expect.any(Number),
@@ -199,6 +201,12 @@ if (!databaseUrl) {
         failedActions: 1,
       },
       knowledge: { evidenceRecords: 1, activeMemoryRecords: 1 },
+      measurement: {
+        rawArtifacts: 0,
+        series: 0,
+        observations: 0,
+        collections: [],
+      },
       lifecycle: {
         observations: 1,
         opportunities: 1,

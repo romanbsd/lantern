@@ -49,6 +49,8 @@ const snapshot: DashboardSnapshot = {
     attentionRequired: 1,
     openAlerts: 0,
     criticalAlerts: 0,
+    staleCollections: 0,
+    failedCollections: 0,
     pendingProjections: 0,
     deadLetteredProjections: 0,
     monthlyLimitMicros: "0",
@@ -85,6 +87,12 @@ const snapshot: DashboardSnapshot = {
       knowledge: {
         evidenceRecords: 0,
         activeMemoryRecords: 0,
+      },
+      measurement: {
+        rawArtifacts: 0,
+        series: 0,
+        observations: 0,
+        collections: [],
       },
       marketing: {
         runningExperiments: 0,
@@ -124,6 +132,12 @@ const snapshot: DashboardSnapshot = {
       knowledge: {
         evidenceRecords: 0,
         activeMemoryRecords: 0,
+      },
+      measurement: {
+        rawArtifacts: 0,
+        series: 0,
+        observations: 0,
+        collections: [],
       },
       marketing: {
         runningExperiments: 0,
