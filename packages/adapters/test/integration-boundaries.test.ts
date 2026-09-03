@@ -1,13 +1,11 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { AdapterManifest } from "@lantern/company-model";
 import {
   AdapterConflictError,
   AdapterRegistry,
-  OpenSoulControlPlaneAdapter,
-  OpenSoulResponseError,
   SkillSourceAdapter,
   SkillSourcePolicyError,
   hashAdapterManifest,
@@ -72,70 +70,6 @@ describe("adapter registry", () => {
     expect(
       hashAdapterManifest({ ...original, timeoutMs: original.timeoutMs + 1 }),
     ).not.toBe(hashAdapterManifest(original));
-  });
-});
-
-describe("OpenSoul control-plane adapter", () => {
-  it("uses the inspected project API without exposing the service token", async () => {
-    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
-    const fetchImplementation = vi.fn<typeof fetch>(async (input, init) => {
-      calls.push({ url: String(input), init });
-      return new Response(
-        JSON.stringify({
-          id: "project-1",
-          companyId: "company-1",
-          name: "Spore",
-          description: "Microdosing application",
-          status: "backlog",
-        }),
-        { status: 201, headers: { "content-type": "application/json" } },
-      );
-    });
-    const adapter = new OpenSoulControlPlaneAdapter(
-      "https://opensoul.example/",
-      async () => "service-secret",
-      fetchImplementation,
-    );
-
-    const project = await adapter.createProject("company-1", {
-      name: "Spore",
-      description: "Microdosing application",
-    });
-
-    expect(project.id).toBe("project-1");
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe(
-      "https://opensoul.example/api/companies/company-1/projects",
-    );
-    expect(calls[0]?.init).toMatchObject({
-      method: "POST",
-      body: JSON.stringify({
-        name: "Spore",
-        description: "Microdosing application",
-        status: "backlog",
-      }),
-    });
-    expect(calls[0]?.init?.headers).toMatchObject({
-      authorization: "Bearer service-secret",
-    });
-    expect(JSON.stringify(project)).not.toContain("service-secret");
-  });
-
-  it("returns bounded provider diagnostics", async () => {
-    const adapter = new OpenSoulControlPlaneAdapter(
-      "https://opensoul.example",
-      async () => "service-secret",
-      async () => new Response("x".repeat(3_000), { status: 503 }),
-    );
-
-    let error: unknown;
-    try {
-      await adapter.getProject("missing");
-    } catch (caught: unknown) {
-      error = caught;
-    }
-    expect(error).toBeInstanceOf(OpenSoulResponseError);
-    expect((error as OpenSoulResponseError).responseBody).toHaveLength(2_000);
   });
 });
 

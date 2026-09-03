@@ -5,6 +5,7 @@ const baseEnvironment = {
   DATABASE_URL: "postgresql://lantern:secret@localhost/lantern",
   BETTER_AUTH_SECRET: "a-secure-development-secret-32-chars",
   LANTERN_CMS_COMMAND_SECRET: "a-secure-cms-command-secret-32-chars",
+  LANTERN_OPENSOUL_SIGNING_SECRET: "a-secure-opensoul-signing-secret-32-chars",
   LANTERN_PUBLIC_URL: "http://localhost:8080/path-is-ignored",
 };
 
@@ -26,6 +27,8 @@ describe("loadConfig", () => {
       auditRetentionDays: 180,
       cmsCommandSecrets: [baseEnvironment.LANTERN_CMS_COMMAND_SECRET],
       cmsServiceId: "payload-cms",
+      openSoulSigningSecrets: [baseEnvironment.LANTERN_OPENSOUL_SIGNING_SECRET],
+      openSoulServiceId: "opensoul",
     });
   });
 
@@ -36,6 +39,9 @@ describe("loadConfig", () => {
         LANTERN_CMS_COMMAND_PREVIOUS_SECRET:
           "previous-cms-command-secret-32-characters",
         LANTERN_CMS_SERVICE_ID: "payload-cms-blue",
+        LANTERN_OPENSOUL_PREVIOUS_SIGNING_SECRET:
+          "previous-opensoul-secret-at-least-32-characters",
+        LANTERN_OPENSOUL_SERVICE_ID: "opensoul-blue",
       }),
     ).toMatchObject({
       cmsCommandSecrets: [
@@ -43,6 +49,11 @@ describe("loadConfig", () => {
         "previous-cms-command-secret-32-characters",
       ],
       cmsServiceId: "payload-cms-blue",
+      openSoulSigningSecrets: [
+        baseEnvironment.LANTERN_OPENSOUL_SIGNING_SECRET,
+        "previous-opensoul-secret-at-least-32-characters",
+      ],
+      openSoulServiceId: "opensoul-blue",
     });
   });
 
@@ -92,6 +103,12 @@ describe("loadConfig", () => {
     ).toThrow();
     expect(() =>
       loadConfig({ ...baseEnvironment, LANTERN_CMS_COMMAND_SECRET: "short" }),
+    ).toThrow();
+    expect(() =>
+      loadConfig({
+        ...baseEnvironment,
+        LANTERN_OPENSOUL_SIGNING_SECRET: "short",
+      }),
     ).toThrow();
   });
 

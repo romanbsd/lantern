@@ -92,6 +92,15 @@ and server current-secret setting; the server may temporarily accept the old
 value via `LANTERN_CMS_COMMAND_PREVIOUS_SECRET`. Remove it after all CMS
 instances have restarted.
 
+OpenSoul task ingress uses a separate expiring HMAC boundary. Configure the
+same `LANTERN_OPENSOUL_SIGNING_SECRET` and
+`LANTERN_OPENSOUL_SERVICE_ID` in Lantern and the future OpenSoul fork adapter;
+the server can temporarily accept the previous value with
+`LANTERN_OPENSOUL_PREVIOUS_SIGNING_SECRET`. Initialize the exact inspected
+OpenSoul reference with `git submodule update --init vendor/opensoul`. The
+protocol, restart semantics, and current Payload-only approval compromise are
+documented in [the OpenSoul adapter guide](docs/opensoul-organizational-adapter.md).
+
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 
 Operational recovery utilities are intentionally explicit: `scripts/backup.sh`
@@ -107,6 +116,7 @@ Useful development entrypoints:
 
 ```sh
 ./scripts/worker-local.sh
+node scripts/opensoul-task.mjs submit /path/to/task.json
 ./scripts/generate-company-model.sh check
 ./scripts/migrate.sh
 ./scripts/mnemon.sh test-unit

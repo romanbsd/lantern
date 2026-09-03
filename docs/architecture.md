@@ -477,8 +477,8 @@ sequenceDiagram
 
 Implemented boundaries are:
 
-- an inspected OpenSoul project API client with injected bearer-token lookup,
-  timeouts, and bounded diagnostics;
+- a signed OpenSoul task anti-corruption boundary with durable company,
+  project, agent, task, run, and nonce mappings;
 - a guarded skill-source importer with allowlisting, root/symlink checks, size
   limits, and content hashes;
 - the existing bounded Growth OS CLI adapter;
@@ -486,10 +486,37 @@ Implemented boundaries are:
   bounded errors, timeout, and retry classification;
 - manifest validation and deterministic hashing.
 
-OpenSoul is not yet checked in as a submodule because deployment requires a
-Lantern-maintained fork and pinned revision. Its inspected approval types do not
-represent Lantern's exact external-action digest. The fork must add that
-contract before it becomes the deployed control plane.
+OpenSoul is pinned at
+`32c1d1cbcb84bffbca39068367ef1ec33daa33c2` under `vendor/opensoul`. Upstream
+is now a Paperclip marketing distribution, so the pin is an inspected reference
+rather than a deployed dependency. Lantern deliberately removed the stale
+assumed project API client and owns the stable service contract described in
+the [OpenSoul adapter guide](opensoul-organizational-adapter.md). A future
+Lantern-maintained fork must call that boundary and emit structured stdout.
+
+Task intake persists an OpenSoul intent before invoking the existing atomic
+run/message/pg-boss transaction. Startup recovery scans unattached intents and
+uses the canonical application/capability/idempotency tuple to find a run that
+was committed before attachment or to queue it exactly once. This small saga
+keeps pg-boss internals out of the organizational adapter without leaving a
+crash-only data gap.
+
+```mermaid
+stateDiagram-v2
+  [*] --> IntentPersisted: signed task + nonce accepted
+  IntentPersisted --> RunQueued: atomic run/message/job commit
+  RunQueued --> Attached: task maps to run
+  IntentPersisted --> Attached: restart finds idempotent run
+  Attached --> Running: worker claims job
+  Running --> Completed
+  Running --> Failed
+  Attached --> Cancelled: signed cancellation
+  Running --> Cancelled: signed cancellation
+```
+
+OpenSoul's current approval types do not represent Lantern's exact immutable
+external-action digest. Every OpenSoul task snapshot therefore declares Payload
+as its approval authority; OpenSoul cannot approve provider writes.
 
 ## External actions and approvals
 
@@ -667,9 +694,10 @@ provider, projection, or execution failure.
 
 ## Compromises
 
-- The current operator API and UI remain available while OpenSoul is not yet a
-  pinned, adapted runtime. This is scaffolding, not the target second control
-  plane.
+- The current operator API and Payload UI remain authoritative while the pinned
+  OpenSoul/Paperclip reference is not yet a reviewed Lantern fork or deployed
+  runtime. The Lantern-side task bridge is complete, but the upstream-side thin
+  adapter and its end-to-end deployment test remain future work.
 - PostgreSQL stores managed products in the `applications` table and uses
   `application_id` throughout application-scoped records.
 - pg-boss is the local durable transport, while the research design prefers
@@ -696,8 +724,8 @@ provider, projection, or execution failure.
 
 ## Future work
 
-Near-term work is to pin a Lantern OpenSoul fork, implement its signed service adapter
-and exact-digest approval type, and add Payload, store/Fastlane,
+Near-term work is to create and review the Lantern OpenSoul/Paperclip fork, add
+its thin client for the implemented signed service contract, and add store/Fastlane,
 lifecycle, and social-export adapters with contract and reconciliation tests.
 The dependency-ordered slices are in the
 [autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md).

@@ -17,11 +17,13 @@ import {
   PostgresExternalActionStore,
   PostgresLifecycleStore,
   PostgresIntegrationConnectionStore,
+  PostgresOpenSoulTaskStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
   type LifecycleStore,
   type IntegrationConnectionStore,
+  type OpenSoulTaskStore,
 } from "@lantern/db";
 import type { AuthSession, LanternAuth } from "./auth.js";
 import { createAuthHandler, resolveSession } from "./auth.js";
@@ -49,6 +51,8 @@ import type { MemoryProjectionCommands } from "./operator-command-service.js";
 import { createPayloadCommandsRouter } from "./routes/payload-commands.js";
 import { createLifecycleRouter } from "./routes/lifecycle.js";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
+import { createOpenSoulTasksRouter } from "./routes/opensoul-tasks.js";
+import { OpenSoulTaskService } from "./opensoul-task-service.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -69,6 +73,10 @@ export function createApp(options: {
   audit?: AuditStore;
   payloadCommandSecrets?: readonly string[];
   payloadServiceId?: string;
+  openSoulTaskStore?: OpenSoulTaskStore;
+  openSoulTaskService?: OpenSoulTaskService;
+  openSoulSigningSecrets?: readonly string[];
+  openSoulServiceId?: string;
   memoryProjectionCommands?: MemoryProjectionCommands;
   trustedOrigins: readonly string[];
 }): Express {
@@ -92,6 +100,14 @@ export function createApp(options: {
   const integrationConnectionStore =
     options.integrationConnectionStore ??
     new PostgresIntegrationConnectionStore(options.database.sql);
+  const openSoulTaskStore =
+    options.openSoulTaskStore ??
+    new PostgresOpenSoulTaskStore(options.database.sql);
+  const openSoulTaskService =
+    options.openSoulTaskService ??
+    (options.runControl
+      ? new OpenSoulTaskService(openSoulTaskStore, options.runControl, logger)
+      : undefined);
   const auth = options.auth;
   const sessionResolver =
     options.sessionResolver ??
@@ -146,6 +162,19 @@ export function createApp(options: {
         secrets: options.payloadCommandSecrets,
         serviceId: options.payloadServiceId ?? "payload-cms",
         commands,
+        logger,
+      }),
+    );
+  }
+
+  if (options.openSoulSigningSecrets?.length && openSoulTaskService) {
+    app.use(
+      "/internal/opensoul/tasks",
+      createOpenSoulTasksRouter({
+        secrets: options.openSoulSigningSecrets,
+        serviceId: options.openSoulServiceId ?? "opensoul",
+        store: openSoulTaskStore,
+        tasks: openSoulTaskService,
         logger,
       }),
     );

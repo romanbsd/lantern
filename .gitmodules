@@ -1,0 +1,4 @@
+[submodule "vendor/opensoul"]
+	path = vendor/opensoul
+	url = https://github.com/iamevandrake/opensoul.git
+	branch = main
