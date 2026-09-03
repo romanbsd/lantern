@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import request from "supertest";
 
 import {
+  ApplicationConfigurationSchema,
   OperatorApplicationSchema,
   type CreateApplicationRequest,
 } from "@lantern/contracts";
@@ -211,13 +212,9 @@ describe("createApp", () => {
         external_actions_enabled: true,
         model_actions_enabled: true,
         publishing_enabled: true,
-        configuration: {
-          publicHost: null,
-          locale: "en",
+        configuration: ApplicationConfigurationSchema.parse({
           productSummary: "Application summary",
-          analytics: { ga4PropertyId: null, searchConsoleSiteUrl: null },
-          contentPolicy: { allowedTopics: [], forbiddenTopics: [] },
-        },
+        }),
       },
     ];
 

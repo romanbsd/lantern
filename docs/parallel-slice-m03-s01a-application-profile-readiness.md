@@ -212,4 +212,56 @@ commit after M02-S02 and will own the later persistence/status/Payload workflow.
 
 ## Deferred findings
 
-None at specification time.
+- `apps/cms/src/components/DashboardCommands.tsx` (lines 145-157) builds the
+  create-application configuration literal and annotates it
+  `satisfies ApplicationConfiguration`. Because the normalized
+  `ApplicationConfiguration` output now always carries `locales`, `hosts`,
+  `platforms`, `packageIdentifiers`, `analytics.firstPartyAnalyticsId`,
+  `repositories`, `stores`, `lifecycleStage`, `goals`, `policyVersions`, and
+  `rolePackVersions`, that literal no longer satisfies the output type, so
+  `tsc -p apps/cms` fails (two TS errors). This slice explicitly forbids
+  modifying Payload components, so the primary agent must resolve it during
+  integration — either by adding the normalized default fields to the literal
+  or by typing it against the configuration *input* shape instead of the
+  normalized output shape. This is the only blocker to a clean
+  `./scripts/typecheck.sh`.
+
+## Slice completion evidence
+
+Implemented as one commit on branch `m03-s01a/application-profile-readiness`
+from `94b4ec1`.
+
+Changed files:
+
+- `packages/contracts/src/operator.ts` — enriched `ApplicationConfigurationSchema`
+  with `platforms`, `packageIdentifiers`, `locales`, `hosts`, `repositories`,
+  `stores`, `analytics.firstPartyAnalyticsId`, `lifecycleStage`, `goals`,
+  `policyVersions`, and `rolePackVersions`; keeps `publicHost`/`locale` as
+  compatibility aliases normalized against `hosts.primary`/`locales.primary`
+  (conflicts rejected); deterministic defaults; duplicate/HTTPS rejection.
+- `packages/core/src/application-readiness.ts` — pure
+  `evaluateApplicationReadiness(configuration, target)` for `activation` and
+  `evidence.collect.pagespeed`, with stable lowercase dot-separated issue codes
+  sorted by code then path.
+- `packages/core/src/index.ts` — exports the evaluator.
+- `packages/contracts/test/contracts.schemas.test.ts` — Spore, Mycologist, and
+  `forest-notes` fixtures proving schema neutrality; legacy-default, conflict,
+  duplicate/HTTPS rejection, empty-revision, and serialization tests.
+- `packages/core/test/application-readiness.test.ts` — readiness behavior tests.
+- `packages/db/test/application-store.test.ts` and
+  `packages/server/test/create-app.test.ts` — fixtures updated solely because
+  `ApplicationConfiguration` became richer (allowed by the slice).
+
+Verification:
+
+- `vitest run packages/contracts/test/contracts.schemas.test.ts packages/core/test/application-readiness.test.ts`
+  — pass (29 tests).
+- `vitest run` (full suite) — 395 passed, 10 skipped.
+- `scripts/test.sh` (coverage) — coverage thresholds met.
+- `eslint` on changed files — clean.
+- `prettier --check` on changed files — clean.
+- `git diff --check` — clean.
+- `scripts/typecheck.sh` — all projects clean except the deferred
+  `apps/cms/src/components/DashboardCommands.tsx` finding above.
+- `scripts/quality.sh` — passes prettier and eslint; stops at `typecheck.sh`
+  solely on the deferred finding above.

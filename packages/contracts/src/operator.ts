@@ -19,24 +19,119 @@ export type ApplicationControls = z.infer<typeof ApplicationControlsSchema>;
 
 const OptionalIdentifierSchema = z.string().min(1).max(500).nullable();
 
+/** BCP-47-shaped locale tag, e.g. en-US or zh-Hant-TW. */
+const LocaleTagSchema = z
+  .string()
+  .min(2)
+  .max(35)
+  .regex(/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/);
+
+/** Conventional reverse-DNS identifier such as com.example.app. */
+const ReverseDnsIdentifierSchema = z
+  .string()
+  .min(3)
+  .max(200)
+  .regex(/^(?:[a-zA-Z][a-zA-Z0-9_]*\.)+[a-zA-Z][a-zA-Z0-9_]*$/);
+
+/** Lowercase-normalized RFC-1123 hostname. */
+const HostnameSchema = z
+  .string()
+  .transform((value) => value.trim().toLowerCase())
+  .pipe(z.string().min(1).max(253).regex(HostnamePattern));
+
+const RepositoryUrlSchema = z
+  .string()
+  .min(1)
+  .max(2_048)
+  .refine((value) => {
+    try {
+      return new URL(value).protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "Repository URL must use the https scheme");
+
+/** Reviewed-policy or role-pack ID to immutable revision. */
+const VersionRecordSchema = z
+  .record(z.string().min(1).max(200), z.string().min(1).max(200))
+  .refine(
+    (entries) => Object.keys(entries).length <= 50,
+    "Version record must not exceed 50 entries",
+  );
+
+const PlatformSchema = z.enum(["ios", "android", "web"]);
+
+const PackageIdentifiersSchema = z
+  .object({
+    iosBundleId: ReverseDnsIdentifierSchema.nullable().default(null),
+    androidPackageName: ReverseDnsIdentifierSchema.nullable().default(null),
+  })
+  .strict();
+
+const LocalesInputSchema = z
+  .object({
+    primary: LocaleTagSchema,
+    supported: LocaleTagSchema.array().max(50).optional(),
+  })
+  .strict();
+
+const HostsInputSchema = z
+  .object({
+    primary: HostnameSchema.nullable(),
+    additional: HostnameSchema.array().max(50).default([]),
+  })
+  .strict();
+
+const RepositorySchema = z
+  .object({
+    kind: z.enum(["source", "website", "ios", "android"]),
+    url: RepositoryUrlSchema,
+  })
+  .strict();
+
+const StoresSchema = z
+  .object({
+    appleAppId: OptionalIdentifierSchema.default(null),
+    googlePlayPackage: OptionalIdentifierSchema.default(null),
+  })
+  .strict();
+
+const AnalyticsSchema = z
+  .object({
+    ga4PropertyId: OptionalIdentifierSchema.default(null),
+    searchConsoleSiteUrl: OptionalIdentifierSchema.default(null),
+    firstPartyAnalyticsId: OptionalIdentifierSchema.default(null),
+  })
+  .strict();
+
+const GoalSchema = z
+  .object({
+    slug: ApplicationSlugSchema,
+    title: z.string().min(1).max(200),
+    targetMetric: z.string().min(1).max(200).optional(),
+    description: z.string().min(1).max(2_000),
+  })
+  .strict();
+
+const LifecycleStageSchema = z.enum([
+  "idea",
+  "prelaunch",
+  "launched",
+  "growth",
+  "maintenance",
+  "sunset",
+]);
+
 export const ApplicationConfigurationSchema = z
   .object({
-    publicHost: z
-      .string()
-      .min(1)
-      .max(253)
-      .regex(HostnamePattern)
-      .nullable()
-      .default(null),
-    locale: z.string().min(2).max(35).default("en"),
+    publicHost: HostnameSchema.nullable().optional(),
+    locale: LocaleTagSchema.optional(),
     productSummary: z.string().min(1).max(2_000),
-    analytics: z
-      .object({
-        ga4PropertyId: OptionalIdentifierSchema.default(null),
-        searchConsoleSiteUrl: OptionalIdentifierSchema.default(null),
-      })
-      .strict()
-      .default({ ga4PropertyId: null, searchConsoleSiteUrl: null }),
+    analytics: AnalyticsSchema.default({
+      ga4PropertyId: null,
+      searchConsoleSiteUrl: null,
+      firstPartyAnalyticsId: null,
+    }),
     contentPolicy: z
       .object({
         allowedTopics: z.array(z.string().min(1).max(200)).max(100).default([]),
@@ -47,8 +142,129 @@ export const ApplicationConfigurationSchema = z
       })
       .strict()
       .default({ allowedTopics: [], forbiddenTopics: [] }),
+    platforms: PlatformSchema.array().default([]),
+    packageIdentifiers: PackageIdentifiersSchema.default({
+      iosBundleId: null,
+      androidPackageName: null,
+    }),
+    locales: LocalesInputSchema.optional(),
+    hosts: HostsInputSchema.optional(),
+    repositories: RepositorySchema.array().max(20).default([]),
+    stores: StoresSchema.default({ appleAppId: null, googlePlayPackage: null }),
+    lifecycleStage: LifecycleStageSchema.default("idea"),
+    goals: GoalSchema.array().max(20).default([]),
+    policyVersions: VersionRecordSchema.default({}),
+    rolePackVersions: VersionRecordSchema.default({}),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (
+      value.locale !== undefined &&
+      value.locales !== undefined &&
+      value.locale !== value.locales.primary
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "locale conflicts with locales.primary",
+        path: ["locale"],
+      });
+    }
+    if (
+      value.publicHost !== undefined &&
+      value.hosts !== undefined &&
+      value.publicHost !== value.hosts.primary
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "publicHost conflicts with hosts.primary",
+        path: ["publicHost"],
+      });
+    }
+    if (new Set(value.platforms).size !== value.platforms.length) {
+      context.addIssue({
+        code: "custom",
+        message: "platforms must be unique",
+        path: ["platforms"],
+      });
+    }
+    const supported = value.locales?.supported;
+    if (supported !== undefined) {
+      if (new Set(supported).size !== supported.length) {
+        context.addIssue({
+          code: "custom",
+          message: "locales.supported must be unique",
+          path: ["locales", "supported"],
+        });
+      }
+      if (
+        value.locales !== undefined &&
+        !supported.includes(value.locales.primary)
+      ) {
+        context.addIssue({
+          code: "custom",
+          message: "locales.supported must include locales.primary",
+          path: ["locales", "supported"],
+        });
+      }
+    }
+    const additionalHosts = value.hosts?.additional;
+    if (additionalHosts !== undefined) {
+      if (new Set(additionalHosts).size !== additionalHosts.length) {
+        context.addIssue({
+          code: "custom",
+          message: "hosts.additional must be unique",
+          path: ["hosts", "additional"],
+        });
+      }
+      const primaryHost = value.hosts?.primary;
+      if (
+        primaryHost !== null &&
+        primaryHost !== undefined &&
+        additionalHosts.includes(primaryHost)
+      ) {
+        context.addIssue({
+          code: "custom",
+          message: "hosts.additional must not contain hosts.primary",
+          path: ["hosts", "additional"],
+        });
+      }
+    }
+    if (
+      new Set(value.repositories.map((repository) => repository.kind)).size !==
+      value.repositories.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "repositories kinds must be unique",
+        path: ["repositories"],
+      });
+    }
+    if (
+      new Set(value.goals.map((goal) => goal.slug)).size !== value.goals.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "goals slugs must be unique",
+        path: ["goals"],
+      });
+    }
+  })
+  .transform((value) => {
+    const primaryLocale = value.locales?.primary ?? value.locale ?? "en";
+    const supported = value.locales?.supported ?? [primaryLocale];
+    const primaryHost = value.hosts?.primary ?? value.publicHost ?? null;
+    const additional = value.hosts?.additional ?? [];
+    return {
+      ...value,
+      locale: primaryLocale,
+      publicHost: primaryHost,
+      locales: { primary: primaryLocale, supported },
+      hosts: { primary: primaryHost, additional },
+      platforms: [...value.platforms].sort((left, right) =>
+        left.localeCompare(right),
+      ),
+    };
+  });
 export type ApplicationConfiguration = z.infer<
   typeof ApplicationConfigurationSchema
 >;
