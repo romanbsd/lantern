@@ -17,7 +17,7 @@ communication, and persistent memory.
 | Work execution  | Separate TypeScript worker with pg-boss and PostgreSQL            | Durable jobs and atomic enqueue fit the existing VPS stack         |
 | Company control | OpenSoul adapter/fork; Lantern authoritative for execution        | Reuse organization/auth UX without duplicating policy or ledgers   |
 | Authentication  | Maintained OIDC when supplied; otherwise maintained user/password | Avoid writing authentication code                                  |
-| Memory          | PostgreSQL authoritative, Hindsight later as derived index        | Auditability and rebuildability precede semantic convenience       |
+| Memory          | PostgreSQL authoritative, in-house Mnemon as derived index        | Auditability and rebuildability precede semantic convenience       |
 | Models          | `gpt-5-mini` normally; `gpt-5.5` for strategy/quality by default  | Economical routine work with an explicit larger-model tier         |
 | Integrations    | Versioned manifests and bounded adapters                          | Subprojects can evolve without leaking their models into Lantern   |
 | Applications    | Generic records; Spore and Mycologist seeded first                | New applications should be configuration, not source branches      |
@@ -70,9 +70,10 @@ Implemented foundation:
 - production worker recall plus policy-enforced materialization of model memory
   candidates linked to authoritative evidence records.
 
-Remaining: select and deploy a pinned Hindsight version, implement its outbox
-projector and derived recall/synthesis adapter, and verify a full rebuild after
-index loss.
+Remaining: add hard company/application namespaces to the in-house Mnemon
+package, implement its outbox projection and derived recall adapter, and verify
+a full rebuild after index loss. See the
+[milestone roadmap](autonomous-mobile-app-company-milestone-plan.md).
 
 ## Phase 4 — OpenSoul and role-pack adapters
 
@@ -177,7 +178,7 @@ worker-side OpenAI configuration. Common entrypoints are:
 
 ## Explicit non-claims
 
-This foundation does not claim that OpenSoul, Hindsight, XMPP, BrandCrew,
+This foundation does not claim that OpenSoul, Mnemon-derived recall, XMPP, BrandCrew,
 Fastlane, lifecycle, social, or paid-media systems are deployed. Their safety
 seams are prepared; each still requires a pinned upstream, adapter, tests, and
 an operational runbook.

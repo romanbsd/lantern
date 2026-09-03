@@ -1,0 +1,807 @@
+# Autonomous mobile-app company milestone plan
+
+Status: approved direction; implementation roadmap as of 2026-09-03
+
+This is the execution roadmap from Lantern's current foundation to autonomous
+promotion and lifecycle management for any number of mobile applications.
+Spore and Mycologist are the first production applications, but neither is
+special-cased in the target design.
+
+This roadmap supersedes the Hindsight runtime-memory choice in older plans.
+Lantern will use its in-house TypeScript
+[Mnemon package](../packages/mnemon/ORIGIN.md) as its derived retrieval engine.
+The source was initially copied from Mnemon and is now owned and evolved here.
+Hindsight may still be used by development tools, but it is not a
+Lantern service, dependency, or source of product truth.
+
+## Ultimate outcome
+
+An operator can add an application through configuration, connect its official
+data and distribution channels, set policy and spending ceilings, and let a
+durable team of agents run this loop:
+
+```mermaid
+flowchart LR
+  goals[Portfolio and app goals] --> observe[Collect evidence]
+  observe --> decide[Find and rank opportunities]
+  decide --> produce[Produce campaign or product work]
+  produce --> approve{Policy and approval}
+  approve -->|allowed| act[Execute exact external action]
+  approve -->|revise| produce
+  act --> measure[Measure independent outcome]
+  measure --> learn[Retain evidence-backed learning]
+  learn --> decide
+```
+
+At the goal line:
+
+- a third application is added without source changes or a deployment;
+- every run, memory, cost, action, and measurement is application-scoped and
+  causally traceable;
+- a complete marketing team covers research, positioning, creative, owned
+  content, ASO, lifecycle messaging, social, community, and paid acquisition;
+- store releases and product-lifecycle signals feed the same learning loop;
+- safe actions earn bounded autonomy per application and capability;
+- every public write, customer contact, store submission, and spend is exact,
+  idempotent, reconcilable, and killable;
+- Payload is the operational dashboard, OpenSoul is the eventual organization
+  and delegation workspace, and Lantern remains the sole policy, execution,
+  budget, and audit authority;
+- the system survives process restarts, rebuilds derived memory, and explains
+  why an action occurred.
+
+## Current baseline
+
+Already implemented and to be extended:
+
+- canonical company/application contracts and generated TypeScript/Python
+  types;
+- generic application creation, with Spore and Mycologist seeded normally;
+- PostgreSQL-authoritative runs, messages, evidence, lifecycle records,
+  external actions, approvals, budgets, audit events, and memory records;
+- pg-boss delivery, separate workers, retry, cancellation, recovery, and dead
+  letters;
+- worker-only `OPENAI_API_KEY`, configurable model/pricing ceilings, and
+  per-application spending caps;
+- seven marketing capabilities and deterministic consumption of proposed
+  actions, memory candidates, observations, opportunities, and hypotheses;
+- PageSpeed evidence collection and evidence-fed agent context;
+- Payload's authenticated dashboard and command relay;
+- adapter manifests and bounded OpenSoul, role-pack, Growth OS, and PageSpeed
+  seams;
+- Docker/Compose development support and a Linux VPS deployment path.
+
+This baseline does **not** claim that OpenSoul, Mnemon, store writes, lifecycle
+providers, social networks, ad networks, or autonomous scheduling are live.
+
+## Invariants and component boundaries
+
+```mermaid
+flowchart TB
+  operator[Operator] --> payload[Payload operational dashboard]
+  operator -. organization .-> opensoul[OpenSoul future control plane]
+  payload --> api[Lantern API and command service]
+  opensoul -. signed scoped requests .-> api
+  api --> db[(Lantern PostgreSQL authoritative)]
+  api --> queue[pg-boss]
+  queue --> worker[Lantern workers]
+  worker --> models[Model providers]
+  worker --> adapters[Versioned bounded adapters]
+  adapters --> channels[Analytics, CMS, stores, messaging, social, ads]
+  worker --> db
+  db --> outbox[memory_outbox]
+  outbox --> mnemon[Mnemon derived index]
+  mnemon --> hydrate[Scoped ID recall and hydration]
+  hydrate --> worker
+  db --> hydrate
+```
+
+The HTTP process validates, records, and queues. Workers invoke models, tools,
+Mnemon embeddings, and external providers. PostgreSQL is authoritative;
+provider state and Mnemon are reconciled projections.
+
+| Component | Owns                                                                  | Must not own                                           |
+| --------- | --------------------------------------------------------------------- | ------------------------------------------------------ |
+| Lantern   | policy, budgets, runs, evidence, approvals, actions, lifecycle, audit | human-auth UI or provider-specific business models     |
+| Payload   | operational dashboard, human commands, authored CMS content           | execution truth, budget settlement, policy enforcement |
+| OpenSoul  | organization, roles, goals, delegation, collaboration                 | provider execution or authoritative ledgers            |
+| pg-boss   | durable local work delivery                                           | domain state or decisions                              |
+| Mnemon    | rebuildable ranked recall and graph retrieval                         | facts, retention policy, or tenant authorization       |
+| Adapters  | bounded translation and remote reconciliation                         | cross-provider orchestration or hidden policy          |
+
+### Mnemon replaces Hindsight, but not PostgreSQL memory
+
+```mermaid
+sequenceDiagram
+  participant W as Worker
+  participant P as Memory policy
+  participant DB as PostgreSQL memory_records
+  participant O as memory_outbox
+  participant M as Mnemon
+
+  W->>P: evidence-linked candidate
+  P->>P: sensitivity, scope, provenance checks
+  P->>DB: retain/supersede/invalidate
+  DB->>O: transactional projection item
+  O-->>M: idempotent scoped projection
+  W->>M: recall(query, tenant namespace)
+  M-->>W: ranked canonical memory IDs
+  W->>DB: authorize and hydrate current records
+  DB-->>W: permitted prompt context
+```
+
+Upstream Mnemon's free-form `source` filter is not a security boundary. Before
+activation, Lantern will add a required namespace representing company and
+application scope. Content hashes, duplicate detection, edges, graph walks,
+recall, search, list, get, forget, and operation logs must all be constrained by
+that namespace. Recall returns canonical IDs; Lantern re-authorizes and hydrates
+the current `memory_records`. Company-wide knowledge has a distinct namespace
+and is populated only by explicit evidence-backed promotion policy.
+
+## Slice envelope
+
+Each slice below is the largest intended unit that still fits one implementation
+context and one reviewable commit:
+
+- one end-to-end operator or worker outcome;
+- at most one schema migration, one external provider, and one new dashboard
+  workflow;
+- normally no more than three primary production packages, plus tests/docs;
+- contract, failure, idempotency, and application-isolation tests;
+- an independently deployable or demonstrable exit gate.
+
+Split a slice if it needs unrelated providers, independent migrations, two UI
+workflows, or cannot be stated as one acceptance scenario. Combine adjacent
+slices only when the first has no useful outcome by itself.
+
+Every slice ends with unit and relevant real-PostgreSQL tests, type/lint/format
+checks, replay/failure tests for durable work, dashboard/operations visibility,
+and a Spore/Mycologist/generated-third-app isolation test where scope is
+material. Secrets, raw health data, access tokens, and unrestricted provider
+payloads never enter prompts, logs, or Mnemon.
+
+## Dependency map
+
+```mermaid
+flowchart LR
+  M01[01 Mnemon] --> M04[04 Measurement]
+  M02[02 Production platform] --> M03[03 Portfolio and integrations]
+  M03 --> M04
+  M03 --> M05[05 Scheduling and intake]
+  M04 --> M06[06 Marketing team]
+  M05 --> M06
+  M06 --> M07[07 Owned content]
+  M06 --> M08[08 ASO and stores]
+  M04 --> M09[09 Lifecycle messaging]
+  M07 --> M10[10 Experiments and learning]
+  M08 --> M10
+  M09 --> M10
+  M10 --> M11[11 Social and community]
+  M10 --> M12[12 Paid acquisition]
+  M11 --> M13[13 Earned autonomy]
+  M12 --> M13
+  M13 --> M14[14 Product lifecycle]
+  M14 --> M15[15 Engineering and release]
+  M15 --> M16[16 Complete company]
+```
+
+M01, M02, and the domain-only part of M03 can proceed independently. Live
+provider credentials wait for M02's secrets, recovery, and telemetry gates.
+
+## M01 — Tenant-safe Mnemon memory
+
+Goal: production semantic recall without changing the authoritative memory
+contract.
+
+### M01-S01 — Import, own, and prove the baseline
+
+Build: maintain the copied source in the in-house `packages/mnemon` workspace
+package; retain origin revision and license for provenance, not update
+authority; add root scripts for its build, unit, and PostgreSQL tests; keep it
+outside production images until enabled. The owned source and provenance file
+ship with this roadmap; script integration is the remaining implementation.
+
+Exit: a clean checkout reproduces tests and contains no copied dependencies,
+caches, generated `dist`, standalone Compose stack, or second lockfile.
+
+### M01-S02 — Add hard namespaces to in-house Mnemon
+
+Build: add required opaque `namespace` inputs/storage; include it in active
+content uniqueness and indexes; constrain all queries, duplicate candidates,
+entity lookup, edge creation/traversal, scoring, mutations, and oplog; prevent
+cross-namespace edges at the database layer. Upstreamability is welcome but is
+not a design constraint.
+
+Exit: identical content/entities may exist in three namespaces, no recall
+signal returns a foreign record, and forced cross-namespace edges fail.
+
+### M01-S03 — Implement `MnemonDerivedMemoryBackend`
+
+Build: connect the existing workspace package to `@lantern/memory`; map
+canonical memory IDs, class,
+sensitivity, confidence, evidence IDs, and provenance; derive namespace only
+from canonical UUIDs; make projection/rebuild/remove idempotent; configure
+schema, embedding provider, dimensions, timeouts, and degraded mode. Start with
+keyword/entity/graph retrieval; local embeddings are optional.
+
+Exit: real-PostgreSQL tests project retain, supersede, invalidate, and rebuild;
+replaying every outbox item creates no duplicates.
+
+### M01-S04 — Scoped recall and operations
+
+Build: recall Mnemon IDs before agent work, hydrate only current authorized
+PostgreSQL records, bound prompt context, and fall back to PostgreSQL recall on
+failure; add Payload projection lag/dead letters/latency/index size/last rebuild
+and retry, rebuild, and consistency-check commands; remove active Hindsight
+runtime documentation/configuration.
+
+Exit: dropping the Mnemon schema and rebuilding restores equivalent scoped
+recall; a Mnemon outage degrades ranking but loses no work or facts.
+
+## M02 — Production platform certification
+
+Goal: make live provider integration safe on a Linux VPS.
+
+### M02-S01 — Secrets and service identities
+
+Build: formalize external secret references; support environment/file-backed
+resolution first; separate migration/API/worker/Payload database roles; support
+service-credential rotation; use maintained OIDC from Payload/OpenSoul where
+available and their maintained password fallback otherwise—never new auth code.
+
+Exit: log/serialization tests cover every resolver path and services fail closed
+with useful health state when a secret or scope is absent.
+
+### M02-S02 — Telemetry and actionable alerts
+
+Build: add OpenTelemetry across API, queue, worker, model, memory, and adapters;
+measure queue age, dead letters, provider errors/latency, spend, reconciliation
+gaps, and projection lag; ship structured stdout through a replaceable
+collector while retaining bounded rotation/journald; link alerts to Payload.
+
+Exit: controlled model, poisoned-job, projector, and budget failures each yield
+correlated logs, metrics, dashboard state, and one non-duplicated alert.
+
+### M02-S03 — Backup, restore, and crash recovery
+
+Build: automate encrypted PostgreSQL backup/validation/isolated restore; verify
+Payload/Lantern recovery order, pg-boss leases/dead-letter replay, and external
+action reconciliation after worker termination; rebuild Mnemon rather than
+making it critical backup state; add systemd units and VPS verification while
+keeping Compose for local/optional deployment.
+
+Exit: a scripted disaster drill restores authoritative state, rebuilds Mnemon,
+and resumes work without repeating a recorded remote side effect.
+
+## M03 — Dynamic portfolio and integrations
+
+Goal: make application onboarding and provider configuration complete operator
+workflows.
+
+### M03-S01 — Complete application onboarding
+
+Build: add platforms, bundle/package IDs, locales, hosts, repositories, stores,
+analytics identity, lifecycle stage, goals, and policy/role versions; add
+draft/valid/active/paused/archived states and a Payload readiness checklist;
+migrate and remove remaining Spore/Mycologist environment fallbacks.
+
+Exit: a generated third app activates and runs PageSpeed without source changes;
+invalid activation reports the exact missing configuration.
+
+### M03-S02 — `IntegrationConnection` and health
+
+Build: persist provider, capabilities, app scope, secret ref, granted scopes,
+account identity, manifest revision, health, and last check; add Payload CRUD,
+disable, and worker-run checks; normalize auth/rate-limit/scope/config/outage
+failures; disallow shared connections unless explicitly portfolio-scoped.
+
+Exit: fake providers demonstrate healthy, expired, under-scoped, rate-limited,
+and unavailable states without exposing credentials.
+
+### M03-S03 — OpenSoul organizational adapter
+
+Build: pin a reviewed Lantern fork; bind OpenSoul company/project/agent/task IDs
+to Lantern IDs; sign expiring nonce-protected requests/callbacks; reconcile
+progress, result, cost, evidence, and cancellation; implement exact-digest
+approval in the fork or leave approval solely in Payload until supported.
+
+Exit: an OpenSoul task creates queued Lantern work, survives restarts, and never
+executes a model/provider in either HTTP process.
+
+## M04 — Unified measurement
+
+Goal: drive decisions with independent normalized product and marketing data.
+
+### M04-S01 — Metric and raw-artifact contracts
+
+Build: define series, dimensions, windows, units, identity coverage, freshness,
+and attribution confidence; store bounded normalized values plus
+content-addressed raw artifacts; add collection cursors and dashboard freshness;
+keep immutable observations separate from interpretation.
+
+Exit: fixtures re-normalize under a new adapter version without rewriting source
+evidence or past decisions.
+
+### M04-S02 — GA4 read-only collector
+
+Build: official GA4 Data API adapter; configurable streams/conversions;
+incremental overlapping windows with deterministic dedupe; bounded cardinality;
+raw artifacts and explicit consent/coverage caveats.
+
+Exit: fixtures/fake API prove cursor recovery, rate-limit retry, attribution
+metadata, and app isolation; absent data is never silently zero.
+
+### M04-S03 — Search Console collector
+
+Build: official read-only adapter for clicks, impressions, CTR, position, query,
+page, country, and device; privacy/cardinality limits; verified host/property
+binding; delayed-data overlap; PageSpeed-adjacent freshness UI.
+
+Exit: property mismatch fails closed and revised rows update idempotently.
+
+### M04-S04 — Store reporting adapters
+
+Build: shared store-report port; Apple App Store Connect then Google Play
+read-only adapters; normalize installs, conversion, proceeds, quality, ratings,
+and reviews while retaining platform-only fields and raw report IDs.
+
+Exit: both pass one contract suite. Split Apple/Google into S04a/S04b if the
+combined implementation breaches the slice envelope.
+
+## M05 — Scheduling and intelligence intake
+
+Goal: continuously turn fresh evidence into bounded work.
+
+### M05-S01 — Durable schedules and run templates
+
+Build: app-scoped cadence/timezone/jitter/capability/input/policy/idempotency;
+singleton scheduler lease that creates normal runs/jobs; explicit missed-window
+and catch-up limits; Payload CRUD, next/last run, pause, and run-now; onboarding
+seeds schedules as data.
+
+Exit: concurrent schedulers produce exactly one run per window across restart
+and daylight-saving boundaries.
+
+### M05-S02 — Voice-of-customer and market evidence
+
+Build: generic paginated sensor port with official/terms constraints, cursors,
+quality, and provenance; ingest app reviews first, then configured feedback or
+support summaries; represent competitor claims as observations; redact
+personal/health data before prompts or memory.
+
+Exit: malicious text stays inert, deletion/redaction is honored, and customer
+identity never reaches company memory.
+
+### M05-S03 — Opportunity ranking and planning cadence
+
+Build: configurable scoring of evidence quality, impact, confidence, effort,
+fit, risk, and freshness; marketing-director weekly proposals; audited
+accept/reject/defer reasons; Mnemon recall of authorized prior patterns.
+
+Exit: recommendations cite authoritative records and operator decisions become
+traceable evidence rather than hidden prompt history.
+
+## M06 — Complete marketing organization
+
+Goal: turn generic capabilities into a coordinated, versioned team.
+
+### M06-S01 — Role packs and durable delegation
+
+Build: role packs for director, researcher, growth analyst, ASO/release manager,
+content strategist, writer/creative producer, quality/compliance editor, and
+lifecycle manager; import reviewed BrandCrew/Pulse CMO/Marketing Agent OS/ASO
+ideas with revision hashes; type tool grants, schemas, escalation, model tier,
+and delegation depth; every handoff becomes a child run.
+
+Exit: a strategy request creates a restart-safe task graph whose nodes carry app
+scope, budget, role revision, evidence, and terminal status.
+
+### M06-S02 — Review and compliance workflow
+
+Build: configurable brand voice, prohibited claims, disclaimers, citations,
+locale and platform constraints; deterministic checks before model critique;
+asset revision/issue lineage; independent reviewers by risk; stricter Spore
+health policy through configuration, not forked code.
+
+Exit: unsupported claims cannot become approvable, and policy revision explains
+different decisions on the same draft.
+
+### M06-S03 — Campaign and content-plan domain
+
+Build: campaign, brief, audience, content item, asset revision, distribution
+plan, target metric, calendar, and links to opportunities/hypotheses/runs/actions;
+allow public templates but not cross-app private facts.
+
+Exit: one campaign coordinates web, store, lifecycle, and social deliverables,
+each independently approvable and reconcilable.
+
+## M07 — Owned content
+
+Goal: close the first promotion loop on directly controlled channels.
+
+### M07-S01 — Payload draft and preview adapter
+
+Build: typed create/update/archive requests and digests; drafts, media, SEO,
+locales, previews; remote Lantern idempotency key; reconcile ambiguous success;
+capture remote revision and preview evidence; show exact approval diff.
+
+Exit: timeout after remote acceptance creates no duplicate, and any body change
+needs a new digest.
+
+### M07-S02 — Approval-gated publishing
+
+Build: publish/unpublish/schedule actions; remote revision recheck; stale
+approval/manual-edit rejection; post-publication PageSpeed/search/delivery
+evidence; recorded compensating unpublish/restore action.
+
+Exit: research → draft → review → approval → publish → measurement → learning
+survives a worker restart with one public mutation.
+
+### M07-S03 — Localization and creative variants
+
+Build: translation/transcreation/market-claim distinction; source revision,
+locale, reviewer, terminology, and fallback; text/Unicode/link/media/alt-text
+validation; separate delivery and outcomes per variant.
+
+Exit: source edits make dependent variants stale and only reviewed current
+variants can publish.
+
+## M08 — ASO, stores, and release promotion
+
+Goal: manage storefront lifecycle through official interfaces.
+
+### M08-S01 — Store snapshot and ASO workspace
+
+Build: version Apple/Google listings, localizations, screenshots, ratings,
+reviews, and competitor evidence; create evidence-linked keyword/conversion
+opportunities and exact listing diffs; Payload listing/readiness views.
+
+Exit: proposals cite current snapshots and refuse a listing revision changed
+after analysis.
+
+### M08-S02 — Approval-gated metadata writes
+
+Build: official Apple/Google adapters, with pinned Fastlane only where it is the
+maintained official boundary; stage/validate text and images; exact digests;
+partial-locale reconciliation; post-write snapshots; no private APIs.
+
+Exit: replay finds the existing edit and partial success never resubmits a
+successful locale. Split providers if needed by the slice envelope.
+
+### M08-S03 — Release artifact orchestration
+
+Build: register platform/version/build/checksum/URL/CI provenance/test evidence;
+validate without building binaries in Lantern; coordinate release notes, store
+assets, content, lifecycle, and social calendar; separate submission and phased
+rollout approvals; reconcile store status.
+
+Exit: unverified/mismatched artifacts cannot submit and all promotion traces to
+one release and campaign.
+
+## M09 — Lifecycle engagement
+
+Goal: improve activation, retention, and win-back with consent safety.
+
+### M09-S01 — Audience, consent, and journey contracts
+
+Build: aggregate segment criteria, purpose, suppression, frequency cap, locale,
+channel, and measurement; user membership stays in delivery provider; only
+aggregates become evidence; test audience/dry run; deletion reconciliation.
+
+Exit: unconsented/suppressed identities cannot be messaged in contract tests and
+recipient data never enters Lantern logs, prompts, or Mnemon.
+
+### M09-S02 — First lifecycle delivery adapter
+
+Build: select one maintained provider from current app needs; exact
+create/update/pause journey actions; template/test-send/schedule validation;
+accepted/delivered/failed/unsubscribed/paused reconciliation.
+
+Exit: test then small approved cohort completes idempotently with suppression
+and delivery evidence.
+
+### M09-S03 — Holdout-based lifecycle measurement
+
+Build: eligible population, random holdout, exposure window, conversion,
+guardrails, and stop rule; aggregate assignment/outcome ingestion; sample-ratio
+mismatch detection; independent experiment transition and learning.
+
+Exit: fixtures reproduce lift/confidence; bad assignment or missing telemetry is
+inconclusive, never won.
+
+## M10 — Experiments and closed-loop learning
+
+Goal: make channel outcomes defensible decisions and future context.
+
+### M10-S01 — Assignment and evaluation engine
+
+Build: exposure references, metric, guardrails, sample/duration/stop rules, and
+analysis version; external or Lantern assignment ports; scheduled idempotent
+evaluation; calculation evidence; explicit outcome and stop/continue/scale.
+
+Exit: golden datasets reproduce decisions and prevent peeking or stale data from
+silently winning.
+
+### M10-S02 — Attribution and causal confidence
+
+Build: attribution models/windows, identity coverage, contamination, and grades;
+reconcile action exposure with outcomes; preserve conflicting sources and
+missing coverage; block weak attribution from autonomy/spend promotion.
+
+Exit: alternate attribution models explain different results without rewriting
+source evidence.
+
+### M10-S03 — Learning promotion and memory quality
+
+Build: structured learnings with evidence, confidence, applicability, expiry,
+and supersession; evaluate relevance, contradiction, staleness, and leakage;
+explicit promotion to company memory; scheduled invalidation and Mnemon
+consistency checks.
+
+Exit: contradicted learning is superseded and absent from hydrated recall while
+its audit lineage remains.
+
+## M11 — Social and community
+
+Goal: expand from owned channels to public conversations safely.
+
+### M11-S01 — Social export packages
+
+Build: platform-specific copy, media, alt text, URLs/UTMs, account, schedule,
+thread, and checklist; versioned constraints; campaign calendars; deterministic
+manual-publication archive and remote URL evidence.
+
+Exit: complete enabled-channel packages require no credential or automatic
+write.
+
+### M11-S02 — First official publishing adapter
+
+Build: choose one platform by business/API viability; least-privilege OAuth and
+account binding; staged media/preview; exact publish and ambiguous-result
+reconciliation; engagement evidence; per-account rate/frequency policy.
+
+Exit: dry run, approval, schedule, cancellation, timeout, duplicate prevention,
+and canary account all pass.
+
+### M11-S03 — Listening and response workflow
+
+Build: official mention/comment/review ingestion; uncertain urgency/topic/
+sentiment classification; product/support opportunity routing; approved replies
+until earned autonomy; no private login, evasion, or unsolicited outreach.
+
+Exit: crisis terms escalate, hostile content stays inert, and replies cite exact
+conversation evidence.
+
+## M12 — Paid acquisition
+
+Goal: introduce spend only after non-paid measurement and reconciliation work.
+
+### M12-S01 — Read-only ad reconciliation
+
+Build: one official platform read adapter; bind accounts/campaigns to apps;
+reconcile spend/delivery/conversion with Lantern ledgers and normalized
+analytics; alert unknown campaigns, currency, lag, and ceiling risk; preserve
+provider-vs-Lantern attribution.
+
+Exit: sandbox/fixture corrections and partial days reconcile without write
+scopes.
+
+### M12-S02 — Drafts and spend simulation
+
+Build: audience, creative, objective, bid/budget, dates, tracking, and validation;
+worst-case cap simulation; measurement/creative readiness; remote non-delivering
+draft where safe; exact diff, assumptions, and kill conditions.
+
+Exit: over-cap or unmeasurable proposals fail and draft creation cannot deliver.
+
+### M12-S03 — Gated activation and automatic stop
+
+Build: separate activate/budget/pause/archive actions; reserve maximum spend;
+frequent actual reconciliation; stop on cap, anomaly, tracking, expiry, or kill
+switch; renew approval for material changes.
+
+Exit: sandbox/canary proves cap enforcement, kill latency, ambiguous-response
+reconciliation, and no post-cancellation reactivation.
+
+## M13 — Earned autonomy and allocation
+
+Goal: let reliable capabilities act only within explicit reversible bounds.
+
+### M13-S01 — Per-capability autonomy levels
+
+Build: observe/propose/draft/low-risk-execute/bounded-spend levels; bind action
+types, impact, spend, audience, hours, and evidence; exact stored-action policy;
+expiry/downgrade and global/app/capability kill switches; Payload/OpenSoul view.
+
+Exit: policy matrices prove lower levels cannot authorize broader effects and
+emergency stop blocks new effects.
+
+### M13-S02 — Reliability scorecards
+
+Build: score schema/evidence/reviewer edits/action success/reconciliation/
+incidents/outcome confidence/cost predictability; minimum sample/window;
+human-approved promotion initially and immediate automatic downgrade; version
+formula and inputs; exclude unmeasured results.
+
+Exit: synthetic histories reproduce promote/hold/downgrade, and one serious
+incident revokes relevant authority.
+
+### M13-S03 — Portfolio goal and budget allocator
+
+Build: portfolio goals, app priorities, reserves, risk appetite, and exploration
+budget; rank expected value/uncertainty/cost/fit; reserve through existing
+ledgers; recommend first, then only earned low-risk execution; prevent sensitive
+feature leakage.
+
+Exit: simulations exceed no app/portfolio bound and explain choices with
+versioned evidence.
+
+## M14 — Product lifecycle
+
+Goal: connect promotion results to product discovery and prioritization.
+
+### M14-S01 — Goals, roadmap, and feedback synthesis
+
+Build: product goal/problem/roadmap item/decision/dependency/success metric;
+evidence-linked feedback clusters; product-role priority and acceptance
+proposals; human commitment initially; selected OpenSoul task sync.
+
+Exit: every item traces to evidence and goal; rejection/supersession remains
+available to later planning.
+
+### M14-S02 — Product analytics and funnels
+
+Build: configurable funnels/cohorts and privacy-safe aggregate queries; PostHog
+or current app analytics behind a normalized port; event-schema versions and
+instrumentation gaps; observations rather than causal claims; acquisition-to-
+quality linkage only with adequate identity coverage.
+
+Exit: fixtures reproduce funnels, missing events are explicit, and raw health
+or person-level events never reach prompts/memory.
+
+### M14-S03 — Feature flags and product experiments
+
+Build: flag/variant/allocation/targeting/rollback contracts; GrowthBook, PostHog,
+or existing provider adapter; exact create/change/stop actions; M10 outcome
+ingestion; mandatory rollback owner and criteria.
+
+Exit: a canary creates, measures, stops, and reconciles without Lantern becoming
+the runtime flag evaluator.
+
+## M15 — Engineering, QA, and release
+
+Goal: extend governed work from growth into mobile product delivery.
+
+### M15-S01 — Repository and issue adapters
+
+Build: bind repositories, branches, issue projects, CI, and owners to apps;
+least-privilege GitHub issue/PR/status adapters; immutable commit/diff/review/
+check/artifact evidence; OpenSoul mapping; tightly scoped credentials.
+
+Exit: a roadmap item creates and tracks an issue without code-write authority.
+
+### M15-S02 — Sandboxed coding agents
+
+Build: ephemeral worktrees/containers with explicit tools/network/repository;
+branch-only edits, diff/size/secret/time/model limits, transcripts/artifacts;
+separate planner/implementer/reviewer; untrusted repo instructions; approval
+before external PRs until earned.
+
+Exit: escape/network/secret tests fail closed, cancellation preserves audit, and
+a fixture produces a reviewable PR artifact.
+
+### M15-S03 — Independent review/test/security gates
+
+Build: CI, coverage, static analysis, dependencies, mobile tests, and findings
+as evidence; independent review roles; deterministic required checks; targeted
+and full suites by risk; no unexplained baseline refresh; recurring-defect
+learning.
+
+Exit: seeded defects and failing checks block promotion; flaky/infrastructure
+failures are classified and never called passes.
+
+### M15-S04 — Release and rollback
+
+Build: environments, trains, gates, phased rollout, monitoring, rollback;
+signed/checksummed CI artifacts; M08 store submission and M06 promotion
+coordination; provider reconciliation and guardrail stop; production action-time
+approval until a bounded class earns autonomy.
+
+Exit: simulated release survives restart, pauses on regression, rolls back where
+supported, and retains a complete timeline.
+
+## M16 — Complete-company operations
+
+Goal: add remaining departments without isolated models or agent silos.
+
+### M16-S01 — Support and incident intake
+
+Build: Fider/Chatwoot or existing support adapters rather than embedding;
+redacted themes/incidents/severity/evidence; drafted replies/remediation with
+approval; links to roadmap/lifecycle/release; deletion and retention policy.
+
+Exit: a support incident starts a cross-department response without raw
+conversation data in shared memory.
+
+### M16-S02 — Finance and unit economics
+
+Build: read-only revenue/billing inputs; separate accounting facts from growth
+estimates; reconcile model, messaging, infrastructure, store, and ad costs;
+approval thresholds and segregation for future monetary actions; confidence
+caveats.
+
+Exit: reports reconcile to source totals and this slice cannot move money.
+
+### M16-S03 — Governed self-improvement
+
+Build: department evaluation datasets/scorecards; proposed role/prompt/policy/
+tool changes as versioned deployment candidates; historical simulation, canary,
+approval for permission expansion, regression rollback, and evidence-backed
+company-memory promotion.
+
+Exit: no agent edits its live instructions or privileges; improvement follows
+propose → evaluate → approve → canary → promote/rollback with provenance.
+
+## Milestone release gates
+
+| Gate             | Demonstrated capability                                         | Maximum authority unlocked                 |
+| ---------------- | --------------------------------------------------------------- | ------------------------------------------ |
+| G1 after M01–M03 | safe memory, recoverable VPS, dynamic apps, healthy connections | observation and drafts                     |
+| G2 after M04–M07 | independently measured owned-content loop                       | low-risk owned drafts; publishing approved |
+| G3 after M08–M10 | stores/lifecycle and reproducible learning                      | selected reversible actions after history  |
+| G4 after M11–M12 | social and paid reconciliation                                  | tiny app/capability canaries               |
+| G5 after M13–M14 | earned autonomy and product loop                                | explicitly bounded actions                 |
+| G6 after M15–M16 | engineering/release and full-company loops                      | capability-specific; never universal       |
+
+Gate advancement requires a clean VPS rehearsal, restore drill, hostile scope
+tests, concurrent budget-boundary tests, reconciliation drills, and operator
+sign-off. Later gates never remove global, application, or capability stops.
+
+## Accumulating end-to-end tests
+
+1. **Third-app isolation:** the generated app cannot read, recall, spend,
+   approve, publish, message, change stores, or reuse Spore/Mycologist
+   connections.
+2. **Crash after acceptance:** kill the worker after each provider-acceptance
+   boundary; reconciliation discovers the result and prevents duplicates.
+3. **Exact approval:** change one byte of an approved request; execution requires
+   a new digest and decision.
+4. **Ceiling concurrency:** race reservations/settlements near every cap; total
+   authority is never exceeded.
+5. **Memory rebuild:** drop Mnemon, rebuild from PostgreSQL, compare expected
+   scoped recall, and find no foreign-app result.
+6. **Stale evidence:** delayed/revised reports preserve old decisions while a
+   new evaluation may supersede them.
+7. **Hostile evidence:** injected instructions, secrets, personal/health data,
+   and malformed content are bounded and inert.
+8. **Control-plane outage:** workers complete durable jobs while Payload or
+   OpenSoul is down; dashboards later reconcile from Lantern.
+9. **Kill propagation:** global, app, and capability stops prevent any new
+   external effect from queued or active work.
+10. **Full loop:** evidence → opportunity → campaign/experiment → reviewed asset
+    → approved action → measurement → decision → scoped learning → next plan.
+
+## Explicitly deferred or excluded
+
+- Hindsight as a Lantern runtime service;
+- another queue/event system before remote peer agents need more than pg-boss;
+- XMPP until cross-host discovery/recovery provides a concrete benefit; if
+  adopted it enters behind `AgentTransport`;
+- private or reverse-engineered social/store APIs, login evasion, purchased
+  accounts, unsolicited outreach, or provider-terms violations;
+- building mobile binaries inside Lantern before the CI artifact boundary;
+- raw personal, health, support, or recipient data in Mnemon;
+- a global fully-autonomous switch. Authority is always scoped, limited,
+  observable, expiring, and reversible.
+
+## Immediate order
+
+Start with M01-S01 test/utility integration, then M01-S02 namespaces. Prepare
+M02-S01's secret model and M03-S01's onboarding shape, but avoid overlapping
+production migrations until Mnemon's migration is fixed. Complete M01-S04, M02,
+and M03 before adding live credentials. M04-S01 then unlocks the provider
+collectors.
+
+At every gate, mark delivered slices, record deviations and evidence, remove
+obsolete work instead of retaining compatibility layers, and choose the next
+largest slice that still obeys the envelope.

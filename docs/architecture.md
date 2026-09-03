@@ -313,7 +313,7 @@ The authenticated HTTP API is mounted at
 `/api/applications/:applicationId/lifecycle`. Payload reads lifecycle counts and
 the most recent learning through its SELECT-only dashboard projection. It does
 not own or duplicate these records. Company events and audit events allow future
-OpenSoul, Hindsight, and notification adapters to consume the lifecycle without
+OpenSoul, Mnemon, and notification adapters to consume the lifecycle without
 becoming its source of truth. The detailed delivery and verification contract is
 in [evidence-learning-lifecycle-plan.md](./evidence-learning-lifecycle-plan.md).
 
@@ -331,15 +331,17 @@ flowchart LR
   evidence[(evidence_records)] --> policy[Retention policy]
   policy --> records[(memory_records<br/>authoritative)]
   records --> outbox[(memory_outbox)]
-  outbox -. later projector .-> hindsight[Hindsight<br/>derived index]
-  hindsight -. recall IDs / synthesis .-> memory[CompanyMemory]
+  outbox -. derived projector .-> mnemon[Mnemon<br/>derived index]
+  mnemon -. ranked canonical IDs .-> memory[CompanyMemory]
   records --> memory
   memory --> agent[Bounded agent context]
 ```
 
-Hindsight remains a future derived backend. Its index may be discarded and
-rebuilt from PostgreSQL. Business entities do not depend on Hindsight-native
-IDs, and a Hindsight outage must not corrupt operational history.
+The in-house TypeScript Mnemon package is the selected derived backend. It must
+gain hard company/application namespaces before activation; its inherited
+free-form `source` filter is not a tenant boundary. Its index may be discarded
+and rebuilt from PostgreSQL, business entities do not depend on Mnemon-native
+IDs, and a Mnemon outage must not corrupt operational history.
 
 ## Integration adapters
 
@@ -412,8 +414,8 @@ stateDiagram-v2
 `company_events` and `memory_outbox` now use lease-safe `SKIP LOCKED` claims,
 bounded exponential retry, and durable dead-letter timestamps. Projectors
 acknowledge only after their handler or derived-memory backend succeeds.
-Unsupported company-event types are never claimed. The Hindsight backend itself
-remains unselected and therefore is not enabled in the production worker.
+Unsupported company-event types are never claimed. The Mnemon backend is not
+enabled in the production worker until its tenant-safe adapter is complete.
 
 No model output, OpenSoul task, or role pack is authority to spend, publish,
 message users, modify a store listing, or release software.
@@ -521,7 +523,8 @@ operator script supports maintenance when the worker is unavailable.
   XMPP for organization-wide peer discovery. The transport port preserves the
   seam.
 - PostgreSQL reflection currently returns source records without model
-  synthesis. Hindsight synthesis waits for a selected deployment/API contract.
+  synthesis. Mnemon recall waits for its tenant-safe adapter and outbox
+  integration.
 - Only marketing model capabilities plus the PageSpeed evidence collector are
   registered. Public channel writes and
   the full engineering/review/testing company remain policy-gated future work.
@@ -538,10 +541,12 @@ operator script supports maintenance when the worker is unavailable.
 
 ## Future work
 
-Near-term work is to pin a Lantern OpenSoul fork, implement its signed service
-adapter and exact-digest approval type, select and configure the Hindsight
-backend, and add Payload, store/Fastlane, lifecycle, and social-export action
-adapters with contract and reconciliation tests.
+Near-term work is to add hard tenant scoping and derived recall to the in-house
+Mnemon package, then pin a Lantern OpenSoul fork, implement its signed service
+adapter and exact-digest approval type, and add Payload, store/Fastlane,
+lifecycle, and social-export adapters with contract and reconciliation tests.
+The dependency-ordered slices are in the
+[autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md).
 
 For the evidence loop, PageSpeed establishes the collection seam. The next
 steps are scheduled collection, GA4/Search Console/app-store adapters,
