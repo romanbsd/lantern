@@ -559,6 +559,60 @@ function PendingApprovalCard({
   );
 }
 
+function MemoryProjectionControls({
+  applicationId,
+}: {
+  applicationId: string;
+}) {
+  const router = useRouter();
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  async function run(operation: "status" | "retry" | "rebuild") {
+    const ok = await executeCommand(
+      {
+        type: `memory.projection.${operation}`,
+        applicationId: asApplicationId(applicationId),
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+  return (
+    <section
+      className="dashboard-snapshot__command-form"
+      aria-label="Memory projection operations"
+    >
+      <h5>Memory projection</h5>
+      <div className="dashboard-snapshot__button-row">
+        {(["status", "retry", "rebuild"] as const).map((operation) => (
+          <button
+            key={operation}
+            type="button"
+            className="dashboard-snapshot__button"
+            data-command={`memory-${operation}-${applicationId}`}
+            disabled={status.kind === "loading"}
+            onClick={() => void run(operation)}
+          >
+            {operation === "status"
+              ? "Check consistency"
+              : operation === "retry"
+                ? "Retry dead letters"
+                : "Rebuild index"}
+          </button>
+        ))}
+      </div>
+      <p
+        role="status"
+        aria-live="polite"
+        className="dashboard-snapshot__status"
+      >
+        {status.kind === "success" || status.kind === "error"
+          ? status.message
+          : ""}
+      </p>
+    </section>
+  );
+}
+
 export function DashboardCommands({
   snapshot,
 }: {
@@ -586,6 +640,7 @@ export function DashboardCommands({
                 applicationId={application.id}
                 initialControls={application.controls}
               />
+              <MemoryProjectionControls applicationId={application.id} />
             </article>
           ))}
         </div>

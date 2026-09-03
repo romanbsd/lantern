@@ -43,6 +43,7 @@ import { requestLogging } from "./request-logging.js";
 import { classifyHttpError } from "./http-errors.js";
 import { OperatorCommandService } from "./operator-command-service.js";
 import type { ExternalActionCommandStore } from "./operator-command-service.js";
+import type { MemoryProjectionCommands } from "./operator-command-service.js";
 import { createPayloadCommandsRouter } from "./routes/payload-commands.js";
 import { createLifecycleRouter } from "./routes/lifecycle.js";
 
@@ -63,6 +64,7 @@ export function createApp(options: {
   logger?: LanternLogger;
   audit?: AuditStore;
   payloadCommandSecret?: string;
+  memoryProjectionCommands?: MemoryProjectionCommands;
   trustedOrigins: readonly string[];
 }): Express {
   const app = express();
@@ -124,6 +126,7 @@ export function createApp(options: {
     assetApprovalStore,
     externalActionStore,
     recordAudit,
+    options.memoryProjectionCommands,
   );
 
   if (options.payloadCommandSecret) {

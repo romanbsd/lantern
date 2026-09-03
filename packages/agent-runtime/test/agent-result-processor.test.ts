@@ -286,6 +286,7 @@ describe("AgentResultProcessor", () => {
       includeCompanyMemory: false,
       permittedSensitivity: ["public", "internal", "confidential"],
       limit: 20,
+      text: "{}",
     });
   });
 });

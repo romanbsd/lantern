@@ -15,7 +15,8 @@ export const DEFAULT_RELATED_LIMIT = 20;
 export const DEFAULT_SEARCH_LIMIT = 20;
 export const MAX_SEARCH_LIMIT = 100;
 export const DEFAULT_LIST_LIMIT = 20;
-export const MAX_LIST_LIMIT = 100;
+// Operational consistency scans need a bounded whole-namespace view.
+export const MAX_LIST_LIMIT = 10_000;
 export const DEFAULT_LOG_LIMIT = 50;
 export const MAX_LOG_LIMIT = 500;
 

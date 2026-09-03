@@ -48,7 +48,9 @@ export function mnemonBackendOptionsFromEnv(
   if (!databaseUrl) {
     throw new Error("LANTERN_MNEMON_DATABASE_URL or DATABASE_URL is required");
   }
-  const protocol = optionalProtocol(env.LANTERN_MNEMON_EMBED_PROTOCOL);
+  const protocol = optionalProtocol(
+    env.LANTERN_MNEMON_EMBED_PROTOCOL ?? "llamacpp",
+  );
   return {
     databaseUrl,
     schema: env.LANTERN_MNEMON_SCHEMA ?? "mnemon",
@@ -56,9 +58,9 @@ export function mnemonBackendOptionsFromEnv(
       ? {
           embeddingProvider: new HttpEmbeddingProvider({
             protocol,
-            ...(env.LANTERN_MNEMON_EMBED_ENDPOINT
-              ? { endpoint: env.LANTERN_MNEMON_EMBED_ENDPOINT }
-              : {}),
+            endpoint:
+              nonEmpty(env.LANTERN_MNEMON_EMBED_ENDPOINT) ??
+              "https://nomic-embed-text-ah1w.onrender.com",
             ...(env.LANTERN_MNEMON_EMBED_MODEL
               ? { model: env.LANTERN_MNEMON_EMBED_MODEL }
               : {}),
@@ -175,6 +177,21 @@ export class MnemonDerivedMemoryBackend implements DerivedMemoryBackend {
     } catch (error) {
       return { ready: false, reason: normalizeError(error).message };
     }
+  }
+
+  async inspect(scope: {
+    companyId: string;
+    applicationId: string | null;
+  }): Promise<{ ids: readonly string[]; indexSize: number }> {
+    const client = await this.clientFor(scope, false);
+    const [insights, status] = await Promise.all([
+      client.list({ source: "lantern-memory", limit: 10_000 }),
+      client.status(),
+    ]);
+    return {
+      ids: insights.map((insight) => insight.id),
+      indexSize: status.insights,
+    };
   }
 
   async close(): Promise<void> {

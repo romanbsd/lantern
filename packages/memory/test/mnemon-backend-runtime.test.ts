@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => {
     upsert: ReturnType<typeof vi.fn>;
     forget: ReturnType<typeof vi.fn>;
     recall: ReturnType<typeof vi.fn>;
+    list: ReturnType<typeof vi.fn>;
+    status: ReturnType<typeof vi.fn>;
     close: ReturnType<typeof vi.fn>;
   }> = [];
   return {
@@ -67,6 +69,10 @@ vi.mock("@lantern/mnemon", () => ({
               : [hit("shared"), hit("77777777-7777-4777-8777-777777777777")],
           };
         }),
+        list: vi.fn(async () => [
+          { id: "99999999-9999-4999-8999-999999999999" },
+        ]),
+        status: vi.fn(async () => ({ insights: 1 })),
         close: vi.fn(async () => undefined),
       };
       mocks.clients.push(client);

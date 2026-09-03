@@ -120,6 +120,34 @@ export function DashboardSnapshotView({
             <dd>{snapshot.summary.deadLetteredProjections}</dd>
           </div>
           <div>
+            <dt>Projection lag</dt>
+            <dd>
+              {snapshot.summary.projectionLagSeconds == null
+                ? "None"
+                : `${Math.round(snapshot.summary.projectionLagSeconds)}s`}
+            </dd>
+          </div>
+          <div>
+            <dt>Projection latency</dt>
+            <dd>
+              {snapshot.summary.projectionLatencyMs == null
+                ? "No samples"
+                : `${Math.round(snapshot.summary.projectionLatencyMs)}ms`}
+            </dd>
+          </div>
+          <div>
+            <dt>Mnemon index records (estimated)</dt>
+            <dd>{snapshot.summary.memoryIndexSize ?? 0}</dd>
+          </div>
+          <div>
+            <dt>Last memory rebuild</dt>
+            <dd>
+              {snapshot.summary.lastMemoryRebuildAt
+                ? formatIso(snapshot.summary.lastMemoryRebuildAt)
+                : "Never"}
+            </dd>
+          </div>
+          <div>
             <dt>Monthly budget ceiling</dt>
             <dd>${formatMicrosAsUsd(snapshot.summary.monthlyLimitMicros)}</dd>
           </div>

@@ -193,6 +193,45 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     }
   });
 
+  it("restores equivalent scoped recall after the derived schema is dropped", async () => {
+    const record = memoryRecord({
+      id: randomUUID(),
+      content: "Recovery preserves authoritative onboarding facts",
+    });
+    await memory.retain(record);
+    await drainAll(projector);
+    await backend.close();
+    await sql.unsafe(
+      `DROP SCHEMA IF EXISTS ${quoteIdent(mnemonSchema)} CASCADE`,
+    );
+
+    backend = new MnemonDerivedMemoryBackend({
+      databaseUrl: testDatabaseUrl,
+      schema: mnemonSchema,
+      logger: createLogger({ service: "test", level: "silent" }),
+    });
+    projector = new MemoryOutboxProjector(
+      new PostgresMemoryOutboxStore(sql),
+      backend,
+      createLogger({ service: "test", level: "silent" }),
+      {
+        pollIntervalMs: 60_000,
+        leaseDurationMs: 30_000,
+        batchSize: 100,
+        maxAttempts: 3,
+      },
+    );
+    await memory.rebuild({ companyId, applicationId });
+    await drainAll(projector);
+    await expect(
+      backend.recall({
+        companyId,
+        applicationId,
+        text: "authoritative onboarding",
+      }),
+    ).resolves.toContain(record.id);
+  });
+
   async function activeRows(id: string) {
     return sql.unsafe<
       Array<{

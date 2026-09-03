@@ -61,6 +61,7 @@ export class AgentResultProcessor {
       includeCompanyMemory: false,
       permittedSensitivity: ["public", "internal", "confidential"],
       limit: 20,
+      text: JSON.stringify(run.input).slice(0, 8_000),
     });
   }
 

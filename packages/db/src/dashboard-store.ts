@@ -87,6 +87,10 @@ export type DashboardSnapshot = {
     attentionRequired: number;
     pendingProjections: number;
     deadLetteredProjections: number;
+    projectionLagSeconds?: number | null;
+    projectionLatencyMs?: number | null;
+    memoryIndexSize?: number;
+    lastMemoryRebuildAt?: string | null;
     monthlyLimitMicros: string;
     spentMicros: string;
     reservedMicros: string;
@@ -136,6 +140,10 @@ type ApplicationRow = {
 type ProjectionRow = {
   pending_projections: number;
   dead_lettered_projections: number;
+  projection_lag_seconds?: number | null;
+  projection_latency_ms?: number | null;
+  memory_index_size?: number;
+  last_memory_rebuild_at?: Date | null;
 };
 
 type ActivityRow = {
@@ -165,7 +173,10 @@ type PendingApprovalRow = {
 };
 
 export class PostgresDashboardStore {
-  constructor(private readonly sql: Sql) {}
+  constructor(
+    private readonly sql: Sql,
+    private readonly mnemonSchema = "mnemon",
+  ) {}
 
   async snapshot(activityLimit = 30): Promise<DashboardSnapshot> {
     const limit = Math.min(Math.max(activityLimit, 1), 100);
@@ -330,7 +341,17 @@ export class PostgresDashboardStore {
             WHERE dead_lettered_at IS NOT NULL) +
           (SELECT count(*) FROM memory_outbox
             WHERE dead_lettered_at IS NOT NULL)
-        )::int AS dead_lettered_projections
+        )::int AS dead_lettered_projections,
+        extract(epoch FROM now() - (
+          SELECT min(created_at) FROM memory_outbox
+           WHERE processed_at IS NULL AND dead_lettered_at IS NULL
+        ))::float8 AS projection_lag_seconds,
+        (SELECT avg(extract(epoch FROM processed_at - created_at) * 1000)::float8
+           FROM memory_outbox WHERE processed_at IS NOT NULL) AS projection_latency_ms,
+        COALESCE((SELECT n_live_tup FROM pg_stat_user_tables
+          WHERE schemaname = ${this.mnemonSchema} AND relname = 'insights'), 0)::int AS memory_index_size,
+        (SELECT max(processed_at) FROM memory_outbox
+          WHERE operation = 'rebuild') AS last_memory_rebuild_at
       `,
       ]);
 
@@ -338,6 +359,10 @@ export class PostgresDashboardStore {
     const projection = projectionRows[0] ?? {
       pending_projections: 0,
       dead_lettered_projections: 0,
+      projection_lag_seconds: null,
+      projection_latency_ms: null,
+      memory_index_size: 0,
+      last_memory_rebuild_at: null,
     };
     return {
       generatedAt: new Date().toISOString(),
@@ -345,6 +370,11 @@ export class PostgresDashboardStore {
         ...summarize(applications),
         pendingProjections: projection.pending_projections,
         deadLetteredProjections: projection.dead_lettered_projections,
+        projectionLagSeconds: projection.projection_lag_seconds ?? null,
+        projectionLatencyMs: projection.projection_latency_ms ?? null,
+        memoryIndexSize: projection.memory_index_size ?? 0,
+        lastMemoryRebuildAt:
+          projection.last_memory_rebuild_at?.toISOString() ?? null,
       },
       applications,
       pendingApprovals: approvalRows.map((row) => ({
@@ -448,6 +478,10 @@ function summarize(
         application.work.reconcilingActions,
       pendingProjections: summary.pendingProjections,
       deadLetteredProjections: summary.deadLetteredProjections,
+      projectionLagSeconds: summary.projectionLagSeconds ?? null,
+      projectionLatencyMs: summary.projectionLatencyMs ?? null,
+      memoryIndexSize: summary.memoryIndexSize ?? 0,
+      lastMemoryRebuildAt: summary.lastMemoryRebuildAt ?? null,
       monthlyLimitMicros: addMicros(
         summary.monthlyLimitMicros,
         application.monthlyLimitMicros,
@@ -466,6 +500,10 @@ function summarize(
       attentionRequired: 0,
       pendingProjections: 0,
       deadLetteredProjections: 0,
+      projectionLagSeconds: null,
+      projectionLatencyMs: null,
+      memoryIndexSize: 0,
+      lastMemoryRebuildAt: null,
       monthlyLimitMicros: "0",
       spentMicros: "0",
       reservedMicros: "0",

@@ -36,12 +36,19 @@ export interface ExternalActionCommandStore {
   ): Promise<ExternalAction>;
 }
 
+export interface MemoryProjectionCommands {
+  status(applicationId: string): Promise<unknown>;
+  retry(applicationId: string): Promise<unknown>;
+  rebuild(applicationId: string): Promise<unknown>;
+}
+
 export class OperatorCommandService {
   constructor(
     private readonly applications: ApplicationStore,
     private readonly assetApprovals: AssetApprovalStore,
     private readonly externalActions: ExternalActionCommandStore,
     private readonly audit: AuditRecorder,
+    private readonly memoryProjections?: MemoryProjectionCommands,
   ) {}
 
   async execute(
@@ -78,7 +85,31 @@ export class OperatorCommandService {
           command.input,
           actorId,
         );
+      case "memory.projection.status":
+        return this.memoryCommand("status", command.applicationId, actorId);
+      case "memory.projection.retry":
+        return this.memoryCommand("retry", command.applicationId, actorId);
+      case "memory.projection.rebuild":
+        return this.memoryCommand("rebuild", command.applicationId, actorId);
     }
+  }
+
+  private async memoryCommand(
+    operation: "status" | "retry" | "rebuild",
+    applicationId: string,
+    actorId: string,
+  ): Promise<unknown> {
+    if (!this.memoryProjections)
+      throw new Error("Memory projection operations are unavailable");
+    const result = await this.memoryProjections[operation](applicationId);
+    await this.audit({
+      eventType: `memory.projection.${operation}`,
+      message: `Memory projection ${operation} completed`,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: { result },
+    });
+    return result;
   }
 
   async createApplication(
