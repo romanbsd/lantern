@@ -32,6 +32,9 @@ import {
   SearchConsoleSiteUrlSchema,
   type StoreReportCollectionInput,
   StoreReportCollectionInputSchema,
+  type CustomerVoiceCollectionInput,
+  CustomerVoiceCollectionInputSchema,
+  customerVoiceCollectionCapability,
   appleAnalyticsReadScope,
   appleAppStoreConnectProvider,
   googlePlayPublisherScope,
@@ -190,6 +193,12 @@ export class OperatorCommandService {
         );
       case "store_report_collection.queue":
         return this.queueStoreReportCollection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "customer_voice_collection.queue":
+        return this.queueCustomerVoiceCollection(
           command.applicationId,
           command.input,
           actorId,
@@ -667,6 +676,62 @@ export class OperatorCommandService {
         accountIdentity: connection.accountIdentity,
         reportKind: input.reportKind,
       },
+    });
+    return run;
+  }
+
+  async queueCustomerVoiceCollection(
+    applicationId: string,
+    rawInput: CustomerVoiceCollectionInput,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.runControl)
+      throw new Error("Customer voice collection is unavailable");
+    const input = CustomerVoiceCollectionInputSchema.parse(rawInput);
+    const connection = await this.integrationStore().get(
+      applicationId,
+      input.connectionId,
+    );
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    }
+    if (
+      connection.provider !== input.provider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !connection.enabled ||
+      !connection.capabilities.includes(customerVoiceCollectionCapability) ||
+      connection.accountIdentity !== input.expectedAccountIdentity ||
+      !connection.grantedScopes.includes(googlePlayPublisherScope)
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection cannot collect application-scoped customer voice",
+      );
+    }
+    const run = await this.runControl.create({
+      companyId: connection.companyId,
+      applicationId,
+      role: "customer-researcher",
+      capability: customerVoiceCollectionCapability,
+      input,
+      recipient: "worker",
+      idempotencyKey: `customer-voice:${connection.id}:${randomUUID()}`,
+      requestedBy: { kind: "human", id: actorId },
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.audit({
+      eventType: "evidence.customer_voice.queued",
+      message: `${input.provider} customer voice collection queued`,
+      companyId: connection.companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: { connectionId: connection.id, provider: input.provider },
     });
     return run;
   }

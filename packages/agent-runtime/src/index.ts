@@ -1,5 +1,6 @@
 export * from "./agent-result-processor.js";
 export * from "./coordinator.js";
+export * from "./customer-voice-collection.js";
 export * from "./evidence-collection.js";
 export * from "./ga4-collection.js";
 export * from "./search-console-collection.js";

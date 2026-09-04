@@ -716,6 +716,79 @@ describe("Payload command boundary", () => {
     expect(state.createRun).toHaveBeenCalledTimes(1);
   });
 
+  it("queues customer voice only for an exactly scoped Google Play connection", async () => {
+    const state = stores();
+    const accountIdentity = "applications/com.example.spore";
+    const connection = {
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "google-play-console",
+      displayName: "Spore Google Play",
+      capabilities: ["evidence.collect.customer_voice"],
+      grantedScopes: ["https://www.googleapis.com/auth/androidpublisher"],
+      accountIdentity,
+      scope: "application" as const,
+      applicationId,
+      enabled: true,
+    };
+    state.integrationConnections.get = async () => connection;
+    const { app, record } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      provider: "google-play-console",
+      expectedAccountIdentity: accountIdentity,
+      pageSize: 100,
+      pageLimit: 5,
+      itemLimit: 500,
+      freshnessHours: 24,
+      sensitiveTerms: ["microdose"],
+    };
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "customer_voice_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        capability: "evidence.collect.customer_voice",
+        role: "customer-researcher",
+        input: expect.objectContaining({ sensitiveTerms: ["microdose"] }),
+      }),
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "evidence.customer_voice.queued",
+      }),
+    );
+
+    state.integrationConnections.get = async () => ({
+      ...connection,
+      applicationId: "f1111111-1111-4111-8111-111111111111",
+    });
+    const rejected = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "customer_voice_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(rejected.status).toBe(409);
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
   it("queues Google Play exports only for the exact bucket, package, and storage scope", async () => {
     const state = stores();
     const accountIdentity =

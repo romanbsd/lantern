@@ -19,6 +19,7 @@ import {
   type DatabaseClient,
 } from "@lantern/db";
 import { PostgresCompanyMemory, type CompanyMemory } from "@lantern/memory";
+import { customerVoicePromptProjection } from "@lantern/core";
 import {
   StructuredModelExecutor,
   createOpenAIClientFromEnvironment,
@@ -147,7 +148,9 @@ export function registerMarketingCapabilities(
       const modelClass = modelClassForMarketingCapability(capability);
       const executor = executors[modelClass];
       const recalledMemory = await resultProcessor.recallForRun(run);
-      const recentEvidence = (await evidenceStore.list(run.applicationId, 50))
+      const recentEvidence = (
+        await evidenceStore.listForModel(run.applicationId, 50)
+      )
         .filter(
           (evidence) =>
             evidence.sensitivity === "public" ||
@@ -193,7 +196,9 @@ export function registerMarketingCapabilities(
             contentSha256: evidence.contentSha256,
             content:
               JSON.stringify(evidence.content).length <= 4_000
-                ? evidence.content
+                ? evidence.source.startsWith("customer_voice:")
+                  ? customerVoicePromptProjection(evidence.content)
+                  : evidence.content
                 : { omitted: true, reason: "content_exceeds_prompt_limit" },
           })),
         }),

@@ -16,9 +16,10 @@ export type MarketingModelClass = "default" | "large";
 // extends the accepted run-capability set without touching the router.
 export const evidenceCollectionCapabilities = [
   "evidence.collect.pagespeed",
+  "evidence.collect.customer_voice",
   "measurement.collect.ga4",
   "measurement.collect.search_console",
-  "measurement.collect.store_report",
+  "measurement.collect.store_reports",
 ] as const;
 
 export const integrationCapabilities = ["integration.health.check"] as const;

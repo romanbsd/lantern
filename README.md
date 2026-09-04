@@ -80,6 +80,17 @@ Android-vitals quality or ratings-from-reviews collection. Review responses are
 confidential raw evidence; only daily star-count buckets are normalized.
 `LANTERN_GOOGLE_PLAY_TIMEOUT_MS` defaults to 30000.
 
+Application reviews also use the separate
+`evidence.collect.customer_voice` capability. Grant that capability and the
+Android Publisher scope on the same application-scoped connection, then invoke
+it as a normal run or durable schedule. Page and item limits bound collection;
+author identity is discarded, while common PII/health terms and configured
+product-sensitive terms are redacted before persistence. Corrections remain
+immutable, but only the current active version is supplied to models. Missing
+Google reviews are not treated as deletions because the API provides no
+trustworthy tombstone. Raw review response bodies are deliberately not retained;
+the evidence provenance keeps a response digest without preserving customer PII.
+
 Google Play monthly exports use a separate application-scoped
 `google-play-cloud-storage` connection with identity
 `buckets/<pubsite_prod_rev_bucket>/applications/<android-package-name>` and
