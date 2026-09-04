@@ -4,6 +4,9 @@ import {
   AppleStoreCollectorError,
   createAppleTokenProvider,
   createGooglePlayServiceAccountTokenProvider,
+  createGooglePlayCloudStorageTokenProvider,
+  GooglePlayCloudStorageCollector,
+  GooglePlayCloudStorageCollectorError,
   GooglePlayCollector,
   GooglePlayCollectorError,
   StoreReportCollectorError,
@@ -26,9 +29,12 @@ import {
   appleAnalyticsReadScope,
   appleAppStoreConnectProvider,
   googlePlayConsoleProvider,
+  googlePlayCloudStorageProvider,
+  googlePlayCloudStorageReadScope,
   googlePlayPublisherScope,
   googlePlayReportingScope,
   parseGooglePlayAccountIdentity,
+  parseGooglePlayCloudStorageAccountIdentity,
   parseAppleAnalyticsAccountIdentity,
   storeReportCollectionCapability,
   type ApplicationConfiguration,
@@ -213,6 +219,7 @@ export function registerStoreReportCollectionCapability(
   environment: NodeJS.ProcessEnv,
   appStoreConnectTimeoutMs: number,
   googlePlayTimeoutMs: number,
+  googlePlayExportTimeoutMs: number,
   logger: LanternLogger,
 ): void {
   const registry = new StoreReportCollectorRegistry();
@@ -276,6 +283,37 @@ export function registerStoreReportCollectionCapability(
       googlePlayTimeoutMs,
       fetch,
       logger.child({ component: "google-play" }),
+    );
+  });
+  registry.register(googlePlayCloudStorageProvider, (connection) => {
+    if (!connection.secretRef)
+      throw new GooglePlayCloudStorageCollectorError(
+        "Google Play export connection has no service-account secret reference",
+        "configuration",
+        false,
+      );
+    let secret: string;
+    try {
+      secret = resolveSecret(environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      if (error instanceof SecretResolutionError)
+        throw new GooglePlayCloudStorageCollectorError(
+          "Google Play export service-account secret cannot be resolved",
+          "configuration",
+          false,
+          null,
+          undefined,
+          { cause: error },
+        );
+      throw error;
+    }
+    return new GooglePlayCloudStorageCollector(
+      createGooglePlayCloudStorageTokenProvider(secret),
+      googlePlayExportTimeoutMs,
+      fetch,
+      logger.child({ component: "google-play-cloud-storage" }),
     );
   });
   runtime.register(
@@ -353,6 +391,19 @@ function assertUsableConnection(
         "Google Play package does not match the application product pack",
       );
   }
+  if (input.provider === googlePlayCloudStorageProvider) {
+    if (!connection.grantedScopes.includes(googlePlayCloudStorageReadScope))
+      throw new NonRetryableAgentError(
+        "Google Play export connection lacks its read-only storage scope",
+      );
+    const { packageName } = parseGooglePlayCloudStorageAccountIdentity(
+      connection.accountIdentity,
+    );
+    if (configuration.stores.googlePlayPackage !== packageName)
+      throw new NonRetryableAgentError(
+        "Google Play export package does not match the application product pack",
+      );
+  }
 }
 
 function collectionWindow(
@@ -362,9 +413,13 @@ function collectionWindow(
 ): { startDate: string; endDate: string; watermarkAt: string } {
   const today = attemptedAt.toISOString().slice(0, 10);
   const endDate = addDays(today, -input.reportingLagDays);
-  const startDate = previous?.watermarkAt
+  let startDate = previous?.watermarkAt
     ? addDays(previous.watermarkAt.slice(0, 10), -input.overlapDays)
     : addDays(endDate, -input.lookbackDays + 1);
+  if (input.provider === googlePlayCloudStorageProvider) {
+    const previousMonth = firstDayOfPreviousMonth(endDate);
+    if (previousMonth < startDate) startDate = previousMonth;
+  }
   if (startDate > endDate)
     throw new NonRetryableAgentError(
       "Store report cursor is ahead of the latest finalized day",
@@ -374,6 +429,17 @@ function collectionWindow(
     endDate,
     watermarkAt: `${addDays(endDate, 1)}T00:00:00.000Z`,
   };
+}
+
+function firstDayOfPreviousMonth(date: string): string {
+  const [yearText, monthText] = date.split("-");
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const previousYear = month === 1 ? year - 1 : year;
+  const previousMonth = month === 1 ? 12 : month - 1;
+  return `${previousYear.toString().padStart(4, "0")}-${previousMonth
+    .toString()
+    .padStart(2, "0")}-01`;
 }
 
 function measurementIngestion(

@@ -6,6 +6,7 @@ export const storeReportCollectionCapability =
 export const StoreReportProviderSchema = z.enum([
   "apple-app-store-connect",
   "google-play-console",
+  "google-play-cloud-storage",
 ]);
 
 export const appleAppStoreConnectProvider = "apple-app-store-connect";
@@ -15,6 +16,9 @@ export const googlePlayReportingScope =
   "https://www.googleapis.com/auth/playdeveloperreporting";
 export const googlePlayPublisherScope =
   "https://www.googleapis.com/auth/androidpublisher";
+export const googlePlayCloudStorageProvider = "google-play-cloud-storage";
+export const googlePlayCloudStorageReadScope =
+  "https://www.googleapis.com/auth/devstorage.read_only";
 
 export const StoreReportKindSchema = z.enum([
   "downloads",
@@ -33,6 +37,12 @@ export const AppleAnalyticsAccountIdentitySchema = z
 export const GooglePlayAccountIdentitySchema = z
   .string()
   .regex(/^applications\/[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/);
+
+export const GooglePlayCloudStorageAccountIdentitySchema = z
+  .string()
+  .regex(
+    /^buckets\/(pubsite_prod_rev_[0-9]+)\/applications\/([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+)$/,
+  );
 
 export const StoreReportCollectionInputSchema = z
   .object({
@@ -107,6 +117,29 @@ export const StoreReportCollectionInputSchema = z
       });
     }
     if (
+      value.provider === googlePlayCloudStorageProvider &&
+      !GooglePlayCloudStorageAccountIdentitySchema.safeParse(
+        value.expectedAccountIdentity,
+      ).success
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["expectedAccountIdentity"],
+        message:
+          "Google Play export identity must bind a reporting bucket and application package",
+      });
+    }
+    if (
+      value.provider === googlePlayCloudStorageProvider &&
+      value.reportKind === "quality"
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["reportKind"],
+        message: "Google Play Cloud Storage does not export this report kind",
+      });
+    }
+    if (
       value.provider === googlePlayConsoleProvider &&
       value.reportKind !== "quality" &&
       value.reportKind !== "ratings"
@@ -142,4 +175,15 @@ export function parseGooglePlayAccountIdentity(value: string): {
 } {
   const parsed = GooglePlayAccountIdentitySchema.parse(value);
   return { packageName: parsed.slice("applications/".length) };
+}
+
+export function parseGooglePlayCloudStorageAccountIdentity(value: string): {
+  bucket: string;
+  packageName: string;
+} {
+  const parsed = GooglePlayCloudStorageAccountIdentitySchema.parse(value);
+  const [, bucket, , packageName] = parsed.split("/");
+  if (!bucket || !packageName)
+    throw new Error("Invalid Google Play Cloud Storage account identity");
+  return { bucket, packageName };
 }

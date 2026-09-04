@@ -240,6 +240,118 @@ describe("store report measurement capability", () => {
     expect(collect).toHaveBeenCalledTimes(1);
   });
 
+  it("enforces the Google Play export bucket, package, and read-only scope before ingestion", async () => {
+    const exportIdentity =
+      "buckets/pubsite_prod_rev_0123456789/applications/com.example.spore";
+    const exportConnection: IntegrationConnection = {
+      ...connection,
+      provider: "google-play-cloud-storage",
+      accountIdentity: exportIdentity,
+      grantedScopes: ["https://www.googleapis.com/auth/devstorage.read_only"],
+    };
+    const exportRun: Run = {
+      ...run,
+      input: {
+        ...(run.input as Record<string, JsonValue>),
+        provider: "google-play-cloud-storage",
+        expectedAccountIdentity: exportIdentity,
+        reportKind: "purchases",
+      },
+    };
+    const store = memoryStore();
+    const collect = vi.fn(
+      async (providerRequest: StoreReportRequest): Promise<StoreReport> => ({
+        provider: "google-play-cloud-storage",
+        accountIdentity: exportIdentity,
+        request: providerRequest,
+        rawBody: '{"listPages":[],"objects":[]}',
+        rowCount: 1,
+        sourceUpdatedAt: "2026-09-03T00:00:00.000Z",
+        normalizationRevision: "google-play-cloud-storage-v1",
+        sensitivity: "confidential",
+        points: [
+          {
+            date: "2026-09-01",
+            metric: "store_proceeds",
+            unit: "currency",
+            dimensions: { store: "google_play", currency: "EUR" },
+            value: "9",
+          },
+        ],
+      }),
+    );
+    const collectors = new StoreReportCollectorRegistry();
+    collectors.register("google-play-cloud-storage", () => ({ collect }));
+    const execute = createStoreReportCollectionHandler({
+      connections: { get: async () => exportConnection },
+      measurements: store,
+      collectors,
+      loadConfiguration: async () => ({
+        ...configuration(null),
+        platforms: ["android"],
+        stores: { appleAppId: null, googlePlayPackage: "com.example.spore" },
+      }),
+    });
+
+    await execute({
+      run: exportRun,
+      progress: async () => undefined,
+      isCancellationRequested: async () => false,
+    });
+    expect(collect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        startDate: "2026-08-01",
+        endDate: "2026-09-01",
+      }),
+    );
+    expect(store.ingestions[0]).toMatchObject({
+      artifact: {
+        provider: "google-play-cloud-storage",
+        sensitivity: "confidential",
+      },
+      observations: [
+        {
+          applicationId,
+          value: "9",
+          normalizationRevision: "google-play-cloud-storage-v1",
+        },
+      ],
+    });
+
+    for (const candidate of [
+      { ...exportConnection, grantedScopes: [] },
+      {
+        ...exportConnection,
+        accountIdentity:
+          "buckets/pubsite_prod_rev_999/applications/com.example.other",
+      },
+    ]) {
+      const blocked = createStoreReportCollectionHandler({
+        connections: { get: async () => candidate },
+        measurements: memoryStore(),
+        collectors,
+        loadConfiguration: async () => ({
+          ...configuration(null),
+          stores: { appleAppId: null, googlePlayPackage: "com.example.spore" },
+        }),
+      });
+      const blockedRun = {
+        ...exportRun,
+        input: {
+          ...(exportRun.input as Record<string, JsonValue>),
+          expectedAccountIdentity: candidate.accountIdentity,
+        },
+      };
+      const error = await blocked({
+        run: blockedRun,
+        progress: async () => undefined,
+        isCancellationRequested: async () => false,
+      }).catch((caught: unknown) => caught);
+      expect(isNonRetryableAgentError(error)).toBe(true);
+    }
+    expect(collect).toHaveBeenCalledTimes(1);
+  });
+
   it("fails closed when the product pack belongs to another Apple app", async () => {
     const execute = handler(
       memoryStore(),

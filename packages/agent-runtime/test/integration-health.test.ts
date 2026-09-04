@@ -11,6 +11,7 @@ import {
   createSearchConsoleIntegrationHealthChecker,
   createAppleStoreIntegrationHealthChecker,
   createGooglePlayIntegrationHealthChecker,
+  createGooglePlayCloudStorageIntegrationHealthChecker,
   IntegrationHealthCheckerRegistry,
   IntegrationHealthCheckError,
 } from "../src/integration-health.js";
@@ -351,6 +352,40 @@ describe("integration health capability", () => {
       "authorization_scope",
     );
   });
+
+  it("checks the exact Google Play export bucket with storage-read-only scope", async () => {
+    const requests: string[] = [];
+    const checker = createGooglePlayCloudStorageIntegrationHealthChecker({
+      environment: { FAKE_PROVIDER_KEY: "google-key-json" },
+      googlePlayExportTimeoutMs: 100,
+      loadConfiguration: async () => ({
+        ...searchConsoleConfiguration("spore.example"),
+        platforms: ["android"],
+        stores: { appleAppId: null, googlePlayPackage: "com.example.spore" },
+      }),
+      tokenProviderFor: () => ({ getAccessToken: async () => "access-token" }),
+      fetchImplementation: async (input) => {
+        requests.push(String(input));
+        return Response.json({});
+      },
+    });
+    await expect(
+      checker(googlePlayExportConnection(), applicationId),
+    ).resolves.toBeUndefined();
+    expect(requests[0]).toContain(
+      "/storage/v1/b/pubsite_prod_rev_0123456789/o",
+    );
+    expect(requests[0]).toContain(
+      "prefix=stats%2Finstalls%2Finstalls_com.example.spore_",
+    );
+    const underScoped = await checker(
+      { ...googlePlayExportConnection(), grantedScopes: [] },
+      applicationId,
+    ).catch((caught: unknown) => caught);
+    expect((underScoped as IntegrationHealthCheckError).kind).toBe(
+      "authorization_scope",
+    );
+  });
 });
 
 function pageSpeedConnection(): IntegrationConnection {
@@ -417,6 +452,17 @@ function googlePlayConnection(): IntegrationConnection {
       "https://www.googleapis.com/auth/playdeveloperreporting",
       "https://www.googleapis.com/auth/androidpublisher",
     ],
+  };
+}
+
+function googlePlayExportConnection(): IntegrationConnection {
+  return {
+    ...connection,
+    provider: "google-play-cloud-storage",
+    accountIdentity:
+      "buckets/pubsite_prod_rev_0123456789/applications/com.example.spore",
+    capabilities: ["measurement.collect.store_reports"],
+    grantedScopes: ["https://www.googleapis.com/auth/devstorage.read_only"],
   };
 }
 

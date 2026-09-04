@@ -37,6 +37,7 @@ describe("loadWorkerConfig", () => {
       searchConsoleTimeoutMs: 30_000,
       appStoreConnectTimeoutMs: 30_000,
       googlePlayTimeoutMs: 30_000,
+      googlePlayExportTimeoutMs: 30_000,
       memoryProjectorPollMs: 1_000,
       memoryProjectorLeaseMs: 60_000,
       memoryProjectorBatchSize: 25,
@@ -69,6 +70,7 @@ describe("loadWorkerConfig", () => {
         LANTERN_SEARCH_CONSOLE_TIMEOUT_MS: "25000",
         LANTERN_APP_STORE_CONNECT_TIMEOUT_MS: "27000",
         LANTERN_GOOGLE_PLAY_TIMEOUT_MS: "29000",
+        LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS: "31000",
       }),
     ).toMatchObject({
       defaultModel: "gpt-small",
@@ -92,6 +94,7 @@ describe("loadWorkerConfig", () => {
       searchConsoleTimeoutMs: 25_000,
       appStoreConnectTimeoutMs: 27_000,
       googlePlayTimeoutMs: 29_000,
+      googlePlayExportTimeoutMs: 31_000,
     });
   });
 

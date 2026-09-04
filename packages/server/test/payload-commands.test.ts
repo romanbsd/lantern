@@ -716,6 +716,76 @@ describe("Payload command boundary", () => {
     expect(state.createRun).toHaveBeenCalledTimes(1);
   });
 
+  it("queues Google Play exports only for the exact bucket, package, and storage scope", async () => {
+    const state = stores();
+    const accountIdentity =
+      "buckets/pubsite_prod_rev_0123456789/applications/com.example.spore";
+    const exportConnection = {
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "google-play-cloud-storage",
+      displayName: "Spore Google Play exports",
+      capabilities: ["measurement.collect.store_reports"],
+      grantedScopes: ["https://www.googleapis.com/auth/devstorage.read_only"],
+      accountIdentity,
+      scope: "application" as const,
+      applicationId,
+      enabled: true,
+    };
+    state.integrationConnections.get = async () => exportConnection;
+    const { app } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      provider: "google-play-cloud-storage",
+      expectedAccountIdentity: accountIdentity,
+      reportKind: "purchases",
+      coverageConfidence: 0.8,
+      attributionConfidence: 0.9,
+      privacyCaveat: "Financial exports are confidential.",
+      coverageCaveat: "Missing reports are unknown.",
+    };
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "store_report_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          provider: "google-play-cloud-storage",
+          reportKind: "purchases",
+          expectedAccountIdentity: accountIdentity,
+        }),
+      }),
+    );
+
+    state.integrationConnections.get = async () => ({
+      ...exportConnection,
+      grantedScopes: [],
+    });
+    const refused = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "store_report_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(refused.status).toBe(409);
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
   it("forwards approval decisions with the exact actor and reason", async () => {
     const state = stores();
     const { app } = application({ stores: state });

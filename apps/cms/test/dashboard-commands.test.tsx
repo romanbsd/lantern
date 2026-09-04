@@ -565,6 +565,68 @@ describe("DashboardCommands", () => {
     });
   });
 
+  it("queues Google Play earnings export with the exact bucket and package binding", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const connectionId = "e5555555-5555-4555-8555-555555555555";
+    const accountIdentity =
+      "buckets/pubsite_prod_rev_0123456789/applications/com.example.spore";
+    const exportSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      applications: snapshot.applications.map((application, index) =>
+        index === 0
+          ? {
+              ...application,
+              configuration: ApplicationConfigurationSchema.parse({
+                ...application.configuration,
+                platforms: ["android"],
+                stores: {
+                  ...application.configuration.stores,
+                  googlePlayPackage: "com.example.spore",
+                },
+              }),
+              integrationConnections: [
+                {
+                  id: connectionId,
+                  scope: "application",
+                  provider: "google-play-cloud-storage",
+                  displayName: "Spore Google Play exports",
+                  accountIdentity,
+                  secretRef: "SPORE_GOOGLE_PLAY_EXPORT_JSON",
+                  enabled: true,
+                  healthStatus: "healthy",
+                  lastCheckedAt: "2026-09-03T00:00:00.000Z",
+                },
+              ],
+            }
+          : application,
+      ),
+    };
+    const { container } = await renderCommands(exportSnapshot);
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Collect store reports for Spore Google Play exports"]',
+    )!;
+    changeSelect(
+      form.querySelector<HTMLSelectElement>(`#store-report-${connectionId}`)!,
+      "purchases",
+    );
+    await submitForm(form);
+    await waitForCommandCall();
+
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      type: "store_report_collection.queue",
+      applicationId: "app-1",
+      input: {
+        provider: "google-play-cloud-storage",
+        expectedAccountIdentity: accountIdentity,
+        reportKind: "purchases",
+        privacyCaveat: expect.stringContaining("financial"),
+        coverageCaveat: expect.stringContaining("unknown, not zero"),
+      },
+    });
+  });
+
   it("submits exact application.create command body", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), {

@@ -3,6 +3,7 @@ import {
   StoreReportCollectionInputSchema,
   parseAppleAnalyticsAccountIdentity,
   parseGooglePlayAccountIdentity,
+  parseGooglePlayCloudStorageAccountIdentity,
 } from "../src/store-reports.js";
 
 const base = {
@@ -54,6 +55,31 @@ describe("StoreReportCollectionInputSchema", () => {
     ).toBe(false);
   });
 
+  it("binds Google Play exports to both a bucket and package", () => {
+    const exportInput = {
+      ...base,
+      provider: "google-play-cloud-storage" as const,
+      expectedAccountIdentity:
+        "buckets/pubsite_prod_rev_0123456789/applications/com.example.spore",
+      reportKind: "purchases" as const,
+    };
+    expect(StoreReportCollectionInputSchema.parse(exportInput)).toMatchObject(
+      exportInput,
+    );
+    expect(
+      StoreReportCollectionInputSchema.safeParse({
+        ...exportInput,
+        expectedAccountIdentity: "buckets/other/applications/com.example.spore",
+      }).success,
+    ).toBe(false);
+    expect(
+      StoreReportCollectionInputSchema.safeParse({
+        ...exportInput,
+        reportKind: "quality",
+      }).success,
+    ).toBe(false);
+  });
+
   it("rejects an Apple identity without an exact app and report binding", () => {
     expect(
       StoreReportCollectionInputSchema.safeParse({
@@ -85,6 +111,19 @@ describe("parseGooglePlayAccountIdentity", () => {
     expect(
       parseGooglePlayAccountIdentity("applications/com.example.spore"),
     ).toEqual({ packageName: "com.example.spore" });
+  });
+});
+
+describe("parseGooglePlayCloudStorageAccountIdentity", () => {
+  it("returns the exact bucket and package binding", () => {
+    expect(
+      parseGooglePlayCloudStorageAccountIdentity(
+        "buckets/pubsite_prod_rev_0123456789/applications/com.example.spore",
+      ),
+    ).toEqual({
+      bucket: "pubsite_prod_rev_0123456789",
+      packageName: "com.example.spore",
+    });
   });
 });
 

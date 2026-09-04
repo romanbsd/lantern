@@ -13,6 +13,8 @@ import {
   appleAnalyticsReadScope,
   appleAppStoreConnectProvider,
   googlePlayConsoleProvider,
+  googlePlayCloudStorageProvider,
+  googlePlayCloudStorageReadScope,
   googlePlayPublisherScope,
   googlePlayReportingScope,
   type ApplicationId,
@@ -867,7 +869,8 @@ function IntegrationConnectionControls({
             />
           ) : null}
           {connection.provider === appleAppStoreConnectProvider ||
-          connection.provider === googlePlayConsoleProvider ? (
+          connection.provider === googlePlayConsoleProvider ||
+          connection.provider === googlePlayCloudStorageProvider ? (
             <StoreReportCollectionControls
               applicationId={application.id}
               connection={connection}
@@ -898,6 +901,7 @@ function IntegrationConnectionControls({
           <option value={searchConsoleProvider} />
           <option value={appleAppStoreConnectProvider} />
           <option value={googlePlayConsoleProvider} />
+          <option value={googlePlayCloudStorageProvider} />
         </datalist>
         {formLabel("Display name", `integration-name-${application.id}`)}
         <input
@@ -1011,6 +1015,17 @@ function integrationProviderDefaults(
       secretRef: "LANTERN_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON",
       capability: "measurement.collect.store_reports",
       grantedScopes: [googlePlayReportingScope, googlePlayPublisherScope],
+      applicationOnly: true,
+    };
+  if (provider === googlePlayCloudStorageProvider)
+    return {
+      displayName: "Google Play monthly exports",
+      accountIdentity: application.configuration.stores.googlePlayPackage
+        ? `buckets/pubsite_prod_rev_/applications/${application.configuration.stores.googlePlayPackage}`
+        : "buckets/pubsite_prod_rev_/applications/",
+      secretRef: "LANTERN_GOOGLE_PLAY_EXPORT_SERVICE_ACCOUNT_JSON",
+      capability: "measurement.collect.store_reports",
+      grantedScopes: [googlePlayCloudStorageReadScope],
       applicationOnly: true,
     };
   return {
@@ -1336,6 +1351,8 @@ function StoreReportCollectionControls({
 }) {
   const router = useRouter();
   const isGooglePlay = connection.provider === googlePlayConsoleProvider;
+  const isGooglePlayExport =
+    connection.provider === googlePlayCloudStorageProvider;
   const [reportKind, setReportKind] = useState<
     StoreReportCollectionInput["reportKind"]
   >(isGooglePlay ? "quality" : "downloads");
@@ -1369,7 +1386,9 @@ function StoreReportCollectionControls({
           connectionId: asIntegrationConnectionId(connection.id),
           provider: isGooglePlay
             ? googlePlayConsoleProvider
-            : appleAppStoreConnectProvider,
+            : isGooglePlayExport
+              ? googlePlayCloudStorageProvider
+              : appleAppStoreConnectProvider,
           expectedAccountIdentity: connection.accountIdentity,
           reportKind,
           lookbackDays: 28,
@@ -1384,10 +1403,14 @@ function StoreReportCollectionControls({
           attributionConfidence: attribution,
           privacyCaveat: isGooglePlay
             ? "Google may threshold, round, or omit low-volume Play data; raw reviews can contain personal data and remain confidential."
-            : "Apple may suppress or noise low-volume analytics to preserve user privacy.",
+            : isGooglePlayExport
+              ? "Google Play monthly exports can contain country-level and financial data; raw earnings remain confidential."
+              : "Apple may suppress or noise low-volume analytics to preserve user privacy.",
           coverageCaveat: isGooglePlay
             ? "Play vitals and reviews have provider-specific availability; missing rows are unknown, not zero."
-            : "Apple reports can arrive late or be corrected; missing rows are unknown, not zero.",
+            : isGooglePlayExport
+              ? "Play exports arrive 3-7 days late and can be corrected; missing files and rows are unknown, not zero."
+              : "Apple reports can arrive late or be corrected; missing rows are unknown, not zero.",
         },
       },
       setStatus,
@@ -1402,7 +1425,9 @@ function StoreReportCollectionControls({
       aria-label={`Collect store reports for ${connection.displayName}`}
     >
       <strong>
-        Collect {isGooglePlay ? "Google Play" : "App Store"} report
+        Collect{" "}
+        {isGooglePlay || isGooglePlayExport ? "Google Play" : "App Store"}{" "}
+        report
       </strong>
       {formLabel("Report", `store-report-${connection.id}`)}
       <select
@@ -1418,6 +1443,13 @@ function StoreReportCollectionControls({
           <>
             <option value="quality">Android vitals quality</option>
             <option value="ratings">Ratings from reviews (confidential)</option>
+          </>
+        ) : isGooglePlayExport ? (
+          <>
+            <option value="downloads">Installs</option>
+            <option value="discovery">Store acquisition</option>
+            <option value="ratings">Ratings history</option>
+            <option value="purchases">Earnings (confidential)</option>
           </>
         ) : (
           <>
