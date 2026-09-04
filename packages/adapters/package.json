@@ -17,7 +17,9 @@
     "@lantern/company-model": "workspace:*",
     "@lantern/contracts": "workspace:*",
     "@lantern/observability": "workspace:*",
+    "csv-parse": "7.0.2",
     "google-auth-library": "^11.0.2",
+    "jose": "6.2.10",
     "zod": "^4.5.4"
   },
   "devDependencies": {

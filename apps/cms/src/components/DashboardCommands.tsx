@@ -10,12 +10,15 @@ import {
   ga4ReadOnlyScope,
   searchConsoleProvider,
   searchConsoleReadOnlyScope,
+  appleAnalyticsReadScope,
+  appleAppStoreConnectProvider,
   type ApplicationId,
   type Ga4CollectionInput,
   type IntegrationConnectionId,
   type MoneyMicros,
   type PayloadOperatorCommand,
   type SearchConsoleCollectionInput,
+  type StoreReportCollectionInput,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
 
@@ -860,6 +863,12 @@ function IntegrationConnectionControls({
               connection={connection}
             />
           ) : null}
+          {connection.provider === appleAppStoreConnectProvider ? (
+            <StoreReportCollectionControls
+              applicationId={application.id}
+              connection={connection}
+            />
+          ) : null}
         </article>
       ))}
       <form onSubmit={create} className="dashboard-snapshot__command-form">
@@ -883,6 +892,7 @@ function IntegrationConnectionControls({
           <option value="google-pagespeed-insights" />
           <option value={ga4Provider} />
           <option value={searchConsoleProvider} />
+          <option value={appleAppStoreConnectProvider} />
         </datalist>
         {formLabel("Display name", `integration-name-${application.id}`)}
         <input
@@ -974,6 +984,17 @@ function integrationProviderDefaults(
       secretRef: "LANTERN_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON",
       capability: "measurement.collect.search_console",
       grantedScopes: [searchConsoleReadOnlyScope],
+      applicationOnly: true,
+    };
+  if (provider === appleAppStoreConnectProvider)
+    return {
+      displayName: "Apple App Store Connect",
+      accountIdentity: application.configuration.stores.appleAppId
+        ? `apps/${application.configuration.stores.appleAppId}/analyticsReportRequests/`
+        : "apps//analyticsReportRequests/",
+      secretRef: "LANTERN_APP_STORE_CONNECT_API_KEY_JSON",
+      capability: "measurement.collect.store_reports",
+      grantedScopes: [appleAnalyticsReadScope],
       applicationOnly: true,
     };
   return {
@@ -1280,6 +1301,133 @@ function SearchConsoleCollectionControls({
         disabled={!connection.enabled || status.kind === "loading"}
       >
         Queue Search Console collection
+      </button>
+      <p role="status" aria-live="polite">
+        {status.kind === "success" || status.kind === "error"
+          ? status.message
+          : ""}
+      </p>
+    </form>
+  );
+}
+
+function StoreReportCollectionControls({
+  applicationId,
+  connection,
+}: {
+  applicationId: string;
+  connection: DashboardSnapshot["applications"][number]["integrationConnections"][number];
+}) {
+  const router = useRouter();
+  const [reportKind, setReportKind] =
+    useState<StoreReportCollectionInput["reportKind"]>("downloads");
+  const [coverageConfidence, setCoverageConfidence] = useState("0.85");
+  const [attributionConfidence, setAttributionConfidence] = useState("0.9");
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function collect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const coverage = Number(coverageConfidence);
+    const attribution = Number(attributionConfidence);
+    if (
+      !Number.isFinite(coverage) ||
+      coverage < 0 ||
+      coverage > 1 ||
+      !Number.isFinite(attribution) ||
+      attribution < 0 ||
+      attribution > 1
+    ) {
+      setStatus({
+        kind: "error",
+        message: "Coverage and attribution confidence must be between 0 and 1.",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "store_report_collection.queue",
+        applicationId: asApplicationId(applicationId),
+        input: {
+          connectionId: asIntegrationConnectionId(connection.id),
+          provider: appleAppStoreConnectProvider,
+          expectedAccountIdentity: connection.accountIdentity,
+          reportKind,
+          lookbackDays: 28,
+          overlapDays: 5,
+          reportingLagDays: 3,
+          freshnessHours: 72,
+          rowLimit: 1_250,
+          segmentLimit: 20,
+          compressedByteLimit: 320 * 1_024,
+          decompressedByteLimit: 2 * 1_024 * 1_024,
+          coverageConfidence: coverage,
+          attributionConfidence: attribution,
+          privacyCaveat:
+            "Apple may suppress or noise low-volume analytics to preserve user privacy.",
+          coverageCaveat:
+            "Apple reports can arrive late or be corrected; missing rows are unknown, not zero.",
+        },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <form
+      onSubmit={collect}
+      className="dashboard-snapshot__command-form"
+      aria-label={`Collect App Store reports for ${connection.displayName}`}
+    >
+      <strong>Collect App Store report</strong>
+      {formLabel("Report", `apple-store-report-${connection.id}`)}
+      <select
+        id={`apple-store-report-${connection.id}`}
+        value={reportKind}
+        onChange={(event) =>
+          setReportKind(
+            event.target.value as StoreReportCollectionInput["reportKind"],
+          )
+        }
+      >
+        <option value="downloads">Downloads</option>
+        <option value="discovery">Discovery and engagement</option>
+        <option value="purchases">Purchases and proceeds (confidential)</option>
+      </select>
+      {formLabel(
+        "Coverage confidence",
+        `apple-store-coverage-${connection.id}`,
+      )}
+      <input
+        id={`apple-store-coverage-${connection.id}`}
+        type="number"
+        min="0"
+        max="1"
+        step="0.01"
+        value={coverageConfidence}
+        onChange={(event) => setCoverageConfidence(event.target.value)}
+        required
+      />
+      {formLabel(
+        "Attribution confidence",
+        `apple-store-attribution-${connection.id}`,
+      )}
+      <input
+        id={`apple-store-attribution-${connection.id}`}
+        type="number"
+        min="0"
+        max="1"
+        step="0.01"
+        value={attributionConfidence}
+        onChange={(event) => setAttributionConfidence(event.target.value)}
+        required
+      />
+      <button
+        type="submit"
+        className="dashboard-snapshot__button"
+        disabled={!connection.enabled || status.kind === "loading"}
+      >
+        Queue App Store collection
       </button>
       <p role="status" aria-live="polite">
         {status.kind === "success" || status.kind === "error"

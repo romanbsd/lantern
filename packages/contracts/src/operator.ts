@@ -5,6 +5,7 @@ import { ApplicationIdSchema } from "./identifiers.js";
 import { ApprovalSchema } from "./publishing.js";
 import { Ga4CollectionInputSchema } from "./ga4.js";
 import { SearchConsoleCollectionInputSchema } from "./search-console.js";
+import { StoreReportCollectionInputSchema } from "./store-reports.js";
 import {
   IntegrationConnectionCheckInputSchema,
   IntegrationConnectionEnabledSchema,
@@ -451,6 +452,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("search_console_collection.queue"),
       applicationId: ApplicationIdSchema,
       input: SearchConsoleCollectionInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("store_report_collection.queue"),
+      applicationId: ApplicationIdSchema,
+      input: StoreReportCollectionInputSchema,
     })
     .strict(),
 ]);

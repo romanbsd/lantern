@@ -154,6 +154,24 @@ host allowlist. The service account must have access to that exact property.
 Use a different credential reference for each application; the worker rejects
 portfolio scope, property aliases, under-scoped grants, and host mismatches.
 
+For App Store Connect, first create an ongoing Analytics Report Request for the
+app using an appropriately authorized administrative workflow. Lantern only
+reads an existing request. Store each app's API-key JSON in a separate
+root-owned file:
+
+```sh
+SPORE_APP_STORE_CONNECT_JSON_FILE=/etc/lantern/credentials/spore-app-store-connect.json
+LANTERN_APP_STORE_CONNECT_TIMEOUT_MS=30000
+```
+
+The JSON object contains `issuerId`, `keyId`, and `privateKey`. Set the
+connection provider to `apple-app-store-connect`, capability to
+`measurement.collect.store_reports`, grant to
+`appstoreconnect.analytics.read`, and account identity to
+`apps/<apple-app-id>/analyticsReportRequests/<request-id>`. The embedded app ID
+must exactly equal the product pack's `stores.appleAppId`. Keep different
+credential files and connections per application; portfolio scope is rejected.
+
 New applications created through Lantern commands are drafts with model,
 publishing, and analytics controls disabled. Creating the record does not
 provision provider credentials or manufacture a safe product policy; review

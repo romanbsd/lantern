@@ -429,6 +429,90 @@ describe("DashboardCommands", () => {
     expect(refreshMock).toHaveBeenCalledTimes(1);
   });
 
+  it("queues a bounded Apple purchases report", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const connectionId = "e3333333-3333-4333-8333-333333333333";
+    const accountIdentity =
+      "apps/1234567890/analyticsReportRequests/01234567-89ab-cdef-0123-456789abcdef";
+    const appleSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      applications: snapshot.applications.map((application, index) =>
+        index === 0
+          ? {
+              ...application,
+              configuration: ApplicationConfigurationSchema.parse({
+                ...application.configuration,
+                platforms: ["ios"],
+                stores: {
+                  ...application.configuration.stores,
+                  appleAppId: "1234567890",
+                },
+              }),
+              integrationConnections: [
+                {
+                  id: connectionId,
+                  scope: "application",
+                  provider: "apple-app-store-connect",
+                  displayName: "Spore App Store",
+                  accountIdentity,
+                  secretRef: "SPORE_APP_STORE_CONNECT_JSON",
+                  enabled: true,
+                  healthStatus: "healthy",
+                  lastCheckedAt: "2026-09-03T00:00:00.000Z",
+                },
+              ],
+            }
+          : application,
+      ),
+    };
+    const { container } = await renderCommands(appleSnapshot);
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Collect App Store reports for Spore App Store"]',
+    )!;
+    changeSelect(
+      form.querySelector<HTMLSelectElement>(
+        `#apple-store-report-${connectionId}`,
+      )!,
+      "purchases",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>(
+        `#apple-store-coverage-${connectionId}`,
+      )!,
+      "0.82",
+    );
+    await submitForm(form);
+    await waitForCommandCall();
+
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "store_report_collection.queue",
+      applicationId: "app-1",
+      input: {
+        connectionId,
+        provider: "apple-app-store-connect",
+        expectedAccountIdentity: accountIdentity,
+        reportKind: "purchases",
+        lookbackDays: 28,
+        overlapDays: 5,
+        reportingLagDays: 3,
+        freshnessHours: 72,
+        rowLimit: 1_250,
+        segmentLimit: 20,
+        compressedByteLimit: 320 * 1_024,
+        decompressedByteLimit: 2 * 1_024 * 1_024,
+        coverageConfidence: 0.82,
+        attributionConfidence: 0.9,
+        privacyCaveat:
+          "Apple may suppress or noise low-volume analytics to preserve user privacy.",
+        coverageCaveat:
+          "Apple reports can arrive late or be corrected; missing rows are unknown, not zero.",
+      },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
   it("submits exact application.create command body", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), {
