@@ -38,6 +38,7 @@ import { registerMarketingCapabilities } from "./marketing.js";
 import { registerEvidenceCollectionCapabilities } from "./evidence-collection.js";
 import { registerGa4CollectionCapability } from "./ga4-collection.js";
 import { registerSearchConsoleCollectionCapability } from "./search-console-collection.js";
+import { registerStoreReportCollectionCapability } from "./store-report-collection.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { loadWorkerConfig } from "./worker-config.js";
 import { registerIntegrationHealthCapabilities } from "./integration-health.js";
@@ -191,6 +192,13 @@ async function main(): Promise<void> {
     config.searchConsoleTimeoutMs,
     logger.child({ component: "search-console-collection" }),
   );
+  registerStoreReportCollectionCapability(
+    runtime,
+    database,
+    environment,
+    config.appStoreConnectTimeoutMs,
+    logger.child({ component: "store-report-collection" }),
+  );
   registerIntegrationHealthCapabilities(
     runtime,
     database,
@@ -198,6 +206,7 @@ async function main(): Promise<void> {
     config.pageSpeedTimeoutMs,
     config.ga4TimeoutMs,
     config.searchConsoleTimeoutMs,
+    config.appStoreConnectTimeoutMs,
     logger.child({ component: "integration-health" }),
   );
 

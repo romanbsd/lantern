@@ -13,6 +13,10 @@ import {
   type SearchConsoleAccessTokenProvider,
   PageSpeedCollector,
   PageSpeedCollectorError,
+  AppleAppStoreConnectCollector,
+  AppleStoreCollectorError,
+  createAppleTokenProvider,
+  type AppleTokenProvider,
 } from "@lantern/adapters";
 import type { IntegrationConnection } from "@lantern/company-model";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
@@ -21,6 +25,10 @@ import {
   IntegrationConnectionCheckInputSchema,
   SearchConsoleSiteUrlSchema,
   type ApplicationConfiguration,
+  AppleAnalyticsAccountIdentitySchema,
+  appleAppStoreConnectProvider,
+  appleAnalyticsReadScope,
+  parseAppleAnalyticsAccountIdentity,
 } from "@lantern/contracts";
 import {
   PostgresIntegrationConnectionStore,
@@ -173,6 +181,7 @@ export function registerIntegrationHealthCapabilities(
   pageSpeedTimeoutMs: number,
   ga4TimeoutMs: number,
   searchConsoleTimeoutMs: number,
+  appStoreConnectTimeoutMs: number,
   logger: LanternLogger,
 ): void {
   const store = new PostgresIntegrationConnectionStore(database.sql);
@@ -214,10 +223,90 @@ export function registerIntegrationHealthCapabilities(
       },
     }),
   );
+  registry.register(
+    appleAppStoreConnectProvider,
+    createAppleStoreIntegrationHealthChecker({
+      environment,
+      appStoreConnectTimeoutMs,
+      logger,
+      loadConfiguration: async (applicationId) => {
+        const rows = await database.sql<Array<{ configuration: unknown }>>`
+          SELECT configuration FROM application_configurations
+           WHERE application_id = ${applicationId}
+        `;
+        return rows[0]?.configuration;
+      },
+    }),
+  );
   runtime.register(
     integrationHealthCapability,
     createIntegrationHealthHandler({ store, registry }),
   );
+}
+
+export function createAppleStoreIntegrationHealthChecker(dependencies: {
+  environment: NodeJS.ProcessEnv;
+  appStoreConnectTimeoutMs: number;
+  loadConfiguration(applicationId: string): Promise<unknown>;
+  logger?: LanternLogger;
+  fetchImplementation?: typeof fetch;
+  tokenProviderFor?: (credentials: string) => AppleTokenProvider;
+}): IntegrationHealthChecker {
+  return async (connection, applicationId) => {
+    if (
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      connection.provider !== appleAppStoreConnectProvider ||
+      !connection.secretRef ||
+      !AppleAnalyticsAccountIdentitySchema.safeParse(connection.accountIdentity)
+        .success ||
+      !connection.capabilities.includes("measurement.collect.store_reports") ||
+      !connection.grantedScopes.includes(appleAnalyticsReadScope)
+    )
+      throw new IntegrationHealthCheckError("configuration");
+    const configuration = ApplicationConfigurationSchema.parse(
+      await dependencies.loadConfiguration(applicationId),
+    );
+    const identity = parseAppleAnalyticsAccountIdentity(
+      connection.accountIdentity,
+    );
+    if (configuration.stores.appleAppId !== identity.appId)
+      throw new IntegrationHealthCheckError("configuration");
+    let secret: string;
+    try {
+      secret = resolveSecret(dependencies.environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      throw new IntegrationHealthCheckError("configuration", null, {
+        cause: error,
+      });
+    }
+    try {
+      const tokenProvider = dependencies.tokenProviderFor
+        ? dependencies.tokenProviderFor(secret)
+        : createAppleTokenProvider(secret);
+      await new AppleAppStoreConnectCollector(
+        tokenProvider,
+        dependencies.appStoreConnectTimeoutMs,
+        dependencies.fetchImplementation ?? fetch,
+        dependencies.logger?.child({ component: "apple-app-store-connect" }),
+      ).verifyAccount(connection.accountIdentity);
+    } catch (error) {
+      if (error instanceof AppleStoreCollectorError) {
+        const kind =
+          error.kind === "account_mismatch" ||
+          error.kind === "integrity" ||
+          error.kind === "cardinality"
+            ? "configuration"
+            : error.kind;
+        throw new IntegrationHealthCheckError(kind, error.retryAt, {
+          cause: error,
+        });
+      }
+      throw new IntegrationHealthCheckError("outage", null, { cause: error });
+    }
+  };
 }
 
 export function createSearchConsoleIntegrationHealthChecker(dependencies: {

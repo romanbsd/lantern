@@ -1,0 +1,93 @@
+import { z } from "zod";
+
+export const storeReportCollectionCapability =
+  "measurement.collect.store_reports";
+
+export const StoreReportProviderSchema = z.enum([
+  "apple-app-store-connect",
+  "google-play-console",
+]);
+
+export const appleAppStoreConnectProvider = "apple-app-store-connect";
+export const appleAnalyticsReadScope = "appstoreconnect.analytics.read";
+
+export const StoreReportKindSchema = z.enum([
+  "downloads",
+  "discovery",
+  "purchases",
+]);
+
+export const StoreAccountIdentitySchema = z.string().trim().min(1).max(500);
+
+export const AppleAnalyticsAccountIdentitySchema = z
+  .string()
+  .regex(/^apps\/[1-9][0-9]*\/analyticsReportRequests\/[A-Za-z0-9-]{8,100}$/);
+
+export const StoreReportCollectionInputSchema = z
+  .object({
+    connectionId: z.uuid(),
+    provider: StoreReportProviderSchema,
+    expectedAccountIdentity: StoreAccountIdentitySchema,
+    reportKind: StoreReportKindSchema,
+    lookbackDays: z.number().int().min(2).max(35).default(28),
+    overlapDays: z.number().int().min(1).max(14).default(5),
+    reportingLagDays: z.number().int().min(1).max(7).default(3),
+    freshnessHours: z.number().int().min(1).max(168).default(72),
+    rowLimit: z.number().int().min(1).max(1_250).default(1_250),
+    segmentLimit: z.number().int().min(1).max(50).default(20),
+    compressedByteLimit: z
+      .number()
+      .int()
+      .min(1_024)
+      .max(320 * 1_024)
+      .default(320 * 1_024),
+    decompressedByteLimit: z
+      .number()
+      .int()
+      .min(1_024)
+      .max(2 * 1_024 * 1_024)
+      .default(2 * 1_024 * 1_024),
+    coverageConfidence: z.number().min(0).max(1),
+    attributionConfidence: z.number().min(0).max(1),
+    privacyCaveat: z.string().trim().min(1).max(1_000),
+    coverageCaveat: z.string().trim().min(1).max(1_000),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.overlapDays >= value.lookbackDays) {
+      context.addIssue({
+        code: "custom",
+        path: ["overlapDays"],
+        message: "overlapDays must be smaller than lookbackDays",
+      });
+    }
+    if (
+      value.provider === appleAppStoreConnectProvider &&
+      !AppleAnalyticsAccountIdentitySchema.safeParse(
+        value.expectedAccountIdentity,
+      ).success
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["expectedAccountIdentity"],
+        message: "Apple account identity must bind an app and report request",
+      });
+    }
+  });
+
+export type StoreReportProvider = z.infer<typeof StoreReportProviderSchema>;
+export type StoreReportKind = z.infer<typeof StoreReportKindSchema>;
+export type StoreReportCollectionInput = z.infer<
+  typeof StoreReportCollectionInputSchema
+>;
+
+export function parseAppleAnalyticsAccountIdentity(value: string): {
+  appId: string;
+  reportRequestId: string;
+} {
+  const parsed = AppleAnalyticsAccountIdentitySchema.parse(value);
+  const [, appId, , reportRequestId] = parsed.split("/");
+  if (!appId || !reportRequestId)
+    throw new Error("Invalid Apple account identity");
+  return { appId, reportRequestId };
+}

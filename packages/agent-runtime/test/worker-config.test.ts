@@ -35,6 +35,7 @@ describe("loadWorkerConfig", () => {
       pageSpeedTimeoutMs: 30_000,
       ga4TimeoutMs: 30_000,
       searchConsoleTimeoutMs: 30_000,
+      appStoreConnectTimeoutMs: 30_000,
       memoryProjectorPollMs: 1_000,
       memoryProjectorLeaseMs: 60_000,
       memoryProjectorBatchSize: 25,
@@ -65,6 +66,7 @@ describe("loadWorkerConfig", () => {
         LANTERN_PAGESPEED_TIMEOUT_MS: "15000",
         LANTERN_GA4_TIMEOUT_MS: "20000",
         LANTERN_SEARCH_CONSOLE_TIMEOUT_MS: "25000",
+        LANTERN_APP_STORE_CONNECT_TIMEOUT_MS: "27000",
       }),
     ).toMatchObject({
       defaultModel: "gpt-small",
@@ -86,6 +88,7 @@ describe("loadWorkerConfig", () => {
       pageSpeedTimeoutMs: 15_000,
       ga4TimeoutMs: 20_000,
       searchConsoleTimeoutMs: 25_000,
+      appStoreConnectTimeoutMs: 27_000,
     });
   });
 

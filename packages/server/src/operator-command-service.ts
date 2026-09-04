@@ -29,6 +29,11 @@ import {
   searchConsoleProvider,
   searchConsoleReadOnlyScope,
   SearchConsoleSiteUrlSchema,
+  type StoreReportCollectionInput,
+  StoreReportCollectionInputSchema,
+  appleAnalyticsReadScope,
+  appleAppStoreConnectProvider,
+  storeReportCollectionCapability,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -162,6 +167,12 @@ export class OperatorCommandService {
         );
       case "search_console_collection.queue":
         return this.queueSearchConsoleCollection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "store_report_collection.queue":
+        return this.queueStoreReportCollection(
           command.applicationId,
           command.input,
           actorId,
@@ -395,6 +406,70 @@ export class OperatorCommandService {
         searchType: input.searchType,
         metricCount: input.metrics.length,
         dimensionCount: input.dimensions.length,
+      },
+    });
+    return run;
+  }
+
+  async queueStoreReportCollection(
+    applicationId: string,
+    rawInput: StoreReportCollectionInput,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.runControl)
+      throw new Error("Store report measurement collection is unavailable");
+    const input = StoreReportCollectionInputSchema.parse(rawInput);
+    const connection = await this.integrationStore().get(
+      applicationId,
+      input.connectionId,
+    );
+    if (!connection)
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    const expectedScope =
+      input.provider === appleAppStoreConnectProvider
+        ? appleAnalyticsReadScope
+        : null;
+    if (
+      connection.provider !== input.provider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !connection.enabled ||
+      !connection.capabilities.includes(storeReportCollectionCapability) ||
+      connection.accountIdentity !== input.expectedAccountIdentity ||
+      !expectedScope ||
+      !connection.grantedScopes.includes(expectedScope)
+    )
+      throw new IntegrationConnectionStateError(
+        "Connection cannot collect application-scoped store reports",
+      );
+    const run = await this.runControl.create({
+      companyId: connection.companyId,
+      applicationId,
+      role: "analytics-collector",
+      capability: storeReportCollectionCapability,
+      input,
+      recipient: "worker",
+      idempotencyKey: `store-report:${connection.id}:${input.reportKind}:${randomUUID()}`,
+      requestedBy: { kind: "human", id: actorId },
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.audit({
+      eventType: "measurement.store_report.queued",
+      message: `${input.provider} ${input.reportKind} collection queued`,
+      companyId: connection.companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        connectionId: connection.id,
+        provider: input.provider,
+        accountIdentity: connection.accountIdentity,
+        reportKind: input.reportKind,
       },
     });
     return run;

@@ -1,0 +1,369 @@
+import type {
+  CollectionCursor,
+  IntegrationConnection,
+  Run,
+} from "@lantern/company-model";
+import {
+  AppleStoreCollectorError,
+  type StoreReport,
+  type StoreReportRequest,
+} from "@lantern/adapters";
+import type { MeasurementIngestion } from "@lantern/db";
+import { describe, expect, it, vi } from "vitest";
+import {
+  StoreReportCollectorRegistry,
+  createStoreReportCollectionHandler,
+} from "../src/store-report-collection.js";
+import { isNonRetryableAgentError } from "../src/execution-error.js";
+
+const applicationId = "11111111-1111-4111-8111-111111111111";
+const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const connectionId = "55555555-5555-4555-8555-555555555555";
+const accountIdentity =
+  "apps/1234567890/analyticsReportRequests/01234567-89ab-cdef-0123-456789abcdef";
+
+const connection: IntegrationConnection = {
+  id: connectionId,
+  type: "integration_connection",
+  schemaVersion: "1.0.0",
+  companyId,
+  applicationId,
+  createdAt: "2026-09-01T00:00:00Z",
+  createdBy: { kind: "human", id: "operator" },
+  traceId: "44444444-4444-4444-8444-444444444444",
+  causationId: null,
+  correlationId: null,
+  provenance: [],
+  scope: "application",
+  provider: "apple-app-store-connect",
+  displayName: "Spore App Store",
+  capabilities: ["measurement.collect.store_reports"],
+  secretRef: "SPORE_APP_STORE_CONNECT_JSON",
+  grantedScopes: ["appstoreconnect.analytics.read"],
+  accountIdentity,
+  manifestRevision: "v1",
+  enabled: true,
+  health: { status: "healthy", code: null, message: null, retryAt: null },
+  lastCheckedAt: "2026-09-02T00:00:00Z",
+  updatedAt: "2026-09-02T00:00:00Z",
+};
+
+const run: Run = {
+  id: "22222222-2222-4222-8222-222222222222",
+  type: "run",
+  schemaVersion: "1.0.0",
+  companyId,
+  applicationId,
+  createdAt: "2026-09-04T06:00:00Z",
+  createdBy: { kind: "human", id: "operator" },
+  traceId: "44444444-4444-4444-8444-444444444444",
+  causationId: null,
+  correlationId: null,
+  provenance: [],
+  role: "analytics-collector",
+  capability: "measurement.collect.store_reports",
+  status: "running",
+  input: {
+    connectionId,
+    provider: "apple-app-store-connect",
+    expectedAccountIdentity: accountIdentity,
+    reportKind: "downloads",
+    lookbackDays: 28,
+    overlapDays: 5,
+    reportingLagDays: 3,
+    freshnessHours: 72,
+    rowLimit: 1250,
+    segmentLimit: 20,
+    compressedByteLimit: 327680,
+    decompressedByteLimit: 2097152,
+    coverageConfidence: 0.9,
+    attributionConfidence: 0.8,
+    privacyCaveat: "Apple may apply privacy thresholds.",
+    coverageCaveat: "Reports may receive corrections.",
+  },
+  parentRunId: null,
+  startedAt: "2026-09-04T06:00:00Z",
+  completedAt: null,
+  output: null,
+  error: null,
+};
+
+describe("store report measurement capability", () => {
+  it("persists immutable raw evidence and normalized application-scoped observations", async () => {
+    const store = memoryStore();
+    const collect = vi.fn(async (request) => ({
+      accountIdentity,
+      request,
+      rawBody: '{"metadataBodies":[],"segments":[]}',
+      rowCount: 1,
+      sourceUpdatedAt: "2026-08-31T00:00:00.000Z",
+      points: [
+        {
+          date: "2026-08-30",
+          metric: "store_downloads",
+          unit: "count" as const,
+          dimensions: { store: "apple_app_store", territory: "US" },
+          value: "12",
+        },
+      ],
+    }));
+    const execute = handler(store, collect);
+
+    const output = await execute({
+      run,
+      progress: async () => undefined,
+      isCancellationRequested: async () => false,
+    });
+
+    expect(collect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountIdentity,
+        reportKind: "downloads",
+        startDate: "2026-08-05",
+        endDate: "2026-09-01",
+      }),
+    );
+    expect(store.ingestions[0]?.artifact).toMatchObject({
+      provider: "apple-app-store-connect",
+      sensitivity: "internal",
+      sourceUpdatedAt: "2026-08-31T00:00:00.000Z",
+    });
+    expect(store.ingestions[0]?.observations[0]).toMatchObject({
+      applicationId,
+      value: "12",
+      identityCoverage: 0.9,
+      attributionConfidence: 0.8,
+      normalizationRevision: "apple-store-reports-v1",
+    });
+    expect(output).toMatchObject({
+      observationCount: 1,
+      reportKind: "downloads",
+    });
+  });
+
+  it("fails closed when the product pack belongs to another Apple app", async () => {
+    const execute = handler(
+      memoryStore(),
+      async () => {
+        throw new Error("must not be called");
+      },
+      "9876543210",
+    );
+    const error = await execute({
+      run,
+      progress: async () => undefined,
+      isCancellationRequested: async () => false,
+    }).catch((caught: unknown) => caught);
+    expect(isNonRetryableAgentError(error)).toBe(true);
+    expect((error as Error).message).toMatch(/product pack/);
+  });
+
+  it("records the failed cursor and does not ingest on a permanent provider failure", async () => {
+    const store = memoryStore();
+    const execute = handler(store, async () => {
+      throw new AppleStoreCollectorError(
+        "denied",
+        "authorization_scope",
+        false,
+      );
+    });
+    const error = await execute({
+      run,
+      progress: async () => undefined,
+      isCancellationRequested: async () => false,
+    }).catch((caught: unknown) => caught);
+    expect(isNonRetryableAgentError(error)).toBe(true);
+    expect(store.ingestions).toHaveLength(0);
+    expect(store.failures[0]).toMatchObject({
+      applicationId,
+      status: "failed",
+      errorCode: "store_report.authorization_scope",
+    });
+  });
+
+  it.each([
+    ["missing", null],
+    ["portfolio", { ...connection, scope: "portfolio" as const }],
+    [
+      "wrong application",
+      { ...connection, applicationId: "99999999-9999-4999-8999-999999999999" },
+    ],
+    ["wrong provider", { ...connection, provider: "google-play-console" }],
+    ["disabled", { ...connection, enabled: false }],
+    ["missing capability", { ...connection, capabilities: [] }],
+    ["missing grant", { ...connection, grantedScopes: [] }],
+    [
+      "wrong account",
+      {
+        ...connection,
+        accountIdentity:
+          "apps/999/analyticsReportRequests/01234567-89ab-cdef-0123-456789abcdef",
+      },
+    ],
+  ])(
+    "refuses a %s connection before provider access",
+    async (_label, candidate) => {
+      const collect = vi.fn();
+      const execute = handler(memoryStore(), collect, "1234567890", candidate);
+      const error = await execute({
+        run,
+        progress: async () => undefined,
+        isCancellationRequested: async () => false,
+      }).catch((caught: unknown) => caught);
+      expect(isNonRetryableAgentError(error)).toBe(true);
+      expect(collect).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses an unregistered provider implementation", async () => {
+    const execute = createStoreReportCollectionHandler({
+      connections: { get: async () => connection },
+      measurements: memoryStore(),
+      collectors: new StoreReportCollectorRegistry(),
+      loadConfiguration: async () => configuration("1234567890"),
+    });
+    const error = await execute({
+      run,
+      progress: async () => undefined,
+      isCancellationRequested: async () => false,
+    }).catch((caught: unknown) => caught);
+    expect(isNonRetryableAgentError(error)).toBe(true);
+    expect((error as Error).message).toMatch(/No store report collector/);
+  });
+
+  it("rejects duplicate provider registrations", () => {
+    const collectors = new StoreReportCollectorRegistry();
+    const factory = () => ({
+      collect: async () => reportFixture(request().reportKind),
+    });
+    collectors.register("apple-app-store-connect", factory);
+    expect(() =>
+      collectors.register("apple-app-store-connect", factory),
+    ).toThrow(/already registered/);
+  });
+
+  it("preserves the checkpoint while surfacing retryable provider failures", async () => {
+    const store = memoryStore();
+    const execute = handler(store, async () => {
+      throw new AppleStoreCollectorError("limited", "rate_limit", true);
+    });
+    const error = await execute({
+      run,
+      progress: async () => undefined,
+      isCancellationRequested: async () => false,
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AppleStoreCollectorError);
+    expect(isNonRetryableAgentError(error)).toBe(false);
+    expect(store.failures).toHaveLength(1);
+  });
+
+  it("re-reads the configured overlap from an existing checkpoint", async () => {
+    const store = memoryStore();
+    const collect = vi.fn(async (request: StoreReportRequest) => ({
+      ...reportFixture(request.reportKind),
+      request,
+    }));
+    const execute = handler(store, collect);
+    const context = {
+      run,
+      progress: async () => undefined,
+      isCancellationRequested: async () => false,
+    };
+    await execute(context);
+    await execute(context);
+    expect(collect).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        startDate: "2026-08-28",
+        endDate: "2026-09-01",
+      }),
+    );
+    expect(store.cursor?.version).toBe(2);
+  });
+});
+
+function handler(
+  store: ReturnType<typeof memoryStore>,
+  collect: (request: StoreReportRequest) => Promise<StoreReport>,
+  appleAppId = "1234567890",
+  selectedConnection: IntegrationConnection | null = connection,
+) {
+  const collectors = new StoreReportCollectorRegistry();
+  collectors.register("apple-app-store-connect", () => ({ collect }));
+  return createStoreReportCollectionHandler({
+    connections: { get: async () => selectedConnection },
+    measurements: store,
+    collectors,
+    loadConfiguration: async () => configuration(appleAppId),
+    now: () => new Date("2026-09-04T06:00:00Z"),
+  });
+}
+
+function configuration(appleAppId: string) {
+  return {
+    productSummary: "Spore",
+    platforms: ["ios"],
+    packageIdentifiers: {
+      iosBundleId: "com.example.spore",
+      androidPackageName: null,
+    },
+    hosts: { primary: null, additional: [] },
+    stores: { appleAppId, googlePlayPackage: null },
+    analytics: {
+      ga4PropertyId: null,
+      searchConsoleSiteUrl: null,
+      firstPartyAnalyticsId: null,
+    },
+    locales: { primary: "en-US", supported: ["en-US"] },
+    repositories: [],
+    goals: [],
+    rolePackVersions: {},
+    policyVersions: {},
+  };
+}
+
+function request() {
+  return {
+    accountIdentity,
+    reportKind: "downloads" as const,
+    startDate: "2026-08-05",
+    endDate: "2026-09-01",
+    rowLimit: 1_250,
+    segmentLimit: 20,
+    compressedByteLimit: 327_680,
+    decompressedByteLimit: 2_097_152,
+  };
+}
+
+function reportFixture(
+  reportKind: StoreReportRequest["reportKind"],
+): StoreReport {
+  const reportRequest = { ...request(), reportKind };
+  return {
+    accountIdentity,
+    request: reportRequest,
+    rawBody: "{}",
+    rowCount: 0,
+    sourceUpdatedAt: null,
+    points: [],
+  };
+}
+
+function memoryStore() {
+  const store = {
+    cursor: null as CollectionCursor | null,
+    ingestions: [] as MeasurementIngestion[],
+    failures: [] as CollectionCursor[],
+    getCursor: async () => store.cursor,
+    ingest: async (value: MeasurementIngestion) => {
+      store.ingestions.push(value);
+      store.cursor = value.cursor;
+      return value;
+    },
+    recordCollectionFailure: async (value: CollectionCursor) => {
+      store.failures.push(value);
+      store.cursor = value;
+      return value;
+    },
+  };
+  return store;
+}

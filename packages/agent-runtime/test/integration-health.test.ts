@@ -9,6 +9,7 @@ import {
   createIntegrationHealthHandler,
   createPageSpeedIntegrationHealthChecker,
   createSearchConsoleIntegrationHealthChecker,
+  createAppleStoreIntegrationHealthChecker,
   IntegrationHealthCheckerRegistry,
   IntegrationHealthCheckError,
 } from "../src/integration-health.js";
@@ -280,6 +281,43 @@ describe("integration health capability", () => {
       "configuration",
     );
   });
+
+  it("verifies the exact Apple app and pre-created analytics request", async () => {
+    const checker = createAppleStoreIntegrationHealthChecker({
+      environment: { FAKE_PROVIDER_KEY: "apple-key-json" },
+      appStoreConnectTimeoutMs: 100,
+      loadConfiguration: async () => ({
+        ...searchConsoleConfiguration("spore.example"),
+        platforms: ["ios"],
+        stores: { appleAppId: "1234567890", googlePlayPackage: null },
+      }),
+      tokenProviderFor: () => ({ getToken: async () => "signed-token" }),
+      fetchImplementation: async () =>
+        Response.json({
+          data: [
+            {
+              id: "01234567-89ab-cdef-0123-456789abcdef",
+              type: "analyticsReportRequests",
+            },
+          ],
+          links: { next: null },
+        }),
+    });
+    await expect(
+      checker(appleConnection(), applicationId),
+    ).resolves.toBeUndefined();
+    const mismatch = await checker(
+      {
+        ...appleConnection(),
+        accountIdentity:
+          "apps/999/analyticsReportRequests/01234567-89ab-cdef-0123-456789abcdef",
+      },
+      applicationId,
+    ).catch((caught: unknown) => caught);
+    expect((mismatch as IntegrationHealthCheckError).kind).toBe(
+      "configuration",
+    );
+  });
 });
 
 function pageSpeedConnection(): IntegrationConnection {
@@ -322,6 +360,17 @@ function searchConsoleConnection(): IntegrationConnection {
     accountIdentity: "https://spore.example/",
     capabilities: ["measurement.collect.search_console"],
     grantedScopes: ["https://www.googleapis.com/auth/webmasters.readonly"],
+  };
+}
+
+function appleConnection(): IntegrationConnection {
+  return {
+    ...connection,
+    provider: "apple-app-store-connect",
+    accountIdentity:
+      "apps/1234567890/analyticsReportRequests/01234567-89ab-cdef-0123-456789abcdef",
+    capabilities: ["measurement.collect.store_reports"],
+    grantedScopes: ["appstoreconnect.analytics.read"],
   };
 }
 

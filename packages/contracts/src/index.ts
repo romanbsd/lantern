@@ -8,3 +8,4 @@ export * from "./operator.js";
 export * from "./patterns.js";
 export * from "./publishing.js";
 export * from "./search-console.js";
+export * from "./store-reports.js";

@@ -49,6 +49,18 @@ reports. The worker verifies live property access before each query, reads only
 finalized Pacific-date data with a delayed overlap, and records explicit
 coverage/cardinality caveats. `LANTERN_SEARCH_CONSOLE_TIMEOUT_MS` defaults to 30000.
 
+Apple store collection uses an application-scoped `apple-app-store-connect`
+connection whose account identity is
+`apps/<apple-app-id>/analyticsReportRequests/<request-id>`. The request must be
+an existing ongoing Analytics Report Request created in App Store Connect;
+Lantern does not create one. Point `secretRef` at worker-only JSON containing
+`issuerId`, `keyId`, and the ES256 `privateKey`, and grant only
+`appstoreconnect.analytics.read`. Payload can queue bounded downloads,
+discovery, or purchases reports. The worker verifies the exact app/request
+binding, checks segment size and MD5, retains the original gzip bytes, and
+normalizes rows by column name. `LANTERN_APP_STORE_CONNECT_TIMEOUT_MS` defaults
+to 30000. Live App Store Connect verification remains pending.
+
 Common operations:
 
 ```sh

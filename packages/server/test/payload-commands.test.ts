@@ -562,6 +562,88 @@ describe("Payload command boundary", () => {
     expect(state.createRun).toHaveBeenCalledTimes(1);
   });
 
+  it("queues only an exactly bound Apple store report collection", async () => {
+    const state = stores();
+    const accountIdentity =
+      "apps/1234567890/analyticsReportRequests/01234567-89ab-cdef-0123-456789abcdef";
+    state.integrationConnections.get = async () => ({
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "apple-app-store-connect",
+      displayName: "Spore App Store",
+      capabilities: ["measurement.collect.store_reports"],
+      grantedScopes: ["appstoreconnect.analytics.read"],
+      accountIdentity,
+      scope: "application",
+      applicationId,
+      enabled: true,
+    });
+    const { app, record } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      provider: "apple-app-store-connect",
+      expectedAccountIdentity: accountIdentity,
+      reportKind: "downloads",
+      lookbackDays: 28,
+      overlapDays: 5,
+      reportingLagDays: 3,
+      freshnessHours: 72,
+      rowLimit: 1_250,
+      segmentLimit: 20,
+      compressedByteLimit: 320 * 1_024,
+      decompressedByteLimit: 2 * 1_024 * 1_024,
+      coverageConfidence: 0.85,
+      attributionConfidence: 0.9,
+      privacyCaveat: "Apple may apply privacy thresholds.",
+      coverageCaveat: "Reports may arrive late or be corrected.",
+    };
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "store_report_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        capability: "measurement.collect.store_reports",
+        input: expect.objectContaining({
+          reportKind: "downloads",
+          expectedAccountIdentity: accountIdentity,
+        }),
+        recipient: "worker",
+      }),
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: "measurement.store_report.queued" }),
+    );
+
+    const mismatch = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "store_report_collection.queue",
+          applicationId,
+          input: {
+            ...input,
+            expectedAccountIdentity:
+              "apps/999/analyticsReportRequests/01234567-89ab-cdef-0123-456789abcdef",
+          },
+        },
+      });
+    expect(mismatch.status).toBe(409);
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
   it("forwards approval decisions with the exact actor and reason", async () => {
     const state = stores();
     const { app } = application({ stores: state });

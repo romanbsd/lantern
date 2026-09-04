@@ -481,14 +481,40 @@ real-PostgreSQL integration test proves overlapping revised rows remain
 immutable and the cursor advances only after an atomic successful write. This
 slice is not yet real-service tested with a live Google property.
 
-### M04-S04 — Store reporting adapters
+### M04-S04a — Apple App Store Connect reports
 
-Build: shared store-report port; Apple App Store Connect then Google Play
-read-only adapters; normalize installs, conversion, proceeds, quality, ratings,
-and reviews while retaining platform-only fields and raw report IDs.
+Implemented: a provider-neutral, bounded store-report command contract and
+collector registry plus the Apple read-only Analytics Reports adapter. The
+worker uses a pre-created ongoing report request, verifies its exact app
+binding, checks every segment's declared size and MD5 checksum, retains the
+original compressed bytes with exact API metadata responses, and maps columns
+by name. Downloads, discovery/engagement, purchases, sales, proceeds, and
+paying-user observations flow through the shared immutable measurement ledger.
+Purchases evidence is confidential; privacy and coverage caveats remain on the
+cursor. `jose` owns ES256 JWT mechanics and `csv-parse` owns TSV mechanics;
+Lantern owns authorization, bounds, provenance, and normalization.
 
-Exit: both pass one contract suite. Split Apple/Google into S04a/S04b if the
-combined implementation breaches the slice envelope.
+Exit met at implemented + fixture-tested: contracts, JWT claims, pagination,
+multi-segment preservation, checksum and URL rejection, cross-app refusal,
+failed-cursor preservation, Payload queueing, health checking, and dashboard
+controls are covered. Real-service App Store Connect testing remains pending.
+The current 512 KiB PostgreSQL artifact ceiling deliberately rejects larger
+reports; an object-storage artifact tier is future work rather than truncating
+evidence. The 1,250-row ceiling also guarantees that the widest supported
+purchase mapping cannot exceed the ledger's 5,000-observation transaction
+limit.
+
+### M04-S04b — Google Play reporting and remaining store signals
+
+Build: implement Google Play against the shared store-report contract and
+registry. Add provider-specific installs, proceeds, quality, ratings, and
+review sources without leaking Google models into the domain. Extend Apple
+with ratings/reviews and quality only where a read-only official endpoint and
+privacy-safe normalization are available.
+
+Exit: Apple and Google pass one provider-neutral contract suite, including
+missing-as-unknown, corrections, application isolation, ambiguous retries, and
+raw report identifiers.
 
 ## M05 — Scheduling and intelligence intake
 

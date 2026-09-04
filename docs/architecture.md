@@ -509,6 +509,54 @@ current shared observation field named `identityCoverage` carries this
 collector's broader coverage-confidence estimate; a future store-contract
 revision should rename that generic field without changing the immutable data.
 
+### Store-report collection boundary
+
+`measurement.collect.store_reports` is the provider-neutral seam for mobile
+store measurements. The command names a provider, an exact non-secret account
+identity, a report kind, date overlap, confidence values, and hard row/segment/
+byte ceilings. A registry selects the provider adapter; provider schemas never
+become domain models. Apple is the first implementation and Google Play is the
+next adapter behind the same seam.
+
+```mermaid
+sequenceDiagram
+  participant O as Payload operator
+  participant L as Lantern command API
+  participant Q as PostgreSQL + pg-boss
+  participant W as Lantern worker
+  participant A as App Store Connect
+  participant D as Signed segment host
+
+  O->>L: Queue bounded store report
+  L->>Q: Persist application-scoped run
+  Q-->>W: Deliver measurement capability
+  W->>Q: Load connection, product pack, cursor
+  W->>A: GET app's existing report request
+  W->>A: GET report, instances, all segments
+  A-->>W: Metadata plus short-lived signed URLs
+  W->>D: GET segment without Apple authorization
+  W->>W: Enforce host, bytes, size, MD5, gzip, rows
+  W->>Q: Raw evidence + observations + cursor atomically
+  Q-->>O: Run and freshness projection
+```
+
+For Apple, `accountIdentity` is
+`apps/<app-id>/analyticsReportRequests/<request-id>`. The app ID must also equal
+the versioned product pack's `stores.appleAppId`; the worker proves the report
+request is returned beneath that app before downloading anything. Lantern does
+not create report requests because that is a consequential administrative
+write. JWT credentials exist only in the worker environment. Signed segment
+requests deliberately omit the Apple bearer token and reject redirects,
+literal IP addresses, non-HTTPS URLs, credentials, fragments, and hosts outside
+the bounded Apple/AWS download allowlist.
+
+Original gzip bytes and exact metadata response bodies form the immutable raw
+artifact. Normalization maps tab-separated columns by header name, because
+providers may reorder columns, and rejects cross-app rows or out-of-window
+dates. Missing cells create no metric. No conversion rate is inferred inside
+the adapter: deterministic attribution/intelligence must combine independently
+measured series later and retain uncertainty.
+
 ## Persistent company memory
 
 `CompanyMemory` separates authoritative retention from derived retrieval.
