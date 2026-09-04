@@ -1,18 +1,26 @@
 import { z } from "zod";
 import { MoneyMicrosSchema } from "./budgets.js";
 import { ApplicationSchema, ApplicationSlugSchema } from "./common.js";
-import { ApplicationIdSchema } from "./identifiers.js";
+import {
+  ApplicationIdSchema,
+  IntegrationConnectionIdSchema,
+  RunScheduleIdSchema,
+} from "./identifiers.js";
 import { ApprovalSchema } from "./publishing.js";
 import { Ga4CollectionInputSchema } from "./ga4.js";
 import { SearchConsoleCollectionInputSchema } from "./search-console.js";
 import { StoreReportCollectionInputSchema } from "./store-reports.js";
+import {
+  RunScheduleInputSchema,
+  RunSchedulePatchSchema,
+  ScheduleRunNowInputSchema,
+} from "./schedules.js";
 import {
   IntegrationConnectionCheckInputSchema,
   IntegrationConnectionEnabledSchema,
   IntegrationConnectionInputSchema,
   IntegrationConnectionPatchSchema,
 } from "./integrations.js";
-import { IntegrationConnectionIdSchema } from "./identifiers.js";
 
 /** RFC-1123 hostname (lowercase), max 253 chars total. */
 export const HostnamePattern =
@@ -459,6 +467,30 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("store_report_collection.queue"),
       applicationId: ApplicationIdSchema,
       input: StoreReportCollectionInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("schedule.create"),
+      applicationId: ApplicationIdSchema,
+      input: RunScheduleInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("schedule.update"),
+      applicationId: ApplicationIdSchema,
+      scheduleId: RunScheduleIdSchema,
+      expectedVersion: z.number().int().positive(),
+      input: RunSchedulePatchSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("schedule.run_now"),
+      applicationId: ApplicationIdSchema,
+      scheduleId: RunScheduleIdSchema,
+      input: ScheduleRunNowInputSchema,
     })
     .strict(),
 ]);

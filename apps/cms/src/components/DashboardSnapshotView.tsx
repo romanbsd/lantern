@@ -304,7 +304,30 @@ export function DashboardSnapshotView({
                           ))}
                         </ul>
                       </td>
-                      <td>{runHealthLabel(application)}</td>
+                      <td>
+                        <p>{runHealthLabel(application)}</p>
+                        <p className="dashboard-snapshot__muted">
+                          {
+                            application.schedules.filter(
+                              (schedule) => schedule.enabled,
+                            ).length
+                          }
+                          /{application.schedules.length} schedules enabled
+                        </p>
+                        {application.schedules.length > 0 ? (
+                          <ul className="dashboard-snapshot__list">
+                            {application.schedules.map((schedule) => (
+                              <li key={schedule.id}>
+                                {schedule.name}:{" "}
+                                {schedule.enabled ? "next" : "paused"}
+                                {schedule.enabled
+                                  ? ` ${formatIso(schedule.nextRunAt)}`
+                                  : ""}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </td>
                       <td>{actionHealthLabel(application)}</td>
                       <td>
                         <p>{application.work.pendingApprovals} pending</p>

@@ -10,6 +10,7 @@ export * from "./integration-health.js";
 export * from "./company-event-projector.js";
 export * from "./marketing.js";
 export * from "./model-routing.js";
+export * from "./schedule-dispatcher.js";
 export * from "./pg-boss-transport.js";
 export * from "./store.js";
 export * from "./transport.js";

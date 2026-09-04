@@ -96,6 +96,24 @@ export class PostgresRunStore {
     return rows[0] ? mapRun(rows[0]) : null;
   }
 
+  async getByIdempotency(
+    applicationId: string,
+    capability: string,
+    idempotencyKey: string,
+  ): Promise<Run | null> {
+    const rows = await this.sql<RunRow[]>`
+      SELECT id, company_id, application_id, parent_run_id, role, capability,
+             status, input, output, error, trace_id, causation_id,
+             correlation_id, requested_by_kind, requested_by_id, created_at,
+             started_at, completed_at
+        FROM agent_runs
+       WHERE application_id = ${applicationId}
+         AND capability = ${capability}
+         AND idempotency_key = ${idempotencyKey}
+    `;
+    return rows[0] ? mapRun(rows[0]) : null;
+  }
+
   async getById(runId: string): Promise<Run | null> {
     const rows = await this.sql<RunRow[]>`
       SELECT id, company_id, application_id, parent_run_id, role, capability,

@@ -33,6 +33,9 @@ export type SharedPatternId = z.infer<typeof SharedPatternIdSchema>;
 export const AgentRunIdSchema = z.uuid().brand<"AgentRunId">();
 export type AgentRunId = z.infer<typeof AgentRunIdSchema>;
 
+export const RunScheduleIdSchema = z.uuid().brand<"RunScheduleId">();
+export type RunScheduleId = z.infer<typeof RunScheduleIdSchema>;
+
 export const IntegrationConnectionIdSchema = z
   .uuid()
   .brand<"IntegrationConnectionId">();

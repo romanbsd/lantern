@@ -14,7 +14,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@lantern/contracts": "workspace:*"
+    "@lantern/contracts": "workspace:*",
+    "cron-parser": "5.10.0"
   },
   "devDependencies": {
     "@types/node": "^26.4.1",

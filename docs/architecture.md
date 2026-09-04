@@ -1,6 +1,6 @@
 # Lantern architecture
 
-Status: implemented foundation and target seams, 2026-09-03
+Status: implemented foundation and target seams, 2026-09-04
 
 Lantern is the governed execution plane for an autonomous company that operates
 multiple applications. Spore and Mycologist are the initial applications. The
@@ -19,8 +19,9 @@ Lantern owns the invariants that must remain authoritative: application scope,
 run state, model cost, per-application spending ceilings, policy, evidence,
 approvals, memory provenance, and external-action records. OpenSoul is the
 intended company-facing control plane. Payload is the current operator-facing
-dashboard and content system. Provider systems and imported role packs are
-replaceable integrations behind adapters.
+dashboard and content system. New organizational agents will use the maintained
+lowercase `eve` framework. Provider systems, MCP servers, and imported role
+packs are replaceable integrations behind Lantern-owned adapters.
 
 Three rules organize the system:
 
@@ -44,9 +45,14 @@ flowchart LR
   pg --> boss[pg-boss queue]
   boss --> worker[Lantern worker]
 
-  worker --> openai[OpenAI Responses API]
+  worker --> eve[eve agent host<br/>future M06-S01a]
+  worker --> openai[OpenAI Responses API<br/>current bounded executor]
+  eve --> openai
   worker --> pagespeed[PageSpeed Insights API]
   worker --> adapters[Bounded adapters]
+  eve --> adapters
+  adapters --> mcp[MCP connections]
+  mcp --> playmcp[Operator Google Play MCP]
   adapters --> cms
   adapters --> growth[Growth OS CLI]
   adapters -. future .-> channels[Stores / lifecycle / social / ads]
@@ -54,6 +60,7 @@ flowchart LR
   dashboard -->|read-only operational projection| pg
   dashboard --> payload
   cms --> payload[(Payload PostgreSQL)]
+  eve -. transport-neutral exports later .-> xmpp[XMPP Agent Gateway bridge]
 ```
 
 The Compose deployment runs `gateway`, `server`, `worker`, `migrate`, `cms`, and
@@ -196,6 +203,12 @@ The worker owns long-running execution, retry, cancellation observation, and
 dead-letter transitions. “Lantern invokes Growth OS” means a worker job will
 spawn one bounded Python CLI process; the HTTP server will not.
 
+When Eve is introduced, the same rule remains: the HTTP process creates the
+authoritative Lantern run and pg-boss job; the worker invokes the Eve host. An
+Eve session or turn is execution metadata correlated to that run, not a second
+run ledger. Eve tools call Lantern-owned facades, which recheck project scope,
+capability grants, policy, budget, and approval before any effect.
+
 ## Shared company model
 
 `packages/company-model/schemas/company.schema.json` is the canonical
@@ -224,6 +237,21 @@ deadline, reply reference, and full tracing envelope. Run status is persisted,
 not inferred from an in-memory worker. The transport exposes recovery,
 cancellation, and health operations. An XMPP/ProtoXEP gateway can later implement
 the same lifecycle; it does not replace the authoritative run store.
+
+Eve and `AgentTransport` solve different problems. Eve is the agent authoring
+and execution framework: instructions, skills, typed tools, MCP connections,
+subagents, schedules, sessions, and evals. `AgentTransport` delivers Lantern
+runs. Initially pg-boss delivers locally and the worker invokes Eve. Later,
+versioned transport-neutral Eve exports can be exposed through the reviewed
+[Eve ↔ XMPP Agent Gateway bridge](https://github.com/romanbsd/xmpp-agent-gateway/blob/master/bridge/README.md).
+The bridge translates schemas, progress, cancellation, human input,
+idempotency, persistence, and recovery; Eve agent code never receives a JID or
+XMPP stanza.
+
+The initial reviewed Eve package baseline is `eve` `0.51.1` on Node 24+, which
+fits Lantern's Node 26 runtime. Production will pin the exact package and source
+revision rather than following `latest`. Eve is currently beta, so upgrades are
+adapter changes requiring fixture-agent evals and Lantern lifecycle tests.
 
 ```mermaid
 stateDiagram-v2
@@ -459,9 +487,49 @@ permanent authentication, authorization, configuration, and cardinality errors
 are recorded explicitly. Every cursor retains the operator-supplied consent,
 coverage, identity-coverage, and attribution-confidence caveats.
 
-This slice intentionally exposes a manual queue action. Recurring schedules and
-automatic catch-up policy belong to M05-S01, after GA4, Search Console, and
-store adapters share the same scheduling semantics.
+The original collector slice exposed a manual queue action. M05-S01 now adds
+the shared durable schedule boundary described below, so GA4, Search Console,
+store collectors, and later Eve-authored work can use the same semantics.
+
+### Durable schedules and run templates
+
+`run_schedules` stores an application-scoped, versioned run template and its
+five-field cron cadence, IANA timezone, deterministic jitter, and bounded
+misfire policy. `schedule_occurrences` is the durable handoff ledger. The
+worker—not the HTTP process—advances due cursors and creates ordinary Lantern
+runs through the same coordinator and pg-boss transaction boundary.
+
+```mermaid
+sequenceDiagram
+  participant P as PostgreSQL schedules
+  participant S1 as Scheduler worker A
+  participant S2 as Scheduler worker B
+  participant R as Run coordinator
+  participant Q as pg-boss
+
+  S1->>P: advisory transaction lock + due schedules
+  S2->>P: try lock / SKIP LOCKED
+  P-->>S1: unique leased occurrences
+  S1->>P: find run by occurrence idempotency key
+  alt no run yet
+    S1->>R: create normal project-scoped run
+    R->>Q: atomically persist command + enqueue
+  else crash recovery found existing run
+    P-->>S1: existing run identity
+  end
+  S1->>P: mark occurrence enqueued with run id
+```
+
+The occurrence key is `(application_id, schedule_id, scheduled_at)`. Lease
+expiry makes worker crashes recoverable; the run idempotency key closes the
+smaller crash window after enqueue but before occurrence acknowledgement.
+`latest`, `skip`, and bounded `catch_up` policies prevent unbounded work after
+downtime. Application lifecycle state is rechecked while claiming, so paused
+or retired applications produce no new claims. An occurrence leased just
+before a lifecycle transition can still enqueue and remains fully auditable;
+pausing an application is not an atomic cancellation of already claimed work.
+Payload and the authenticated API provide optimistic updates, pause/resume,
+next-run visibility, and an idempotent run-now operation.
 
 ### Search Console collection boundary
 
@@ -607,6 +675,48 @@ worker always re-lists the current and preceding calendar month; a changed
 generation or additive earnings adjustment therefore produces a new immutable
 artifact and observations rather than mutating earlier evidence. Empty or
 not-yet-published files produce no observations and never synthetic zeros.
+
+### Google Play MCP boundary
+
+The operator has a Google Play MCP server that exposes the public API methods.
+It is the preferred future tool boundary for Google Play snapshots, ASO, and
+store mutations. Lantern does not copy its provider schemas into the company
+model and does not equate server-wide method availability with authority.
+
+```mermaid
+sequenceDiagram
+  participant E as eve agent
+  participant T as Lantern MCP tool facade
+  participant P as Policy and approval
+  participant M as Google Play MCP
+  participant G as Google Play API
+
+  E->>T: typed capability request + Lantern run scope
+  T->>T: bind application, connection, manifest revision, method allowlist
+  T->>P: evaluate risk, digest, approval, budget, kill switches
+  alt permitted read
+    T->>M: allowlisted public API method
+  else approved exact write
+    T->>M: exact method + digest-bound arguments + idempotency context
+  else denied or stale
+    T-->>E: fail closed without provider call
+  end
+  M->>G: official API request
+  G-->>M: provider response
+  M-->>T: untrusted result
+  T->>T: bounded normalization + reconciliation + evidence
+  T-->>E: canonical references, never raw authority
+```
+
+The MCP connection is pinned by adapter revision and exposes only the methods
+listed for the current Lantern capability. Read-only collection can migrate
+from the existing native Google Play adapter only after fixture parity and a
+real-service comparison show equivalent identity, pagination, error, and raw-
+provenance behavior. Cloud Storage monthly exports stay on the separate native
+adapter unless the MCP demonstrates generation-pinned object access and the
+same integrity bounds. Writes are always materialized first as Lantern
+`ExternalAction` records and follow intent → preview/diff → approval → request
+→ response → resulting-state reconciliation.
 
 ## Persistent company memory
 

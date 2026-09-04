@@ -9,6 +9,11 @@ export interface AgentRunStore {
     enqueue: (transaction: Sql) => Promise<string>,
   ): Promise<Run>;
   get(applicationId: string, runId: string): Promise<Run | null>;
+  getByIdempotency(
+    applicationId: string,
+    capability: string,
+    idempotencyKey: string,
+  ): Promise<Run | null>;
   getById(runId: string): Promise<Run | null>;
   markRunning(runId: string): Promise<Run>;
   markWaiting(runId: string): Promise<Run>;

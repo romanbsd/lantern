@@ -102,6 +102,7 @@ const snapshot: DashboardSnapshot = {
       },
       lastActivityAt: null,
       integrationConnections: [],
+      schedules: [],
     },
     {
       id: "app-2",
@@ -147,6 +148,7 @@ const snapshot: DashboardSnapshot = {
       },
       lastActivityAt: null,
       integrationConnections: [],
+      schedules: [],
     },
   ],
   pendingApprovals: [
@@ -256,6 +258,63 @@ afterEach(() => {
 });
 
 describe("DashboardCommands", () => {
+  it("pauses and manually runs a durable schedule", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const scheduledSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      applications: snapshot.applications.map((application, index) =>
+        index === 0
+          ? {
+              ...application,
+              schedules: [
+                {
+                  id: "71717171-7171-4717-8717-717171717171",
+                  name: "Daily research",
+                  capability: "marketing.research",
+                  cronExpression: "0 9 * * *",
+                  timezone: "UTC",
+                  enabled: true,
+                  version: 3,
+                  nextRunAt: "2026-09-05T09:00:00.000Z",
+                  lastRunId: null,
+                  skippedOccurrences: "0",
+                },
+              ],
+            }
+          : application,
+      ),
+    };
+    const { container } = await renderCommands(scheduledSnapshot);
+    const scheduleSection = container.querySelector<HTMLElement>(
+      'section[aria-label="Application schedules"]',
+    )!;
+    const buttons = Array.from(scheduleSection.querySelectorAll("button"));
+    await clickButton(
+      buttons.find((button) => button.textContent === "Pause")!,
+    );
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "schedule.update",
+      applicationId: "app-1",
+      scheduleId: "71717171-7171-4717-8717-717171717171",
+      expectedVersion: 3,
+      input: { enabled: false },
+    });
+
+    await clickButton(
+      buttons.find((button) => button.textContent === "Run now")!,
+    );
+    expect(vi.mocked(submitLanternCommand).mock.calls[1]?.[0]).toMatchObject({
+      type: "schedule.run_now",
+      applicationId: "app-1",
+      scheduleId: "71717171-7171-4717-8717-717171717171",
+      input: { requestId: expect.any(String) as string },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(2);
+  });
+
   it("queues a bounded GA4 conversion report with explicit coverage caveats", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),

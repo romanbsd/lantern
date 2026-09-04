@@ -10,6 +10,7 @@ import {
   ApplicationBudgetPatchSchema,
   ApplicationControlsPatchSchema,
   ApplicationIdSchema,
+  RunScheduleIdSchema,
   ApplicationLifecycleTransitionRequestSchema,
   CreateApplicationRequestSchema,
   PayloadOperatorCommandSchema,
@@ -38,6 +39,12 @@ import {
   googlePlayCloudStorageProvider,
   googlePlayCloudStorageReadScope,
   storeReportCollectionCapability,
+  RunScheduleInputSchema,
+  RunSchedulePatchSchema,
+  type RunSchedule,
+  type RunScheduleInput,
+  type RunSchedulePatch,
+  type ScheduleRunNowInput,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -47,11 +54,16 @@ import {
   type ApplicationStore,
   type AssetApprovalStore,
   type IntegrationConnectionStore,
+  RunScheduleNotFoundError,
+  RunScheduleStateError,
+  type RunScheduleStore,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
-import { randomUUID } from "node:crypto";
-import { schemaHash } from "@lantern/agent-runtime";
+import { createHash, randomUUID } from "node:crypto";
+import { knownCapabilities, schemaHash } from "@lantern/agent-runtime";
+import { validateScheduleInput } from "@lantern/core";
+import { z } from "zod";
 import type { RunControl } from "./routes/runs.js";
 
 export interface ExternalActionCommandStore {
@@ -83,6 +95,7 @@ export class OperatorCommandService {
     private readonly memoryProjections?: MemoryProjectionCommands,
     private readonly integrationConnections?: IntegrationConnectionStore,
     private readonly runControl?: RunControl,
+    private readonly schedules?: RunScheduleStore,
   ) {}
 
   async execute(
@@ -181,7 +194,185 @@ export class OperatorCommandService {
           command.input,
           actorId,
         );
+      case "schedule.create":
+        return this.createSchedule(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "schedule.update":
+        return this.updateSchedule(
+          command.applicationId,
+          command.scheduleId,
+          command.input,
+          command.expectedVersion,
+          actorId,
+        );
+      case "schedule.run_now":
+        return this.runScheduleNow(
+          command.applicationId,
+          command.scheduleId,
+          command.input,
+          actorId,
+        );
     }
+  }
+
+  async createSchedule(
+    applicationId: string,
+    rawInput: RunScheduleInput,
+    actorId: string,
+  ): Promise<RunSchedule> {
+    const scopedApplicationId = ApplicationIdSchema.parse(applicationId);
+    await this.requireApplication(scopedApplicationId);
+    const companyId =
+      await this.scheduleStore().applicationCompanyId(scopedApplicationId);
+    if (!companyId) throw missingApplication(scopedApplicationId);
+    const input = RunScheduleInputSchema.parse(rawInput);
+    assertKnownCapability(input.template.capability);
+    const id = RunScheduleIdSchema.parse(randomUUID());
+    const now = new Date();
+    const next = validateScheduleInput(input, id, now);
+    const schedule = await this.scheduleStore().create({
+      ...input,
+      id,
+      companyId,
+      applicationId: scopedApplicationId,
+      version: 1,
+      nextScheduledAt: next.scheduledAt,
+      nextRunAt: next.dueAt,
+      lastScheduledAt: null,
+      lastRunId: null,
+      skippedOccurrences: 0,
+      createdBy: actorId,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    });
+    await this.audit({
+      eventType: "schedule.created",
+      message: `Run schedule ${schedule.name} was created`,
+      companyId: schedule.companyId,
+      applicationId: scopedApplicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        scheduleId: schedule.id,
+        capability: schedule.template.capability,
+      },
+    });
+    return schedule;
+  }
+
+  async updateSchedule(
+    applicationId: string,
+    scheduleId: string,
+    rawPatch: RunSchedulePatch,
+    expectedVersion: number,
+    actorId: string,
+  ): Promise<RunSchedule> {
+    await this.requireApplication(applicationId);
+    const current = await this.scheduleStore().get(applicationId, scheduleId);
+    if (!current) throw new RunScheduleNotFoundError("Run schedule not found");
+    const patch = RunSchedulePatchSchema.parse(rawPatch);
+    const input = RunScheduleInputSchema.parse({
+      name: patch.name ?? current.name,
+      cronExpression: patch.cronExpression ?? current.cronExpression,
+      timezone: patch.timezone ?? current.timezone,
+      jitterSeconds: patch.jitterSeconds ?? current.jitterSeconds,
+      misfirePolicy: patch.misfirePolicy ?? current.misfirePolicy,
+      misfireGraceSeconds:
+        patch.misfireGraceSeconds ?? current.misfireGraceSeconds,
+      maxCatchUpRuns: patch.maxCatchUpRuns ?? current.maxCatchUpRuns,
+      enabled: patch.enabled ?? current.enabled,
+      template: patch.template ?? current.template,
+    });
+    assertKnownCapability(input.template.capability);
+    const now = new Date();
+    const next = validateScheduleInput(input, current.id, now);
+    const updated = await this.scheduleStore().update(
+      {
+        ...current,
+        ...input,
+        nextScheduledAt: next.scheduledAt,
+        nextRunAt: next.dueAt,
+        updatedAt: now.toISOString(),
+      },
+      expectedVersion,
+    );
+    await this.audit({
+      eventType: "schedule.updated",
+      message: `Run schedule ${updated.name} was updated`,
+      companyId: updated.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        scheduleId,
+        enabled: updated.enabled,
+        changedFields: Object.keys(patch).sort(),
+      },
+    });
+    return updated;
+  }
+
+  async runScheduleNow(
+    applicationId: string,
+    scheduleId: string,
+    input: ScheduleRunNowInput,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.runControl) throw new Error("Scheduled runs are unavailable");
+    const application = await this.requireApplication(applicationId);
+    if (application.status !== "active") {
+      throw new RunScheduleStateError(
+        "Only active applications can run schedules",
+      );
+    }
+    const schedule = await this.scheduleStore().get(applicationId, scheduleId);
+    if (!schedule) throw new RunScheduleNotFoundError("Run schedule not found");
+    if (!schedule.enabled)
+      throw new RunScheduleStateError("Paused schedules cannot run");
+    assertKnownCapability(schedule.template.capability);
+    const requestHash = createHash("sha256")
+      .update(input.requestId)
+      .digest("hex");
+    const run = await this.runControl.create({
+      companyId: schedule.companyId,
+      applicationId,
+      ...schedule.template,
+      idempotencyKey: `schedule:${schedule.id}:manual:${requestHash}`,
+      requestedBy: { kind: "human", id: actorId },
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.scheduleStore().recordManualRun(
+      applicationId,
+      scheduleId,
+      run.id,
+    );
+    await this.audit({
+      eventType: "schedule.run_now",
+      message: `Run schedule ${schedule.name} was queued manually`,
+      companyId: schedule.companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: { scheduleId },
+    });
+    return run;
+  }
+
+  private scheduleStore(): RunScheduleStore {
+    if (!this.schedules) throw new Error("Run schedules are unavailable");
+    return this.schedules;
+  }
+
+  private async requireApplication(
+    applicationId: string,
+  ): Promise<OperatorApplication> {
+    const application = (await this.applications.list()).find(
+      (candidate) => candidate.id === applicationId,
+    );
+    if (!application) throw missingApplication(applicationId);
+    return application;
   }
 
   async createIntegrationConnection(
@@ -680,4 +871,8 @@ export class OperatorCommandService {
 
 function missingApplication(applicationId: string): ApplicationNotFoundError {
   return new ApplicationNotFoundError(`Application ${applicationId} not found`);
+}
+
+function assertKnownCapability(capability: string): void {
+  z.enum(knownCapabilities).parse(capability);
 }

@@ -139,6 +139,24 @@ const EnvironmentSchema = z
       .min(1)
       .max(20)
       .default(5),
+    LANTERN_SCHEDULER_POLL_MS: z.coerce
+      .number()
+      .int()
+      .min(250)
+      .max(60_000)
+      .default(5_000),
+    LANTERN_SCHEDULER_LEASE_MS: z.coerce
+      .number()
+      .int()
+      .min(5_000)
+      .max(3_600_000)
+      .default(60_000),
+    LANTERN_SCHEDULER_BATCH_SIZE: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .default(25),
   })
   .loose();
 
@@ -175,6 +193,9 @@ export type WorkerConfig = {
   memoryProjectorLeaseMs: number;
   memoryProjectorBatchSize: number;
   memoryProjectorMaxAttempts: number;
+  schedulerPollMs: number;
+  schedulerLeaseMs: number;
+  schedulerBatchSize: number;
 };
 
 export function loadWorkerConfig(
@@ -219,5 +240,8 @@ export function loadWorkerConfig(
     memoryProjectorLeaseMs: value.LANTERN_MEMORY_PROJECTOR_LEASE_MS,
     memoryProjectorBatchSize: value.LANTERN_MEMORY_PROJECTOR_BATCH_SIZE,
     memoryProjectorMaxAttempts: value.LANTERN_MEMORY_PROJECTOR_MAX_ATTEMPTS,
+    schedulerPollMs: value.LANTERN_SCHEDULER_POLL_MS,
+    schedulerLeaseMs: value.LANTERN_SCHEDULER_LEASE_MS,
+    schedulerBatchSize: value.LANTERN_SCHEDULER_BATCH_SIZE,
   };
 }
