@@ -120,6 +120,22 @@ To enable `evidence.collect.pagespeed`, add `LANTERN_PAGESPEED_API_KEY` only to
 key unset keeps the worker healthy but makes PageSpeed runs fail permanently
 with an explicit configuration error rather than retrying forever.
 
+For GA4, create one application-scoped `google-analytics-data` connection per
+property. Put each service-account JSON document in a root-owned credential file
+and expose it only to the worker, for example:
+
+```sh
+SPORE_GA4_SERVICE_ACCOUNT_JSON_FILE=/etc/lantern/credentials/spore-ga4.json
+LANTERN_GA4_TIMEOUT_MS=30000
+```
+
+Set the connection's `secretRef` to `SPORE_GA4_SERVICE_ACCOUNT_JSON`, its
+account identity to `properties/<numeric-id>`, and its sole OAuth grant to
+`https://www.googleapis.com/auth/analytics.readonly`. The referenced service
+account must have read access to the same property. Use a different secret
+reference and property connection for every application; portfolio-scoped GA4
+connections are rejected by the worker.
+
 New applications created through Lantern commands are drafts with model,
 publishing, and analytics controls disabled. Creating the record does not
 provision provider credentials or manufacture a safe product policy; review

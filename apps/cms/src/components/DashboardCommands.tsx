@@ -6,7 +6,10 @@ import { useRouter } from "next/navigation";
 import type { DashboardSnapshot } from "@lantern/db";
 import {
   ApplicationConfigurationSchema,
+  ga4Provider,
+  ga4ReadOnlyScope,
   type ApplicationId,
+  type Ga4CollectionInput,
   type IntegrationConnectionId,
   type MoneyMicros,
   type PayloadOperatorCommand,
@@ -58,6 +61,17 @@ function asApplicationId(value: string): ApplicationId {
 
 function asIntegrationConnectionId(value: string): IntegrationConnectionId {
   return value as IntegrationConnectionId;
+}
+
+function commaSeparatedValues(value: string): string[] {
+  return [
+    ...new Set(
+      value
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 function messageFromResponseBody(status: number, body: unknown): string {
@@ -735,17 +749,24 @@ function IntegrationConnectionControls({
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const isGa4 = provider.trim() === ga4Provider;
     const ok = await executeCommand(
       {
         type: "integration_connection.create",
         applicationId: asApplicationId(application.id),
         input: {
-          scope: portfolio ? "portfolio" : "application",
+          scope: isGa4
+            ? "application"
+            : portfolio
+              ? "portfolio"
+              : "application",
           provider: provider.trim(),
           displayName: displayName.trim(),
-          capabilities: ["evidence.collect.pagespeed"],
+          capabilities: [
+            isGa4 ? "measurement.collect.ga4" : "evidence.collect.pagespeed",
+          ],
           secretRef: secretRef.trim() || null,
-          grantedScopes: [],
+          grantedScopes: isGa4 ? [ga4ReadOnlyScope] : [],
           accountIdentity: accountIdentity.trim(),
           manifestRevision: "v1",
         },
@@ -826,6 +847,12 @@ function IntegrationConnectionControls({
               {connection.enabled ? "Disable" : "Enable"}
             </button>
           </div>
+          {connection.provider === ga4Provider ? (
+            <Ga4CollectionControls
+              applicationId={application.id}
+              connection={connection}
+            />
+          ) : null}
         </article>
       ))}
       <form onSubmit={create} className="dashboard-snapshot__command-form">
@@ -833,9 +860,27 @@ function IntegrationConnectionControls({
         <input
           id={`integration-provider-${application.id}`}
           value={provider}
-          onChange={(event) => setProvider(event.target.value)}
+          list={`integration-provider-options-${application.id}`}
+          onChange={(event) => {
+            const next = event.target.value;
+            setProvider(next);
+            if (next === ga4Provider) {
+              setDisplayName("Google Analytics 4");
+              setAccountIdentity("properties/");
+              setSecretRef("LANTERN_GA4_SERVICE_ACCOUNT_JSON");
+              setPortfolio(false);
+            } else if (next === "google-pagespeed-insights") {
+              setDisplayName("PageSpeed Insights");
+              setAccountIdentity("default");
+              setSecretRef("LANTERN_PAGESPEED_API_KEY");
+            }
+          }}
           required
         />
+        <datalist id={`integration-provider-options-${application.id}`}>
+          <option value="google-pagespeed-insights" />
+          <option value={ga4Provider} />
+        </datalist>
         {formLabel("Display name", `integration-name-${application.id}`)}
         <input
           id={`integration-name-${application.id}`}
@@ -864,6 +909,7 @@ function IntegrationConnectionControls({
           <input
             type="checkbox"
             checked={portfolio}
+            disabled={provider.trim() === ga4Provider}
             onChange={(event) => setPortfolio(event.target.checked)}
           />{" "}
           Explicitly share across this company portfolio
@@ -886,6 +932,163 @@ function IntegrationConnectionControls({
           : ""}
       </p>
     </section>
+  );
+}
+
+function Ga4CollectionControls({
+  applicationId,
+  connection,
+}: {
+  applicationId: string;
+  connection: DashboardSnapshot["applications"][number]["integrationConnections"][number];
+}) {
+  const router = useRouter();
+  const [reportKind, setReportKind] = useState<"traffic" | "conversions">(
+    "traffic",
+  );
+  const [dataStreamIds, setDataStreamIds] = useState("");
+  const [conversionEvents, setConversionEvents] = useState("");
+  const [identityCoverage, setIdentityCoverage] = useState("0.7");
+  const [attributionConfidence, setAttributionConfidence] = useState("0.6");
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function collect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const conversions = commaSeparatedValues(conversionEvents);
+    const metrics: Ga4CollectionInput["metrics"] =
+      reportKind === "conversions"
+        ? ["keyEvents", "totalUsers"]
+        : [
+            "activeUsers",
+            "newUsers",
+            "sessions",
+            "engagedSessions",
+            "engagementRate",
+          ];
+    const dimensions: Ga4CollectionInput["dimensions"] =
+      reportKind === "conversions"
+        ? ["eventName", "streamId"]
+        : ["platform", "streamId"];
+    const coverage = Number(identityCoverage);
+    const attribution = Number(attributionConfidence);
+    if (
+      !Number.isFinite(coverage) ||
+      coverage < 0 ||
+      coverage > 1 ||
+      !Number.isFinite(attribution) ||
+      attribution < 0 ||
+      attribution > 1
+    ) {
+      setStatus({
+        kind: "error",
+        message: "Coverage and attribution confidence must be between 0 and 1.",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "ga4_collection.queue",
+        applicationId: asApplicationId(applicationId),
+        input: {
+          connectionId: asIntegrationConnectionId(connection.id),
+          stream: reportKind,
+          metrics,
+          dimensions,
+          dataStreamIds: commaSeparatedValues(dataStreamIds),
+          conversionEvents: reportKind === "conversions" ? conversions : [],
+          lookbackDays: 28,
+          overlapDays: 3,
+          freshnessHours: 48,
+          rowLimit: 1_000,
+          identityCoverage: coverage,
+          attributionConfidence: attribution,
+          consentCaveat:
+            "GA4 contains only events the application sent under its telemetry consent policy; unobserved users are not represented.",
+          coverageCaveat: `Configured identity coverage estimate: ${identityCoverage}. Cross-device behavior may remain fragmented.`,
+        },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <form
+      onSubmit={collect}
+      className="dashboard-snapshot__command-form"
+      aria-label={`Collect GA4 for ${connection.displayName}`}
+    >
+      <strong>Collect GA4 report</strong>
+      {formLabel("Report stream", `ga4-report-${connection.id}`)}
+      <select
+        id={`ga4-report-${connection.id}`}
+        value={reportKind}
+        onChange={(event) =>
+          setReportKind(event.target.value as "traffic" | "conversions")
+        }
+      >
+        <option value="traffic">Traffic and engagement</option>
+        <option value="conversions">Configured conversions</option>
+      </select>
+      {formLabel(
+        "GA4 data stream IDs (comma-separated, optional)",
+        `ga4-streams-${connection.id}`,
+      )}
+      <input
+        id={`ga4-streams-${connection.id}`}
+        value={dataStreamIds}
+        onChange={(event) => setDataStreamIds(event.target.value)}
+        placeholder="1234567890"
+      />
+      {reportKind === "conversions" ? (
+        <>
+          {formLabel(
+            "Conversion event names (comma-separated, optional)",
+            `ga4-conversions-${connection.id}`,
+          )}
+          <input
+            id={`ga4-conversions-${connection.id}`}
+            value={conversionEvents}
+            onChange={(event) => setConversionEvents(event.target.value)}
+            placeholder="onboarding_completed,purchase"
+          />
+        </>
+      ) : null}
+      {formLabel("Identity coverage estimate", `ga4-coverage-${connection.id}`)}
+      <input
+        id={`ga4-coverage-${connection.id}`}
+        type="number"
+        min="0"
+        max="1"
+        step="0.01"
+        value={identityCoverage}
+        onChange={(event) => setIdentityCoverage(event.target.value)}
+        required
+      />
+      {formLabel("Attribution confidence", `ga4-attribution-${connection.id}`)}
+      <input
+        id={`ga4-attribution-${connection.id}`}
+        type="number"
+        min="0"
+        max="1"
+        step="0.01"
+        value={attributionConfidence}
+        onChange={(event) => setAttributionConfidence(event.target.value)}
+        required
+      />
+      <button
+        type="submit"
+        className="dashboard-snapshot__button"
+        disabled={!connection.enabled || status.kind === "loading"}
+      >
+        Queue GA4 collection
+      </button>
+      <p role="status" aria-live="polite">
+        {status.kind === "success" || status.kind === "error"
+          ? status.message
+          : ""}
+      </p>
+    </form>
   );
 }
 

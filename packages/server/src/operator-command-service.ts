@@ -22,10 +22,14 @@ import {
   type PayloadOperatorCommand,
   type IntegrationConnectionInput,
   type IntegrationConnectionPatch,
+  type Ga4CollectionInput,
+  ga4Provider,
+  ga4ReadOnlyScope,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
   IntegrationConnectionNotFoundError,
+  IntegrationConnectionStateError,
   type ExternalActionApproval,
   type ApplicationStore,
   type AssetApprovalStore,
@@ -146,6 +150,12 @@ export class OperatorCommandService {
           command.input.connectionId,
           actorId,
         );
+      case "ga4_collection.queue":
+        return this.queueGa4Collection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
     }
   }
 
@@ -255,6 +265,65 @@ export class OperatorCommandService {
       runId: run.id,
       actor: { kind: "human", id: actorId },
       metadata: { connectionId, provider: connection.provider },
+    });
+    return run;
+  }
+
+  async queueGa4Collection(
+    applicationId: string,
+    input: Ga4CollectionInput,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.runControl)
+      throw new Error("GA4 measurement collection is unavailable");
+    const connection = await this.integrationStore().get(
+      applicationId,
+      input.connectionId,
+    );
+    if (!connection)
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    if (
+      connection.provider !== ga4Provider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !connection.enabled ||
+      !connection.capabilities.includes("measurement.collect.ga4") ||
+      !connection.grantedScopes.includes(ga4ReadOnlyScope) ||
+      !/^properties\/[1-9][0-9]*$/.test(connection.accountIdentity)
+    )
+      throw new IntegrationConnectionStateError(
+        "Connection cannot collect application-scoped GA4 data",
+      );
+    const run = await this.runControl.create({
+      companyId: connection.companyId,
+      applicationId,
+      role: "analytics-collector",
+      capability: "measurement.collect.ga4",
+      input,
+      recipient: "worker",
+      idempotencyKey: `ga4:${connection.id}:${input.stream}:${randomUUID()}`,
+      requestedBy: { kind: "human", id: actorId },
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.audit({
+      eventType: "measurement.ga4.queued",
+      message: `GA4 ${input.stream} collection queued`,
+      companyId: connection.companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        connectionId: connection.id,
+        property: connection.accountIdentity,
+        stream: input.stream,
+        metricCount: input.metrics.length,
+        dimensionCount: input.dimensions.length,
+      },
     });
     return run;
   }

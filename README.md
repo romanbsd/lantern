@@ -27,6 +27,17 @@ worker-only `LANTERN_PAGESPEED_API_KEY`. Runs with capability
 `publicHost`, persist normalized evidence, and never expose the provider key to
 the HTTP server or Payload. `LANTERN_PAGESPEED_TIMEOUT_MS` defaults to 30000.
 
+GA4 collection uses an application-scoped `google-analytics-data` connection.
+Set its account identity to the exact `properties/<numeric-id>` resource, grant
+only `https://www.googleapis.com/auth/analytics.readonly`, and point `secretRef`
+at an environment variable containing Google service-account JSON. The worker
+also accepts the corresponding `_FILE` variable, which is preferred on a VPS.
+The service account must have read access to that GA4 property. Payload can then
+queue bounded traffic or conversion reports; each run records selected stream
+IDs, conversion names, coverage, attribution confidence, and explicit consent
+caveats. `LANTERN_GA4_TIMEOUT_MS` defaults to 30000. No GA4 credential is sent
+to the server or Payload process.
+
 Common operations:
 
 ```sh

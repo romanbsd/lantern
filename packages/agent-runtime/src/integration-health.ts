@@ -1,4 +1,13 @@
-import { PageSpeedCollector, PageSpeedCollectorError } from "@lantern/adapters";
+import {
+  createGa4ServiceAccountTokenProvider,
+  Ga4CollectorError,
+  Ga4DataApiCollector,
+  ga4Provider,
+  ga4ReadOnlyScope,
+  type Ga4AccessTokenProvider,
+  PageSpeedCollector,
+  PageSpeedCollectorError,
+} from "@lantern/adapters";
 import type { IntegrationConnection } from "@lantern/company-model";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
 import { IntegrationConnectionCheckInputSchema } from "@lantern/contracts";
@@ -151,6 +160,7 @@ export function registerIntegrationHealthCapabilities(
   database: DatabaseClient,
   environment: NodeJS.ProcessEnv,
   pageSpeedTimeoutMs: number,
+  ga4TimeoutMs: number,
   logger: LanternLogger,
 ): void {
   const store = new PostgresIntegrationConnectionStore(database.sql);
@@ -169,10 +179,89 @@ export function registerIntegrationHealthCapabilities(
       },
     }),
   );
+  registry.register(
+    ga4Provider,
+    createGa4IntegrationHealthChecker({
+      environment,
+      ga4TimeoutMs,
+      logger,
+    }),
+  );
   runtime.register(
     integrationHealthCapability,
     createIntegrationHealthHandler({ store, registry }),
   );
+}
+
+export function createGa4IntegrationHealthChecker(dependencies: {
+  environment: NodeJS.ProcessEnv;
+  ga4TimeoutMs: number;
+  logger?: LanternLogger;
+  fetchImplementation?: typeof fetch;
+  tokenProviderFor?: (credentials: string) => Ga4AccessTokenProvider;
+  now?: () => Date;
+}): IntegrationHealthChecker {
+  return async (connection, applicationId) => {
+    if (
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !connection.secretRef ||
+      !/^properties\/[1-9][0-9]*$/.test(connection.accountIdentity)
+    )
+      throw new IntegrationHealthCheckError("configuration");
+    if (!connection.grantedScopes.includes(ga4ReadOnlyScope))
+      throw new IntegrationHealthCheckError("authorization_scope");
+    let credentials: string;
+    try {
+      credentials = resolveSecret(dependencies.environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      if (error instanceof SecretResolutionError)
+        throw new IntegrationHealthCheckError("configuration", null, {
+          cause: error,
+        });
+      throw error;
+    }
+    const yesterday = new Date(dependencies.now?.() ?? new Date());
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const date = yesterday.toISOString().slice(0, 10);
+    try {
+      await new Ga4DataApiCollector(
+        dependencies.tokenProviderFor?.(credentials) ??
+          createGa4ServiceAccountTokenProvider(credentials),
+        dependencies.ga4TimeoutMs,
+        dependencies.fetchImplementation ?? fetch,
+        dependencies.logger,
+      ).collect({
+        property: connection.accountIdentity,
+        startDate: date,
+        endDate: date,
+        metrics: ["activeUsers"],
+        dimensions: [],
+        dataStreamIds: [],
+        conversionEvents: [],
+        rowLimit: 1,
+      });
+    } catch (error) {
+      if (error instanceof Ga4CollectorError) {
+        const kind =
+          error.kind === "authentication"
+            ? "authentication"
+            : error.kind === "authorization_scope"
+              ? "authorization_scope"
+              : error.kind === "rate_limit"
+                ? "rate_limit"
+                : error.kind === "configuration" || error.kind === "cardinality"
+                  ? "configuration"
+                  : "outage";
+        throw new IntegrationHealthCheckError(kind, error.retryAt, {
+          cause: error,
+        });
+      }
+      throw error;
+    }
+  };
 }
 
 export function createPageSpeedIntegrationHealthChecker(dependencies: {

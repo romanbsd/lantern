@@ -445,12 +445,22 @@ failed-collection watermark retention.
 
 ### M04-S02 — GA4 read-only collector
 
-Build: official GA4 Data API adapter; configurable streams/conversions;
-incremental overlapping windows with deterministic dedupe; bounded cardinality;
-raw artifacts and explicit consent/coverage caveats.
+Implemented: the worker uses the official GA4 Data API `runReport` endpoint and
+Google's maintained service-account authentication library. Application-scoped
+connections bind a property, least-privilege read-only grant, and worker-only
+secret reference. Payload queues bounded traffic or conversion definitions;
+the worker injects closed-day ordering and incremental overlapping windows,
+stores the exact response artifact, emits deterministic normalized observations,
+and advances a versioned cursor. Metrics, dimensions, streams, conversion
+events, lookback, overlap, and row cardinality are all bounded. Consent,
+coverage, identity-coverage, and attribution-confidence caveats remain explicit.
 
-Exit: fixtures/fake API prove cursor recovery, rate-limit retry, attribution
-metadata, and app isolation; absent data is never silently zero.
+Exit met: adapter and runtime fixtures prove exact request construction,
+missing-value behavior, rate-limit classification and recovery, retry overlap,
+checkpoint preservation, deterministic duplicate reuse, and cross-application
+rejection. A real-PostgreSQL integration test proves two overlapping runs retain
+both exact artifacts and a revised metric value while advancing the cursor. An
+empty or absent GA4 value creates no observation and is never silently zero.
 
 ### M04-S03 — Search Console collector
 
