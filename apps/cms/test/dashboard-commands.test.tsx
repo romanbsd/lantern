@@ -340,6 +340,95 @@ describe("DashboardCommands", () => {
     expect(refreshMock).toHaveBeenCalledTimes(1);
   });
 
+  it("queues a bounded confidential Search Console query report", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const connectionId = "e2222222-2222-4222-8222-222222222222";
+    const searchSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      applications: snapshot.applications.map((application, index) =>
+        index === 0
+          ? {
+              ...application,
+              configuration: ApplicationConfigurationSchema.parse({
+                ...application.configuration,
+                publicHost: "spore.example",
+                analytics: {
+                  ...application.configuration.analytics,
+                  searchConsoleSiteUrl: "sc-domain:spore.example",
+                },
+                hosts: { primary: "spore.example", additional: [] },
+              }),
+              integrationConnections: [
+                {
+                  id: connectionId,
+                  scope: "application",
+                  provider: "google-search-console",
+                  displayName: "Spore Search Console",
+                  accountIdentity: "sc-domain:spore.example",
+                  secretRef: "SPORE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON",
+                  enabled: true,
+                  healthStatus: "healthy",
+                  lastCheckedAt: "2026-09-03T00:00:00.000Z",
+                },
+              ],
+            }
+          : application,
+      ),
+    };
+    const { container } = await renderCommands(searchSnapshot);
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Collect Search Console for Spore Search Console"]',
+    )!;
+    changeSelect(
+      form.querySelector<HTMLSelectElement>(
+        `#search-console-report-${connectionId}`,
+      )!,
+      "queries",
+    );
+    changeSelect(
+      form.querySelector<HTMLSelectElement>(
+        `#search-console-type-${connectionId}`,
+      )!,
+      "image",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>(
+        `#search-console-coverage-${connectionId}`,
+      )!,
+      "0.72",
+    );
+    await submitForm(form);
+    await waitForCommandCall();
+
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "search_console_collection.queue",
+      applicationId: "app-1",
+      input: {
+        connectionId,
+        stream: "queries",
+        metrics: ["clicks", "impressions", "ctr", "position"],
+        dimensions: ["query", "page", "country", "device"],
+        searchType: "image",
+        aggregationType: "auto",
+        rowLimit: 1_000,
+        expectedSiteUrl: "sc-domain:spore.example",
+        lookbackDays: 28,
+        overlapDays: 5,
+        reportingLagDays: 3,
+        freshnessHours: 72,
+        coverageConfidence: 0.72,
+        attributionConfidence: 0.9,
+        privacyCaveat:
+          "Search queries may contain sensitive user intent; raw responses are confidential and must remain application-scoped.",
+        coverageCaveat:
+          "Search Console returns top rows only; this bounded queries report requests at most 1000 rows. Missing rows are unknown, not zero.",
+      },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
   it("submits exact application.create command body", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), {

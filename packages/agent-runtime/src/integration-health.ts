@@ -5,12 +5,23 @@ import {
   ga4Provider,
   ga4ReadOnlyScope,
   type Ga4AccessTokenProvider,
+  createSearchConsoleServiceAccountTokenProvider,
+  SearchConsoleApiCollector,
+  SearchConsoleCollectorError,
+  searchConsoleProvider,
+  searchConsoleReadOnlyScope,
+  type SearchConsoleAccessTokenProvider,
   PageSpeedCollector,
   PageSpeedCollectorError,
 } from "@lantern/adapters";
 import type { IntegrationConnection } from "@lantern/company-model";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
-import { IntegrationConnectionCheckInputSchema } from "@lantern/contracts";
+import {
+  ApplicationConfigurationSchema,
+  IntegrationConnectionCheckInputSchema,
+  SearchConsoleSiteUrlSchema,
+  type ApplicationConfiguration,
+} from "@lantern/contracts";
 import {
   PostgresIntegrationConnectionStore,
   type DatabaseClient,
@@ -161,6 +172,7 @@ export function registerIntegrationHealthCapabilities(
   environment: NodeJS.ProcessEnv,
   pageSpeedTimeoutMs: number,
   ga4TimeoutMs: number,
+  searchConsoleTimeoutMs: number,
   logger: LanternLogger,
 ): void {
   const store = new PostgresIntegrationConnectionStore(database.sql);
@@ -187,10 +199,113 @@ export function registerIntegrationHealthCapabilities(
       logger,
     }),
   );
+  registry.register(
+    searchConsoleProvider,
+    createSearchConsoleIntegrationHealthChecker({
+      environment,
+      searchConsoleTimeoutMs,
+      logger,
+      loadConfiguration: async (applicationId) => {
+        const rows = await database.sql<Array<{ configuration: unknown }>>`
+          SELECT configuration FROM application_configurations
+           WHERE application_id = ${applicationId}
+        `;
+        return rows[0]?.configuration;
+      },
+    }),
+  );
   runtime.register(
     integrationHealthCapability,
     createIntegrationHealthHandler({ store, registry }),
   );
+}
+
+export function createSearchConsoleIntegrationHealthChecker(dependencies: {
+  environment: NodeJS.ProcessEnv;
+  searchConsoleTimeoutMs: number;
+  loadConfiguration(applicationId: string): Promise<unknown>;
+  logger?: LanternLogger;
+  fetchImplementation?: typeof fetch;
+  tokenProviderFor?: (credentials: string) => SearchConsoleAccessTokenProvider;
+}): IntegrationHealthChecker {
+  return async (connection, applicationId) => {
+    if (
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !connection.secretRef ||
+      !SearchConsoleSiteUrlSchema.safeParse(connection.accountIdentity).success
+    )
+      throw new IntegrationHealthCheckError("configuration");
+    if (!connection.capabilities.includes("measurement.collect.search_console"))
+      throw new IntegrationHealthCheckError("configuration");
+    if (!connection.grantedScopes.includes(searchConsoleReadOnlyScope))
+      throw new IntegrationHealthCheckError("authorization_scope");
+    let configuration: ApplicationConfiguration;
+    try {
+      configuration = ApplicationConfigurationSchema.parse(
+        await dependencies.loadConfiguration(applicationId),
+      );
+    } catch (error) {
+      throw new IntegrationHealthCheckError("configuration", null, {
+        cause: error,
+      });
+    }
+    if (
+      configuration.analytics.searchConsoleSiteUrl !==
+        connection.accountIdentity ||
+      !new Set([
+        configuration.hosts.primary,
+        ...configuration.hosts.additional,
+      ]).has(searchConsoleSiteHost(connection.accountIdentity))
+    )
+      throw new IntegrationHealthCheckError("configuration");
+    let credentials: string;
+    try {
+      credentials = resolveSecret(dependencies.environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      if (error instanceof SecretResolutionError)
+        throw new IntegrationHealthCheckError("configuration", null, {
+          cause: error,
+        });
+      throw error;
+    }
+    try {
+      await new SearchConsoleApiCollector(
+        dependencies.tokenProviderFor?.(credentials) ??
+          createSearchConsoleServiceAccountTokenProvider(credentials),
+        dependencies.searchConsoleTimeoutMs,
+        dependencies.fetchImplementation ?? fetch,
+        dependencies.logger,
+      ).verifySite(connection.accountIdentity);
+    } catch (error) {
+      if (error instanceof SearchConsoleCollectorError) {
+        const kind =
+          error.kind === "authentication"
+            ? "authentication"
+            : error.kind === "authorization_scope"
+              ? "authorization_scope"
+              : error.kind === "rate_limit"
+                ? "rate_limit"
+                : error.kind === "configuration" ||
+                    error.kind === "property_mismatch" ||
+                    error.kind === "cardinality"
+                  ? "configuration"
+                  : "outage";
+        throw new IntegrationHealthCheckError(kind, error.retryAt, {
+          cause: error,
+        });
+      }
+      throw error;
+    }
+  };
+}
+
+function searchConsoleSiteHost(siteUrl: string): string {
+  return siteUrl.startsWith("sc-domain:")
+    ? siteUrl.slice("sc-domain:".length)
+    : new URL(siteUrl).hostname;
 }
 
 export function createGa4IntegrationHealthChecker(dependencies: {

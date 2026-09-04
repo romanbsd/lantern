@@ -1,4 +1,3 @@
-import { GoogleAuth } from "google-auth-library";
 import type { LanternLogger } from "@lantern/observability";
 import { normalizeError } from "@lantern/observability";
 import {
@@ -8,6 +7,10 @@ import {
   type Ga4Metric,
 } from "@lantern/contracts";
 import { z } from "zod";
+import {
+  createGoogleServiceAccountTokenProvider,
+  type GoogleAccessTokenProvider,
+} from "./google-auth.js";
 
 export {
   Ga4CollectionInputSchema,
@@ -70,70 +73,26 @@ export class Ga4CollectorError extends Error {
   }
 }
 
-export type Ga4AccessTokenProvider = {
-  getAccessToken(): Promise<string>;
-};
-
-const ServiceAccountSchema = z
-  .object({
-    client_email: z.email(),
-    private_key: z.string().min(1),
-    private_key_id: z.string().min(1).optional(),
-  })
-  .loose();
+export type Ga4AccessTokenProvider = GoogleAccessTokenProvider;
 
 export function createGa4ServiceAccountTokenProvider(
   secretJson: string,
 ): Ga4AccessTokenProvider {
-  let credentials: z.infer<typeof ServiceAccountSchema>;
-  try {
-    credentials = ServiceAccountSchema.parse(JSON.parse(secretJson));
-  } catch (error) {
-    throw new Ga4CollectorError(
-      "GA4 service-account credentials are invalid",
-      "configuration",
-      false,
-      null,
-      undefined,
-      { cause: error },
-    );
-  }
-  const auth = new GoogleAuth({
-    credentials: {
-      client_email: credentials.client_email,
-      private_key: credentials.private_key,
-      ...(credentials.private_key_id
-        ? { private_key_id: credentials.private_key_id }
-        : {}),
-    },
-    scopes: [ga4ReadOnlyScope],
-  });
-  return {
-    async getAccessToken() {
-      try {
-        const client = await auth.getClient();
-        const token = await client.getAccessToken();
-        const value = typeof token === "string" ? token : token.token;
-        if (!value)
-          throw new Ga4CollectorError(
-            "Google authentication returned no access token",
-            "authentication",
-            false,
-          );
-        return value;
-      } catch (error) {
-        if (error instanceof Ga4CollectorError) throw error;
-        throw new Ga4CollectorError(
-          "Google authentication failed",
-          "authentication",
-          false,
-          null,
-          undefined,
-          { cause: error },
-        );
-      }
-    },
-  };
+  return createGoogleServiceAccountTokenProvider(
+    secretJson,
+    [ga4ReadOnlyScope],
+    (phase, cause) =>
+      new Ga4CollectorError(
+        phase === "configuration"
+          ? "GA4 service-account credentials are invalid"
+          : "Google authentication failed",
+        phase,
+        false,
+        null,
+        undefined,
+        { cause },
+      ),
+  );
 }
 
 const ReportResponseSchema = z

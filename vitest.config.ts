@@ -43,6 +43,11 @@ export default defineConfig({
               "packages/db/src/external-action-store.ts",
               "packages/memory/src/postgres-memory.ts",
               "packages/agent-runtime/src/pg-boss-transport.ts",
+              // Mnemon's facade and PostgreSQL implementation are exercised by
+              // its real-database integration suite. Keep the standard unit
+              // gate focused on code paths it can actually execute.
+              "packages/mnemon/src/mnemon.ts",
+              "packages/mnemon/src/postgres/**",
             ]),
       ],
       thresholds: {

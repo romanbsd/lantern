@@ -136,6 +136,24 @@ account must have read access to the same property. Use a different secret
 reference and property connection for every application; portfolio-scoped GA4
 connections are rejected by the worker.
 
+For Search Console, create one application-scoped `google-search-console`
+connection per exact property. Keep its service-account JSON in a separate
+root-owned credential file, for example:
+
+```sh
+SPORE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON_FILE=/etc/lantern/credentials/spore-search-console.json
+LANTERN_SEARCH_CONSOLE_TIMEOUT_MS=30000
+```
+
+Set `secretRef` to `SPORE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON`, grant only
+`https://www.googleapis.com/auth/webmasters.readonly`, and use the exact
+URL-prefix or `sc-domain:` property as `accountIdentity`. The same exact value
+must be present in the application's versioned
+`analytics.searchConsoleSiteUrl`, and its hostname must be in the application's
+host allowlist. The service account must have access to that exact property.
+Use a different credential reference for each application; the worker rejects
+portfolio scope, property aliases, under-scoped grants, and host mismatches.
+
 New applications created through Lantern commands are drafts with model,
 publishing, and analytics controls disabled. Creating the record does not
 provision provider credentials or manufacture a safe product policy; review

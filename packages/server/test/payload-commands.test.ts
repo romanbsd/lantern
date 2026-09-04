@@ -479,6 +479,89 @@ describe("Payload command boundary", () => {
     expect(state.createRun).toHaveBeenCalledTimes(1);
   });
 
+  it("queues only an exactly bound Search Console collection", async () => {
+    const state = stores();
+    state.integrationConnections.get = async () => ({
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "google-search-console",
+      displayName: "Spore Search Console",
+      capabilities: ["measurement.collect.search_console"],
+      grantedScopes: ["https://www.googleapis.com/auth/webmasters.readonly"],
+      accountIdentity: "https://spore.example/",
+      scope: "application",
+      applicationId,
+      enabled: true,
+    });
+    const { app, record } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      stream: "queries",
+      metrics: ["clicks", "impressions", "ctr", "position"],
+      dimensions: ["query", "page", "country", "device"],
+      searchType: "web",
+      aggregationType: "auto",
+      lookbackDays: 28,
+      overlapDays: 5,
+      reportingLagDays: 3,
+      freshnessHours: 72,
+      rowLimit: 1_000,
+      coverageConfidence: 0.8,
+      attributionConfidence: 0.9,
+      privacyCaveat: "Queries are aggregate but potentially sensitive.",
+      coverageCaveat: "Search Console exposes top rows only.",
+      expectedSiteUrl: "https://spore.example/",
+    };
+
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "search_console_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        role: "analytics-collector",
+        capability: "measurement.collect.search_console",
+        input: expect.objectContaining({
+          connectionId: integrationConnectionId,
+          stream: "queries",
+          expectedSiteUrl: "https://spore.example/",
+        }),
+        recipient: "worker",
+      }),
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "measurement.search_console.queued",
+        applicationId,
+      }),
+    );
+
+    const mismatch = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "search_console_collection.queue",
+          applicationId,
+          input: { ...input, expectedSiteUrl: "https://other.example/" },
+        },
+      });
+    expect(mismatch.status).toBe(409);
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
   it("forwards approval decisions with the exact actor and reason", async () => {
     const state = stores();
     const { app } = application({ stores: state });

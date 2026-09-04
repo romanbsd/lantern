@@ -8,11 +8,14 @@ import {
   ApplicationConfigurationSchema,
   ga4Provider,
   ga4ReadOnlyScope,
+  searchConsoleProvider,
+  searchConsoleReadOnlyScope,
   type ApplicationId,
   type Ga4CollectionInput,
   type IntegrationConnectionId,
   type MoneyMicros,
   type PayloadOperatorCommand,
+  type SearchConsoleCollectionInput,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
 
@@ -749,24 +752,22 @@ function IntegrationConnectionControls({
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const isGa4 = provider.trim() === ga4Provider;
+    const defaults = integrationProviderDefaults(provider.trim(), application);
     const ok = await executeCommand(
       {
         type: "integration_connection.create",
         applicationId: asApplicationId(application.id),
         input: {
-          scope: isGa4
+          scope: defaults.applicationOnly
             ? "application"
             : portfolio
               ? "portfolio"
               : "application",
           provider: provider.trim(),
           displayName: displayName.trim(),
-          capabilities: [
-            isGa4 ? "measurement.collect.ga4" : "evidence.collect.pagespeed",
-          ],
+          capabilities: [defaults.capability],
           secretRef: secretRef.trim() || null,
-          grantedScopes: isGa4 ? [ga4ReadOnlyScope] : [],
+          grantedScopes: defaults.grantedScopes,
           accountIdentity: accountIdentity.trim(),
           manifestRevision: "v1",
         },
@@ -853,6 +854,12 @@ function IntegrationConnectionControls({
               connection={connection}
             />
           ) : null}
+          {connection.provider === searchConsoleProvider ? (
+            <SearchConsoleCollectionControls
+              applicationId={application.id}
+              connection={connection}
+            />
+          ) : null}
         </article>
       ))}
       <form onSubmit={create} className="dashboard-snapshot__command-form">
@@ -864,22 +871,18 @@ function IntegrationConnectionControls({
           onChange={(event) => {
             const next = event.target.value;
             setProvider(next);
-            if (next === ga4Provider) {
-              setDisplayName("Google Analytics 4");
-              setAccountIdentity("properties/");
-              setSecretRef("LANTERN_GA4_SERVICE_ACCOUNT_JSON");
-              setPortfolio(false);
-            } else if (next === "google-pagespeed-insights") {
-              setDisplayName("PageSpeed Insights");
-              setAccountIdentity("default");
-              setSecretRef("LANTERN_PAGESPEED_API_KEY");
-            }
+            const defaults = integrationProviderDefaults(next, application);
+            setDisplayName(defaults.displayName);
+            setAccountIdentity(defaults.accountIdentity);
+            setSecretRef(defaults.secretRef);
+            if (defaults.applicationOnly) setPortfolio(false);
           }}
           required
         />
         <datalist id={`integration-provider-options-${application.id}`}>
           <option value="google-pagespeed-insights" />
           <option value={ga4Provider} />
+          <option value={searchConsoleProvider} />
         </datalist>
         {formLabel("Display name", `integration-name-${application.id}`)}
         <input
@@ -909,7 +912,10 @@ function IntegrationConnectionControls({
           <input
             type="checkbox"
             checked={portfolio}
-            disabled={provider.trim() === ga4Provider}
+            disabled={
+              integrationProviderDefaults(provider.trim(), application)
+                .applicationOnly
+            }
             onChange={(event) => setPortfolio(event.target.checked)}
           />{" "}
           Explicitly share across this company portfolio
@@ -933,6 +939,51 @@ function IntegrationConnectionControls({
       </p>
     </section>
   );
+}
+
+function integrationProviderDefaults(
+  provider: string,
+  application: DashboardSnapshot["applications"][number],
+): {
+  displayName: string;
+  accountIdentity: string;
+  secretRef: string;
+  capability: string;
+  grantedScopes: string[];
+  applicationOnly: boolean;
+} {
+  if (provider === ga4Provider)
+    return {
+      displayName: "Google Analytics 4",
+      accountIdentity: application.configuration.analytics.ga4PropertyId
+        ? `properties/${application.configuration.analytics.ga4PropertyId}`
+        : "properties/",
+      secretRef: "LANTERN_GA4_SERVICE_ACCOUNT_JSON",
+      capability: "measurement.collect.ga4",
+      grantedScopes: [ga4ReadOnlyScope],
+      applicationOnly: true,
+    };
+  if (provider === searchConsoleProvider)
+    return {
+      displayName: "Google Search Console",
+      accountIdentity:
+        application.configuration.analytics.searchConsoleSiteUrl ??
+        (application.configuration.hosts.primary
+          ? `https://${application.configuration.hosts.primary}/`
+          : "sc-domain:"),
+      secretRef: "LANTERN_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON",
+      capability: "measurement.collect.search_console",
+      grantedScopes: [searchConsoleReadOnlyScope],
+      applicationOnly: true,
+    };
+  return {
+    displayName: "PageSpeed Insights",
+    accountIdentity: "default",
+    secretRef: "LANTERN_PAGESPEED_API_KEY",
+    capability: "evidence.collect.pagespeed",
+    grantedScopes: [],
+    applicationOnly: false,
+  };
 }
 
 function Ga4CollectionControls({
@@ -1082,6 +1133,153 @@ function Ga4CollectionControls({
         disabled={!connection.enabled || status.kind === "loading"}
       >
         Queue GA4 collection
+      </button>
+      <p role="status" aria-live="polite">
+        {status.kind === "success" || status.kind === "error"
+          ? status.message
+          : ""}
+      </p>
+    </form>
+  );
+}
+
+function SearchConsoleCollectionControls({
+  applicationId,
+  connection,
+}: {
+  applicationId: string;
+  connection: DashboardSnapshot["applications"][number]["integrationConnections"][number];
+}) {
+  const router = useRouter();
+  const [reportKind, setReportKind] = useState<"pages" | "queries">("pages");
+  const [searchType, setSearchType] =
+    useState<SearchConsoleCollectionInput["searchType"]>("web");
+  const [coverageConfidence, setCoverageConfidence] = useState("0.8");
+  const [attributionConfidence, setAttributionConfidence] = useState("0.9");
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function collect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const coverage = Number(coverageConfidence);
+    const attribution = Number(attributionConfidence);
+    if (
+      !Number.isFinite(coverage) ||
+      coverage < 0 ||
+      coverage > 1 ||
+      !Number.isFinite(attribution) ||
+      attribution < 0 ||
+      attribution > 1
+    ) {
+      setStatus({
+        kind: "error",
+        message: "Coverage and attribution confidence must be between 0 and 1.",
+      });
+      return;
+    }
+    const dimensions: SearchConsoleCollectionInput["dimensions"] =
+      reportKind === "queries"
+        ? ["query", "page", "country", "device"]
+        : ["page", "country", "device"];
+    const ok = await executeCommand(
+      {
+        type: "search_console_collection.queue",
+        applicationId: asApplicationId(applicationId),
+        input: {
+          connectionId: asIntegrationConnectionId(connection.id),
+          stream: reportKind,
+          metrics: ["clicks", "impressions", "ctr", "position"],
+          dimensions,
+          searchType,
+          aggregationType: "auto",
+          rowLimit: reportKind === "queries" ? 1_000 : 5_000,
+          expectedSiteUrl: connection.accountIdentity,
+          lookbackDays: 28,
+          overlapDays: 5,
+          reportingLagDays: 3,
+          freshnessHours: 72,
+          coverageConfidence: coverage,
+          attributionConfidence: attribution,
+          privacyCaveat:
+            reportKind === "queries"
+              ? "Search queries may contain sensitive user intent; raw responses are confidential and must remain application-scoped."
+              : "Search Console data is aggregated and must remain application-scoped.",
+          coverageCaveat: `Search Console returns top rows only; this bounded ${reportKind} report requests at most ${reportKind === "queries" ? "1000" : "5000"} rows. Missing rows are unknown, not zero.`,
+        },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <form
+      onSubmit={collect}
+      className="dashboard-snapshot__command-form"
+      aria-label={`Collect Search Console for ${connection.displayName}`}
+    >
+      <strong>Collect Search Console report</strong>
+      {formLabel("Report stream", `search-console-report-${connection.id}`)}
+      <select
+        id={`search-console-report-${connection.id}`}
+        value={reportKind}
+        onChange={(event) =>
+          setReportKind(event.target.value as "pages" | "queries")
+        }
+      >
+        <option value="pages">Landing pages</option>
+        <option value="queries">Search queries (confidential)</option>
+      </select>
+      {formLabel("Search type", `search-console-type-${connection.id}`)}
+      <select
+        id={`search-console-type-${connection.id}`}
+        value={searchType}
+        onChange={(event) =>
+          setSearchType(
+            event.target.value as SearchConsoleCollectionInput["searchType"],
+          )
+        }
+      >
+        <option value="web">Web</option>
+        <option value="image">Image</option>
+        <option value="video">Video</option>
+        <option value="news">News</option>
+        <option value="discover">Discover</option>
+        <option value="googleNews">Google News</option>
+      </select>
+      {formLabel(
+        "Coverage confidence",
+        `search-console-coverage-${connection.id}`,
+      )}
+      <input
+        id={`search-console-coverage-${connection.id}`}
+        type="number"
+        min="0"
+        max="1"
+        step="0.01"
+        value={coverageConfidence}
+        onChange={(event) => setCoverageConfidence(event.target.value)}
+        required
+      />
+      {formLabel(
+        "Attribution confidence",
+        `search-console-attribution-${connection.id}`,
+      )}
+      <input
+        id={`search-console-attribution-${connection.id}`}
+        type="number"
+        min="0"
+        max="1"
+        step="0.01"
+        value={attributionConfidence}
+        onChange={(event) => setAttributionConfidence(event.target.value)}
+        required
+      />
+      <button
+        type="submit"
+        className="dashboard-snapshot__button"
+        disabled={!connection.enabled || status.kind === "loading"}
+      >
+        Queue Search Console collection
       </button>
       <p role="status" aria-live="polite">
         {status.kind === "success" || status.kind === "error"
