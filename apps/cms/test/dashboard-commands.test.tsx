@@ -177,15 +177,24 @@ const snapshot: DashboardSnapshot = {
   recentActivity: [],
 };
 
-async function renderCommands() {
+async function renderCommands(value: DashboardSnapshot = snapshot) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   flushSync(() => {
-    root.render(<DashboardCommands snapshot={snapshot} />);
+    root.render(<DashboardCommands snapshot={value} />);
   });
   await waitForNextTick();
   return { container, root };
+}
+
+function changeSelect(element: HTMLSelectElement, value: string) {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLSelectElement.prototype,
+    "value",
+  );
+  descriptor?.set?.call(element, value);
+  element.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 function changeInput(
@@ -247,6 +256,90 @@ afterEach(() => {
 });
 
 describe("DashboardCommands", () => {
+  it("queues a bounded GA4 conversion report with explicit coverage caveats", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const gaSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      applications: snapshot.applications.map((application, index) =>
+        index === 0
+          ? {
+              ...application,
+              integrationConnections: [
+                {
+                  id: "e1111111-1111-4111-8111-111111111111",
+                  scope: "application",
+                  provider: "google-analytics-data",
+                  displayName: "Spore GA4",
+                  accountIdentity: "properties/508823119",
+                  secretRef: "SPORE_GA4_SERVICE_ACCOUNT_JSON",
+                  enabled: true,
+                  healthStatus: "healthy",
+                  lastCheckedAt: "2026-09-03T00:00:00.000Z",
+                },
+              ],
+            }
+          : application,
+      ),
+    };
+    const { container } = await renderCommands(gaSnapshot);
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Collect GA4 for Spore GA4"]',
+    )!;
+    changeSelect(
+      form.querySelector<HTMLSelectElement>(
+        "#ga4-report-e1111111-1111-4111-8111-111111111111",
+      )!,
+      "conversions",
+    );
+    await waitForNextTick();
+    changeInput(
+      form.querySelector<HTMLInputElement>(
+        "#ga4-streams-e1111111-1111-4111-8111-111111111111",
+      )!,
+      "12345, 67890",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>(
+        "#ga4-conversions-e1111111-1111-4111-8111-111111111111",
+      )!,
+      "purchase, onboarding_completed",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>(
+        "#ga4-coverage-e1111111-1111-4111-8111-111111111111",
+      )!,
+      "0.75",
+    );
+    await submitForm(form);
+    await waitForCommandCall();
+
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "ga4_collection.queue",
+      applicationId: "app-1",
+      input: {
+        connectionId: "e1111111-1111-4111-8111-111111111111",
+        stream: "conversions",
+        metrics: ["keyEvents", "totalUsers"],
+        dimensions: ["eventName", "streamId"],
+        dataStreamIds: ["12345", "67890"],
+        conversionEvents: ["purchase", "onboarding_completed"],
+        lookbackDays: 28,
+        overlapDays: 3,
+        freshnessHours: 48,
+        rowLimit: 1_000,
+        identityCoverage: 0.75,
+        attributionConfidence: 0.6,
+        consentCaveat:
+          "GA4 contains only events the application sent under its telemetry consent policy; unobserved users are not represented.",
+        coverageCaveat:
+          "Configured identity coverage estimate: 0.75. Cross-device behavior may remain fragmented.",
+      },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
   it("submits exact application.create command body", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), {

@@ -5,6 +5,7 @@ import type {
   IntegrationHealthUpdate,
 } from "@lantern/db";
 import {
+  createGa4IntegrationHealthChecker,
   createIntegrationHealthHandler,
   createPageSpeedIntegrationHealthChecker,
   IntegrationHealthCheckerRegistry,
@@ -181,6 +182,49 @@ describe("integration health capability", () => {
       "configuration",
     );
   });
+
+  it.each([
+    [401, "authentication"],
+    [403, "authorization_scope"],
+    [429, "rate_limit"],
+    [500, "outage"],
+    [400, "configuration"],
+  ] as const)("maps GA4 HTTP %i to %s", async (status, kind) => {
+    const checker = ga4Checker(
+      async () => new Response("bounded provider failure", { status }),
+    );
+    const error = await checker(ga4Connection(), applicationId).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(IntegrationHealthCheckError);
+    expect((error as IntegrationHealthCheckError).kind).toBe(kind);
+  });
+
+  it("checks a scoped GA4 property with the read-only grant", async () => {
+    const checker = ga4Checker(async () =>
+      Response.json({
+        dimensionHeaders: [{ name: "date" }],
+        metricHeaders: [{ name: "activeUsers", type: "TYPE_INTEGER" }],
+        rows: [
+          {
+            dimensionValues: [{ value: "20260902" }],
+            metricValues: [{ value: "4" }],
+          },
+        ],
+        rowCount: 1,
+      }),
+    );
+    await expect(
+      checker(ga4Connection(), applicationId),
+    ).resolves.toBeUndefined();
+    const underScoped = await checker(
+      { ...ga4Connection(), grantedScopes: [] },
+      applicationId,
+    ).catch((caught: unknown) => caught);
+    expect((underScoped as IntegrationHealthCheckError).kind).toBe(
+      "authorization_scope",
+    );
+  });
 });
 
 function pageSpeedConnection(): IntegrationConnection {
@@ -192,6 +236,26 @@ function pageSpeedChecker(fetchImplementation: typeof fetch) {
     environment: { FAKE_PROVIDER_KEY: "secret" },
     pageSpeedTimeoutMs: 100,
     loadConfiguration: async () => ({ publicHost: "spore.example" }),
+    fetchImplementation,
+  });
+}
+
+function ga4Connection(): IntegrationConnection {
+  return {
+    ...connection,
+    provider: "google-analytics-data",
+    accountIdentity: "properties/508823119",
+    capabilities: ["measurement.collect.ga4"],
+    grantedScopes: ["https://www.googleapis.com/auth/analytics.readonly"],
+  };
+}
+
+function ga4Checker(fetchImplementation: typeof fetch) {
+  return createGa4IntegrationHealthChecker({
+    environment: { FAKE_PROVIDER_KEY: "service-account-json" },
+    ga4TimeoutMs: 100,
+    now: () => new Date("2026-09-03T08:00:00Z"),
+    tokenProviderFor: () => ({ getAccessToken: async () => "access-token" }),
     fetchImplementation,
   });
 }

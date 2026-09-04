@@ -33,6 +33,7 @@ describe("loadWorkerConfig", () => {
       externalActionTimeoutMs: 30_000,
       externalActionMaxAttempts: 5,
       pageSpeedTimeoutMs: 30_000,
+      ga4TimeoutMs: 30_000,
       memoryProjectorPollMs: 1_000,
       memoryProjectorLeaseMs: 60_000,
       memoryProjectorBatchSize: 25,
@@ -61,6 +62,7 @@ describe("loadWorkerConfig", () => {
         LANTERN_EXTERNAL_ACTION_MAX_ATTEMPTS: "7",
         LANTERN_PAGESPEED_API_KEY: "pagespeed-secret",
         LANTERN_PAGESPEED_TIMEOUT_MS: "15000",
+        LANTERN_GA4_TIMEOUT_MS: "20000",
       }),
     ).toMatchObject({
       defaultModel: "gpt-small",
@@ -80,6 +82,7 @@ describe("loadWorkerConfig", () => {
       externalActionMaxAttempts: 7,
       pageSpeedApiKey: "pagespeed-secret",
       pageSpeedTimeoutMs: 15_000,
+      ga4TimeoutMs: 20_000,
     });
   });
 

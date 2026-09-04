@@ -411,9 +411,57 @@ sequenceDiagram
 Payload derives effective staleness at query time from `fresh_until`; it also
 shows failed collection errors, raw-artifact/series/observation counts, and
 portfolio stale/failed totals. This is a read projection only. The current
-PageSpeed evidence collector still uses the older bounded evidence path; GA4,
-Search Console, store reporting, and a later PageSpeed migration will consume
-the unified measurement store in their own slices.
+PageSpeed evidence collector still uses the older bounded evidence path. GA4
+now consumes the unified measurement store; Search Console, store reporting,
+and a later PageSpeed migration will follow in their own slices.
+
+### GA4 collection boundary
+
+`measurement.collect.ga4` is a worker capability, not an HTTP request handler.
+Payload sends a bounded report definition to Lantern's command API, which
+atomically creates an application-scoped agent run and pg-boss job. A worker
+then resolves the connection and worker-only credential, calls the official GA4
+Data API `runReport` endpoint, and writes the exact response plus normalized
+facts to PostgreSQL. The server and Payload processes never receive Google
+credentials.
+
+```mermaid
+sequenceDiagram
+  participant O as Payload operator
+  participant L as Lantern command API
+  participant Q as PostgreSQL + pg-boss
+  participant W as Lantern worker
+  participant G as GA4 Data API
+
+  O->>L: Queue bounded report definition
+  L->>Q: Run measurement.collect.ga4
+  Q-->>W: Deliver application-scoped run
+  W->>Q: Load connection and prior cursor
+  W->>G: runReport(overlapping closed-day window)
+  G-->>W: Exact JSON response or classified error
+  W->>Q: Artifact + series + observations + cursor + event
+  Q-->>O: Freshness, run, and measurement projection
+```
+
+Connections are application-scoped and bind one `properties/<numeric-id>`
+identity to the Google Analytics read-only OAuth grant. Report inputs use hard
+allowlists and bounds for metrics, dimensions, data streams, conversion events,
+lookback, overlap, and row cardinality. Ordering and windows are injected by
+Lantern, so retries normalize deterministically.
+
+The cursor watermark is the exclusive end of the last successful closed-day
+window. Every later request deliberately re-reads a small overlap so delayed
+GA4 revisions become new, immutable observations rather than overwriting old
+facts. Duplicate identical observations are reused, conflicting duplicates are
+rejected, and an absent metric cell or empty report produces no observation—
+never an invented zero. Rate limits and outages preserve the prior checkpoint;
+permanent authentication, authorization, configuration, and cardinality errors
+are recorded explicitly. Every cursor retains the operator-supplied consent,
+coverage, identity-coverage, and attribution-confidence caveats.
+
+This slice intentionally exposes a manual queue action. Recurring schedules and
+automatic catch-up policy belong to M05-S01, after GA4, Search Console, and
+store adapters share the same scheduling semantics.
 
 ## Persistent company memory
 

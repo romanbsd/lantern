@@ -36,6 +36,7 @@ import { materializeSecretEnvironment } from "@lantern/config";
 import { PgBossAgentTransport } from "./pg-boss-transport.js";
 import { registerMarketingCapabilities } from "./marketing.js";
 import { registerEvidenceCollectionCapabilities } from "./evidence-collection.js";
+import { registerGa4CollectionCapability } from "./ga4-collection.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { loadWorkerConfig } from "./worker-config.js";
 import { registerIntegrationHealthCapabilities } from "./integration-health.js";
@@ -175,11 +176,19 @@ async function main(): Promise<void> {
     },
     logger.child({ component: "evidence-collection" }),
   );
+  registerGa4CollectionCapability(
+    runtime,
+    database,
+    environment,
+    config.ga4TimeoutMs,
+    logger.child({ component: "ga4-collection" }),
+  );
   registerIntegrationHealthCapabilities(
     runtime,
     database,
     environment,
     config.pageSpeedTimeoutMs,
+    config.ga4TimeoutMs,
     logger.child({ component: "integration-health" }),
   );
 
@@ -242,6 +251,7 @@ async function main(): Promise<void> {
       auditRetentionDays: config.auditRetentionDays,
       externalActionAdapterCount: 0,
       pageSpeedConfigured: config.pageSpeedApiKey !== undefined,
+      ga4CollectionEnabled: true,
       metricsUrl: telemetry.metricsUrl,
     },
     "Lantern agent worker started",

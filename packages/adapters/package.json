@@ -15,7 +15,9 @@
   },
   "dependencies": {
     "@lantern/company-model": "workspace:*",
+    "@lantern/contracts": "workspace:*",
     "@lantern/observability": "workspace:*",
+    "google-auth-library": "^11.0.2",
     "zod": "^4.5.4"
   },
   "devDependencies": {

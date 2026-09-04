@@ -390,6 +390,95 @@ describe("Payload command boundary", () => {
     );
   });
 
+  it("queues a validated GA4 collection run through the Payload boundary", async () => {
+    const state = stores();
+    state.integrationConnections.get = async () => ({
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "google-analytics-data",
+      displayName: "Spore GA4",
+      capabilities: ["measurement.collect.ga4"],
+      grantedScopes: ["https://www.googleapis.com/auth/analytics.readonly"],
+      accountIdentity: "properties/508823119",
+      scope: "application",
+      applicationId,
+      enabled: true,
+    });
+    const { app, record } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      stream: "traffic",
+      metrics: ["activeUsers", "sessions"],
+      dimensions: ["platform", "streamId"],
+      dataStreamIds: ["12345"],
+      conversionEvents: [],
+      lookbackDays: 28,
+      overlapDays: 3,
+      freshnessHours: 48,
+      rowLimit: 1000,
+      identityCoverage: 0.8,
+      attributionConfidence: 0.65,
+      consentCaveat: "Only consented events are represented.",
+      coverageCaveat: "Cross-device identity is incomplete.",
+    };
+
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "ga4_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        role: "analytics-collector",
+        capability: "measurement.collect.ga4",
+        input: expect.objectContaining({
+          connectionId: integrationConnectionId,
+          stream: "traffic",
+          metrics: ["activeUsers", "sessions"],
+        }),
+        recipient: "worker",
+      }),
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "measurement.ga4.queued",
+        applicationId,
+      }),
+    );
+
+    const scopedConnection = await state.integrationConnections.get(
+      applicationId,
+      integrationConnectionId,
+    );
+    state.integrationConnections.get = async () => ({
+      ...scopedConnection!,
+      grantedScopes: [],
+    });
+    const underScoped = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "ga4_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(underScoped.status).toBe(409);
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
   it("forwards approval decisions with the exact actor and reason", async () => {
     const state = stores();
     const { app } = application({ stores: state });
