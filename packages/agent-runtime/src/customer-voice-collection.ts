@@ -1,0 +1,527 @@
+import { createHash } from "node:crypto";
+import {
+  CustomerVoiceSensorError,
+  GooglePlayReviewSensor,
+  createGooglePlayServiceAccountTokenProvider,
+  type CustomerVoiceSensor,
+} from "@lantern/adapters";
+import {
+  parseCompanyDefinition,
+  type CollectionCursor,
+  type Evidence,
+  type IntegrationConnection,
+  type Provenance,
+  type Run,
+} from "@lantern/company-model";
+import { resolveSecret, SecretResolutionError } from "@lantern/config";
+import {
+  ApplicationConfigurationSchema,
+  CustomerVoiceCollectionInputSchema,
+  CustomerVoiceEvidenceContentSchema,
+  CustomerVoicePageSchema,
+  customerVoiceCollectionCapability,
+  googlePlayConsoleProvider,
+  googlePlayPublisherScope,
+  parseGooglePlayAccountIdentity,
+  type CustomerVoiceProvider,
+  type CustomerVoicePage,
+} from "@lantern/contracts";
+import { redactCustomerText } from "@lantern/core";
+import {
+  canonicalSha256,
+  PostgresCustomerVoiceStore,
+  PostgresIntegrationConnectionStore,
+  type CustomerVoiceItemState,
+  type DatabaseClient,
+  type IntegrationConnectionStore,
+} from "@lantern/db";
+import type { LanternLogger } from "@lantern/observability";
+import { deterministicUuid } from "./deterministic-id.js";
+import { NonRetryableAgentError } from "./execution-error.js";
+import type {
+  AgentCapabilityHandler,
+  AgentWorkerRuntime,
+} from "./worker-runtime.js";
+
+type CustomerVoiceStore = {
+  getCursor(
+    applicationId: string,
+    provider: string,
+    stream: string,
+  ): Promise<CollectionCursor | null>;
+  recordItem(
+    input: CustomerVoiceItemState,
+  ): Promise<"created" | "updated" | "unchanged" | "stale">;
+  recordCollectionSuccess(cursor: CollectionCursor): Promise<CollectionCursor>;
+  recordCollectionFailure(cursor: CollectionCursor): Promise<CollectionCursor>;
+};
+
+type RegisteredCustomerVoiceSensor = Omit<
+  CustomerVoiceSensor,
+  "officialApi"
+> & {
+  readonly officialApi: boolean;
+};
+
+export class CustomerVoiceSensorRegistry {
+  private readonly sensors = new Map<
+    CustomerVoiceProvider,
+    (connection: IntegrationConnection) => RegisteredCustomerVoiceSensor
+  >();
+  register(
+    provider: CustomerVoiceProvider,
+    factory: (
+      connection: IntegrationConnection,
+    ) => RegisteredCustomerVoiceSensor,
+  ): void {
+    if (this.sensors.has(provider))
+      throw new Error(`Customer voice sensor already registered: ${provider}`);
+    this.sensors.set(provider, factory);
+  }
+  resolve(provider: CustomerVoiceProvider, connection: IntegrationConnection) {
+    return this.sensors.get(provider)?.(connection);
+  }
+}
+
+export function createCustomerVoiceCollectionHandler(dependencies: {
+  connections: Pick<IntegrationConnectionStore, "get">;
+  store: CustomerVoiceStore;
+  sensors: CustomerVoiceSensorRegistry;
+  loadConfiguration(applicationId: string): Promise<unknown>;
+  now?: () => Date;
+}): AgentCapabilityHandler {
+  const now = dependencies.now ?? (() => new Date());
+  return async ({ run, progress }) => {
+    const input = CustomerVoiceCollectionInputSchema.parse(run.input);
+    const [connection, rawConfiguration] = await Promise.all([
+      dependencies.connections.get(run.applicationId, input.connectionId),
+      dependencies.loadConfiguration(run.applicationId),
+    ]);
+    const configuration =
+      ApplicationConfigurationSchema.parse(rawConfiguration);
+    assertUsableConnection(connection, run.applicationId, configuration, input);
+    const sensor = dependencies.sensors.resolve(input.provider, connection);
+    if (!sensor)
+      throw new NonRetryableAgentError(
+        `No approved official sensor is registered for ${input.provider}`,
+      );
+    if (!sensor.officialApi)
+      throw new NonRetryableAgentError(
+        `Customer voice sensor for ${input.provider} is not an approved official API`,
+      );
+    assertTermsReference(sensor.termsReference);
+    const stream = `customer_voice.app_reviews.${connection.id}`;
+    const previous = await dependencies.store.getCursor(
+      run.applicationId,
+      input.provider,
+      stream,
+    );
+    const attemptedAt = now();
+    let cursor = cursorToken(previous);
+    const seenCursors = new Set<string>();
+    const seenItems = new Map<string, string>();
+    let pageCount = 0;
+    let itemCount = 0;
+    let changedCount = 0;
+    let watermark = previous?.watermarkAt ?? null;
+    try {
+      for (; pageCount < input.pageLimit; pageCount += 1) {
+        if (cursor && seenCursors.has(cursor))
+          throw new NonRetryableAgentError(
+            "Customer voice pagination cursor repeated",
+          );
+        if (cursor) seenCursors.add(cursor);
+        const page = CustomerVoicePageSchema.parse(
+          await sensor.collectPage({
+            accountIdentity: connection.accountIdentity,
+            cursor,
+            pageSize: input.pageSize,
+          }),
+        );
+        assertPage(page, input.provider, connection.accountIdentity);
+        for (const item of page.items) {
+          itemCount += 1;
+          if (itemCount > input.itemLimit)
+            throw new NonRetryableAgentError(
+              "Customer voice item limit exceeded",
+            );
+          const externalKeySha256 = sha256(
+            `${input.provider}\n${connection.accountIdentity}\n${item.externalId}`,
+          );
+          const identity = `${externalKeySha256}:${item.updatedAt}`;
+          const fingerprint = canonicalSha256(item);
+          const duplicate = seenItems.get(identity);
+          if (duplicate && duplicate !== fingerprint)
+            throw new NonRetryableAgentError(
+              "Customer voice pages returned conflicting item versions",
+            );
+          if (duplicate) continue;
+          seenItems.set(identity, fingerprint);
+          const stored = await dependencies.store.recordItem(
+            itemState(
+              run,
+              input,
+              connection,
+              stream,
+              page,
+              item,
+              externalKeySha256,
+              attemptedAt,
+            ),
+          );
+          if (stored === "created" || stored === "updated") changedCount += 1;
+          if (!watermark || item.updatedAt > watermark)
+            watermark = item.updatedAt;
+        }
+        cursor = page.nextCursor;
+        if (!cursor) {
+          pageCount += 1;
+          break;
+        }
+      }
+      const checkpoint = await dependencies.store.recordCollectionSuccess(
+        successCursor(
+          previous,
+          run,
+          input.provider,
+          stream,
+          cursor,
+          watermark,
+          attemptedAt,
+          input.freshnessHours,
+        ),
+      );
+      await progress({
+        stage: "customer_voice_recorded",
+        provider: input.provider,
+        stream,
+        pageCount,
+        itemCount,
+        changedCount,
+        cursorVersion: checkpoint.version,
+        truncated: cursor !== null,
+      });
+      return {
+        provider: input.provider,
+        stream,
+        pageCount,
+        itemCount,
+        changedCount,
+        cursorVersion: checkpoint.version,
+        truncated: cursor !== null,
+      };
+    } catch (error) {
+      await dependencies.store.recordCollectionFailure(
+        failureCursor(
+          previous,
+          run,
+          input.provider,
+          stream,
+          attemptedAt,
+          error,
+        ),
+      );
+      if (error instanceof NonRetryableAgentError) throw error;
+      if (error instanceof CustomerVoiceSensorError && !error.retryable)
+        throw new NonRetryableAgentError(error.message, { cause: error });
+      throw error;
+    }
+  };
+}
+
+export function registerCustomerVoiceCollectionCapability(
+  runtime: AgentWorkerRuntime,
+  database: DatabaseClient,
+  environment: NodeJS.ProcessEnv,
+  timeoutMs: number,
+  logger: LanternLogger,
+): void {
+  const registry = new CustomerVoiceSensorRegistry();
+  registry.register(googlePlayConsoleProvider, (connection) => {
+    if (!connection.secretRef)
+      throw new CustomerVoiceSensorError(
+        "Google Play connection has no service-account secret reference",
+        false,
+      );
+    let secret: string;
+    try {
+      secret = resolveSecret(environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      if (error instanceof SecretResolutionError)
+        throw new CustomerVoiceSensorError(
+          "Google Play service-account secret cannot be resolved",
+          false,
+          undefined,
+          { cause: error },
+        );
+      throw error;
+    }
+    return new GooglePlayReviewSensor(
+      createGooglePlayServiceAccountTokenProvider(secret),
+      timeoutMs,
+      fetch,
+      logger.child({ component: "google-play-reviews" }),
+    );
+  });
+  runtime.register(
+    customerVoiceCollectionCapability,
+    createCustomerVoiceCollectionHandler({
+      connections: new PostgresIntegrationConnectionStore(database.sql),
+      store: new PostgresCustomerVoiceStore(database.sql),
+      sensors: registry,
+      loadConfiguration: async (applicationId) => {
+        const rows = await database.sql<
+          Array<{ configuration: unknown }>
+        >`SELECT configuration FROM application_configurations WHERE application_id = ${applicationId}`;
+        return rows[0]?.configuration;
+      },
+    }),
+  );
+}
+
+function itemState(
+  run: Run,
+  input: ReturnType<typeof CustomerVoiceCollectionInputSchema.parse>,
+  connection: IntegrationConnection,
+  stream: string,
+  page: CustomerVoicePage,
+  item: CustomerVoicePage["items"][number],
+  externalKeySha256: string,
+  seenAt: Date,
+): CustomerVoiceItemState {
+  const redacted =
+    item.deleted || item.text === null
+      ? { text: "", redactions: {} }
+      : redactCustomerText(item.text, input.sensitiveTerms);
+  const content = CustomerVoiceEvidenceContentSchema.parse({
+    kind: "customer_voice",
+    schemaVersion: "1.0.0",
+    sourceKind: "app_review",
+    provider: input.provider,
+    externalKeySha256,
+    lifecycle: item.deleted ? "deleted" : "active",
+    rating: item.deleted ? null : item.rating,
+    locale: item.deleted ? null : item.locale,
+    text: item.deleted ? null : redacted.text,
+    redactions: redacted.redactions,
+    untrusted: true,
+  });
+  const evidenceId = deterministicUuid(
+    `customer-voice:${run.applicationId}:${input.provider}:${externalKeySha256}:${item.updatedAt}:${canonicalSha256(content)}`,
+  );
+  const provenance: readonly Provenance[] = [
+    {
+      kind: "upstream",
+      source: `${input.provider}:reviews.list`,
+      observedAt: seenAt.toISOString(),
+      contentSha256: page.responseSha256,
+      revision: "reviews-v3",
+    },
+  ];
+  const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+    id: evidenceId,
+    type: "evidence",
+    schemaVersion: "1.0.0",
+    companyId: run.companyId,
+    applicationId: run.applicationId,
+    createdAt: seenAt.toISOString(),
+    createdBy: { kind: "service", id: "customer-voice-collector" },
+    traceId: run.traceId,
+    causationId: run.id,
+    correlationId: run.correlationId,
+    provenance,
+    source: `customer_voice:${input.provider}:app_review`,
+    observedAt: item.occurredAt,
+    content,
+    contentSha256: canonicalSha256(content),
+    confidence: 1,
+    sensitivity: "internal",
+    artifactId: null,
+    expiresAt: null,
+  });
+  return {
+    companyId: run.companyId,
+    applicationId: run.applicationId,
+    provider: input.provider,
+    stream,
+    connectionId: connection.id,
+    externalKeySha256,
+    evidence,
+    lifecycle: content.lifecycle,
+    sourceUpdatedAt: item.updatedAt,
+    seenAt: seenAt.toISOString(),
+  };
+}
+
+function assertUsableConnection(
+  connection: IntegrationConnection | null,
+  applicationId: string,
+  configuration: ReturnType<typeof ApplicationConfigurationSchema.parse>,
+  input: ReturnType<typeof CustomerVoiceCollectionInputSchema.parse>,
+): asserts connection is IntegrationConnection {
+  if (!connection)
+    throw new NonRetryableAgentError("Customer voice connection was not found");
+  if (
+    connection.scope !== "application" ||
+    connection.applicationId !== applicationId
+  )
+    throw new NonRetryableAgentError(
+      "Customer voice connection must belong to the selected application",
+    );
+  if (
+    connection.provider !== input.provider ||
+    connection.accountIdentity !== input.expectedAccountIdentity
+  )
+    throw new NonRetryableAgentError(
+      "Customer voice connection identity does not match the request",
+    );
+  if (
+    !connection.enabled ||
+    !connection.capabilities.includes(customerVoiceCollectionCapability)
+  )
+    throw new NonRetryableAgentError(
+      "Customer voice collection is not granted by the connection",
+    );
+  if (!connection.grantedScopes.includes(googlePlayPublisherScope))
+    throw new NonRetryableAgentError(
+      "Google Play connection lacks its publisher read scope",
+    );
+  if (
+    configuration.stores.googlePlayPackage !==
+    parseGooglePlayAccountIdentity(connection.accountIdentity).packageName
+  )
+    throw new NonRetryableAgentError(
+      "Google Play package does not match the application product pack",
+    );
+}
+
+function assertPage(
+  page: CustomerVoicePage,
+  provider: string,
+  accountIdentity: string,
+): void {
+  if (page.provider !== provider || page.accountIdentity !== accountIdentity)
+    throw new NonRetryableAgentError(
+      "Customer voice page escaped its authorized provider or account",
+    );
+}
+
+function assertTermsReference(raw: string): void {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new NonRetryableAgentError(
+      "Customer voice sensor has no valid terms reference",
+    );
+  }
+  if (url.protocol !== "https:" || url.username || url.password) {
+    throw new NonRetryableAgentError(
+      "Customer voice sensor terms reference must be credential-free HTTPS",
+    );
+  }
+}
+function cursorToken(cursor: CollectionCursor | null): string | null {
+  if (!cursor) return null;
+  const value = cursor.cursor as { nextPageToken?: unknown };
+  return typeof value.nextPageToken === "string" ? value.nextPageToken : null;
+}
+
+function successCursor(
+  previous: CollectionCursor | null,
+  run: Run,
+  provider: string,
+  stream: string,
+  nextPageToken: string | null,
+  watermarkAt: string | null,
+  now: Date,
+  freshnessHours: number,
+): CollectionCursor {
+  const state = { nextPageToken };
+  return parseCompanyDefinition<CollectionCursor>("CollectionCursor", {
+    id:
+      previous?.id ??
+      deterministicUuid(
+        `collection-cursor:${run.applicationId}:${provider}:${stream}`,
+      ),
+    type: "collection_cursor",
+    schemaVersion: "1.0.0",
+    companyId: run.companyId,
+    applicationId: run.applicationId,
+    createdAt: previous?.createdAt ?? now.toISOString(),
+    createdBy: { kind: "service", id: "customer-voice-collector" },
+    traceId: run.traceId,
+    causationId: run.id,
+    correlationId: run.correlationId,
+    provenance: [],
+    provider,
+    stream,
+    cursor: state,
+    cursorSha256: canonicalSha256(state),
+    watermarkAt,
+    lastAttemptAt: now.toISOString(),
+    lastSuccessAt: now.toISOString(),
+    freshUntil: new Date(
+      now.getTime() + freshnessHours * 3_600_000,
+    ).toISOString(),
+    status: "healthy",
+    errorCode: null,
+    errorMessage: null,
+    updatedAt: now.toISOString(),
+    version: (previous?.version ?? 0) + 1,
+  });
+}
+
+function failureCursor(
+  previous: CollectionCursor | null,
+  run: Run,
+  provider: string,
+  stream: string,
+  now: Date,
+  error: unknown,
+): CollectionCursor {
+  const state = previous?.cursor ?? { nextPageToken: null };
+  return parseCompanyDefinition<CollectionCursor>("CollectionCursor", {
+    id:
+      previous?.id ??
+      deterministicUuid(
+        `collection-cursor:${run.applicationId}:${provider}:${stream}`,
+      ),
+    type: "collection_cursor",
+    schemaVersion: "1.0.0",
+    companyId: run.companyId,
+    applicationId: run.applicationId,
+    createdAt: previous?.createdAt ?? now.toISOString(),
+    createdBy: { kind: "service", id: "customer-voice-collector" },
+    traceId: run.traceId,
+    causationId: run.id,
+    correlationId: run.correlationId,
+    provenance: [],
+    provider,
+    stream,
+    cursor: state,
+    cursorSha256: canonicalSha256(state),
+    watermarkAt: previous?.watermarkAt ?? null,
+    lastAttemptAt: now.toISOString(),
+    lastSuccessAt: previous?.lastSuccessAt ?? null,
+    freshUntil: previous?.freshUntil ?? null,
+    status: "failed",
+    errorCode:
+      error instanceof CustomerVoiceSensorError
+        ? `provider_${String(error.statusCode ?? "error")}`
+        : "collection_failed",
+    errorMessage:
+      error instanceof Error
+        ? error.message.slice(0, 1_000)
+        : "Unknown customer voice collection failure",
+    updatedAt: now.toISOString(),
+    version: (previous?.version ?? 0) + 1,
+  });
+}
+
+function sha256(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+export { customerVoiceCollectionCapability };

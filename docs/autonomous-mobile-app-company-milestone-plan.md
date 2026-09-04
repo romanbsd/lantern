@@ -632,6 +632,9 @@ hard-coded core default.
 
 ### M05-S02 — Voice-of-customer and market evidence
 
+Status: **in progress; generic foundation and Google Play app reviews
+implemented and real-PostgreSQL tested**.
+
 Build: generic paginated sensor port with official/terms constraints, cursors,
 quality, and provenance; ingest app reviews first, then configured feedback or
 support summaries; represent competitor claims as observations; redact
@@ -639,6 +642,29 @@ personal/health data before prompts or memory.
 
 Exit: malicious text stays inert, deletion/redaction is honored, and customer
 identity never reaches company memory.
+
+Delivered so far: `evidence.collect.customer_voice` runs through the normal
+application-scoped queue and a provider registry with an explicit official-API
+and terms-reference contract. The first adapter reads bounded Google Play
+`reviews.list` pages. It never returns or logs author names. Stable provider
+identifiers are one-way hashed, and deterministic redaction removes direct
+identifiers, built-in health terms, and schedule-configured sensitive terms
+before immutable evidence is written.
+
+The mutable current-item index points at immutable evidence versions.
+Corrections require a newer provider timestamp; equal-timestamp conflicts fail
+closed; explicit deletions create content-free tombstones. Marketing prompt
+queries return only current active versions, strip the correlation hash, and
+retain an explicit untrusted-data marker. The shared collection cursor records
+freshness and resumes bounded pagination. Fixture tests cover malicious text,
+PII/health redaction, cross-application refusal, cursor cycles, pagination,
+corrections, stale versions, and tombstones; real PostgreSQL proves migration,
+version selection, deletion filtering, and cursor persistence.
+
+Still pending in this slice: configured feedback and support-summary adapters,
+competitor claims as separately typed observations, operator redaction/deletion
+requests, and a real Google Play service smoke test. Google Play does not emit
+reliable review-deletion tombstones, so absence is never treated as deletion.
 
 ### M05-S03 — Opportunity ranking and planning cadence
 

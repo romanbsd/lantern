@@ -622,6 +622,29 @@ describe("DashboardCommands", () => {
         coverageCaveat: expect.stringContaining("unknown, not zero"),
       },
     });
+
+    const customerVoiceForm = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Collect customer voice for Spore Google Play"]',
+    )!;
+    changeInput(
+      customerVoiceForm.querySelector<HTMLInputElement>(
+        `#customer-voice-sensitive-${connectionId}`,
+      )!,
+      "microdose, diagnosis",
+    );
+    await submitForm(customerVoiceForm);
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[1]?.[0]).toMatchObject({
+      type: "customer_voice_collection.queue",
+      applicationId: "app-1",
+      input: {
+        provider: "google-play-console",
+        expectedAccountIdentity: "applications/com.example.spore",
+        sensitiveTerms: ["microdose", "diagnosis"],
+        pageLimit: 5,
+        itemLimit: 500,
+      },
+    });
   });
 
   it("queues Google Play earnings export with the exact bucket and package binding", async () => {

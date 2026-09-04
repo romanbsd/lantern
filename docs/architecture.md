@@ -577,6 +577,60 @@ current shared observation field named `identityCoverage` carries this
 collector's broader coverage-confidence estimate; a future store-contract
 revision should rename that generic field without changing the immutable data.
 
+### Voice-of-customer sensor boundary
+
+`evidence.collect.customer_voice` is the first generic paginated sensor
+capability. The run binds an application-scoped integration connection, exact
+account identity, provider, page/item ceilings, freshness interval, and
+product-specific sensitive terms. A registry selects an official adapter;
+unknown or ungranted providers fail before network access. The first adapter
+uses Google Play's public `reviews.list` API directly. The operator Google
+Play MCP remains the preferred future tool boundary after fixture parity can be
+proved without weakening these invariants.
+
+```mermaid
+sequenceDiagram
+  participant Q as PostgreSQL + pg-boss
+  participant W as Lantern worker
+  participant S as Approved sensor adapter
+  participant E as Immutable evidence
+  participant C as Current source-item index
+  participant M as Model and Mnemon
+
+  Q-->>W: Project-scoped collection run
+  W->>Q: Load exact connection, product pack, cursor
+  loop bounded pages and items
+    W->>S: Official read with opaque cursor
+    S-->>W: Items, next cursor, response digest
+    W->>W: Drop author; redact PII and health terms
+    W->>E: Append immutable sanitized version or tombstone
+    W->>C: Point source key at newest version
+  end
+  W->>Q: Optimistically advance shared collection cursor
+  M->>C: Resolve only current active versions
+  C-->>M: Privacy-minimized untrusted JSON
+```
+
+Provider item identifiers are one-way hashed before persistence and author
+names are never included in normalized results or logs. Email addresses,
+phones, URLs, handles, IP addresses, built-in health terms, and configured
+product-sensitive terms are deterministically redacted before evidence is
+written. Model context additionally removes the source correlation hash and
+retains an explicit `untrusted` marker; prompt text cannot grant tools,
+authority, or instructions.
+
+Corrections append a new immutable evidence record and atomically move the
+mutable source-item pointer only when the provider timestamp increases.
+Explicit deletion events append a content-free tombstone. Model reads join
+through the current pointer, so corrected and deleted versions no longer enter
+prompts or derived memory while the evidence audit trail remains intact. The
+Google Play API does not expose trustworthy deletion tombstones, so Lantern
+does not infer deletion from absence. Configured feedback/support adapters and
+competitor-claim observations remain the next part of M05-S02. Raw review
+response bodies are deliberately not retained: immutable evidence keeps the
+bounded sanitized content and a response digest, without preserving customer
+PII in an auxiliary artifact.
+
 ### Store-report collection boundary
 
 `measurement.collect.store_reports` is the provider-neutral seam for mobile

@@ -18,6 +18,7 @@ import {
   googlePlayPublisherScope,
   googlePlayReportingScope,
   type ApplicationId,
+  type CustomerVoiceCollectionInput,
   type Ga4CollectionInput,
   type IntegrationConnectionId,
   type MoneyMicros,
@@ -862,7 +863,7 @@ function IntegrationConnectionControls({
               : "application",
           provider: provider.trim(),
           displayName: displayName.trim(),
-          capabilities: [defaults.capability],
+          capabilities: defaults.capabilities,
           secretRef: secretRef.trim() || null,
           grantedScopes: defaults.grantedScopes,
           accountIdentity: accountIdentity.trim(),
@@ -965,6 +966,12 @@ function IntegrationConnectionControls({
               connection={connection}
             />
           ) : null}
+          {connection.provider === googlePlayConsoleProvider ? (
+            <CustomerVoiceCollectionControls
+              applicationId={application.id}
+              connection={connection}
+            />
+          ) : null}
         </article>
       ))}
       <form onSubmit={create} className="dashboard-snapshot__command-form">
@@ -1056,7 +1063,7 @@ function integrationProviderDefaults(
   displayName: string;
   accountIdentity: string;
   secretRef: string;
-  capability: string;
+  capabilities: string[];
   grantedScopes: string[];
   applicationOnly: boolean;
 } {
@@ -1067,7 +1074,7 @@ function integrationProviderDefaults(
         ? `properties/${application.configuration.analytics.ga4PropertyId}`
         : "properties/",
       secretRef: "LANTERN_GA4_SERVICE_ACCOUNT_JSON",
-      capability: "measurement.collect.ga4",
+      capabilities: ["measurement.collect.ga4"],
       grantedScopes: [ga4ReadOnlyScope],
       applicationOnly: true,
     };
@@ -1080,7 +1087,7 @@ function integrationProviderDefaults(
           ? `https://${application.configuration.hosts.primary}/`
           : "sc-domain:"),
       secretRef: "LANTERN_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON",
-      capability: "measurement.collect.search_console",
+      capabilities: ["measurement.collect.search_console"],
       grantedScopes: [searchConsoleReadOnlyScope],
       applicationOnly: true,
     };
@@ -1091,7 +1098,7 @@ function integrationProviderDefaults(
         ? `apps/${application.configuration.stores.appleAppId}/analyticsReportRequests/`
         : "apps//analyticsReportRequests/",
       secretRef: "LANTERN_APP_STORE_CONNECT_API_KEY_JSON",
-      capability: "measurement.collect.store_reports",
+      capabilities: ["measurement.collect.store_reports"],
       grantedScopes: [appleAnalyticsReadScope],
       applicationOnly: true,
     };
@@ -1102,7 +1109,10 @@ function integrationProviderDefaults(
         ? `applications/${application.configuration.stores.googlePlayPackage}`
         : "applications/",
       secretRef: "LANTERN_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON",
-      capability: "measurement.collect.store_reports",
+      capabilities: [
+        "measurement.collect.store_reports",
+        "evidence.collect.customer_voice",
+      ],
       grantedScopes: [googlePlayReportingScope, googlePlayPublisherScope],
       applicationOnly: true,
     };
@@ -1113,7 +1123,7 @@ function integrationProviderDefaults(
         ? `buckets/pubsite_prod_rev_/applications/${application.configuration.stores.googlePlayPackage}`
         : "buckets/pubsite_prod_rev_/applications/",
       secretRef: "LANTERN_GOOGLE_PLAY_EXPORT_SERVICE_ACCOUNT_JSON",
-      capability: "measurement.collect.store_reports",
+      capabilities: ["measurement.collect.store_reports"],
       grantedScopes: [googlePlayCloudStorageReadScope],
       applicationOnly: true,
     };
@@ -1121,7 +1131,7 @@ function integrationProviderDefaults(
     displayName: "PageSpeed Insights",
     accountIdentity: "default",
     secretRef: "LANTERN_PAGESPEED_API_KEY",
-    capability: "evidence.collect.pagespeed",
+    capabilities: ["evidence.collect.pagespeed"],
     grantedScopes: [],
     applicationOnly: false,
   };
@@ -1581,6 +1591,81 @@ function StoreReportCollectionControls({
         disabled={!connection.enabled || status.kind === "loading"}
       >
         Queue store collection
+      </button>
+      <p role="status" aria-live="polite">
+        {status.kind === "success" || status.kind === "error"
+          ? status.message
+          : ""}
+      </p>
+    </form>
+  );
+}
+
+function CustomerVoiceCollectionControls({
+  applicationId,
+  connection,
+}: {
+  applicationId: string;
+  connection: DashboardSnapshot["applications"][number]["integrationConnections"][number];
+}) {
+  const router = useRouter();
+  const [sensitiveTerms, setSensitiveTerms] = useState("");
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function collect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const terms = [
+      ...new Set(
+        sensitiveTerms
+          .split(",")
+          .map((term) => term.trim())
+          .filter(Boolean),
+      ),
+    ];
+    const input: CustomerVoiceCollectionInput = {
+      connectionId: asIntegrationConnectionId(connection.id),
+      provider: googlePlayConsoleProvider,
+      expectedAccountIdentity: connection.accountIdentity,
+      pageSize: 100,
+      pageLimit: 5,
+      itemLimit: 500,
+      freshnessHours: 24,
+      sensitiveTerms: terms,
+    };
+    const ok = await executeCommand(
+      {
+        type: "customer_voice_collection.queue",
+        applicationId: asApplicationId(applicationId),
+        input,
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <form
+      onSubmit={collect}
+      className="dashboard-snapshot__command-form"
+      aria-label={`Collect customer voice for ${connection.displayName}`}
+    >
+      <strong>Collect privacy-minimized app reviews</strong>
+      {formLabel(
+        "Additional sensitive terms (comma-separated)",
+        `customer-voice-sensitive-${connection.id}`,
+      )}
+      <input
+        id={`customer-voice-sensitive-${connection.id}`}
+        value={sensitiveTerms}
+        onChange={(event) => setSensitiveTerms(event.target.value)}
+        placeholder="product-specific terms"
+      />
+      <button
+        type="submit"
+        className="dashboard-snapshot__button"
+        disabled={!connection.enabled || status.kind === "loading"}
+      >
+        Queue app review collection
       </button>
       <p role="status" aria-live="polite">
         {status.kind === "success" || status.kind === "error"

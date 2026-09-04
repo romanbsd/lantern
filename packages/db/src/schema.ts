@@ -289,6 +289,10 @@ export const integrationConnections = pgTable(
     version: integer("version").notNull().default(1),
   },
   (table) => [
+    uniqueIndex("integration_connections_application_id_unique").on(
+      table.applicationId,
+      table.id,
+    ),
     check(
       "integration_connections_scope_application_check",
       sql`(${table.scope} = 'application' AND ${table.applicationId} IS NOT NULL) OR (${table.scope} = 'portfolio' AND ${table.applicationId} IS NULL)`,
@@ -1407,6 +1411,66 @@ export const collectionCursors = pgTable(
       table.freshUntil,
       table.provider,
       table.stream,
+    ),
+  ],
+);
+
+export const customerVoiceItems = pgTable(
+  "customer_voice_items",
+  {
+    applicationId: uuid("application_id").notNull(),
+    companyId: uuid("company_id").notNull(),
+    provider: text("provider").notNull(),
+    stream: text("stream").notNull(),
+    connectionId: uuid("connection_id").notNull(),
+    externalKeySha256: text("external_key_sha256").notNull(),
+    currentEvidenceId: uuid("current_evidence_id").notNull(),
+    lifecycle: text("lifecycle").$type<"active" | "deleted">().notNull(),
+    sourceUpdatedAt: timestamp("source_updated_at", {
+      withTimezone: true,
+    }).notNull(),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.applicationId,
+        table.provider,
+        table.stream,
+        table.externalKeySha256,
+      ],
+    }),
+    foreignKey({
+      name: "customer_voice_items_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "customer_voice_items_connection_fk",
+      columns: [table.applicationId, table.connectionId],
+      foreignColumns: [
+        integrationConnections.applicationId,
+        integrationConnections.id,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "customer_voice_items_evidence_fk",
+      columns: [table.applicationId, table.currentEvidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+    check(
+      "customer_voice_items_sha256",
+      sql`${table.externalKeySha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "customer_voice_items_lifecycle",
+      sql`${table.lifecycle} IN ('active', 'deleted')`,
+    ),
+    index("customer_voice_items_current_idx").on(
+      table.applicationId,
+      table.lifecycle,
+      table.sourceUpdatedAt,
     ),
   ],
 );

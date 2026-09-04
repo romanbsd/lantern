@@ -241,6 +241,43 @@ export class PostgresMeasurementStore {
     });
   }
 
+  async recordCollectionSuccess(
+    raw: CollectionCursor,
+  ): Promise<CollectionCursor> {
+    const cursor = validateCollectionCursor(raw);
+    if (
+      (cursor.status !== "healthy" && cursor.status !== "stale") ||
+      !cursor.lastSuccessAt ||
+      !cursor.freshUntil ||
+      cursor.errorCode ||
+      cursor.errorMessage
+    ) {
+      throw new MeasurementIntegrityError(
+        "A successful collection checkpoint requires success timestamps and no error",
+      );
+    }
+    return this.sql.begin(async (rawTransaction) => {
+      const transaction = rawTransaction as unknown as Sql;
+      const stored = await upsertCursor(transaction, cursor);
+      await insertCompanyEvent(transaction, {
+        companyId: cursor.companyId,
+        applicationId: cursor.applicationId,
+        runId: cursor.causationId,
+        eventType: "collection.checkpointed",
+        aggregateType: "collection_cursor",
+        aggregateId: cursor.id,
+        idempotencyKey: `${cursor.provider}:${cursor.stream}:${String(cursor.version)}`,
+        payload: {
+          provider: cursor.provider,
+          stream: cursor.stream,
+          watermarkAt: cursor.watermarkAt,
+        },
+        occurredAt: cursor.updatedAt,
+      });
+      return stored;
+    });
+  }
+
   async getArtifact(
     applicationId: string,
     id: string,

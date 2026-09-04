@@ -117,6 +117,35 @@ export class PostgresEvidenceStore {
     return rows.map(mapEvidence);
   }
 
+  async listForModel(
+    applicationId: string,
+    limit = 100,
+  ): Promise<readonly Evidence[]> {
+    const rows = await this.sql<EvidenceRow[]>`
+      SELECT evidence.id, evidence.company_id, evidence.application_id,
+             evidence.source, evidence.observed_at, evidence.content,
+             evidence.content_sha256, evidence.confidence,
+             evidence.sensitivity, evidence.artifact_id, evidence.expires_at,
+             evidence.provenance, evidence.trace_id, evidence.causation_id,
+             evidence.correlation_id, evidence.created_by_kind,
+             evidence.created_by_id, evidence.created_at
+        FROM evidence_records evidence
+       WHERE evidence.application_id = ${applicationId}
+         AND (
+           evidence.source NOT LIKE 'customer_voice:%'
+           OR EXISTS (
+             SELECT 1 FROM customer_voice_items item
+              WHERE item.application_id = evidence.application_id
+                AND item.current_evidence_id = evidence.id
+                AND item.lifecycle = 'active'
+           )
+         )
+       ORDER BY evidence.observed_at DESC, evidence.id
+       LIMIT ${Math.min(Math.max(limit, 1), 500)}
+    `;
+    return rows.map(mapEvidence);
+  }
+
   async get(applicationId: string, id: string): Promise<Evidence | null> {
     const rows = await this.sql<EvidenceRow[]>`
       SELECT id, company_id, application_id, source, observed_at, content,

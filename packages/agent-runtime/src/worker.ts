@@ -40,6 +40,7 @@ import { registerEvidenceCollectionCapabilities } from "./evidence-collection.js
 import { registerGa4CollectionCapability } from "./ga4-collection.js";
 import { registerSearchConsoleCollectionCapability } from "./search-console-collection.js";
 import { registerStoreReportCollectionCapability } from "./store-report-collection.js";
+import { registerCustomerVoiceCollectionCapability } from "./customer-voice-collection.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
 import { ScheduleDispatcher } from "./schedule-dispatcher.js";
@@ -218,6 +219,13 @@ async function main(): Promise<void> {
     config.googlePlayTimeoutMs,
     config.googlePlayExportTimeoutMs,
     logger.child({ component: "store-report-collection" }),
+  );
+  registerCustomerVoiceCollectionCapability(
+    runtime,
+    database,
+    environment,
+    config.googlePlayTimeoutMs,
+    logger.child({ component: "customer-voice-collection" }),
   );
   registerIntegrationHealthCapabilities(
     runtime,
