@@ -38,6 +38,17 @@ IDs, conversion names, coverage, attribution confidence, and explicit consent
 caveats. `LANTERN_GA4_TIMEOUT_MS` defaults to 30000. No GA4 credential is sent
 to the server or Payload process.
 
+Search Console collection uses an application-scoped
+`google-search-console` connection. Its account identity, the product pack's
+`analytics.searchConsoleSiteUrl`, and a configured application host must all
+identify the same exact URL-prefix or `sc-domain:` property. Grant only
+`https://www.googleapis.com/auth/webmasters.readonly` and point `secretRef` at
+a worker-only service-account JSON environment variable (or its `_FILE`
+counterpart). Payload can queue bounded landing-page or confidential query
+reports. The worker verifies live property access before each query, reads only
+finalized Pacific-date data with a delayed overlap, and records explicit
+coverage/cardinality caveats. `LANTERN_SEARCH_CONSOLE_TIMEOUT_MS` defaults to 30000.
+
 Common operations:
 
 ```sh

@@ -17,6 +17,7 @@ export type MarketingModelClass = "default" | "large";
 export const evidenceCollectionCapabilities = [
   "evidence.collect.pagespeed",
   "measurement.collect.ga4",
+  "measurement.collect.search_console",
 ] as const;
 
 export const integrationCapabilities = ["integration.health.check"] as const;

@@ -8,6 +8,7 @@ import {
   createGa4IntegrationHealthChecker,
   createIntegrationHealthHandler,
   createPageSpeedIntegrationHealthChecker,
+  createSearchConsoleIntegrationHealthChecker,
   IntegrationHealthCheckerRegistry,
   IntegrationHealthCheckError,
 } from "../src/integration-health.js";
@@ -225,6 +226,60 @@ describe("integration health capability", () => {
       "authorization_scope",
     );
   });
+
+  it.each([
+    [401, "authentication"],
+    [403, "authorization_scope"],
+    [404, "configuration"],
+    [429, "rate_limit"],
+    [500, "outage"],
+    [400, "configuration"],
+  ] as const)("maps Search Console HTTP %i to %s", async (status, kind) => {
+    const checker = searchConsoleChecker(
+      async () => new Response("bounded provider failure", { status }),
+    );
+    const error = await checker(searchConsoleConnection(), applicationId).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(IntegrationHealthCheckError);
+    expect((error as IntegrationHealthCheckError).kind).toBe(kind);
+  });
+
+  it("verifies the exact Search Console property and product-pack binding", async () => {
+    const checker = searchConsoleChecker(async () =>
+      Response.json({
+        siteUrl: "https://spore.example/",
+        permissionLevel: "siteFullUser",
+      }),
+    );
+    await expect(
+      checker(searchConsoleConnection(), applicationId),
+    ).resolves.toBeUndefined();
+
+    const underScoped = await checker(
+      { ...searchConsoleConnection(), grantedScopes: [] },
+      applicationId,
+    ).catch((caught: unknown) => caught);
+    expect((underScoped as IntegrationHealthCheckError).kind).toBe(
+      "authorization_scope",
+    );
+
+    const mismatched = createSearchConsoleIntegrationHealthChecker({
+      environment: { FAKE_PROVIDER_KEY: "service-account-json" },
+      searchConsoleTimeoutMs: 100,
+      loadConfiguration: async () =>
+        searchConsoleConfiguration("other.example"),
+      tokenProviderFor: () => ({ getAccessToken: async () => "access-token" }),
+      fetchImplementation: async () => Response.json({}),
+    });
+    const mismatchError = await mismatched(
+      searchConsoleConnection(),
+      applicationId,
+    ).catch((caught: unknown) => caught);
+    expect((mismatchError as IntegrationHealthCheckError).kind).toBe(
+      "configuration",
+    );
+  });
 });
 
 function pageSpeedConnection(): IntegrationConnection {
@@ -258,6 +313,39 @@ function ga4Checker(fetchImplementation: typeof fetch) {
     tokenProviderFor: () => ({ getAccessToken: async () => "access-token" }),
     fetchImplementation,
   });
+}
+
+function searchConsoleConnection(): IntegrationConnection {
+  return {
+    ...connection,
+    provider: "google-search-console",
+    accountIdentity: "https://spore.example/",
+    capabilities: ["measurement.collect.search_console"],
+    grantedScopes: ["https://www.googleapis.com/auth/webmasters.readonly"],
+  };
+}
+
+function searchConsoleChecker(fetchImplementation: typeof fetch) {
+  return createSearchConsoleIntegrationHealthChecker({
+    environment: { FAKE_PROVIDER_KEY: "service-account-json" },
+    searchConsoleTimeoutMs: 100,
+    loadConfiguration: async () => searchConsoleConfiguration("spore.example"),
+    tokenProviderFor: () => ({ getAccessToken: async () => "access-token" }),
+    fetchImplementation,
+  });
+}
+
+function searchConsoleConfiguration(primaryHost: string) {
+  return {
+    productSummary: "Spore integration health fixture.",
+    analytics: {
+      ga4PropertyId: null,
+      searchConsoleSiteUrl: "https://spore.example/",
+      firstPartyAnalyticsId: null,
+    },
+    platforms: ["web"],
+    hosts: { primary: primaryHost, additional: [] },
+  };
 }
 
 function fakeStore(

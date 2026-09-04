@@ -464,11 +464,22 @@ empty or absent GA4 value creates no observation and is never silently zero.
 
 ### M04-S03 — Search Console collector
 
-Build: official read-only adapter for clicks, impressions, CTR, position, query,
-page, country, and device; privacy/cardinality limits; verified host/property
-binding; delayed-data overlap; PageSpeed-adjacent freshness UI.
+Implemented: an official read-only Search Analytics adapter collects bounded
+clicks, impressions, CTR, and average position reports over explicit query,
+page, country, and device dimensions. The connection, product pack, configured
+host, and live Google property response must bind to the same exact URL-prefix
+or `sc-domain:` property. Query-level reports have a stricter row ceiling and
+confidential artifact classification. Finalized Pacific-date windows re-read a
+delayed overlap, retain the exact provider response, and feed the shared
+measurement freshness projection.
 
-Exit: property mismatch fails closed and revised rows update idempotently.
+Exit met: adapter and runtime fixtures prove exact property verification,
+least-privilege scope, bounded requests, missing-as-unknown behavior, classified
+retries, checkpoint preservation, Pacific-day normalization, duplicate reuse,
+conflicting-duplicate rejection, and cross-application refusal. A
+real-PostgreSQL integration test proves overlapping revised rows remain
+immutable and the cursor advances only after an atomic successful write. This
+slice is not yet real-service tested with a live Google property.
 
 ### M04-S04 — Store reporting adapters
 

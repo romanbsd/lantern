@@ -412,8 +412,8 @@ Payload derives effective staleness at query time from `fresh_until`; it also
 shows failed collection errors, raw-artifact/series/observation counts, and
 portfolio stale/failed totals. This is a read projection only. The current
 PageSpeed evidence collector still uses the older bounded evidence path. GA4
-now consumes the unified measurement store; Search Console, store reporting,
-and a later PageSpeed migration will follow in their own slices.
+and Search Console consume the unified measurement store; store reporting and a
+later PageSpeed migration will follow in their own slices.
 
 ### GA4 collection boundary
 
@@ -462,6 +462,52 @@ coverage, identity-coverage, and attribution-confidence caveats.
 This slice intentionally exposes a manual queue action. Recurring schedules and
 automatic catch-up policy belong to M05-S01, after GA4, Search Console, and
 store adapters share the same scheduling semantics.
+
+### Search Console collection boundary
+
+`measurement.collect.search_console` follows the same operator-command,
+durable-run, worker, and measurement-store seam as GA4. It does not run in the
+HTTP process. The worker alone receives the credential and calls Search
+Console. Before every report it performs a live read-only site lookup and
+requires the returned property to equal all three stored bindings: connection
+account identity, versioned product-pack `analytics.searchConsoleSiteUrl`, and
+an explicitly allowed application host.
+
+```mermaid
+sequenceDiagram
+  participant O as Payload operator
+  participant L as Lantern command API
+  participant Q as PostgreSQL + pg-boss
+  participant W as Lantern worker
+  participant S as Search Console API
+
+  O->>L: Queue bounded page/query definition
+  L->>Q: Run measurement.collect.search_console
+  Q-->>W: Deliver application-scoped run
+  W->>Q: Load exact connection, product pack, cursor
+  W->>S: GET exact site property
+  S-->>W: Exact property + permission
+  W->>S: Query finalized overlapping PT date window
+  S-->>W: Exact top-row response or classified error
+  W->>Q: Artifact + series + immutable observations + cursor
+  Q-->>O: Generic freshness and run projection
+```
+
+Lantern injects `dataState=final`, deterministic ordering, a bounded row limit,
+and an overlap over closed Pacific dates because Search Console dates are
+defined in Pacific Time. The provider documents the endpoint as returning top
+rows rather than a complete exhaustive result, so every cursor retains the
+operator's explicit coverage confidence and caveat. Missing rows are unknown,
+not zero. Query-dimension artifacts are confidential and capped at 1,000 rows;
+other supported reports are capped at 5,000, below the provider maximum.
+
+Retries never advance a failed checkpoint. A successful overlapping read
+reuses byte-identical normalized observations and appends a new immutable
+observation when the provider revises a value. A conflicting duplicate within
+one provider response fails the run instead of choosing a value silently. The
+current shared observation field named `identityCoverage` carries this
+collector's broader coverage-confidence estimate; a future store-contract
+revision should rename that generic field without changing the immutable data.
 
 ## Persistent company memory
 

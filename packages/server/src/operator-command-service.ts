@@ -25,6 +25,10 @@ import {
   type Ga4CollectionInput,
   ga4Provider,
   ga4ReadOnlyScope,
+  type SearchConsoleCollectionInput,
+  searchConsoleProvider,
+  searchConsoleReadOnlyScope,
+  SearchConsoleSiteUrlSchema,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -152,6 +156,12 @@ export class OperatorCommandService {
         );
       case "ga4_collection.queue":
         return this.queueGa4Collection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "search_console_collection.queue":
+        return this.queueSearchConsoleCollection(
           command.applicationId,
           command.input,
           actorId,
@@ -321,6 +331,68 @@ export class OperatorCommandService {
         connectionId: connection.id,
         property: connection.accountIdentity,
         stream: input.stream,
+        metricCount: input.metrics.length,
+        dimensionCount: input.dimensions.length,
+      },
+    });
+    return run;
+  }
+
+  async queueSearchConsoleCollection(
+    applicationId: string,
+    input: SearchConsoleCollectionInput,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.runControl)
+      throw new Error("Search Console measurement collection is unavailable");
+    const connection = await this.integrationStore().get(
+      applicationId,
+      input.connectionId,
+    );
+    if (!connection)
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    if (
+      connection.provider !== searchConsoleProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !connection.enabled ||
+      !connection.capabilities.includes("measurement.collect.search_console") ||
+      !connection.grantedScopes.includes(searchConsoleReadOnlyScope) ||
+      !SearchConsoleSiteUrlSchema.safeParse(connection.accountIdentity)
+        .success ||
+      connection.accountIdentity !== input.expectedSiteUrl
+    )
+      throw new IntegrationConnectionStateError(
+        "Connection cannot collect application-scoped Search Console data",
+      );
+    const run = await this.runControl.create({
+      companyId: connection.companyId,
+      applicationId,
+      role: "analytics-collector",
+      capability: "measurement.collect.search_console",
+      input,
+      recipient: "worker",
+      idempotencyKey: `search-console:${connection.id}:${input.stream}:${randomUUID()}`,
+      requestedBy: { kind: "human", id: actorId },
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.audit({
+      eventType: "measurement.search_console.queued",
+      message: `Search Console ${input.stream} collection queued`,
+      companyId: connection.companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        connectionId: connection.id,
+        property: connection.accountIdentity,
+        stream: input.stream,
+        searchType: input.searchType,
         metricCount: input.metrics.length,
         dimensionCount: input.dimensions.length,
       },

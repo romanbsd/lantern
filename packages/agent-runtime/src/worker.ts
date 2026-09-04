@@ -37,6 +37,7 @@ import { PgBossAgentTransport } from "./pg-boss-transport.js";
 import { registerMarketingCapabilities } from "./marketing.js";
 import { registerEvidenceCollectionCapabilities } from "./evidence-collection.js";
 import { registerGa4CollectionCapability } from "./ga4-collection.js";
+import { registerSearchConsoleCollectionCapability } from "./search-console-collection.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { loadWorkerConfig } from "./worker-config.js";
 import { registerIntegrationHealthCapabilities } from "./integration-health.js";
@@ -183,12 +184,20 @@ async function main(): Promise<void> {
     config.ga4TimeoutMs,
     logger.child({ component: "ga4-collection" }),
   );
+  registerSearchConsoleCollectionCapability(
+    runtime,
+    database,
+    environment,
+    config.searchConsoleTimeoutMs,
+    logger.child({ component: "search-console-collection" }),
+  );
   registerIntegrationHealthCapabilities(
     runtime,
     database,
     environment,
     config.pageSpeedTimeoutMs,
     config.ga4TimeoutMs,
+    config.searchConsoleTimeoutMs,
     logger.child({ component: "integration-health" }),
   );
 
@@ -252,6 +261,7 @@ async function main(): Promise<void> {
       externalActionAdapterCount: 0,
       pageSpeedConfigured: config.pageSpeedApiKey !== undefined,
       ga4CollectionEnabled: true,
+      searchConsoleCollectionEnabled: true,
       metricsUrl: telemetry.metricsUrl,
     },
     "Lantern agent worker started",
