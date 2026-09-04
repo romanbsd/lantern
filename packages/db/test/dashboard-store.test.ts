@@ -86,6 +86,7 @@ describe("PostgresDashboardStore", () => {
               lastCheckedAt: "2026-09-02T12:04:00.000Z",
             },
           ],
+          schedules: [],
           raw_artifacts: 2,
           metric_series: 3,
           metric_observations: 8,
@@ -291,6 +292,7 @@ function applicationRow(overrides: Record<string, unknown> = {}) {
     latest_learning_summary: "Activation improved without harming retention.",
     last_activity_at: new Date("2026-09-02T12:00:00Z"),
     integration_connections: [],
+    schedules: [],
     ...overrides,
   };
 }

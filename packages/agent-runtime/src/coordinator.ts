@@ -23,6 +23,10 @@ export type CreateRunRequest = {
   deadline?: string | null;
 };
 
+export class RunIdempotencyConflictError extends Error {
+  override readonly name = "RunIdempotencyConflictError";
+}
+
 export class AgentRunCoordinator {
   constructor(
     private readonly store: AgentRunStore,
@@ -32,6 +36,13 @@ export class AgentRunCoordinator {
   ) {}
 
   async create(request: CreateRunRequest): Promise<Run> {
+    const existing = await this.store.getByIdempotency(
+      request.applicationId,
+      request.capability,
+      request.idempotencyKey,
+    );
+    if (existing) return assertSameRequest(existing, request);
+
     const now = this.clock().toISOString();
     const runId = this.idFactory();
     const traceId = request.traceId ?? this.idFactory();
@@ -77,12 +88,22 @@ export class AgentRunCoordinator {
       deadline: request.deadline ?? null,
       replyTo: null,
     });
-    return this.store.createQueued(
-      run,
-      message,
-      request.idempotencyKey,
-      (transaction) => this.transport.enqueue(transaction, run),
-    );
+    try {
+      return await this.store.createQueued(
+        run,
+        message,
+        request.idempotencyKey,
+        (transaction) => this.transport.enqueue(transaction, run),
+      );
+    } catch (error) {
+      const raced = await this.store.getByIdempotency(
+        request.applicationId,
+        request.capability,
+        request.idempotencyKey,
+      );
+      if (!raced) throw error;
+      return assertSameRequest(raced, request);
+    }
   }
 
   async cancel(
@@ -100,6 +121,22 @@ export class AgentRunCoordinator {
   async get(applicationId: string, runId: string): Promise<Run | null> {
     return this.store.get(applicationId, runId);
   }
+}
+
+function assertSameRequest(run: Run, request: CreateRunRequest): Run {
+  if (
+    run.companyId !== request.companyId ||
+    run.applicationId !== request.applicationId ||
+    run.role !== request.role ||
+    run.capability !== request.capability ||
+    stableJson(run.input) !== stableJson(request.input) ||
+    run.parentRunId !== (request.parentRunId ?? null)
+  ) {
+    throw new RunIdempotencyConflictError(
+      "Run idempotency key resolves to a different request",
+    );
+  }
+  return run;
 }
 
 export function schemaHash(schema: unknown): string {

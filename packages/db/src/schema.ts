@@ -864,6 +864,108 @@ export const agentRuns = pgTable(
   ],
 );
 
+export const runSchedules = pgTable(
+  "run_schedules",
+  {
+    id: uuid("id").primaryKey(),
+    companyId: uuid("company_id").notNull(),
+    applicationId: uuid("application_id").notNull(),
+    name: text("name").notNull(),
+    cronExpression: text("cron_expression").notNull(),
+    timezone: text("timezone").notNull(),
+    jitterSeconds: integer("jitter_seconds").notNull().default(0),
+    misfirePolicy: text("misfire_policy").notNull().default("latest"),
+    misfireGraceSeconds: integer("misfire_grace_seconds")
+      .notNull()
+      .default(300),
+    maxCatchUpRuns: integer("max_catch_up_runs").notNull().default(1),
+    enabled: boolean("enabled").notNull().default(true),
+    template: jsonb("template").notNull(),
+    version: integer("version").notNull().default(1),
+    nextScheduledAt: timestamp("next_scheduled_at", {
+      withTimezone: true,
+    }).notNull(),
+    nextRunAt: timestamp("next_run_at", { withTimezone: true }).notNull(),
+    lastScheduledAt: timestamp("last_scheduled_at", { withTimezone: true }),
+    lastRunId: uuid("last_run_id"),
+    skippedOccurrences: bigint("skipped_occurrences", {
+      mode: "bigint",
+    })
+      .notNull()
+      .default(0n),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("run_schedules_application_unique").on(
+      table.applicationId,
+      table.id,
+    ),
+    unique("run_schedules_name_unique").on(table.applicationId, table.name),
+    foreignKey({
+      name: "run_schedules_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "run_schedules_last_run_fk",
+      columns: [table.applicationId, table.lastRunId],
+      foreignColumns: [agentRuns.applicationId, agentRuns.id],
+    }).onDelete("restrict"),
+    index("run_schedules_due_idx")
+      .on(table.nextRunAt, table.applicationId)
+      .where(sql`${table.enabled}`),
+  ],
+);
+
+export const scheduleOccurrences = pgTable(
+  "schedule_occurrences",
+  {
+    applicationId: uuid("application_id").notNull(),
+    scheduleId: uuid("schedule_id").notNull(),
+    scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
+    dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+    state: text("state").notNull().default("pending"),
+    leaseOwner: text("lease_owner"),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+    attemptCount: integer("attempt_count").notNull().default(0),
+    runId: uuid("run_id"),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.scheduleId, table.scheduledAt],
+    }),
+    foreignKey({
+      name: "schedule_occurrences_schedule_fk",
+      columns: [table.applicationId, table.scheduleId],
+      foreignColumns: [runSchedules.applicationId, runSchedules.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "schedule_occurrences_run_fk",
+      columns: [table.applicationId, table.runId],
+      foreignColumns: [agentRuns.applicationId, agentRuns.id],
+    }).onDelete("restrict"),
+    uniqueIndex("schedule_occurrences_run_unique")
+      .on(table.runId)
+      .where(sql`${table.runId} IS NOT NULL`),
+    index("schedule_occurrences_claim_idx")
+      .on(table.state, table.leaseExpiresAt, table.dueAt)
+      .where(sql`${table.state} IN ('pending', 'leasing')`),
+  ],
+);
+
 export const openSoulTasks = pgTable(
   "opensoul_tasks",
   {

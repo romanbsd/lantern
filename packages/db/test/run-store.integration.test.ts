@@ -62,6 +62,9 @@ if (!databaseUrl) {
       id: run.id,
       status: "queued",
     });
+    await expect(
+      store.getByIdempotency(applicationId, run.capability, "create-run-1"),
+    ).resolves.toMatchObject({ id: run.id });
     const persisted = await sql<
       Array<{ queue_job_id: string; messages: number }>
     >`

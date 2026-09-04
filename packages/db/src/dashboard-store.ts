@@ -93,6 +93,18 @@ export type DashboardApplication = {
     healthStatus: string;
     lastCheckedAt: string | null;
   }[];
+  schedules: readonly {
+    id: string;
+    name: string;
+    capability: string;
+    cronExpression: string;
+    timezone: string;
+    enabled: boolean;
+    version: number;
+    nextRunAt: string;
+    lastRunId: string | null;
+    skippedOccurrences: string;
+  }[];
 };
 
 export type DashboardActivity = {
@@ -214,6 +226,7 @@ type ApplicationRow = {
     healthStatus: string;
     lastCheckedAt: string | null;
   }>;
+  schedules: DashboardApplication["schedules"];
 };
 
 type ProjectionRow = {
@@ -317,7 +330,8 @@ export class PostgresDashboardStore {
                lifecycle.latest_learning_experiment_status,
                lifecycle.latest_learning_summary,
                activity.last_activity_at,
-               COALESCE(connections.items, '[]'::jsonb) AS integration_connections
+               COALESCE(connections.items, '[]'::jsonb) AS integration_connections,
+               COALESCE(schedules.items, '[]'::jsonb) AS schedules
           FROM applications app
           JOIN application_controls controls ON controls.application_id = app.id
           JOIN application_configurations configuration
@@ -441,6 +455,22 @@ export class PostgresDashboardStore {
              WHERE connection.company_id = app.company_id
                AND (connection.application_id = app.id OR connection.scope = 'portfolio')
           ) connections ON true
+          LEFT JOIN LATERAL (
+            SELECT jsonb_agg(jsonb_build_object(
+              'id', schedule.id::text,
+              'name', schedule.name,
+              'capability', schedule.template ->> 'capability',
+              'cronExpression', schedule.cron_expression,
+              'timezone', schedule.timezone,
+              'enabled', schedule.enabled,
+              'version', schedule.version,
+              'nextRunAt', schedule.next_run_at,
+              'lastRunId', schedule.last_run_id::text,
+              'skippedOccurrences', schedule.skipped_occurrences::text
+            ) ORDER BY schedule.name, schedule.id) AS items
+              FROM run_schedules schedule
+             WHERE schedule.application_id = app.id
+          ) schedules ON true
          ORDER BY app.slug
       `,
       this.sql<PendingApprovalRow[]>`
@@ -698,6 +728,10 @@ function mapApplication(row: ApplicationRow): DashboardApplication {
     },
     lastActivityAt: row.last_activity_at?.toISOString() ?? null,
     integrationConnections: row.integration_connections,
+    schedules: row.schedules.map((schedule) => ({
+      ...schedule,
+      nextRunAt: normalizeIso(schedule.nextRunAt) ?? schedule.nextRunAt,
+    })),
   };
 }
 

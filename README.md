@@ -14,6 +14,14 @@ On the first run, the script creates `.env.compose` from `.env.compose.example`,
 
 The generated file contains development placeholders. Configure reviewed per-model pricing and replace `OPENAI_API_KEY` before exercising model actions; replace every secret before exposing the stack beyond local development. Routine work defaults to `gpt-5-mini`; strategy and quality default to `gpt-5.5`. Both are overridable. Lantern reads the key only from the worker environment; the HTTP server never receives it.
 
+The worker also owns durable application schedules. Configure polling, leases,
+and bounded batch size with `LANTERN_SCHEDULER_POLL_MS`,
+`LANTERN_SCHEDULER_LEASE_MS`, and `LANTERN_SCHEDULER_BATCH_SIZE`. Operators can
+create schedules through `/api/applications/:applicationId/schedules` or the
+Payload command boundary, then pause/resume or run them immediately from the
+dashboard. Scheduled work always becomes an ordinary audited, budgeted Lantern
+run; the HTTP process never invokes agent work inline.
+
 Every runtime secret accepts either `NAME` or `NAME_FILE`, never both. File
 references are intended for systemd credentials, Docker secrets, or another
 mounted secret store and must point to a private regular file. Compose uses
@@ -84,6 +92,15 @@ previous report month so corrected generations become new immutable evidence;
 missing files remain unknown, never zero. Set
 `LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS` to override the 30000 ms default. Live
 Google Play API and export verification remain pending.
+
+The operator also has a Google Play MCP server exposing the public API methods.
+It is the preferred future tool boundary for store snapshots, ASO, and writes,
+but it is not yet wired into Lantern. When added, Lantern will pin its adapter
+manifest, bind it to one application/account, and grant individual methods per
+capability. The existing native read collectors remain the parity oracle;
+Cloud Storage exports stay separate unless the MCP offers the same generation-
+pinned integrity guarantees. Public writes remain exact-digest external
+actions requiring policy, approval, audit, and resulting-state reconciliation.
 
 After `pnpm build`, run the bounded read-only export smoke test without printing
 credentials or raw financial rows:
@@ -174,6 +191,18 @@ the server can temporarily accept the previous value with
 OpenSoul reference with `git submodule update --init vendor/opensoul`. The
 protocol, restart semantics, and current Payload-only approval compromise are
 documented in [the OpenSoul adapter guide](docs/opensoul-organizational-adapter.md).
+
+New organizational agents will use the maintained lowercase
+[`eve`](https://github.com/vercel/eve) framework. Resolve the current release at
+implementation time, review it, and pin the exact package and upstream
+revision; the reviewed 2026-09-04 baseline is `eve` `0.51.1`, compatible with
+Lantern's Node 26 runtime. Eve supplies agent instructions, skills, typed tools,
+MCP connections, schedules, subagents, durable sessions, and evals. Lantern
+continues to own run state, project isolation, cost, evidence, policy,
+approvals, and effects. XMPP is deliberately later: transport-neutral Eve
+exports will be exposed through the
+[Eve ↔ XMPP Agent Gateway bridge](https://github.com/romanbsd/xmpp-agent-gateway/blob/master/bridge/README.md)
+only when cross-host agent discovery and recovery are needed.
 
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 

@@ -53,22 +53,35 @@ class MemoryRunStore implements AgentRunStore {
   command: AgentMessage | null = null;
   readonly messages: AgentMessage[] = [];
   queueJobId: string | null = null;
+  idempotencyKey: string | null = null;
   appendError: Error | null = null;
 
   async createQueued(
     run: Run,
     command: AgentMessage,
-    _idempotencyKey: string,
+    idempotencyKey: string,
     enqueue: (transaction: Sql) => Promise<string>,
   ) {
     this.run = run;
     this.command = command;
+    this.idempotencyKey = idempotencyKey;
     this.messages.push(command);
     this.queueJobId = await enqueue({} as Sql);
     return run;
   }
   async get(application: string, id: string) {
     return this.run?.applicationId === application && this.run.id === id
+      ? this.run
+      : null;
+  }
+  async getByIdempotency(
+    application: string,
+    capability: string,
+    idempotencyKey: string,
+  ) {
+    return this.run?.applicationId === application &&
+      this.run.capability === capability &&
+      this.idempotencyKey === idempotencyKey
       ? this.run
       : null;
   }
@@ -181,6 +194,31 @@ describe("agent run coordinator", () => {
       schemaHash({ a: { c: 3, d: 4 }, b: 2 }),
     );
     expect(schemaHash({ a: 1 })).not.toBe(schemaHash({ a: 2 }));
+  });
+
+  it("returns the existing run for an identical idempotent request", async () => {
+    const store = new MemoryRunStore();
+    const transport = new FakeTransport();
+    const coordinator = new AgentRunCoordinator(store, transport);
+    const request = {
+      companyId,
+      applicationId,
+      role: "marketing-director",
+      capability: "marketing.strategy",
+      input: { objective: "Launch safely" },
+      requestedBy,
+      recipient: "worker",
+      idempotencyKey: "marketing-plan:spore:0002",
+      schemaRef: "urn:lantern:test",
+      schemaHash: "a".repeat(64),
+    };
+    const first = await coordinator.create(request);
+    const second = await coordinator.create(request);
+    expect(second.id).toBe(first.id);
+    expect(transport.enqueued).toHaveLength(1);
+    await expect(
+      coordinator.create({ ...request, input: { objective: "Different" } }),
+    ).rejects.toThrow("different request");
   });
 
   it("records cancellation before cancelling transport delivery", async () => {

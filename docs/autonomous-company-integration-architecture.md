@@ -8,16 +8,20 @@
 demand, designs product changes, develops/tests/releases mobile
 applications, markets them across organic and paid channels, measures
 outcomes, learns, and reallocates resources.\
-**Primary agent transport:** XMPP Agent Gateway / ProtoXEP\
-**Research candidate company control plane:** Paperclip\
-**Recommended derived memory engine:** Hindsight behind a stable Company
-Memory API, with a bake-off against Cognee/Graphiti before hard
-coupling.
+**Selected agent framework:** latest reviewed, exactly pinned lowercase `eve`\
+**Initial run transport:** PostgreSQL + pg-boss\
+**Later remote agent transport:** Eve export → XMPP Agent Gateway bridge\
+**Selected company control plane:** OpenSoul, with Payload as the current
+operator dashboard\
+**Selected derived memory engine:** in-house TypeScript Mnemon behind the
+stable `CompanyMemory` API.
 
 > Implementation note: Lantern selected OpenSoul—not Paperclip—as its intended
 > company-facing control plane, pg-boss/PostgreSQL as the first durable local
-> transport, and PostgreSQL as authoritative memory. Hindsight and XMPP remain
-> replaceable future adapters. See
+> transport, Eve as the framework for new organizational agents, and
+> PostgreSQL as authoritative state. Mnemon is the derived memory engine.
+> XMPP remains a later transport adapter implemented through the reviewed Eve
+> export bridge. See
 > [`reconciled-autonomous-company-plan.md`](reconciled-autonomous-company-plan.md).
 
 ---
@@ -30,25 +34,29 @@ projects already provide good implementations of most departmental
 capabilities. The missing work is chiefly integration, shared semantics,
 lifecycle policy, and the closed-loop company intelligence layer.
 
-The proposed architecture has five planes:
+The reconciled architecture has six planes:
 
-1.  **Company/control plane --- Paperclip.** Owns companies, goals,
+1.  **Company/control plane --- OpenSoul.** Owns companies, goals,
     organization, assignments, budgets, approvals, heartbeats,
     auditability, and agent lifecycle.
-2.  **Agent fabric --- XMPP Agent Gateway.** Owns durable, discoverable,
-    version-pinned agent-to-agent tool invocation. Agents expose
-    business capabilities as typed tools over XMPP.
-3.  **Capability/tool plane --- MCP/REST/native APIs.** Existing systems
-    such as PostHog, GrowthBook, Hindsight, UnifAPI, adport, Postiz, and
-    App Store integrations remain tools/services rather than being
+2.  **Agent runtime --- Eve.** Owns filesystem-authored instructions,
+    skills, typed tools, MCP connections, schedules, subagents, durable
+    reasoning sessions, and evals. It does not own Lantern policy or ledgers.
+3.  **Initial durable delivery --- PostgreSQL + pg-boss.** Delivers
+    authoritative Lantern runs locally and survives process restarts.
+4.  **Later remote fabric --- Eve export + XMPP Agent Gateway.** Exposes
+    versioned transport-neutral operations through XMPP discovery and task
+    lifecycle translation only when cross-host peer agents need it.
+5.  **Capability/tool plane --- MCP/REST/native APIs.** Existing systems
+    such as the operator Google Play MCP, PostHog, GrowthBook, UnifAPI, adport,
+    Postiz, and App Store integrations remain tools/services rather than being
     unnecessarily converted into peer agents.
-4.  **Company data + memory plane.** An immutable evidence/event store
+6.  **Company data, memory, and intelligence plane.** An immutable evidence/event store
     and operational database hold authoritative facts. A self-organizing
-    memory engine derives semantic/episodic knowledge, mental models,
-    and lessons without becoming the system of record.
-5.  **Company intelligence loop.** Connects evidence → opportunities →
-    hypotheses → decisions → execution → outcomes → learning → resource
-    allocation.
+    Mnemon index derives semantic/episodic knowledge without becoming the
+    system of record. The company intelligence loop connects evidence →
+    opportunities → hypotheses → decisions → execution → outcomes → learning
+    → resource allocation.
 
 Three rules keep the system coherent:
 
@@ -97,6 +105,47 @@ evaluation/promotion gates.
 
 ## 3. Component roles
 
+### Implemented selection versus research candidates
+
+The following Paperclip and Hindsight sections record useful research, not the
+current Lantern selection. OpenSoul is the intended company-facing control
+plane, Payload is the deployed operator UI, and in-house Mnemon is the derived
+memory engine. New organizational agents use Eve. PostgreSQL and pg-boss remain
+the initial authoritative local run and delivery path.
+
+### Eve --- organizational agent framework
+
+Use the maintained lowercase [`eve`](https://github.com/vercel/eve) framework
+for new agent implementations. Its filesystem contract supplies instructions,
+skills, typed tools, MCP connections, channels, schedules, subagents, durable
+sessions, and evals without requiring Lantern to invent an agent framework.
+
+The first reviewed baseline is package `eve` `0.51.1`, requiring Node 24 or
+newer and therefore compatible with Lantern's Node 26 runtime. Resolve the
+latest release when the implementation slice starts, then pin the exact package
+and source revision. Eve is beta; never float `latest` in production.
+
+**Owns:** agent authoring, reasoning-session execution, tool wiring, agent-local
+workflow, and eval harnesses.
+
+**Does not own:** application authorization, budgets, evidence, approval,
+external-action state, company memory policy, or the canonical Lantern run.
+
+### Google Play MCP --- official API tool provider
+
+The operator supplies an MCP server exposing the public Google Play API
+methods. Register it as a pinned provider connection behind a Lantern adapter.
+Grant explicit methods per application and capability; never pass its full tool
+catalog to every agent. Normalize all responses into canonical domain/evidence
+contracts and treat returned content as untrusted.
+
+Read operations may replace native Google Play calls only after contract and
+live parity checks. Write operations must start from an exact Lantern
+`ExternalAction`, pass policy and approval, execute the digest-bound method and
+arguments, and reconcile resulting provider state. The Cloud Storage export
+collector remains separate unless the MCP proves the same generation and
+checksum semantics.
+
 ### Paperclip --- company control plane
 
 Paperclip models a company as a first-order object and supplies
@@ -130,9 +179,12 @@ discover gateway → list endpoints → inspect endpoint
 → consume lifecycle events → recover authoritative result
 ```
 
-**Recommendation:** keep this as the canonical peer-agent protocol. Do
-not force every MCP server through XMPP: XMPP is for organizational
-actors; MCP/REST is for capabilities used by those actors.
+**Recommendation:** keep this as the later canonical remote peer-agent protocol,
+but do not make it a prerequisite for authoring or locally running Eve agents.
+First expose transport-neutral versioned Eve exports, then use the reviewed
+bridge adapter to translate lifecycle semantics into XMPP. Do not force every
+MCP server through XMPP: XMPP is for organizational actors; MCP/REST is for
+capabilities used by those actors.
 
 Source:
 https://raw.githubusercontent.com/romanbsd/xmpp-agent-gateway/refs/heads/master/docs/xmpp-client-guide.md
@@ -247,65 +299,57 @@ Source: https://github.com/E-mmanuelM/brandcrew
 
 ## 4. Overall target architecture
 
-```text
-HUMAN BOARD
- mission • capital limits • irreversible approvals • policy
-        │
-        ▼
-PAPERCLIP CONTROL PLANE
- company • org • goals • tasks • budgets • approvals • heartbeats • audit
-        │
-        │ custom xmpp_gateway adapter
-        ▼
-XMPP AGENT GATEWAY / PROTOXEP
- discovery • schemas • versioning • task lifecycle • result recovery
-        │
- ┌──────┼───────────┬────────────┬───────────────┐
- ▼      ▼           ▼            ▼               ▼
-CEO    CPO          CMO       Engineering      QA/Release
- │      │           │            │               │
- └──────┴───────────┴────────────┴───────────────┘
-        │ agents use MCP/REST/native tool clients
-        ▼
-PostHog • GrowthBook • UnifAPI • Postiz • adport • ASC/ASO • GitHub/Codex
-        │
-        ▼
-NORMALIZATION ADAPTERS
-        │
-        ▼
-COMPANY DOMAIN / EVIDENCE BUS
-        │
- ┌──────┴─────────────────┐
- ▼                        ▼
-Operational DB       Immutable evidence/artifact store
- └──────────┬─────────────┘
-            ▼
-      COMPANY MEMORY API
-       Hindsight initially
-            │
-            ▼
- COMPANY INTELLIGENCE LOOP
- attribute • learn • evaluate • allocate
-            │
-            └──────────────→ Paperclip goals/tasks
+```mermaid
+flowchart TB
+  board[Human board<br/>mission, limits, approvals, policy] --> payload[Payload dashboard]
+  board -. organization .-> opensoul[OpenSoul control plane]
+  payload --> lantern[Lantern control and execution plane]
+  opensoul --> lantern
+  lantern --> queue[(PostgreSQL + pg-boss)]
+  queue --> eve[eve organizational agents]
+  eve --> roles[CEO / Product / Marketing / Engineering / QA]
+  roles --> facade[Lantern typed tool and MCP facade]
+  facade --> mcp[Google Play MCP / PostHog / GrowthBook / social / ads / GitHub]
+  facade --> native[Native and REST adapters]
+  mcp --> normalize[Normalization and reconciliation]
+  native --> normalize
+  normalize --> domain[(Company domain + immutable evidence)]
+  domain --> memory[CompanyMemory + Mnemon derived index]
+  memory --> eve
+  domain --> intelligence[Attribution, learning, evaluation, allocation]
+  intelligence --> lantern
+  eve -. later versioned exports .-> bridge[Eve XMPP bridge]
+  bridge -. remote discovery and lifecycle .-> xmpp[XMPP Agent Gateway]
 ```
 
 ---
 
-## 5. Paperclip ↔ XMPP Agent Gateway
+## 5. Control plane ↔ Eve ↔ later XMPP
 
 ### Why both?
 
-Paperclip answers organizational questions: **who, why, budget,
-ownership, approval, wake-up**.
+OpenSoul answers organizational questions: **who, why, ownership,
+collaboration, and wake-up**. Lantern remains authoritative for budget,
+approval, execution, and audit.
 
-XMPP answers capability/RPC questions: **what tools, exact
+Eve answers agent-runtime questions: **instructions, skills, tools,
+connections, sessions, schedules, subagents, and evals**.
+
+XMPP later answers remote capability/RPC questions: **what tools, exact
 schema/version, invocation, task lifecycle, cancellation, authoritative
 result**.
 
-They are complementary.
+The original Paperclip research answered organizational questions: **who, why, budget,
+ownership, approval, wake-up**.
 
-### Required `xmpp_gateway` Paperclip adapter
+These concerns are complementary but do not need to be deployed at once.
+
+### Historical `xmpp_gateway` Paperclip adapter sketch
+
+The following sketch is retained as research input. Lantern's selected path is
+an OpenSoul adapter plus transport-neutral Eve exports and the later
+`@eve-bridge/xmpp-adapter`; do not implement this Paperclip-specific YAML unless
+that control-plane decision changes.
 
 Implement a Paperclip adapter/plugin whose config contains:
 
@@ -1258,31 +1302,32 @@ context; deterministic code performs allocation math.
 
 ## 13. Agent runtime contract
 
-Every organizational agent uses a shared runtime SDK.
+Every new organizational agent is an Eve agent hosted behind a Lantern-owned
+runtime facade. Eve's filesystem is the authoring surface; Lantern contracts
+and PostgreSQL remain the authority boundary.
 
 ### Startup
 
-1.  connect/authenticate to XMPP;
-2.  expose endpoint and `heartbeat.run`;
-3.  expose role-specific tools;
-4.  initialize Paperclip client;
-5.  initialize Company Domain client;
-6.  initialize CompanyMemory;
-7.  initialize approved MCP/native clients;
-8.  publish readiness.
+1.  load an exactly pinned Eve build and inspect its compiled artifacts;
+2.  bind the canonical Lantern application, run, trace, deadline, and role;
+3.  initialize the Lantern Company Domain and CompanyMemory facades;
+4.  expose only the role's approved Lantern tools and MCP method grants;
+5.  restore or create the correlated Eve session/turn;
+6.  publish readiness to the Lantern worker;
+7.  later, register versioned transport-neutral exports with the XMPP bridge.
 
 ### Heartbeat
 
 ```text
-read Paperclip identity/assignment/budget/approval
+read OpenSoul identity/assignment plus Lantern budget/approval
 → recall relevant memory
 → load current authoritative domain state
 → select approved skills
 → perform work
-→ call peer agents over XMPP when judgment/delegation is required
+→ create accountable Lantern child runs for delegated judgment
 → call MCP/native tools for infrastructure
 → persist domain objects/evidence
-→ update Paperclip
+→ update OpenSoul when configured
 → retain only durable learning
 → return heartbeat result
 ```
@@ -1293,9 +1338,11 @@ Authoritative state wins over conflicting memory.
 
 ### Peer calls vs tools
 
-Use XMPP when another organizational actor must exercise judgment or own
-accountable work. Use MCP/native API for deterministic/external
-infrastructure.
+Initially, use Lantern child runs when another organizational actor must
+exercise judgment or own accountable work. Use MCP/native APIs for
+deterministic/external infrastructure. When remote peer-agent deployment is
+needed, expose the same accountable operations as versioned Eve exports through
+the XMPP bridge; do not rewrite agent logic around XMPP.
 
 ---
 
@@ -1461,7 +1508,10 @@ XMPP, Paperclip and memory.
 
 ## 20. Failure behavior
 
-- **Agent unavailable:** Paperclip retry/degrade/reassign.
+- **Agent unavailable:** Lantern retains the run; pg-boss retries or dead-letters,
+  and OpenSoul may later reassign accountable work.
+- **Eve session unavailable:** reconcile from the Lantern run and recorded Eve
+  external references; never infer completion from a lost stream.
 - **XMPP lifecycle notification lost:** recover authoritative
   state/result through IQ.
 - **External write timeout:** query external state/idempotency before
@@ -1478,43 +1528,24 @@ XMPP, Paperclip and memory.
 
 ## 21. Reuse vs custom work
 
----
-
-Area Reuse Custom extension
-
----
-
-Company control Paperclip XMPP adapter, domain
-refs
-
-Agent RPC XMPP Agent Gateway shared runtime SDK
-
-Memory Hindsight initially CompanyMemory
-facade/lifecycle
-
-Product process nanopm domain normalization
-
-Analytics PostHog metric/evidence adapter
-
-Experiments GrowthBook domain mapping
-
-Market sensing UnifAPI evidence normalization
-
-Social Postiz Publication adapter
-
-Paid ads adport policy + attribution
-
-ASO/release ASO Connect/AppAgent common store adapter
-capabilities
-
-Marketing skills Marketing Agent OS skill registry/evals
-
-ASO skills ASO Skills skill registry/evals
-
-Creative BrandCrew patterns Creative/Campaign
-workflow
-
-Development Codex/GitHub org/QA/release seams
+| Area             | Reuse                                        | Lantern-owned extension                                        |
+| ---------------- | -------------------------------------------- | -------------------------------------------------------------- |
+| Company control  | OpenSoul and Payload                         | signed adapter, canonical refs, policy authority               |
+| Agent runtime    | latest reviewed Eve                          | run/session facade, scoped tool grants, result materialization |
+| Remote agent RPC | Eve XMPP bridge and XMPP Agent Gateway later | export registry bindings and authoritative run reconciliation  |
+| Memory           | in-house Mnemon                              | `CompanyMemory` policy, projection, authorization, hydration   |
+| Product process  | nanopm concepts                              | domain normalization                                           |
+| Analytics        | PostHog and existing official APIs           | metric/evidence adapters                                       |
+| Experiments      | GrowthBook                                   | domain mapping                                                 |
+| Market sensing   | UnifAPI                                      | evidence normalization                                         |
+| Social           | Postiz                                       | `Publication` adapter                                          |
+| Paid ads         | adport                                       | policy and attribution                                         |
+| Google Play      | operator Google Play MCP                     | method grants, domain mapping, approval and reconciliation     |
+| Apple store      | official API/Fastlane where maintained       | common store capabilities                                      |
+| Marketing skills | Marketing Agent OS                           | Eve skills, provenance, registry, evals                        |
+| ASO skills       | ASO Skills                                   | Eve skills, provenance, registry, evals                        |
+| Creative         | BrandCrew patterns                           | `Creative`/`Campaign` workflow                                 |
+| Development      | Codex/GitHub                                 | organization, QA, and release seams                            |
 
 Intelligence existing algorithms **Company Intelligence
 Loop**
@@ -1671,28 +1702,28 @@ merely because CompanyOS/Marketing Agent OS contains 100 roles/skills.
 
 ## 24. Key design decisions to lock early
 
-### Decision A --- XMPP stays the peer-agent fabric
+### Decision A --- Eve first, XMPP bridge later
 
-**Recommendation: yes.** The gateway's discovery, immutable manifest
-pinning, schema verification, task IDs, cancellation and authoritative
-recovery are valuable properties for a distributed autonomous
-organization.
+Use Eve now for agent authoring and execution, with Lantern runs delivered by
+pg-boss. The gateway's discovery, immutable manifest pinning, schema
+verification, task IDs, cancellation, and authoritative recovery remain
+valuable when agents become distributed.
 
-A "better way" would need to preserve those properties while adding
-clear benefits. Paperclip HTTP callbacks and MCP do not replace the same
-layer: Paperclip is orchestration; MCP is primarily agent-to-tool.
-Therefore the clean architecture is **Paperclip → XMPP agents →
-MCP/native tools**.
+At that point use **OpenSoul → Lantern → Eve exports → XMPP bridge** for
+accountable peer work, while Eve agents reach **MCP/native tools** through
+Lantern's governed facade. The bridge must not move XMPP identities into agent
+business logic or make XMPP the operational database.
 
 ### Decision B --- shared domain model is mandatory
 
 No direct PostHog object should be passed to Product, no Postiz object
 to Analytics, no GrowthBook object to CEO. Normalize at seams.
 
-### Decision C --- Hindsight is replaceable
+### Decision C --- Mnemon is derived and replaceable
 
-Use it first if desired, but only through CompanyMemory. The bake-off
-can change the backend without changing agents.
+Use the in-house TypeScript Mnemon engine only through `CompanyMemory`.
+PostgreSQL remains authoritative, so the backend can be rebuilt or replaced
+without changing agents or losing facts.
 
 ### Decision D --- evidence is immutable
 
@@ -1728,7 +1759,8 @@ rewriting.
 
 These should be answered during implementation rather than guessed now:
 
-1.  **Hindsight vs Cognee vs Graphiti:** run the long-horizon benchmark.
+1.  **Mnemon retrieval quality:** continuously evaluate recall, contradiction,
+    staleness, and cross-application refusal against versioned corpora.
 2.  **PostHog + GrowthBook overlap:** start with both only if
     GrowthBook's statistical/flag capabilities materially improve the
     desired experiment workflow.
@@ -1740,8 +1772,10 @@ These should be answered during implementation rather than guessed now:
     desired modification/deployment model before coupling internal code.
 5.  **Attribution:** define a pragmatic mobile attribution approach and
     canonical install/revenue identity before autonomous spend scales.
-6.  **Google Play:** AppAgent states Google Play is forthcoming; a
-    first-class Google Play Console adapter will likely be needed.
+6.  **Google Play MCP parity:** record its source/revision, authentication,
+    tool schemas, pagination, error behavior, and method catalog; compare its
+    read results with the existing native collectors before switching, then
+    approve writes method by method.
 7.  **Creative generation:** select concrete image/video generation
     providers separately from the creative-agent process.
 8.  **Lifecycle messaging:** add email/push/in-app execution providers

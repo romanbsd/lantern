@@ -24,6 +24,7 @@ import {
   type PayloadOperatorCommand,
   type SearchConsoleCollectionInput,
   type StoreReportCollectionInput,
+  type RunScheduleId,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
 
@@ -72,6 +73,10 @@ function asApplicationId(value: string): ApplicationId {
 
 function asIntegrationConnectionId(value: string): IntegrationConnectionId {
   return value as IntegrationConnectionId;
+}
+
+function asRunScheduleId(value: string): RunScheduleId {
+  return value as RunScheduleId;
 }
 
 function commaSeparatedValues(value: string): string[] {
@@ -732,6 +737,90 @@ function MemoryProjectionControls({
           </button>
         ))}
       </div>
+      <p
+        role="status"
+        aria-live="polite"
+        className="dashboard-snapshot__status"
+      >
+        {status.kind === "success" || status.kind === "error"
+          ? status.message
+          : ""}
+      </p>
+    </section>
+  );
+}
+
+function ScheduleControls({
+  application,
+}: {
+  application: DashboardSnapshot["applications"][number];
+}) {
+  const router = useRouter();
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function setEnabled(
+    schedule: DashboardSnapshot["applications"][number]["schedules"][number],
+    enabled: boolean,
+  ) {
+    const ok = await executeCommand(
+      {
+        type: "schedule.update",
+        applicationId: asApplicationId(application.id),
+        scheduleId: asRunScheduleId(schedule.id),
+        expectedVersion: schedule.version,
+        input: { enabled },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  async function runNow(scheduleId: string) {
+    const ok = await executeCommand(
+      {
+        type: "schedule.run_now",
+        applicationId: asApplicationId(application.id),
+        scheduleId: asRunScheduleId(scheduleId),
+        input: { requestId: crypto.randomUUID() },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <section
+      className="dashboard-snapshot__command-form"
+      aria-label="Application schedules"
+    >
+      <h5>Schedules</h5>
+      {application.schedules.length === 0 ? (
+        <p className="dashboard-snapshot__muted">No schedules configured.</p>
+      ) : (
+        application.schedules.map((schedule) => (
+          <div key={schedule.id} className="dashboard-snapshot__button-row">
+            <span>
+              {schedule.name} · {schedule.cronExpression} {schedule.timezone}
+            </span>
+            <button
+              type="button"
+              className="dashboard-snapshot__button"
+              disabled={status.kind === "loading"}
+              onClick={() => void setEnabled(schedule, !schedule.enabled)}
+            >
+              {schedule.enabled ? "Pause" : "Resume"}
+            </button>
+            <button
+              type="button"
+              className="dashboard-snapshot__button"
+              disabled={status.kind === "loading" || !schedule.enabled}
+              onClick={() => void runNow(schedule.id)}
+            >
+              Run now
+            </button>
+          </div>
+        ))
+      )}
       <p
         role="status"
         aria-live="polite"
@@ -1619,6 +1708,7 @@ export function DashboardCommands({
               />
               <ApplicationLifecycleControls application={application} />
               <IntegrationConnectionControls application={application} />
+              <ScheduleControls application={application} />
               <MemoryProjectionControls applicationId={application.id} />
             </article>
           ))}

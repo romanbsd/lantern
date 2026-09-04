@@ -18,6 +18,7 @@ export const evidenceCollectionCapabilities = [
   "evidence.collect.pagespeed",
   "measurement.collect.ga4",
   "measurement.collect.search_console",
+  "measurement.collect.store_report",
 ] as const;
 
 export const integrationCapabilities = ["integration.health.check"] as const;

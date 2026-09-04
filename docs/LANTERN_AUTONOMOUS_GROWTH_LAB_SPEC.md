@@ -67,6 +67,31 @@ Use for hierarchy, tasks, heartbeats/scheduling, delegation, budgets,
 auditability and operator UI. Replace generic prompts with Lantern
 roles.
 
+### eve --- agent framework
+
+`https://github.com/vercel/eve`
+
+Use the latest reviewed and exactly pinned lowercase `eve` release for every
+new organizational agent. Eve owns the filesystem-authored instructions,
+skills, typed tools, MCP connections, schedules, subagents, durable reasoning
+sessions, and evals. Lantern continues to own project scope, authoritative
+runs, budgets, evidence, policy, approvals, external actions, and audit.
+
+The initial reviewed baseline is `eve` `0.51.1` on Node 24 or newer. Resolve the
+latest release again when implementation begins, record its source revision,
+and never float `latest` in production because Eve is beta.
+
+### Google Play MCP --- store tool provider
+
+The operator provides an MCP server exposing the public Google Play API
+methods. Use it through a Lantern adapter with a pinned manifest, exact
+application/account binding, and a per-capability method allowlist. Normalize
+provider results into shared domain models. Reads require parity with current
+collectors before replacement; writes require an exact stored action, preview,
+approval, request recording, and resulting-state reconciliation. Keep delayed
+Cloud Storage exports separate unless equivalent generation-pinned integrity is
+demonstrated.
+
 ### Growth OS --- measurement substrate
 
 `https://github.com/nocodework/growth-os`
@@ -408,6 +433,7 @@ lantern/
     schedules.yaml
   products/saju/
   agents/
+    runtime/                  # Lantern ↔ eve run/session facade
     director/
     scout/
     analyst/
@@ -418,6 +444,10 @@ lantern/
     quality-editor/
   skills/
   adapters/
+    eve/
+    mcp/
+    google-play-mcp/
+    eve-xmpp/                 # later, transport adapter only
     growth-os/
     analytics/
     search-console/
@@ -435,8 +465,9 @@ lantern/
   docs/
 ```
 
-Adapt to OpenSoul conventions rather than creating a competing
-framework.
+Adapt organization and work to OpenSoul conventions. Build agent roles with
+Eve rather than creating a competing agent framework. Keep the later XMPP
+bridge behind versioned transport-neutral Eve exports.
 
 ## 15. Codex build sequence
 
@@ -451,6 +482,11 @@ before substantial coding.
 Bring up OpenSoul locally. Define Lantern roles, schedules, budgets and
 auditability. Demonstrate Scout → Experiment Lead → Director delegation
 with fixtures.
+
+Durable Lantern scheduling and intake precede agent-framework adoption. Then
+pin the latest reviewed Eve release, prove one fixture agent through Lantern's
+run/budget/evidence boundaries, and migrate roles incrementally. Do not require
+XMPP for local agents.
 
 ### Phase 2 --- Measurement
 
@@ -469,8 +505,9 @@ Generate an opportunity queue.
 
 ### Phase 5 --- Production loop
 
-Adapt BrandCrew patterns and curated Marketing Agent OS skills. Produce
-complete but unpublished assets linked to experiments.
+Adapt BrandCrew patterns and curated Marketing Agent OS skills into versioned
+Eve agents/skills with explicit Lantern and MCP tool grants. Produce complete
+but unpublished assets linked to experiments.
 
 ### Phase 6 --- Quality and approvals
 
@@ -481,6 +518,10 @@ publication manual.
 
 Add one low-risk channel at a time. Require explicit allowlist/rate
 limits and verify attribution.
+
+For Google Play, use the operator MCP through a Lantern adapter. Approve exact
+methods and arguments rather than granting the MCP's complete public API
+surface to an agent.
 
 ### Phase 8 --- Closed-loop learning
 

@@ -10,6 +10,7 @@ import {
   PostgresRunStore,
   PostgresExternalActionStore,
   PostgresOperationalAlertStore,
+  PostgresScheduleStore,
   type DatabaseClient,
 } from "@lantern/db";
 import {
@@ -40,6 +41,8 @@ import { registerGa4CollectionCapability } from "./ga4-collection.js";
 import { registerSearchConsoleCollectionCapability } from "./search-console-collection.js";
 import { registerStoreReportCollectionCapability } from "./store-report-collection.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
+import { AgentRunCoordinator } from "./coordinator.js";
+import { ScheduleDispatcher } from "./schedule-dispatcher.js";
 import { loadWorkerConfig } from "./worker-config.js";
 import { registerIntegrationHealthCapabilities } from "./integration-health.js";
 import {
@@ -58,6 +61,7 @@ type WorkerResources = {
   memoryProjector: MemoryOutboxProjector;
   memoryBackend: MnemonDerivedMemoryBackend;
   telemetry: TelemetryRuntime;
+  scheduler: ScheduleDispatcher;
 };
 
 let resources: WorkerResources | undefined;
@@ -91,8 +95,9 @@ async function main(): Promise<void> {
     logger.child({ component: "pg-boss" }),
     { migrate: false },
   );
+  const runStore = new PostgresRunStore(database.sql);
   const runtime = new AgentWorkerRuntime(
-    new PostgresRunStore(database.sql),
+    runStore,
     transport,
     logger.child({ component: "agent-runtime" }),
     createAuditRecorder({
@@ -138,6 +143,18 @@ async function main(): Promise<void> {
     },
     alerts,
   );
+  const scheduler = new ScheduleDispatcher(
+    new PostgresScheduleStore(database.sql),
+    runStore,
+    new AgentRunCoordinator(runStore, transport),
+    logger.child({ component: "scheduler" }),
+    {
+      owner: `lantern-worker:${String(process.pid)}`,
+      pollIntervalMs: config.schedulerPollMs,
+      leaseDurationMs: config.schedulerLeaseMs,
+      batchSize: config.schedulerBatchSize,
+    },
+  );
   // Make partial startup resources visible to the shared shutdown path.
   resources = {
     database,
@@ -146,6 +163,7 @@ async function main(): Promise<void> {
     memoryProjector,
     memoryBackend,
     telemetry,
+    scheduler,
   };
   registerMarketingCapabilities(
     runtime,
@@ -215,6 +233,7 @@ async function main(): Promise<void> {
   );
 
   await runtime.start();
+  scheduler.start();
   memoryProjector.start();
   await actionRuntime.start();
   const healthHost = config.healthHost;
@@ -275,6 +294,7 @@ async function main(): Promise<void> {
       pageSpeedConfigured: config.pageSpeedApiKey !== undefined,
       ga4CollectionEnabled: true,
       searchConsoleCollectionEnabled: true,
+      schedulerPollMs: config.schedulerPollMs,
       metricsUrl: telemetry.metricsUrl,
     },
     "Lantern agent worker started",
@@ -335,6 +355,11 @@ async function shutdown(signal: string): Promise<void> {
           },
         ]
       : []),
+    {
+      eventType: "scheduler.shutdown_failed",
+      message: "Schedule dispatcher shutdown failed",
+      run: () => current.scheduler.stop(),
+    },
     {
       eventType: "telemetry.shutdown_failed",
       message: "Worker telemetry shutdown failed",

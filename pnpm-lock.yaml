@@ -208,6 +208,9 @@ importers:
       '@lantern/contracts':
         specifier: workspace:*
         version: link:../contracts
+      cron-parser:
+        specifier: 5.10.0
+        version: 5.10.0
     devDependencies:
       '@types/node':
         specifier: ^26.4.1

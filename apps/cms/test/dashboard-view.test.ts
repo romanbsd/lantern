@@ -111,6 +111,20 @@ const baselineSnapshot: DashboardSnapshot = {
       },
       lastActivityAt: "2026-09-02T09:52:31.000Z",
       integrationConnections: [],
+      schedules: [
+        {
+          id: "71717171-7171-4717-8717-717171717171",
+          name: "Daily research",
+          capability: "marketing.research",
+          cronExpression: "0 9 * * *",
+          timezone: "UTC",
+          enabled: true,
+          version: 1,
+          nextRunAt: "2026-09-05T09:00:00.000Z",
+          lastRunId: null,
+          skippedOccurrences: "0",
+        },
+      ],
     },
     {
       id: "app-2",
@@ -156,6 +170,7 @@ const baselineSnapshot: DashboardSnapshot = {
       },
       lastActivityAt: null,
       integrationConnections: [],
+      schedules: [],
     },
   ],
   pendingApprovals: [

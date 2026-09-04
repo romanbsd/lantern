@@ -18,12 +18,14 @@ import {
   PostgresLifecycleStore,
   PostgresIntegrationConnectionStore,
   PostgresOpenSoulTaskStore,
+  PostgresScheduleStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
   type LifecycleStore,
   type IntegrationConnectionStore,
   type OpenSoulTaskStore,
+  type RunScheduleStore,
 } from "@lantern/db";
 import type { AuthSession, LanternAuth } from "./auth.js";
 import { createAuthHandler, resolveSession } from "./auth.js";
@@ -53,6 +55,7 @@ import { createLifecycleRouter } from "./routes/lifecycle.js";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
 import { createOpenSoulTasksRouter } from "./routes/opensoul-tasks.js";
 import { OpenSoulTaskService } from "./opensoul-task-service.js";
+import { createSchedulesRouter } from "./routes/schedules.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -78,6 +81,7 @@ export function createApp(options: {
   openSoulSigningSecrets?: readonly string[];
   openSoulServiceId?: string;
   memoryProjectionCommands?: MemoryProjectionCommands;
+  scheduleStore?: RunScheduleStore;
   trustedOrigins: readonly string[];
 }): Express {
   const app = express();
@@ -103,6 +107,8 @@ export function createApp(options: {
   const openSoulTaskStore =
     options.openSoulTaskStore ??
     new PostgresOpenSoulTaskStore(options.database.sql);
+  const scheduleStore =
+    options.scheduleStore ?? new PostgresScheduleStore(options.database.sql);
   const openSoulTaskService =
     options.openSoulTaskService ??
     (options.runControl
@@ -153,6 +159,7 @@ export function createApp(options: {
     options.memoryProjectionCommands,
     integrationConnectionStore,
     options.runControl,
+    scheduleStore,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -190,6 +197,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/integration-connections",
     createIntegrationConnectionsRouter(integrationConnectionStore, commands),
+  );
+  app.use(
+    "/api/applications/:applicationId/schedules",
+    createSchedulesRouter(scheduleStore, commands),
   );
   app.use(
     "/api/applications/:applicationId/budget-reservations",

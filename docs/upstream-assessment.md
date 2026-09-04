@@ -2,6 +2,10 @@
 
 Inspected: 2026-09-03. Re-check revisions and licenses before refreshing any imported material.
 
+Decision update: 2026-09-04. New organizational agents will use the latest
+reviewed and exactly pinned lowercase Eve framework; the operator's Google Play
+MCP is the preferred public-API tool provider. XMPP remains a later bridge.
+
 ## OpenSoul
 
 - Source: `https://github.com/iamevandrake/opensoul`
@@ -31,6 +35,44 @@ Inspected: 2026-09-03. Re-check revisions and licenses before refreshing any imp
   Lantern keeps stdout for parsing, captures bounded stderr diagnostics, and
   logs timeout/exit/parse failures through the shared logger after redacting
   injected environment secret values.
+
+## Eve
+
+- Source: `https://github.com/vercel/eve`
+- Published package observed on 2026-09-04: `eve@0.51.1`; Node `>=24`; Apache-2.0.
+- Runtime: filesystem-first TypeScript agent framework with instructions,
+  skills, typed tools, MCP connections, channels, schedules, subagents, durable
+  sessions, compiled artifacts, and evals.
+- Integration decision: use for all newly created organizational agents behind
+  a Lantern-owned run/session facade. Resolve the latest version again when the
+  implementation slice starts, review it, and pin the package plus upstream
+  revision. Do not float `latest` in production.
+- Authority boundary: Eve may execute reasoning and agent-local workflow;
+  Lantern remains authoritative for application scope, runs, budgets, evidence,
+  policy, approvals, external actions, and audit.
+- Deployment caveat: Eve is beta and emphasizes Vercel, so the integration must
+  prove its built output under Lantern's native Linux/systemd and container-
+  neutral worker deployment before adoption.
+- Later transport: expose versioned transport-neutral operations through the
+  `romanbsd/xmpp-agent-gateway` Eve bridge only when cross-host agent discovery
+  and recovery are needed.
+
+## Operator Google Play MCP
+
+- Source/revision/license: not yet recorded; the operator states that the MCP
+  exposes all public Google Play API methods.
+- Integration decision: preferred tool provider for future Google Play
+  snapshots, ASO, and writes through a pinned Lantern adapter manifest.
+- Required assessment before executable adoption: authentication, transport,
+  complete tool schemas, pagination, timeouts, rate limits, error taxonomy,
+  idempotency support, logging, license, and source revision.
+- Authority boundary: grant an explicit method allowlist per application and
+  capability. Treat MCP output as untrusted, normalize provider schemas, and
+  require Lantern exact-digest approval plus resulting-state reconciliation for
+  every write.
+- Migration boundary: native read collectors remain the parity oracle. The
+  direct Cloud Storage export adapter remains separate unless the MCP exposes
+  equivalent generation-pinned and checksum-verified behavior.
 
 ## BrandCrew
 

@@ -1,9 +1,9 @@
 # Autonomous mobile-app company milestone plan
 
-Status: approved direction; implementation roadmap as of 2026-09-03
+Status: approved direction; implementation roadmap as of 2026-09-04
 
-Delivery: M01-S01 through M01-S03 complete; M01-S04 is the next implementation
-slice.
+Delivery: M01-S01 through M05-S01 are complete at the levels stated below;
+M05-S02 is the next implementation slice.
 
 This is the execution roadmap from Lantern's current foundation to autonomous
 promotion and lifecycle management for any number of mobile applications.
@@ -50,6 +50,12 @@ At the goal line:
 - Payload is the operational dashboard, OpenSoul is the eventual organization
   and delegation workspace, and Lantern remains the sole policy, execution,
   budget, and audit authority;
+- organizational agents are authored and executed with the latest reviewed,
+  pinned release of the lowercase `eve` framework; their tools and connections
+  are capability-scoped rather than inferred from prompts;
+- remote peer-agent exposure is added later through the transport-neutral Eve
+  export and XMPP Agent Gateway bridge, without putting XMPP concepts in agent
+  business logic;
 - the system survives process restarts, rebuilds derived memory, and explains
   why an action occurred.
 
@@ -88,8 +94,11 @@ flowchart TB
   api --> db[(Lantern PostgreSQL authoritative)]
   api --> queue[pg-boss]
   queue --> worker[Lantern workers]
-  worker --> models[Model providers]
-  worker --> adapters[Versioned bounded adapters]
+  worker --> eve[eve organizational agents]
+  eve --> models[Model providers]
+  eve --> adapters[Versioned bounded adapters]
+  adapters --> mcp[MCP tool providers]
+  mcp --> googlePlayMcp[Operator Google Play MCP]
   adapters --> channels[Analytics, CMS, stores, messaging, social, ads]
   worker --> db
   db --> outbox[memory_outbox]
@@ -97,20 +106,58 @@ flowchart TB
   mnemon --> hydrate[Scoped ID recall and hydration]
   hydrate --> worker
   db --> hydrate
+  eve -. later transport-neutral exports .-> xmpp[XMPP Agent Gateway bridge]
 ```
 
 The HTTP process validates, records, and queues. Workers invoke models, tools,
 Mnemon embeddings, and external providers. PostgreSQL is authoritative;
 provider state and Mnemon are reconciled projections.
 
-| Component | Owns                                                                  | Must not own                                           |
-| --------- | --------------------------------------------------------------------- | ------------------------------------------------------ |
-| Lantern   | policy, budgets, runs, evidence, approvals, actions, lifecycle, audit | human-auth UI or provider-specific business models     |
-| Payload   | operational dashboard, human commands, authored CMS content           | execution truth, budget settlement, policy enforcement |
-| OpenSoul  | organization, roles, goals, delegation, collaboration                 | provider execution or authoritative ledgers            |
-| pg-boss   | durable local work delivery                                           | domain state or decisions                              |
-| Mnemon    | rebuildable ranked recall and graph retrieval                         | facts, retention policy, or tenant authorization       |
-| Adapters  | bounded translation and remote reconciliation                         | cross-provider orchestration or hidden policy          |
+| Component   | Owns                                                                  | Must not own                                           |
+| ----------- | --------------------------------------------------------------------- | ------------------------------------------------------ |
+| Lantern     | policy, budgets, runs, evidence, approvals, actions, lifecycle, audit | human-auth UI or provider-specific business models     |
+| Payload     | operational dashboard, human commands, authored CMS content           | execution truth, budget settlement, policy enforcement |
+| OpenSoul    | organization, roles, goals, delegation, collaboration                 | provider execution or authoritative ledgers            |
+| pg-boss     | durable local work delivery                                           | domain state or decisions                              |
+| eve         | agent authoring, tools, connections, sessions, schedules, and evals   | Lantern policy, budgets, evidence, approvals, or truth |
+| Mnemon      | rebuildable ranked recall and graph retrieval                         | facts, retention policy, or tenant authorization       |
+| Adapters    | bounded translation and remote reconciliation                         | cross-provider orchestration or hidden policy          |
+| MCP         | typed access to maintained external capabilities                      | implicit authority or provider objects in core models  |
+| XMPP bridge | later cross-host agent discovery and task-lifecycle transport         | agent business logic or Lantern operational state      |
+
+### Agent and tool framework decisions
+
+New organizational agents use the maintained lowercase
+[`eve`](https://github.com/vercel/eve) framework. At implementation time the
+current published release is resolved, reviewed, and pinned exactly; `eve@latest`
+is a discovery/bootstrap instruction, not a reproducible production dependency.
+The reviewed baseline on 2026-09-04 is `eve` `0.51.1` (Node 24 or newer), which
+is compatible with Lantern's Node 26 runtime. Because eve is beta, upgrades
+require its build/eval suite, Lantern contract tests, and a recorded revision.
+
+Eve owns the agent filesystem surface (`instructions`, `skills`, `tools`,
+`connections`, `schedules`, `subagents`, and evals) and durable reasoning
+sessions. Lantern still creates the authoritative `Run`, supplies bounded
+context, grants tools, reserves cost, records evidence/actions, and decides
+whether an effect may execute. Eve session and turn identifiers are external
+references on that run, never replacement primary keys.
+
+The operator-provided Google Play MCP exposes the public Google Play API
+surface and is the preferred agent/tool integration for future Play reads and
+writes. Lantern registers it through a pinned connection manifest and grants an
+explicit method allowlist per capability. A server exposing every public method
+does not grant every agent every method. Read-only measurement may move from the
+current native adapter after fixture and live parity tests; writes remain exact-
+digest, approval-gated external actions with post-call reconciliation. The
+separate Cloud Storage export collector remains a bounded native adapter unless
+the MCP later exposes the same generation-pinned export semantics.
+
+The future bridge follows the
+[`Eve ↔ XMPP Agent Gateway` export boundary](https://github.com/romanbsd/xmpp-agent-gateway/blob/master/bridge/README.md):
+agents first expose versioned, schema-hashed, transport-neutral Eve operations;
+the adapter later translates invocation, progress, input, cancellation,
+idempotency, persistence, and recovery to XMPP. No current slice depends on an
+XMPP server.
 
 ### Mnemon replaces Hindsight, but not PostgreSQL memory
 
@@ -171,7 +218,7 @@ flowchart LR
   M02[02 Production platform] --> M03[03 Portfolio and integrations]
   M03 --> M04
   M03 --> M05[05 Scheduling and intake]
-  M04 --> M06[06 Marketing team]
+  M04 --> M06[06 eve marketing team]
   M05 --> M06
   M06 --> M07[07 Owned content]
   M06 --> M08[08 ASO and stores]
@@ -552,6 +599,8 @@ Goal: continuously turn fresh evidence into bounded work.
 
 ### M05-S01 — Durable schedules and run templates
 
+Status: **delivered and real-PostgreSQL tested**.
+
 Build: app-scoped cadence/timezone/jitter/capability/input/policy/idempotency;
 singleton scheduler lease that creates normal runs/jobs; explicit missed-window
 and catch-up limits; Payload CRUD, next/last run, pause, and run-now; onboarding
@@ -559,6 +608,27 @@ seeds schedules as data.
 
 Exit: concurrent schedulers produce exactly one run per window across restart
 and daylight-saving boundaries.
+
+Delivered: canonical schedules persist an application-scoped run template,
+five-field cron cadence, IANA timezone, deterministic jitter, misfire policy,
+grace interval, and bounded catch-up. PostgreSQL materializes each logical
+occurrence under a composite unique key and leases it with `SKIP LOCKED`; the
+worker reconciles the deterministic run idempotency key before enqueueing, so
+a crash between queueing and marking the occurrence cannot create another run.
+Paused or retired applications are excluded from new claims. An occurrence
+already leased at the instant of a lifecycle transition may still enqueue and
+remains auditable; lifecycle pause does not cancel claimed work. The worker
+uses a non-overlapping poll loop with logged failures and graceful shutdown.
+
+Authenticated REST and Payload command boundaries support create, optimistic
+update, pause/resume, and idempotent run-now. Payload shows each schedule's
+next run and exposes pause/resume and run-now controls. Unit tests cover
+timezone/DST behavior, deterministic jitter, skip/latest/catch-up, unknown
+capability refusal, lease release, and crash reconciliation. A disposable real
+PostgreSQL test proved two concurrent scheduler owners claim one occurrence and
+that an expired lease is recovered once while the next cadence window remains
+independent. Onboarding seed templates remain product-pack work rather than a
+hard-coded core default.
 
 ### M05-S02 — Voice-of-customer and market evidence
 
@@ -583,13 +653,28 @@ traceable evidence rather than hidden prompt history.
 
 Goal: turn generic capabilities into a coordinated, versioned team.
 
-### M06-S01 — Role packs and durable delegation
+### M06-S01a — eve agent runtime foundation
 
-Build: role packs for director, researcher, growth analyst, ASO/release manager,
-content strategist, writer/creative producer, quality/compliance editor, and
-lifecycle manager; import reviewed BrandCrew/Pulse CMO/Marketing Agent OS/ASO
-ideas with revision hashes; type tool grants, schemas, escalation, model tier,
-and delegation depth; every handoff becomes a child run.
+Build: pin the latest reviewed `eve` package and upstream revision; add one
+Lantern Eve host with a transport-neutral invocation facade; map one Lantern
+run to an Eve session/turn; expose only Lantern-owned typed tools and configured
+MCP connections; propagate cancellation, deadlines, trace IDs, model class,
+cost, and structured results; keep Eve persistence non-authoritative and
+restart-reconcilable. Do not add XMPP yet.
+
+Exit: one fixture agent completes, waits for input, cancels, resumes after host
+restart, and cannot call an ungranted tool or cross application scope. The same
+fixture passes Eve evals and Lantern run/ledger integration tests.
+
+### M06-S01b — Role packs and durable delegation
+
+Build: Eve agents/role packs for director, researcher, growth analyst,
+ASO/release manager, content strategist, writer/creative producer,
+quality/compliance editor, and lifecycle manager; import reviewed
+BrandCrew/Pulse CMO/Marketing Agent OS/ASO ideas with revision hashes; type tool
+and MCP-method grants, schemas, escalation, model tier, and delegation depth;
+every accountable handoff becomes a Lantern child run even when Eve uses a
+local subagent internally.
 
 Exit: a strategy request creates a restart-safe task graph whose nodes carry app
 scope, budget, role revision, evidence, and terminal status.
@@ -657,11 +742,17 @@ opportunities and exact listing diffs; Payload listing/readiness views.
 Exit: proposals cite current snapshots and refuse a listing revision changed
 after analysis.
 
+Google Play snapshots should use the operator-provided Google Play MCP through
+Lantern's pinned MCP adapter and explicit read-method allowlist. The existing
+native API collectors remain the comparison oracle until MCP parity is proven.
+
 ### M08-S02 — Approval-gated metadata writes
 
-Build: official Apple/Google adapters, with pinned Fastlane only where it is the
-maintained official boundary; stage/validate text and images; exact digests;
-partial-locale reconciliation; post-write snapshots; no private APIs.
+Build: official Apple adapter and the operator Google Play MCP adapter, with
+pinned Fastlane only where it is the maintained official boundary;
+stage/validate text and images; exact method/input digests; per-method grants;
+partial-locale reconciliation; post-write snapshots; no private APIs. Treat MCP
+output as untrusted provider data and normalize it at the adapter boundary.
 
 Exit: replay finds the existing edit and partial success never resubmits a
 successful locale. Split providers if needed by the slice envelope.
@@ -983,8 +1074,9 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 - Hindsight as a Lantern runtime service;
 - another queue/event system before remote peer agents need more than pg-boss;
-- XMPP until cross-host discovery/recovery provides a concrete benefit; if
-  adopted it enters behind `AgentTransport`;
+- XMPP until cross-host discovery/recovery provides a concrete benefit; when
+  adopted, expose transport-neutral Eve exports through the reviewed bridge and
+  keep Lantern's run store authoritative;
 - private or reverse-engineered social/store APIs, login evasion, purchased
   accounts, unsolicited outreach, or provider-terms violations;
 - building mobile binaries inside Lantern before the CI artifact boundary;
@@ -994,9 +1086,11 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 ## Immediate order
 
-M01 through M03-S03 are delivered at the Lantern boundary; the production
-OpenSoul fork/deployment deviation is documented in M03-S03. M04-S01 unlocks
-normalized provider collectors.
+M01 through M05-S01 are delivered at the levels stated above; the production
+OpenSoul fork/deployment deviation is documented in M03-S03 and live store
+credentials remain outstanding. M05-S02 is next. Eve adoption begins in
+M06-S01a after voice-of-customer intake produces bounded durable work; XMPP
+remains a later bridge, not a prerequisite.
 
 At every gate, mark delivered slices, record deviations and evidence, remove
 obsolete work instead of retaining compatibility layers, and choose the next

@@ -1,5 +1,11 @@
 # Lantern autonomous app-company platform
 
+> Historical plan: implementation status and sequencing are superseded by
+> [the autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md).
+> Current decisions use in-house Mnemon, latest-reviewed pinned Eve agents, an
+> operator Google Play MCP behind bounded method grants, and an XMPP bridge only
+> later. Retain this document as design provenance, not an execution checklist.
+
 ## Summary
 
 Transform Lantern into a Linux-VPS-deployable control and execution platform for multiple applications. OpenSoul becomes the human-facing company

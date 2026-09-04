@@ -1,6 +1,7 @@
 # Lantern Multi-Application Growth Lab Implementation Plan
 
-Status: active
+Status: historical MVP plan; superseded by
+[the autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md)
 Approved: 2026-08-31
 
 ## Outcome

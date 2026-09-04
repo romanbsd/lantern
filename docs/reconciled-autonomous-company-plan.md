@@ -11,16 +11,17 @@ communication, and persistent memory.
 
 ## Decisions
 
-| Concern         | Decision                                                          | Reason                                                             |
-| --------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Domain model    | Canonical JSON Schema with generated TypeScript and Python types  | Adapters and future agents can agree without importing one runtime |
-| Work execution  | Separate TypeScript worker with pg-boss and PostgreSQL            | Durable jobs and atomic enqueue fit the existing VPS stack         |
-| Company control | OpenSoul adapter/fork; Lantern authoritative for execution        | Reuse organization/auth UX without duplicating policy or ledgers   |
-| Authentication  | Maintained OIDC when supplied; otherwise maintained user/password | Avoid writing authentication code                                  |
-| Memory          | PostgreSQL authoritative, in-house Mnemon as derived index        | Auditability and rebuildability precede semantic convenience       |
-| Models          | `gpt-5-mini` normally; `gpt-5.5` for strategy/quality by default  | Economical routine work with an explicit larger-model tier         |
-| Integrations    | Versioned manifests and bounded adapters                          | Subprojects can evolve without leaking their models into Lantern   |
-| Applications    | Generic records; Spore and Mycologist seeded first                | New applications should be configuration, not source branches      |
+| Concern         | Decision                                                          | Reason                                                                  |
+| --------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Domain model    | Canonical JSON Schema with generated TypeScript and Python types  | Adapters and future agents can agree without importing one runtime      |
+| Work execution  | Separate TypeScript worker with pg-boss and PostgreSQL            | Durable jobs and atomic enqueue fit the existing VPS stack              |
+| Agent framework | Latest reviewed, exactly pinned lowercase `eve`                   | Reuse durable agent authoring, tools, connections, schedules, and evals |
+| Company control | OpenSoul adapter/fork; Lantern authoritative for execution        | Reuse organization/auth UX without duplicating policy or ledgers        |
+| Authentication  | Maintained OIDC when supplied; otherwise maintained user/password | Avoid writing authentication code                                       |
+| Memory          | PostgreSQL authoritative, in-house Mnemon as derived index        | Auditability and rebuildability precede semantic convenience            |
+| Models          | `gpt-5-mini` normally; `gpt-5.5` for strategy/quality by default  | Economical routine work with an explicit larger-model tier              |
+| Integrations    | Versioned manifests and bounded adapters, including MCP           | Subprojects can evolve without leaking their models into Lantern        |
+| Applications    | Generic records; Spore and Mycologist seeded first                | New applications should be configuration, not source branches           |
 
 Both model names and each tier's reviewed token prices are environment/config
 values. `OPENAI_API_KEY` exists only in the worker environment.
@@ -78,7 +79,7 @@ authoritative PostgreSQL policy, expose operations, and verify recovery after
 dropping the entire index. See the
 [milestone roadmap](autonomous-mobile-app-company-milestone-plan.md).
 
-## Phase 4 — OpenSoul and role-pack adapters
+## Phase 4 — OpenSoul, Eve, and role-pack adapters
 
 Implemented foundation:
 
@@ -93,11 +94,19 @@ Remaining external work:
 1. Select a Lantern OpenSoul fork, pin it as a submodule, and add a
    `lantern_worker` adapter with signed service identity, run events/polling,
    cancellation, cost/evidence reporting, and exact-action-digest approval.
-2. Curate BrandCrew, Pulse CMO, ASO, and other source repositories into
-   Lantern-owned versioned role packs. Reference submodules are permitted, but
-   production consumes only reviewed manifests.
-3. Add an XMPP `AgentTransport` when independent departmental agents require
-   discovery/version pinning. pg-boss remains the local durable executor.
+2. Resolve the latest maintained Eve release, then pin its exact package and
+   source revision. Build one fixture Eve agent behind a Lantern run/session
+   facade before migrating role packs. Eve session state never replaces the
+   Lantern run, budget, evidence, approval, or action ledgers.
+3. Curate BrandCrew, Pulse CMO, ASO, and other source repositories into
+   Lantern-owned versioned Eve agents/skills. Reference submodules are
+   permitted, but production consumes only reviewed manifests.
+4. Register the operator's Google Play MCP behind a Lantern adapter with exact
+   application/account binding and per-capability method grants. Prove read
+   parity before replacing native collectors; keep writes approval-gated.
+5. Add transport-neutral Eve exports and the XMPP Agent Gateway bridge when
+   independent cross-host agents require discovery/version pinning. pg-boss
+   remains the local durable executor and PostgreSQL remains authoritative.
 
 Acceptance: OpenSoul creates a queued Lantern run and never runs model/provider
 work in its HTTP process; no source repository can grant itself capabilities.
@@ -181,7 +190,8 @@ worker-side OpenAI configuration. Common entrypoints are:
 
 ## Explicit non-claims
 
-This foundation does not claim that OpenSoul, Mnemon-derived recall, XMPP, BrandCrew,
-Fastlane, lifecycle, social, or paid-media systems are deployed. Their safety
-seams are prepared; each still requires a pinned upstream, adapter, tests, and
-an operational runbook.
+This foundation does not claim that OpenSoul, Eve, the Google Play MCP, XMPP,
+BrandCrew, Fastlane, lifecycle, social, or paid-media systems are deployed.
+Mnemon-derived recall is implemented. The remaining safety seams are designed;
+each still requires a pinned upstream, adapter, tests, and an operational
+runbook.

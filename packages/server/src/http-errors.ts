@@ -23,8 +23,12 @@ import {
   OpenSoulApplicationNotActiveError,
   OpenSoulBindingConflictError,
   OpenSoulTaskNotFoundError,
+  RunScheduleConflictError,
+  RunScheduleNotFoundError,
+  RunScheduleStateError,
 } from "@lantern/db";
 import { ZodError } from "zod";
+import { RunIdempotencyConflictError } from "@lantern/agent-runtime";
 
 export type HttpErrorClassification = {
   status: 400 | 404 | 409;
@@ -78,7 +82,8 @@ export function classifyHttpError(
     error instanceof ExternalActionNotFoundError ||
     error instanceof LifecycleNotFoundError ||
     error instanceof IntegrationConnectionNotFoundError ||
-    error instanceof OpenSoulTaskNotFoundError
+    error instanceof OpenSoulTaskNotFoundError ||
+    error instanceof RunScheduleNotFoundError
   ) {
     return knownError(
       error,
@@ -99,7 +104,10 @@ export function classifyHttpError(
     error instanceof InvalidExperimentTransitionError ||
     error instanceof InvalidApplicationLifecycleTransitionError ||
     error instanceof IntegrationConnectionStateError ||
-    error instanceof OpenSoulApplicationNotActiveError
+    error instanceof OpenSoulApplicationNotActiveError ||
+    error instanceof RunScheduleConflictError ||
+    error instanceof RunScheduleStateError ||
+    error instanceof RunIdempotencyConflictError
   ) {
     return knownError(
       error,
