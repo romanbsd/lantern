@@ -10,11 +10,18 @@ export const StoreReportProviderSchema = z.enum([
 
 export const appleAppStoreConnectProvider = "apple-app-store-connect";
 export const appleAnalyticsReadScope = "appstoreconnect.analytics.read";
+export const googlePlayConsoleProvider = "google-play-console";
+export const googlePlayReportingScope =
+  "https://www.googleapis.com/auth/playdeveloperreporting";
+export const googlePlayPublisherScope =
+  "https://www.googleapis.com/auth/androidpublisher";
 
 export const StoreReportKindSchema = z.enum([
   "downloads",
   "discovery",
   "purchases",
+  "quality",
+  "ratings",
 ]);
 
 export const StoreAccountIdentitySchema = z.string().trim().min(1).max(500);
@@ -22,6 +29,10 @@ export const StoreAccountIdentitySchema = z.string().trim().min(1).max(500);
 export const AppleAnalyticsAccountIdentitySchema = z
   .string()
   .regex(/^apps\/[1-9][0-9]*\/analyticsReportRequests\/[A-Za-z0-9-]{8,100}$/);
+
+export const GooglePlayAccountIdentitySchema = z
+  .string()
+  .regex(/^applications\/[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/);
 
 export const StoreReportCollectionInputSchema = z
   .object({
@@ -73,6 +84,40 @@ export const StoreReportCollectionInputSchema = z
         message: "Apple account identity must bind an app and report request",
       });
     }
+    if (
+      value.provider === appleAppStoreConnectProvider &&
+      (value.reportKind === "quality" || value.reportKind === "ratings")
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["reportKind"],
+        message: "Apple does not support this store report kind",
+      });
+    }
+    if (
+      value.provider === googlePlayConsoleProvider &&
+      !GooglePlayAccountIdentitySchema.safeParse(value.expectedAccountIdentity)
+        .success
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["expectedAccountIdentity"],
+        message:
+          "Google Play account identity must bind an application package",
+      });
+    }
+    if (
+      value.provider === googlePlayConsoleProvider &&
+      value.reportKind !== "quality" &&
+      value.reportKind !== "ratings"
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["reportKind"],
+        message:
+          "Google Play report kind is not available through the API collector",
+      });
+    }
   });
 
 export type StoreReportProvider = z.infer<typeof StoreReportProviderSchema>;
@@ -90,4 +135,11 @@ export function parseAppleAnalyticsAccountIdentity(value: string): {
   if (!appId || !reportRequestId)
     throw new Error("Invalid Apple account identity");
   return { appId, reportRequestId };
+}
+
+export function parseGooglePlayAccountIdentity(value: string): {
+  packageName: string;
+} {
+  const parsed = GooglePlayAccountIdentitySchema.parse(value);
+  return { packageName: parsed.slice("applications/".length) };
 }

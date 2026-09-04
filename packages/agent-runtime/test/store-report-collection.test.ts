@@ -1,6 +1,7 @@
 import type {
   CollectionCursor,
   IntegrationConnection,
+  JsonValue,
   Run,
 } from "@lantern/company-model";
 import {
@@ -92,11 +93,14 @@ describe("store report measurement capability", () => {
   it("persists immutable raw evidence and normalized application-scoped observations", async () => {
     const store = memoryStore();
     const collect = vi.fn(async (request) => ({
+      provider: "apple-app-store-connect" as const,
       accountIdentity,
       request,
       rawBody: '{"metadataBodies":[],"segments":[]}',
       rowCount: 1,
       sourceUpdatedAt: "2026-08-31T00:00:00.000Z",
+      normalizationRevision: "apple-store-reports-v1",
+      sensitivity: "internal" as const,
       points: [
         {
           date: "2026-08-30",
@@ -141,6 +145,101 @@ describe("store report measurement capability", () => {
     });
   });
 
+  it("uses the shared ledger contract for an exactly bound Google Play package", async () => {
+    const googleIdentity = "applications/com.example.spore";
+    const googleConnection: IntegrationConnection = {
+      ...connection,
+      provider: "google-play-console",
+      accountIdentity: googleIdentity,
+      grantedScopes: [
+        "https://www.googleapis.com/auth/playdeveloperreporting",
+        "https://www.googleapis.com/auth/androidpublisher",
+      ],
+    };
+    const googleRun: Run = {
+      ...run,
+      input: {
+        ...(run.input as Record<string, JsonValue>),
+        provider: "google-play-console",
+        expectedAccountIdentity: googleIdentity,
+        reportKind: "quality",
+        privacyCaveat: "Google can threshold data.",
+        coverageCaveat: "Missing rows are unknown.",
+      },
+    };
+    const store = memoryStore();
+    const collect = vi.fn(
+      async (request: StoreReportRequest): Promise<StoreReport> => ({
+        provider: "google-play-console",
+        accountIdentity: googleIdentity,
+        request,
+        rawBody: '{"pages":[]}',
+        rowCount: 1,
+        sourceUpdatedAt: "2026-09-01T00:00:00.000Z",
+        normalizationRevision: "google-play-api-v1",
+        sensitivity: "internal",
+        points: [
+          {
+            date: "2026-09-01",
+            metric: "store_crash_rate",
+            unit: "ratio",
+            dimensions: { store: "google_play" },
+            value: "0.01",
+          },
+        ],
+      }),
+    );
+    const collectors = new StoreReportCollectorRegistry();
+    collectors.register("google-play-console", () => ({ collect }));
+    const execute = createStoreReportCollectionHandler({
+      connections: { get: async () => googleConnection },
+      measurements: store,
+      collectors,
+      loadConfiguration: async () => ({
+        ...configuration(null),
+        platforms: ["android"],
+        packageIdentifiers: {
+          iosBundleId: null,
+          androidPackageName: "com.example.spore",
+        },
+        stores: { appleAppId: null, googlePlayPackage: "com.example.spore" },
+      }),
+      now: () => new Date("2026-09-04T06:00:00Z"),
+    });
+
+    await execute({
+      run: googleRun,
+      progress: async () => undefined,
+      isCancellationRequested: async () => false,
+    });
+
+    expect(store.ingestions[0]?.artifact).toMatchObject({
+      provider: "google-play-console",
+      sensitivity: "internal",
+    });
+    expect(store.ingestions[0]?.observations[0]).toMatchObject({
+      normalizationRevision: "google-play-api-v1",
+      value: "0.01",
+    });
+
+    const mismatch = createStoreReportCollectionHandler({
+      connections: { get: async () => googleConnection },
+      measurements: memoryStore(),
+      collectors,
+      loadConfiguration: async () => ({
+        ...configuration(null),
+        stores: { appleAppId: null, googlePlayPackage: "com.example.other" },
+      }),
+    });
+    const error = await mismatch({
+      run: googleRun,
+      progress: async () => undefined,
+      isCancellationRequested: async () => false,
+    }).catch((caught: unknown) => caught);
+    expect(isNonRetryableAgentError(error)).toBe(true);
+    expect(collect).toHaveBeenCalledTimes(1);
+  });
+
   it("fails closed when the product pack belongs to another Apple app", async () => {
     const execute = handler(
       memoryStore(),
@@ -179,6 +278,23 @@ describe("store report measurement capability", () => {
       status: "failed",
       errorCode: "store_report.authorization_scope",
     });
+  });
+
+  it("rejects a collector result that changes the authorized provider binding", async () => {
+    const store = memoryStore();
+    const execute = handler(store, async (providerRequest) => ({
+      ...reportFixture(providerRequest.reportKind),
+      provider: "google-play-console",
+      request: providerRequest,
+    }));
+    const error = await execute({
+      run,
+      progress: async () => undefined,
+      isCancellationRequested: async () => false,
+    }).catch((caught: unknown) => caught);
+    expect(isNonRetryableAgentError(error)).toBe(true);
+    expect(store.ingestions).toHaveLength(0);
+    expect(store.failures[0]?.errorCode).toBe("store_report.account_mismatch");
   });
 
   it.each([
@@ -298,7 +414,7 @@ function handler(
   });
 }
 
-function configuration(appleAppId: string) {
+function configuration(appleAppId: string | null) {
   return {
     productSummary: "Spore",
     platforms: ["ios"],
@@ -339,11 +455,14 @@ function reportFixture(
 ): StoreReport {
   const reportRequest = { ...request(), reportKind };
   return {
+    provider: "apple-app-store-connect",
     accountIdentity,
     request: reportRequest,
     rawBody: "{}",
     rowCount: 0,
     sourceUpdatedAt: null,
+    normalizationRevision: "apple-store-reports-v1",
+    sensitivity: reportKind === "purchases" ? "confidential" : "internal",
     points: [],
   };
 }

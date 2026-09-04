@@ -172,6 +172,26 @@ connection provider to `apple-app-store-connect`, capability to
 must exactly equal the product pack's `stores.appleAppId`. Keep different
 credential files and connections per application; portfolio scope is rejected.
 
+For Google Play, invite a dedicated service account to each Play Console app
+with only the permissions needed for reporting and reviews, then store its JSON
+in an application-specific root-owned credential file:
+
+```sh
+SPORE_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_FILE=/etc/lantern/credentials/spore-google-play.json
+LANTERN_GOOGLE_PLAY_TIMEOUT_MS=30000
+```
+
+Set `secretRef` to `SPORE_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, provider to
+`google-play-console`, capability to `measurement.collect.store_reports`, and
+account identity to `applications/<android-package-name>`. Grant both
+`https://www.googleapis.com/auth/playdeveloperreporting` and
+`https://www.googleapis.com/auth/androidpublisher`; the latter is broader than
+read-only at Google's OAuth layer, so Lantern exposes only GET operations and
+never the review-reply mutation. The package must exactly equal the product
+pack's `stores.googlePlayPackage`. Keep a different service account and
+connection per application. Portfolio scope, missing grants, and package
+mismatches fail closed.
+
 New applications created through Lantern commands are drafts with model,
 publishing, and analytics controls disabled. Creating the record does not
 provision provider credentials or manufacture a safe product policy; review

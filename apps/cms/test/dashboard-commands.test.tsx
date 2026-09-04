@@ -469,18 +469,14 @@ describe("DashboardCommands", () => {
     };
     const { container } = await renderCommands(appleSnapshot);
     const form = container.querySelector<HTMLFormElement>(
-      'form[aria-label="Collect App Store reports for Spore App Store"]',
+      'form[aria-label="Collect store reports for Spore App Store"]',
     )!;
     changeSelect(
-      form.querySelector<HTMLSelectElement>(
-        `#apple-store-report-${connectionId}`,
-      )!,
+      form.querySelector<HTMLSelectElement>(`#store-report-${connectionId}`)!,
       "purchases",
     );
     changeInput(
-      form.querySelector<HTMLInputElement>(
-        `#apple-store-coverage-${connectionId}`,
-      )!,
+      form.querySelector<HTMLInputElement>(`#store-coverage-${connectionId}`)!,
       "0.82",
     );
     await submitForm(form);
@@ -511,6 +507,62 @@ describe("DashboardCommands", () => {
       },
     });
     expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("queues Google Play quality collection with the exact package binding", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const connectionId = "e4444444-4444-4444-8444-444444444444";
+    const googleSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      applications: snapshot.applications.map((application, index) =>
+        index === 0
+          ? {
+              ...application,
+              configuration: ApplicationConfigurationSchema.parse({
+                ...application.configuration,
+                platforms: ["android"],
+                stores: {
+                  ...application.configuration.stores,
+                  googlePlayPackage: "com.example.spore",
+                },
+              }),
+              integrationConnections: [
+                {
+                  id: connectionId,
+                  scope: "application",
+                  provider: "google-play-console",
+                  displayName: "Spore Google Play",
+                  accountIdentity: "applications/com.example.spore",
+                  secretRef: "SPORE_GOOGLE_PLAY_JSON",
+                  enabled: true,
+                  healthStatus: "healthy",
+                  lastCheckedAt: "2026-09-03T00:00:00.000Z",
+                },
+              ],
+            }
+          : application,
+      ),
+    };
+    const { container } = await renderCommands(googleSnapshot);
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Collect store reports for Spore Google Play"]',
+    )!;
+    await submitForm(form);
+    await waitForCommandCall();
+
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      type: "store_report_collection.queue",
+      applicationId: "app-1",
+      input: {
+        provider: "google-play-console",
+        expectedAccountIdentity: "applications/com.example.spore",
+        reportKind: "quality",
+        privacyCaveat: expect.stringContaining("raw reviews"),
+        coverageCaveat: expect.stringContaining("unknown, not zero"),
+      },
+    });
   });
 
   it("submits exact application.create command body", async () => {

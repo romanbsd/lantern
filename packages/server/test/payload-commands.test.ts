@@ -644,6 +644,78 @@ describe("Payload command boundary", () => {
     expect(state.createRun).toHaveBeenCalledTimes(1);
   });
 
+  it("queues Google Play collection only with both required scopes", async () => {
+    const state = stores();
+    const accountIdentity = "applications/com.example.spore";
+    const googleConnection = {
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "google-play-console",
+      displayName: "Spore Google Play",
+      capabilities: ["measurement.collect.store_reports"],
+      grantedScopes: [
+        "https://www.googleapis.com/auth/playdeveloperreporting",
+        "https://www.googleapis.com/auth/androidpublisher",
+      ],
+      accountIdentity,
+      scope: "application" as const,
+      applicationId,
+      enabled: true,
+    };
+    state.integrationConnections.get = async () => googleConnection;
+    const { app } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      provider: "google-play-console",
+      expectedAccountIdentity: accountIdentity,
+      reportKind: "quality",
+      coverageConfidence: 0.8,
+      attributionConfidence: 0.9,
+      privacyCaveat: "Google can threshold data.",
+      coverageCaveat: "Missing rows are unknown.",
+    };
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "store_report_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          provider: "google-play-console",
+          reportKind: "quality",
+          expectedAccountIdentity: accountIdentity,
+        }),
+      }),
+    );
+
+    state.integrationConnections.get = async () => ({
+      ...googleConnection,
+      grantedScopes: ["https://www.googleapis.com/auth/playdeveloperreporting"],
+    });
+    const refused = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "store_report_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(refused.status).toBe(409);
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
   it("forwards approval decisions with the exact actor and reason", async () => {
     const state = stores();
     const { app } = application({ stores: state });

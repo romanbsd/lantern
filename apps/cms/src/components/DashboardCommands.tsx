@@ -12,6 +12,9 @@ import {
   searchConsoleReadOnlyScope,
   appleAnalyticsReadScope,
   appleAppStoreConnectProvider,
+  googlePlayConsoleProvider,
+  googlePlayPublisherScope,
+  googlePlayReportingScope,
   type ApplicationId,
   type Ga4CollectionInput,
   type IntegrationConnectionId,
@@ -863,7 +866,8 @@ function IntegrationConnectionControls({
               connection={connection}
             />
           ) : null}
-          {connection.provider === appleAppStoreConnectProvider ? (
+          {connection.provider === appleAppStoreConnectProvider ||
+          connection.provider === googlePlayConsoleProvider ? (
             <StoreReportCollectionControls
               applicationId={application.id}
               connection={connection}
@@ -893,6 +897,7 @@ function IntegrationConnectionControls({
           <option value={ga4Provider} />
           <option value={searchConsoleProvider} />
           <option value={appleAppStoreConnectProvider} />
+          <option value={googlePlayConsoleProvider} />
         </datalist>
         {formLabel("Display name", `integration-name-${application.id}`)}
         <input
@@ -995,6 +1000,17 @@ function integrationProviderDefaults(
       secretRef: "LANTERN_APP_STORE_CONNECT_API_KEY_JSON",
       capability: "measurement.collect.store_reports",
       grantedScopes: [appleAnalyticsReadScope],
+      applicationOnly: true,
+    };
+  if (provider === googlePlayConsoleProvider)
+    return {
+      displayName: "Google Play Console",
+      accountIdentity: application.configuration.stores.googlePlayPackage
+        ? `applications/${application.configuration.stores.googlePlayPackage}`
+        : "applications/",
+      secretRef: "LANTERN_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON",
+      capability: "measurement.collect.store_reports",
+      grantedScopes: [googlePlayReportingScope, googlePlayPublisherScope],
       applicationOnly: true,
     };
   return {
@@ -1319,8 +1335,10 @@ function StoreReportCollectionControls({
   connection: DashboardSnapshot["applications"][number]["integrationConnections"][number];
 }) {
   const router = useRouter();
-  const [reportKind, setReportKind] =
-    useState<StoreReportCollectionInput["reportKind"]>("downloads");
+  const isGooglePlay = connection.provider === googlePlayConsoleProvider;
+  const [reportKind, setReportKind] = useState<
+    StoreReportCollectionInput["reportKind"]
+  >(isGooglePlay ? "quality" : "downloads");
   const [coverageConfidence, setCoverageConfidence] = useState("0.85");
   const [attributionConfidence, setAttributionConfidence] = useState("0.9");
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
@@ -1349,7 +1367,9 @@ function StoreReportCollectionControls({
         applicationId: asApplicationId(applicationId),
         input: {
           connectionId: asIntegrationConnectionId(connection.id),
-          provider: appleAppStoreConnectProvider,
+          provider: isGooglePlay
+            ? googlePlayConsoleProvider
+            : appleAppStoreConnectProvider,
           expectedAccountIdentity: connection.accountIdentity,
           reportKind,
           lookbackDays: 28,
@@ -1362,10 +1382,12 @@ function StoreReportCollectionControls({
           decompressedByteLimit: 2 * 1_024 * 1_024,
           coverageConfidence: coverage,
           attributionConfidence: attribution,
-          privacyCaveat:
-            "Apple may suppress or noise low-volume analytics to preserve user privacy.",
-          coverageCaveat:
-            "Apple reports can arrive late or be corrected; missing rows are unknown, not zero.",
+          privacyCaveat: isGooglePlay
+            ? "Google may threshold, round, or omit low-volume Play data; raw reviews can contain personal data and remain confidential."
+            : "Apple may suppress or noise low-volume analytics to preserve user privacy.",
+          coverageCaveat: isGooglePlay
+            ? "Play vitals and reviews have provider-specific availability; missing rows are unknown, not zero."
+            : "Apple reports can arrive late or be corrected; missing rows are unknown, not zero.",
         },
       },
       setStatus,
@@ -1377,12 +1399,14 @@ function StoreReportCollectionControls({
     <form
       onSubmit={collect}
       className="dashboard-snapshot__command-form"
-      aria-label={`Collect App Store reports for ${connection.displayName}`}
+      aria-label={`Collect store reports for ${connection.displayName}`}
     >
-      <strong>Collect App Store report</strong>
-      {formLabel("Report", `apple-store-report-${connection.id}`)}
+      <strong>
+        Collect {isGooglePlay ? "Google Play" : "App Store"} report
+      </strong>
+      {formLabel("Report", `store-report-${connection.id}`)}
       <select
-        id={`apple-store-report-${connection.id}`}
+        id={`store-report-${connection.id}`}
         value={reportKind}
         onChange={(event) =>
           setReportKind(
@@ -1390,16 +1414,24 @@ function StoreReportCollectionControls({
           )
         }
       >
-        <option value="downloads">Downloads</option>
-        <option value="discovery">Discovery and engagement</option>
-        <option value="purchases">Purchases and proceeds (confidential)</option>
+        {isGooglePlay ? (
+          <>
+            <option value="quality">Android vitals quality</option>
+            <option value="ratings">Ratings from reviews (confidential)</option>
+          </>
+        ) : (
+          <>
+            <option value="downloads">Downloads</option>
+            <option value="discovery">Discovery and engagement</option>
+            <option value="purchases">
+              Purchases and proceeds (confidential)
+            </option>
+          </>
+        )}
       </select>
-      {formLabel(
-        "Coverage confidence",
-        `apple-store-coverage-${connection.id}`,
-      )}
+      {formLabel("Coverage confidence", `store-coverage-${connection.id}`)}
       <input
-        id={`apple-store-coverage-${connection.id}`}
+        id={`store-coverage-${connection.id}`}
         type="number"
         min="0"
         max="1"
@@ -1410,10 +1442,10 @@ function StoreReportCollectionControls({
       />
       {formLabel(
         "Attribution confidence",
-        `apple-store-attribution-${connection.id}`,
+        `store-attribution-${connection.id}`,
       )}
       <input
-        id={`apple-store-attribution-${connection.id}`}
+        id={`store-attribution-${connection.id}`}
         type="number"
         min="0"
         max="1"
@@ -1427,7 +1459,7 @@ function StoreReportCollectionControls({
         className="dashboard-snapshot__button"
         disabled={!connection.enabled || status.kind === "loading"}
       >
-        Queue App Store collection
+        Queue store collection
       </button>
       <p role="status" aria-live="polite">
         {status.kind === "success" || status.kind === "error"
