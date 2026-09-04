@@ -198,6 +198,7 @@ async function main(): Promise<void> {
     environment,
     config.appStoreConnectTimeoutMs,
     config.googlePlayTimeoutMs,
+    config.googlePlayExportTimeoutMs,
     logger.child({ component: "store-report-collection" }),
   );
   registerIntegrationHealthCapabilities(
@@ -209,6 +210,7 @@ async function main(): Promise<void> {
     config.searchConsoleTimeoutMs,
     config.appStoreConnectTimeoutMs,
     config.googlePlayTimeoutMs,
+    config.googlePlayExportTimeoutMs,
     logger.child({ component: "integration-health" }),
   );
 

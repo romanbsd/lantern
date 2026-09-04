@@ -14,7 +14,7 @@ export type StoreReportRequest = {
 export type StoreReportPoint = {
   date: string;
   metric: string;
-  unit: "count" | "usd" | "ratio";
+  unit: "count" | "usd" | "ratio" | "score" | "currency";
   dimensions: Readonly<Record<string, string>>;
   value: string;
 };

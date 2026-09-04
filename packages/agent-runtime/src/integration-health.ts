@@ -21,6 +21,10 @@ import {
   GooglePlayCollector,
   GooglePlayCollectorError,
   type GooglePlayAccessTokenProvider,
+  createGooglePlayCloudStorageTokenProvider,
+  GooglePlayCloudStorageCollector,
+  GooglePlayCloudStorageCollectorError,
+  type GooglePlayCloudStorageAccessTokenProvider,
 } from "@lantern/adapters";
 import type { IntegrationConnection } from "@lantern/company-model";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
@@ -38,6 +42,10 @@ import {
   googlePlayPublisherScope,
   googlePlayReportingScope,
   parseGooglePlayAccountIdentity,
+  GooglePlayCloudStorageAccountIdentitySchema,
+  googlePlayCloudStorageProvider,
+  googlePlayCloudStorageReadScope,
+  parseGooglePlayCloudStorageAccountIdentity,
 } from "@lantern/contracts";
 import {
   PostgresIntegrationConnectionStore,
@@ -192,6 +200,7 @@ export function registerIntegrationHealthCapabilities(
   searchConsoleTimeoutMs: number,
   appStoreConnectTimeoutMs: number,
   googlePlayTimeoutMs: number,
+  googlePlayExportTimeoutMs: number,
   logger: LanternLogger,
 ): void {
   const store = new PostgresIntegrationConnectionStore(database.sql);
@@ -263,10 +272,94 @@ export function registerIntegrationHealthCapabilities(
       },
     }),
   );
+  registry.register(
+    googlePlayCloudStorageProvider,
+    createGooglePlayCloudStorageIntegrationHealthChecker({
+      environment,
+      googlePlayExportTimeoutMs,
+      logger,
+      loadConfiguration: async (applicationId) => {
+        const rows = await database.sql<Array<{ configuration: unknown }>>`
+          SELECT configuration FROM application_configurations
+           WHERE application_id = ${applicationId}
+        `;
+        return rows[0]?.configuration;
+      },
+    }),
+  );
   runtime.register(
     integrationHealthCapability,
     createIntegrationHealthHandler({ store, registry }),
   );
+}
+
+export function createGooglePlayCloudStorageIntegrationHealthChecker(dependencies: {
+  environment: NodeJS.ProcessEnv;
+  googlePlayExportTimeoutMs: number;
+  loadConfiguration(applicationId: string): Promise<unknown>;
+  logger?: LanternLogger;
+  fetchImplementation?: typeof fetch;
+  tokenProviderFor?: (
+    credentials: string,
+  ) => GooglePlayCloudStorageAccessTokenProvider;
+}): IntegrationHealthChecker {
+  return async (connection, applicationId) => {
+    if (
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      connection.provider !== googlePlayCloudStorageProvider ||
+      !connection.secretRef ||
+      !GooglePlayCloudStorageAccountIdentitySchema.safeParse(
+        connection.accountIdentity,
+      ).success ||
+      !connection.capabilities.includes("measurement.collect.store_reports")
+    )
+      throw new IntegrationHealthCheckError("configuration");
+    if (!connection.grantedScopes.includes(googlePlayCloudStorageReadScope))
+      throw new IntegrationHealthCheckError("authorization_scope");
+    const configuration = ApplicationConfigurationSchema.parse(
+      await dependencies.loadConfiguration(applicationId),
+    );
+    const { packageName } = parseGooglePlayCloudStorageAccountIdentity(
+      connection.accountIdentity,
+    );
+    if (configuration.stores.googlePlayPackage !== packageName)
+      throw new IntegrationHealthCheckError("configuration");
+    let secret: string;
+    try {
+      secret = resolveSecret(dependencies.environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      throw new IntegrationHealthCheckError("configuration", null, {
+        cause: error,
+      });
+    }
+    try {
+      const tokenProvider = dependencies.tokenProviderFor
+        ? dependencies.tokenProviderFor(secret)
+        : createGooglePlayCloudStorageTokenProvider(secret);
+      await new GooglePlayCloudStorageCollector(
+        tokenProvider,
+        dependencies.googlePlayExportTimeoutMs,
+        dependencies.fetchImplementation ?? fetch,
+        dependencies.logger?.child({ component: "google-play-cloud-storage" }),
+      ).verifyAccount(connection.accountIdentity);
+    } catch (error) {
+      if (error instanceof GooglePlayCloudStorageCollectorError) {
+        const kind =
+          error.kind === "account_mismatch" ||
+          error.kind === "integrity" ||
+          error.kind === "cardinality"
+            ? "configuration"
+            : error.kind;
+        throw new IntegrationHealthCheckError(kind, error.retryAt, {
+          cause: error,
+        });
+      }
+      throw new IntegrationHealthCheckError("outage", null, { cause: error });
+    }
+  };
 }
 
 export function createGooglePlayIntegrationHealthChecker(dependencies: {

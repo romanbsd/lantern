@@ -70,10 +70,36 @@ must exactly match the product pack's `stores.googlePlayPackage`. Point
 Developer Reporting and Android Publisher APIs. Payload can queue bounded
 Android-vitals quality or ratings-from-reviews collection. Review responses are
 confidential raw evidence; only daily star-count buckets are normalized.
-`LANTERN_GOOGLE_PLAY_TIMEOUT_MS` defaults to 30000. Installs, acquisitions, and
-financial data require the separate delayed Cloud Storage CSV export path and
-are not claimed by this API collector. Live Google Play verification remains
-pending.
+`LANTERN_GOOGLE_PLAY_TIMEOUT_MS` defaults to 30000.
+
+Google Play monthly exports use a separate application-scoped
+`google-play-cloud-storage` connection with identity
+`buckets/<pubsite_prod_rev_bucket>/applications/<android-package-name>` and
+only `https://www.googleapis.com/auth/devstorage.read_only`. Payload can queue
+installs, store acquisition, ratings history, and earnings. The worker pins
+downloads to an exact object generation, verifies size plus available MD5 and
+CRC32C checksums, decodes UTF-16 CSVs, bounds ZIP expansion, and filters the
+account-wide earnings report to the bound package. It re-reads the current and
+previous report month so corrected generations become new immutable evidence;
+missing files remain unknown, never zero. Set
+`LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS` to override the 30000 ms default. Live
+Google Play API and export verification remain pending.
+
+After `pnpm build`, run the bounded read-only export smoke test without printing
+credentials or raw financial rows:
+
+```sh
+LANTERN_GOOGLE_PLAY_EXPORT_ACCOUNT_IDENTITY=buckets/pubsite_prod_rev_0123456789/applications/com.example.spore \
+LANTERN_GOOGLE_PLAY_EXPORT_REPORT_KIND=downloads \
+LANTERN_GOOGLE_PLAY_EXPORT_START_DATE=2026-08-01 \
+LANTERN_GOOGLE_PLAY_EXPORT_END_DATE=2026-08-31 \
+LANTERN_GOOGLE_PLAY_EXPORT_SERVICE_ACCOUNT_JSON_FILE=/etc/lantern/credentials/spore-google-play-export.json \
+pnpm smoke:google-play-export
+```
+
+The command prints only object identities/checksums and aggregate counts. Save
+that output as deployment evidence before upgrading the capability claim from
+fixture-tested to real-service tested.
 
 Common operations:
 

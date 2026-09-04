@@ -109,6 +109,12 @@ const EnvironmentSchema = z
       .min(1_000)
       .max(120_000)
       .default(30_000),
+    LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(120_000)
+      .default(30_000),
     LANTERN_MEMORY_PROJECTOR_POLL_MS: z.coerce
       .number()
       .int()
@@ -164,6 +170,7 @@ export type WorkerConfig = {
   searchConsoleTimeoutMs: number;
   appStoreConnectTimeoutMs: number;
   googlePlayTimeoutMs: number;
+  googlePlayExportTimeoutMs: number;
   memoryProjectorPollMs: number;
   memoryProjectorLeaseMs: number;
   memoryProjectorBatchSize: number;
@@ -207,6 +214,7 @@ export function loadWorkerConfig(
     searchConsoleTimeoutMs: value.LANTERN_SEARCH_CONSOLE_TIMEOUT_MS,
     appStoreConnectTimeoutMs: value.LANTERN_APP_STORE_CONNECT_TIMEOUT_MS,
     googlePlayTimeoutMs: value.LANTERN_GOOGLE_PLAY_TIMEOUT_MS,
+    googlePlayExportTimeoutMs: value.LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS,
     memoryProjectorPollMs: value.LANTERN_MEMORY_PROJECTOR_POLL_MS,
     memoryProjectorLeaseMs: value.LANTERN_MEMORY_PROJECTOR_LEASE_MS,
     memoryProjectorBatchSize: value.LANTERN_MEMORY_PROJECTOR_BATCH_SIZE,

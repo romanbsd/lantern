@@ -526,6 +526,7 @@ sequenceDiagram
   participant W as Lantern worker
   participant A as App Store Connect
   participant G as Google Play APIs
+  participant C as Google Cloud Storage
   participant D as Signed segment host
 
   O->>L: Queue bounded store report
@@ -542,6 +543,11 @@ sequenceDiagram
     W->>G: Search accessible apps and match exact package
     W->>G: Query bounded vitals or list bounded reviews
     W->>W: Enforce pages, bytes, dates, schema, metrics
+  else Google Play monthly export
+    W->>C: List exact package/month prefix in bound bucket
+    C-->>W: Object generation, size, checksums, updated time
+    W->>C: GET object pinned to generation
+    W->>W: Verify checksums, UTF-16/ZIP bounds, package rows
   end
   W->>Q: Raw evidence + observations + cursor atomically
   Q-->>O: Run and freshness projection
@@ -575,12 +581,32 @@ the Android Publisher list endpoint, retains the bounded response as
 confidential evidence, and emits only daily counts by star rating. Author names,
 review IDs, and review text do not become metric dimensions or memory.
 
-Google exposes installs, acquisition, and finance as delayed monthly files in a
-private Cloud Storage bucket rather than these APIs. That requires a separate
-export collector with object-generation identity, UTF-16 CSV parsing,
-account-wide financial filtering, and correction semantics. Until that slice is
-implemented and exercised, Lantern does not claim Google Play install or
-proceeds collection.
+Google exposes installs, acquisition, ratings history, and finance as delayed
+monthly files in a private Cloud Storage bucket. Lantern models that as the
+separate `google-play-cloud-storage` provider so the API credential does not
+silently acquire bucket authority. Its identity binds both resources:
+`buckets/<pubsite_prod_rev_bucket>/applications/<package>`. The command API and
+worker independently require application scope, the storage-read-only OAuth
+scope, the exact connection identity, and a package equal to the versioned
+product pack.
+
+The collector lists only official country-breakdown prefixes for each month in
+the requested window and earnings archives for those months. Downloads use the
+listed generation plus `ifGenerationMatch`; a disappeared generation is an
+ambiguous snapshot and causes a retry from a fresh listing, never a blind parse
+of replacement bytes. Raw evidence includes exact listing responses, object
+generation, size, update time, ETag, MD5/CRC32C values, and original bytes.
+UTF-16 decoding, CSV parsing, ZIP expansion, objects, pages, rows, compressed
+bytes, decompressed bytes, and the final artifact are all bounded.
+
+Application-specific exports reject any row for another package. Earnings are
+account-wide by provider design, so other-package rows remain only inside the
+confidential raw artifact and are filtered before normalization. Payout amounts
+retain their merchant currency dimension and are not mislabeled as USD. The
+worker always re-lists the current and preceding calendar month; a changed
+generation or additive earnings adjustment therefore produces a new immutable
+artifact and observations rather than mutating earlier evidence. Empty or
+not-yet-published files produce no observations and never synthetic zeros.
 
 ## Persistent company memory
 

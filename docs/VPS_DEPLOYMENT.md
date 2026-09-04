@@ -192,6 +192,26 @@ pack's `stores.googlePlayPackage`. Keep a different service account and
 connection per application. Portfolio scope, missing grants, and package
 mismatches fail closed.
 
+For delayed Google Play installs, acquisition, ratings history, and earnings,
+grant a dedicated service account access to the Play reporting bucket and keep
+that narrower credential in a separate application-specific file:
+
+```sh
+SPORE_GOOGLE_PLAY_EXPORT_SERVICE_ACCOUNT_JSON_FILE=/etc/lantern/credentials/spore-google-play-export.json
+LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS=30000
+```
+
+Create a `google-play-cloud-storage` connection with capability
+`measurement.collect.store_reports`, scope
+`https://www.googleapis.com/auth/devstorage.read_only`, secret reference
+`SPORE_GOOGLE_PLAY_EXPORT_SERVICE_ACCOUNT_JSON`, and account identity
+`buckets/<pubsite_prod_rev_bucket>/applications/<android-package-name>`. The
+package must exactly equal `stores.googlePlayPackage`. Financial exports cover
+the whole developer account, but Lantern retains their raw bytes as
+confidential evidence and emits metrics only for the bound package. Keep the
+credential file mode at `0600`; the server and Payload processes do not receive
+it.
+
 New applications created through Lantern commands are drafts with model,
 publishing, and analytics controls disabled. Creating the record does not
 provision provider credentials or manufacture a safe product policy; review

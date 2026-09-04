@@ -35,6 +35,8 @@ import {
   appleAppStoreConnectProvider,
   googlePlayPublisherScope,
   googlePlayReportingScope,
+  googlePlayCloudStorageProvider,
+  googlePlayCloudStorageReadScope,
   storeReportCollectionCapability,
 } from "@lantern/contracts";
 import {
@@ -432,7 +434,9 @@ export class OperatorCommandService {
     const expectedScopes =
       input.provider === appleAppStoreConnectProvider
         ? [appleAnalyticsReadScope]
-        : [googlePlayReportingScope, googlePlayPublisherScope];
+        : input.provider === googlePlayCloudStorageProvider
+          ? [googlePlayCloudStorageReadScope]
+          : [googlePlayReportingScope, googlePlayPublisherScope];
     if (
       connection.provider !== input.provider ||
       connection.scope !== "application" ||

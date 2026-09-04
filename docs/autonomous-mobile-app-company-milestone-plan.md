@@ -525,19 +525,26 @@ pending.
 
 ### M04-S04c — Store export reports and remaining Apple signals
 
-Build: add a dedicated Google Cloud Storage export adapter for Google Play's
-UTF-16 monthly statistics, acquisition, reviews, and financial CSV files.
-Model delayed monthly publication and report corrections explicitly; bind the
-configured `pubsite_prod_rev_*` bucket and package, preserve exact object
-generation/checksum identifiers, and filter account-wide financial exports to
-the selected application before ingestion. Add Apple ratings/reviews or
-quality only where an official read-only surface and privacy-safe normalized
-contract exist.
+Implemented at fixture-tested level: a distinct
+`google-play-cloud-storage` adapter binds one `pubsite_prod_rev_*` bucket and
+one package in the connection identity and accepts only the provider's storage
+read-only scope. It collects country-breakdown installs, Store Performance
+acquisition, ratings history, and account-wide earnings ZIPs; earnings rows are
+filtered to the selected package and retain merchant-currency dimensions.
+Exact object generations, update times, ETags, checksums, listing responses,
+and original bytes form immutable raw evidence. Generation-pinned downloads,
+UTF-16 CSV parsing, ZIP expansion, rows, pages, objects, and bytes all fail
+closed at bounded limits. Current and prior report months are re-read so a
+corrected generation becomes new evidence; missing reports remain unknown.
 
-Exit: installs, retained acquisition, ratings, and proceeds have immutable raw
-artifacts, correction fixtures, missing-as-unknown behavior, exact application
-isolation, ambiguous-download retry tests, and one real-service export smoke
-test before any production capability claim.
+Automated exit evidence covers all four normalizers, exact bucket/package and
+scope enforcement in command/runtime/health paths, account-wide finance
+filtering, correction generations, missing-as-unknown behavior, checksum
+failure, and retry of a disappeared pinned generation. A real-service bucket
+smoke test is still pending, so this integration is not claimed end-to-end or
+production proven. Apple ratings/reviews and quality remain deferred: this
+slice found no need to broaden the proven Apple Analytics Reports read path
+without a separately reviewed privacy-safe official contract.
 
 ## M05 — Scheduling and intelligence intake
 
