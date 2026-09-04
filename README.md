@@ -61,6 +61,20 @@ binding, checks segment size and MD5, retains the original gzip bytes, and
 normalizes rows by column name. `LANTERN_APP_STORE_CONNECT_TIMEOUT_MS` defaults
 to 30000. Live App Store Connect verification remains pending.
 
+Google Play collection uses an application-scoped `google-play-console`
+connection whose account identity is `applications/<android-package-name>` and
+must exactly match the product pack's `stores.googlePlayPackage`. Point
+`secretRef` at worker-only Google service-account JSON, grant
+`https://www.googleapis.com/auth/playdeveloperreporting` and
+`https://www.googleapis.com/auth/androidpublisher`, and enable the Play
+Developer Reporting and Android Publisher APIs. Payload can queue bounded
+Android-vitals quality or ratings-from-reviews collection. Review responses are
+confidential raw evidence; only daily star-count buckets are normalized.
+`LANTERN_GOOGLE_PLAY_TIMEOUT_MS` defaults to 30000. Installs, acquisitions, and
+financial data require the separate delayed Cloud Storage CSV export path and
+are not claimed by this API collector. Live Google Play verification remains
+pending.
+
 Common operations:
 
 ```sh

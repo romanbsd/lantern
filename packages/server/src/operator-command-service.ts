@@ -33,6 +33,8 @@ import {
   StoreReportCollectionInputSchema,
   appleAnalyticsReadScope,
   appleAppStoreConnectProvider,
+  googlePlayPublisherScope,
+  googlePlayReportingScope,
   storeReportCollectionCapability,
 } from "@lantern/contracts";
 import {
@@ -427,10 +429,10 @@ export class OperatorCommandService {
       throw new IntegrationConnectionNotFoundError(
         "Integration connection not found",
       );
-    const expectedScope =
+    const expectedScopes =
       input.provider === appleAppStoreConnectProvider
-        ? appleAnalyticsReadScope
-        : null;
+        ? [appleAnalyticsReadScope]
+        : [googlePlayReportingScope, googlePlayPublisherScope];
     if (
       connection.provider !== input.provider ||
       connection.scope !== "application" ||
@@ -438,8 +440,7 @@ export class OperatorCommandService {
       !connection.enabled ||
       !connection.capabilities.includes(storeReportCollectionCapability) ||
       connection.accountIdentity !== input.expectedAccountIdentity ||
-      !expectedScope ||
-      !connection.grantedScopes.includes(expectedScope)
+      !expectedScopes.every((scope) => connection.grantedScopes.includes(scope))
     )
       throw new IntegrationConnectionStateError(
         "Connection cannot collect application-scoped store reports",

@@ -13,6 +13,12 @@ import { normalizeError } from "@lantern/observability";
 import { parse } from "csv-parse/sync";
 import { importPKCS8, SignJWT } from "jose";
 import { z } from "zod";
+import {
+  StoreReportCollectorError,
+  type StoreReport,
+  type StoreReportPoint,
+  type StoreReportRequest,
+} from "./store-reports.js";
 
 export {
   AppleAnalyticsAccountIdentitySchema,
@@ -28,41 +34,13 @@ export const MAX_APPLE_RAW_ARTIFACT_BYTES = 500 * 1_024;
 const apiOrigin = "https://api.appstoreconnect.apple.com";
 const DateSchema = z.iso.date();
 
-export type StoreReportRequest = {
-  accountIdentity: string;
-  reportKind: StoreReportKind;
-  startDate: string;
-  endDate: string;
-  rowLimit: number;
-  segmentLimit: number;
-  compressedByteLimit: number;
-  decompressedByteLimit: number;
-};
-
-export type StoreReportPoint = {
-  date: string;
-  metric: string;
-  unit: "count" | "usd";
-  dimensions: Readonly<Record<string, string>>;
-  value: string;
-};
-
-export type StoreReport = {
-  accountIdentity: string;
-  request: StoreReportRequest;
-  rawBody: string;
-  rowCount: number;
-  sourceUpdatedAt: string | null;
-  points: readonly StoreReportPoint[];
-};
-
 export type AppleTokenProvider = { getToken(): Promise<string> };
 
-export class AppleStoreCollectorError extends Error {
+export class AppleStoreCollectorError extends StoreReportCollectorError {
   override readonly name = "AppleStoreCollectorError";
   constructor(
     message: string,
-    readonly kind:
+    kind:
       | "authentication"
       | "authorization_scope"
       | "rate_limit"
@@ -71,12 +49,20 @@ export class AppleStoreCollectorError extends Error {
       | "integrity"
       | "cardinality"
       | "outage",
-    readonly retryable: boolean,
-    readonly retryAt: Date | null = null,
-    readonly statusCode?: number,
+    retryable: boolean,
+    retryAt: Date | null = null,
+    statusCode?: number,
     options?: ErrorOptions,
   ) {
-    super(message, options);
+    super(
+      message,
+      appleAppStoreConnectProvider,
+      kind,
+      retryable,
+      retryAt,
+      statusCode,
+      options,
+    );
   }
 }
 
@@ -153,7 +139,8 @@ const PageSchema = z
   })
   .loose();
 
-const reportNames: Record<StoreReportKind, string> = {
+type AppleStoreReportKind = Exclude<StoreReportKind, "quality" | "ratings">;
+const reportNames: Record<AppleStoreReportKind, string> = {
   downloads: "App Downloads",
   discovery: "App Store Discovery and Engagement",
   purchases: "App Store Purchases",
@@ -179,6 +166,7 @@ export class AppleAppStoreConnectCollector {
 
   async collect(raw: StoreReportRequest): Promise<StoreReport> {
     const request = validateRequest(raw);
+    const reportName = appleReportName(request.reportKind);
     const { appId, reportRequestId } = parseAppleAnalyticsAccountIdentity(
       request.accountIdentity,
     );
@@ -208,12 +196,12 @@ export class AppleAppStoreConnectCollector {
         metadataBodies,
       );
       const matching = reports.filter(
-        (report) => report.attributes?.name === reportNames[request.reportKind],
+        (report) => report.attributes?.name === reportName,
       );
       const matchingReport = matching[0];
       if (matching.length !== 1 || !matchingReport) {
         throw new AppleStoreCollectorError(
-          `Expected exactly one ${reportNames[request.reportKind]} report`,
+          `Expected exactly one ${reportName} report`,
           "configuration",
           false,
         );
@@ -304,6 +292,7 @@ export class AppleAppStoreConnectCollector {
         .sort();
       const lastProcessingDate = processingDates.at(-1);
       const report: StoreReport = {
+        provider: appleAppStoreConnectProvider,
         accountIdentity: request.accountIdentity,
         request,
         rawBody,
@@ -311,6 +300,9 @@ export class AppleAppStoreConnectCollector {
         sourceUpdatedAt: lastProcessingDate
           ? `${lastProcessingDate}T00:00:00.000Z`
           : null,
+        normalizationRevision: appleStoreNormalizationRevision,
+        sensitivity:
+          request.reportKind === "purchases" ? "confidential" : "internal",
         points,
       };
       this.logger?.info(
@@ -450,6 +442,16 @@ function validateRequest(raw: StoreReportRequest): StoreReportRequest {
     coverageCaveat: "validated by collector",
   });
   return raw;
+}
+
+function appleReportName(kind: StoreReportKind): string {
+  if (kind === "quality" || kind === "ratings")
+    throw new AppleStoreCollectorError(
+      "App Store Connect does not support this report kind",
+      "configuration",
+      false,
+    );
+  return reportNames[kind];
 }
 
 function normalizeSegment(

@@ -515,8 +515,8 @@ revision should rename that generic field without changing the immutable data.
 store measurements. The command names a provider, an exact non-secret account
 identity, a report kind, date overlap, confidence values, and hard row/segment/
 byte ceilings. A registry selects the provider adapter; provider schemas never
-become domain models. Apple is the first implementation and Google Play is the
-next adapter behind the same seam.
+become domain models. Apple and Google Play are implementations behind the same
+seam, and each report supplies its own normalization revision and sensitivity.
 
 ```mermaid
 sequenceDiagram
@@ -525,17 +525,24 @@ sequenceDiagram
   participant Q as PostgreSQL + pg-boss
   participant W as Lantern worker
   participant A as App Store Connect
+  participant G as Google Play APIs
   participant D as Signed segment host
 
   O->>L: Queue bounded store report
   L->>Q: Persist application-scoped run
   Q-->>W: Deliver measurement capability
   W->>Q: Load connection, product pack, cursor
-  W->>A: GET app's existing report request
-  W->>A: GET report, instances, all segments
-  A-->>W: Metadata plus short-lived signed URLs
-  W->>D: GET segment without Apple authorization
-  W->>W: Enforce host, bytes, size, MD5, gzip, rows
+  alt Apple report
+    W->>A: GET app's existing report request
+    W->>A: GET report, instances, all segments
+    A-->>W: Metadata plus short-lived signed URLs
+    W->>D: GET segment without Apple authorization
+    W->>W: Enforce host, bytes, size, MD5, gzip, rows
+  else Google Play quality or ratings
+    W->>G: Search accessible apps and match exact package
+    W->>G: Query bounded vitals or list bounded reviews
+    W->>W: Enforce pages, bytes, dates, schema, metrics
+  end
   W->>Q: Raw evidence + observations + cursor atomically
   Q-->>O: Run and freshness projection
 ```
@@ -556,6 +563,24 @@ providers may reorder columns, and rejects cross-app rows or out-of-window
 dates. Missing cells create no metric. No conversion rate is inferred inside
 the adapter: deterministic attribution/intelligence must combine independently
 measured series later and retain uncertainty.
+
+For Google Play, `accountIdentity` is
+`applications/<android-package-name>` and the package must exactly equal the
+versioned product pack's `stores.googlePlayPackage`. Health and collection first
+search the apps visible to the service account and refuse a missing exact
+package. Quality collection queries the v1beta1 daily crash-rate and ANR-rate
+metric sets in the provider's required `America/Los_Angeles` civil timezone;
+only requested metrics without dimensions are accepted. Review collection uses
+the Android Publisher list endpoint, retains the bounded response as
+confidential evidence, and emits only daily counts by star rating. Author names,
+review IDs, and review text do not become metric dimensions or memory.
+
+Google exposes installs, acquisition, and finance as delayed monthly files in a
+private Cloud Storage bucket rather than these APIs. That requires a separate
+export collector with object-generation identity, UTF-16 CSV parsing,
+account-wide financial filtering, and correction semantics. Until that slice is
+implemented and exercised, Lantern does not claim Google Play install or
+proceeds collection.
 
 ## Persistent company memory
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   StoreReportCollectionInputSchema,
   parseAppleAnalyticsAccountIdentity,
+  parseGooglePlayAccountIdentity,
 } from "../src/store-reports.js";
 
 const base = {
@@ -29,6 +30,30 @@ describe("StoreReportCollectionInputSchema", () => {
     });
   });
 
+  it("accepts only API-backed report kinds for an exact Google Play package", () => {
+    const google = {
+      ...base,
+      provider: "google-play-console" as const,
+      expectedAccountIdentity: "applications/com.example.spore",
+      reportKind: "quality" as const,
+    };
+    expect(StoreReportCollectionInputSchema.parse(google)).toMatchObject(
+      google,
+    );
+    expect(
+      StoreReportCollectionInputSchema.safeParse({
+        ...google,
+        reportKind: "downloads",
+      }).success,
+    ).toBe(false);
+    expect(
+      StoreReportCollectionInputSchema.safeParse({
+        ...google,
+        expectedAccountIdentity: "applications/not-a-package",
+      }).success,
+    ).toBe(false);
+  });
+
   it("rejects an Apple identity without an exact app and report binding", () => {
     expect(
       StoreReportCollectionInputSchema.safeParse({
@@ -52,6 +77,14 @@ describe("StoreReportCollectionInputSchema", () => {
         segmentLimit: 51,
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("parseGooglePlayAccountIdentity", () => {
+  it("returns the exact package binding", () => {
+    expect(
+      parseGooglePlayAccountIdentity("applications/com.example.spore"),
+    ).toEqual({ packageName: "com.example.spore" });
   });
 });
 

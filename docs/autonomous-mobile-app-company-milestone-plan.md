@@ -506,15 +506,38 @@ limit.
 
 ### M04-S04b — Google Play reporting and remaining store signals
 
-Build: implement Google Play against the shared store-report contract and
-registry. Add provider-specific installs, proceeds, quality, ratings, and
-review sources without leaking Google models into the domain. Extend Apple
-with ratings/reviews and quality only where a read-only official endpoint and
-privacy-safe normalization are available.
+Implemented: Google Play now uses the shared store-report contract and registry
+with an exact `applications/<package>` binding. The read-only worker path uses
+the Play Developer Reporting API for daily crash and ANR metrics and the
+Android Publisher reviews list endpoint for confidential raw review evidence.
+It normalizes only daily star-count buckets from reviews, avoiding personal
+identifiers and unbounded per-review metric series. Missing provider values are
+unknown, not zero. Service-account credentials remain worker-only; both
+provider scopes, application ownership, product-pack package identity, page,
+row, byte, date, and metric schemas fail closed.
 
-Exit: Apple and Google pass one provider-neutral contract suite, including
-missing-as-unknown, corrections, application isolation, ambiguous retries, and
-raw report identifiers.
+Exit met at implemented + fixture-tested for the API-backed quality and ratings
+sources: the provider-neutral ledger accepts both Apple and Google revisions,
+while provider tests cover exact requests, raw provenance, missing values,
+application mismatch, pagination bounds, retry classification, worker health,
+Payload queueing, and operator controls. Real-service Google Play testing is
+pending.
+
+### M04-S04c — Store export reports and remaining Apple signals
+
+Build: add a dedicated Google Cloud Storage export adapter for Google Play's
+UTF-16 monthly statistics, acquisition, reviews, and financial CSV files.
+Model delayed monthly publication and report corrections explicitly; bind the
+configured `pubsite_prod_rev_*` bucket and package, preserve exact object
+generation/checksum identifiers, and filter account-wide financial exports to
+the selected application before ingestion. Add Apple ratings/reviews or
+quality only where an official read-only surface and privacy-safe normalized
+contract exist.
+
+Exit: installs, retained acquisition, ratings, and proceeds have immutable raw
+artifacts, correction fixtures, missing-as-unknown behavior, exact application
+isolation, ambiguous-download retry tests, and one real-service export smoke
+test before any production capability claim.
 
 ## M05 — Scheduling and intelligence intake
 

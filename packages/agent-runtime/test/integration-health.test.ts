@@ -10,6 +10,7 @@ import {
   createPageSpeedIntegrationHealthChecker,
   createSearchConsoleIntegrationHealthChecker,
   createAppleStoreIntegrationHealthChecker,
+  createGooglePlayIntegrationHealthChecker,
   IntegrationHealthCheckerRegistry,
   IntegrationHealthCheckError,
 } from "../src/integration-health.js";
@@ -318,6 +319,38 @@ describe("integration health capability", () => {
       "configuration",
     );
   });
+
+  it("verifies exact Google Play package access and both provider scopes", async () => {
+    const checker = createGooglePlayIntegrationHealthChecker({
+      environment: { FAKE_PROVIDER_KEY: "google-key-json" },
+      googlePlayTimeoutMs: 100,
+      loadConfiguration: async () => ({
+        ...searchConsoleConfiguration("spore.example"),
+        platforms: ["android"],
+        stores: { appleAppId: null, googlePlayPackage: "com.example.spore" },
+      }),
+      tokenProviderFor: () => ({ getAccessToken: async () => "access-token" }),
+      fetchImplementation: async () =>
+        Response.json({
+          apps: [{ name: "apps/spore", packageName: "com.example.spore" }],
+        }),
+    });
+    await expect(
+      checker(googlePlayConnection(), applicationId),
+    ).resolves.toBeUndefined();
+    const underScoped = await checker(
+      {
+        ...googlePlayConnection(),
+        grantedScopes: [
+          "https://www.googleapis.com/auth/playdeveloperreporting",
+        ],
+      },
+      applicationId,
+    ).catch((caught: unknown) => caught);
+    expect((underScoped as IntegrationHealthCheckError).kind).toBe(
+      "authorization_scope",
+    );
+  });
 });
 
 function pageSpeedConnection(): IntegrationConnection {
@@ -371,6 +404,19 @@ function appleConnection(): IntegrationConnection {
       "apps/1234567890/analyticsReportRequests/01234567-89ab-cdef-0123-456789abcdef",
     capabilities: ["measurement.collect.store_reports"],
     grantedScopes: ["appstoreconnect.analytics.read"],
+  };
+}
+
+function googlePlayConnection(): IntegrationConnection {
+  return {
+    ...connection,
+    provider: "google-play-console",
+    accountIdentity: "applications/com.example.spore",
+    capabilities: ["measurement.collect.store_reports"],
+    grantedScopes: [
+      "https://www.googleapis.com/auth/playdeveloperreporting",
+      "https://www.googleapis.com/auth/androidpublisher",
+    ],
   };
 }
 

@@ -2,10 +2,13 @@ import { createHash } from "node:crypto";
 import {
   AppleAppStoreConnectCollector,
   AppleStoreCollectorError,
-  appleStoreNormalizationRevision,
   createAppleTokenProvider,
+  createGooglePlayServiceAccountTokenProvider,
+  GooglePlayCollector,
+  GooglePlayCollectorError,
+  StoreReportCollectorError,
+  type StoreReportCollector,
   type StoreReport,
-  type StoreReportRequest,
 } from "@lantern/adapters";
 import type {
   CollectionCursor,
@@ -22,6 +25,10 @@ import {
   StoreReportCollectionInputSchema,
   appleAnalyticsReadScope,
   appleAppStoreConnectProvider,
+  googlePlayConsoleProvider,
+  googlePlayPublisherScope,
+  googlePlayReportingScope,
+  parseGooglePlayAccountIdentity,
   parseAppleAnalyticsAccountIdentity,
   storeReportCollectionCapability,
   type ApplicationConfiguration,
@@ -46,10 +53,6 @@ import type {
 } from "./worker-runtime.js";
 
 export { storeReportCollectionCapability } from "@lantern/contracts";
-
-export type StoreReportCollector = {
-  collect(request: StoreReportRequest): Promise<StoreReport>;
-};
 
 export class StoreReportCollectorRegistry {
   private readonly collectors = new Map<
@@ -127,7 +130,7 @@ export function createStoreReportCollectionHandler(dependencies: {
     });
     let report: StoreReport;
     try {
-      report = await collector.collect({
+      const providerRequest = {
         accountIdentity: connection.accountIdentity,
         reportKind: input.reportKind,
         startDate: window.startDate,
@@ -136,7 +139,19 @@ export function createStoreReportCollectionHandler(dependencies: {
         segmentLimit: input.segmentLimit,
         compressedByteLimit: input.compressedByteLimit,
         decompressedByteLimit: input.decompressedByteLimit,
-      });
+      };
+      report = await collector.collect(providerRequest);
+      if (
+        report.provider !== input.provider ||
+        report.accountIdentity !== connection.accountIdentity ||
+        canonicalSha256(report.request) !== canonicalSha256(providerRequest)
+      )
+        throw new StoreReportCollectorError(
+          "Store report result does not match the authorized request",
+          input.provider,
+          "account_mismatch",
+          false,
+        );
     } catch (error) {
       await dependencies.measurements.recordCollectionFailure(
         failedCursor(
@@ -149,7 +164,7 @@ export function createStoreReportCollectionHandler(dependencies: {
           error,
         ),
       );
-      if (error instanceof AppleStoreCollectorError && !error.retryable)
+      if (error instanceof StoreReportCollectorError && !error.retryable)
         throw new NonRetryableAgentError(error.message, { cause: error });
       throw error;
     }
@@ -196,7 +211,8 @@ export function registerStoreReportCollectionCapability(
   runtime: AgentWorkerRuntime,
   database: DatabaseClient,
   environment: NodeJS.ProcessEnv,
-  timeoutMs: number,
+  appStoreConnectTimeoutMs: number,
+  googlePlayTimeoutMs: number,
   logger: LanternLogger,
 ): void {
   const registry = new StoreReportCollectorRegistry();
@@ -226,9 +242,40 @@ export function registerStoreReportCollectionCapability(
     }
     return new AppleAppStoreConnectCollector(
       createAppleTokenProvider(secret),
-      timeoutMs,
+      appStoreConnectTimeoutMs,
       fetch,
       logger.child({ component: "apple-app-store-connect" }),
+    );
+  });
+  registry.register(googlePlayConsoleProvider, (connection) => {
+    if (!connection.secretRef)
+      throw new GooglePlayCollectorError(
+        "Google Play connection has no service-account secret reference",
+        "configuration",
+        false,
+      );
+    let secret: string;
+    try {
+      secret = resolveSecret(environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      if (error instanceof SecretResolutionError)
+        throw new GooglePlayCollectorError(
+          "Google Play service-account secret cannot be resolved",
+          "configuration",
+          false,
+          null,
+          undefined,
+          { cause: error },
+        );
+      throw error;
+    }
+    return new GooglePlayCollector(
+      createGooglePlayServiceAccountTokenProvider(secret),
+      googlePlayTimeoutMs,
+      fetch,
+      logger.child({ component: "google-play" }),
     );
   });
   runtime.register(
@@ -288,6 +335,22 @@ function assertUsableConnection(
     if (configuration.stores.appleAppId !== appId)
       throw new NonRetryableAgentError(
         "Apple app does not match the application product pack",
+      );
+  }
+  if (input.provider === googlePlayConsoleProvider) {
+    if (
+      !connection.grantedScopes.includes(googlePlayReportingScope) ||
+      !connection.grantedScopes.includes(googlePlayPublisherScope)
+    )
+      throw new NonRetryableAgentError(
+        "Google Play connection lacks required reporting scopes",
+      );
+    const { packageName } = parseGooglePlayAccountIdentity(
+      connection.accountIdentity,
+    );
+    if (configuration.stores.googlePlayPackage !== packageName)
+      throw new NonRetryableAgentError(
+        "Google Play package does not match the application product pack",
       );
   }
 }
@@ -361,7 +424,7 @@ function measurementIngestion(
     byteSize: Buffer.byteLength(report.rawBody, "utf8"),
     collectedAt: createdAt,
     sourceUpdatedAt: report.sourceUpdatedAt,
-    sensitivity: input.reportKind === "purchases" ? "confidential" : "internal",
+    sensitivity: report.sensitivity,
   });
   const seriesByDigest = new Map<string, MetricSeries>();
   const observationsByKey = new Map<string, MetricObservation>();
@@ -413,7 +476,7 @@ function measurementIngestion(
       key,
       parseCompanyDefinition<MetricObservation>("MetricObservation", {
         id: deterministicUuid(
-          `${artifactId}:${series.id}:${windowStart}:${appleStoreNormalizationRevision}`,
+          `${artifactId}:${series.id}:${windowStart}:${report.normalizationRevision}`,
         ),
         type: "metric_observation",
         schemaVersion: "1.0.0",
@@ -432,7 +495,7 @@ function measurementIngestion(
         identityCoverage: input.coverageConfidence,
         attributionConfidence: input.attributionConfidence,
         rawArtifactId: artifactId,
-        normalizationRevision: appleStoreNormalizationRevision,
+        normalizationRevision: report.normalizationRevision,
         normalizedAt: createdAt,
         freshUntil,
       }),
@@ -494,7 +557,7 @@ function failedCursor(
     coverageCaveat: input.coverageCaveat,
   };
   const kind =
-    error instanceof AppleStoreCollectorError ? error.kind : "unavailable";
+    error instanceof StoreReportCollectorError ? error.kind : "unavailable";
   return createCursor(
     previous,
     run,
