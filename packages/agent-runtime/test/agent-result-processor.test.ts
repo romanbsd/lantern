@@ -83,6 +83,7 @@ describe("AgentResultProcessor", () => {
 
     expect(report).toEqual({
       proposedActions: 2,
+      citedMemories: 0,
       retainedMemories: 1,
       materializedObservations: 1,
       materializedOpportunities: 1,
@@ -284,10 +285,47 @@ describe("AgentResultProcessor", () => {
       companyId: sampleRun().companyId,
       applicationId: sampleRun().applicationId,
       includeCompanyMemory: false,
-      permittedSensitivity: ["public", "internal", "confidential"],
+      permittedSensitivity: ["public", "internal"],
       limit: 20,
       text: "{}",
     });
+  });
+
+  it("rejects memory citations that were not authorized for the run", async () => {
+    const { processor, actions, materializeAgentCandidates } = harness();
+    const result = {
+      ...sampleResult(),
+      memoryCitations: ["66666666-6666-4666-8666-666666666666"],
+    };
+
+    await expect(
+      processor.process(sampleRun(), result, {
+        responseId: "resp-unrecalled-memory",
+        model: "gpt-5-mini",
+        recalledMemoryIds: [],
+      }),
+    ).rejects.toThrow("was not recalled for this run");
+    expect(materializeAgentCandidates).not.toHaveBeenCalled();
+    expect(actions.propose).not.toHaveBeenCalled();
+  });
+
+  it("preserves authorized recalled-memory provenance", async () => {
+    const { processor, materializeAgentCandidates } = harness();
+    const memoryId = "66666666-6666-4666-8666-666666666666";
+    const report = await processor.process(
+      sampleRun(),
+      { ...sampleResult(), memoryCitations: [memoryId] },
+      {
+        responseId: "resp-recalled-memory",
+        model: "gpt-5-mini",
+        recalledMemoryIds: [memoryId],
+      },
+    );
+
+    expect(report.citedMemories).toBe(1);
+    expect(materializeAgentCandidates).toHaveBeenCalledWith(
+      expect.objectContaining({ memoryCitationIds: [memoryId] }),
+    );
   });
 });
 
@@ -295,6 +333,7 @@ function sampleResult(): AgentResult {
   return {
     summary: "Prepared a bounded campaign",
     artifacts: [],
+    memoryCitations: [],
     proposedActions: [
       { capability: "analytics.read", riskClass: 0, request: { range: "7d" } },
       {

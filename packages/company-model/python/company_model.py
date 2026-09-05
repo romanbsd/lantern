@@ -240,6 +240,7 @@ class AgentResult(TypedDict, total=False):
     summary: Required[str]
     artifacts: Required[list[dict[str, JsonValue]]]
     proposedActions: Required[list[dict[str, JsonValue]]]
+    memoryCitations: Required[list[Uuid]]
     memoryCandidates: Required[list[dict[str, JsonValue]]]
     lifecycleCandidates: Required[dict[str, JsonValue]]
 

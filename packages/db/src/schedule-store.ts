@@ -200,8 +200,13 @@ export class PostgresScheduleStore implements RunScheduleStore {
         SELECT schedule.*
           FROM run_schedules schedule
           JOIN applications application ON application.id = schedule.application_id
+          LEFT JOIN application_controls controls ON controls.application_id = schedule.application_id
          WHERE schedule.enabled
            AND application.status = 'active'
+           AND (
+             schedule.template->>'capability' NOT LIKE 'marketing.%'
+             OR controls.model_actions_enabled
+           )
            AND schedule.next_run_at <= ${now}
          ORDER BY schedule.next_run_at, schedule.id
          FOR UPDATE OF schedule SKIP LOCKED
@@ -245,8 +250,13 @@ export class PostgresScheduleStore implements RunScheduleStore {
               ON schedule.application_id = occurrence.application_id
              AND schedule.id = occurrence.schedule_id
             JOIN applications application ON application.id = occurrence.application_id
+            LEFT JOIN application_controls controls ON controls.application_id = occurrence.application_id
            WHERE schedule.enabled
              AND application.status = 'active'
+             AND (
+               schedule.template->>'capability' NOT LIKE 'marketing.%'
+               OR controls.model_actions_enabled
+             )
              AND occurrence.due_at <= ${now}
              AND (
                occurrence.state = 'pending'

@@ -28,6 +28,7 @@ if (!databaseUrl) {
   const applicationId = "15151515-1515-4515-8515-151515151515";
   const otherApplicationId = "16161616-1616-4616-8616-161616161616";
   const evidenceId = "33333333-3333-4333-8333-333333333333";
+  const memoryId = "27272727-2727-4727-8727-272727272727";
   const otherEvidenceId = "44444444-4444-4444-8444-444444444444";
   const agentRunId = "20202020-2020-4020-8020-202020202020";
   const failingAgentRunId = "21212121-2121-4121-8121-212121212121";
@@ -60,6 +61,13 @@ if (!databaseUrl) {
       VALUES
       (${applicationId}, ${evidenceId}, ${companyId}, 'metric', now(), '{"metric":"activation"}', ${"a".repeat(64)}, 0.9, 'internal', ${evidenceId}, 'agent', 'analyst'),
       (${otherApplicationId}, ${otherEvidenceId}, ${companyId}, 'other', now(), '{"metric":"other"}', ${"b".repeat(64)}, 0.8, 'internal', ${otherEvidenceId}, 'agent', 'analyst')`;
+    await sql`INSERT INTO memory_records
+      (id, company_id, application_id, memory_class, scope, scope_id,
+       sensitivity, content, confidence, valid_from, trace_id,
+       created_by_kind, created_by_id)
+      VALUES (${memoryId}, ${companyId}, ${applicationId}, 'semantic',
+        'application', ${applicationId}, 'internal', 'Prior validated pattern',
+        0.8, now(), ${memoryId}, 'agent', 'analyst')`;
     await sql`INSERT INTO agent_runs
       (id, company_id, application_id, role, capability, status, input,
        idempotency_key, trace_id, requested_by_kind, requested_by_id)
@@ -119,6 +127,7 @@ if (!databaseUrl) {
       resultSha256: "c".repeat(64),
       responseId: "resp-lifecycle-1",
       model: "gpt-5-mini",
+      memoryCitationIds: [memoryId],
       observations: [observation],
       opportunities: [opportunity],
       hypotheses: [hypothesis],
@@ -129,6 +138,7 @@ if (!databaseUrl) {
       observationIds: [observation.id],
       opportunityIds: [opportunity.id],
       hypothesisIds: [hypothesis.id],
+      memoryCitationIds: [memoryId],
     });
     await expect(store.materializeAgentCandidates(input)).resolves.toEqual(
       report,
@@ -150,6 +160,13 @@ if (!databaseUrl) {
           WHERE run_id = ${agentRunId}) AS linked_events
     `;
     expect(counts[0]).toEqual({ materializations: "1", linked_events: "3" });
+    const eventPayloads = await sql<Array<{ payload: unknown }>>`
+      SELECT payload FROM company_events WHERE run_id = ${agentRunId}
+    `;
+    expect(eventPayloads).toHaveLength(3);
+    expect(eventPayloads[0]?.payload).toMatchObject({
+      memoryCitationIds: input.memoryCitationIds,
+    });
 
     const missingEvidenceObservation = ObservationSchema.parse({
       ...observation,

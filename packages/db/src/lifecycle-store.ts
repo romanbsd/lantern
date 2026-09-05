@@ -35,6 +35,7 @@ export type AgentLifecycleMaterialization = {
   resultSha256: string;
   responseId: string;
   model: string;
+  memoryCitationIds: readonly string[];
   observations: readonly Observation[];
   opportunities: readonly Opportunity[];
   hypotheses: readonly Hypothesis[];
@@ -44,6 +45,7 @@ export type AgentLifecycleMaterializationReport = {
   observationIds: readonly string[];
   opportunityIds: readonly string[];
   hypothesisIds: readonly string[];
+  memoryCitationIds: readonly string[];
 };
 
 export type ExperimentTransition =
@@ -245,10 +247,18 @@ export class PostgresLifecycleStore implements LifecycleStore {
       observationIds: observations.map((value) => value.id),
       opportunityIds: opportunities.map((value) => value.id),
       hypothesisIds: hypotheses.map((value) => value.id),
+      memoryCitationIds: unique(raw.memoryCitationIds),
     };
 
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
+      await requireIds(
+        tx,
+        "memory_records",
+        raw.applicationId,
+        report.memoryCitationIds,
+        "memory citations",
+      );
       const claimed = await tx<Array<{ run_id: string }>>`
         INSERT INTO agent_lifecycle_materializations
           (application_id, run_id, result_sha256, response_id, model, report)
@@ -308,7 +318,10 @@ export class PostgresLifecycleStore implements LifecycleStore {
           raw.applicationId,
           "observation",
           observation.id,
-          { source: "agent_result" },
+          {
+            source: "agent_result",
+            memoryCitationIds: report.memoryCitationIds,
+          },
           "observation.recorded",
           raw.runId,
         );
@@ -339,7 +352,10 @@ export class PostgresLifecycleStore implements LifecycleStore {
           raw.applicationId,
           "opportunity",
           opportunity.id,
-          { source: "agent_result" },
+          {
+            source: "agent_result",
+            memoryCitationIds: report.memoryCitationIds,
+          },
           "opportunity.recorded",
           raw.runId,
         );
@@ -370,7 +386,10 @@ export class PostgresLifecycleStore implements LifecycleStore {
           raw.applicationId,
           "hypothesis",
           hypothesis.id,
-          { source: "agent_result" },
+          {
+            source: "agent_result",
+            memoryCitationIds: report.memoryCitationIds,
+          },
           "hypothesis.recorded",
           raw.runId,
         );
@@ -543,7 +562,12 @@ async function insertSpecification(
 
 async function requireIds(
   tx: Sql,
-  table: "evidence_records" | "observations" | "opportunities" | "hypotheses",
+  table:
+    | "evidence_records"
+    | "memory_records"
+    | "observations"
+    | "opportunities"
+    | "hypotheses",
   applicationId: string,
   ids: readonly string[],
   label: string,
@@ -554,17 +578,21 @@ async function requireIds(
       ? await tx<
           Array<{ id: string }>
         >`SELECT id FROM evidence_records WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`
-      : table === "observations"
+      : table === "memory_records"
         ? await tx<
             Array<{ id: string }>
-          >`SELECT id FROM observations WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`
-        : table === "opportunities"
+          >`SELECT id FROM memory_records WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`
+        : table === "observations"
           ? await tx<
               Array<{ id: string }>
-            >`SELECT id FROM opportunities WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`
-          : await tx<
-              Array<{ id: string }>
-            >`SELECT id FROM hypotheses WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`;
+            >`SELECT id FROM observations WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`
+          : table === "opportunities"
+            ? await tx<
+                Array<{ id: string }>
+              >`SELECT id FROM opportunities WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`
+            : await tx<
+                Array<{ id: string }>
+              >`SELECT id FROM hypotheses WHERE application_id = ${applicationId} AND id = ANY(${tx.array(requested)}::uuid[])`;
   const found = new Set(rows.map((row) => row.id));
   const missing = requested.filter((id) => !found.has(id));
   if (missing.length > 0) {
@@ -612,7 +640,12 @@ function parseMaterializationReport(
     );
   }
   const report = value as Record<string, unknown>;
-  const keys = ["observationIds", "opportunityIds", "hypothesisIds"] as const;
+  const keys = [
+    "observationIds",
+    "opportunityIds",
+    "hypothesisIds",
+    "memoryCitationIds",
+  ] as const;
   if (
     keys.some(
       (key) =>
@@ -628,6 +661,7 @@ function parseMaterializationReport(
     observationIds: report.observationIds as string[],
     opportunityIds: report.opportunityIds as string[],
     hypothesisIds: report.hypothesisIds as string[],
+    memoryCitationIds: report.memoryCitationIds as string[],
   };
 }
 

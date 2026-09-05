@@ -710,8 +710,8 @@ never treated as deletion.
 
 ### M05-S03 — Opportunity ranking and planning cadence
 
-Status: **in progress; deterministic ranking, audited operator disposition,
-and Payload planning controls delivered and real-PostgreSQL tested**.
+Status: **complete; deterministic ranking, weekly marketing-director cadence,
+audited operator disposition, and authorized memory provenance delivered**.
 
 Build: configurable scoring of evidence quality, impact, confidence, effort,
 fit, risk, and freshness; marketing-director weekly proposals; audited
@@ -746,9 +746,19 @@ writes cross the private signed command boundary and reuse the same operator
 service, validation schemas, planning store, idempotency IDs, and audit path as
 the public operator API; Payload contains no scoring or persistence authority.
 
-Still pending in this slice: the marketing-director weekly proposal run/cadence
-and policy-authorized Mnemon recall with recalled pattern provenance in the
-recommendation.
+Payload can idempotently install a standard Monday 09:00 application-timezone
+opportunity review. The dedicated `marketing.opportunity_review` capability
+uses the large-model tier and produces evidence-backed weekly priorities while
+remaining unable to create experiments or promise budget. The scheduler does
+not lease marketing work while the application's model-action control is off.
+
+Marketing recall is application-scoped and limited to public/internal records.
+Mnemon remains an advisory ranker over authoritative PostgreSQL records. Model
+outputs may cite only IDs actually returned by the authorized recall; unknown
+IDs fail permanently before any lifecycle, memory, or action materialization.
+Accepted citations are preserved in the idempotent lifecycle report and events,
+so recommendations retain inspectable memory provenance without making memory
+authoritative.
 
 ## M06 — Complete marketing organization
 

@@ -13,6 +13,7 @@ import type {
 } from "@lantern/db";
 import type { RunControl } from "../src/routes/runs.js";
 import { createApp } from "../src/app.js";
+import { OperatorCommandService } from "../src/operator-command-service.js";
 
 const trustedOrigin = "https://trusted.example";
 const applicationId = "a1111111-1111-4111-8111-111111111111";
@@ -25,8 +26,12 @@ const operator = {
 
 function harness() {
   let stored: RunSchedule | null = null;
+  let simulateConcurrentCreate = false;
   const createSchedule = vi.fn<RunScheduleStore["create"]>(async (schedule) => {
     stored = schedule;
+    if (simulateConcurrentCreate) {
+      throw Object.assign(new Error("duplicate schedule"), { code: "23505" });
+    }
     return schedule;
   });
   const updateSchedule = vi.fn<RunScheduleStore["update"]>(
@@ -106,10 +111,72 @@ function harness() {
     sessionResolver: async () => operator,
     trustedOrigins: [trustedOrigin],
   });
-  return { app, createRun, createSchedule };
+  const commands = new OperatorCommandService(
+    applications,
+    {} as never,
+    {} as never,
+    async () => undefined,
+    undefined,
+    undefined,
+    runControl,
+    schedules,
+  );
+  return {
+    app,
+    commands,
+    createRun,
+    createSchedule,
+    simulateConcurrentCreate: () => {
+      simulateConcurrentCreate = true;
+    },
+  };
 }
 
 describe("schedule routes", () => {
+  it("installs the weekly opportunity review cadence idempotently", async () => {
+    const { commands, createSchedule } = harness();
+    const command = {
+      type: "opportunity_review_cadence.install" as const,
+      applicationId,
+      input: { requestId: "install-weekly-review-0001" },
+    };
+
+    const first = await commands.execute(command, "operator-1");
+    const replay = await commands.execute(command, "operator-1");
+
+    expect(replay).toEqual(first);
+    expect(createSchedule).toHaveBeenCalledTimes(1);
+    expect(first).toMatchObject({
+      name: "Weekly opportunity review",
+      cronExpression: "0 9 * * 1",
+      timezone: "UTC",
+      template: {
+        role: "marketing-director",
+        capability: "marketing.opportunity_review",
+      },
+    });
+  });
+
+  it("converges on a concurrently installed opportunity review cadence", async () => {
+    const { commands, createSchedule, simulateConcurrentCreate } = harness();
+    simulateConcurrentCreate();
+
+    await expect(
+      commands.execute(
+        {
+          type: "opportunity_review_cadence.install",
+          applicationId,
+          input: { requestId: "concurrent-install-0001" },
+        },
+        "operator-1",
+      ),
+    ).resolves.toMatchObject({
+      name: "Weekly opportunity review",
+      template: { capability: "marketing.opportunity_review" },
+    });
+    expect(createSchedule).toHaveBeenCalledTimes(1);
+  });
+
   it("creates, pauses, resumes, and manually runs a project-scoped schedule", async () => {
     const { app, createRun } = harness();
     const created = await request(app)
