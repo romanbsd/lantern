@@ -67,6 +67,8 @@ function stores() {
   const updateConfiguration = vi.fn(async () => configuration);
   const applications: ApplicationStore = {
     list: async () => [],
+    companyId: async (id) =>
+      id === applicationId ? integrationConnection.companyId : null,
     create,
     updateConfiguration,
     updateControls,
@@ -860,6 +862,75 @@ describe("Payload command boundary", () => {
       expect(refused.status).toBe(409);
     }
     expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("queues a project-scoped competitor source claim with content idempotency", async () => {
+    const state = stores();
+    const { app, record } = application({ stores: state });
+    const input = {
+      competitorName: "Cap Club",
+      productName: "Daily Dose",
+      claim: "The source says users can track daily microdoses.",
+      sourceUrl: "https://competitor.example/features",
+      sourceTitle: "Features",
+      observedAt: "2026-09-05T08:00:00.000Z",
+      sourcePublishedAt: "2026-09-04T08:00:00.000Z",
+      confidence: 0.7,
+      freshnessDays: 30,
+    };
+    const send = () =>
+      request(app)
+        .post("/internal/payload/commands")
+        .set("Authorization", `Bearer ${commandSecret}`)
+        .set("X-Lantern-Service-Id", serviceId)
+        .send({
+          actor: { id: "payload-user:7" },
+          command: { type: "market_claim.queue", applicationId, input },
+        });
+
+    expect((await send()).status).toBe(200);
+    expect((await send()).status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledTimes(2);
+    const first = state.createRun.mock.calls[0]?.[0];
+    const second = state.createRun.mock.calls[1]?.[0];
+    expect(first).toMatchObject({
+      companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      applicationId,
+      capability: "evidence.record.market_claim",
+      role: "customer-researcher",
+      input,
+      requestedBy: { kind: "human", id: "payload-user:7" },
+    });
+    expect(first?.idempotencyKey).toBe(second?.idempotencyKey);
+    expect(first?.idempotencyKey).toMatch(/^market-claim:/);
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: "evidence.market_claim.queued" }),
+    );
+  });
+
+  it("rejects unsafe competitor claim provenance before queueing", async () => {
+    const state = stores();
+    const { app } = application({ stores: state });
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "market_claim.queue",
+          applicationId,
+          input: {
+            competitorName: "Cap Club",
+            claim: "Claim",
+            sourceUrl: "https://competitor.example/features?token=secret",
+            observedAt: "2026-09-05T08:00:00.000Z",
+            confidence: 0.7,
+          },
+        },
+      });
+    expect(response.status).toBe(400);
+    expect(state.createRun).not.toHaveBeenCalled();
   });
 
   it("queues Google Play exports only for the exact bucket, package, and storage scope", async () => {

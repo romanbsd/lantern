@@ -258,6 +258,63 @@ afterEach(() => {
 });
 
 describe("DashboardCommands", () => {
+  it("queues a competitor claim as a sourced, expiring observation", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const { container } = await renderCommands();
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Record competitor source claim"]',
+    )!;
+    changeInput(
+      form.querySelector<HTMLInputElement>("#market-claim-competitor-app-1")!,
+      "Cap Club",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>("#market-claim-product-app-1")!,
+      "Daily Dose",
+    );
+    changeInput(
+      form.querySelector<HTMLTextAreaElement>("#market-claim-text-app-1")!,
+      "The source says users can track daily microdoses.",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>("#market-claim-url-app-1")!,
+      "https://competitor.example/features",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>("#market-claim-title-app-1")!,
+      "Features",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>("#market-claim-observed-app-1")!,
+      "2026-09-05T08:00",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>("#market-claim-published-app-1")!,
+      "2026-09-04T08:00",
+    );
+    await submitForm(form);
+    await waitForCommandCall();
+
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "market_claim.queue",
+      applicationId: "app-1",
+      input: {
+        competitorName: "Cap Club",
+        productName: "Daily Dose",
+        claim: "The source says users can track daily microdoses.",
+        sourceUrl: "https://competitor.example/features",
+        sourceTitle: "Features",
+        observedAt: new Date("2026-09-05T08:00").toISOString(),
+        sourcePublishedAt: new Date("2026-09-04T08:00").toISOString(),
+        confidence: 0.7,
+        freshnessDays: 30,
+      },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
   it("pauses and manually runs a durable schedule", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),

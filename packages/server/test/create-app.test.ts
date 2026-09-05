@@ -380,6 +380,7 @@ describe("createApp", () => {
     let createdInput: CreateApplicationRequest | null = null;
     const applicationStore: ApplicationStore = {
       list: async () => [],
+      companyId: async () => null,
       create: async (input) => {
         createdInput = input;
         return OperatorApplicationSchema.parse({

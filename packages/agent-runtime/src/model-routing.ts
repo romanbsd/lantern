@@ -17,6 +17,7 @@ export type MarketingModelClass = "default" | "large";
 export const evidenceCollectionCapabilities = [
   "evidence.collect.pagespeed",
   "evidence.collect.customer_voice",
+  "evidence.record.market_claim",
   "measurement.collect.ga4",
   "measurement.collect.search_console",
   "measurement.collect.store_reports",

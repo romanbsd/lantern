@@ -41,6 +41,7 @@ import { registerGa4CollectionCapability } from "./ga4-collection.js";
 import { registerSearchConsoleCollectionCapability } from "./search-console-collection.js";
 import { registerStoreReportCollectionCapability } from "./store-report-collection.js";
 import { registerCustomerVoiceCollectionCapability } from "./customer-voice-collection.js";
+import { registerMarketClaimCapability } from "./market-claim.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
 import { ScheduleDispatcher } from "./schedule-dispatcher.js";
@@ -229,6 +230,7 @@ async function main(): Promise<void> {
     config.customerVoiceFeedAllowedHosts,
     logger.child({ component: "customer-voice-collection" }),
   );
+  registerMarketClaimCapability(runtime, database);
   registerIntegrationHealthCapabilities(
     runtime,
     database,

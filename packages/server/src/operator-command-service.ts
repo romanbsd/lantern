@@ -35,6 +35,9 @@ import {
   type CustomerVoiceCollectionInput,
   CustomerVoiceCollectionInputSchema,
   customerVoiceCollectionCapability,
+  type MarketClaimInput,
+  MarketClaimInputSchema,
+  marketClaimCapability,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
   appleAnalyticsReadScope,
@@ -201,6 +204,12 @@ export class OperatorCommandService {
         );
       case "customer_voice_collection.queue":
         return this.queueCustomerVoiceCollection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "market_claim.queue":
+        return this.queueMarketClaim(
           command.applicationId,
           command.input,
           actorId,
@@ -737,6 +746,50 @@ export class OperatorCommandService {
       runId: run.id,
       actor: { kind: "human", id: actorId },
       metadata: { connectionId: connection.id, provider: input.provider },
+    });
+    return run;
+  }
+
+  async queueMarketClaim(
+    rawApplicationId: string,
+    rawInput: MarketClaimInput,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.runControl)
+      throw new Error("Market claim recording is unavailable");
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const input = MarketClaimInputSchema.parse(rawInput);
+    const companyId = await this.applications.companyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+    const requestHash = createHash("sha256")
+      .update(JSON.stringify(input))
+      .digest("hex");
+    const run = await this.runControl.create({
+      companyId,
+      applicationId,
+      role: "customer-researcher",
+      capability: marketClaimCapability,
+      input,
+      recipient: "worker",
+      idempotencyKey: `market-claim:${applicationId}:${requestHash}`,
+      requestedBy: { kind: "human", id: actorId },
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.audit({
+      eventType: "evidence.market_claim.queued",
+      message: "Competitor source claim queued for recording",
+      companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        competitorName: input.competitorName,
+        sourceUrl: input.sourceUrl,
+        requestHash,
+      },
     });
     return run;
   }

@@ -77,6 +77,23 @@ function taggedSql(
 }
 
 describe("PostgresApplicationStore", () => {
+  it("resolves the authoritative company scope for one application", async () => {
+    const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const sql = taggedSql(async (statement, values) => {
+      expect(statement).toContain("select company_id::text");
+      expect(values).toEqual([applicationId]);
+      return [{ company_id: companyId }];
+    });
+    const store = new PostgresApplicationStore(sql);
+
+    await expect(store.companyId(applicationId)).resolves.toBe(companyId);
+    await expect(
+      new PostgresApplicationStore(taggedSql(async () => [])).companyId(
+        applicationId,
+      ),
+    ).resolves.toBeNull();
+  });
+
   it("maps persisted applications to the shared operator contract", async () => {
     const sql = taggedSql(async (statement) => {
       expect(statement).toContain("select p.id::text");
