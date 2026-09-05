@@ -4,6 +4,7 @@ import { parseCompanyDefinition } from "@lantern/company-model";
 import { RunNotFoundError } from "@lantern/db";
 import type { AgentTransport } from "./transport.js";
 import type { AgentRunStore } from "./store.js";
+import { marketingRolePackRegistry } from "./marketing-role-packs.js";
 
 export type CreateRunRequest = {
   companyId: string;
@@ -17,6 +18,7 @@ export type CreateRunRequest = {
   schemaRef: string;
   schemaHash: string;
   parentRunId?: string | null;
+  roleRevision?: string | null;
   traceId?: string;
   causationId?: string | null;
   correlationId?: string | null;
@@ -36,12 +38,13 @@ export class AgentRunCoordinator {
   ) {}
 
   async create(request: CreateRunRequest): Promise<Run> {
+    const roleRevision = resolveRoleRevision(request);
     const existing = await this.store.getByIdempotency(
       request.applicationId,
       request.capability,
       request.idempotencyKey,
     );
-    if (existing) return assertSameRequest(existing, request);
+    if (existing) return assertSameRequest(existing, request, roleRevision);
 
     const now = this.clock().toISOString();
     const runId = this.idFactory();
@@ -68,6 +71,7 @@ export class AgentRunCoordinator {
       output: null,
       error: null,
       parentRunId: request.parentRunId ?? null,
+      roleRevision,
       startedAt: null,
       completedAt: null,
     });
@@ -102,7 +106,7 @@ export class AgentRunCoordinator {
         request.idempotencyKey,
       );
       if (!raced) throw error;
-      return assertSameRequest(raced, request);
+      return assertSameRequest(raced, request, roleRevision);
     }
   }
 
@@ -123,20 +127,41 @@ export class AgentRunCoordinator {
   }
 }
 
-function assertSameRequest(run: Run, request: CreateRunRequest): Run {
+function assertSameRequest(
+  run: Run,
+  request: CreateRunRequest,
+  roleRevision = resolveRoleRevision(request),
+): Run {
   if (
     run.companyId !== request.companyId ||
     run.applicationId !== request.applicationId ||
     run.role !== request.role ||
     run.capability !== request.capability ||
     stableJson(run.input) !== stableJson(request.input) ||
-    run.parentRunId !== (request.parentRunId ?? null)
+    run.parentRunId !== (request.parentRunId ?? null) ||
+    run.roleRevision !== roleRevision
   ) {
     throw new RunIdempotencyConflictError(
       "Run idempotency key resolves to a different request",
     );
   }
   return run;
+}
+
+function resolveRoleRevision(request: CreateRunRequest): string | null {
+  const registeredRevision =
+    marketingRolePackRegistry.findCapability(request.capability)?.revision ??
+    null;
+  if (
+    registeredRevision &&
+    request.roleRevision &&
+    request.roleRevision !== registeredRevision
+  ) {
+    throw new RunIdempotencyConflictError(
+      `Role revision does not match registered capability ${request.capability}`,
+    );
+  }
+  return request.roleRevision ?? registeredRevision;
 }
 
 export function schemaHash(schema: unknown): string {

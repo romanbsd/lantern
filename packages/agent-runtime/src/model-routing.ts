@@ -3,6 +3,8 @@ export const marketingCapabilities = [
   "marketing.strategy",
   "marketing.opportunity_review",
   "marketing.content",
+  "marketing.content.strategy",
+  "marketing.content.produce",
   "marketing.quality",
   "marketing.aso",
   "marketing.lifecycle",
@@ -36,6 +38,7 @@ const largeModelCapabilities = new Set<MarketingCapability>([
   "marketing.strategy",
   "marketing.opportunity_review",
   "marketing.quality",
+  "marketing.content.strategy",
 ]);
 
 export function modelClassForMarketingCapability(

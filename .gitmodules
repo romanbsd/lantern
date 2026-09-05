@@ -2,3 +2,15 @@
 	path = vendor/opensoul
 	url = https://github.com/iamevandrake/opensoul.git
 	branch = main
+[submodule "vendor/brandcrew"]
+	path = vendor/brandcrew
+	url = https://github.com/E-mmanuelM/brandcrew.git
+[submodule "vendor/marketing-agent-os"]
+	path = vendor/marketing-agent-os
+	url = https://github.com/iamwaqargulzar/Marketing-Agent-OS.git
+[submodule "vendor/pulse-cmo"]
+	path = vendor/pulse-cmo
+	url = https://github.com/aruntemme/pulse-cmo.git
+[submodule "vendor/aso-skills"]
+	path = vendor/aso-skills
+	url = https://github.com/Eronred/aso-skills.git

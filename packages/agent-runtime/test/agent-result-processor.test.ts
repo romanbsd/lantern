@@ -334,6 +334,7 @@ function sampleResult(): AgentResult {
     summary: "Prepared a bounded campaign",
     artifacts: [],
     memoryCitations: [],
+    delegationCandidates: [],
     proposedActions: [
       { capability: "analytics.read", riskClass: 0, request: { range: "7d" } },
       {

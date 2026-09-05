@@ -18,6 +18,8 @@ describe("marketing model routing", () => {
       "marketing.strategy": "large",
       "marketing.opportunity_review": "large",
       "marketing.content": "default",
+      "marketing.content.strategy": "large",
+      "marketing.content.produce": "default",
       "marketing.quality": "large",
       "marketing.aso": "default",
       "marketing.lifecycle": "default",

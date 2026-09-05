@@ -919,6 +919,7 @@ export const agentRuns = pgTable(
       .references(() => applications.id, { onDelete: "cascade" }),
     parentRunId: uuid("parent_run_id"),
     role: text("role").notNull(),
+    roleRevision: text("role_revision"),
     capability: text("capability").notNull(),
     status: agentRunStatus("status").notNull().default("queued"),
     input: jsonb("input").notNull(),
@@ -962,7 +963,7 @@ export const agentRuns = pgTable(
       table.status,
       table.createdAt,
     ),
-    index("agent_runs_parent_idx").on(table.parentRunId),
+    index("agent_runs_parent_idx").on(table.applicationId, table.parentRunId),
   ],
 );
 

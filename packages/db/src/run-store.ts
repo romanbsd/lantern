@@ -9,6 +9,7 @@ type RunRow = {
   application_id: string;
   parent_run_id: string | null;
   role: string;
+  role_revision: string | null;
   capability: string;
   status: Run["status"];
   input: unknown;
@@ -64,12 +65,12 @@ export class PostgresRunStore {
       const transaction = rawTransaction as unknown as Sql;
       await transaction`
         INSERT INTO agent_runs (
-          id, company_id, application_id, parent_run_id, role, capability,
+          id, company_id, application_id, parent_run_id, role, role_revision, capability,
           status, input, idempotency_key, trace_id, causation_id,
           correlation_id, requested_by_kind, requested_by_id, created_at
         ) VALUES (
           ${run.id}, ${run.companyId}, ${run.applicationId}, ${run.parentRunId},
-          ${run.role}, ${run.capability}, 'queued',
+          ${run.role}, ${run.roleRevision ?? null}, ${run.capability}, 'queued',
           ${transaction.json(toJsonValue(run.input))}, ${idempotencyKey}, ${run.traceId},
           ${run.causationId}, ${run.correlationId}, ${run.createdBy.kind},
           ${run.createdBy.id}, ${run.createdAt}
@@ -86,7 +87,7 @@ export class PostgresRunStore {
 
   async get(applicationId: string, runId: string): Promise<Run | null> {
     const rows = await this.sql<RunRow[]>`
-      SELECT id, company_id, application_id, parent_run_id, role, capability,
+      SELECT id, company_id, application_id, parent_run_id, role, role_revision, capability,
              status, input, output, error, trace_id, causation_id,
              correlation_id, requested_by_kind, requested_by_id, created_at,
              started_at, completed_at
@@ -102,7 +103,7 @@ export class PostgresRunStore {
     idempotencyKey: string,
   ): Promise<Run | null> {
     const rows = await this.sql<RunRow[]>`
-      SELECT id, company_id, application_id, parent_run_id, role, capability,
+      SELECT id, company_id, application_id, parent_run_id, role, role_revision, capability,
              status, input, output, error, trace_id, causation_id,
              correlation_id, requested_by_kind, requested_by_id, created_at,
              started_at, completed_at
@@ -116,13 +117,29 @@ export class PostgresRunStore {
 
   async getById(runId: string): Promise<Run | null> {
     const rows = await this.sql<RunRow[]>`
-      SELECT id, company_id, application_id, parent_run_id, role, capability,
+      SELECT id, company_id, application_id, parent_run_id, role, role_revision, capability,
              status, input, output, error, trace_id, causation_id,
              correlation_id, requested_by_kind, requested_by_id, created_at,
              started_at, completed_at
         FROM agent_runs WHERE id = ${runId}
     `;
     return rows[0] ? mapRun(rows[0]) : null;
+  }
+
+  async listChildren(
+    applicationId: string,
+    parentRunId: string,
+  ): Promise<Run[]> {
+    const rows = await this.sql<RunRow[]>`
+      SELECT id, company_id, application_id, parent_run_id, role, role_revision, capability,
+             status, input, output, error, trace_id, causation_id,
+             correlation_id, requested_by_kind, requested_by_id, created_at,
+             started_at, completed_at
+        FROM agent_runs
+       WHERE application_id = ${applicationId} AND parent_run_id = ${parentRunId}
+       ORDER BY created_at, id
+    `;
+    return rows.map(mapRun);
   }
 
   async markRunning(runId: string): Promise<Run> {
@@ -160,7 +177,7 @@ export class PostgresRunStore {
            SET status = 'queued', output = NULL, error = NULL, completed_at = NULL
          WHERE id = ${runId} AND status = 'dead_letter'
         RETURNING id, company_id, application_id, parent_run_id, role,
-                  capability, status, input, output, error, trace_id,
+                  role_revision, capability, status, input, output, error, trace_id,
                   causation_id, correlation_id, requested_by_kind,
                   requested_by_id, created_at, started_at, completed_at
       `;
@@ -184,7 +201,7 @@ export class PostgresRunStore {
              status = 'completed', completed_at = now()
        WHERE id = ${runId} AND status IN ('running', 'waiting')
       RETURNING id, company_id, application_id, parent_run_id, role,
-                capability, status, input, output, error, trace_id,
+                role_revision, capability, status, input, output, error, trace_id,
                 causation_id, correlation_id, requested_by_kind,
                 requested_by_id, created_at, started_at, completed_at
     `;
@@ -197,7 +214,7 @@ export class PostgresRunStore {
       UPDATE agent_runs SET output = ${this.sql.json(toJsonValue(output))}
        WHERE id = ${runId} AND status = 'cancelled'
       RETURNING id, company_id, application_id, parent_run_id, role,
-                capability, status, input, output, error, trace_id,
+                role_revision, capability, status, input, output, error, trace_id,
                 causation_id, correlation_id, requested_by_kind,
                 requested_by_id, created_at, started_at, completed_at
     `;
@@ -231,7 +248,7 @@ export class PostgresRunStore {
        WHERE id = ${runId}
          AND status IN ('queued', 'running', 'waiting')
       RETURNING id, company_id, application_id, parent_run_id, role,
-                capability, status, input, output, error, trace_id,
+                role_revision, capability, status, input, output, error, trace_id,
                 causation_id, correlation_id, requested_by_kind,
                 requested_by_id, created_at, started_at, completed_at
     `;
@@ -302,7 +319,7 @@ export class PostgresRunStore {
              attempt_count = attempt_count + ${changes.incrementAttempt ? 1 : 0}
        WHERE id = ${runId} AND status = ANY(${this.sql.array([...allowed])}::agent_run_status[])
       RETURNING id, company_id, application_id, parent_run_id, role,
-                capability, status, input, output, error, trace_id,
+                role_revision, capability, status, input, output, error, trace_id,
                 causation_id, correlation_id, requested_by_kind,
                 requested_by_id, created_at, started_at, completed_at
     `;
@@ -317,7 +334,7 @@ export class PostgresRunStore {
 
   private async requireRun(runId: string): Promise<Run> {
     const rows = await this.sql<RunRow[]>`
-      SELECT id, company_id, application_id, parent_run_id, role, capability,
+      SELECT id, company_id, application_id, parent_run_id, role, role_revision, capability,
              status, input, output, error, trace_id, causation_id,
              correlation_id, requested_by_kind, requested_by_id, created_at,
              started_at, completed_at
@@ -365,6 +382,7 @@ function mapRun(row: RunRow): Run {
     correlationId: row.correlation_id,
     provenance: [],
     role: row.role,
+    roleRevision: row.role_revision,
     capability: row.capability,
     status: row.status,
     input: row.input,

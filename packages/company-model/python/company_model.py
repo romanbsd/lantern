@@ -186,6 +186,7 @@ class Run(TypedDict, total=False):
     output: NotRequired[JsonValue]
     error: NotRequired[JsonValue | None]
     parentRunId: Required[Uuid | None]
+    roleRevision: NotRequired[str | None]
     startedAt: Required[str | None]
     completedAt: Required[str | None]
 
@@ -240,6 +241,7 @@ class AgentResult(TypedDict, total=False):
     summary: Required[str]
     artifacts: Required[list[dict[str, JsonValue]]]
     proposedActions: Required[list[dict[str, JsonValue]]]
+    delegationCandidates: Required[list[dict[str, JsonValue]]]
     memoryCitations: Required[list[Uuid]]
     memoryCandidates: Required[list[dict[str, JsonValue]]]
     lifecycleCandidates: Required[dict[str, JsonValue]]

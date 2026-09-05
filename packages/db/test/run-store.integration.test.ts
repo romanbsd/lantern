@@ -88,6 +88,47 @@ if (!databaseUrl) {
     await expect(store.getById(rolledBack.id)).resolves.toBeNull();
   });
 
+  it("lists only application-scoped child runs with their pinned role revision", async () => {
+    const parent = {
+      ...sampleRun("12121212-aaaa-4121-8121-121212121212"),
+      roleRevision: "director-revision",
+    };
+    const child = {
+      ...sampleRun("13131313-aaaa-4131-8131-131313131313"),
+      parentRunId: parent.id,
+      role: "researcher",
+      roleRevision: "researcher-revision",
+      capability: "marketing.research",
+    };
+    await store.createQueued(
+      parent,
+      commandFor(parent),
+      "parent-run",
+      async () => parent.id,
+    );
+    await store.createQueued(
+      child,
+      commandFor(child),
+      "child-run",
+      async () => child.id,
+    );
+
+    await expect(
+      store.listChildren(applicationId, parent.id),
+    ).resolves.toMatchObject([
+      {
+        id: child.id,
+        parentRunId: parent.id,
+        applicationId,
+        roleRevision: "researcher-revision",
+        status: "queued",
+      },
+    ]);
+    await expect(
+      store.listChildren("14141414-aaaa-4141-8141-141414141414", parent.id),
+    ).resolves.toEqual([]);
+  });
+
   it("supports crash redelivery, retry, waiting, ordered messages, and completion", async () => {
     const run = sampleRun("33333333-aaaa-4333-8333-333333333333");
     await store.createQueued(

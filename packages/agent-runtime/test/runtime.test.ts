@@ -4,6 +4,7 @@ import type { Sql } from "postgres";
 import {
   AgentRunCoordinator,
   AgentWorkerRuntime,
+  marketingRolePackRegistry,
   schemaHash,
   type AgentJobHandler,
   type AgentExecutionContext,
@@ -88,6 +89,18 @@ class MemoryRunStore implements AgentRunStore {
   }
   async getById(id: string) {
     return this.run?.id === id ? this.run : null;
+  }
+  async listChildren(application: string, parentRunId: string) {
+    return this.run?.applicationId === application &&
+      this.run.parentRunId === parentRunId
+      ? [this.run]
+      : [];
+  }
+  async listChildren(application: string, parentId: string) {
+    return this.run?.applicationId === application &&
+      this.run.parentRunId === parentId
+      ? [this.run]
+      : [];
   }
   async markRunning(id: string) {
     return this.transition(id, "running", {
@@ -216,6 +229,10 @@ describe("agent run coordinator", () => {
     const first = await coordinator.create(request);
     const second = await coordinator.create(request);
     expect(second.id).toBe(first.id);
+    expect(first.roleRevision).toBe(
+      marketingRolePackRegistry.requireCapability("marketing.strategy")
+        .revision,
+    );
     expect(transport.enqueued).toHaveLength(1);
     await expect(
       coordinator.create({ ...request, input: { objective: "Different" } }),
