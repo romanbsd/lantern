@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  CustomerVoiceFeedSensor,
   CustomerVoiceSensorError,
   GooglePlayReviewSensor,
   createGooglePlayServiceAccountTokenProvider,
@@ -20,6 +21,8 @@ import {
   CustomerVoiceEvidenceContentSchema,
   CustomerVoicePageSchema,
   customerVoiceCollectionCapability,
+  customerVoiceFeedProvider,
+  customerVoiceFeedReadScope,
   googlePlayConsoleProvider,
   googlePlayPublisherScope,
   parseGooglePlayAccountIdentity,
@@ -58,28 +61,40 @@ type CustomerVoiceStore = {
 
 type RegisteredCustomerVoiceSensor = Omit<
   CustomerVoiceSensor,
-  "officialApi"
+  "sourceAuthority"
 > & {
-  readonly officialApi: boolean;
+  readonly sourceAuthority: "official_api" | "first_party_export";
 };
+
+type CustomerVoiceCollectionInput = ReturnType<
+  typeof CustomerVoiceCollectionInputSchema.parse
+>;
 
 export class CustomerVoiceSensorRegistry {
   private readonly sensors = new Map<
     CustomerVoiceProvider,
-    (connection: IntegrationConnection) => RegisteredCustomerVoiceSensor
+    (
+      connection: IntegrationConnection,
+      input: CustomerVoiceCollectionInput,
+    ) => RegisteredCustomerVoiceSensor
   >();
   register(
     provider: CustomerVoiceProvider,
     factory: (
       connection: IntegrationConnection,
+      input: CustomerVoiceCollectionInput,
     ) => RegisteredCustomerVoiceSensor,
   ): void {
     if (this.sensors.has(provider))
       throw new Error(`Customer voice sensor already registered: ${provider}`);
     this.sensors.set(provider, factory);
   }
-  resolve(provider: CustomerVoiceProvider, connection: IntegrationConnection) {
-    return this.sensors.get(provider)?.(connection);
+  resolve(
+    provider: CustomerVoiceProvider,
+    connection: IntegrationConnection,
+    input: CustomerVoiceCollectionInput,
+  ) {
+    return this.sensors.get(provider)?.(connection, input);
   }
 }
 
@@ -100,17 +115,37 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
     const configuration =
       ApplicationConfigurationSchema.parse(rawConfiguration);
     assertUsableConnection(connection, run.applicationId, configuration, input);
-    const sensor = dependencies.sensors.resolve(input.provider, connection);
+    const sensor = dependencies.sensors.resolve(
+      input.provider,
+      connection,
+      input,
+    );
     if (!sensor)
       throw new NonRetryableAgentError(
-        `No approved official sensor is registered for ${input.provider}`,
+        `No approved customer voice sensor is registered for ${input.provider}`,
       );
-    if (!sensor.officialApi)
+    const expectedAuthority =
+      input.provider === googlePlayConsoleProvider
+        ? "official_api"
+        : "first_party_export";
+    if (sensor.sourceAuthority !== expectedAuthority)
       throw new NonRetryableAgentError(
-        `Customer voice sensor for ${input.provider} is not an approved official API`,
+        `Customer voice sensor for ${input.provider} has an unapproved source authority`,
       );
-    assertTermsReference(sensor.termsReference);
-    const stream = `customer_voice.app_reviews.${connection.id}`;
+    const termsReference =
+      sensor.termsReference ??
+      (input.provider === customerVoiceFeedProvider
+        ? input.termsReference
+        : null);
+    assertTermsReference(termsReference);
+    if (
+      input.provider === customerVoiceFeedProvider &&
+      sensor.sourceKind !== input.sourceKind
+    )
+      throw new NonRetryableAgentError(
+        "Customer voice feed kind does not match the request",
+      );
+    const stream = `customer_voice.${sensor.sourceKind}.${connection.id}`;
     const previous = await dependencies.store.getCursor(
       run.applicationId,
       input.provider,
@@ -165,6 +200,8 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
               stream,
               page,
               item,
+              sensor.sourceKind,
+              termsReference,
               externalKeySha256,
               attemptedAt,
             ),
@@ -233,7 +270,9 @@ export function registerCustomerVoiceCollectionCapability(
   runtime: AgentWorkerRuntime,
   database: DatabaseClient,
   environment: NodeJS.ProcessEnv,
-  timeoutMs: number,
+  googlePlayTimeoutMs: number,
+  feedTimeoutMs: number,
+  feedAllowedHosts: readonly string[],
   logger: LanternLogger,
 ): void {
   const registry = new CustomerVoiceSensorRegistry();
@@ -260,9 +299,46 @@ export function registerCustomerVoiceCollectionCapability(
     }
     return new GooglePlayReviewSensor(
       createGooglePlayServiceAccountTokenProvider(secret),
-      timeoutMs,
+      googlePlayTimeoutMs,
       fetch,
       logger.child({ component: "google-play-reviews" }),
+    );
+  });
+  registry.register(customerVoiceFeedProvider, (connection, input) => {
+    if (input.provider !== customerVoiceFeedProvider)
+      throw new CustomerVoiceSensorError(
+        "Customer voice feed received the wrong input contract",
+        false,
+      );
+    if (!connection.secretRef)
+      throw new CustomerVoiceSensorError(
+        "Customer voice feed connection has no bearer-token secret reference",
+        false,
+      );
+    let token: string;
+    try {
+      token = resolveSecret(environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      if (error instanceof SecretResolutionError)
+        throw new CustomerVoiceSensorError(
+          "Customer voice feed bearer token cannot be resolved",
+          false,
+          undefined,
+          { cause: error },
+        );
+      throw error;
+    }
+    return new CustomerVoiceFeedSensor(
+      connection.accountIdentity,
+      token,
+      input.sourceKind,
+      input.termsReference,
+      feedAllowedHosts,
+      feedTimeoutMs,
+      fetch,
+      logger.child({ component: "customer-voice-feed" }),
     );
   });
   runtime.register(
@@ -288,6 +364,8 @@ function itemState(
   stream: string,
   page: CustomerVoicePage,
   item: CustomerVoicePage["items"][number],
+  sourceKind: RegisteredCustomerVoiceSensor["sourceKind"],
+  termsReference: string,
   externalKeySha256: string,
   seenAt: Date,
 ): CustomerVoiceItemState {
@@ -298,7 +376,7 @@ function itemState(
   const content = CustomerVoiceEvidenceContentSchema.parse({
     kind: "customer_voice",
     schemaVersion: "1.0.0",
-    sourceKind: "app_review",
+    sourceKind,
     provider: input.provider,
     externalKeySha256,
     lifecycle: item.deleted ? "deleted" : "active",
@@ -314,10 +392,23 @@ function itemState(
   const provenance: readonly Provenance[] = [
     {
       kind: "upstream",
-      source: `${input.provider}:reviews.list`,
+      source:
+        input.provider === googlePlayConsoleProvider
+          ? `${input.provider}:reviews.list`
+          : `${input.provider}:page`,
       observedAt: seenAt.toISOString(),
       contentSha256: page.responseSha256,
-      revision: "reviews-v3",
+      revision:
+        input.provider === googlePlayConsoleProvider
+          ? "reviews-v3"
+          : "lantern-customer-voice-feed-v1",
+    },
+    {
+      kind: "tool",
+      source: `terms:${termsReference}`,
+      observedAt: seenAt.toISOString(),
+      contentSha256: sha256(termsReference),
+      revision: "reference-only",
     },
   ];
   const evidence = parseCompanyDefinition<Evidence>("Evidence", {
@@ -332,7 +423,7 @@ function itemState(
     causationId: run.id,
     correlationId: run.correlationId,
     provenance,
-    source: `customer_voice:${input.provider}:app_review`,
+    source: `customer_voice:${input.provider}:${sourceKind}`,
     observedAt: item.occurredAt,
     content,
     contentSha256: canonicalSha256(content),
@@ -384,17 +475,28 @@ function assertUsableConnection(
     throw new NonRetryableAgentError(
       "Customer voice collection is not granted by the connection",
     );
-  if (!connection.grantedScopes.includes(googlePlayPublisherScope))
-    throw new NonRetryableAgentError(
-      "Google Play connection lacks its publisher read scope",
-    );
-  if (
-    configuration.stores.googlePlayPackage !==
-    parseGooglePlayAccountIdentity(connection.accountIdentity).packageName
-  )
-    throw new NonRetryableAgentError(
-      "Google Play package does not match the application product pack",
-    );
+  if (input.provider === googlePlayConsoleProvider) {
+    if (!connection.grantedScopes.includes(googlePlayPublisherScope))
+      throw new NonRetryableAgentError(
+        "Google Play connection lacks its publisher read scope",
+      );
+    if (
+      configuration.stores.googlePlayPackage !==
+      parseGooglePlayAccountIdentity(connection.accountIdentity).packageName
+    )
+      throw new NonRetryableAgentError(
+        "Google Play package does not match the application product pack",
+      );
+  } else {
+    if (!connection.grantedScopes.includes(customerVoiceFeedReadScope))
+      throw new NonRetryableAgentError(
+        "Customer voice feed connection lacks its read scope",
+      );
+    if (!connection.secretRef)
+      throw new NonRetryableAgentError(
+        "Customer voice feed connection lacks its bearer-token secret reference",
+      );
+  }
 }
 
 function assertPage(
@@ -408,9 +510,10 @@ function assertPage(
     );
 }
 
-function assertTermsReference(raw: string): void {
+function assertTermsReference(raw: string | null): asserts raw is string {
   let url: URL;
   try {
+    if (!raw) throw new Error("missing terms reference");
     url = new URL(raw);
   } catch {
     throw new NonRetryableAgentError(

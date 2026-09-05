@@ -647,6 +647,77 @@ describe("DashboardCommands", () => {
     });
   });
 
+  it("queues a configured first-party feedback feed without a false health action", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const connectionId = "e4545454-4545-4454-8454-454545454545";
+    const endpoint = "https://feedback.example.com/lantern/v1/customer-voice";
+    const feedSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      applications: snapshot.applications.map((application, index) =>
+        index === 0
+          ? {
+              ...application,
+              integrationConnections: [
+                {
+                  id: connectionId,
+                  scope: "application",
+                  provider: "customer-voice-feed",
+                  displayName: "Spore feedback feed",
+                  accountIdentity: endpoint,
+                  secretRef: "SPORE_FEEDBACK_FEED_TOKEN",
+                  enabled: true,
+                  healthStatus: "unchecked",
+                  lastCheckedAt: null,
+                },
+              ],
+            }
+          : application,
+      ),
+    };
+    const { container } = await renderCommands(feedSnapshot);
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Collect customer voice for Spore feedback feed"]',
+    )!;
+    changeSelect(
+      form.querySelector<HTMLSelectElement>(
+        `#customer-voice-kind-${connectionId}`,
+      )!,
+      "support_summary",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>(
+        `#customer-voice-terms-${connectionId}`,
+      )!,
+      "https://feedback.example.com/privacy",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>(
+        `#customer-voice-sensitive-${connectionId}`,
+      )!,
+      "diagnosis",
+    );
+    await submitForm(form);
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      type: "customer_voice_collection.queue",
+      applicationId: "app-1",
+      input: {
+        provider: "customer-voice-feed",
+        expectedAccountIdentity: endpoint,
+        sourceKind: "support_summary",
+        termsReference: "https://feedback.example.com/privacy",
+        sensitiveTerms: ["diagnosis"],
+      },
+    });
+    expect(
+      Array.from(container.querySelectorAll("button")).some(
+        (button) => button.textContent === "Check health",
+      ),
+    ).toBe(false);
+  });
+
   it("queues Google Play earnings export with the exact bucket and package binding", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),

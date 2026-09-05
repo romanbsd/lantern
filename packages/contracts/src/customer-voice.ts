@@ -7,35 +7,74 @@ import {
 
 export const customerVoiceCollectionCapability =
   "evidence.collect.customer_voice";
+export const customerVoiceFeedProvider = "customer-voice-feed";
+export const customerVoiceFeedReadScope = "customer_voice.feed.read";
 
-export const CustomerVoiceProviderSchema = z.enum([googlePlayConsoleProvider]);
+export const CustomerVoiceProviderSchema = z.enum([
+  googlePlayConsoleProvider,
+  customerVoiceFeedProvider,
+]);
 
-export const CustomerVoiceCollectionInputSchema = z
-  .object({
-    connectionId: z.uuid(),
-    provider: CustomerVoiceProviderSchema,
-    expectedAccountIdentity: GooglePlayAccountIdentitySchema,
-    pageSize: z.number().int().min(1).max(100).default(100),
-    pageLimit: z.number().int().min(1).max(20).default(5),
-    itemLimit: z.number().int().min(1).max(1_000).default(500),
-    freshnessHours: z.number().int().min(1).max(168).default(24),
-    sensitiveTerms: z
-      .array(z.string().trim().min(2).max(100))
-      .max(100)
-      .default([]),
-  })
-  .strict();
+export const CustomerVoiceSourceKindSchema = z.enum([
+  "app_review",
+  "feedback",
+  "support_summary",
+  "competitor_claim",
+]);
+
+export const CustomerVoiceFeedUrlSchema = z
+  .url()
+  .max(500)
+  .superRefine((raw, context) => {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password || url.hash) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "Customer voice feed URLs must be credential-free HTTPS URLs without fragments",
+      });
+    }
+  });
+
+const collectionBounds = {
+  connectionId: z.uuid(),
+  pageSize: z.number().int().min(1).max(100).default(100),
+  pageLimit: z.number().int().min(1).max(20).default(5),
+  itemLimit: z.number().int().min(1).max(1_000).default(500),
+  freshnessHours: z.number().int().min(1).max(168).default(24),
+  sensitiveTerms: z
+    .array(z.string().trim().min(2).max(100))
+    .max(100)
+    .default([]),
+};
+
+export const CustomerVoiceCollectionInputSchema = z.discriminatedUnion(
+  "provider",
+  [
+    z
+      .object({
+        ...collectionBounds,
+        provider: z.literal(googlePlayConsoleProvider),
+        expectedAccountIdentity: GooglePlayAccountIdentitySchema,
+      })
+      .strict(),
+    z
+      .object({
+        ...collectionBounds,
+        provider: z.literal(customerVoiceFeedProvider),
+        expectedAccountIdentity: CustomerVoiceFeedUrlSchema,
+        sourceKind: z.enum(["feedback", "support_summary"]),
+        termsReference: CustomerVoiceFeedUrlSchema,
+      })
+      .strict(),
+  ],
+);
 
 export const CustomerVoiceEvidenceContentSchema = z
   .object({
     kind: z.literal("customer_voice"),
     schemaVersion: z.literal("1.0.0"),
-    sourceKind: z.enum([
-      "app_review",
-      "feedback",
-      "support_summary",
-      "competitor_claim",
-    ]),
+    sourceKind: CustomerVoiceSourceKindSchema,
     provider: z.string().min(1).max(100),
     externalKeySha256: z.string().regex(/^[a-f0-9]{64}$/),
     lifecycle: z.enum(["active", "deleted"]),
@@ -67,6 +106,13 @@ export const CustomerVoiceSensorItemSchema = z
   })
   .strict()
   .superRefine((value, context) => {
+    if (value.updatedAt < value.occurredAt) {
+      context.addIssue({
+        code: "custom",
+        path: ["updatedAt"],
+        message: "Customer voice updates cannot predate their observation",
+      });
+    }
     if (
       value.deleted &&
       (value.text !== null || value.rating !== null || value.locale !== null)
@@ -90,5 +136,8 @@ export const CustomerVoicePageSchema = z
 
 export type CustomerVoiceSensorItem = z.infer<
   typeof CustomerVoiceSensorItemSchema
+>;
+export type CustomerVoiceSourceKind = z.infer<
+  typeof CustomerVoiceSourceKindSchema
 >;
 export type CustomerVoicePage = z.infer<typeof CustomerVoicePageSchema>;

@@ -91,6 +91,43 @@ Google reviews are not treated as deletions because the API provides no
 trustworthy tombstone. Raw review response bodies are deliberately not retained;
 the evidence provenance keeps a response digest without preserving customer PII.
 
+First-party feedback and support systems can use the same capability through a
+`customer-voice-feed` connection. Set its application-scoped `accountIdentity`
+to the exact HTTPS feed endpoint, grant only `customer_voice.feed.read`, set
+`secretRef` to a worker-only bearer token environment variable (or its `_FILE`
+form), and add the endpoint's exact hostname to
+`LANTERN_CUSTOMER_VOICE_FEED_ALLOWED_HOSTS`. Redirects, wildcard hosts, IP
+literals, localhost, embedded credentials, and endpoint aliases are rejected.
+The collection input must select `feedback` or `support_summary` and cite a
+credential-free HTTPS terms/policy URL.
+
+The endpoint receives bounded `limit` and optional opaque `cursor` query
+parameters and returns `application/vnd.lantern.customer-voice.v1+json`:
+
+```json
+{
+  "schemaVersion": "1.0.0",
+  "items": [
+    {
+      "externalId": "feedback-123",
+      "occurredAt": "2026-09-05T09:00:00Z",
+      "updatedAt": "2026-09-05T09:00:00Z",
+      "deleted": false,
+      "rating": 4,
+      "locale": "en",
+      "text": "Sanitized source text"
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+The feed must provide stable identifiers, source timestamps for corrections,
+and explicit tombstones for deletions; absence is never interpreted as
+deletion. Lantern streams at most 512 KiB per page, accepts at most 100 items,
+redacts before persistence, and retains only sanitized immutable evidence plus
+a response digest. `LANTERN_CUSTOMER_VOICE_FEED_TIMEOUT_MS` defaults to 30000.
+
 Google Play monthly exports use a separate application-scoped
 `google-play-cloud-storage` connection with identity
 `buckets/<pubsite_prod_rev_bucket>/applications/<android-package-name>` and

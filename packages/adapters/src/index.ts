@@ -5,6 +5,7 @@ export * from "./google-play.js";
 export * from "./google-play-cloud-storage.js";
 export * from "./google-auth.js";
 export * from "./customer-voice.js";
+export * from "./customer-voice-feed.js";
 export * from "./ga4.js";
 export * from "./manifest.js";
 export * from "./pagespeed.js";

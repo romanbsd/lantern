@@ -291,6 +291,7 @@ describe("store report measurement capability", () => {
         platforms: ["android"],
         stores: { appleAppId: null, googlePlayPackage: "com.example.spore" },
       }),
+      now: () => new Date("2026-09-04T06:00:00Z"),
     });
 
     await execute({

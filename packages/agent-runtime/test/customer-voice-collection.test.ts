@@ -13,6 +13,10 @@ import {
   CustomerVoiceSensorRegistry,
   createCustomerVoiceCollectionHandler,
 } from "../src/customer-voice-collection.js";
+import {
+  customerVoiceFeedProvider,
+  customerVoiceFeedReadScope,
+} from "@lantern/contracts";
 import { isNonRetryableAgentError } from "../src/execution-error.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
@@ -162,7 +166,7 @@ describe("customer voice collection", () => {
     }
     await expect(
       handler(memoryStore([]), collectPage, connection, {
-        officialApi: false,
+        sourceAuthority: "first_party_export",
       })(context()),
     ).rejects.toSatisfy(isNonRetryableAgentError);
     expect(collectPage).not.toHaveBeenCalled();
@@ -225,6 +229,86 @@ describe("customer voice collection", () => {
       handler(memoryStore([]), permanentFailure)(context()),
     ).rejects.toThrow("permanent provider rejection");
   });
+
+  it("records configured support summaries through the same privacy boundary", async () => {
+    const persisted: CustomerVoiceItemState[] = [];
+    const store = memoryStore(persisted);
+    const endpoint = "https://support.example.com/lantern/v1/customer-voice";
+    const collectPage = vi
+      .fn<CustomerVoiceSensor["collectPage"]>()
+      .mockResolvedValue({
+        provider: customerVoiceFeedProvider,
+        accountIdentity: endpoint,
+        items: [
+          activeItem("ticket-summary-1", "Contact me at private@example.com"),
+        ],
+        nextCursor: null,
+        responseSha256: "e".repeat(64),
+      });
+    const execute = handler(
+      store,
+      collectPage,
+      {
+        ...connection,
+        provider: customerVoiceFeedProvider,
+        accountIdentity: endpoint,
+        secretRef: "SUPPORT_FEED_TOKEN",
+        grantedScopes: [customerVoiceFeedReadScope],
+      },
+      {
+        provider: customerVoiceFeedProvider,
+        sourceAuthority: "first_party_export",
+        sourceKind: "support_summary",
+        termsReference: null,
+      },
+    );
+    await expect(execute(feedContext(endpoint))).resolves.toMatchObject({
+      stream: `customer_voice.support_summary.${connectionId}`,
+      changedCount: 1,
+    });
+    expect(persisted[0]?.evidence.content).toMatchObject({
+      sourceKind: "support_summary",
+      text: "Contact me at [redacted:email]",
+      untrusted: true,
+    });
+    expect(persisted[0]?.evidence.provenance).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          source: "terms:https://support.example.com/privacy",
+        }),
+      ]),
+    );
+  });
+
+  it("rejects a feed without its narrow scope or bearer secret before collection", async () => {
+    const endpoint = "https://support.example.com/lantern/v1/customer-voice";
+    for (const selectedConnection of [
+      {
+        ...connection,
+        provider: customerVoiceFeedProvider,
+        accountIdentity: endpoint,
+        secretRef: null,
+        grantedScopes: [customerVoiceFeedReadScope],
+      },
+      {
+        ...connection,
+        provider: customerVoiceFeedProvider,
+        accountIdentity: endpoint,
+        secretRef: "SUPPORT_FEED_TOKEN",
+        grantedScopes: [],
+      },
+    ]) {
+      const collectPage = vi.fn<CustomerVoiceSensor["collectPage"]>();
+      await expect(
+        handler(memoryStore([]), collectPage, selectedConnection, {
+          provider: customerVoiceFeedProvider,
+          sourceAuthority: "first_party_export",
+          sourceKind: "feedback",
+        })(feedContext(endpoint)),
+      ).rejects.toSatisfy(isNonRetryableAgentError);
+      expect(collectPage).not.toHaveBeenCalled();
+    }
+  });
 });
 
 function handler(
@@ -233,17 +317,24 @@ function handler(
   selectedConnection: IntegrationConnection | null = connection,
   options: {
     configuredPackage?: string;
-    officialApi?: boolean;
+    provider?: "google-play-console" | "customer-voice-feed";
     registerSensor?: boolean;
-    termsReference?: string;
+    sourceAuthority?: "official_api" | "first_party_export";
+    sourceKind?: "app_review" | "feedback" | "support_summary";
+    termsReference?: string | null;
   } = {},
 ) {
   const sensors = new CustomerVoiceSensorRegistry();
+  const provider = options.provider ?? "google-play-console";
   if (options.registerSensor !== false)
-    sensors.register("google-play-console", () => ({
-      provider: "google-play-console",
-      officialApi: options.officialApi ?? true,
-      termsReference: options.termsReference ?? "https://example.test/terms",
+    sensors.register(provider, () => ({
+      provider,
+      sourceAuthority: options.sourceAuthority ?? "official_api",
+      sourceKind: options.sourceKind ?? "app_review",
+      termsReference:
+        options.termsReference === undefined
+          ? "https://example.test/terms"
+          : options.termsReference,
       collectPage,
     }));
   return createCustomerVoiceCollectionHandler({
@@ -275,6 +366,28 @@ function handler(
     }),
     now: () => new Date("2026-09-04T06:00:00Z"),
   });
+}
+
+function feedContext(endpoint: string) {
+  const base = context();
+  return {
+    ...base,
+    run: {
+      ...base.run,
+      input: {
+        connectionId,
+        provider: customerVoiceFeedProvider,
+        expectedAccountIdentity: endpoint,
+        sourceKind: "support_summary",
+        termsReference: "https://support.example.com/privacy",
+        pageSize: 100,
+        pageLimit: 5,
+        itemLimit: 500,
+        freshnessHours: 24,
+        sensitiveTerms: [],
+      },
+    },
+  };
 }
 
 function memoryStore(persisted: CustomerVoiceItemState[]) {

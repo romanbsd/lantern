@@ -35,6 +35,8 @@ import {
   type CustomerVoiceCollectionInput,
   CustomerVoiceCollectionInputSchema,
   customerVoiceCollectionCapability,
+  customerVoiceFeedProvider,
+  customerVoiceFeedReadScope,
   appleAnalyticsReadScope,
   appleAppStoreConnectProvider,
   googlePlayPublisherScope,
@@ -704,7 +706,10 @@ export class OperatorCommandService {
       !connection.enabled ||
       !connection.capabilities.includes(customerVoiceCollectionCapability) ||
       connection.accountIdentity !== input.expectedAccountIdentity ||
-      !connection.grantedScopes.includes(googlePlayPublisherScope)
+      (input.provider === customerVoiceFeedProvider
+        ? !connection.grantedScopes.includes(customerVoiceFeedReadScope) ||
+          !connection.secretRef
+        : !connection.grantedScopes.includes(googlePlayPublisherScope))
     ) {
       throw new IntegrationConnectionStateError(
         "Connection cannot collect application-scoped customer voice",

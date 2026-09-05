@@ -17,6 +17,8 @@ import {
   googlePlayCloudStorageReadScope,
   googlePlayPublisherScope,
   googlePlayReportingScope,
+  customerVoiceFeedProvider,
+  customerVoiceFeedReadScope,
   type ApplicationId,
   type CustomerVoiceCollectionInput,
   type Ga4CollectionInput,
@@ -924,14 +926,16 @@ function IntegrationConnectionControls({
           </p>
           <p>Secret source: {connection.secretRef ?? "none"}</p>
           <div className="dashboard-snapshot__button-row">
-            <button
-              type="button"
-              className="dashboard-snapshot__button"
-              disabled={!connection.enabled || status.kind === "loading"}
-              onClick={() => void command(connection.id, "check")}
-            >
-              Check health
-            </button>
+            {connection.provider !== customerVoiceFeedProvider ? (
+              <button
+                type="button"
+                className="dashboard-snapshot__button"
+                disabled={!connection.enabled || status.kind === "loading"}
+                onClick={() => void command(connection.id, "check")}
+              >
+                Check health
+              </button>
+            ) : null}
             <button
               type="button"
               className="dashboard-snapshot__button"
@@ -966,7 +970,8 @@ function IntegrationConnectionControls({
               connection={connection}
             />
           ) : null}
-          {connection.provider === googlePlayConsoleProvider ? (
+          {connection.provider === googlePlayConsoleProvider ||
+          connection.provider === customerVoiceFeedProvider ? (
             <CustomerVoiceCollectionControls
               applicationId={application.id}
               connection={connection}
@@ -998,6 +1003,7 @@ function IntegrationConnectionControls({
           <option value={appleAppStoreConnectProvider} />
           <option value={googlePlayConsoleProvider} />
           <option value={googlePlayCloudStorageProvider} />
+          <option value={customerVoiceFeedProvider} />
         </datalist>
         {formLabel("Display name", `integration-name-${application.id}`)}
         <input
@@ -1125,6 +1131,15 @@ function integrationProviderDefaults(
       secretRef: "LANTERN_GOOGLE_PLAY_EXPORT_SERVICE_ACCOUNT_JSON",
       capabilities: ["measurement.collect.store_reports"],
       grantedScopes: [googlePlayCloudStorageReadScope],
+      applicationOnly: true,
+    };
+  if (provider === customerVoiceFeedProvider)
+    return {
+      displayName: "Customer voice feed",
+      accountIdentity: "https://feedback.example.com/lantern/v1/customer-voice",
+      secretRef: "LANTERN_CUSTOMER_VOICE_FEED_TOKEN",
+      capabilities: ["evidence.collect.customer_voice"],
+      grantedScopes: [customerVoiceFeedReadScope],
       applicationOnly: true,
     };
   return {
@@ -1610,6 +1625,10 @@ function CustomerVoiceCollectionControls({
 }) {
   const router = useRouter();
   const [sensitiveTerms, setSensitiveTerms] = useState("");
+  const [sourceKind, setSourceKind] = useState<"feedback" | "support_summary">(
+    "feedback",
+  );
+  const [termsReference, setTermsReference] = useState("");
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
   async function collect(event: FormEvent<HTMLFormElement>) {
@@ -1622,9 +1641,8 @@ function CustomerVoiceCollectionControls({
           .filter(Boolean),
       ),
     ];
-    const input: CustomerVoiceCollectionInput = {
+    const common = {
       connectionId: asIntegrationConnectionId(connection.id),
-      provider: googlePlayConsoleProvider,
       expectedAccountIdentity: connection.accountIdentity,
       pageSize: 100,
       pageLimit: 5,
@@ -1632,6 +1650,15 @@ function CustomerVoiceCollectionControls({
       freshnessHours: 24,
       sensitiveTerms: terms,
     };
+    const input: CustomerVoiceCollectionInput =
+      connection.provider === customerVoiceFeedProvider
+        ? {
+            ...common,
+            provider: customerVoiceFeedProvider,
+            sourceKind,
+            termsReference: termsReference.trim(),
+          }
+        : { ...common, provider: googlePlayConsoleProvider };
     const ok = await executeCommand(
       {
         type: "customer_voice_collection.queue",
@@ -1649,7 +1676,43 @@ function CustomerVoiceCollectionControls({
       className="dashboard-snapshot__command-form"
       aria-label={`Collect customer voice for ${connection.displayName}`}
     >
-      <strong>Collect privacy-minimized app reviews</strong>
+      <strong>
+        {connection.provider === customerVoiceFeedProvider
+          ? "Collect privacy-minimized customer voice feed"
+          : "Collect privacy-minimized app reviews"}
+      </strong>
+      {connection.provider === customerVoiceFeedProvider ? (
+        <>
+          {formLabel(
+            "Feed content kind",
+            `customer-voice-kind-${connection.id}`,
+          )}
+          <select
+            id={`customer-voice-kind-${connection.id}`}
+            value={sourceKind}
+            onChange={(event) =>
+              setSourceKind(
+                event.target.value as "feedback" | "support_summary",
+              )
+            }
+          >
+            <option value="feedback">Feedback</option>
+            <option value="support_summary">Support summary</option>
+          </select>
+          {formLabel(
+            "Provider terms or data-processing reference",
+            `customer-voice-terms-${connection.id}`,
+          )}
+          <input
+            id={`customer-voice-terms-${connection.id}`}
+            type="url"
+            value={termsReference}
+            onChange={(event) => setTermsReference(event.target.value)}
+            placeholder="https://provider.example/terms"
+            required
+          />
+        </>
+      ) : null}
       {formLabel(
         "Additional sensitive terms (comma-separated)",
         `customer-voice-sensitive-${connection.id}`,
@@ -1665,7 +1728,9 @@ function CustomerVoiceCollectionControls({
         className="dashboard-snapshot__button"
         disabled={!connection.enabled || status.kind === "loading"}
       >
-        Queue app review collection
+        {connection.provider === customerVoiceFeedProvider
+          ? "Queue feed collection"
+          : "Queue app review collection"}
       </button>
       <p role="status" aria-live="polite">
         {status.kind === "success" || status.kind === "error"

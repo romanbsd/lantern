@@ -632,8 +632,8 @@ hard-coded core default.
 
 ### M05-S02 — Voice-of-customer and market evidence
 
-Status: **in progress; generic foundation and Google Play app reviews
-implemented and real-PostgreSQL tested**.
+Status: **in progress; generic foundation, Google Play app reviews, and the
+configured first-party feedback/support feed implemented**.
 
 Build: generic paginated sensor port with official/terms constraints, cursors,
 quality, and provenance; ingest app reviews first, then configured feedback or
@@ -661,10 +661,23 @@ PII/health redaction, cross-application refusal, cursor cycles, pagination,
 corrections, stale versions, and tombstones; real PostgreSQL proves migration,
 version selection, deletion filtering, and cursor persistence.
 
-Still pending in this slice: configured feedback and support-summary adapters,
-competitor claims as separately typed observations, operator redaction/deletion
-requests, and a real Google Play service smoke test. Google Play does not emit
-reliable review-deletion tombstones, so absence is never treated as deletion.
+The configured `customer-voice-feed` adapter now binds one application-scoped
+connection to an exact allowlisted HTTPS endpoint and worker-only bearer
+secret. It requires the narrow `customer_voice.feed.read` scope, rejects
+redirects and endpoint aliases, enforces a streamed 512 KiB/100-item page
+ceiling, and accepts only `feedback` or `support_summary` records in the
+Lantern-owned versioned schema. Provider timestamps and explicit tombstones
+feed the existing immutable correction lifecycle; a credential-free HTTPS
+terms reference is retained as provenance. Unit and command/UI tests cover the
+happy path, project/provider/scope/secret mismatches, unsafe URLs, malformed or
+oversized responses, timeout and retry classification, and redaction before
+persistence. Real-service verification remains pending.
+
+Still pending in this slice: a source-side adapter for each selected feedback
+or support product, competitor claims as separately typed observations,
+operator redaction/deletion requests, and real Google Play/feed smoke tests.
+Google Play does not emit reliable review-deletion tombstones, so absence is
+never treated as deletion.
 
 ### M05-S03 — Opportunity ranking and planning cadence
 
@@ -1114,7 +1127,9 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 M01 through M05-S01 are delivered at the levels stated above; the production
 OpenSoul fork/deployment deviation is documented in M03-S03 and live store
-credentials remain outstanding. M05-S02 is next. Eve adoption begins in
+credentials remain outstanding. M05-S02 is in progress: its Google Play review
+and configured first-party feedback/support paths are implemented, while
+competitor claims and data-subject operations remain. Eve adoption begins in
 M06-S01a after voice-of-customer intake produces bounded durable work; XMPP
 remains a later bridge, not a prerequisite.
 

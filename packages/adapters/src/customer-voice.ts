@@ -5,6 +5,7 @@ import {
   type CustomerVoicePage,
   type CustomerVoiceProvider,
   type CustomerVoiceSensorItem,
+  type CustomerVoiceSourceKind,
 } from "@lantern/contracts";
 import type { LanternLogger } from "@lantern/observability";
 import { z } from "zod";
@@ -18,8 +19,9 @@ export type CustomerVoicePageRequest = {
 
 export interface CustomerVoiceSensor {
   readonly provider: CustomerVoiceProvider;
-  readonly officialApi: boolean;
-  readonly termsReference: string;
+  readonly sourceAuthority: "official_api" | "first_party_export";
+  readonly sourceKind: CustomerVoiceSourceKind;
+  readonly termsReference: string | null;
   collectPage(request: CustomerVoicePageRequest): Promise<CustomerVoicePage>;
 }
 
@@ -79,7 +81,8 @@ const MAX_RESPONSE_BYTES = 512 * 1_024;
 
 export class GooglePlayReviewSensor implements CustomerVoiceSensor {
   readonly provider = googlePlayConsoleProvider;
-  readonly officialApi = true as const;
+  readonly sourceAuthority = "official_api" as const;
+  readonly sourceKind = "app_review" as const;
   readonly termsReference =
     "https://developers.google.com/android-publisher/terms";
 
@@ -107,7 +110,10 @@ export class GooglePlayReviewSensor implements CustomerVoiceSensor {
         headers: { authorization: `Bearer ${token}` },
         signal: controller.signal,
       });
-      const body = await boundedBody(response);
+      const body = await readBoundedCustomerVoiceBody(
+        response,
+        "Google Play reviews response exceeded the byte limit",
+      );
       if (!response.ok) {
         throw new CustomerVoiceSensorError(
           `Google Play reviews request failed with status ${String(response.status)}`,
@@ -173,12 +179,24 @@ export class GooglePlayReviewSensor implements CustomerVoiceSensor {
   }
 }
 
-async function boundedBody(response: Response): Promise<string> {
-  const body = await response.text();
-  if (Buffer.byteLength(body, "utf8") > MAX_RESPONSE_BYTES)
-    throw new CustomerVoiceSensorError(
-      "Google Play reviews response exceeded the byte limit",
-      false,
-    );
-  return body;
+export async function readBoundedCustomerVoiceBody(
+  response: Response,
+  limitMessage: string,
+): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let byteCount = 0;
+  let body = "";
+  let chunk = await reader.read();
+  while (!chunk.done) {
+    byteCount += chunk.value.byteLength;
+    if (byteCount > MAX_RESPONSE_BYTES) {
+      await reader.cancel();
+      throw new CustomerVoiceSensorError(limitMessage, false);
+    }
+    body += decoder.decode(chunk.value, { stream: true });
+    chunk = await reader.read();
+  }
+  return body + decoder.decode();
 }

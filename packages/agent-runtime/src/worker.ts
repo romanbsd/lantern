@@ -225,6 +225,8 @@ async function main(): Promise<void> {
     database,
     environment,
     config.googlePlayTimeoutMs,
+    config.customerVoiceFeedTimeoutMs,
+    config.customerVoiceFeedAllowedHosts,
     logger.child({ component: "customer-voice-collection" }),
   );
   registerIntegrationHealthCapabilities(
