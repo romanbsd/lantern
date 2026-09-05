@@ -1,6 +1,7 @@
 export const marketingCapabilities = [
   "marketing.research",
   "marketing.strategy",
+  "marketing.opportunity_review",
   "marketing.content",
   "marketing.quality",
   "marketing.aso",
@@ -33,6 +34,7 @@ export const knownCapabilities = [
 
 const largeModelCapabilities = new Set<MarketingCapability>([
   "marketing.strategy",
+  "marketing.opportunity_review",
   "marketing.quality",
 ]);
 

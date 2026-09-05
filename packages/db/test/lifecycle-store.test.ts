@@ -237,6 +237,7 @@ describe("PostgresLifecycleStore", () => {
       resultSha256: "a".repeat(64),
       responseId: "resp-1",
       model: "gpt-5-mini",
+      memoryCitationIds: [],
       observations: [observation],
       opportunities: [opportunity],
       hypotheses: [hypothesis],
@@ -246,6 +247,7 @@ describe("PostgresLifecycleStore", () => {
       observationIds: [observationId],
       opportunityIds: [opportunityId],
       hypothesisIds: [hypothesisId],
+      memoryCitationIds: [],
     });
     expect(statements).toEqual(
       expect.arrayContaining([
@@ -262,6 +264,7 @@ describe("PostgresLifecycleStore", () => {
       observationIds: [observationId],
       opportunityIds: [opportunityId],
       hypothesisIds: [hypothesisId],
+      memoryCitationIds: [],
     };
     const input = {
       applicationId,
@@ -269,6 +272,7 @@ describe("PostgresLifecycleStore", () => {
       resultSha256: "a".repeat(64),
       responseId: "resp-1",
       model: "gpt-5-mini",
+      memoryCitationIds: [],
       observations: [observation],
       opportunities: [opportunity],
       hypotheses: [hypothesis],
@@ -315,6 +319,19 @@ describe("PostgresLifecycleStore", () => {
 
   it("rejects missing application-scoped parents and invalid experiment starts", async () => {
     const missing = new PostgresLifecycleStore(fakeSql({ foundIds: [] }).sql);
+    await expect(
+      missing.materializeAgentCandidates({
+        applicationId,
+        runId: "99999999-9999-4999-8999-999999999999",
+        resultSha256: "a".repeat(64),
+        responseId: "resp-missing-memory",
+        model: "gpt-5-mini",
+        memoryCitationIds: ["77777777-7777-4777-8777-777777777777"],
+        observations: [],
+        opportunities: [],
+        hypotheses: [],
+      }),
+    ).rejects.toThrow("Missing memory citations in application");
     await expect(missing.createObservation(observation)).rejects.toBeInstanceOf(
       LifecycleReferenceError,
     );

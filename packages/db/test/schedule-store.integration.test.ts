@@ -41,6 +41,8 @@ if (!databaseUrl) {
     await sql`INSERT INTO applications
       (id, company_id, slug, name, status, default_monthly_budget_micros)
       VALUES (${applicationId}, ${companyId}, 'scheduled-app', 'Scheduled App', 'active', 1000000)`;
+    await sql`INSERT INTO application_controls (application_id, model_actions_enabled)
+      VALUES (${applicationId}, true)`;
     store = new PostgresScheduleStore(sql);
     sql2 = postgres(databaseUrl, { max: 1, prepare: false });
     await sql2.unsafe(`SET search_path TO ${quote(schema)}, public`);
@@ -149,5 +151,42 @@ if (!databaseUrl) {
         10,
       ),
     ).resolves.toEqual([]);
+  });
+
+  it("does not lease marketing work while model actions are disabled", async () => {
+    await sql`UPDATE applications SET status = 'active' WHERE id = ${applicationId}`;
+    await sql`UPDATE run_schedules
+      SET template = ${sql.json({
+        role: "marketing-director",
+        capability: "marketing.opportunity_review",
+        recipient: "worker",
+        input: {},
+        schemaRef: "urn:lantern:test",
+        schemaHash: "a".repeat(64),
+      })}, next_scheduled_at = '2026-01-01T00:07:00.000Z',
+          next_run_at = '2026-01-01T00:07:00.000Z'
+      WHERE application_id = ${applicationId} AND id = ${scheduleId}`;
+    await sql`UPDATE application_controls SET model_actions_enabled = false
+      WHERE application_id = ${applicationId}`;
+
+    await expect(
+      store.claimDue(
+        new Date("2026-01-01T00:10:00.000Z"),
+        "worker-disabled",
+        60_000,
+        10,
+      ),
+    ).resolves.toEqual([]);
+
+    await sql`UPDATE application_controls SET model_actions_enabled = true
+      WHERE application_id = ${applicationId}`;
+    await expect(
+      store.claimDue(
+        new Date("2026-01-01T00:10:00.000Z"),
+        "worker-enabled",
+        60_000,
+        10,
+      ),
+    ).resolves.not.toEqual([]);
   });
 }

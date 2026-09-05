@@ -286,6 +286,25 @@ afterEach(() => {
 });
 
 describe("DashboardCommands", () => {
+  it("installs the standard weekly opportunity review cadence", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const { container } = await renderCommands();
+    const button = container.querySelector<HTMLButtonElement>(
+      '[data-command="install-opportunity-review-app-1"]',
+    );
+    expect(button).not.toBeNull();
+    await clickButton(button!);
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "opportunity_review_cadence.install",
+      applicationId: "app-1",
+      input: { requestId: expect.any(String) as string },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
   it("submits an idempotent customer voice privacy request", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),

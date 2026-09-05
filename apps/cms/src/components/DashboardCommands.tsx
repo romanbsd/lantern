@@ -772,6 +772,21 @@ function ScheduleControls({
 }) {
   const router = useRouter();
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const opportunityReview = application.schedules.find(
+    (schedule) => schedule.capability === "marketing.opportunity_review",
+  );
+
+  async function installOpportunityReview() {
+    const ok = await executeCommand(
+      {
+        type: "opportunity_review_cadence.install",
+        applicationId: asApplicationId(application.id),
+        input: { requestId: crypto.randomUUID() },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
 
   async function setEnabled(
     schedule: DashboardSnapshot["applications"][number]["schedules"][number],
@@ -809,6 +824,17 @@ function ScheduleControls({
       aria-label="Application schedules"
     >
       <h5>Schedules</h5>
+      {!opportunityReview ? (
+        <button
+          type="button"
+          className="dashboard-snapshot__button"
+          data-command={`install-opportunity-review-${application.id}`}
+          disabled={status.kind === "loading"}
+          onClick={() => void installOpportunityReview()}
+        >
+          Install weekly opportunity review
+        </button>
+      ) : null}
       {application.schedules.length === 0 ? (
         <p className="dashboard-snapshot__muted">No schedules configured.</p>
       ) : (

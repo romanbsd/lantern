@@ -417,8 +417,12 @@ latest evaluations with citations, and latest dispositions. Its mutation forms
 send project-scoped, idempotent commands through the private signed boundary;
 both HTTP entry points converge on `OperatorCommandService`, so validation,
 store mutation, and audit attribution are not duplicated in Payload. The
-system does not yet schedule marketing-director proposals or hydrate authorized
-Mnemon patterns.
+dashboard can install one standard weekly `marketing.opportunity_review`
+schedule per application. That large-tier marketing-director run receives only
+authorized application memory and public/internal evidence. A result may cite
+only memory IDs present in that run's recall; deterministic validation rejects
+invented or cross-scope citations before materialization, and accepted IDs are
+stored with lifecycle events and the run's idempotent materialization report.
 
 ## Unified measurement
 
@@ -571,8 +575,10 @@ The occurrence key is `(application_id, schedule_id, scheduled_at)`. Lease
 expiry makes worker crashes recoverable; the run idempotency key closes the
 smaller crash window after enqueue but before occurrence acknowledgement.
 `latest`, `skip`, and bounded `catch_up` policies prevent unbounded work after
-downtime. Application lifecycle state is rechecked while claiming, so paused
-or retired applications produce no new claims. An occurrence leased just
+downtime. Application lifecycle and model-action controls are rechecked in
+both occurrence-generation and lease queries, so paused/retired applications
+produce no new claims and marketing schedules remain dormant while model work
+is disabled. An occurrence leased just
 before a lifecycle transition can still enqueue and remains fully auditable;
 pausing an application is not an atomic cancellation of already claimed work.
 Payload and the authenticated API provide optimistic updates, pause/resume,

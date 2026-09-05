@@ -281,6 +281,7 @@ export interface AgentResult {
     riskClass: number;
     request: JsonValue;
   }[];
+  memoryCitations: readonly Uuid[];
   memoryCandidates: readonly {
     memoryClass:
       "episodic" | "semantic" | "procedural" | "decision" | "directive";

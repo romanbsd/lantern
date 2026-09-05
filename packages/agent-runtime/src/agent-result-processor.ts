@@ -29,6 +29,7 @@ import { deterministicUuid } from "./deterministic-id.js";
 
 export type AgentResultProcessingReport = {
   proposedActions: number;
+  citedMemories: number;
   retainedMemories: number;
   materializedObservations: number;
   materializedOpportunities: number;
@@ -59,7 +60,7 @@ export class AgentResultProcessor {
       companyId: run.companyId,
       applicationId: run.applicationId,
       includeCompanyMemory: false,
-      permittedSensitivity: ["public", "internal", "confidential"],
+      permittedSensitivity: ["public", "internal"],
       limit: 20,
       text: JSON.stringify(run.input).slice(0, 8_000),
     });
@@ -68,7 +69,11 @@ export class AgentResultProcessor {
   async process(
     run: Run,
     rawResult: AgentResult,
-    source: { responseId: string; model: string },
+    source: {
+      responseId: string;
+      model: string;
+      recalledMemoryIds?: readonly string[];
+    },
   ): Promise<AgentResultProcessingReport> {
     const now = this.clock().toISOString();
     let result: AgentResult;
@@ -85,6 +90,14 @@ export class AgentResultProcessor {
       );
     }
     const resultSha256 = canonicalSha256(result);
+    const authorizedMemoryIds = new Set(source.recalledMemoryIds ?? []);
+    for (const memoryId of result.memoryCitations) {
+      if (!authorizedMemoryIds.has(memoryId)) {
+        throw new NonRetryableAgentError(
+          `Agent cited memory ${memoryId} that was not recalled for this run`,
+        );
+      }
+    }
     const provenance: readonly Provenance[] = [
       {
         kind: "model",
@@ -143,6 +156,7 @@ export class AgentResultProcessor {
         resultSha256,
         responseId: source.responseId,
         model: source.model,
+        memoryCitationIds: result.memoryCitations,
         ...lifecycle,
       });
       for (const memory of memories) await this.memory.retain(memory);
@@ -185,6 +199,7 @@ export class AgentResultProcessor {
       }
       return {
         proposedActions: result.proposedActions.length,
+        citedMemories: result.memoryCitations.length,
         retainedMemories: memories.length,
         materializedObservations: lifecycleReport.observationIds.length,
         materializedOpportunities: lifecycleReport.opportunityIds.length,

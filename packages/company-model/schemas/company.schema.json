@@ -647,6 +647,7 @@
         "summary",
         "artifacts",
         "proposedActions",
+        "memoryCitations",
         "memoryCandidates",
         "lifecycleCandidates"
       ],
@@ -683,6 +684,12 @@
               "request": {}
             }
           }
+        },
+        "memoryCitations": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/Uuid" }
         },
         "memoryCandidates": {
           "type": "array",

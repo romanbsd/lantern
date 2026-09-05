@@ -250,6 +250,12 @@ export class OperatorCommandService {
           command.input,
           actorId,
         );
+      case "opportunity_review_cadence.install":
+        return this.installOpportunityReviewCadence(
+          command.applicationId,
+          command.input.requestId,
+          actorId,
+        );
       case "schedule.update":
         return this.updateSchedule(
           command.applicationId,
@@ -409,6 +415,70 @@ export class OperatorCommandService {
         scheduleId: schedule.id,
         capability: schedule.template.capability,
       },
+    });
+    return schedule;
+  }
+
+  async installOpportunityReviewCadence(
+    applicationId: string,
+    requestId: string,
+    actorId: string,
+  ): Promise<RunSchedule> {
+    const application = await this.requireApplication(applicationId);
+    const existing = (await this.scheduleStore().list(applicationId)).find(
+      (schedule) =>
+        schedule.template.capability === "marketing.opportunity_review",
+    );
+    if (existing) return existing;
+
+    let schedule: RunSchedule;
+    try {
+      schedule = await this.createSchedule(
+        applicationId,
+        {
+          name: "Weekly opportunity review",
+          cronExpression: "0 9 * * 1",
+          timezone: application.timezone,
+          jitterSeconds: 900,
+          misfirePolicy: "latest",
+          misfireGraceSeconds: 14_400,
+          maxCatchUpRuns: 1,
+          enabled: true,
+          template: {
+            role: "marketing-director",
+            capability: "marketing.opportunity_review",
+            recipient: "worker",
+            input: {
+              objective:
+                "Review current opportunities and propose evidence-backed weekly accept, reject, defer, stop, continue, and scale priorities.",
+              memoryPolicy:
+                "Use recalled application memory only as advisory context; authoritative current evidence wins conflicts.",
+            },
+            schemaRef: CompanySchemaId,
+            schemaHash: schemaHash(companySchemaDocument()),
+          },
+        },
+        actorId,
+      );
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      const concurrentlyCreated = (
+        await this.scheduleStore().list(applicationId)
+      ).find(
+        (candidate) =>
+          candidate.name === "Weekly opportunity review" &&
+          candidate.template.capability === "marketing.opportunity_review",
+      );
+      if (!concurrentlyCreated) throw error;
+      return concurrentlyCreated;
+    }
+    await this.audit({
+      eventType: "opportunity_review_cadence.installed",
+      message: "Weekly opportunity review cadence installed",
+      companyId: schedule.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: { requestId, scheduleId: schedule.id },
     });
     return schedule;
   }
@@ -1169,4 +1239,13 @@ function missingApplication(applicationId: string): ApplicationNotFoundError {
 
 function assertKnownCapability(capability: string): void {
   z.enum(knownCapabilities).parse(capability);
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "23505"
+  );
 }

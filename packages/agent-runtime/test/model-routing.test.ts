@@ -16,6 +16,7 @@ describe("marketing model routing", () => {
     ).toEqual({
       "marketing.research": "default",
       "marketing.strategy": "large",
+      "marketing.opportunity_review": "large",
       "marketing.content": "default",
       "marketing.quality": "large",
       "marketing.aso": "default",

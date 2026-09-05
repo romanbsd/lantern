@@ -164,6 +164,11 @@ describe("PostgresScheduleStore", () => {
         statement.includes("INSERT INTO schedule_occurrences"),
       ),
     ).toHaveLength(1);
+    expect(
+      statements.filter((statement) =>
+        statement.includes("controls.model_actions_enabled"),
+      ),
+    ).toHaveLength(2);
     const occurrence = claimed[0];
     if (!occurrence) throw new Error("expected a claimed occurrence");
     await expect(
