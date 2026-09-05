@@ -710,8 +710,8 @@ never treated as deletion.
 
 ### M05-S03 — Opportunity ranking and planning cadence
 
-Status: **in progress; deterministic ranking and audited operator disposition
-substrate delivered and real-PostgreSQL tested**.
+Status: **in progress; deterministic ranking, audited operator disposition,
+and Payload planning controls delivered and real-PostgreSQL tested**.
 
 Build: configurable scoring of evidence quality, impact, confidence, effort,
 fit, risk, and freshness; marketing-director weekly proposals; audited
@@ -738,9 +738,17 @@ audit events preserve the action trail. Focused unit and route tests plus a
 disposable PostgreSQL suite prove scoring, half-life behavior, citations,
 policy versioning, replay conflicts, project isolation, and refusal behavior.
 
-Still pending in this slice: Payload planning controls, the marketing-director
-weekly proposal run/cadence, and policy-authorized Mnemon recall with recalled
-pattern provenance in the recommendation.
+Payload now batch-loads each application's policy, complete opportunity
+specification, latest evaluation, citations, and latest disposition through its
+SELECT-only Lantern connection. Authenticated operators can configure weights,
+evaluate impact/effort/fit, and record accept/reject/defer decisions. These
+writes cross the private signed command boundary and reuse the same operator
+service, validation schemas, planning store, idempotency IDs, and audit path as
+the public operator API; Payload contains no scoring or persistence authority.
+
+Still pending in this slice: the marketing-director weekly proposal run/cadence
+and policy-authorized Mnemon recall with recalled pattern provenance in the
+recommendation.
 
 ## M06 — Complete marketing organization
 

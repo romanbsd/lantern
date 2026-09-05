@@ -98,6 +98,7 @@ const baselineSnapshot: DashboardSnapshot = {
         publishedAssets: 3,
         publications: 3,
       },
+      opportunityPlanning: { policy: null, rankings: [] },
       lifecycle: {
         observations: 6,
         opportunities: 4,
@@ -168,6 +169,7 @@ const baselineSnapshot: DashboardSnapshot = {
         publishedAssets: 0,
         publications: 0,
       },
+      opportunityPlanning: { policy: null, rankings: [] },
       lastActivityAt: null,
       integrationConnections: [],
       schedules: [],

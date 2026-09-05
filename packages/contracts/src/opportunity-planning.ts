@@ -6,6 +6,7 @@ import {
   ObservationIdSchema,
   OpportunityIdSchema,
 } from "./identifiers.js";
+import { OpportunitySchema } from "./experiments.js";
 
 const UnitIntervalSchema = z.number().min(0).max(1);
 
@@ -121,9 +122,37 @@ export type OpportunityDisposition = z.infer<
   typeof OpportunityDispositionSchema
 >;
 
+export const OpportunityRankingPolicyRequestSchema = z
+  .object({
+    requestId: z.uuid(),
+    weights: OpportunityRankingWeightsSchema,
+  })
+  .strict();
+export type OpportunityRankingPolicyRequest = z.infer<
+  typeof OpportunityRankingPolicyRequestSchema
+>;
+
+export const OpportunityRankingEvaluationRequestSchema =
+  OpportunityAssessmentSchema.extend({ requestId: z.uuid() }).strict();
+export type OpportunityRankingEvaluationRequest = z.infer<
+  typeof OpportunityRankingEvaluationRequestSchema
+>;
+
+export const OpportunityDispositionRequestSchema = z
+  .object({
+    requestId: z.uuid(),
+    status: OpportunityDispositionStatusSchema,
+    reason: z.string().trim().min(1).max(2_000),
+  })
+  .strict();
+export type OpportunityDispositionRequest = z.infer<
+  typeof OpportunityDispositionRequestSchema
+>;
+
 export const RankedOpportunitySchema = z
   .object({
     opportunityId: OpportunityIdSchema,
+    opportunity: OpportunitySchema,
     evaluation: OpportunityRankingEvaluationSchema.nullable(),
     disposition: OpportunityDispositionSchema.nullable(),
   })

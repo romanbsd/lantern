@@ -231,7 +231,11 @@ evidence, preserve the weights and derived dimensions used for the score, and
 use caller request IDs for safe replay. Operator accept/reject/defer decisions
 are appended with the authenticated actor and a mandatory reason. These APIs
 are the authoritative planning boundary; weekly agent proposals, Mnemon recall,
-and Payload planning controls are not wired yet.
+and recalled-pattern provenance are not wired yet. Payload's dashboard now
+shows each application's ranked opportunities, evidence citations, and current
+decision. Its controls configure the versioned weights, submit normalized
+impact/effort/fit assessments, and record accept/reject/defer reasons through
+the same private signed command boundary as other operator mutations.
 Evidence records retain bounded canonical JSON as well as its verified digest,
 and recent application evidence is passed to marketing agents only as untrusted
 context. See [the evidence collection plan](docs/authoritative-evidence-collection-plan.md).

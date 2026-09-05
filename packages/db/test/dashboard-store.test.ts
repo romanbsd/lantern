@@ -7,6 +7,12 @@ describe("PostgresDashboardStore", () => {
     const calls: unknown[][] = [];
     const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
       calls.push(values);
+      if (strings.join("").includes("opportunity_ranking_policies")) {
+        return Promise.resolve([]);
+      }
+      if (strings.join("").includes("o.specification AS opportunity")) {
+        return Promise.resolve([]);
+      }
       if (strings.join("").includes("AS approval_kind")) {
         return Promise.resolve([
           {

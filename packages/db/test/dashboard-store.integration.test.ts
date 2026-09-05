@@ -9,6 +9,7 @@ import {
 import { PostgresApplicationStore } from "../src/application-store.js";
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
 import { PostgresOperationalAlertStore } from "../src/operational-alert-store.js";
+import { PostgresOpportunityPlanningStore } from "../src/opportunity-planning-store.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -132,9 +133,38 @@ if (!databaseUrl) {
       'external_action.failed', 'lantern-worker', 'Provider rejected the request',
       ${companyId}, ${applicationId}, ${runId}, 'human', 'payload-user:7')`;
     await sql`INSERT INTO observations (application_id, id, observed_at, specification)
-      VALUES (${applicationId}, '14141414-1414-4414-8414-141414141414', now(), '{}')`;
+      VALUES (${applicationId}, '14141414-1414-4414-8414-141414141414', now(), ${sql.json(
+        {
+          id: "14141414-1414-4414-8414-141414141414",
+          applicationId,
+          observedAt: "2026-09-05T08:00:00.000Z",
+          sourceType: "operator",
+          statement: "New users need clearer first-week guidance.",
+          evidenceIds: ["99999999-9999-4999-8999-999999999999"],
+          confidence: 0.8,
+        },
+      )})`;
+    await sql`INSERT INTO observation_evidence
+      (application_id, observation_id, evidence_id)
+      VALUES (${applicationId}, '14141414-1414-4414-8414-141414141414',
+        '99999999-9999-4999-8999-999999999999')`;
     await sql`INSERT INTO opportunities (application_id, id, observed_at, specification)
-      VALUES (${applicationId}, '15151515-1515-4515-8515-151515151515', now(), '{}')`;
+      VALUES (${applicationId}, '15151515-1515-4515-8515-151515151515', now(), ${sql.json(
+        {
+          id: "15151515-1515-4515-8515-151515151515",
+          applicationId,
+          observedAt: "2026-09-05T08:30:00.000Z",
+          observationIds: ["14141414-1414-4414-8414-141414141414"],
+          audience: "New growers",
+          topic: "First-week guidance",
+          whyNow: "Recent evidence identifies onboarding confusion.",
+          productConnection: "The application already owns onboarding.",
+          suggestedHypothesis: "Guided onboarding improves activation.",
+          estimatedHalfLifeDays: 30,
+          confidence: 0.8,
+          risk: "low",
+        },
+      )})`;
     await sql`INSERT INTO opportunity_observations
       (application_id, opportunity_id, observation_id)
       VALUES (${applicationId}, '15151515-1515-4515-8515-151515151515',
@@ -150,6 +180,45 @@ if (!databaseUrl) {
       VALUES (${applicationId}, '17171717-1717-4717-8717-171717171717',
         '16161616-1616-4616-8616-161616161616', 'Short onboarding', 'won',
         ${sql.json({ learning: "Activation improved without harming retention." })})`;
+    const planning = new PostgresOpportunityPlanningStore(sql);
+    await planning.configurePolicy(
+      applicationId,
+      {
+        evidenceQuality: 2,
+        impact: 4,
+        confidence: 2,
+        effort: 1,
+        fit: 3,
+        risk: 2,
+        freshness: 1,
+      },
+      {
+        id: "payload-user:7",
+        requestId: "18181818-1818-4818-8818-181818181818",
+      },
+      "2026-09-05T09:00:00.000Z",
+    );
+    await planning.evaluate(
+      applicationId,
+      "15151515-1515-4515-8515-151515151515",
+      { impact: 0.9, effort: 0.3, fit: 0.8 },
+      {
+        id: "payload-user:7",
+        requestId: "19191919-1919-4919-8919-191919191919",
+      },
+      "2026-09-05T09:01:00.000Z",
+    );
+    await planning.recordDisposition(
+      applicationId,
+      "15151515-1515-4515-8515-151515151515",
+      "accepted",
+      "Evidence is strong enough for hypothesis design.",
+      {
+        id: "payload-user:7",
+        requestId: "20202020-2020-4020-8020-202020202020",
+      },
+      "2026-09-05T09:02:00.000Z",
+    );
   });
 
   afterAll(async () => {
@@ -170,7 +239,7 @@ if (!databaseUrl) {
       criticalAlerts: 0,
       staleCollections: 0,
       failedCollections: 0,
-      pendingProjections: 1,
+      pendingProjections: 4,
       deadLetteredProjections: 0,
       projectionLagSeconds: expect.any(Number),
       projectionLatencyMs: null,
@@ -217,6 +286,25 @@ if (!databaseUrl) {
           experimentStatus: "won",
           summary: "Activation improved without harming retention.",
         },
+      },
+      opportunityPlanning: {
+        policy: expect.objectContaining({ version: 1 }),
+        rankings: [
+          expect.objectContaining({
+            opportunityId: "15151515-1515-4515-8515-151515151515",
+            opportunity: expect.objectContaining({
+              topic: "First-week guidance",
+            }),
+            evaluation: expect.objectContaining({
+              evaluatedBy: "payload-user:7",
+              evidenceIds: ["99999999-9999-4999-8999-999999999999"],
+            }),
+            disposition: expect.objectContaining({
+              status: "accepted",
+              actorId: "payload-user:7",
+            }),
+          }),
+        ],
       },
     });
     expect(snapshot.recentActivity[0]).toMatchObject({

@@ -11,6 +11,7 @@ import type {
   AssetApprovalStore,
   DatabaseClient,
   IntegrationConnectionStore,
+  OpportunityPlanningStore,
 } from "@lantern/db";
 import type { IntegrationConnection, Run } from "@lantern/company-model";
 import type { AuditStore } from "@lantern/observability";
@@ -30,6 +31,7 @@ const applicationId = ApplicationIdSchema.parse(
 const approvalId = "b1111111-1111-4111-8111-111111111111";
 const actionId = "c1111111-1111-4111-8111-111111111111";
 const integrationConnectionId = "e1111111-1111-4111-8111-111111111111";
+const opportunityId = "f1111111-1111-4111-8111-111111111111";
 const configuration = ApplicationConfigurationSchema.parse({
   productSummary: "A configurable application.",
 });
@@ -179,6 +181,71 @@ function stores() {
         invalidatedMemoryCount: 2,
       }),
     );
+  const configurePolicy: OpportunityPlanningStore["configurePolicy"] = vi.fn(
+    async (scopedApplicationId, weights, actor) => ({
+      applicationId: ApplicationIdSchema.parse(scopedApplicationId),
+      version: 2,
+      weights,
+      createdAt: "2026-09-05T10:00:00.000Z",
+      createdBy: actor.id,
+    }),
+  );
+  const evaluateOpportunity: OpportunityPlanningStore["evaluate"] = vi.fn(
+    async (scopedApplicationId, scopedOpportunityId, assessment, actor) => ({
+      id: "a2222222-2222-4222-8222-222222222222",
+      applicationId: ApplicationIdSchema.parse(scopedApplicationId),
+      opportunityId: scopedOpportunityId,
+      policyVersion: 2,
+      dimensions: {
+        evidenceQuality: 0.8,
+        confidence: 0.7,
+        freshness: 0.9,
+        risk: 0.8,
+        ...assessment,
+        effort: 1 - assessment.effort,
+      },
+      weights: {
+        evidenceQuality: 2,
+        impact: 3,
+        confidence: 2,
+        effort: 1,
+        fit: 2,
+        risk: 2,
+        freshness: 1,
+      },
+      score: 0.77,
+      observationIds: ["b2222222-2222-4222-8222-222222222222"],
+      evidenceIds: ["c2222222-2222-4222-8222-222222222222"],
+      evaluatedAt: "2026-09-05T10:01:00.000Z",
+      evaluatedBy: actor.id,
+      requestId: actor.requestId,
+    }),
+  );
+  const recordDisposition: OpportunityPlanningStore["recordDisposition"] =
+    vi.fn(
+      async (
+        scopedApplicationId,
+        scopedOpportunityId,
+        status,
+        reason,
+        actor,
+      ) => ({
+        id: "d2222222-2222-4222-8222-222222222222",
+        applicationId: ApplicationIdSchema.parse(scopedApplicationId),
+        opportunityId: scopedOpportunityId,
+        status,
+        reason,
+        actorId: actor.id,
+        requestId: actor.requestId,
+        decidedAt: "2026-09-05T10:02:00.000Z",
+      }),
+    );
+  const opportunityPlanning: OpportunityPlanningStore = {
+    snapshot: async () => ({ policy: null, rankings: [] }),
+    configurePolicy,
+    evaluate: evaluateOpportunity,
+    recordDisposition,
+  };
   return {
     applications,
     assetApprovals,
@@ -194,6 +261,10 @@ function stores() {
     setIntegrationConnectionEnabled,
     createRun,
     requestPrivacyAction,
+    opportunityPlanning,
+    configurePolicy,
+    evaluateOpportunity,
+    recordDisposition,
   };
 }
 
@@ -222,6 +293,7 @@ function application(options: {
       customerVoicePrivacy: {
         requestPrivacyAction: options.stores.requestPrivacyAction,
       },
+      opportunityPlanningStore: options.stores.opportunityPlanning,
       sessionResolver: async () => null,
       trustedOrigins: ["https://trusted.example"],
       audit,
@@ -1145,6 +1217,97 @@ describe("Payload command boundary", () => {
       "rejected",
       "payload-user:9",
       "Unsupported claim",
+    );
+  });
+
+  it("forwards project-scoped planning commands with idempotency IDs and actor attribution", async () => {
+    const state = stores();
+    const record = vi.fn(async () => undefined);
+    const { app } = application({ stores: state, record });
+    const send = (command: unknown) =>
+      request(app)
+        .post("/internal/payload/commands")
+        .set("Authorization", `Bearer ${commandSecret}`)
+        .set("X-Lantern-Service-Id", serviceId)
+        .send({ actor: { id: "payload-user:12" }, command });
+
+    const policyRequestId = "e2222222-2222-4222-8222-222222222222";
+    const evaluationRequestId = "f2222222-2222-4222-8222-222222222222";
+    const dispositionRequestId = "a3333333-3333-4333-8333-333333333333";
+    expect(
+      (
+        await send({
+          type: "opportunity_ranking.policy.configure",
+          applicationId,
+          input: {
+            requestId: policyRequestId,
+            weights: {
+              evidenceQuality: 2,
+              impact: 4,
+              confidence: 2,
+              effort: 1,
+              fit: 3,
+              risk: 2,
+              freshness: 1,
+            },
+          },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await send({
+          type: "opportunity.evaluate",
+          applicationId,
+          opportunityId,
+          input: {
+            requestId: evaluationRequestId,
+            impact: 0.9,
+            effort: 0.3,
+            fit: 0.8,
+          },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await send({
+          type: "opportunity.disposition.record",
+          applicationId,
+          opportunityId,
+          input: {
+            requestId: dispositionRequestId,
+            status: "accepted",
+            reason: "Strong evidence and product fit",
+          },
+        })
+      ).status,
+    ).toBe(200);
+
+    expect(state.configurePolicy).toHaveBeenCalledWith(
+      applicationId,
+      expect.objectContaining({ impact: 4, fit: 3 }),
+      { id: "payload-user:12", requestId: policyRequestId },
+    );
+    expect(state.evaluateOpportunity).toHaveBeenCalledWith(
+      applicationId,
+      opportunityId,
+      { impact: 0.9, effort: 0.3, fit: 0.8 },
+      { id: "payload-user:12", requestId: evaluationRequestId },
+    );
+    expect(state.recordDisposition).toHaveBeenCalledWith(
+      applicationId,
+      opportunityId,
+      "accepted",
+      "Strong evidence and product fit",
+      { id: "payload-user:12", requestId: dispositionRequestId },
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "opportunity.disposition_recorded",
+        actor: { kind: "human", id: "payload-user:12" },
+        applicationId,
+      }),
     );
   });
 
