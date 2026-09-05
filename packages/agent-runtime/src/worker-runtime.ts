@@ -33,6 +33,15 @@ export type AgentCapabilityHandler = (
   context: AgentExecutionContext,
 ) => Promise<unknown>;
 
+export type AgentWaitingResult = {
+  readonly disposition: "waiting";
+  readonly output: unknown;
+};
+
+export function waitForAgentInput(output: unknown): AgentWaitingResult {
+  return { disposition: "waiting", output };
+}
+
 type RunAuditEvent = Omit<
   AuditRecorderEvent,
   "companyId" | "applicationId" | "runId" | "actor"
@@ -182,6 +191,23 @@ export class AgentWorkerRuntime {
         isCancellationRequested: async () =>
           (await this.findRun(running.id)).status === "cancelled",
       });
+      if (isAgentWaitingResult(output)) {
+        await this.store.markWaiting(running.id);
+        await this.appendLifecycleMessage(
+          running,
+          "input_request",
+          toJsonValue(output.output),
+        );
+        this.logger?.info(
+          { eventType: "run.waiting", capability: running.capability },
+          "Agent run is waiting for input",
+        );
+        await this.recordRunAudit(running, {
+          eventType: "run.waiting",
+          message: `Agent run is waiting for input for ${running.capability}`,
+        });
+        return;
+      }
       const completed = await this.store.completeIfRunning(running.id, output);
       if (completed) {
         try {
@@ -397,4 +423,14 @@ function toJsonValue(value: unknown): JsonValue {
   }
   const encoded = JSON.stringify(value);
   return JSON.parse(encoded) as JsonValue;
+}
+
+function isAgentWaitingResult(value: unknown): value is AgentWaitingResult {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "disposition" in value &&
+    value.disposition === "waiting" &&
+    "output" in value
+  );
 }

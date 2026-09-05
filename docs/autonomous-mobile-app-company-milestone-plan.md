@@ -766,6 +766,9 @@ Goal: turn generic capabilities into a coordinated, versioned team.
 
 ### M06-S01a — eve agent runtime foundation
 
+Status: **complete at framework-foundation level; production role agents and
+tool facades deliberately begin in M06-S01b**.
+
 Build: pin the latest reviewed `eve` package and upstream revision; add one
 Lantern Eve host with a transport-neutral invocation facade; map one Lantern
 run to an Eve session/turn; expose only Lantern-owned typed tools and configured
@@ -776,6 +779,17 @@ restart-reconcilable. Do not add XMPP yet.
 Exit: one fixture agent completes, waits for input, cancels, resumes after host
 restart, and cannot call an ungranted tool or cross application scope. The same
 fixture passes Eve evals and Lantern run/ledger integration tests.
+
+Delivered: exact `eve@0.52.1` artifact/integrity pin; a self-hostable Node Eve
+fixture with deterministic framework eval; a transport-neutral `EveHost` and
+public-client adapter; application-scoped durable run/session correlation;
+cursor-based restart continuation; structured output and usage/cost capture;
+deadline/cancellation propagation; fail-closed ambiguous creation; registry-
+owned tool and connection grants; ungranted-tool cancellation; and a worker
+waiting disposition that records an input-request lifecycle message. Unit,
+framework, migration, and real-PostgreSQL tests cover these boundaries. No
+production marketing capability has been moved to Eve yet; that is the first
+work of M06-S01b, preventing a fixture from being mistaken for autonomy.
 
 ### M06-S01b — Role packs and durable delegation
 

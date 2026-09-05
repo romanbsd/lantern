@@ -10,6 +10,7 @@
   "include": [
     "*.js",
     "*.ts",
+    "apps/eve-host-fixture/**/*.ts",
     "packages/**/*.ts",
     "packages/**/*.tsx",
     "packages/**/*.mjs"

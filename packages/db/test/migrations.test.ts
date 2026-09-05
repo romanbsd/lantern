@@ -46,6 +46,19 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines scoped Eve run correlation and recovery state", async () => {
+    const source = await readFile(
+      new URL("../migrations/0020_eve_run_bindings.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE eve_run_bindings");
+    expect(source).toContain("PRIMARY KEY (application_id, run_id)");
+    expect(source).toContain("eve_run_bindings_run_fk");
+    expect(source).toContain("REFERENCES agent_runs(application_id, id)");
+    expect(source).toContain("eve_run_bindings_session_unique");
+    expect(source).toContain("status IN ('creating', 'active', 'waiting'");
+  });
+
   it("defines versioned opportunity ranking and append-only dispositions", async () => {
     const source = await readFile(
       new URL("../migrations/0019_opportunity_planning.sql", import.meta.url),

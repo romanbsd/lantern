@@ -1,0 +1,637 @@
+import { describe, expect, it } from "vitest";
+import type { Run } from "@lantern/company-model";
+import type {
+  EveRunBinding,
+  EveUsage,
+  ReserveEveRunBinding,
+} from "@lantern/contracts";
+import {
+  AmbiguousEveSessionError,
+  EveAgentRegistry,
+  EveHost,
+  EveInvocationPolicyError,
+  type EveBudgetPort,
+  type EveClientPort,
+  type EveRunBindingStore,
+  type EveStreamEvent,
+  type EveTurnStream,
+} from "../src/eve-host.js";
+
+const applicationId = "11111111-1111-4111-8111-111111111111";
+const otherApplicationId = "99999999-9999-4999-8999-999999999999";
+const runId = "22222222-2222-4222-8222-222222222222";
+
+class MemoryBindings implements EveRunBindingStore {
+  binding: EveRunBinding | null = null;
+
+  async reserve(input: ReserveEveRunBinding) {
+    if (this.binding) return { binding: this.binding, created: false };
+    const now = new Date().toISOString();
+    this.binding = {
+      ...input,
+      sessionId: null,
+      turnId: null,
+      status: "creating",
+      streamIndex: 0,
+      usage: emptyUsage(),
+      output: null,
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    return { binding: this.binding, created: true };
+  }
+
+  async get(scope: string, id: string) {
+    return this.binding?.applicationId === scope && this.binding.runId === id
+      ? this.binding
+      : null;
+  }
+
+  async attachSession(scope: string, id: string, sessionId: string) {
+    const binding = await this.require(scope, id);
+    if (binding.sessionId && binding.sessionId !== sessionId) {
+      throw new Error("session changed");
+    }
+    return this.replace({ sessionId, status: "active" });
+  }
+
+  async checkpoint(
+    scope: string,
+    id: string,
+    update: {
+      streamIndex: number;
+      turnId?: string;
+      status?: "active" | "waiting" | "completed" | "failed" | "cancelled";
+      usage?: EveUsage;
+      output?: unknown;
+      error?: unknown;
+    },
+  ) {
+    await this.require(scope, id);
+    return this.replace({
+      streamIndex: Math.max(this.binding!.streamIndex, update.streamIndex),
+      ...(update.turnId ? { turnId: update.turnId } : {}),
+      ...(update.status ? { status: update.status } : {}),
+      ...(update.usage ? { usage: { ...update.usage } } : {}),
+      ...(update.output === undefined ? {} : { output: update.output }),
+      ...(update.error === undefined ? {} : { error: update.error }),
+    });
+  }
+
+  private async require(scope: string, id: string) {
+    const binding = await this.get(scope, id);
+    if (!binding) throw new Error("binding not found in application scope");
+    return binding;
+  }
+
+  private replace(update: Partial<EveRunBinding>) {
+    this.binding = {
+      ...this.binding!,
+      ...update,
+      updatedAt: new Date().toISOString(),
+    };
+    return this.binding;
+  }
+}
+
+class FakeEveClient implements EveClientPort {
+  starts = 0;
+  resumes = 0;
+  continues = 0;
+  readonly cancellations: Array<{ sessionId: string; turnId?: string }> = [];
+  startEvents: EveStreamEvent[] = completedEvents();
+  resumeEvents: EveStreamEvent[] = completedEvents("turn-2", "resumed");
+  continueEvents: EveStreamEvent[] = [];
+  startFailureAfter: number | null = null;
+  streamDelayMs = 0;
+
+  async start(input: Parameters<EveClientPort["start"]>[0]) {
+    this.starts += 1;
+    expect(input.context).toMatchObject({
+      lantern: { applicationId, runId, toolGrants: ["evidence.read"] },
+    });
+    expect(input.headers["x-lantern-application-id"]).toBe(applicationId);
+    return this.stream(this.startEvents, this.startFailureAfter);
+  }
+
+  async resume(input: Parameters<EveClientPort["resume"]>[0]) {
+    this.resumes += 1;
+    expect(input.sessionId).toBe("session-1");
+    return this.stream(this.resumeEvents);
+  }
+
+  continue(input: Parameters<EveClientPort["continue"]>[0]) {
+    this.continues += 1;
+    expect(input.sessionId).toBe("session-1");
+    return this.stream(this.continueEvents);
+  }
+
+  async cancel(sessionId: string, turnId?: string) {
+    this.cancellations.push({ sessionId, ...(turnId ? { turnId } : {}) });
+  }
+
+  private stream(
+    events: EveStreamEvent[],
+    failAfter: number | null = null,
+  ): EveTurnStream {
+    const streamDelayMs = this.streamDelayMs;
+    return {
+      sessionId: "session-1",
+      events: (async function* () {
+        for (const [index, event] of events.entries()) {
+          if (streamDelayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, streamDelayMs));
+          }
+          if (failAfter === index) throw new Error("stream disconnected");
+          yield event;
+        }
+      })(),
+    };
+  }
+}
+
+class FakeBudget implements EveBudgetPort {
+  readonly reservations: Array<Record<string, unknown>> = [];
+  readonly settlements: Array<Record<string, unknown>> = [];
+  settlementFailuresRemaining = 0;
+
+  async reserve(input: Parameters<EveBudgetPort["reserve"]>[0]) {
+    this.reservations.push(input);
+    return { reservationId: "budget-1" };
+  }
+
+  async settle(
+    application: string,
+    reservationId: string,
+    actualCostMicros: string,
+  ) {
+    this.settlements.push({ application, reservationId, actualCostMicros });
+    if (this.settlementFailuresRemaining > 0) {
+      this.settlementFailuresRemaining -= 1;
+      throw new Error("budget settlement unavailable");
+    }
+  }
+}
+
+describe("EveHost", () => {
+  it("rejects duplicate and unknown capability registrations", () => {
+    const registration = {
+      capability: "marketing.fixture",
+      agentId: "fixture",
+      agentRevision: "v1",
+      model: "gpt-5-mini",
+      modelClass: "default" as const,
+      estimatedCostMicros: 10_000,
+      inputMicrosPerMillionTokens: 2_000,
+      outputMicrosPerMillionTokens: 4_000,
+      toolGrants: [],
+      connectionGrants: [],
+    };
+    expect(() => new EveAgentRegistry([registration, registration])).toThrow(
+      /Duplicate Eve capability/,
+    );
+    expect(() => new EveAgentRegistry([]).require("unknown")).toThrow(
+      /not granted/,
+    );
+  });
+
+  it("completes one scoped turn and propagates structured output and usage", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    const budget = new FakeBudget();
+    const result = await host(client, bindings, budget).invoke(invocation());
+
+    expect(result).toEqual({
+      status: "completed",
+      sessionId: "session-1",
+      turnId: "turn-1",
+      output: { answer: "done" },
+      inputRequests: [],
+      usage: {
+        inputTokens: 10,
+        outputTokens: 4,
+        cacheReadTokens: 2,
+        cacheWriteTokens: 0,
+        costMicros: 1250,
+      },
+    });
+    expect(bindings.binding).toMatchObject({
+      applicationId,
+      runId,
+      status: "completed",
+      sessionId: "session-1",
+      streamIndex: 4,
+    });
+    expect(budget.reservations).toEqual([
+      expect.objectContaining({
+        applicationId,
+        agentRunId: runId,
+        model: "gpt-5-mini",
+        estimatedCostMicros: "10000",
+      }),
+    ]);
+    expect(budget.settlements).toEqual([
+      {
+        application: applicationId,
+        reservationId: "budget-1",
+        actualCostMicros: "1250",
+      },
+    ]);
+  });
+
+  it("parks for human input and resumes the same durable session", async () => {
+    const bindings = new MemoryBindings();
+    const firstClient = new FakeEveClient();
+    firstClient.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "input.requested",
+        data: { turnId: "turn-1", requests: [{ requestId: "approval-1" }] },
+      },
+      { type: "session.waiting", data: { turnId: "turn-1" } },
+    ];
+    const first = await host(firstClient, bindings).invoke(invocation());
+    expect(first.status).toBe("waiting");
+    expect(first.inputRequests).toEqual([{ requestId: "approval-1" }]);
+
+    const restartedClient = new FakeEveClient();
+    const resumed = await host(restartedClient, bindings).resume({
+      run: sampleRun(),
+      message: "approved",
+      isCancellationRequested: async () => false,
+    });
+    expect(resumed).toMatchObject({
+      status: "completed",
+      sessionId: "session-1",
+      turnId: "turn-2",
+      output: { answer: "resumed" },
+    });
+    expect(restartedClient.resumes).toBe(1);
+  });
+
+  it("resumes a waiting session with typed input responses", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "input.requested",
+        data: { requests: [{ requestId: "approval-1" }] },
+      },
+      { type: "session.waiting", data: {} },
+    ];
+    await host(client, bindings).invoke(invocation());
+    await expect(
+      host(client, bindings).resume({
+        run: sampleRun(),
+        inputResponses: [{ requestId: "approval-1", optionId: "approve" }],
+        deadline: new Date(Date.now() + 5_000),
+        isCancellationRequested: async () => false,
+      }),
+    ).resolves.toMatchObject({ status: "completed" });
+  });
+
+  it("rejects missing, mixed, and non-waiting resume input", async () => {
+    const bindings = new MemoryBindings();
+    await expect(
+      host(new FakeEveClient(), bindings).resume({
+        run: sampleRun(),
+        isCancellationRequested: async () => false,
+      }),
+    ).rejects.toThrow(/no waiting Eve session/);
+
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      { type: "input.requested", data: { requests: [{ requestId: "one" }] } },
+      { type: "session.waiting", data: {} },
+    ];
+    await host(client, bindings).invoke(invocation());
+    await expect(
+      host(client, bindings).resume({
+        run: sampleRun(),
+        message: "yes",
+        inputResponses: [{ requestId: "one", optionId: "approve" }],
+        isCancellationRequested: async () => false,
+      }),
+    ).rejects.toThrow(/exactly one/);
+  });
+
+  it("continues an active session after worker restart instead of creating a duplicate", async () => {
+    const bindings = new MemoryBindings();
+    const interrupted = new FakeEveClient();
+    interrupted.startEvents = [turnStarted("turn-1"), stepCompleted("turn-1")];
+    interrupted.startFailureAfter = 1;
+    await expect(
+      host(interrupted, bindings).invoke(invocation()),
+    ).rejects.toThrow("stream disconnected");
+    expect(bindings.binding).toMatchObject({
+      status: "active",
+      streamIndex: 1,
+    });
+
+    const restarted = new FakeEveClient();
+    restarted.continueEvents = [
+      stepCompleted("turn-1"),
+      resultCompleted("turn-1", "recovered"),
+      { type: "session.waiting", data: { turnId: "turn-1" } },
+    ];
+    const result = await host(restarted, bindings).invoke(invocation());
+    expect(result).toMatchObject({
+      status: "completed",
+      output: { answer: "recovered" },
+    });
+    expect(restarted.starts).toBe(0);
+    expect(restarted.continues).toBe(1);
+  });
+
+  it("fails closed when session creation was accepted but its identity is unknown", async () => {
+    const bindings = new MemoryBindings();
+    await bindings.reserve(reservation());
+    await expect(
+      host(new FakeEveClient(), bindings).invoke(invocation()),
+    ).rejects.toBeInstanceOf(AmbiguousEveSessionError);
+  });
+
+  it("replays terminal results without contacting Eve and preserves failures", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    const first = await host(client, bindings).invoke(invocation());
+    const replay = await host(client, bindings).invoke(invocation());
+    expect(replay).toEqual(first);
+    expect(client.starts).toBe(1);
+
+    bindings.binding = { ...bindings.binding!, status: "failed" };
+    await expect(host(client, bindings).invoke(invocation())).rejects.toThrow(
+      /Prior Eve invocation failed/,
+    );
+  });
+
+  it("retries budget settlement for an already completed Eve result", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    const budget = new FakeBudget();
+    budget.settlementFailuresRemaining = 1;
+
+    await expect(
+      host(client, bindings, budget).invoke(invocation()),
+    ).rejects.toThrow("budget settlement unavailable");
+    expect(bindings.binding).toMatchObject({ status: "completed" });
+
+    await expect(
+      host(client, bindings, budget).invoke(invocation()),
+    ).resolves.toMatchObject({
+      status: "completed",
+      output: { answer: "done" },
+    });
+    expect(client.starts).toBe(1);
+    expect(budget.reservations).toHaveLength(2);
+    expect(budget.settlements).toHaveLength(2);
+  });
+
+  it("records a terminal Eve failure and does not swallow it", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "session.failed",
+        data: { turnId: "turn-1", code: "fixture_failed", message: "boom" },
+      },
+    ];
+    await expect(host(client, bindings).invoke(invocation())).rejects.toThrow(
+      /Eve session failed/,
+    );
+    expect(bindings.binding).toMatchObject({
+      status: "failed",
+      error: { code: "fixture_failed", message: "boom" },
+    });
+  });
+
+  it("uses assistant text when no structured result exists and ignores malformed telemetry", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      {
+        type: "actions.requested",
+        data: { actions: [null, { kind: "notice" }] },
+      },
+      {
+        type: "step.completed",
+        data: { usage: { inputTokens: -1, costUsd: "bad" } },
+      },
+      { type: "message.completed", data: { message: "plain reply" } },
+      { type: "input.requested", data: { requests: "invalid" } },
+      { type: "session.completed", data: {} },
+    ];
+    await expect(
+      host(client, bindings).invoke(invocation()),
+    ).resolves.toMatchObject({
+      status: "completed",
+      turnId: null,
+      output: "plain reply",
+      usage: emptyUsage(),
+    });
+  });
+
+  it("falls back to configured token pricing when Eve omits provider cost", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "step.completed",
+        data: {
+          turnId: "turn-1",
+          usage: { inputTokens: 1_000, outputTokens: 500 },
+        },
+      },
+      { type: "session.waiting", data: { turnId: "turn-1" } },
+    ];
+    const budget = new FakeBudget();
+    const result = await host(client, bindings, budget).invoke(invocation());
+    expect(result.usage.costMicros).toBe(4);
+    expect(budget.settlements[0]).toMatchObject({ actualCostMicros: "4" });
+  });
+
+  it("cancels an invocation that requests an ungranted tool", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "actions.requested",
+        data: {
+          turnId: "turn-1",
+          actions: [{ kind: "tool-call", toolName: "application.delete" }],
+        },
+      },
+    ];
+    await expect(
+      host(client, bindings).invoke(invocation()),
+    ).rejects.toBeInstanceOf(EveInvocationPolicyError);
+    expect(client.cancellations).toEqual([
+      { sessionId: "session-1", turnId: "turn-1" },
+    ]);
+    expect(bindings.binding).toMatchObject({ status: "failed" });
+  });
+
+  it("propagates a Lantern cancellation to the active Eve session", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.streamDelayMs = 5;
+    client.startEvents = [
+      turnStarted("turn-1"),
+      { type: "turn.cancelled", data: { turnId: "turn-1" } },
+      { type: "session.waiting", data: { turnId: "turn-1" } },
+    ];
+    const result = await host(client, bindings).invoke({
+      ...invocation(),
+      isCancellationRequested: async () => true,
+    });
+
+    expect(result.status).toBe("cancelled");
+    expect(client.cancellations).toHaveLength(1);
+    expect(client.cancellations[0]?.sessionId).toBe("session-1");
+    expect(bindings.binding).toMatchObject({ status: "cancelled" });
+  });
+
+  it("cannot resume a binding through another application scope", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      { type: "input.requested", data: { requests: [{ requestId: "one" }] } },
+      { type: "session.waiting", data: {} },
+    ];
+    await host(client, bindings).invoke(invocation());
+    await expect(
+      host(client, bindings).resume({
+        run: sampleRun(otherApplicationId),
+        message: "steal session",
+        isCancellationRequested: async () => false,
+      }),
+    ).rejects.toThrow(/no waiting Eve session/);
+  });
+});
+
+function host(
+  client: EveClientPort,
+  bindings: EveRunBindingStore,
+  budget: EveBudgetPort = new FakeBudget(),
+) {
+  return new EveHost(
+    client,
+    bindings,
+    new EveAgentRegistry([
+      {
+        capability: "marketing.fixture",
+        agentId: "lantern-fixture",
+        agentRevision: "fixture-v1",
+        model: "gpt-5-mini",
+        modelClass: "default",
+        estimatedCostMicros: 10_000,
+        inputMicrosPerMillionTokens: 2_000,
+        outputMicrosPerMillionTokens: 4_000,
+        toolGrants: ["evidence.read"],
+        connectionGrants: [],
+        outputSchema: {
+          type: "object",
+          properties: { answer: { type: "string" } },
+          required: ["answer"],
+        },
+      },
+    ]),
+    budget,
+    1,
+  );
+}
+
+function invocation() {
+  return {
+    run: sampleRun(),
+    message: "complete fixture work",
+    isCancellationRequested: async () => false,
+  };
+}
+
+function sampleRun(scope = applicationId): Run {
+  return {
+    id: runId,
+    type: "run",
+    schemaVersion: "1.0.0",
+    companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    applicationId: scope,
+    createdAt: "2026-09-05T10:00:00.000Z",
+    createdBy: { kind: "human", id: "operator-1" },
+    traceId: "44444444-4444-4444-8444-444444444444",
+    causationId: null,
+    correlationId: runId,
+    provenance: [],
+    role: "fixture-agent",
+    capability: "marketing.fixture",
+    status: "running",
+    input: { objective: "fixture" },
+    output: null,
+    error: null,
+    parentRunId: null,
+    startedAt: "2026-09-05T10:00:01.000Z",
+    completedAt: null,
+  };
+}
+
+function reservation(): ReserveEveRunBinding {
+  return {
+    applicationId,
+    runId,
+    agentId: "lantern-fixture",
+    agentRevision: "fixture-v1",
+    requestSha256: "a".repeat(64),
+    modelClass: "default",
+    toolGrants: ["evidence.read"],
+    connectionGrants: [],
+  };
+}
+
+function turnStarted(turnId: string): EveStreamEvent {
+  return { type: "turn.started", data: { turnId } };
+}
+
+function stepCompleted(turnId: string): EveStreamEvent {
+  return {
+    type: "step.completed",
+    data: {
+      turnId,
+      usage: {
+        inputTokens: 10,
+        outputTokens: 4,
+        cacheReadTokens: 2,
+        costUsd: 0.00125,
+      },
+    },
+  };
+}
+
+function resultCompleted(turnId: string, answer: string): EveStreamEvent {
+  return { type: "result.completed", data: { turnId, result: { answer } } };
+}
+
+function completedEvents(turnId = "turn-1", answer = "done"): EveStreamEvent[] {
+  return [
+    turnStarted(turnId),
+    stepCompleted(turnId),
+    resultCompleted(turnId, answer),
+    { type: "session.waiting", data: { turnId } },
+  ];
+}
+
+function emptyUsage(): EveUsage {
+  return {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costMicros: 0,
+  };
+}

@@ -10,6 +10,7 @@ import {
   type AgentRunStore,
   type AgentTaskState,
   type AgentTransport,
+  waitForAgentInput,
 } from "../src/index.js";
 
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -239,6 +240,32 @@ describe("agent run coordinator", () => {
 });
 
 describe("agent worker runtime", () => {
+  it("persists an input request and parks the authoritative run", async () => {
+    const store = new MemoryRunStore();
+    store.run = sampleRun();
+    const transport = new FakeTransport();
+    const worker = new AgentWorkerRuntime(store, transport);
+    worker.register("marketing.plan", async () =>
+      waitForAgentInput({
+        sessionId: "eve-session-1",
+        requests: [{ requestId: "approval-1" }],
+      }),
+    );
+    await worker.start();
+
+    await transport.execute();
+
+    expect(store.run).toMatchObject({ status: "waiting", output: null });
+    expect(store.messages).toHaveLength(1);
+    expect(store.messages[0]).toMatchObject({
+      kind: "input_request",
+      payload: {
+        sessionId: "eve-session-1",
+        requests: [{ requestId: "approval-1" }],
+      },
+    });
+  });
+
   it("persists progress and result around a successful capability", async () => {
     const store = new MemoryRunStore();
     store.run = sampleRun();

@@ -16,6 +16,8 @@
     "generate": "node packages/company-model/scripts/generate.mjs",
     "generate:check": "node packages/company-model/scripts/generate.mjs --check",
     "migrate": "./scripts/migrate.sh",
+    "eve:fixture": "./scripts/eve-fixture.sh eval",
+    "eve:fixture:build": "./scripts/eve-fixture.sh build",
     "smoke:google-play-export": "node scripts/google-play-export-smoke.mjs",
     "check": "./scripts/quality.sh"
   },

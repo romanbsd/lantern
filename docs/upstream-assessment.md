@@ -39,7 +39,11 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 ## Eve
 
 - Source: `https://github.com/vercel/eve`
-- Published package observed on 2026-09-04: `eve@0.51.1`; Node `>=24`; Apache-2.0.
+- Published package reviewed on 2026-09-05: `eve@0.52.1`; Node `>=24`;
+  Apache-2.0. The package is exact-pinned and its tarball integrity is retained
+  in `pnpm-lock.yaml`. npm does not expose `gitHead` and upstream has no matching
+  `0.52.1` tag, so the package artifact plus integrity—not an invented commit—is
+  the reproducible source identity for this slice.
 - Runtime: filesystem-first TypeScript agent framework with instructions,
   skills, typed tools, MCP connections, channels, schedules, subagents, durable
   sessions, compiled artifacts, and evals.

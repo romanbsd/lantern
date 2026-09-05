@@ -1,0 +1,754 @@
+import type { Run } from "@lantern/company-model";
+import type {
+  EveRunBinding,
+  EveUsage,
+  ReserveEveRunBinding,
+} from "@lantern/contracts";
+import {
+  AgentRunIdSchema,
+  ApplicationIdSchema,
+  IdempotencyKeySchema,
+  MoneyMicrosSchema,
+} from "@lantern/contracts";
+import { canonicalSha256, PostgresBudgetStore } from "@lantern/db";
+import type { Sql } from "postgres";
+import { Client, type InputResponse, type SendTurnOptions } from "eve/client";
+import { NonRetryableAgentError } from "./execution-error.js";
+import {
+  waitForAgentInput,
+  type AgentCapabilityHandler,
+} from "./worker-runtime.js";
+
+export type EveAgentRegistration = {
+  capability: string;
+  agentId: string;
+  agentRevision: string;
+  model: string;
+  modelClass: "default" | "large";
+  estimatedCostMicros: number;
+  inputMicrosPerMillionTokens: number;
+  outputMicrosPerMillionTokens: number;
+  toolGrants: readonly string[];
+  connectionGrants: readonly string[];
+  outputSchema?: SendTurnOptions["outputSchema"];
+};
+
+export type EveStreamEvent = {
+  type: string;
+  data?: Record<string, unknown>;
+};
+
+export type EveTurnStream = {
+  sessionId: string;
+  events: AsyncIterable<EveStreamEvent>;
+};
+
+export interface EveClientPort {
+  start(input: {
+    message: string;
+    context: NonNullable<SendTurnOptions["clientContext"]>;
+    outputSchema?: SendTurnOptions["outputSchema"];
+    headers: Readonly<Record<string, string>>;
+    signal: AbortSignal;
+  }): Promise<EveTurnStream>;
+  resume(input: {
+    sessionId: string;
+    message?: string;
+    inputResponses?: readonly InputResponse[];
+    context: NonNullable<SendTurnOptions["clientContext"]>;
+    outputSchema?: SendTurnOptions["outputSchema"];
+    headers: Readonly<Record<string, string>>;
+    signal: AbortSignal;
+  }): Promise<EveTurnStream>;
+  continue(input: {
+    sessionId: string;
+    streamIndex: number;
+    signal: AbortSignal;
+  }): EveTurnStream;
+  cancel(sessionId: string, turnId?: string): Promise<void>;
+}
+
+export interface EveRunBindingStore {
+  reserve(input: ReserveEveRunBinding): Promise<{
+    binding: EveRunBinding;
+    created: boolean;
+  }>;
+  get(applicationId: string, runId: string): Promise<EveRunBinding | null>;
+  attachSession(
+    applicationId: string,
+    runId: string,
+    sessionId: string,
+  ): Promise<EveRunBinding>;
+  checkpoint(
+    applicationId: string,
+    runId: string,
+    update: {
+      streamIndex: number;
+      turnId?: string;
+      status?: "active" | "waiting" | "completed" | "failed" | "cancelled";
+      usage?: EveUsage;
+      output?: unknown;
+      error?: unknown;
+    },
+  ): Promise<EveRunBinding>;
+}
+
+export interface EveBudgetPort {
+  reserve(input: {
+    applicationId: string;
+    agentRunId: string;
+    model: string;
+    estimatedCostMicros: string;
+    idempotencyKey: string;
+  }): Promise<{ reservationId: string }>;
+  settle(
+    applicationId: string,
+    reservationId: string,
+    actualCostMicros: string,
+  ): Promise<void>;
+}
+
+export function createPostgresEveBudgetPort(sql: Sql): EveBudgetPort {
+  const store = new PostgresBudgetStore(sql);
+  return {
+    reserve: async (input) => {
+      const reservation = await store.reserve(
+        {
+          applicationId: ApplicationIdSchema.parse(input.applicationId),
+          agentRunId: AgentRunIdSchema.parse(input.agentRunId),
+          agentId: "eve-agent-host",
+          toolId: `eve:${input.model}`,
+          estimatedCostMicros: MoneyMicrosSchema.parse(
+            input.estimatedCostMicros,
+          ),
+          occurredAt: new Date().toISOString(),
+        },
+        IdempotencyKeySchema.parse(input.idempotencyKey),
+      );
+      return { reservationId: reservation.reservationId };
+    },
+    settle: async (applicationId, reservationId, actualCostMicros) => {
+      await store.settle(applicationId, reservationId, actualCostMicros);
+    },
+  };
+}
+
+export type EveInvocationResult = {
+  status: "completed" | "waiting" | "cancelled";
+  sessionId: string;
+  turnId: string | null;
+  output: unknown;
+  inputRequests: readonly unknown[];
+  usage: EveUsage;
+};
+
+export class EveInvocationPolicyError extends NonRetryableAgentError {
+  override readonly name = "EveInvocationPolicyError";
+}
+
+export class AmbiguousEveSessionError extends NonRetryableAgentError {
+  override readonly name = "AmbiguousEveSessionError";
+}
+
+export class EveAgentRegistry {
+  private readonly registrations = new Map<string, EveAgentRegistration>();
+
+  constructor(registrations: readonly EveAgentRegistration[]) {
+    for (const registration of registrations) {
+      if (this.registrations.has(registration.capability)) {
+        throw new EveInvocationPolicyError(
+          `Duplicate Eve capability registration: ${registration.capability}`,
+        );
+      }
+      this.registrations.set(
+        registration.capability,
+        freezeRegistration(registration),
+      );
+    }
+  }
+
+  require(capability: string): EveAgentRegistration {
+    const registration = this.registrations.get(capability);
+    if (!registration) {
+      throw new EveInvocationPolicyError(
+        `Capability is not granted to an Eve agent: ${capability}`,
+      );
+    }
+    return registration;
+  }
+}
+
+export class EveHost {
+  constructor(
+    private readonly client: EveClientPort,
+    private readonly bindings: EveRunBindingStore,
+    private readonly registry: EveAgentRegistry,
+    private readonly budget: EveBudgetPort,
+    private readonly cancellationPollMs = 100,
+  ) {}
+
+  async invoke(input: {
+    run: Run;
+    message: string;
+    deadline?: Date;
+    isCancellationRequested: () => Promise<boolean>;
+  }): Promise<EveInvocationResult> {
+    const agent = this.registry.require(input.run.capability);
+    const requestSha256 = invocationDigest(input.run, agent);
+    const reservation = await this.bindings.reserve({
+      applicationId: input.run.applicationId,
+      runId: input.run.id,
+      agentId: agent.agentId,
+      agentRevision: agent.agentRevision,
+      requestSha256,
+      modelClass: agent.modelClass,
+      toolGrants: [...agent.toolGrants],
+      connectionGrants: [...agent.connectionGrants],
+    });
+
+    if (!reservation.created) {
+      const sessionId = reservation.binding.sessionId;
+      if (!sessionId) {
+        throw new AmbiguousEveSessionError(
+          `Run ${input.run.id} has an unresolved Eve session creation`,
+        );
+      }
+      if (reservation.binding.status === "active") {
+        const budget = await this.reserveBudget(input.run, agent);
+        const abort = cancellationSignal();
+        return this.consumeWithBudget(input.run, budget.reservationId, () =>
+          this.consume(
+            input.run,
+            agent,
+            this.client.continue({
+              sessionId,
+              streamIndex: reservation.binding.streamIndex,
+              signal: abort.signal,
+            }),
+            reservation.binding.streamIndex,
+            input.isCancellationRequested,
+            input.deadline,
+            abort,
+            reservation.binding.usage,
+          ),
+        );
+      }
+      if (reservation.binding.status !== "waiting") {
+        const budget = await this.reserveBudget(input.run, agent);
+        await this.budget.settle(
+          input.run.applicationId,
+          budget.reservationId,
+          String(reservation.binding.usage.costMicros),
+        );
+      }
+      return bindingResult(reservation.binding);
+    }
+
+    const budget = await this.reserveBudget(input.run, agent);
+    const abort = cancellationSignal();
+    const stream = await this.client.start({
+      message: input.message,
+      context: lanternContext(input.run, agent),
+      ...(agent.outputSchema ? { outputSchema: agent.outputSchema } : {}),
+      headers: lanternHeaders(input.run),
+      signal: abort.signal,
+    });
+    await this.bindings.attachSession(
+      input.run.applicationId,
+      input.run.id,
+      stream.sessionId,
+    );
+    return this.consumeWithBudget(input.run, budget.reservationId, () =>
+      this.consume(
+        input.run,
+        agent,
+        stream,
+        0,
+        input.isCancellationRequested,
+        input.deadline,
+        abort,
+      ),
+    );
+  }
+
+  async resume(input: {
+    run: Run;
+    message?: string;
+    inputResponses?: readonly InputResponse[];
+    deadline?: Date;
+    isCancellationRequested: () => Promise<boolean>;
+  }): Promise<EveInvocationResult> {
+    const agent = this.registry.require(input.run.capability);
+    const binding = await this.bindings.get(
+      input.run.applicationId,
+      input.run.id,
+    );
+    if (!binding?.sessionId || binding.status !== "waiting") {
+      throw new EveInvocationPolicyError(
+        `Run ${input.run.id} has no waiting Eve session in application ${input.run.applicationId}`,
+      );
+    }
+    if (
+      (input.message === undefined) ===
+      (input.inputResponses === undefined)
+    ) {
+      throw new EveInvocationPolicyError(
+        "Resume requires exactly one of message or inputResponses",
+      );
+    }
+    const budget = await this.reserveBudget(input.run, agent);
+    const abort = cancellationSignal();
+    const stream = await this.client.resume({
+      sessionId: binding.sessionId,
+      ...(input.message === undefined ? {} : { message: input.message }),
+      ...(input.inputResponses === undefined
+        ? {}
+        : { inputResponses: input.inputResponses }),
+      context: lanternContext(input.run, agent),
+      ...(agent.outputSchema ? { outputSchema: agent.outputSchema } : {}),
+      headers: lanternHeaders(input.run),
+      signal: abort.signal,
+    });
+    return this.consumeWithBudget(input.run, budget.reservationId, () =>
+      this.consume(
+        input.run,
+        agent,
+        stream,
+        binding.streamIndex,
+        input.isCancellationRequested,
+        input.deadline,
+        abort,
+        binding.usage,
+      ),
+    );
+  }
+
+  private async reserveBudget(run: Run, agent: EveAgentRegistration) {
+    return this.budget.reserve({
+      applicationId: run.applicationId,
+      agentRunId: run.id,
+      model: agent.model,
+      estimatedCostMicros: String(agent.estimatedCostMicros),
+      idempotencyKey: `eve:${run.id}:${agent.agentRevision}`,
+    });
+  }
+
+  private async consumeWithBudget(
+    run: Run,
+    reservationId: string,
+    consume: () => Promise<EveInvocationResult>,
+  ): Promise<EveInvocationResult> {
+    try {
+      const result = await consume();
+      if (result.status !== "waiting") {
+        await this.budget.settle(
+          run.applicationId,
+          reservationId,
+          String(result.usage.costMicros),
+        );
+      }
+      return result;
+    } catch (error) {
+      try {
+        const binding = await this.bindings.get(run.applicationId, run.id);
+        if (binding?.status === "failed") {
+          await this.budget.settle(
+            run.applicationId,
+            reservationId,
+            String(binding.usage.costMicros),
+          );
+        }
+      } catch (accountingError) {
+        throw new AggregateError(
+          [error, accountingError],
+          `Eve invocation and budget settlement both failed for run ${run.id}`,
+          { cause: accountingError },
+        );
+      }
+      throw error;
+    }
+  }
+
+  private async consume(
+    run: Run,
+    agent: EveAgentRegistration,
+    stream: EveTurnStream,
+    initialIndex: number,
+    isCancellationRequested: () => Promise<boolean>,
+    deadline?: Date,
+    existingAbort?: AbortController,
+    initialUsage?: EveUsage,
+  ): Promise<EveInvocationResult> {
+    const abort = existingAbort ?? cancellationSignal();
+    let stopped = false;
+    let turnId: string | null = null;
+    let output: unknown = null;
+    let message: string | undefined;
+    let error: unknown = null;
+    let sawCancellation = false;
+    let index = initialIndex;
+    let inputRequests: readonly unknown[] = [];
+    const usage: EveUsage = initialUsage ? { ...initialUsage } : emptyUsage();
+    const monitor = this.monitorCancellation(
+      stream.sessionId,
+      () => turnId,
+      async () => {
+        if (await isCancellationRequested()) return true;
+        return deadline !== undefined && Date.now() >= deadline.getTime();
+      },
+      abort,
+      () => stopped,
+    );
+
+    try {
+      for await (const event of stream.events) {
+        index += 1;
+        const eventTurnId = stringField(event.data, "turnId");
+        if (eventTurnId) turnId = eventTurnId;
+        enforceActionGrants(event, agent.toolGrants);
+        if (event.type === "step.completed") {
+          addUsage(usage, event.data?.usage, agent);
+        }
+        if (event.type === "result.completed")
+          output = event.data?.result ?? null;
+        if (event.type === "message.completed") {
+          const completedMessage = stringField(event.data, "message");
+          if (completedMessage) message = completedMessage;
+        }
+        if (event.type === "input.requested") {
+          inputRequests = Array.isArray(event.data?.requests)
+            ? event.data.requests
+            : [];
+        }
+        if (event.type === "turn.cancelled") sawCancellation = true;
+        if (event.type === "session.failed")
+          error = event.data ?? { message: "Eve session failed" };
+        await this.bindings.checkpoint(run.applicationId, run.id, {
+          streamIndex: index,
+          ...(turnId ? { turnId } : {}),
+          status: "active",
+          usage,
+        });
+        if (isSessionBoundary(event.type)) break;
+      }
+    } catch (caught) {
+      if (caught instanceof EveInvocationPolicyError) {
+        await this.client.cancel(stream.sessionId, turnId ?? undefined);
+        await this.bindings.checkpoint(run.applicationId, run.id, {
+          streamIndex: index,
+          ...(turnId ? { turnId } : {}),
+          status: "failed",
+          usage,
+          error: { code: "eve_policy_violation", message: caught.message },
+        });
+      }
+      throw caught;
+    } finally {
+      stopped = true;
+      abort.abort();
+      await monitor;
+    }
+
+    if (error) {
+      await this.bindings.checkpoint(run.applicationId, run.id, {
+        streamIndex: index,
+        ...(turnId ? { turnId } : {}),
+        status: "failed",
+        usage,
+        error,
+      });
+      throw new Error(`Eve session failed for run ${run.id}`);
+    }
+    const status = sawCancellation
+      ? "cancelled"
+      : inputRequests.length > 0
+        ? "waiting"
+        : "completed";
+    const result = output ?? message ?? null;
+    await this.bindings.checkpoint(run.applicationId, run.id, {
+      streamIndex: index,
+      ...(turnId ? { turnId } : {}),
+      status,
+      usage,
+      output: result,
+    });
+    return {
+      status,
+      sessionId: stream.sessionId,
+      turnId,
+      output: result,
+      inputRequests,
+      usage,
+    };
+  }
+
+  private async monitorCancellation(
+    sessionId: string,
+    turnId: () => string | null,
+    requested: () => Promise<boolean>,
+    abort: AbortController,
+    stopped: () => boolean,
+  ): Promise<void> {
+    while (!stopped() && !abort.signal.aborted) {
+      await delay(this.cancellationPollMs, abort.signal);
+      if (stopped()) return;
+      if (await requested()) {
+        const activeTurnId = turnId();
+        await this.client.cancel(sessionId, activeTurnId ?? undefined);
+        return;
+      }
+    }
+  }
+}
+
+export class EveHttpClientPort implements EveClientPort {
+  private readonly client: Client;
+
+  constructor(options: ConstructorParameters<typeof Client>[0]) {
+    this.client = new Client(options);
+  }
+
+  async start(
+    input: Parameters<EveClientPort["start"]>[0],
+  ): Promise<EveTurnStream> {
+    const { response } = await this.client.sessions.create({
+      message: input.message,
+      clientContext: input.context,
+      ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}),
+      headers: input.headers,
+      signal: input.signal,
+    });
+    return { sessionId: response.sessionId, events: response };
+  }
+
+  async resume(
+    input: Parameters<EveClientPort["resume"]>[0],
+  ): Promise<EveTurnStream> {
+    const session = this.client.sessions.attach(input.sessionId);
+    const options = {
+      clientContext: input.context,
+      ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}),
+      headers: input.headers,
+      signal: input.signal,
+    };
+    const response =
+      input.message === undefined
+        ? await session.respond(input.inputResponses ?? [], options)
+        : await session.send(input.message, options);
+    return { sessionId: response.sessionId, events: response };
+  }
+
+  continue(input: Parameters<EveClientPort["continue"]>[0]): EveTurnStream {
+    const session = this.client.sessions.attach(input.sessionId, {
+      streamIndex: input.streamIndex,
+    });
+    return {
+      sessionId: input.sessionId,
+      events: session.stream({
+        startIndex: input.streamIndex,
+        signal: input.signal,
+      }),
+    };
+  }
+
+  async cancel(sessionId: string, turnId?: string): Promise<void> {
+    const session = this.client.sessions.attach(sessionId);
+    await session.cancel(turnId ? { turnId } : undefined);
+  }
+}
+
+export function createEveCapabilityHandler(
+  host: EveHost,
+  messageForRun: (run: Run) => string,
+): AgentCapabilityHandler {
+  return async (context) => {
+    const result = await host.invoke({
+      run: context.run,
+      message: messageForRun(context.run),
+      isCancellationRequested: context.isCancellationRequested,
+    });
+    return result.status === "waiting" ? waitForAgentInput(result) : result;
+  };
+}
+
+function freezeRegistration(input: EveAgentRegistration): EveAgentRegistration {
+  return Object.freeze({
+    ...input,
+    toolGrants: Object.freeze([...new Set(input.toolGrants)].sort()),
+    connectionGrants: Object.freeze(
+      [...new Set(input.connectionGrants)].sort(),
+    ),
+  });
+}
+
+function invocationDigest(run: Run, agent: EveAgentRegistration): string {
+  return canonicalSha256({
+    applicationId: run.applicationId,
+    runId: run.id,
+    capability: run.capability,
+    input: run.input,
+    agentId: agent.agentId,
+    agentRevision: agent.agentRevision,
+    modelClass: agent.modelClass,
+    model: agent.model,
+    estimatedCostMicros: agent.estimatedCostMicros,
+    inputMicrosPerMillionTokens: agent.inputMicrosPerMillionTokens,
+    outputMicrosPerMillionTokens: agent.outputMicrosPerMillionTokens,
+    toolGrants: agent.toolGrants,
+    connectionGrants: agent.connectionGrants,
+    outputSchema: agent.outputSchema ?? null,
+  });
+}
+
+function lanternContext(
+  run: Run,
+  agent: EveAgentRegistration,
+): NonNullable<SendTurnOptions["clientContext"]> {
+  return {
+    lantern: {
+      companyId: run.companyId,
+      applicationId: run.applicationId,
+      runId: run.id,
+      traceId: run.traceId,
+      correlationId: run.correlationId ?? run.id,
+      modelClass: agent.modelClass,
+      toolGrants: agent.toolGrants,
+      connectionGrants: agent.connectionGrants,
+    },
+  };
+}
+
+function lanternHeaders(run: Run): Readonly<Record<string, string>> {
+  return {
+    "x-lantern-application-id": run.applicationId,
+    "x-lantern-run-id": run.id,
+    "x-lantern-trace-id": run.traceId,
+  };
+}
+
+function enforceActionGrants(
+  event: EveStreamEvent,
+  grants: readonly string[],
+): void {
+  if (event.type !== "actions.requested" || !Array.isArray(event.data?.actions))
+    return;
+  const allowed = new Set(grants);
+  for (const action of event.data.actions) {
+    if (!action || typeof action !== "object") continue;
+    const record = action as Record<string, unknown>;
+    if (
+      record.kind === "tool-call" &&
+      typeof record.toolName === "string" &&
+      !allowed.has(record.toolName)
+    ) {
+      throw new EveInvocationPolicyError(
+        `Eve requested ungranted tool ${record.toolName}`,
+      );
+    }
+  }
+}
+
+function addUsage(
+  total: EveUsage,
+  value: unknown,
+  agent: EveAgentRegistration,
+): void {
+  if (!value || typeof value !== "object") return;
+  const usage = value as Record<string, unknown>;
+  const inputTokens = nonnegativeNumber(usage.inputTokens);
+  const outputTokens = nonnegativeNumber(usage.outputTokens);
+  total.inputTokens += inputTokens;
+  total.outputTokens += outputTokens;
+  total.cacheReadTokens += nonnegativeNumber(usage.cacheReadTokens);
+  total.cacheWriteTokens += nonnegativeNumber(usage.cacheWriteTokens);
+  const providerCostUsd = finiteNonnegativeNumber(usage.costUsd);
+  total.costMicros +=
+    providerCostUsd === null
+      ? Math.ceil(
+          (inputTokens * agent.inputMicrosPerMillionTokens +
+            outputTokens * agent.outputMicrosPerMillionTokens) /
+            1_000_000,
+        )
+      : Math.round(providerCostUsd * 1_000_000);
+}
+
+function emptyUsage(): EveUsage {
+  return {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costMicros: 0,
+  };
+}
+
+function nonnegativeNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : 0;
+}
+
+function finiteNonnegativeNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+}
+
+function stringField(
+  value: Record<string, unknown> | undefined,
+  key: string,
+): string | null {
+  const field = value?.[key];
+  return typeof field === "string" && field.length > 0 ? field : null;
+}
+
+function isSessionBoundary(type: string): boolean {
+  return (
+    type === "session.waiting" ||
+    type === "session.completed" ||
+    type === "session.failed"
+  );
+}
+
+function cancellationSignal(): AbortController {
+  return new AbortController();
+}
+
+async function delay(milliseconds: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, milliseconds);
+    timer.unref();
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
+function bindingResult(binding: EveRunBinding): EveInvocationResult {
+  if (
+    !binding.sessionId ||
+    binding.status === "creating" ||
+    binding.status === "active"
+  ) {
+    throw new AmbiguousEveSessionError(
+      `Eve binding ${binding.runId} is not terminal`,
+    );
+  }
+  if (binding.status === "failed") {
+    throw new Error(`Prior Eve invocation failed for run ${binding.runId}`);
+  }
+  return {
+    status: binding.status,
+    sessionId: binding.sessionId,
+    turnId: binding.turnId,
+    output: binding.output,
+    inputRequests: [],
+    usage: binding.usage,
+  };
+}
