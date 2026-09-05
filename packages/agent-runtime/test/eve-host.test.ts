@@ -99,7 +99,11 @@ class FakeEveClient implements EveClientPort {
   starts = 0;
   resumes = 0;
   continues = 0;
-  readonly cancellations: Array<{ sessionId: string; turnId?: string }> = [];
+  readonly cancellations: Array<{
+    agentId: string;
+    sessionId: string;
+    turnId?: string;
+  }> = [];
   startEvents: EveStreamEvent[] = completedEvents();
   resumeEvents: EveStreamEvent[] = completedEvents("turn-2", "resumed");
   continueEvents: EveStreamEvent[] = [];
@@ -108,6 +112,7 @@ class FakeEveClient implements EveClientPort {
 
   async start(input: Parameters<EveClientPort["start"]>[0]) {
     this.starts += 1;
+    expect(input.agentId).toBe("lantern-fixture");
     expect(input.context).toMatchObject({
       lantern: { applicationId, runId, toolGrants: ["evidence.read"] },
     });
@@ -117,18 +122,24 @@ class FakeEveClient implements EveClientPort {
 
   async resume(input: Parameters<EveClientPort["resume"]>[0]) {
     this.resumes += 1;
+    expect(input.agentId).toBe("lantern-fixture");
     expect(input.sessionId).toBe("session-1");
     return this.stream(this.resumeEvents);
   }
 
   continue(input: Parameters<EveClientPort["continue"]>[0]) {
     this.continues += 1;
+    expect(input.agentId).toBe("lantern-fixture");
     expect(input.sessionId).toBe("session-1");
     return this.stream(this.continueEvents);
   }
 
-  async cancel(sessionId: string, turnId?: string) {
-    this.cancellations.push({ sessionId, ...(turnId ? { turnId } : {}) });
+  async cancel(agentId: string, sessionId: string, turnId?: string) {
+    this.cancellations.push({
+      agentId,
+      sessionId,
+      ...(turnId ? { turnId } : {}),
+    });
   }
 
   private stream(
@@ -472,7 +483,11 @@ describe("EveHost", () => {
       host(client, bindings).invoke(invocation()),
     ).rejects.toBeInstanceOf(EveInvocationPolicyError);
     expect(client.cancellations).toEqual([
-      { sessionId: "session-1", turnId: "turn-1" },
+      {
+        agentId: "lantern-fixture",
+        sessionId: "session-1",
+        turnId: "turn-1",
+      },
     ]);
     expect(bindings.binding).toMatchObject({ status: "failed" });
   });
@@ -513,6 +528,30 @@ describe("EveHost", () => {
         isCancellationRequested: async () => false,
       }),
     ).rejects.toThrow(/no waiting Eve session/);
+  });
+
+  it("fails closed when a waiting session is bound to another role revision", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      { type: "input.requested", data: { requests: [{ requestId: "one" }] } },
+      { type: "session.waiting", data: {} },
+    ];
+    await host(client, bindings).invoke(invocation());
+    bindings.binding = {
+      ...bindings.binding!,
+      agentId: "another-role",
+    };
+
+    await expect(
+      host(client, bindings).resume({
+        run: sampleRun(),
+        message: "continue",
+        isCancellationRequested: async () => false,
+      }),
+    ).rejects.toThrow(/bound to Eve agent another-role/);
+    expect(client.resumes).toBe(0);
   });
 });
 

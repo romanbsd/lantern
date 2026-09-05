@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./marketing-role-packs": {
+      "types": "./dist/marketing-role-packs.d.ts",
+      "import": "./dist/marketing-role-packs.js"
     }
   },
   "scripts": {

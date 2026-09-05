@@ -257,10 +257,14 @@ evals and Lantern lifecycle tests.
 
 ### Eve host boundary and recovery
 
-Eve is a separate Node HTTP service. The Lantern HTTP process still only
+Eve runs as eight separate Node HTTP role services. The Lantern HTTP process still only
 records and queues work. A pg-boss worker handles a queued Lantern run and calls
 the `EveHost` facade, which uses Eve's public `eve/client` API. The facade can be
 replaced by a later XMPP implementation without changing agent business logic.
+The worker resolves the capability to the immutable role registry and selects
+that role's configured host URL; session continuation and cancellation are
+routed through the same pinned role. A mismatched persisted binding fails
+closed before any host call.
 
 ```mermaid
 sequenceDiagram
@@ -343,8 +347,25 @@ payload or model output. Lantern sends only scoped identifiers and grants as
 turn context and correlation headers, checks emitted tool requests against the
 grant set, and cancels a violating turn. Real tools remain Lantern-owned facades
 and must recheck application scope, policy, approval, and idempotency when they
-are added in M06-S01b; event-stream checking is defense in depth, not the sole
-authorization boundary.
+are added; event-stream checking is defense in depth, not the sole authorization
+boundary. The first production role workspace intentionally has no external
+tools or MCP connections: Eve performs bounded reasoning over scoped evidence
+and memory supplied by Lantern, while proposed actions and delegations return
+to deterministic Lantern consumers.
+
+Each role imports the direct `@ai-sdk/openai` provider and reads
+`OPENAI_API_KEY` from its own process environment. A configurable explicit
+context-window value prevents Eve compilation from requiring AI Gateway model
+metadata; no AI Gateway credential is used. Eve's local durable workflow store
+is fixed at `<role-root>/.eve/.workflow-data`, so the systemd template gives
+every role a private bind-mounted state directory. Lantern PostgreSQL remains
+authoritative even when that derived Eve session store is recovered.
+
+Native services use `eve start` from the source workspace. Container images run
+each role's self-contained `.output/server/index.mjs` artifact from that role's
+working directory instead: Eve's CLI records its build-time source root and is
+therefore not relocation-safe. Both deployment forms keep the same private
+`<role-root>/.eve/.workflow-data` path and expose the same workflow protocol.
 
 ```mermaid
 stateDiagram-v2

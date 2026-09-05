@@ -21,6 +21,17 @@ describe("loadWorkerConfig", () => {
       largeInputPrice: 3_000_000n,
       largeOutputPrice: 4_000_000n,
       maxOutputTokens: 4_000,
+      marketingAgentBackend: "eve",
+      eveAgentHosts: {
+        director: "http://127.0.0.1:20200",
+        researcher: "http://127.0.0.1:20201",
+        "growth-analyst": "http://127.0.0.1:20202",
+        "aso-release-manager": "http://127.0.0.1:20203",
+        "content-strategist": "http://127.0.0.1:20204",
+        "creative-producer": "http://127.0.0.1:20205",
+        "quality-compliance-editor": "http://127.0.0.1:20206",
+        "lifecycle-manager": "http://127.0.0.1:20207",
+      },
       logLevel: "info",
       metricsHost: "127.0.0.1",
       metricsPort: 9465,
@@ -140,5 +151,55 @@ describe("loadWorkerConfig", () => {
         LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS: "0",
       }),
     ).toThrow();
+  });
+
+  it("accepts an exact role host map and rejects missing, unknown, or unsafe hosts", () => {
+    const hosts = Object.fromEntries(
+      [
+        "director",
+        "researcher",
+        "growth-analyst",
+        "aso-release-manager",
+        "content-strategist",
+        "creative-producer",
+        "quality-compliance-editor",
+        "lifecycle-manager",
+      ].map((role, index) => [
+        role,
+        `https://${role}.internal:${String(20200 + index)}`,
+      ]),
+    );
+    expect(
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_EVE_AGENT_HOSTS_JSON: JSON.stringify(hosts),
+      }).eveAgentHosts,
+    ).toEqual(hosts);
+    expect(() =>
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_EVE_AGENT_HOSTS_JSON: JSON.stringify({
+          director: "http://localhost:20200",
+        }),
+      }),
+    ).toThrow(/Missing Eve marketing role host/);
+    expect(() =>
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_EVE_AGENT_HOSTS_JSON: JSON.stringify({
+          ...hosts,
+          intruder: "https://intruder.internal",
+        }),
+      }),
+    ).toThrow(/Unknown Eve marketing role host/);
+    expect(() =>
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_EVE_AGENT_HOSTS_JSON: JSON.stringify({
+          ...hosts,
+          director: "https://user:secret@director.internal",
+        }),
+      }),
+    ).toThrow(/Invalid Eve marketing role host URL/);
   });
 });

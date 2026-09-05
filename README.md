@@ -12,7 +12,7 @@ Requirements: Docker with Compose v2.
 
 On the first run, the script creates `.env.compose` from `.env.compose.example`, builds the images, starts the databases and services, waits for health checks, and serves the Payload operator dashboard at <http://localhost:8080/admin>. The root URL redirects there. Payload asks you to create the first operator on an empty database.
 
-The generated file contains development placeholders. Configure reviewed per-model pricing and replace `OPENAI_API_KEY` before exercising model actions; replace every secret before exposing the stack beyond local development. Routine work defaults to `gpt-5-mini`; strategy and quality default to `gpt-5.5`. Both are overridable. Lantern reads the key only from the worker environment; the HTTP server never receives it.
+The generated file contains development placeholders. Configure reviewed per-model pricing and replace `OPENAI_API_KEY` before exercising model actions; replace every secret before exposing the stack beyond local development. Routine work defaults to `gpt-5-mini`; strategy and quality default to `gpt-5.5`. Both are overridable. With the default Eve backend, each Eve role host reads the key directly from its environment; the Lantern HTTP server never receives it. The worker needs the key only when the explicit `openai` fallback backend is selected.
 
 The worker also owns durable application schedules. Configure polling, leases,
 and bounded batch size with `LANTERN_SCHEDULER_POLL_MS`,
@@ -278,9 +278,18 @@ to boot Eve's local host and execute its deterministic session-continuity eval,
 or `pnpm eve:fixture:build` to verify the self-hosted Node artifact. For manual
 inspection, build first and run `./scripts/eve-fixture.sh start`; the bind and
 port default to `127.0.0.1:2000` and accept `LANTERN_EVE_HOST_BIND` and
-`LANTERN_EVE_HOST_PORT`. Real role agents arrive in M06-S01b and will use the
-existing configurable `gpt-5-mini`/`gpt-5.5` policy and `OPENAI_API_KEY` rather
-than the fixture model.
+`LANTERN_EVE_HOST_PORT`.
+
+The production marketing workspace defines all eight role hosts under
+`apps/eve-marketing-team`. `pnpm eve:marketing:build` compiles every role and
+verifies the resolved direct-OpenAI model, limits, and least-privilege manifest;
+`pnpm eve:marketing:info` prints the compiled role summaries. For local
+inspection, start one role
+with `pnpm eve:marketing:start -- director`; its deterministic default port is
+20200 (the remaining roles use 20201 through 20207 in role-list order). The
+worker defaults to `LANTERN_MARKETING_AGENT_BACKEND=eve` and routes each role
+through `LANTERN_EVE_AGENT_HOSTS_JSON`, or the loopback port map when unset.
+Set the backend to `openai` only for the legacy in-process fallback.
 
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 

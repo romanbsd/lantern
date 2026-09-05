@@ -9,8 +9,8 @@ packages/contracts/tsconfig.json
 packages/core/tsconfig.json
 packages/observability/tsconfig.json
 packages/db/tsconfig.json
-packages/memory/tsconfig.json
 packages/mnemon/tsconfig.build.json
+packages/memory/tsconfig.json
 packages/adapters/tsconfig.json
 packages/models/tsconfig.json
 packages/product-policies/tsconfig.json
@@ -29,6 +29,8 @@ node packages/company-model/scripts/generate.mjs --check
 for project in $typescript_projects; do
   ./node_modules/.bin/tsc -p "$project"
 done
+
+"$repository_root/scripts/eve-marketing-team.sh" build
 
 cd "$repository_root/packages/ui"
 ./node_modules/.bin/vite build

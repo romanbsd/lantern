@@ -92,6 +92,22 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  apps/eve-marketing-team:
+    dependencies:
+      '@ai-sdk/openai':
+        specifier: 4.0.59
+        version: 4.0.59(zod@4.5.4)
+      '@lantern/agent-runtime':
+        specifier: workspace:*
+        version: link:../../packages/agent-runtime
+      eve:
+        specifier: 0.52.1
+        version: 0.52.1(@opentelemetry/api@1.9.1)(ai@7.0.92(zod@4.5.4))
+    devDependencies:
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
   packages/adapters:
     dependencies:
       '@lantern/company-model':
@@ -530,6 +546,12 @@ packages:
 
   '@ai-sdk/gateway@4.0.74':
     resolution: {integrity: sha512-6hpLUtAD162KLyyj9LN2OuEyze7lzq4wwj7PyQPYdMmA8PBYwyMbmvmu1C7OzfexLSPltZK29pX8R6hrJsqBqA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/openai@4.0.59':
+    resolution: {integrity: sha512-k9qS5GbERLOsrMw+qOIKrGhgu0QWkc5f9GTGf7my+xlUsMdZY24hZWAT0JHgBAg9FdvE7lWD7wi85eDyioGuUQ==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -4477,6 +4499,12 @@ snapshots:
       '@ai-sdk/provider': 4.0.10
       '@ai-sdk/provider-utils': 5.0.36(zod@4.5.4)
       '@vercel/oidc': 3.2.0
+      zod: 4.5.4
+
+  '@ai-sdk/openai@4.0.59(zod@4.5.4)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.10
+      '@ai-sdk/provider-utils': 5.0.36(zod@4.5.4)
       zod: 4.5.4
 
   '@ai-sdk/provider-utils@5.0.36(zod@4.5.4)':
