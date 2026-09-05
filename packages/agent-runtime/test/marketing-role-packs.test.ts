@@ -8,6 +8,7 @@ import {
   marketingRolePackRegistry,
   marketingRolePacks,
   marketingRoleIds,
+  createMarketingEveRegistrations,
   type CreateRunRequest,
 } from "../src/index.js";
 
@@ -36,6 +37,65 @@ describe("marketing role packs", () => {
       marketingRolePackRegistry.requireCapability("marketing.content.produce")
         .id,
     ).toBe("creative-producer");
+  });
+
+  it("maps every capability to an Eve agent with pinned policy and conservative cost", () => {
+    const registrations = createMarketingEveRegistrations({
+      defaultModel: {
+        model: "gpt-5-mini",
+        inputMicrosPerMillionTokens: 1_000_000n,
+        outputMicrosPerMillionTokens: 2_000_000n,
+      },
+      largeModel: {
+        model: "gpt-5.5",
+        inputMicrosPerMillionTokens: 3_000_000n,
+        outputMicrosPerMillionTokens: 4_000_000n,
+      },
+      maxOutputTokens: 4_000,
+    });
+    expect(registrations).toHaveLength(
+      marketingRolePacks.reduce(
+        (total, pack) => total + pack.capabilities.length,
+        0,
+      ),
+    );
+    expect(
+      registrations.find(
+        ({ capability }) => capability === "marketing.strategy",
+      ),
+    ).toMatchObject({
+      agentId: "director",
+      model: "gpt-5.5",
+      modelClass: "large",
+      estimatedCostMicros: 40_000,
+    });
+    for (const registration of registrations) {
+      const pack = marketingRolePackRegistry.requireCapability(
+        registration.capability,
+      );
+      expect(registration.agentRevision).toBe(pack.revision);
+      expect(registration.toolGrants).toEqual(pack.toolGrants);
+      expect(registration.connectionGrants).toEqual([]);
+      expect(registration.outputSchema).toBeDefined();
+    }
+  });
+
+  it("rejects cost rates that cannot be represented safely by the Eve client", () => {
+    expect(() =>
+      createMarketingEveRegistrations({
+        defaultModel: {
+          model: "gpt-5-mini",
+          inputMicrosPerMillionTokens: BigInt(Number.MAX_SAFE_INTEGER) + 1n,
+          outputMicrosPerMillionTokens: 1n,
+        },
+        largeModel: {
+          model: "gpt-5.5",
+          inputMicrosPerMillionTokens: 1n,
+          outputMicrosPerMillionTokens: 1n,
+        },
+        maxOutputTokens: 1,
+      }),
+    ).toThrow(/input cost rate is unsafe/);
   });
 
   it("rejects duplicate capability ownership and undeclared delegation", () => {

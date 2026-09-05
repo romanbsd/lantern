@@ -1,0 +1,19 @@
+{
+  "name": "@lantern/eve-marketing-team",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "eve build",
+    "info": "../../scripts/eve-marketing-team.sh info",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "4.0.59",
+    "@lantern/agent-runtime": "workspace:*",
+    "eve": "0.52.1"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3"
+  }
+}

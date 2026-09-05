@@ -11,6 +11,7 @@ import {
   PostgresExternalActionStore,
   PostgresOperationalAlertStore,
   PostgresScheduleStore,
+  PostgresEveRunBindingStore,
   type DatabaseClient,
 } from "@lantern/db";
 import {
@@ -35,7 +36,17 @@ import {
 } from "@lantern/memory";
 import { materializeSecretEnvironment } from "@lantern/config";
 import { PgBossAgentTransport } from "./pg-boss-transport.js";
-import { registerMarketingCapabilities } from "./marketing.js";
+import {
+  createMarketingEveRegistrations,
+  registerMarketingCapabilities,
+  type MarketingModelConfig,
+} from "./marketing.js";
+import {
+  createPostgresEveBudgetPort,
+  EveAgentRegistry,
+  EveHost,
+  EveHttpClientPort,
+} from "./eve-host.js";
 import { registerEvidenceCollectionCapabilities } from "./evidence-collection.js";
 import { registerGa4CollectionCapability } from "./ga4-collection.js";
 import { registerSearchConsoleCollectionCapability } from "./search-console-collection.js";
@@ -72,7 +83,7 @@ let shuttingDown = false;
 async function main(): Promise<void> {
   const environment = materializeSecretEnvironment(process.env, [
     { name: "DATABASE_URL" },
-    { name: "OPENAI_API_KEY" },
+    { name: "OPENAI_API_KEY", required: false },
     { name: "LANTERN_PAGESPEED_API_KEY", required: false },
     { name: "LANTERN_MNEMON_EMBED_API_KEY", required: false },
   ]);
@@ -168,26 +179,57 @@ async function main(): Promise<void> {
     telemetry,
     scheduler,
   };
+  const marketingConfig: MarketingModelConfig = {
+    defaultModel: {
+      model: config.defaultModel,
+      inputMicrosPerMillionTokens: config.inputPrice,
+      outputMicrosPerMillionTokens: config.outputPrice,
+    },
+    largeModel: {
+      model: config.largeModel,
+      inputMicrosPerMillionTokens: config.largeInputPrice,
+      outputMicrosPerMillionTokens: config.largeOutputPrice,
+    },
+    maxOutputTokens: config.maxOutputTokens,
+  };
+  const marketingBackend =
+    config.marketingAgentBackend === "eve"
+      ? {
+          kind: "eve" as const,
+          host: new EveHost(
+            new EveHttpClientPort((agentId) => ({
+              host: config.eveAgentHosts[
+                agentId as keyof typeof config.eveAgentHosts
+              ],
+            })),
+            new PostgresEveRunBindingStore(database.sql),
+            new EveAgentRegistry(
+              createMarketingEveRegistrations(marketingConfig),
+            ),
+            createPostgresEveBudgetPort(database.sql),
+          ),
+        }
+      : { kind: "openai" as const };
+  logger.info(
+    {
+      eventType: "marketing.backend_configured",
+      backend: marketingBackend.kind,
+      roleCount:
+        marketingBackend.kind === "eve"
+          ? Object.keys(config.eveAgentHosts).length
+          : undefined,
+    },
+    "Marketing agent backend configured",
+  );
   registerMarketingCapabilities(
     runtime,
     database,
-    {
-      defaultModel: {
-        model: config.defaultModel,
-        inputMicrosPerMillionTokens: config.inputPrice,
-        outputMicrosPerMillionTokens: config.outputPrice,
-      },
-      largeModel: {
-        model: config.largeModel,
-        inputMicrosPerMillionTokens: config.largeInputPrice,
-        outputMicrosPerMillionTokens: config.largeOutputPrice,
-      },
-      maxOutputTokens: config.maxOutputTokens,
-    },
+    marketingConfig,
     logger.child({ component: "marketing-team" }),
     runCoordinator,
     companyMemory,
     environment,
+    marketingBackend,
   );
   registerEvidenceCollectionCapabilities(
     runtime,

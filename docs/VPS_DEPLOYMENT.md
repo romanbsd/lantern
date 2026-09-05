@@ -108,11 +108,26 @@ until the Lantern fork adapter and restart E2E test in the
 
 All secrets accept either `NAME` or `NAME_FILE`, never both. File-backed values
 must be private regular files and are suitable for systemd credentials or a
-secret manager mount. `OPENAI_API_KEY` (or `OPENAI_API_KEY_FILE`) belongs only
-in the worker environment. Do not put it in product packs, the database, the
-operator UI, or command arguments. Keep `LANTERN_OPENAI_MODEL` and the reviewed
-per-token price variables in the same root-owned environment file so budget
-reconciliation reflects the deployed model.
+secret manager mount. With the default Eve marketing backend, `OPENAI_API_KEY`
+(or `OPENAI_API_KEY_FILE`) belongs in each root-owned
+`/etc/lantern/eve-<role>.env`; the worker needs it only for the explicit direct-
+OpenAI fallback. Never put it in product packs, the database, the operator UI,
+or command arguments. Keep `LANTERN_OPENAI_MODEL`,
+`LANTERN_OPENAI_LARGE_MODEL`, and the reviewed per-token price variables
+consistent between the role and worker environments so budget reconciliation
+reflects the deployed model.
+
+Build the role workspace with `pnpm eve:marketing:build`, install
+`deploy/systemd/lantern-eve-marketing@.service`, and create one private
+environment file per role. Each file sets `OPENAI_API_KEY`, the model and Eve
+limit variables, plus its assigned `LANTERN_EVE_HOST_PORT` (20200 through 20207
+in the order printed by `pnpm eve:marketing:info`). Enable only these exact
+instances: `director`, `researcher`, `growth-analyst`, `aso-release-manager`,
+`content-strategist`, `creative-producer`, `quality-compliance-editor`, and
+`lifecycle-manager`. The template bind-mounts each role's fixed
+`.eve/.workflow-data` path from its own `/var/lib/lantern-eve-<role>` state
+directory. Keep every port on loopback and configure the worker's
+`LANTERN_EVE_AGENT_HOSTS_JSON` only if the defaults differ.
 
 To enable `evidence.collect.pagespeed`, add `LANTERN_PAGESPEED_API_KEY` only to
 `/etc/lantern/worker.env`; optionally set `LANTERN_PAGESPEED_TIMEOUT_MS`

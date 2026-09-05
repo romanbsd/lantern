@@ -1,5 +1,18 @@
 import { z } from "zod";
 import { lanternLogLevels, type LanternLogLevel } from "@lantern/observability";
+import {
+  marketingRoleIds,
+  type MarketingRoleId,
+} from "./marketing-role-packs.js";
+
+export const defaultEveAgentHosts = Object.freeze(
+  Object.fromEntries(
+    marketingRoleIds.map((roleId, index) => [
+      roleId,
+      `http://127.0.0.1:${String(20_200 + index)}`,
+    ]),
+  ) as Record<MarketingRoleId, string>,
+);
 
 const PositiveBigIntSchema = z
   .string()
@@ -47,6 +60,8 @@ const EnvironmentSchema = z
       .min(1)
       .max(100_000)
       .default(4_000),
+    LANTERN_MARKETING_AGENT_BACKEND: z.enum(["eve", "openai"]).default("eve"),
+    LANTERN_EVE_AGENT_HOSTS_JSON: z.string().trim().optional(),
     LANTERN_LOG_LEVEL: z.enum(lanternLogLevels).default("info"),
     LANTERN_METRICS_HOST: z.string().trim().min(1).default("127.0.0.1"),
     LANTERN_WORKER_METRICS_PORT: z.coerce
@@ -199,6 +214,8 @@ export type WorkerConfig = {
   largeInputPrice: bigint;
   largeOutputPrice: bigint;
   maxOutputTokens: number;
+  marketingAgentBackend: "eve" | "openai";
+  eveAgentHosts: Readonly<Record<MarketingRoleId, string>>;
   logLevel: LanternLogLevel;
   metricsHost: string;
   metricsPort: number;
@@ -244,6 +261,8 @@ export function loadWorkerConfig(
     largeOutputPrice:
       value.LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS,
     maxOutputTokens: value.LANTERN_OPENAI_MAX_OUTPUT_TOKENS,
+    marketingAgentBackend: value.LANTERN_MARKETING_AGENT_BACKEND,
+    eveAgentHosts: parseEveAgentHosts(value.LANTERN_EVE_AGENT_HOSTS_JSON),
     logLevel: value.LANTERN_LOG_LEVEL,
     metricsHost: value.LANTERN_METRICS_HOST,
     metricsPort: value.LANTERN_WORKER_METRICS_PORT,
@@ -278,4 +297,48 @@ export function loadWorkerConfig(
     schedulerLeaseMs: value.LANTERN_SCHEDULER_LEASE_MS,
     schedulerBatchSize: value.LANTERN_SCHEDULER_BATCH_SIZE,
   };
+}
+
+function parseEveAgentHosts(
+  raw: string | undefined,
+): Readonly<Record<MarketingRoleId, string>> {
+  if (!raw) return defaultEveAgentHosts;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new Error("LANTERN_EVE_AGENT_HOSTS_JSON must be valid JSON", {
+      cause: error,
+    });
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("LANTERN_EVE_AGENT_HOSTS_JSON must be an object");
+  }
+  const entries = Object.entries(parsed);
+  const expected = new Set<string>(marketingRoleIds);
+  for (const [roleId] of entries) {
+    if (!expected.has(roleId)) {
+      throw new Error(`Unknown Eve marketing role host: ${roleId}`);
+    }
+  }
+  const hosts = {} as Record<MarketingRoleId, string>;
+  for (const roleId of marketingRoleIds) {
+    const rawUrl = (parsed as Record<string, unknown>)[roleId];
+    if (typeof rawUrl !== "string") {
+      throw new Error(`Missing Eve marketing role host: ${roleId}`);
+    }
+    const url = new URL(rawUrl);
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      (url.pathname !== "/" && url.pathname !== "")
+    ) {
+      throw new Error(`Invalid Eve marketing role host URL for ${roleId}`);
+    }
+    hosts[roleId] = url.origin;
+  }
+  return Object.freeze(hosts);
 }

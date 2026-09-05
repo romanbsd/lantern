@@ -45,6 +45,7 @@ export type EveTurnStream = {
 
 export interface EveClientPort {
   start(input: {
+    agentId: string;
     message: string;
     context: NonNullable<SendTurnOptions["clientContext"]>;
     outputSchema?: SendTurnOptions["outputSchema"];
@@ -52,6 +53,7 @@ export interface EveClientPort {
     signal: AbortSignal;
   }): Promise<EveTurnStream>;
   resume(input: {
+    agentId: string;
     sessionId: string;
     message?: string;
     inputResponses?: readonly InputResponse[];
@@ -61,11 +63,12 @@ export interface EveClientPort {
     signal: AbortSignal;
   }): Promise<EveTurnStream>;
   continue(input: {
+    agentId: string;
     sessionId: string;
     streamIndex: number;
     signal: AbortSignal;
   }): EveTurnStream;
-  cancel(sessionId: string, turnId?: string): Promise<void>;
+  cancel(agentId: string, sessionId: string, turnId?: string): Promise<void>;
 }
 
 export interface EveRunBindingStore {
@@ -221,6 +224,7 @@ export class EveHost {
             input.run,
             agent,
             this.client.continue({
+              agentId: agent.agentId,
               sessionId,
               streamIndex: reservation.binding.streamIndex,
               signal: abort.signal,
@@ -247,6 +251,7 @@ export class EveHost {
     const budget = await this.reserveBudget(input.run, agent);
     const abort = cancellationSignal();
     const stream = await this.client.start({
+      agentId: agent.agentId,
       message: input.message,
       context: lanternContext(input.run, agent),
       ...(agent.outputSchema ? { outputSchema: agent.outputSchema } : {}),
@@ -288,6 +293,7 @@ export class EveHost {
         `Run ${input.run.id} has no waiting Eve session in application ${input.run.applicationId}`,
       );
     }
+    assertBindingAgent(binding, agent);
     if (
       (input.message === undefined) ===
       (input.inputResponses === undefined)
@@ -299,6 +305,7 @@ export class EveHost {
     const budget = await this.reserveBudget(input.run, agent);
     const abort = cancellationSignal();
     const stream = await this.client.resume({
+      agentId: agent.agentId,
       sessionId: binding.sessionId,
       ...(input.message === undefined ? {} : { message: input.message }),
       ...(input.inputResponses === undefined
@@ -390,6 +397,7 @@ export class EveHost {
     let inputRequests: readonly unknown[] = [];
     const usage: EveUsage = initialUsage ? { ...initialUsage } : emptyUsage();
     const monitor = this.monitorCancellation(
+      agent.agentId,
       stream.sessionId,
       () => turnId,
       async () => {
@@ -433,7 +441,11 @@ export class EveHost {
       }
     } catch (caught) {
       if (caught instanceof EveInvocationPolicyError) {
-        await this.client.cancel(stream.sessionId, turnId ?? undefined);
+        await this.client.cancel(
+          agent.agentId,
+          stream.sessionId,
+          turnId ?? undefined,
+        );
         await this.bindings.checkpoint(run.applicationId, run.id, {
           streamIndex: index,
           ...(turnId ? { turnId } : {}),
@@ -483,6 +495,7 @@ export class EveHost {
   }
 
   private async monitorCancellation(
+    agentId: string,
     sessionId: string,
     turnId: () => string | null,
     requested: () => Promise<boolean>,
@@ -494,7 +507,7 @@ export class EveHost {
       if (stopped()) return;
       if (await requested()) {
         const activeTurnId = turnId();
-        await this.client.cancel(sessionId, activeTurnId ?? undefined);
+        await this.client.cancel(agentId, sessionId, activeTurnId ?? undefined);
         return;
       }
     }
@@ -502,16 +515,24 @@ export class EveHost {
 }
 
 export class EveHttpClientPort implements EveClientPort {
-  private readonly client: Client;
+  private readonly clients = new Map<string, Client>();
+  private readonly resolveOptions: (
+    agentId: string,
+  ) => ConstructorParameters<typeof Client>[0];
 
-  constructor(options: ConstructorParameters<typeof Client>[0]) {
-    this.client = new Client(options);
+  constructor(
+    options:
+      | ConstructorParameters<typeof Client>[0]
+      | ((agentId: string) => ConstructorParameters<typeof Client>[0]),
+  ) {
+    this.resolveOptions =
+      typeof options === "function" ? options : () => options;
   }
 
   async start(
     input: Parameters<EveClientPort["start"]>[0],
   ): Promise<EveTurnStream> {
-    const { response } = await this.client.sessions.create({
+    const { response } = await this.client(input.agentId).sessions.create({
       message: input.message,
       clientContext: input.context,
       ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}),
@@ -524,7 +545,7 @@ export class EveHttpClientPort implements EveClientPort {
   async resume(
     input: Parameters<EveClientPort["resume"]>[0],
   ): Promise<EveTurnStream> {
-    const session = this.client.sessions.attach(input.sessionId);
+    const session = this.client(input.agentId).sessions.attach(input.sessionId);
     const options = {
       clientContext: input.context,
       ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}),
@@ -539,9 +560,12 @@ export class EveHttpClientPort implements EveClientPort {
   }
 
   continue(input: Parameters<EveClientPort["continue"]>[0]): EveTurnStream {
-    const session = this.client.sessions.attach(input.sessionId, {
-      streamIndex: input.streamIndex,
-    });
+    const session = this.client(input.agentId).sessions.attach(
+      input.sessionId,
+      {
+        streamIndex: input.streamIndex,
+      },
+    );
     return {
       sessionId: input.sessionId,
       events: session.stream({
@@ -551,9 +575,21 @@ export class EveHttpClientPort implements EveClientPort {
     };
   }
 
-  async cancel(sessionId: string, turnId?: string): Promise<void> {
-    const session = this.client.sessions.attach(sessionId);
+  async cancel(
+    agentId: string,
+    sessionId: string,
+    turnId?: string,
+  ): Promise<void> {
+    const session = this.client(agentId).sessions.attach(sessionId);
     await session.cancel(turnId ? { turnId } : undefined);
+  }
+
+  private client(agentId: string): Client {
+    const existing = this.clients.get(agentId);
+    if (existing) return existing;
+    const created = new Client(this.resolveOptions(agentId));
+    this.clients.set(agentId, created);
+    return created;
   }
 }
 
@@ -579,6 +615,20 @@ function freezeRegistration(input: EveAgentRegistration): EveAgentRegistration {
       [...new Set(input.connectionGrants)].sort(),
     ),
   });
+}
+
+function assertBindingAgent(
+  binding: EveRunBinding,
+  agent: EveAgentRegistration,
+): void {
+  if (
+    binding.agentId !== agent.agentId ||
+    binding.agentRevision !== agent.agentRevision
+  ) {
+    throw new EveInvocationPolicyError(
+      `Run ${binding.runId} is bound to Eve agent ${binding.agentId}@${binding.agentRevision}, not ${agent.agentId}@${agent.agentRevision}`,
+    );
+  }
 }
 
 function invocationDigest(run: Run, agent: EveAgentRegistration): string {

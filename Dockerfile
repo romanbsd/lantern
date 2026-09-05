@@ -76,6 +76,19 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:3212/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
 CMD ["node", "packages/agent-runtime/dist/worker.js"]
 
+FROM node:26-trixie-slim AS eve-marketing
+ENV NODE_ENV=production \
+    NITRO_HOST=0.0.0.0 \
+    NITRO_PORT=20200
+WORKDIR /app/apps/eve-marketing-team/agents/director
+COPY --from=build --chown=node:node /workspace/node_modules /app/node_modules
+COPY --from=build --chown=node:node /workspace/package.json /app/package.json
+COPY --from=build --chown=node:node /workspace/packages /app/packages
+COPY --from=build --chown=node:node /workspace/apps/eve-marketing-team /app/apps/eve-marketing-team
+USER node
+EXPOSE 20200
+CMD ["node", ".output/server/index.mjs"]
+
 FROM node:26-trixie-slim AS cms
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \

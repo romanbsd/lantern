@@ -18,6 +18,10 @@
     "migrate": "./scripts/migrate.sh",
     "eve:fixture": "./scripts/eve-fixture.sh eval",
     "eve:fixture:build": "./scripts/eve-fixture.sh build",
+    "eve:marketing:build": "./scripts/eve-marketing-team.sh build",
+    "eve:marketing:info": "./scripts/eve-marketing-team.sh info",
+    "eve:marketing:verify": "./scripts/eve-marketing-team.sh verify",
+    "eve:marketing:start": "./scripts/eve-marketing-team.sh start",
     "smoke:google-play-export": "node scripts/google-play-export-smoke.mjs",
     "check": "./scripts/quality.sh"
   },

@@ -7,6 +7,8 @@ vendor
 **/node_modules
 **/dist
 **/.next
+**/.eve
+**/.output
 coverage
 .env
 .env.*
