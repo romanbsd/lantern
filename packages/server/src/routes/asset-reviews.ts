@@ -1,0 +1,34 @@
+import {
+  AssetReviewRequestSchema,
+  ApplicationIdSchema,
+} from "@lantern/contracts";
+import { Router } from "express";
+import { z } from "zod";
+import { operatorFrom } from "../http.js";
+import type { OperatorCommandService } from "../operator-command-service.js";
+
+export function createAssetReviewsRouter(
+  commands: OperatorCommandService,
+): Router {
+  const router = Router({ mergeParams: true });
+
+  router.post<{ applicationId: string; assetId: string }>(
+    "/:assetId/reviews",
+    async (request, response) => {
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      );
+      const assetId = z.uuid().parse(request.params.assetId);
+      const reviewRequest = AssetReviewRequestSchema.parse(request.body);
+      const review = await commands.reviewAsset(
+        applicationId,
+        assetId,
+        reviewRequest,
+        operatorFrom(response).id,
+      );
+      response.status(201).json(review);
+    },
+  );
+
+  return router;
+}

@@ -9,6 +9,9 @@ import {
   ApplicationReadinessError,
   ApplicationNotFoundError,
   AssetApprovalStateError,
+  AssetApprovalPolicyError,
+  AssetReviewConflictError,
+  AssetReviewNotFoundError,
   ExternalActionApprovalStateError,
   ExternalActionConflictError,
   ExternalActionNotFoundError,
@@ -81,6 +84,20 @@ export function classifyHttpError(
       },
     };
   }
+  if (error instanceof AssetApprovalPolicyError) {
+    return {
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      logMessage: "Asset approval was rejected by content review policy",
+      body: {
+        error: error.name,
+        message: error.message,
+        requiredReviewers: error.requiredReviewers,
+        passingReviewers: error.passingReviewers,
+        policyRevision: error.policyRevision,
+      },
+    };
+  }
   if (
     error instanceof ApplicationNotFoundError ||
     error instanceof ExternalActionNotFoundError ||
@@ -89,7 +106,8 @@ export function classifyHttpError(
     error instanceof OpenSoulTaskNotFoundError ||
     error instanceof RunScheduleNotFoundError ||
     error instanceof CustomerVoiceItemNotFoundError ||
-    error instanceof OpportunityPlanningNotFoundError
+    error instanceof OpportunityPlanningNotFoundError ||
+    error instanceof AssetReviewNotFoundError
   ) {
     return knownError(
       error,
@@ -115,7 +133,8 @@ export function classifyHttpError(
     error instanceof RunScheduleStateError ||
     error instanceof RunIdempotencyConflictError ||
     error instanceof CustomerVoiceConflictError ||
-    error instanceof OpportunityPlanningConflictError
+    error instanceof OpportunityPlanningConflictError ||
+    error instanceof AssetReviewConflictError
   ) {
     return knownError(
       error,

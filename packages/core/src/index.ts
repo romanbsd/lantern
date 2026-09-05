@@ -1,4 +1,5 @@
 export * from "./budgets.js";
+export * from "./canonical-json.js";
 export * from "./errors.js";
 export * from "./evidence.js";
 export * from "./customer-voice.js";

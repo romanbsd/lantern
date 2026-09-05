@@ -1,13 +1,31 @@
+import { ApplicationConfigurationSchema } from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import type { Sql } from "postgres";
 import {
   AssetApprovalStateError,
+  AssetApprovalPolicyError,
   PostgresAssetApprovalStore,
 } from "../src/asset-approval-store.js";
+import { canonicalSha256 } from "../src/canonical-json.js";
 
 const applicationId = "a1111111-1111-4111-8111-111111111111";
 const approvalId = "b1111111-1111-4111-8111-111111111111";
 const assetId = "c1111111-1111-4111-8111-111111111111";
+const configuration = ApplicationConfigurationSchema.parse({
+  productSummary: "An evidence-led application.",
+});
+
+function reviewContext(
+  risk: "low" | "medium" | "high" | "prohibited" = "medium",
+) {
+  return {
+    asset_id: assetId,
+    content_sha256: "a".repeat(64),
+    author_id: "author-1",
+    risk,
+    configuration,
+  };
+}
 
 function approvalRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -30,6 +48,8 @@ function approvalRow(overrides: Record<string, unknown> = {}) {
 function database(options: {
   listed?: ReturnType<typeof approvalRow>[];
   resolved?: ReturnType<typeof approvalRow> | null;
+  context?: ReturnType<typeof reviewContext> | null;
+  passingReviewers?: number;
   onAssetStatus?: (status: string) => void;
 }): Sql {
   const sql = (async (strings: TemplateStringsArray) => {
@@ -44,6 +64,14 @@ function database(options: {
       ...values: unknown[]
     ) => {
       const statement = strings.join("");
+      if (statement.includes("FROM approvals ap")) {
+        return options.context === null
+          ? []
+          : [options.context ?? reviewContext()];
+      }
+      if (statement.includes("AS passing_reviewers")) {
+        return [{ passing_reviewers: String(options.passingReviewers ?? 1) }];
+      }
       if (statement.includes("UPDATE approvals")) {
         return options.resolved ? [options.resolved] : [];
       }
@@ -99,6 +127,7 @@ describe("PostgresAssetApprovalStore", () => {
             resolved_by: "payload-user:7",
             reason: decision === "rejected" ? "Needs evidence" : null,
           }),
+          passingReviewers: 2,
           onAssetStatus,
         }),
       );
@@ -120,7 +149,7 @@ describe("PostgresAssetApprovalStore", () => {
   it("rejects a stale or nonexistent pending approval without updating its asset", async () => {
     const onAssetStatus = vi.fn();
     const store = new PostgresAssetApprovalStore(
-      database({ resolved: null, onAssetStatus }),
+      database({ context: null, resolved: null, onAssetStatus }),
     );
 
     await expect(
@@ -133,5 +162,30 @@ describe("PostgresAssetApprovalStore", () => {
       ),
     ).rejects.toBeInstanceOf(AssetApprovalStateError);
     expect(onAssetStatus).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the current content and policy lack enough independent reviews", async () => {
+    const store = new PostgresAssetApprovalStore(
+      database({ passingReviewers: 0 }),
+    );
+
+    await expect(
+      store.resolve(applicationId, approvalId, "approved", "operator-1", null),
+    ).rejects.toMatchObject({
+      name: "AssetApprovalPolicyError",
+      requiredReviewers: 1,
+      passingReviewers: 0,
+      policyRevision: canonicalSha256(configuration.contentReviewPolicy),
+    });
+  });
+
+  it("never permits prohibited-risk assets to be approved", async () => {
+    const store = new PostgresAssetApprovalStore(
+      database({ context: reviewContext("prohibited"), passingReviewers: 5 }),
+    );
+
+    await expect(
+      store.resolve(applicationId, approvalId, "approved", "operator-1", null),
+    ).rejects.toBeInstanceOf(AssetApprovalPolicyError);
   });
 });

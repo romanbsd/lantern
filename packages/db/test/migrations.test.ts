@@ -46,6 +46,22 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines immutable, policy-versioned, project-scoped asset reviews", async () => {
+    const source = await readFile(
+      new URL("../migrations/0022_content_review.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("ADD COLUMN author_id");
+    expect(source).toContain("CREATE TABLE content_review_policies");
+    expect(source).toContain("CREATE TABLE asset_revisions");
+    expect(source).toContain("CREATE TABLE asset_reviews");
+    expect(source).toContain("UNIQUE (application_id, request_id)");
+    expect(source).toContain(
+      "FOREIGN KEY (application_id, previous_review_id)",
+    );
+    expect(source).not.toMatch(/UPDATE asset_reviews/);
+  });
+
   it("defines scoped Eve run correlation and recovery state", async () => {
     const source = await readFile(
       new URL("../migrations/0020_eve_run_bindings.sql", import.meta.url),

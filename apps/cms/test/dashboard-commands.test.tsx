@@ -1016,6 +1016,17 @@ describe("DashboardCommands", () => {
             allowedTopics: [],
             forbiddenTopics: [],
           },
+          contentReviewPolicy: {
+            brandVoice: {
+              requiredPhrases: [],
+              prohibitedPhrases: [],
+            },
+            prohibitedClaims: [],
+            claimSensitivePhrases: [],
+            disclaimerRules: [],
+            channelRules: [],
+            requiredReviewers: { low: 1, medium: 1, high: 2 },
+          },
           platforms: [],
           packageIdentifiers: {
             iosBundleId: null,

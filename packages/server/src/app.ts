@@ -14,6 +14,7 @@ import {
   PostgresBudgetStore,
   PostgresApplicationStore,
   PostgresAssetApprovalStore,
+  PostgresAssetReviewStore,
   PostgresExternalActionStore,
   PostgresLifecycleStore,
   PostgresIntegrationConnectionStore,
@@ -24,6 +25,7 @@ import {
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
+  type AssetReviewStore,
   type LifecycleStore,
   type IntegrationConnectionStore,
   type OpenSoulTaskStore,
@@ -61,6 +63,7 @@ import { createOpenSoulTasksRouter } from "./routes/opensoul-tasks.js";
 import { OpenSoulTaskService } from "./opensoul-task-service.js";
 import { createSchedulesRouter } from "./routes/schedules.js";
 import { createOpportunityPlanningRouter } from "./routes/opportunity-planning.js";
+import { createAssetReviewsRouter } from "./routes/asset-reviews.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -72,6 +75,7 @@ export function createApp(options: {
   sessionResolver?: SessionResolver;
   applicationStore?: ApplicationStore;
   assetApprovalStore?: AssetApprovalStore;
+  assetReviewStore?: AssetReviewStore;
   externalActionStore?: ExternalActionCommandStore;
   lifecycleStore?: LifecycleStore;
   opportunityPlanningStore?: OpportunityPlanningStore;
@@ -103,6 +107,9 @@ export function createApp(options: {
   const assetApprovalStore =
     options.assetApprovalStore ??
     new PostgresAssetApprovalStore(options.database.sql);
+  const assetReviewStore =
+    options.assetReviewStore ??
+    new PostgresAssetReviewStore(options.database.sql);
   const externalActionStore =
     options.externalActionStore ??
     new PostgresExternalActionStore(options.database.sql);
@@ -175,6 +182,7 @@ export function createApp(options: {
     scheduleStore,
     customerVoicePrivacy,
     opportunityPlanningStore,
+    assetReviewStore,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -224,6 +232,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/approvals",
     createApprovalsRouter(assetApprovalStore, commands),
+  );
+  app.use(
+    "/api/applications/:applicationId/assets",
+    createAssetReviewsRouter(commands),
   );
   app.use(
     "/api/applications/:applicationId/evidence",

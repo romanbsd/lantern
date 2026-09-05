@@ -11,8 +11,14 @@ describe("canonical JSON", () => {
     );
   });
 
-  it.each([undefined, 1n, Symbol("x"), () => undefined])(
-    "rejects non-JSON value %s",
-    (value) => expect(() => canonicalJson(value)).toThrow(/JSON serializable/),
+  it.each([
+    undefined,
+    1n,
+    Symbol("x"),
+    () => undefined,
+    { omitted: undefined },
+    { invalid: Number.NaN },
+  ])("rejects non-JSON value %s", (value) =>
+    expect(() => canonicalJson(value)).toThrow(/JSON serializable/),
   );
 });

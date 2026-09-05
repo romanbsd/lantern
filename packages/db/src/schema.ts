@@ -714,6 +714,7 @@ export const assets = pgTable(
     callToAction: text("call_to_action").notNull(),
     risk: riskLevel("risk").notNull(),
     contentSha256: text("content_sha256").notNull(),
+    authorId: text("author_id").notNull().default("legacy-import"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -729,6 +730,136 @@ export const assets = pgTable(
       foreignColumns: [experiments.applicationId, experiments.id],
     }).onDelete("cascade"),
     check("assets_sha256", sql`${table.contentSha256} ~ '^[a-f0-9]{64}$'`),
+  ],
+);
+
+export const contentReviewPolicies = pgTable(
+  "content_review_policies",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    revisionSha256: text("revision_sha256").notNull(),
+    policy: jsonb("policy").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.revisionSha256] }),
+    check(
+      "content_review_policies_sha256",
+      sql`${table.revisionSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+  ],
+);
+
+export const assetRevisions = pgTable(
+  "asset_revisions",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull().defaultRandom(),
+    assetId: uuid("asset_id").notNull(),
+    revision: integer("revision").notNull(),
+    contentSha256: text("content_sha256").notNull(),
+    snapshot: jsonb("snapshot").notNull(),
+    authorId: text("author_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    check("asset_revisions_revision_positive", sql`${table.revision} > 0`),
+    check(
+      "asset_revisions_content_sha256",
+      sql`${table.contentSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    foreignKey({
+      name: "asset_revisions_asset_fk",
+      columns: [table.applicationId, table.assetId],
+      foreignColumns: [assets.applicationId, assets.id],
+    }).onDelete("cascade"),
+    uniqueIndex("asset_revisions_number_unique").on(
+      table.applicationId,
+      table.assetId,
+      table.revision,
+    ),
+    uniqueIndex("asset_revisions_content_unique").on(
+      table.applicationId,
+      table.assetId,
+      table.contentSha256,
+    ),
+  ],
+);
+
+export const assetReviews = pgTable(
+  "asset_reviews",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull().defaultRandom(),
+    requestId: uuid("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    assetId: uuid("asset_id").notNull(),
+    assetRevisionId: uuid("asset_revision_id").notNull(),
+    policyRevisionSha256: text("policy_revision_sha256").notNull(),
+    locale: text("locale").notNull(),
+    assetRisk: riskLevel("asset_risk").notNull(),
+    verdict: text("verdict").notNull(),
+    issues: jsonb("issues").notNull(),
+    reviewerId: text("reviewer_id").notNull(),
+    previousReviewId: uuid("previous_review_id"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    check(
+      "asset_reviews_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "asset_reviews_policy_sha256",
+      sql`${table.policyRevisionSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "asset_reviews_verdict",
+      sql`${table.verdict} IN ('passed', 'failed')`,
+    ),
+    uniqueIndex("asset_reviews_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    foreignKey({
+      name: "asset_reviews_asset_fk",
+      columns: [table.applicationId, table.assetId],
+      foreignColumns: [assets.applicationId, assets.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "asset_reviews_revision_fk",
+      columns: [table.applicationId, table.assetRevisionId],
+      foreignColumns: [assetRevisions.applicationId, assetRevisions.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "asset_reviews_policy_fk",
+      columns: [table.applicationId, table.policyRevisionSha256],
+      foreignColumns: [
+        contentReviewPolicies.applicationId,
+        contentReviewPolicies.revisionSha256,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "asset_reviews_previous_fk",
+      columns: [table.applicationId, table.previousReviewId],
+      foreignColumns: [table.applicationId, table.id],
+    }).onDelete("restrict"),
+    index("asset_reviews_current_idx").on(
+      table.applicationId,
+      table.assetId,
+      table.policyRevisionSha256,
+      table.createdAt,
+    ),
   ],
 );
 

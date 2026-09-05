@@ -243,6 +243,9 @@ importers:
       cron-parser:
         specifier: 5.10.0
         version: 5.10.0
+      json-canonicalize:
+        specifier: 3.0.0
+        version: 3.0.0
     devDependencies:
       '@types/node':
         specifier: ^26.4.1
@@ -408,6 +411,12 @@ importers:
 
   packages/product-policies:
     dependencies:
+      '@lantern/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@lantern/core':
+        specifier: workspace:*
+        version: link:../core
       yaml:
         specifier: ^2.9.0
         version: 2.9.0
@@ -473,6 +482,9 @@ importers:
       '@lantern/observability':
         specifier: workspace:*
         version: link:../observability
+      '@lantern/product-policies':
+        specifier: workspace:*
+        version: link:../product-policies
       better-auth:
         specifier: 1.7.2
         version: 1.7.2(@opentelemetry/api@1.9.1)(drizzle-kit@0.31.7(supports-color@7.2.0))(drizzle-orm@0.45.2(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.0)(postgres@3.4.9))(next@16.3.4(@opentelemetry/api@1.9.1)(@types/node@26.4.1)(babel-plugin-macros@3.1.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(sass@1.77.4))(pg@8.23.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(vitest@4.1.11)
@@ -3278,6 +3290,10 @@ packages:
 
   json-buffer@3.0.1:
     resolution: {integrity: sha512-4bV5BfR2mqfQTJm+V5tPPdf+ZpuhiIvTuAB5g8kcrXOZpTT/QwwVRWBywX1ozr6lEuPdbHxwaJlm9G6mI2sfSQ==}
+
+  json-canonicalize@3.0.0:
+    resolution: {integrity: sha512-PW21BtLiKRV7gJcT8jf2X4UNN2AF4c1TYEVug1wAWRQSGBJj7fL+v4NgOkIo54SCBPFDyqzMcOJNhjwywCIBuw==}
+    engines: {node: '>=8.5'}
 
   json-parse-even-better-errors@2.3.1:
     resolution: {integrity: sha512-xyFwyhro/JEof6Ghe2iz2NcXoj2sloNsWr/XsERDK/oiPCfaNhl5ONfp+jQdAZRQQ0IJWNzH9zIZF7li91kh2w==}
@@ -7047,6 +7063,8 @@ snapshots:
       bignumber.js: 9.3.1
 
   json-buffer@3.0.1: {}
+
+  json-canonicalize@3.0.0: {}
 
   json-parse-even-better-errors@2.3.1: {}
 
