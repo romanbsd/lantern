@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ContentReviewPolicySchema } from "./content-review.js";
 import { MoneyMicrosSchema } from "./budgets.js";
 import { ApplicationSchema, ApplicationSlugSchema } from "./common.js";
 import {
@@ -171,6 +172,14 @@ export const ApplicationConfigurationSchema = z
       })
       .strict()
       .default({ allowedTopics: [], forbiddenTopics: [] }),
+    contentReviewPolicy: ContentReviewPolicySchema.default({
+      brandVoice: { requiredPhrases: [], prohibitedPhrases: [] },
+      prohibitedClaims: [],
+      claimSensitivePhrases: [],
+      disclaimerRules: [],
+      channelRules: [],
+      requiredReviewers: { low: 1, medium: 1, high: 2 },
+    }),
     platforms: PlatformSchema.array().default([]),
     packageIdentifiers: PackageIdentifiersSchema.default({
       iosBundleId: null,

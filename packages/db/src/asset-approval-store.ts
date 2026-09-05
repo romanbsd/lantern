@@ -1,5 +1,10 @@
-import { ApprovalSchema, type Approval } from "@lantern/contracts";
+import {
+  ApprovalSchema,
+  ApplicationConfigurationSchema,
+  type Approval,
+} from "@lantern/contracts";
 import type { Sql } from "postgres";
+import { canonicalSha256 } from "./canonical-json.js";
 
 type ApprovalRow = {
   id: string;
@@ -18,6 +23,19 @@ type ApprovalRow = {
 
 export class AssetApprovalStateError extends Error {
   override readonly name = "AssetApprovalStateError";
+}
+
+export class AssetApprovalPolicyError extends Error {
+  override readonly name = "AssetApprovalPolicyError";
+
+  constructor(
+    message: string,
+    readonly requiredReviewers: number | null,
+    readonly passingReviewers: number,
+    readonly policyRevision: string,
+  ) {
+    super(message);
+  }
 }
 
 export interface AssetApprovalStore {
@@ -56,6 +74,69 @@ export class PostgresAssetApprovalStore implements AssetApprovalStore {
     reason: string | null,
   ): Promise<Approval> {
     const resolved = await this.sql.begin(async (transaction) => {
+      const contexts = await transaction<
+        Array<{
+          asset_id: string;
+          content_sha256: string;
+          author_id: string;
+          risk: "low" | "medium" | "high" | "prohibited";
+          configuration: unknown;
+        }>
+      >`
+        SELECT ap.asset_id::text, a.content_sha256, a.author_id, a.risk,
+               c.configuration
+          FROM approvals ap
+          JOIN assets a
+            ON a.application_id = ap.application_id AND a.id = ap.asset_id
+          JOIN application_configurations c
+            ON c.application_id = ap.application_id
+         WHERE ap.application_id = ${applicationId} AND ap.id = ${approvalId}
+           AND ap.status = 'pending'
+         FOR UPDATE OF ap, a, c
+      `;
+      const context = contexts[0];
+      if (!context) return null;
+      if (status === "approved") {
+        const configuration = ApplicationConfigurationSchema.parse(
+          context.configuration,
+        );
+        const policy = configuration.contentReviewPolicy;
+        const policyRevision = canonicalSha256(policy);
+        if (context.risk === "prohibited") {
+          throw new AssetApprovalPolicyError(
+            "A prohibited-risk asset cannot be approved",
+            null,
+            0,
+            policyRevision,
+          );
+        }
+        const requiredReviewers = policy.requiredReviewers[context.risk];
+        const counts = await transaction<Array<{ passing_reviewers: string }>>`
+          SELECT COUNT(*)::text AS passing_reviewers
+            FROM (
+              SELECT DISTINCT ON (r.reviewer_id) r.reviewer_id, r.verdict
+                FROM asset_reviews r
+                JOIN asset_revisions ar
+                  ON ar.application_id = r.application_id AND ar.id = r.asset_revision_id
+               WHERE r.application_id = ${applicationId}
+                 AND r.asset_id = ${context.asset_id}
+                 AND ar.content_sha256 = ${context.content_sha256}
+                 AND r.policy_revision_sha256 = ${policyRevision}
+                 AND r.reviewer_id <> ${context.author_id}
+               ORDER BY r.reviewer_id, r.created_at DESC, r.id DESC
+            ) latest_reviews
+           WHERE latest_reviews.verdict = 'passed'
+        `;
+        const passingReviewers = Number(counts[0]?.passing_reviewers ?? "0");
+        if (passingReviewers < requiredReviewers) {
+          throw new AssetApprovalPolicyError(
+            "Asset approval requires passing independent content reviews for the current content and policy",
+            requiredReviewers,
+            passingReviewers,
+            policyRevision,
+          );
+        }
+      }
       const rows = await transaction<ApprovalRow[]>`
         UPDATE approvals
            SET status = ${status}, resolved_at = clock_timestamp(),

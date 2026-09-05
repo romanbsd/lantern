@@ -825,6 +825,9 @@ production-proven autonomy.
 
 ### M06-S02 — Review and compliance workflow
 
+Status: **in progress; deterministic policy and approval gate implemented and
+PostgreSQL-tested, independent Eve critique remains**.
+
 Build: configurable brand voice, prohibited claims, disclaimers, citations,
 locale and platform constraints; deterministic checks before model critique;
 asset revision/issue lineage; independent reviewers by risk; stricter Spore
@@ -832,6 +835,22 @@ health policy through configuration, not forked code.
 
 Exit: unsupported claims cannot become approvable, and policy revision explains
 different decisions on the same draft.
+
+Delivered in M06-S02a: application-configured brand phrases, prohibited claims,
+claim-sensitive evidence requirements, triggered disclaimers, locale/channel
+limits, and reviewer thresholds; deterministic evaluation before any model
+critique; RFC 8785 canonical policy revisions; immutable asset snapshots and
+linked review history; application-scoped citation validation; author/reviewer
+separation; idempotent review requests; and an approval transaction that counts
+only each distinct reviewer's latest passing verdict for the asset's exact
+current content digest and current policy revision. Prohibited-risk assets fail closed. Unit, HTTP, schema,
+and real-PostgreSQL tests cover these boundaries.
+
+Remaining in M06-S02b: route quality/compliance Eve role output through a typed
+critique contract, preserve its model/evidence provenance beside deterministic
+issues, define when a model review is additionally required, and surface the
+review timeline and exact policy diff in Payload. Model critique may add a
+failure or escalation but may never override a deterministic failure.
 
 ### M06-S03 — Campaign and content-plan domain
 

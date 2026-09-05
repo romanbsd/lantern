@@ -64,6 +64,9 @@ import {
   type OpportunityRankingEvaluationRequest,
   type OpportunityRankingPolicy,
   type OpportunityRankingPolicyRequest,
+  AssetReviewRequestSchema,
+  type AssetReview,
+  type AssetReviewRequest,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -72,6 +75,8 @@ import {
   type ExternalActionApproval,
   type ApplicationStore,
   type AssetApprovalStore,
+  AssetReviewNotFoundError,
+  type AssetReviewStore,
   type IntegrationConnectionStore,
   RunScheduleNotFoundError,
   RunScheduleStateError,
@@ -84,6 +89,10 @@ import type { AuditRecorder } from "@lantern/observability";
 import { createHash, randomUUID } from "node:crypto";
 import { knownCapabilities, schemaHash } from "@lantern/agent-runtime";
 import { validateScheduleInput } from "@lantern/core";
+import {
+  contentEvidenceCitations,
+  evaluateContentReview,
+} from "@lantern/product-policies";
 import { z } from "zod";
 import type { RunControl } from "./routes/runs.js";
 
@@ -128,6 +137,7 @@ export class OperatorCommandService {
     private readonly schedules?: RunScheduleStore,
     private readonly customerVoicePrivacy?: CustomerVoicePrivacyCommands,
     private readonly opportunityPlanning?: OpportunityPlanningStore,
+    private readonly assetReviews?: AssetReviewStore,
   ) {}
 
   async execute(
@@ -1230,6 +1240,73 @@ export class OperatorCommandService {
       },
     });
     return action;
+  }
+
+  async reviewAsset(
+    rawApplicationId: string,
+    rawAssetId: string,
+    rawRequest: AssetReviewRequest,
+    reviewerId: string,
+  ): Promise<AssetReview> {
+    if (!this.assetReviews) {
+      throw new Error("Asset review store is not configured");
+    }
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const assetId = z.uuid().parse(rawAssetId);
+    const request = AssetReviewRequestSchema.parse(rawRequest);
+    const context = await this.assetReviews.loadContext(applicationId, assetId);
+    if (!context) {
+      throw new AssetReviewNotFoundError(
+        "Asset does not exist in the requested application",
+      );
+    }
+    const subject = {
+      channel: context.asset.channel,
+      locale: request.locale,
+      title: context.asset.title,
+      content: context.asset.content,
+      callToAction: context.asset.callToAction,
+      risk: context.asset.risk,
+    } as const;
+    const citations = contentEvidenceCitations(subject);
+    const knownEvidenceIds = await this.assetReviews.knownEvidenceIds(
+      applicationId,
+      citations,
+    );
+    const evaluation = evaluateContentReview({
+      policy: context.configuration.contentReviewPolicy,
+      subject,
+      knownEvidenceIds,
+    });
+    const review = await this.assetReviews.record({
+      applicationId,
+      assetId,
+      request,
+      reviewerId,
+      policy: evaluation.policy,
+      policyRevision: evaluation.policyRevision,
+      verdict: evaluation.verdict,
+      issues: evaluation.issues,
+      requiredReviewers: evaluation.requiredReviewers,
+      expectedContentSha256: context.asset.contentSha256,
+    });
+    await this.audit({
+      eventType: "asset.review.recorded",
+      message: `Asset review ${review.verdict}`,
+      applicationId,
+      actor: { kind: "human", id: reviewerId },
+      metadata: {
+        assetId,
+        reviewId: review.id,
+        requestId: request.requestId,
+        contentSha256: review.contentSha256,
+        policyRevision: review.policyRevision,
+        verdict: review.verdict,
+        issueFingerprints: review.issues.map(({ fingerprint }) => fingerprint),
+        approvalReady: review.approvalReady,
+      },
+    });
+    return review;
   }
 }
 

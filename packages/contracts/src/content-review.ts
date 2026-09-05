@@ -1,0 +1,165 @@
+import { z } from "zod";
+import { IsoDateTimeSchema, RiskLevelSchema } from "./common.js";
+import { ApplicationIdSchema, AssetIdSchema } from "./identifiers.js";
+
+const PhraseSchema = z.string().trim().min(1).max(500);
+const PhraseListSchema = z.array(PhraseSchema).max(200).default([]);
+
+export const ContentReviewPolicySchema = z
+  .object({
+    brandVoice: z
+      .object({
+        requiredPhrases: PhraseListSchema,
+        prohibitedPhrases: PhraseListSchema,
+      })
+      .strict()
+      .default({ requiredPhrases: [], prohibitedPhrases: [] }),
+    prohibitedClaims: PhraseListSchema,
+    claimSensitivePhrases: PhraseListSchema,
+    disclaimerRules: z
+      .array(
+        z
+          .object({
+            id: z.string().regex(/^[a-z][a-z0-9_-]{0,79}$/),
+            triggerPhrases: z.array(PhraseSchema).min(1).max(50),
+            requiredText: PhraseSchema,
+          })
+          .strict(),
+      )
+      .max(100)
+      .default([]),
+    channelRules: z
+      .array(
+        z
+          .object({
+            channel: z.string().trim().min(1).max(120),
+            allowedLocales: z
+              .array(z.string().trim().min(2).max(35))
+              .max(100)
+              .default([]),
+            maxTitleChars: z.number().int().positive().max(100_000).optional(),
+            maxContentChars: z
+              .number()
+              .int()
+              .positive()
+              .max(1_000_000)
+              .optional(),
+            maxCallToActionChars: z
+              .number()
+              .int()
+              .positive()
+              .max(100_000)
+              .optional(),
+            prohibitedPhrases: PhraseListSchema,
+          })
+          .strict(),
+      )
+      .max(100)
+      .default([]),
+    requiredReviewers: z
+      .object({
+        low: z.number().int().min(1).max(5).default(1),
+        medium: z.number().int().min(1).max(5).default(1),
+        high: z.number().int().min(1).max(5).default(2),
+      })
+      .strict()
+      .default({ low: 1, medium: 1, high: 2 }),
+  })
+  .strict()
+  .superRefine((policy, context) => {
+    for (const [field, phrases] of [
+      ["brandVoice.requiredPhrases", policy.brandVoice.requiredPhrases],
+      ["brandVoice.prohibitedPhrases", policy.brandVoice.prohibitedPhrases],
+      ["prohibitedClaims", policy.prohibitedClaims],
+      ["claimSensitivePhrases", policy.claimSensitivePhrases],
+    ] as const) {
+      if (new Set(phrases.map(normalizedPhrase)).size !== phrases.length) {
+        context.addIssue({
+          code: "custom",
+          message: `${field} must not contain duplicate phrases`,
+          path: field.split("."),
+        });
+      }
+    }
+    if (
+      new Set(policy.disclaimerRules.map((rule) => rule.id)).size !==
+      policy.disclaimerRules.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "disclaimer rule ids must be unique",
+        path: ["disclaimerRules"],
+      });
+    }
+    if (
+      new Set(policy.channelRules.map((rule) => normalizedPhrase(rule.channel)))
+        .size !== policy.channelRules.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "channel rules must be unique by channel",
+        path: ["channelRules"],
+      });
+    }
+  });
+export type ContentReviewPolicy = z.infer<typeof ContentReviewPolicySchema>;
+
+export const ContentReviewIssueCodeSchema = z.enum([
+  "prohibited_claim",
+  "prohibited_phrase",
+  "required_brand_phrase_missing",
+  "required_disclaimer_missing",
+  "unsupported_claim",
+  "unknown_evidence_citation",
+  "locale_not_allowed",
+  "title_too_long",
+  "content_too_long",
+  "call_to_action_too_long",
+  "asset_risk_prohibited",
+]);
+
+export const ContentReviewIssueSchema = z
+  .object({
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    code: ContentReviewIssueCodeSchema,
+    severity: z.literal("error"),
+    field: z.enum(["title", "content", "callToAction", "locale", "risk"]),
+    message: z.string().min(1).max(1_000),
+    ruleId: z.string().min(1).max(200).nullable(),
+  })
+  .strict();
+export type ContentReviewIssue = z.infer<typeof ContentReviewIssueSchema>;
+
+export const AssetReviewRequestSchema = z
+  .object({
+    requestId: z.uuid(),
+    locale: z.string().trim().min(2).max(35),
+  })
+  .strict();
+export type AssetReviewRequest = z.infer<typeof AssetReviewRequestSchema>;
+
+export const AssetReviewSchema = z
+  .object({
+    id: z.uuid(),
+    applicationId: ApplicationIdSchema,
+    assetId: AssetIdSchema,
+    requestId: z.uuid(),
+    contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    policyRevision: z.string().regex(/^[a-f0-9]{64}$/),
+    locale: z.string().min(2).max(35),
+    assetRisk: RiskLevelSchema,
+    verdict: z.enum(["passed", "failed"]),
+    issues: z.array(ContentReviewIssueSchema),
+    reviewerId: z.string().min(1).max(200),
+    previousReviewId: z.uuid().nullable(),
+    requiredReviewers: z.number().int().min(1).max(5),
+    passingReviewers: z.number().int().nonnegative(),
+    approvalReady: z.boolean(),
+    createdAt: IsoDateTimeSchema,
+  })
+  .strict();
+export type AssetReview = z.infer<typeof AssetReviewSchema>;
+
+function normalizedPhrase(value: string): string {
+  return value.normalize("NFKC").toLocaleLowerCase("en-US");
+}

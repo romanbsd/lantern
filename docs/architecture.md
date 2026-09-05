@@ -1241,6 +1241,50 @@ operator health controls keep derived ranking outside the trust boundary.
 No model output, OpenSoul task, or role pack is authority to spend, publish,
 message users, modify a store listing, or release software.
 
+### Content review before asset approval
+
+Asset approval is now a two-layer decision. The application configuration owns
+a product-neutral `contentReviewPolicy`; Spore can therefore require its health
+claim/disclaimer rules without placing microdosing logic in the runtime. The
+deterministic evaluator runs before any future Eve critique and produces stable
+issue fingerprints from prohibited claims and phrases, required brand language
+and disclaimers, channel/locale length rules, prohibited risk, and inline
+`[evidence:<uuid>]` citations. Citation lookup is constrained to the asset's
+application.
+
+PostgreSQL preserves the policy snapshot by RFC 8785 canonical SHA-256, an
+immutable snapshot for each asset content digest, and an append-only review
+whose `previous_review_id` provides lineage. A review request UUID is
+application-scoped and bound to a canonical request digest. Reusing it with a
+different reviewer, content, locale, or policy fails rather than silently
+changing history. Asset authors do not count as independent reviewers.
+
+```mermaid
+flowchart LR
+  config[Application content-review policy] --> hash[Canonical policy revision]
+  asset[Exact asset content SHA] --> rules[Deterministic evaluator]
+  evidence[(Application evidence)] --> rules
+  hash --> rules
+  rules --> revision[(Immutable asset revision)]
+  rules --> review[(Append-only review + issues)]
+  revision --> review
+  review --> threshold{Latest verdict per reviewer\nfor content + policy}
+  threshold -->|insufficient| blocked[Approval fails closed]
+  threshold -->|satisfied| approve[Approval may resolve]
+  approve --> publish[Existing publication gate]
+```
+
+The approval transaction re-reads and locks the pending approval, current asset,
+and current application configuration. It counts only each distinct reviewer's
+latest passing verdict matching both the current content SHA and current policy revision. A later failed review revokes that reviewer's earlier pass. Editing the
+asset or changing policy therefore invalidates prior readiness without mutating
+history. A prohibited-risk asset is unapprovable regardless of review count.
+
+The current slice is deliberately deterministic. The next review slice adds the
+Eve quality/compliance editor as a typed, provenance-bearing second layer and a
+Payload review timeline. Model critique can make a decision stricter or request
+human judgment; it cannot waive deterministic rules or manufacture evidence.
+
 ## Authentication and secrets
 
 Payload's built-in authentication protects the current operator dashboard.

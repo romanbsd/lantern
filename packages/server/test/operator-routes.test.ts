@@ -14,6 +14,7 @@ import {
   ReservationStateError,
   type DatabaseClient,
   type ApplicationStore,
+  type AssetReviewStore,
 } from "@lantern/db";
 import { createApp } from "../src/app.js";
 import type { BudgetReservationStore } from "../src/routes/budgets.js";
@@ -96,6 +97,7 @@ function database(
   options: {
     listedApprovals?: ReturnType<typeof approvalRow>[];
     resolvedApproval?: ReturnType<typeof approvalRow> | null;
+    passingReviewers?: number;
     onAssetStatus?: (status: string) => void;
   } = {},
 ): DatabaseClient {
@@ -113,6 +115,20 @@ function database(
       ...values: unknown[]
     ) => {
       const statement = strings.join("?").toLowerCase();
+      if (statement.includes("from approvals ap")) {
+        return [
+          {
+            asset_id: assetId,
+            content_sha256: "a".repeat(64),
+            author_id: "author-1",
+            risk: "low",
+            configuration,
+          },
+        ];
+      }
+      if (statement.includes("as passing_reviewers")) {
+        return [{ passing_reviewers: String(options.passingReviewers ?? 1) }];
+      }
       if (statement.includes("update approvals")) {
         return options.resolvedApproval ? [options.resolvedApproval] : [];
       }
@@ -133,6 +149,7 @@ function app(
     database?: DatabaseClient;
     applications?: ApplicationStore;
     budgets?: BudgetReservationStore;
+    assetReviews?: AssetReviewStore;
   } = {},
 ) {
   const budgets: BudgetReservationStore = options.budgets ?? {
@@ -144,6 +161,7 @@ function app(
     database: options.database ?? database(),
     applicationStore: options.applications ?? applicationStore(),
     budgetStore: budgets,
+    assetReviewStore: options.assetReviews,
     sessionResolver: async () => operator,
     trustedOrigins: [trustedOrigin],
   });
@@ -396,6 +414,77 @@ describe("operator routes", () => {
     });
   });
 
+  it("reviews an asset with application-scoped evidence and the operator identity", async () => {
+    const requestId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const record = vi.fn<AssetReviewStore["record"]>().mockResolvedValue({
+      id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      applicationId,
+      assetId,
+      requestId,
+      contentSha256: "a".repeat(64),
+      policyRevision: "b".repeat(64),
+      locale: "en",
+      assetRisk: "low",
+      verdict: "passed",
+      issues: [],
+      reviewerId: operator.user.id,
+      previousReviewId: null,
+      requiredReviewers: 1,
+      passingReviewers: 1,
+      approvalReady: true,
+      createdAt: "2026-09-05T00:00:00.000Z",
+    });
+    const knownEvidenceIds = vi
+      .fn<AssetReviewStore["knownEvidenceIds"]>()
+      .mockResolvedValue(new Set());
+    const assetReviews: AssetReviewStore = {
+      loadContext: async (requestedApplicationId, requestedAssetId) => ({
+        asset: {
+          id: requestedAssetId,
+          applicationId: requestedApplicationId,
+          experimentId: "abababab-abab-4bab-8bab-abababababab",
+          status: "pending_approval",
+          channel: "learn",
+          format: "article",
+          title: "Evidence-led guide",
+          content: "A bounded product explanation.",
+          callToAction: "Learn more",
+          risk: "low",
+          contentSha256: "a".repeat(64),
+          createdAt: "2026-09-05T00:00:00.000Z",
+          updatedAt: "2026-09-05T00:00:00.000Z",
+        },
+        authorId: "author-1",
+        configuration,
+      }),
+      knownEvidenceIds,
+      record,
+    };
+
+    const response = await request(app({ assetReviews }))
+      .post(`/api/applications/${applicationId}/assets/${assetId}/reviews`)
+      .set("Origin", trustedOrigin)
+      .send({ requestId, locale: "en" });
+
+    expect(response.status).toBe(201);
+    expect(response.body).toMatchObject({
+      applicationId,
+      assetId,
+      reviewerId: operator.user.id,
+      verdict: "passed",
+      approvalReady: true,
+    });
+    expect(knownEvidenceIds).toHaveBeenCalledWith(applicationId, []);
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        assetId,
+        reviewerId: operator.user.id,
+        verdict: "passed",
+      }),
+    );
+  });
+
   it("resolves approvals atomically and rejects stale resolutions", async () => {
     let assetStatus = "";
     const approved = app({
@@ -429,5 +518,29 @@ describe("operator routes", () => {
       error: "AssetApprovalStateError",
       message: "Asset approval is no longer pending or does not exist",
     });
+  });
+
+  it("reports the exact review threshold when approval fails closed", async () => {
+    const response = await request(
+      app({
+        database: database({
+          resolvedApproval: approvalRow("approved"),
+          passingReviewers: 0,
+        }),
+      }),
+    )
+      .post(
+        `/api/applications/${applicationId}/approvals/${approvalId}/resolve`,
+      )
+      .set("Origin", trustedOrigin)
+      .send({ status: "approved" });
+
+    expect(response.status).toBe(409);
+    expect(response.body).toMatchObject({
+      error: "AssetApprovalPolicyError",
+      requiredReviewers: 1,
+      passingReviewers: 0,
+    });
+    expect(response.body.policyRevision).toMatch(/^[a-f0-9]{64}$/);
   });
 });
