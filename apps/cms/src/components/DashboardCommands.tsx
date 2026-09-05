@@ -23,6 +23,7 @@ import {
   type CustomerVoiceCollectionInput,
   type Ga4CollectionInput,
   type IntegrationConnectionId,
+  type MarketClaimInput,
   type MoneyMicros,
   type PayloadOperatorCommand,
   type SearchConsoleCollectionInput,
@@ -1741,6 +1742,153 @@ function CustomerVoiceCollectionControls({
   );
 }
 
+function MarketClaimControls({ applicationId }: { applicationId: string }) {
+  const router = useRouter();
+  const [competitorName, setCompetitorName] = useState("");
+  const [productName, setProductName] = useState("");
+  const [claim, setClaim] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [sourceTitle, setSourceTitle] = useState("");
+  const [observedAt, setObservedAt] = useState("");
+  const [sourcePublishedAt, setSourcePublishedAt] = useState("");
+  const [confidence, setConfidence] = useState("0.7");
+  const [freshnessDays, setFreshnessDays] = useState("30");
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function record(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input: MarketClaimInput = {
+      competitorName,
+      productName: productName.trim() || null,
+      claim,
+      sourceUrl,
+      sourceTitle: sourceTitle.trim() || null,
+      observedAt: new Date(observedAt).toISOString(),
+      sourcePublishedAt: sourcePublishedAt
+        ? new Date(sourcePublishedAt).toISOString()
+        : null,
+      confidence: Number(confidence),
+      freshnessDays: Number(freshnessDays),
+    };
+    const ok = await executeCommand(
+      {
+        type: "market_claim.queue",
+        applicationId: asApplicationId(applicationId),
+        input,
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <form
+      onSubmit={record}
+      className="dashboard-snapshot__command-form"
+      aria-label="Record competitor source claim"
+    >
+      <strong>Record competitor source claim</strong>
+      <p>
+        This stores what a source claims as untrusted evidence, not as a
+        verified company fact. Submit a clean public URL without query
+        parameters.
+      </p>
+      {formLabel("Competitor", `market-claim-competitor-${applicationId}`)}
+      <input
+        id={`market-claim-competitor-${applicationId}`}
+        value={competitorName}
+        onChange={(event) => setCompetitorName(event.target.value)}
+        maxLength={200}
+        required
+      />
+      {formLabel("Product (optional)", `market-claim-product-${applicationId}`)}
+      <input
+        id={`market-claim-product-${applicationId}`}
+        value={productName}
+        onChange={(event) => setProductName(event.target.value)}
+        maxLength={200}
+      />
+      {formLabel("Exact source claim", `market-claim-text-${applicationId}`)}
+      <textarea
+        id={`market-claim-text-${applicationId}`}
+        value={claim}
+        onChange={(event) => setClaim(event.target.value)}
+        maxLength={3_000}
+        required
+      />
+      {formLabel("Public source URL", `market-claim-url-${applicationId}`)}
+      <input
+        id={`market-claim-url-${applicationId}`}
+        type="url"
+        value={sourceUrl}
+        onChange={(event) => setSourceUrl(event.target.value)}
+        required
+      />
+      {formLabel(
+        "Source title (optional)",
+        `market-claim-title-${applicationId}`,
+      )}
+      <input
+        id={`market-claim-title-${applicationId}`}
+        value={sourceTitle}
+        onChange={(event) => setSourceTitle(event.target.value)}
+        maxLength={500}
+      />
+      {formLabel("Observed at", `market-claim-observed-${applicationId}`)}
+      <input
+        id={`market-claim-observed-${applicationId}`}
+        type="datetime-local"
+        value={observedAt}
+        onChange={(event) => setObservedAt(event.target.value)}
+        required
+      />
+      {formLabel(
+        "Source published at (optional)",
+        `market-claim-published-${applicationId}`,
+      )}
+      <input
+        id={`market-claim-published-${applicationId}`}
+        type="datetime-local"
+        value={sourcePublishedAt}
+        onChange={(event) => setSourcePublishedAt(event.target.value)}
+      />
+      {formLabel("Confidence", `market-claim-confidence-${applicationId}`)}
+      <input
+        id={`market-claim-confidence-${applicationId}`}
+        type="number"
+        min="0"
+        max="1"
+        step="0.01"
+        value={confidence}
+        onChange={(event) => setConfidence(event.target.value)}
+        required
+      />
+      {formLabel("Freshness (days)", `market-claim-freshness-${applicationId}`)}
+      <input
+        id={`market-claim-freshness-${applicationId}`}
+        type="number"
+        min="1"
+        max="365"
+        value={freshnessDays}
+        onChange={(event) => setFreshnessDays(event.target.value)}
+        required
+      />
+      <button
+        type="submit"
+        className="dashboard-snapshot__button"
+        disabled={status.kind === "loading"}
+      >
+        Queue source claim
+      </button>
+      <p role="status" aria-live="polite">
+        {status.kind === "success" || status.kind === "error"
+          ? status.message
+          : ""}
+      </p>
+    </form>
+  );
+}
+
 function ApplicationLifecycleControls({
   application,
 }: {
@@ -1858,6 +2006,7 @@ export function DashboardCommands({
               />
               <ApplicationLifecycleControls application={application} />
               <IntegrationConnectionControls application={application} />
+              <MarketClaimControls applicationId={application.id} />
               <ScheduleControls application={application} />
               <MemoryProjectionControls applicationId={application.id} />
             </article>

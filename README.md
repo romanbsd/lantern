@@ -128,6 +128,14 @@ deletion. Lantern streams at most 512 KiB per page, accepts at most 100 items,
 redacts before persistence, and retains only sanitized immutable evidence plus
 a response digest. `LANTERN_CUSTOMER_VOICE_FEED_TIMEOUT_MS` defaults to 30000.
 
+The application dashboard also accepts competitor source claims without an
+integration credential. Each submission requires a clean public HTTPS URL
+without query parameters or fragments, an observation timestamp, confidence,
+and freshness period. Lantern queues `evidence.record.market_claim`, records
+immutable evidence explicitly marked as an untrusted source claim, and links it
+to an expiring lifecycle observation. It stores the submitted reference only;
+this capability does not fetch or independently verify the source page.
+
 Google Play monthly exports use a separate application-scoped
 `google-play-cloud-storage` connection with identity
 `buckets/<pubsite_prod_rev_bucket>/applications/<android-package-name>` and

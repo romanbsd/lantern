@@ -117,6 +117,7 @@ export class ApplicationHostConflictError extends Error {
 
 export interface ApplicationStore {
   list(): Promise<readonly OperatorApplication[]>;
+  companyId(applicationId: ApplicationId): Promise<string | null>;
   create(input: CreateApplicationRequest): Promise<OperatorApplication>;
   updateConfiguration(
     applicationId: ApplicationId,
@@ -139,6 +140,16 @@ export interface ApplicationStore {
 
 export class PostgresApplicationStore implements ApplicationStore {
   constructor(private readonly sql: Sql) {}
+
+  async companyId(rawApplicationId: ApplicationId): Promise<string | null> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const rows = await this.sql<Array<{ company_id: string }>>`
+      SELECT company_id::text
+        FROM applications
+       WHERE id = ${applicationId}
+    `;
+    return rows[0]?.company_id ?? null;
+  }
 
   async list(): Promise<readonly OperatorApplication[]> {
     const rows = await this.sql<OperatorApplicationRow[]>`

@@ -43,6 +43,7 @@ function applicationStore(
 ): ApplicationStore {
   return {
     list: async () => [],
+    companyId: async () => null,
     create: async () => {
       throw new Error("not implemented in this test");
     },

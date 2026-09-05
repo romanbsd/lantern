@@ -3,7 +3,8 @@
 Status: approved direction; implementation roadmap as of 2026-09-04
 
 Delivery: M01-S01 through M05-S01 are complete at the levels stated below;
-M05-S02 is the next implementation slice.
+M05-S02 is in progress, including customer-voice intake and typed competitor
+source claims.
 
 This is the execution roadmap from Lantern's current foundation to autonomous
 promotion and lifecycle management for any number of mobile applications.
@@ -632,8 +633,9 @@ hard-coded core default.
 
 ### M05-S02 — Voice-of-customer and market evidence
 
-Status: **in progress; generic foundation, Google Play app reviews, and the
-configured first-party feedback/support feed implemented**.
+Status: **in progress; generic foundation, Google Play app reviews, configured
+first-party feedback/support feeds, and typed competitor source claims
+implemented**.
 
 Build: generic paginated sensor port with official/terms constraints, cursors,
 quality, and provenance; ingest app reviews first, then configured feedback or
@@ -673,9 +675,24 @@ happy path, project/provider/scope/secret mismatches, unsafe URLs, malformed or
 oversized responses, timeout and retry classification, and redaction before
 persistence. Real-service verification remains pending.
 
+`evidence.record.market_claim` now records manually or agent-researched public
+competitor statements without promoting them to facts. Its strict contract
+requires a clean credential-free HTTPS source URL, capture and optional
+publication timestamps, explicit confidence, and a bounded freshness period.
+The immutable Evidence content is typed `market_claim`, marked
+`epistemicStatus: source_claim` and `untrusted: true`, and linked to a lifecycle
+Observation whose wording remains explicitly a source claim. Deterministic IDs
+and a content-addressed queue key make retries and duplicate submissions
+idempotent. The worker verifies the run's company/application binding before
+persistence. Unit, command-boundary, Payload UI, and disposable PostgreSQL
+tests cover unsafe provenance, future timestamps, project mismatch, partial
+failure recovery, replay, and application isolation. This path stores the
+submitted claim and reference only; it does not fetch, archive, or independently
+verify the source page.
+
 Still pending in this slice: a source-side adapter for each selected feedback
-or support product, competitor claims as separately typed observations,
-operator redaction/deletion requests, and real Google Play/feed smoke tests.
+or support product, operator redaction/deletion requests, and real Google
+Play/feed smoke tests.
 Google Play does not emit reliable review-deletion tombstones, so absence is
 never treated as deletion.
 
@@ -1127,9 +1144,9 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 M01 through M05-S01 are delivered at the levels stated above; the production
 OpenSoul fork/deployment deviation is documented in M03-S03 and live store
-credentials remain outstanding. M05-S02 is in progress: its Google Play review
-and configured first-party feedback/support paths are implemented, while
-competitor claims and data-subject operations remain. Eve adoption begins in
+credentials remain outstanding. M05-S02 is in progress: its Google Play review,
+configured first-party feedback/support, and typed competitor-claim paths are
+implemented, while data-subject operations remain. Eve adoption begins in
 M06-S01a after voice-of-customer intake produces bounded durable work; XMPP
 remains a later bridge, not a prerequisite.
 

@@ -642,10 +642,52 @@ tombstones; this lets the existing correction lifecycle remain deterministic.
     Fider can be connected by a small source-side exporter once it can provide
     bounded pagination, update timestamps, and deletion events; Lantern does not
     weaken immutable correction semantics to mirror a convenient upstream API.
-    Competitor-claim observations and operator redaction/deletion requests remain
-    the next part of M05-S02. Raw response bodies are deliberately not retained:
+    Operator redaction/deletion requests remain the next part of M05-S02. Raw
+    response bodies are deliberately not retained:
     immutable evidence keeps bounded sanitized content and a response digest,
     without preserving customer PII in an auxiliary artifact.
+
+### Competitor source-claim boundary
+
+Competitor statements enter through `evidence.record.market_claim`, a
+deterministic worker capability shared by operator submissions and future
+research agents. The input is deliberately a submitted reference, not a web
+scraper: Lantern stores a bounded statement and clean public HTTPS URL but does
+not claim that the referenced page was fetched, archived, or verified. The
+canonical evidence content fixes `epistemicStatus` to `source_claim` and
+`untrusted` to `true`; neither the browser nor an agent can relabel it as a
+company fact. Capture time, optional publication time, confidence, and expiry
+are preserved explicitly.
+
+```mermaid
+sequenceDiagram
+  participant O as Payload operator or research agent
+  participant C as Lantern command boundary
+  participant Q as PostgreSQL and pg-boss
+  participant W as Deterministic worker capability
+  participant E as Immutable evidence store
+  participant L as Lifecycle observations
+
+  O->>C: Submit claim, clean source URL, timestamps, confidence
+  C->>C: Validate and derive content-addressed idempotency key
+  C->>Q: Persist application-scoped run
+  Q-->>W: Deliver evidence.record.market_claim
+  W->>Q: Verify company/application binding
+  W->>W: Fix source_claim and untrusted, derive expiry
+  W->>E: Record deterministic immutable Evidence
+  W->>L: Link deterministic source-claim Observation
+  L-->>O: Visible in lifecycle dashboard snapshot
+```
+
+Evidence and Observation currently use two existing store transactions rather
+than a new cross-store transaction. This is a deliberate small-slice
+compromise: both IDs derive from the run, evidence insertion is digest-checked
+and idempotent, and the worker detects an already materialized observation on
+retry. Therefore a failure after evidence commit is recoverable without
+duplicating either record. It is not an atomic visibility guarantee; a future
+combined evidence/lifecycle materializer can close that brief partial-state
+window if concurrent non-worker writers or stricter read consistency require
+it.
 
 ### Store-report collection boundary
 
