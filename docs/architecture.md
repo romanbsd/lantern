@@ -596,6 +596,7 @@ sequenceDiagram
   participant E as Immutable evidence
   participant C as Current source-item index
   participant M as Model and Mnemon
+  participant O as Payload operator
 
   Q-->>W: Project-scoped collection run
   W->>Q: Load exact connection, product pack, cursor
@@ -609,6 +610,9 @@ sequenceDiagram
   W->>Q: Optimistically advance shared collection cursor
   M->>C: Resolve only current active versions
   C-->>M: Privacy-minimized untrusted JSON
+  O->>C: Redact or delete current evidence ID
+  C->>E: Append content-free privacy tombstone
+  C->>M: Invalidate linked derived memories via outbox
 ```
 
 Provider item identifiers are one-way hashed before persistence and author
@@ -635,17 +639,29 @@ adapter streams a maximum of 512 KiB before strict validation. Feed records
 must supply stable identifiers, authoritative source timestamps, and explicit
 tombstones; this lets the existing correction lifecycle remain deterministic.
 
-    The terms reference is recorded as provenance, but retrieved terms and feed
-    content are untrusted data and cannot alter policy or authorization. The host
-    allowlist is an operator trust boundary rather than DNS pinning, so shared or
-    user-controlled hosting domains must not be allowlisted. A vendor such as
-    Fider can be connected by a small source-side exporter once it can provide
-    bounded pagination, update timestamps, and deletion events; Lantern does not
-    weaken immutable correction semantics to mirror a convenient upstream API.
-    Operator redaction/deletion requests remain the next part of M05-S02. Raw
-    response bodies are deliberately not retained:
-    immutable evidence keeps bounded sanitized content and a response digest,
-    without preserving customer PII in an auxiliary artifact.
+The terms reference is recorded as provenance, but retrieved terms and feed
+content are untrusted data and cannot alter policy or authorization. The host
+allowlist is an operator trust boundary rather than DNS pinning, so shared or
+user-controlled hosting domains must not be allowlisted. A vendor such as
+Fider can be connected by a small source-side exporter once it can provide
+bounded pagination, update timestamps, and deletion events; Lantern does not
+weaken immutable correction semantics to mirror a convenient upstream API.
+
+An authenticated Payload operator can now target the current customer-voice
+evidence ID with an idempotent redact or delete request. One PostgreSQL
+transaction appends a content-free tombstone, moves the current pointer,
+records the request and company event, invalidates every same-company memory
+linked to any version of that provider item, and queues Mnemon removals.
+Future collections recognize the durable item-level privacy request before
+writing evidence, so a later provider copy cannot silently resurrect content.
+Neither the reason nor customer text is included in structured audit metadata.
+
+This is operational suppression, not physical erasure: the previously
+sanitized immutable evidence remains available to authorized audit reads.
+Legal hard-erasure or crypto-shredding policy remains future work and must not
+be implied by the `delete` command. Raw response bodies are deliberately not
+retained; immutable evidence keeps bounded sanitized content and a response
+digest without preserving customer PII in an auxiliary artifact.
 
 ### Competitor source-claim boundary
 

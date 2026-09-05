@@ -634,8 +634,8 @@ hard-coded core default.
 ### M05-S02 — Voice-of-customer and market evidence
 
 Status: **in progress; generic foundation, Google Play app reviews, configured
-first-party feedback/support feeds, and typed competitor source claims
-implemented**.
+first-party feedback/support feeds, typed competitor source claims, and
+operator privacy suppression implemented**.
 
 Build: generic paginated sensor port with official/terms constraints, cursors,
 quality, and provenance; ingest app reviews first, then configured feedback or
@@ -690,9 +690,21 @@ failure recovery, replay, and application isolation. This path stores the
 submitted claim and reference only; it does not fetch, archive, or independently
 verify the source page.
 
+Authenticated Payload operators can submit an idempotent redact or delete
+request against a current customer-voice evidence ID. The deterministic path
+appends a content-free privacy tombstone, atomically removes the item from
+model selection, records actor and intent, invalidates same-company memories
+linked to any version of the item, and sends those invalidations to
+Mnemon through the existing outbox. The durable request also blocks later
+collector runs from recreating evidence for the suppressed provider item.
+Tests cover request validation, actor propagation without logging the reason,
+replay, tombstone selection, linked-memory invalidation, Mnemon outbox work,
+and non-resurrection. This is operational suppression over sanitized immutable
+evidence, not a claim of physical erasure; hard-erasure/crypto-shredding policy
+remains future work.
+
 Still pending in this slice: a source-side adapter for each selected feedback
-or support product, operator redaction/deletion requests, and real Google
-Play/feed smoke tests.
+or support product and real Google Play/feed smoke tests.
 Google Play does not emit reliable review-deletion tombstones, so absence is
 never treated as deletion.
 

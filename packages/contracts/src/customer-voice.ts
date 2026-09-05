@@ -77,14 +77,25 @@ export const CustomerVoiceEvidenceContentSchema = z
     sourceKind: CustomerVoiceSourceKindSchema,
     provider: z.string().min(1).max(100),
     externalKeySha256: z.string().regex(/^[a-f0-9]{64}$/),
-    lifecycle: z.enum(["active", "deleted"]),
+    lifecycle: z.enum(["active", "redacted", "deleted"]),
     rating: z.number().int().min(1).max(5).nullable(),
     locale: z.string().min(1).max(35).nullable(),
     text: z.string().max(4_000).nullable(),
     redactions: z.record(z.string(), z.number().int().nonnegative()),
     untrusted: z.literal(true),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (
+      value.lifecycle !== "active" &&
+      (value.text !== null || value.rating !== null || value.locale !== null)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Inactive customer voice evidence must be content-free",
+      });
+    }
+  });
 
 export type CustomerVoiceProvider = z.infer<typeof CustomerVoiceProviderSchema>;
 export type CustomerVoiceCollectionInput = z.infer<
@@ -92,6 +103,19 @@ export type CustomerVoiceCollectionInput = z.infer<
 >;
 export type CustomerVoiceEvidenceContent = z.infer<
   typeof CustomerVoiceEvidenceContentSchema
+>;
+
+export const CustomerVoicePrivacyRequestSchema = z
+  .object({
+    requestId: z.uuid(),
+    evidenceId: z.uuid(),
+    action: z.enum(["redact", "delete"]),
+    reason: z.string().trim().min(1).max(2_000),
+  })
+  .strict();
+
+export type CustomerVoicePrivacyRequest = z.infer<
+  typeof CustomerVoicePrivacyRequestSchema
 >;
 
 export const CustomerVoiceSensorItemSchema = z

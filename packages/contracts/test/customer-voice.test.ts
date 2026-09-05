@@ -3,6 +3,8 @@ import {
   CustomerVoiceCollectionInputSchema,
   CustomerVoiceFeedUrlSchema,
   CustomerVoiceSensorItemSchema,
+  CustomerVoicePrivacyRequestSchema,
+  CustomerVoiceEvidenceContentSchema,
 } from "../src/customer-voice.js";
 
 describe("customer voice contracts", () => {
@@ -75,5 +77,50 @@ describe("customer voice contracts", () => {
     ]) {
       expect(CustomerVoiceFeedUrlSchema.safeParse(value).success).toBe(false);
     }
+  });
+
+  it("requires bounded, idempotent operator privacy requests", () => {
+    const request = {
+      requestId: "11111111-1111-4111-8111-111111111111",
+      evidenceId: "22222222-2222-4222-8222-222222222222",
+      action: "redact",
+      reason: "Customer requested suppression",
+    };
+    expect(CustomerVoicePrivacyRequestSchema.parse(request)).toEqual(request);
+    expect(
+      CustomerVoicePrivacyRequestSchema.safeParse({ ...request, reason: " " })
+        .success,
+    ).toBe(false);
+    expect(
+      CustomerVoicePrivacyRequestSchema.safeParse({
+        ...request,
+        action: "restore",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("requires operator redaction and deletion evidence to be content-free", () => {
+    const tombstone = {
+      kind: "customer_voice",
+      schemaVersion: "1.0.0",
+      sourceKind: "feedback",
+      provider: "customer-voice-feed",
+      externalKeySha256: "a".repeat(64),
+      lifecycle: "redacted",
+      rating: null,
+      locale: null,
+      text: null,
+      redactions: {},
+      untrusted: true,
+    };
+    expect(
+      CustomerVoiceEvidenceContentSchema.safeParse(tombstone).success,
+    ).toBe(true);
+    expect(
+      CustomerVoiceEvidenceContentSchema.safeParse({
+        ...tombstone,
+        text: "content must not survive",
+      }).success,
+    ).toBe(false);
   });
 });

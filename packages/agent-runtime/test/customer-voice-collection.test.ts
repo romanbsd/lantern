@@ -206,9 +206,9 @@ describe("customer voice collection", () => {
     ).rejects.toSatisfy(isNonRetryableAgentError);
   });
 
-  it("deduplicates identical versions and converts permanent provider errors", async () => {
+  it("counts privacy-suppressed versions and converts permanent provider errors", async () => {
     const store = memoryStore([]);
-    const recordItem = vi.fn().mockResolvedValue("unchanged");
+    const recordItem = vi.fn().mockResolvedValue("suppressed");
     store.recordItem = recordItem;
     const item = activeItem("same", "same");
     const duplicate = vi
@@ -217,6 +217,7 @@ describe("customer voice collection", () => {
     await expect(handler(store, duplicate)(context())).resolves.toMatchObject({
       itemCount: 2,
       changedCount: 0,
+      suppressedCount: 1,
     });
     expect(recordItem).toHaveBeenCalledTimes(1);
 

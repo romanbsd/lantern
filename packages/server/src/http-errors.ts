@@ -26,6 +26,8 @@ import {
   RunScheduleConflictError,
   RunScheduleNotFoundError,
   RunScheduleStateError,
+  CustomerVoiceConflictError,
+  CustomerVoiceItemNotFoundError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 import { RunIdempotencyConflictError } from "@lantern/agent-runtime";
@@ -83,7 +85,8 @@ export function classifyHttpError(
     error instanceof LifecycleNotFoundError ||
     error instanceof IntegrationConnectionNotFoundError ||
     error instanceof OpenSoulTaskNotFoundError ||
-    error instanceof RunScheduleNotFoundError
+    error instanceof RunScheduleNotFoundError ||
+    error instanceof CustomerVoiceItemNotFoundError
   ) {
     return knownError(
       error,
@@ -107,7 +110,8 @@ export function classifyHttpError(
     error instanceof OpenSoulApplicationNotActiveError ||
     error instanceof RunScheduleConflictError ||
     error instanceof RunScheduleStateError ||
-    error instanceof RunIdempotencyConflictError
+    error instanceof RunIdempotencyConflictError ||
+    error instanceof CustomerVoiceConflictError
   ) {
     return knownError(
       error,

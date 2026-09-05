@@ -258,6 +258,84 @@ afterEach(() => {
 });
 
 describe("DashboardCommands", () => {
+  it("submits an idempotent customer voice privacy request", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const { container } = await renderCommands();
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Apply customer voice privacy request"]',
+    )!;
+    changeInput(
+      form.querySelector<HTMLInputElement>("#customer-voice-evidence-app-1")!,
+      "82828282-8282-4282-8282-828282828282",
+    );
+    changeSelect(
+      form.querySelector<HTMLSelectElement>(
+        "#customer-voice-privacy-action-app-1",
+      )!,
+      "delete",
+    );
+    changeInput(
+      form.querySelector<HTMLTextAreaElement>(
+        "#customer-voice-privacy-reason-app-1",
+      )!,
+      "Customer requested deletion",
+    );
+    await submitForm(form);
+    await waitForCommandCall();
+
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "customer_voice.privacy_request",
+      applicationId: "app-1",
+      input: {
+        requestId: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+        ),
+        evidenceId: "82828282-8282-4282-8282-828282828282",
+        action: "delete",
+        reason: "Customer requested deletion",
+      },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a rejected customer voice privacy request visible for correction", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          message: "Current customer voice evidence was not found",
+        }),
+        { status: 404 },
+      ),
+    );
+    const { container } = await renderCommands();
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Apply customer voice privacy request"]',
+    )!;
+    changeInput(
+      form.querySelector<HTMLInputElement>("#customer-voice-evidence-app-1")!,
+      "85858585-8585-4585-8585-858585858585",
+    );
+    changeInput(
+      form.querySelector<HTMLTextAreaElement>(
+        "#customer-voice-privacy-reason-app-1",
+      )!,
+      "Customer requested suppression",
+    );
+    await submitForm(form);
+    await waitForCommandCall();
+
+    expect(form.textContent).toContain(
+      "Current customer voice evidence was not found",
+    );
+    expect(refreshMock).not.toHaveBeenCalled();
+    expect(
+      form.querySelector<HTMLInputElement>("#customer-voice-evidence-app-1")
+        ?.value,
+    ).toBe("85858585-8585-4585-8585-858585858585");
+  });
+
   it("queues a competitor claim as a sourced, expiring observation", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),

@@ -1425,7 +1425,9 @@ export const customerVoiceItems = pgTable(
     connectionId: uuid("connection_id").notNull(),
     externalKeySha256: text("external_key_sha256").notNull(),
     currentEvidenceId: uuid("current_evidence_id").notNull(),
-    lifecycle: text("lifecycle").$type<"active" | "deleted">().notNull(),
+    lifecycle: text("lifecycle")
+      .$type<"active" | "redacted" | "deleted">()
+      .notNull(),
     sourceUpdatedAt: timestamp("source_updated_at", {
       withTimezone: true,
     }).notNull(),
@@ -1465,12 +1467,78 @@ export const customerVoiceItems = pgTable(
     ),
     check(
       "customer_voice_items_lifecycle",
-      sql`${table.lifecycle} IN ('active', 'deleted')`,
+      sql`${table.lifecycle} IN ('active', 'redacted', 'deleted')`,
     ),
     index("customer_voice_items_current_idx").on(
       table.applicationId,
       table.lifecycle,
       table.sourceUpdatedAt,
+    ),
+  ],
+);
+
+export const customerVoicePrivacyRequests = pgTable(
+  "customer_voice_privacy_requests",
+  {
+    requestId: uuid("request_id").primaryKey(),
+    companyId: uuid("company_id").notNull(),
+    applicationId: uuid("application_id").notNull(),
+    provider: text("provider").notNull(),
+    stream: text("stream").notNull(),
+    externalKeySha256: text("external_key_sha256").notNull(),
+    targetEvidenceId: uuid("target_evidence_id").notNull(),
+    tombstoneEvidenceId: uuid("tombstone_evidence_id").notNull(),
+    action: text("action").$type<"redact" | "delete">().notNull(),
+    reason: text("reason").notNull(),
+    requestedBy: text("requested_by").notNull(),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull(),
+    invalidatedMemoryCount: integer("invalidated_memory_count")
+      .notNull()
+      .default(0),
+  },
+  (table) => [
+    foreignKey({
+      name: "customer_voice_privacy_requests_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "customer_voice_privacy_requests_target_evidence_fk",
+      columns: [table.applicationId, table.targetEvidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "customer_voice_privacy_requests_tombstone_evidence_fk",
+      columns: [table.applicationId, table.tombstoneEvidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+    uniqueIndex("customer_voice_privacy_requests_target_action_unique").on(
+      table.applicationId,
+      table.targetEvidenceId,
+      table.action,
+    ),
+    check(
+      "customer_voice_privacy_requests_sha256",
+      sql`${table.externalKeySha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "customer_voice_privacy_requests_action",
+      sql`${table.action} IN ('redact', 'delete')`,
+    ),
+    check(
+      "customer_voice_privacy_requests_reason",
+      sql`length(trim(${table.reason})) BETWEEN 1 AND 2000`,
+    ),
+    check(
+      "customer_voice_privacy_requests_memory_count",
+      sql`${table.invalidatedMemoryCount} >= 0`,
+    ),
+    index("customer_voice_privacy_requests_item_idx").on(
+      table.applicationId,
+      table.provider,
+      table.stream,
+      table.externalKeySha256,
+      table.requestedAt,
     ),
   ],
 );

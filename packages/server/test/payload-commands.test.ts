@@ -15,7 +15,11 @@ import type {
 import type { IntegrationConnection, Run } from "@lantern/company-model";
 import type { AuditStore } from "@lantern/observability";
 import { createApp } from "../src/app.js";
-import type { ExternalActionCommandStore } from "../src/operator-command-service.js";
+import type {
+  CustomerVoicePrivacyCommands,
+  ExternalActionCommandStore,
+} from "../src/operator-command-service.js";
+import { OperatorCommandService } from "../src/operator-command-service.js";
 
 const commandSecret = "payload-command-secret-at-least-32-characters";
 const previousCommandSecret = "previous-command-secret-at-least-32-characters";
@@ -156,6 +160,25 @@ function stores() {
     capability: "integration.health.check",
   } as Run;
   const createRun = vi.fn(async () => queuedRun);
+  const requestPrivacyAction: CustomerVoicePrivacyCommands["requestPrivacyAction"] =
+    vi.fn(
+      async (
+        input: Parameters<
+          CustomerVoicePrivacyCommands["requestPrivacyAction"]
+        >[0],
+      ) => ({
+        ...input.request,
+        companyId: input.companyId,
+        applicationId: input.applicationId,
+        provider: "google-play-console",
+        stream: "customer_voice.app_reviews.fixture",
+        externalKeySha256: "a".repeat(64),
+        tombstoneEvidenceId: "91919191-9191-4191-8191-919191919191",
+        requestedBy: input.requestedBy,
+        requestedAt: "2026-09-05T09:00:00.000Z",
+        invalidatedMemoryCount: 2,
+      }),
+    );
   return {
     applications,
     assetApprovals,
@@ -170,6 +193,7 @@ function stores() {
     updateIntegrationConnection,
     setIntegrationConnectionEnabled,
     createRun,
+    requestPrivacyAction,
   };
 }
 
@@ -195,6 +219,9 @@ function application(options: {
         get: async () => null,
         cancel: async () => ({ id: "unused" }) as Run,
       },
+      customerVoicePrivacy: {
+        requestPrivacyAction: options.stores.requestPrivacyAction,
+      },
       sessionResolver: async () => null,
       trustedOrigins: ["https://trusted.example"],
       audit,
@@ -206,6 +233,31 @@ function application(options: {
 }
 
 describe("Payload command boundary", () => {
+  it("fails closed when privacy command storage is unavailable", async () => {
+    const state = stores();
+    const commands = new OperatorCommandService(
+      state.applications,
+      state.assetApprovals,
+      state.externalActions,
+      async () => undefined,
+    );
+    await expect(
+      commands.execute(
+        {
+          type: "customer_voice.privacy_request",
+          applicationId,
+          input: {
+            requestId: "86868686-8686-4686-8686-868686868686",
+            evidenceId: "87878787-8787-4787-8787-878787878787",
+            action: "redact",
+            reason: "Customer requested suppression",
+          },
+        },
+        "payload-user:7",
+      ),
+    ).rejects.toThrow("Customer voice privacy actions are unavailable");
+  });
+
   it("rejects absent and incorrect service credentials before mutation", async () => {
     const state = stores();
     const { app } = application({ stores: state });
@@ -862,6 +914,72 @@ describe("Payload command boundary", () => {
       expect(refused.status).toBe(409);
     }
     expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies project-scoped customer voice privacy requests and audits no reason text", async () => {
+    const state = stores();
+    const { app, record } = application({ stores: state });
+    const input = {
+      requestId: "81818181-8181-4181-8181-818181818181",
+      evidenceId: "82828282-8282-4282-8282-828282828282",
+      action: "delete",
+      reason: "Customer supplied private details in their request",
+    } as const;
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "customer_voice.privacy_request",
+          applicationId,
+          input,
+        },
+      });
+    expect(response.status).toBe(200);
+    expect(state.requestPrivacyAction).toHaveBeenCalledWith({
+      companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      applicationId,
+      request: input,
+      requestedBy: "payload-user:7",
+    });
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "evidence.customer_voice.privacy_applied",
+        metadata: expect.objectContaining({
+          requestId: input.requestId,
+          action: "delete",
+          invalidatedMemoryCount: 2,
+        }),
+      }),
+    );
+    expect(JSON.stringify(record.mock.calls)).not.toContain(input.reason);
+  });
+
+  it("refuses a privacy request when the application scope does not exist", async () => {
+    const state = stores();
+    state.applications.companyId = async () => null;
+    const { app } = application({ stores: state });
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "customer_voice.privacy_request",
+          applicationId,
+          input: {
+            requestId: "83838383-8383-4383-8383-838383838383",
+            evidenceId: "84848484-8484-4484-8484-848484848484",
+            action: "redact",
+            reason: "Requested by customer",
+          },
+        },
+      });
+    expect(response.status).toBe(404);
+    expect(state.requestPrivacyAction).not.toHaveBeenCalled();
   });
 
   it("queues a project-scoped competitor source claim with content idempotency", async () => {
