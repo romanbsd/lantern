@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CustomerVoiceCollectionInputSchema,
+  CustomerVoiceFeedUrlSchema,
   CustomerVoiceSensorItemSchema,
 } from "../src/customer-voice.js";
 
@@ -40,5 +41,39 @@ describe("customer voice contracts", () => {
         text: "content that must not survive deletion",
       }).success,
     ).toBe(false);
+  });
+
+  it("rejects correction timestamps before the original observation", () => {
+    expect(
+      CustomerVoiceSensorItemSchema.safeParse({
+        externalId: "review-id",
+        occurredAt: "2026-09-02T00:00:00Z",
+        updatedAt: "2026-09-01T00:00:00Z",
+        deleted: false,
+        rating: 4,
+        locale: "en",
+        text: "Useful",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts configured feedback feeds and rejects unsafe endpoint URLs", () => {
+    expect(
+      CustomerVoiceCollectionInputSchema.parse({
+        connectionId: "55555555-5555-4555-8555-555555555555",
+        provider: "customer-voice-feed",
+        expectedAccountIdentity:
+          "https://feedback.example.com/lantern/v1/customer-voice",
+        sourceKind: "feedback",
+        termsReference: "https://feedback.example.com/privacy",
+      }),
+    ).toMatchObject({ pageLimit: 5, sourceKind: "feedback" });
+    for (const value of [
+      "http://feedback.example.com/feed",
+      "https://user@feedback.example.com/feed",
+      "https://feedback.example.com/feed#fragment",
+    ]) {
+      expect(CustomerVoiceFeedUrlSchema.safeParse(value).success).toBe(false);
+    }
   });
 });

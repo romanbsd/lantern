@@ -592,7 +592,7 @@ proved without weakening these invariants.
 sequenceDiagram
   participant Q as PostgreSQL + pg-boss
   participant W as Lantern worker
-  participant S as Approved sensor adapter
+  participant S as Approved sensor adapter or feed
   participant E as Immutable evidence
   participant C as Current source-item index
   participant M as Model and Mnemon
@@ -600,7 +600,7 @@ sequenceDiagram
   Q-->>W: Project-scoped collection run
   W->>Q: Load exact connection, product pack, cursor
   loop bounded pages and items
-    W->>S: Official read with opaque cursor
+    W->>S: Authorized read with opaque cursor
     S-->>W: Items, next cursor, response digest
     W->>W: Drop author; redact PII and health terms
     W->>E: Append immutable sanitized version or tombstone
@@ -625,11 +625,27 @@ Explicit deletion events append a content-free tombstone. Model reads join
 through the current pointer, so corrected and deleted versions no longer enter
 prompts or derived memory while the evidence audit trail remains intact. The
 Google Play API does not expose trustworthy deletion tombstones, so Lantern
-does not infer deletion from absence. Configured feedback/support adapters and
-competitor-claim observations remain the next part of M05-S02. Raw review
-response bodies are deliberately not retained: immutable evidence keeps the
-bounded sanitized content and a response digest, without preserving customer
-PII in an auxiliary artifact.
+does not infer deletion from absence. A second provider-neutral adapter accepts
+configured first-party feedback and support-summary feeds. It binds the
+connection to one exact credential-free HTTPS endpoint, resolves a worker-only
+bearer secret, requires `customer_voice.feed.read`, rejects redirects, and
+matches the endpoint host against an exact deploy-time allowlist. Responses use
+a small Lantern-owned versioned schema rather than a vendor model, and the
+adapter streams a maximum of 512 KiB before strict validation. Feed records
+must supply stable identifiers, authoritative source timestamps, and explicit
+tombstones; this lets the existing correction lifecycle remain deterministic.
+
+    The terms reference is recorded as provenance, but retrieved terms and feed
+    content are untrusted data and cannot alter policy or authorization. The host
+    allowlist is an operator trust boundary rather than DNS pinning, so shared or
+    user-controlled hosting domains must not be allowlisted. A vendor such as
+    Fider can be connected by a small source-side exporter once it can provide
+    bounded pagination, update timestamps, and deletion events; Lantern does not
+    weaken immutable correction semantics to mirror a convenient upstream API.
+    Competitor-claim observations and operator redaction/deletion requests remain
+    the next part of M05-S02. Raw response bodies are deliberately not retained:
+    immutable evidence keeps bounded sanitized content and a response digest,
+    without preserving customer PII in an auxiliary artifact.
 
 ### Store-report collection boundary
 

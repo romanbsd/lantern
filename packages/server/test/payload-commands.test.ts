@@ -789,6 +789,79 @@ describe("Payload command boundary", () => {
     expect(state.createRun).toHaveBeenCalledTimes(1);
   });
 
+  it("queues a credentialed, exactly bound first-party customer voice feed", async () => {
+    const state = stores();
+    const accountIdentity =
+      "https://feedback.example.com/lantern/v1/customer-voice";
+    const connection = {
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "customer-voice-feed",
+      displayName: "Spore feedback feed",
+      capabilities: ["evidence.collect.customer_voice"],
+      grantedScopes: ["customer_voice.feed.read"],
+      accountIdentity,
+      secretRef: "SPORE_FEEDBACK_FEED_TOKEN",
+      scope: "application" as const,
+      applicationId,
+      enabled: true,
+    };
+    state.integrationConnections.get = async () => connection;
+    const { app } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      provider: "customer-voice-feed",
+      expectedAccountIdentity: accountIdentity,
+      sourceKind: "feedback",
+      termsReference: "https://feedback.example.com/privacy",
+    };
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "customer_voice_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        capability: "evidence.collect.customer_voice",
+        input: expect.objectContaining({
+          provider: "customer-voice-feed",
+          sourceKind: "feedback",
+          termsReference: "https://feedback.example.com/privacy",
+        }),
+      }),
+    );
+
+    for (const invalidConnection of [
+      { ...connection, grantedScopes: [] },
+      { ...connection, secretRef: null },
+      { ...connection, accountIdentity: "https://other.example.com/feed" },
+    ]) {
+      state.integrationConnections.get = async () => invalidConnection;
+      const refused = await request(app)
+        .post("/internal/payload/commands")
+        .set("Authorization", `Bearer ${commandSecret}`)
+        .set("X-Lantern-Service-Id", serviceId)
+        .send({
+          actor: { id: "payload-user:7" },
+          command: {
+            type: "customer_voice_collection.queue",
+            applicationId,
+            input,
+          },
+        });
+      expect(refused.status).toBe(409);
+    }
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
   it("queues Google Play exports only for the exact bucket, package, and storage scope", async () => {
     const state = stores();
     const accountIdentity =

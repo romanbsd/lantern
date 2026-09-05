@@ -192,6 +192,24 @@ pack's `stores.googlePlayPackage`. Keep a different service account and
 connection per application. Portfolio scope, missing grants, and package
 mismatches fail closed.
 
+For an application-owned feedback or support export, expose the small Lantern
+feed contract documented in the README over HTTPS. Pin each connection to one
+exact endpoint and keep its bearer token in a separate root-owned file:
+
+```sh
+LANTERN_CUSTOMER_VOICE_FEED_ALLOWED_HOSTS=feedback.example.com,support.example.com
+LANTERN_CUSTOMER_VOICE_FEED_TIMEOUT_MS=30000
+LANTERN_CUSTOMER_VOICE_FEED_TOKEN_FILE=/etc/lantern/credentials/customer-voice-feed-token
+```
+
+Set the connection provider to `customer-voice-feed`, capability to
+`evidence.collect.customer_voice`, scope to `customer_voice.feed.read`,
+`secretRef` to `LANTERN_CUSTOMER_VOICE_FEED_TOKEN`, and `accountIdentity` to
+the exact credential-free HTTPS endpoint. The allowlist matches exact hosts,
+not subdomains or wildcards. Use a different connection and token per
+application. Feed hosts are operator-trusted infrastructure; DNS pinning is not
+implemented, so do not allowlist shared or user-controlled hosting domains.
+
 For delayed Google Play installs, acquisition, ratings history, and earnings,
 grant a dedicated service account access to the Play reporting bucket and keep
 that narrower credential in a separate application-specific file:

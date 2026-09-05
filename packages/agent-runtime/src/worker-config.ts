@@ -7,6 +7,28 @@ const PositiveBigIntSchema = z
   .transform(BigInt)
   .refine((value) => value > 0n, "must be a positive integer");
 
+const AllowedHostListSchema = z
+  .string()
+  .default("")
+  .transform((value) =>
+    value
+      .split(",")
+      .map((host) => host.trim().toLowerCase().replace(/\.$/, ""))
+      .filter(Boolean),
+  )
+  .pipe(
+    z
+      .array(
+        z
+          .string()
+          .max(253)
+          .regex(
+            /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
+          ),
+      )
+      .max(100),
+  );
+
 const EnvironmentSchema = z
   .object({
     NODE_ENV: z
@@ -115,6 +137,13 @@ const EnvironmentSchema = z
       .min(1_000)
       .max(120_000)
       .default(30_000),
+    LANTERN_CUSTOMER_VOICE_FEED_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(120_000)
+      .default(30_000),
+    LANTERN_CUSTOMER_VOICE_FEED_ALLOWED_HOSTS: AllowedHostListSchema,
     LANTERN_MEMORY_PROJECTOR_POLL_MS: z.coerce
       .number()
       .int()
@@ -189,6 +218,8 @@ export type WorkerConfig = {
   appStoreConnectTimeoutMs: number;
   googlePlayTimeoutMs: number;
   googlePlayExportTimeoutMs: number;
+  customerVoiceFeedTimeoutMs: number;
+  customerVoiceFeedAllowedHosts: readonly string[];
   memoryProjectorPollMs: number;
   memoryProjectorLeaseMs: number;
   memoryProjectorBatchSize: number;
@@ -236,6 +267,9 @@ export function loadWorkerConfig(
     appStoreConnectTimeoutMs: value.LANTERN_APP_STORE_CONNECT_TIMEOUT_MS,
     googlePlayTimeoutMs: value.LANTERN_GOOGLE_PLAY_TIMEOUT_MS,
     googlePlayExportTimeoutMs: value.LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS,
+    customerVoiceFeedTimeoutMs: value.LANTERN_CUSTOMER_VOICE_FEED_TIMEOUT_MS,
+    customerVoiceFeedAllowedHosts:
+      value.LANTERN_CUSTOMER_VOICE_FEED_ALLOWED_HOSTS,
     memoryProjectorPollMs: value.LANTERN_MEMORY_PROJECTOR_POLL_MS,
     memoryProjectorLeaseMs: value.LANTERN_MEMORY_PROJECTOR_LEASE_MS,
     memoryProjectorBatchSize: value.LANTERN_MEMORY_PROJECTOR_BATCH_SIZE,
