@@ -19,6 +19,7 @@ import {
   PostgresIntegrationConnectionStore,
   PostgresOpenSoulTaskStore,
   PostgresScheduleStore,
+  PostgresCustomerVoiceStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
@@ -50,6 +51,7 @@ import { classifyHttpError } from "./http-errors.js";
 import { OperatorCommandService } from "./operator-command-service.js";
 import type { ExternalActionCommandStore } from "./operator-command-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-service.js";
+import type { CustomerVoicePrivacyCommands } from "./operator-command-service.js";
 import { createPayloadCommandsRouter } from "./routes/payload-commands.js";
 import { createLifecycleRouter } from "./routes/lifecycle.js";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
@@ -82,6 +84,7 @@ export function createApp(options: {
   openSoulServiceId?: string;
   memoryProjectionCommands?: MemoryProjectionCommands;
   scheduleStore?: RunScheduleStore;
+  customerVoicePrivacy?: CustomerVoicePrivacyCommands;
   trustedOrigins: readonly string[];
 }): Express {
   const app = express();
@@ -109,6 +112,9 @@ export function createApp(options: {
     new PostgresOpenSoulTaskStore(options.database.sql);
   const scheduleStore =
     options.scheduleStore ?? new PostgresScheduleStore(options.database.sql);
+  const customerVoicePrivacy =
+    options.customerVoicePrivacy ??
+    new PostgresCustomerVoiceStore(options.database.sql);
   const openSoulTaskService =
     options.openSoulTaskService ??
     (options.runControl
@@ -160,6 +166,7 @@ export function createApp(options: {
     integrationConnectionStore,
     options.runControl,
     scheduleStore,
+    customerVoicePrivacy,
   );
 
   if (options.payloadCommandSecrets?.length) {

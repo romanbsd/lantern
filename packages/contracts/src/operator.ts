@@ -10,7 +10,10 @@ import { ApprovalSchema } from "./publishing.js";
 import { Ga4CollectionInputSchema } from "./ga4.js";
 import { SearchConsoleCollectionInputSchema } from "./search-console.js";
 import { StoreReportCollectionInputSchema } from "./store-reports.js";
-import { CustomerVoiceCollectionInputSchema } from "./customer-voice.js";
+import {
+  CustomerVoiceCollectionInputSchema,
+  CustomerVoicePrivacyRequestSchema,
+} from "./customer-voice.js";
 import { MarketClaimInputSchema } from "./market-claims.js";
 import {
   RunScheduleInputSchema,
@@ -476,6 +479,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("customer_voice_collection.queue"),
       applicationId: ApplicationIdSchema,
       input: CustomerVoiceCollectionInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("customer_voice.privacy_request"),
+      applicationId: ApplicationIdSchema,
+      input: CustomerVoicePrivacyRequestSchema,
     })
     .strict(),
   z

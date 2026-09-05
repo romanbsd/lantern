@@ -43,63 +43,8 @@ export class PostgresEvidenceStore {
   constructor(private readonly sql: Sql) {}
 
   async record(raw: Evidence): Promise<Evidence> {
-    const evidence = parseCompanyDefinition<Evidence>("Evidence", raw);
-    const contentBytes = Buffer.byteLength(canonicalJson(evidence.content));
-    if (contentBytes > MAX_EVIDENCE_CONTENT_BYTES) {
-      throw new EvidenceContentTooLargeError(
-        `Evidence content exceeds ${String(MAX_EVIDENCE_CONTENT_BYTES)} bytes`,
-      );
-    }
-    if (canonicalSha256(evidence.content) !== evidence.contentSha256) {
-      throw new EvidenceDigestMismatchError(
-        `Evidence ${evidence.id} content digest does not match contentSha256`,
-      );
-    }
     return this.sql.begin(async (rawTransaction) => {
-      const transaction = rawTransaction as unknown as Sql;
-      const rows = await transaction<EvidenceRow[]>`
-        INSERT INTO evidence_records (
-          application_id, id, company_id, source, observed_at, content, content_sha256,
-          confidence, sensitivity, artifact_id, expires_at, provenance,
-          trace_id, causation_id, correlation_id, created_by_kind,
-          created_by_id, created_at
-        ) VALUES (
-          ${evidence.applicationId}, ${evidence.id}, ${evidence.companyId},
-          ${evidence.source}, ${evidence.observedAt}, ${transaction.json(evidence.content)}, ${evidence.contentSha256},
-          ${evidence.confidence}, ${evidence.sensitivity}, ${evidence.artifactId ?? null},
-          ${evidence.expiresAt ?? null}, ${transaction.json(evidence.provenance as never)},
-          ${evidence.traceId}, ${evidence.causationId}, ${evidence.correlationId},
-          ${evidence.createdBy.kind}, ${evidence.createdBy.id}, ${evidence.createdAt}
-        )
-        ON CONFLICT (application_id, id) DO UPDATE
-          SET source = EXCLUDED.source
-          WHERE evidence_records.content_sha256 = EXCLUDED.content_sha256
-        RETURNING id, company_id, application_id, source, observed_at, content,
-                  content_sha256, confidence, sensitivity, artifact_id,
-                  expires_at, provenance, trace_id, causation_id,
-                  correlation_id, created_by_kind, created_by_id, created_at
-      `;
-      const stored = rows[0];
-      if (!stored) {
-        throw new Error(
-          `Evidence ${evidence.id} already exists with different content`,
-        );
-      }
-      await insertCompanyEvent(transaction, {
-        companyId: evidence.companyId,
-        applicationId: evidence.applicationId,
-        runId: evidence.causationId,
-        eventType: "evidence.recorded",
-        aggregateType: "evidence",
-        aggregateId: evidence.id,
-        idempotencyKey: evidence.id,
-        payload: {
-          contentSha256: evidence.contentSha256,
-          source: evidence.source,
-        },
-        occurredAt: evidence.createdAt,
-      });
-      return mapEvidence(stored);
+      return recordEvidenceInTransaction(rawTransaction as unknown as Sql, raw);
     });
   }
 
@@ -175,6 +120,67 @@ export class PostgresEvidenceStore {
       );
     }
   }
+}
+
+export async function recordEvidenceInTransaction(
+  transaction: Sql,
+  raw: Evidence,
+): Promise<Evidence> {
+  const evidence = parseCompanyDefinition<Evidence>("Evidence", raw);
+  const contentBytes = Buffer.byteLength(canonicalJson(evidence.content));
+  if (contentBytes > MAX_EVIDENCE_CONTENT_BYTES) {
+    throw new EvidenceContentTooLargeError(
+      `Evidence content exceeds ${String(MAX_EVIDENCE_CONTENT_BYTES)} bytes`,
+    );
+  }
+  if (canonicalSha256(evidence.content) !== evidence.contentSha256) {
+    throw new EvidenceDigestMismatchError(
+      `Evidence ${evidence.id} content digest does not match contentSha256`,
+    );
+  }
+  const rows = await transaction<EvidenceRow[]>`
+    INSERT INTO evidence_records (
+      application_id, id, company_id, source, observed_at, content, content_sha256,
+      confidence, sensitivity, artifact_id, expires_at, provenance,
+      trace_id, causation_id, correlation_id, created_by_kind,
+      created_by_id, created_at
+    ) VALUES (
+      ${evidence.applicationId}, ${evidence.id}, ${evidence.companyId},
+      ${evidence.source}, ${evidence.observedAt}, ${transaction.json(evidence.content)}, ${evidence.contentSha256},
+      ${evidence.confidence}, ${evidence.sensitivity}, ${evidence.artifactId ?? null},
+      ${evidence.expiresAt ?? null}, ${transaction.json(evidence.provenance as never)},
+      ${evidence.traceId}, ${evidence.causationId}, ${evidence.correlationId},
+      ${evidence.createdBy.kind}, ${evidence.createdBy.id}, ${evidence.createdAt}
+    )
+    ON CONFLICT (application_id, id) DO UPDATE
+      SET source = EXCLUDED.source
+      WHERE evidence_records.content_sha256 = EXCLUDED.content_sha256
+    RETURNING id, company_id, application_id, source, observed_at, content,
+              content_sha256, confidence, sensitivity, artifact_id,
+              expires_at, provenance, trace_id, causation_id,
+              correlation_id, created_by_kind, created_by_id, created_at
+  `;
+  const stored = rows[0];
+  if (!stored) {
+    throw new Error(
+      `Evidence ${evidence.id} already exists with different content`,
+    );
+  }
+  await insertCompanyEvent(transaction, {
+    companyId: evidence.companyId,
+    applicationId: evidence.applicationId,
+    runId: evidence.causationId,
+    eventType: "evidence.recorded",
+    aggregateType: "evidence",
+    aggregateId: evidence.id,
+    idempotencyKey: evidence.id,
+    payload: {
+      contentSha256: evidence.contentSha256,
+      source: evidence.source,
+    },
+    occurredAt: evidence.createdAt,
+  });
+  return mapEvidence(stored);
 }
 
 function mapEvidence(row: EvidenceRow): Evidence {

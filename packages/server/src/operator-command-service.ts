@@ -34,6 +34,8 @@ import {
   StoreReportCollectionInputSchema,
   type CustomerVoiceCollectionInput,
   CustomerVoiceCollectionInputSchema,
+  type CustomerVoicePrivacyRequest,
+  CustomerVoicePrivacyRequestSchema,
   customerVoiceCollectionCapability,
   type MarketClaimInput,
   MarketClaimInputSchema,
@@ -65,6 +67,7 @@ import {
   RunScheduleNotFoundError,
   RunScheduleStateError,
   type RunScheduleStore,
+  type CustomerVoicePrivacyResult,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
@@ -94,6 +97,15 @@ export interface MemoryProjectionCommands {
   rebuild(applicationId: string): Promise<unknown>;
 }
 
+export interface CustomerVoicePrivacyCommands {
+  requestPrivacyAction(input: {
+    companyId: string;
+    applicationId: string;
+    request: CustomerVoicePrivacyRequest;
+    requestedBy: string;
+  }): Promise<CustomerVoicePrivacyResult>;
+}
+
 export class OperatorCommandService {
   constructor(
     private readonly applications: ApplicationStore,
@@ -104,6 +116,7 @@ export class OperatorCommandService {
     private readonly integrationConnections?: IntegrationConnectionStore,
     private readonly runControl?: RunControl,
     private readonly schedules?: RunScheduleStore,
+    private readonly customerVoicePrivacy?: CustomerVoicePrivacyCommands,
   ) {}
 
   async execute(
@@ -204,6 +217,12 @@ export class OperatorCommandService {
         );
       case "customer_voice_collection.queue":
         return this.queueCustomerVoiceCollection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "customer_voice.privacy_request":
+        return this.applyCustomerVoicePrivacyRequest(
           command.applicationId,
           command.input,
           actorId,
@@ -748,6 +767,40 @@ export class OperatorCommandService {
       metadata: { connectionId: connection.id, provider: input.provider },
     });
     return run;
+  }
+
+  async applyCustomerVoicePrivacyRequest(
+    applicationId: string,
+    rawRequest: CustomerVoicePrivacyRequest,
+    actorId: string,
+  ): Promise<CustomerVoicePrivacyResult> {
+    if (!this.customerVoicePrivacy)
+      throw new Error("Customer voice privacy actions are unavailable");
+    const request = CustomerVoicePrivacyRequestSchema.parse(rawRequest);
+    const scopedApplicationId = ApplicationIdSchema.parse(applicationId);
+    const companyId = await this.applications.companyId(scopedApplicationId);
+    if (!companyId) throw missingApplication(applicationId);
+    const result = await this.customerVoicePrivacy.requestPrivacyAction({
+      companyId,
+      applicationId: scopedApplicationId,
+      request,
+      requestedBy: actorId,
+    });
+    await this.audit({
+      eventType: "evidence.customer_voice.privacy_applied",
+      message: `Customer voice ${request.action} request applied`,
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        requestId: request.requestId,
+        action: request.action,
+        targetEvidenceId: request.evidenceId,
+        tombstoneEvidenceId: result.tombstoneEvidenceId,
+        invalidatedMemoryCount: result.invalidatedMemoryCount,
+      },
+    });
+    return result;
   }
 
   async queueMarketClaim(

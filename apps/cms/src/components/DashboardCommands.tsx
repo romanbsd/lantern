@@ -21,6 +21,7 @@ import {
   customerVoiceFeedReadScope,
   type ApplicationId,
   type CustomerVoiceCollectionInput,
+  type CustomerVoicePrivacyRequest,
   type Ga4CollectionInput,
   type IntegrationConnectionId,
   type MarketClaimInput,
@@ -1889,6 +1890,97 @@ function MarketClaimControls({ applicationId }: { applicationId: string }) {
   );
 }
 
+function CustomerVoicePrivacyControls({
+  applicationId,
+}: {
+  applicationId: string;
+}) {
+  const router = useRouter();
+  const [evidenceId, setEvidenceId] = useState("");
+  const [action, setAction] = useState<"redact" | "delete">("redact");
+  const [reason, setReason] = useState("");
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function apply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input: CustomerVoicePrivacyRequest = {
+      requestId: crypto.randomUUID(),
+      evidenceId: evidenceId.trim(),
+      action,
+      reason: reason.trim(),
+    };
+    const ok = await executeCommand(
+      {
+        type: "customer_voice.privacy_request",
+        applicationId: asApplicationId(applicationId),
+        input,
+      },
+      setStatus,
+    );
+    if (ok) {
+      setEvidenceId("");
+      setReason("");
+      router.refresh();
+    }
+  }
+
+  return (
+    <form
+      onSubmit={apply}
+      className="dashboard-snapshot__command-form"
+      aria-label="Apply customer voice privacy request"
+    >
+      <strong>Customer voice privacy request</strong>
+      <p>
+        Replaces current evidence with a content-free tombstone and invalidates
+        linked memory. Source evidence remains in the immutable audit record.
+      </p>
+      {formLabel(
+        "Current evidence ID",
+        `customer-voice-evidence-${applicationId}`,
+      )}
+      <input
+        id={`customer-voice-evidence-${applicationId}`}
+        value={evidenceId}
+        onChange={(event) => setEvidenceId(event.target.value)}
+        placeholder="00000000-0000-4000-8000-000000000000"
+        required
+      />
+      {formLabel("Action", `customer-voice-privacy-action-${applicationId}`)}
+      <select
+        id={`customer-voice-privacy-action-${applicationId}`}
+        value={action}
+        onChange={(event) =>
+          setAction(event.target.value as "redact" | "delete")
+        }
+      >
+        <option value="redact">Redact from operational use</option>
+        <option value="delete">Honor source deletion</option>
+      </select>
+      {formLabel("Reason", `customer-voice-privacy-reason-${applicationId}`)}
+      <textarea
+        id={`customer-voice-privacy-reason-${applicationId}`}
+        value={reason}
+        onChange={(event) => setReason(event.target.value)}
+        maxLength={2000}
+        required
+      />
+      <button
+        type="submit"
+        className="dashboard-snapshot__button"
+        disabled={status.kind === "loading"}
+      >
+        Apply privacy request
+      </button>
+      <p role="status" aria-live="polite">
+        {status.kind === "success" || status.kind === "error"
+          ? status.message
+          : ""}
+      </p>
+    </form>
+  );
+}
+
 function ApplicationLifecycleControls({
   application,
 }: {
@@ -2006,6 +2098,7 @@ export function DashboardCommands({
               />
               <ApplicationLifecycleControls application={application} />
               <IntegrationConnectionControls application={application} />
+              <CustomerVoicePrivacyControls applicationId={application.id} />
               <MarketClaimControls applicationId={application.id} />
               <ScheduleControls application={application} />
               <MemoryProjectionControls applicationId={application.id} />

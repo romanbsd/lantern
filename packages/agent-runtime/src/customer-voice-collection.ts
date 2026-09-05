@@ -54,7 +54,7 @@ type CustomerVoiceStore = {
   ): Promise<CollectionCursor | null>;
   recordItem(
     input: CustomerVoiceItemState,
-  ): Promise<"created" | "updated" | "unchanged" | "stale">;
+  ): Promise<"created" | "updated" | "unchanged" | "stale" | "suppressed">;
   recordCollectionSuccess(cursor: CollectionCursor): Promise<CollectionCursor>;
   recordCollectionFailure(cursor: CollectionCursor): Promise<CollectionCursor>;
 };
@@ -158,6 +158,7 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
     let pageCount = 0;
     let itemCount = 0;
     let changedCount = 0;
+    let suppressedCount = 0;
     let watermark = previous?.watermarkAt ?? null;
     try {
       for (; pageCount < input.pageLimit; pageCount += 1) {
@@ -207,6 +208,7 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
             ),
           );
           if (stored === "created" || stored === "updated") changedCount += 1;
+          if (stored === "suppressed") suppressedCount += 1;
           if (!watermark || item.updatedAt > watermark)
             watermark = item.updatedAt;
         }
@@ -235,6 +237,7 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
         pageCount,
         itemCount,
         changedCount,
+        suppressedCount,
         cursorVersion: checkpoint.version,
         truncated: cursor !== null,
       });
@@ -244,6 +247,7 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
         pageCount,
         itemCount,
         changedCount,
+        suppressedCount,
         cursorVersion: checkpoint.version,
         truncated: cursor !== null,
       };

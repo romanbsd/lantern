@@ -6,6 +6,8 @@ import {
   ApplicationNotFoundError,
   IdempotencyConflictError,
   ReservationStateError,
+  CustomerVoiceConflictError,
+  CustomerVoiceItemNotFoundError,
 } from "@lantern/db";
 import { classifyHttpError } from "../src/http-errors.js";
 
@@ -13,6 +15,16 @@ describe("classifyHttpError", () => {
   it.each([
     [new ApplicationConflictError("duplicate"), 409, "http.request.conflict"],
     [new ApplicationNotFoundError("missing"), 404, "http.request.not_found"],
+    [
+      new CustomerVoiceItemNotFoundError("missing voice item"),
+      404,
+      "http.request.not_found",
+    ],
+    [
+      new CustomerVoiceConflictError("reused request"),
+      409,
+      "http.request.policy_rejected",
+    ],
     [
       new IdempotencyConflictError("reused key"),
       409,
