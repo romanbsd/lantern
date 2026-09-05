@@ -14,6 +14,7 @@ export * from "./integration-connection-store.js";
 export * from "./migrations.js";
 export * from "./operational-alert-store.js";
 export * from "./opensoul-store.js";
+export * from "./opportunity-planning-store.js";
 export * from "./application-store.js";
 export * from "./asset-approval-store.js";
 export * from "./run-store.js";

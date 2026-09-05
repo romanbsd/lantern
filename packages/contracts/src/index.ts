@@ -7,6 +7,7 @@ export * from "./identifiers.js";
 export * from "./integrations.js";
 export * from "./market-claims.js";
 export * from "./operator.js";
+export * from "./opportunity-planning.js";
 export * from "./patterns.js";
 export * from "./publishing.js";
 export * from "./search-console.js";

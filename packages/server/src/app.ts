@@ -18,6 +18,7 @@ import {
   PostgresLifecycleStore,
   PostgresIntegrationConnectionStore,
   PostgresOpenSoulTaskStore,
+  PostgresOpportunityPlanningStore,
   PostgresScheduleStore,
   PostgresCustomerVoiceStore,
   type DatabaseClient,
@@ -26,6 +27,7 @@ import {
   type LifecycleStore,
   type IntegrationConnectionStore,
   type OpenSoulTaskStore,
+  type OpportunityPlanningStore,
   type RunScheduleStore,
 } from "@lantern/db";
 import type { AuthSession, LanternAuth } from "./auth.js";
@@ -58,6 +60,7 @@ import { createIntegrationConnectionsRouter } from "./routes/integration-connect
 import { createOpenSoulTasksRouter } from "./routes/opensoul-tasks.js";
 import { OpenSoulTaskService } from "./opensoul-task-service.js";
 import { createSchedulesRouter } from "./routes/schedules.js";
+import { createOpportunityPlanningRouter } from "./routes/opportunity-planning.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -71,6 +74,7 @@ export function createApp(options: {
   assetApprovalStore?: AssetApprovalStore;
   externalActionStore?: ExternalActionCommandStore;
   lifecycleStore?: LifecycleStore;
+  opportunityPlanningStore?: OpportunityPlanningStore;
   integrationConnectionStore?: IntegrationConnectionStore;
   budgetStore?: BudgetReservationStore;
   runControl?: RunControl;
@@ -104,6 +108,9 @@ export function createApp(options: {
     new PostgresExternalActionStore(options.database.sql);
   const lifecycleStore =
     options.lifecycleStore ?? new PostgresLifecycleStore(options.database.sql);
+  const opportunityPlanningStore =
+    options.opportunityPlanningStore ??
+    new PostgresOpportunityPlanningStore(options.database.sql);
   const integrationConnectionStore =
     options.integrationConnectionStore ??
     new PostgresIntegrationConnectionStore(options.database.sql);
@@ -224,6 +231,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/lifecycle",
     createLifecycleRouter(lifecycleStore, recordAudit),
+  );
+  app.use(
+    "/api/applications/:applicationId/opportunity-planning",
+    createOpportunityPlanningRouter(opportunityPlanningStore, recordAudit),
   );
   app.use(
     "/api/applications/:applicationId/external-actions",

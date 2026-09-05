@@ -23,6 +23,8 @@ import {
   OpenSoulApplicationNotActiveError,
   OpenSoulBindingConflictError,
   OpenSoulTaskNotFoundError,
+  OpportunityPlanningConflictError,
+  OpportunityPlanningNotFoundError,
   RunScheduleConflictError,
   RunScheduleNotFoundError,
   RunScheduleStateError,
@@ -86,7 +88,8 @@ export function classifyHttpError(
     error instanceof IntegrationConnectionNotFoundError ||
     error instanceof OpenSoulTaskNotFoundError ||
     error instanceof RunScheduleNotFoundError ||
-    error instanceof CustomerVoiceItemNotFoundError
+    error instanceof CustomerVoiceItemNotFoundError ||
+    error instanceof OpportunityPlanningNotFoundError
   ) {
     return knownError(
       error,
@@ -111,7 +114,8 @@ export function classifyHttpError(
     error instanceof RunScheduleConflictError ||
     error instanceof RunScheduleStateError ||
     error instanceof RunIdempotencyConflictError ||
-    error instanceof CustomerVoiceConflictError
+    error instanceof CustomerVoiceConflictError ||
+    error instanceof OpportunityPlanningConflictError
   ) {
     return knownError(
       error,

@@ -574,7 +574,7 @@ async function requireIds(
   }
 }
 
-async function appendLifecycleEvent(
+export async function appendLifecycleEvent(
   tx: Sql,
   applicationId: string,
   aggregateType: string,
