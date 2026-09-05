@@ -224,6 +224,14 @@ content. The supplied Compose topology provisions this as the SELECT-only
 Evidence-backed agent research is materialized into the same lifecycle view as
 deterministic observation, opportunity, and hypothesis records; agents cannot
 create experiments or declare outcomes.
+Opportunity planning is available at
+`/api/applications/:applicationId/opportunity-planning`. Ranking policies are
+versioned per application; evaluations cite their exact observations and
+evidence, preserve the weights and derived dimensions used for the score, and
+use caller request IDs for safe replay. Operator accept/reject/defer decisions
+are appended with the authenticated actor and a mandatory reason. These APIs
+are the authoritative planning boundary; weekly agent proposals, Mnemon recall,
+and Payload planning controls are not wired yet.
 Evidence records retain bounded canonical JSON as well as its verified digest,
 and recent application evidence is passed to marketing agents only as untrusted
 context. See [the evidence collection plan](docs/authoritative-evidence-collection-plan.md).

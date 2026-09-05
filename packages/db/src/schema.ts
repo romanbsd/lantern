@@ -500,6 +500,104 @@ export const opportunityObservations = pgTable(
   ],
 );
 
+export const opportunityRankingPolicies = pgTable(
+  "opportunity_ranking_policies",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    weights: jsonb("weights").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    createdBy: text("created_by").notNull(),
+    requestId: uuid("request_id"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.version] }),
+    unique("opportunity_ranking_policies_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+  ],
+);
+
+export const opportunityRankingEvaluations = pgTable(
+  "opportunity_ranking_evaluations",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    opportunityId: uuid("opportunity_id").notNull(),
+    policyVersion: integer("policy_version").notNull(),
+    dimensions: jsonb("dimensions").notNull(),
+    weights: jsonb("weights").notNull(),
+    score: doublePrecision("score").notNull(),
+    observationIds: uuid("observation_ids").array().notNull(),
+    evidenceIds: uuid("evidence_ids").array().notNull(),
+    assessment: jsonb("assessment").notNull(),
+    evaluatedAt: timestamp("evaluated_at", { withTimezone: true }).notNull(),
+    evaluatedBy: text("evaluated_by").notNull(),
+    requestId: uuid("request_id").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    unique("opportunity_ranking_evaluations_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    foreignKey({
+      name: "opportunity_ranking_evaluation_opportunity_fk",
+      columns: [table.applicationId, table.opportunityId],
+      foreignColumns: [opportunities.applicationId, opportunities.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "opportunity_ranking_evaluation_policy_fk",
+      columns: [table.applicationId, table.policyVersion],
+      foreignColumns: [
+        opportunityRankingPolicies.applicationId,
+        opportunityRankingPolicies.version,
+      ],
+    }).onDelete("restrict"),
+    index("opportunity_ranking_evaluations_latest_idx").on(
+      table.applicationId,
+      table.opportunityId,
+      table.evaluatedAt,
+      table.id,
+    ),
+  ],
+);
+
+export const opportunityDispositions = pgTable(
+  "opportunity_dispositions",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    opportunityId: uuid("opportunity_id").notNull(),
+    status: text("status").notNull(),
+    reason: text("reason").notNull(),
+    actorId: text("actor_id").notNull(),
+    requestId: uuid("request_id").notNull(),
+    decidedAt: timestamp("decided_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    unique("opportunity_dispositions_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    foreignKey({
+      name: "opportunity_disposition_opportunity_fk",
+      columns: [table.applicationId, table.opportunityId],
+      foreignColumns: [opportunities.applicationId, opportunities.id],
+    }).onDelete("cascade"),
+    index("opportunity_dispositions_latest_idx").on(
+      table.applicationId,
+      table.opportunityId,
+      table.decidedAt,
+      table.id,
+    ),
+  ],
+);
+
 export const hypotheses = pgTable(
   "hypotheses",
   {

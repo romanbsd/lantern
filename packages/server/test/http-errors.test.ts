@@ -8,6 +8,8 @@ import {
   ReservationStateError,
   CustomerVoiceConflictError,
   CustomerVoiceItemNotFoundError,
+  OpportunityPlanningConflictError,
+  OpportunityPlanningNotFoundError,
 } from "@lantern/db";
 import { classifyHttpError } from "../src/http-errors.js";
 
@@ -16,12 +18,22 @@ describe("classifyHttpError", () => {
     [new ApplicationConflictError("duplicate"), 409, "http.request.conflict"],
     [new ApplicationNotFoundError("missing"), 404, "http.request.not_found"],
     [
+      new OpportunityPlanningNotFoundError("missing opportunity"),
+      404,
+      "http.request.not_found",
+    ],
+    [
       new CustomerVoiceItemNotFoundError("missing voice item"),
       404,
       "http.request.not_found",
     ],
     [
       new CustomerVoiceConflictError("reused request"),
+      409,
+      "http.request.policy_rejected",
+    ],
+    [
+      new OpportunityPlanningConflictError("reused planning request"),
       409,
       "http.request.policy_rejected",
     ],

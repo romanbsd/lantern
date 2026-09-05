@@ -365,6 +365,40 @@ flowchart LR
 The dashed edge is intentional: model research can inform a draft, but only a
 later operator or deterministic policy command may create the experiment.
 
+Opportunity prioritization is a deterministic projection rather than a field
+that rewrites the immutable opportunity. A versioned per-application policy
+weights seven normalized dimensions. Evidence quality is the arithmetic mean
+of the cited observations' confidence; confidence and risk come from the
+opportunity; freshness decays exponentially so it reaches `0.5` at the stated
+half-life; impact, effort, and product fit are explicit bounded planning
+assessments. Effort and risk are inverse contributions. The final score is the
+weighted mean, rounded to six decimal places. The evaluation stores the exact
+policy version, weights, dimensions, observation IDs, evidence IDs, and
+evaluator identity so it is reproducible and cannot silently follow a later
+policy change.
+
+```mermaid
+flowchart LR
+  evidence[(Immutable evidence)] --> observation[Observation confidence]
+  observation --> opportunity[Immutable opportunity]
+  policy[Versioned app policy] --> scorer[Deterministic scorer]
+  assessment[Impact / effort / fit] --> scorer
+  opportunity --> scorer
+  scorer --> evaluation[(Append-only ranking evaluation)]
+  evaluation --> ranked[Ranked planning snapshot]
+  operator[Authenticated operator] --> disposition[(Accepted / rejected / deferred + reason)]
+  disposition --> ranked
+  evaluation --> events[Company + audit events]
+  disposition --> events
+```
+
+Ranking and disposition request IDs are unique within an application. Exact
+replays return the original record; reuse for changed input fails closed.
+Composite foreign keys prevent cross-application references. A
+`prohibited`-risk opportunity can be ranked for visibility but cannot be
+accepted. Each new disposition is appended, and the planning snapshot selects
+the latest one without destroying earlier reasoning or events.
+
 The authenticated HTTP API is mounted at
 `/api/applications/:applicationId/lifecycle`. Payload reads lifecycle counts and
 the most recent learning through its SELECT-only dashboard projection. It does
@@ -372,6 +406,11 @@ not own or duplicate these records. Company events and audit events allow future
 OpenSoul, Mnemon, and notification adapters to consume the lifecycle without
 becoming its source of truth. The detailed delivery and verification contract is
 in [evidence-learning-lifecycle-plan.md](./evidence-learning-lifecycle-plan.md).
+The adjacent authoritative planning API is mounted at
+`/api/applications/:applicationId/opportunity-planning`. Its current boundary is
+implemented and real-PostgreSQL tested, but it is not yet exposed through
+Payload and does not yet schedule marketing-director proposals or hydrate
+authorized Mnemon patterns.
 
 ## Unified measurement
 

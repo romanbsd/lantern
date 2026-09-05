@@ -46,6 +46,19 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines versioned opportunity ranking and append-only dispositions", async () => {
+    const source = await readFile(
+      new URL("../migrations/0019_opportunity_planning.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE opportunity_ranking_policies");
+    expect(source).toContain("CREATE TABLE opportunity_ranking_evaluations");
+    expect(source).toContain("CREATE TABLE opportunity_dispositions");
+    expect(source).toContain("FOREIGN KEY (application_id, opportunity_id)");
+    expect(source).toContain("UNIQUE (application_id, request_id)");
+    expect(source).not.toMatch(/UPDATE opportunities/);
+  });
+
   it("defines immutable measurement facts, content-addressed artifacts, and versioned cursors", async () => {
     const source = await readFile(
       new URL("../migrations/0015_unified_measurement.sql", import.meta.url),

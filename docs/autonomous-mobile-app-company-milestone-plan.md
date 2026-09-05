@@ -710,12 +710,37 @@ never treated as deletion.
 
 ### M05-S03 — Opportunity ranking and planning cadence
 
+Status: **in progress; deterministic ranking and audited operator disposition
+substrate delivered and real-PostgreSQL tested**.
+
 Build: configurable scoring of evidence quality, impact, confidence, effort,
 fit, risk, and freshness; marketing-director weekly proposals; audited
 accept/reject/defer reasons; Mnemon recall of authorized prior patterns.
 
 Exit: recommendations cite authoritative records and operator decisions become
 traceable evidence rather than hidden prompt history.
+
+Delivered so far: each application owns a versioned ranking policy. The pure
+scorer derives evidence quality from cited observation confidence, confidence
+and risk from the immutable opportunity, and freshness from exponential
+half-life decay; explicit normalized impact, effort, and product-fit
+assessments complete the calculation. Effort and risk contribute inversely.
+Every append-only evaluation freezes the exact policy, dimensions, score,
+observation IDs, underlying evidence IDs, and evaluator identity, making later
+policy changes safe and prior recommendations reproducible.
+
+The authenticated planning API returns opportunities ordered by their latest
+evaluation and appends accept/reject/defer dispositions with operator identity,
+mandatory reason, timestamp, and idempotent request ID. Reuse with changed
+intent fails closed, composite references enforce application isolation, and a
+prohibited-risk opportunity cannot be accepted. Company events and searchable
+audit events preserve the action trail. Focused unit and route tests plus a
+disposable PostgreSQL suite prove scoring, half-life behavior, citations,
+policy versioning, replay conflicts, project isolation, and refusal behavior.
+
+Still pending in this slice: Payload planning controls, the marketing-director
+weekly proposal run/cadence, and policy-authorized Mnemon recall with recalled
+pattern provenance in the recommendation.
 
 ## M06 — Complete marketing organization
 
