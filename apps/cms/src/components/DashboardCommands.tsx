@@ -6,6 +6,9 @@ import { useRouter } from "next/navigation";
 import type { DashboardSnapshot } from "@lantern/db";
 import {
   ApplicationConfigurationSchema,
+  DefaultOpportunityRankingWeights,
+  OpportunityRankingEvaluationRequestSchema,
+  OpportunityRankingWeightsSchema,
   ga4Provider,
   ga4ReadOnlyScope,
   searchConsoleProvider,
@@ -26,6 +29,9 @@ import {
   type IntegrationConnectionId,
   type MarketClaimInput,
   type MoneyMicros,
+  type OpportunityDispositionStatus,
+  type OpportunityId,
+  type OpportunityRankingWeights,
   type PayloadOperatorCommand,
   type SearchConsoleCollectionInput,
   type StoreReportCollectionInput,
@@ -82,6 +88,10 @@ function asIntegrationConnectionId(value: string): IntegrationConnectionId {
 
 function asRunScheduleId(value: string): RunScheduleId {
   return value as RunScheduleId;
+}
+
+function asOpportunityId(value: string): OpportunityId {
+  return value as OpportunityId;
 }
 
 function commaSeparatedValues(value: string): string[] {
@@ -1981,6 +1991,319 @@ function CustomerVoicePrivacyControls({
   );
 }
 
+const rankingWeightLabels: Record<keyof OpportunityRankingWeights, string> = {
+  evidenceQuality: "Evidence quality",
+  impact: "Impact",
+  confidence: "Confidence",
+  effort: "Effort penalty",
+  fit: "Product fit",
+  risk: "Risk penalty",
+  freshness: "Freshness",
+};
+
+function OpportunityCard({
+  applicationId,
+  ranking,
+}: {
+  applicationId: string;
+  ranking: DashboardSnapshot["applications"][number]["opportunityPlanning"]["rankings"][number];
+}) {
+  const router = useRouter();
+  const [impact, setImpact] = useState("0.5");
+  const [effort, setEffort] = useState("0.5");
+  const [fit, setFit] = useState("0.5");
+  const [reason, setReason] = useState("");
+  const [evaluationStatus, setEvaluationStatus] = useState<FormStatus>({
+    kind: "idle",
+  });
+  const [dispositionStatus, setDispositionStatus] = useState<FormStatus>({
+    kind: "idle",
+  });
+
+  async function evaluate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = OpportunityRankingEvaluationRequestSchema.safeParse({
+      requestId: crypto.randomUUID(),
+      impact: Number(impact),
+      effort: Number(effort),
+      fit: Number(fit),
+    });
+    if (!input.success) {
+      setEvaluationStatus({
+        kind: "error",
+        message:
+          input.error.issues[0]?.message ?? "Assessment values are invalid.",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "opportunity.evaluate",
+        applicationId: asApplicationId(applicationId),
+        opportunityId: asOpportunityId(ranking.opportunityId),
+        input: input.data,
+      },
+      setEvaluationStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  async function dispose(status: OpportunityDispositionStatus) {
+    if (!reason.trim()) {
+      setDispositionStatus({
+        kind: "error",
+        message: "A decision reason is required.",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "opportunity.disposition.record",
+        applicationId: asApplicationId(applicationId),
+        opportunityId: asOpportunityId(ranking.opportunityId),
+        input: {
+          requestId: crypto.randomUUID(),
+          status,
+          reason: reason.trim(),
+        },
+      },
+      setDispositionStatus,
+    );
+    if (ok) {
+      setReason("");
+      router.refresh();
+    }
+  }
+
+  const evaluation = ranking.evaluation;
+  const disposition = ranking.disposition;
+  return (
+    <article className="dashboard-snapshot__command-form">
+      <h6>{ranking.opportunity.topic}</h6>
+      <p>{ranking.opportunity.whyNow}</p>
+      <p className="dashboard-snapshot__muted">
+        Audience: {ranking.opportunity.audience} · Risk:{" "}
+        {ranking.opportunity.risk}
+      </p>
+      <p>Suggested hypothesis: {ranking.opportunity.suggestedHypothesis}</p>
+      {evaluation ? (
+        <p>
+          Score: {(evaluation.score * 100).toFixed(1)}% · Policy v
+          {evaluation.policyVersion} · Evidence:{" "}
+          {evaluation.evidenceIds.join(", ")}
+        </p>
+      ) : (
+        <p className="dashboard-snapshot__muted">Not evaluated yet.</p>
+      )}
+      {disposition ? (
+        <p>
+          Current decision: {disposition.status} — {disposition.reason}
+        </p>
+      ) : (
+        <p className="dashboard-snapshot__muted">No operator decision yet.</p>
+      )}
+
+      <form
+        onSubmit={evaluate}
+        aria-label={`Evaluate ${ranking.opportunity.topic}`}
+      >
+        <div className="dashboard-snapshot__field-grid">
+          {(["impact", "effort", "fit"] as const).map((dimension) => {
+            const value = { impact, effort, fit }[dimension];
+            const setter = {
+              impact: setImpact,
+              effort: setEffort,
+              fit: setFit,
+            }[dimension];
+            const id = `${dimension}-${ranking.opportunityId}`;
+            return (
+              <div key={dimension}>
+                {formLabel(
+                  dimension[0]!.toUpperCase() + dimension.slice(1),
+                  id,
+                )}
+                <input
+                  id={id}
+                  aria-label={`${dimension} for ${ranking.opportunity.topic}`}
+                  type="number"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={value}
+                  onChange={(event) => setter(event.target.value)}
+                  disabled={evaluationStatus.kind === "loading"}
+                  required
+                />
+              </div>
+            );
+          })}
+        </div>
+        <button
+          type="submit"
+          className="dashboard-snapshot__button"
+          disabled={evaluationStatus.kind === "loading"}
+        >
+          Evaluate opportunity
+        </button>
+        <p role="status" aria-live="polite">
+          {evaluationStatus.kind === "success" ||
+          evaluationStatus.kind === "error"
+            ? evaluationStatus.message
+            : ""}
+        </p>
+      </form>
+
+      {formLabel("Decision reason", `decision-reason-${ranking.opportunityId}`)}
+      <textarea
+        id={`decision-reason-${ranking.opportunityId}`}
+        value={reason}
+        onChange={(event) => setReason(event.target.value)}
+        disabled={dispositionStatus.kind === "loading"}
+        maxLength={2_000}
+        required
+      />
+      <div className="dashboard-snapshot__button-row">
+        {(["accepted", "rejected", "deferred"] as const).map((status) => (
+          <button
+            key={status}
+            type="button"
+            className="dashboard-snapshot__button"
+            disabled={dispositionStatus.kind === "loading"}
+            onClick={() => void dispose(status)}
+          >
+            {status[0]!.toUpperCase() + status.slice(1)}
+          </button>
+        ))}
+      </div>
+      <p role="status" aria-live="polite">
+        {dispositionStatus.kind === "success" ||
+        dispositionStatus.kind === "error"
+          ? dispositionStatus.message
+          : ""}
+      </p>
+    </article>
+  );
+}
+
+function OpportunityPlanningControls({
+  application,
+}: {
+  application: DashboardSnapshot["applications"][number];
+}) {
+  const router = useRouter();
+  const initialWeights =
+    application.opportunityPlanning.policy?.weights ??
+    DefaultOpportunityRankingWeights;
+  const [weights, setWeights] = useState<
+    Record<keyof OpportunityRankingWeights, string>
+  >(
+    Object.fromEntries(
+      Object.entries(initialWeights).map(([key, value]) => [
+        key,
+        String(value),
+      ]),
+    ) as Record<keyof OpportunityRankingWeights, string>,
+  );
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function configure(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const parsed = OpportunityRankingWeightsSchema.safeParse(
+      Object.fromEntries(
+        Object.entries(weights).map(([key, value]) => [key, Number(value)]),
+      ),
+    );
+    if (!parsed.success) {
+      setStatus({
+        kind: "error",
+        message: parsed.error.issues[0]?.message ?? "Invalid weights.",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "opportunity_ranking.policy.configure",
+        applicationId: asApplicationId(application.id),
+        input: { requestId: crypto.randomUUID(), weights: parsed.data },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <section
+      className="dashboard-snapshot__command-form"
+      aria-label={`Opportunity planning for ${application.name}`}
+    >
+      <h5>Opportunity planning</h5>
+      <p>
+        {application.opportunityPlanning.policy
+          ? `Ranking policy v${application.opportunityPlanning.policy.version}`
+          : "Default ranking policy will be recorded on first evaluation."}
+      </p>
+      <form
+        onSubmit={configure}
+        aria-label={`Configure ranking policy for ${application.name}`}
+      >
+        <div className="dashboard-snapshot__field-grid">
+          {(
+            Object.keys(rankingWeightLabels) as Array<
+              keyof OpportunityRankingWeights
+            >
+          ).map((key) => {
+            const id = `ranking-weight-${key}-${application.id}`;
+            return (
+              <div key={key}>
+                {formLabel(rankingWeightLabels[key], id)}
+                <input
+                  id={id}
+                  aria-label={`${rankingWeightLabels[key]} weight`}
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={weights[key]}
+                  onChange={(event) =>
+                    setWeights((current) => ({
+                      ...current,
+                      [key]: event.target.value,
+                    }))
+                  }
+                  disabled={status.kind === "loading"}
+                  required
+                />
+              </div>
+            );
+          })}
+        </div>
+        <button
+          type="submit"
+          className="dashboard-snapshot__button"
+          disabled={status.kind === "loading"}
+        >
+          Save ranking policy
+        </button>
+        <p role="status" aria-live="polite">
+          {status.kind === "success" || status.kind === "error"
+            ? status.message
+            : ""}
+        </p>
+      </form>
+      {application.opportunityPlanning.rankings.length === 0 ? (
+        <p role="status">No opportunities are ready for planning.</p>
+      ) : (
+        application.opportunityPlanning.rankings.map((ranking) => (
+          <OpportunityCard
+            key={ranking.opportunityId}
+            applicationId={application.id}
+            ranking={ranking}
+          />
+        ))
+      )}
+    </section>
+  );
+}
+
 function ApplicationLifecycleControls({
   application,
 }: {
@@ -2097,6 +2420,7 @@ export function DashboardCommands({
                 initialControls={application.controls}
               />
               <ApplicationLifecycleControls application={application} />
+              <OpportunityPlanningControls application={application} />
               <IntegrationConnectionControls application={application} />
               <CustomerVoicePrivacyControls applicationId={application.id} />
               <MarketClaimControls applicationId={application.id} />

@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import type { DashboardSnapshot } from "@lantern/db";
 import {
   ApplicationConfigurationSchema,
+  OpportunityPlanningSnapshotSchema,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
@@ -27,6 +28,31 @@ const pagespeedReady = {
 };
 const configuration = ApplicationConfigurationSchema.parse({
   productSummary: "A test application.",
+});
+const planningOpportunityId = "11111111-2222-4222-8222-222222222222";
+const opportunityPlanning = OpportunityPlanningSnapshotSchema.parse({
+  policy: null,
+  rankings: [
+    {
+      opportunityId: planningOpportunityId,
+      opportunity: {
+        id: planningOpportunityId,
+        applicationId: "11111111-1111-4111-8111-111111111111",
+        observedAt: "2026-09-05T08:00:00.000Z",
+        observationIds: ["22222222-2222-4222-8222-222222222222"],
+        audience: "Curious beginners",
+        topic: "First-week guidance",
+        whyNow: "Recent reviews show early confusion.",
+        productConnection: "Improves onboarding.",
+        suggestedHypothesis: "A guided week improves activation.",
+        estimatedHalfLifeDays: 30,
+        confidence: 0.8,
+        risk: "low",
+      },
+      evaluation: null,
+      disposition: null,
+    },
+  ],
 });
 
 vi.mock("next/navigation", () => ({
@@ -100,6 +126,7 @@ const snapshot: DashboardSnapshot = {
         publishedAssets: 0,
         publications: 0,
       },
+      opportunityPlanning: { policy: null, rankings: [] },
       lastActivityAt: null,
       integrationConnections: [],
       schedules: [],
@@ -146,6 +173,7 @@ const snapshot: DashboardSnapshot = {
         publishedAssets: 0,
         publications: 0,
       },
+      opportunityPlanning: { policy: null, rankings: [] },
       lastActivityAt: null,
       integrationConnections: [],
       schedules: [],
@@ -1202,6 +1230,160 @@ describe("DashboardCommands", () => {
       applicationId: "app-2",
       actionId: "action-1",
       input: { status: "rejected", reason: "risky" },
+    });
+  });
+
+  it("submits ranking policy and opportunity evaluation commands", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const opportunityId = planningOpportunityId;
+    const planningSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      applications: [
+        {
+          ...snapshot.applications[0]!,
+          opportunityPlanning,
+        },
+      ],
+    };
+    const { container } = await renderCommands(planningSnapshot);
+
+    changeInput(
+      container.querySelector<HTMLInputElement>(
+        'input[aria-label="Impact weight"]',
+      )!,
+      "4",
+    );
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[aria-label="Configure ranking policy for Alpha"]',
+      )!,
+    );
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({
+        type: "opportunity_ranking.policy.configure",
+        applicationId: "app-1",
+        input: expect.objectContaining({
+          requestId: expect.any(String),
+          weights: expect.objectContaining({ impact: 4 }),
+        }),
+      }),
+    );
+
+    vi.mocked(submitLanternCommand).mockClear();
+    changeInput(
+      container.querySelector<HTMLInputElement>(
+        'input[aria-label="impact for First-week guidance"]',
+      )!,
+      "0.9",
+    );
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[aria-label="Evaluate First-week guidance"]',
+      )!,
+    );
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "opportunity.evaluate",
+      applicationId: "app-1",
+      opportunityId,
+      input: {
+        requestId: expect.any(String),
+        impact: 0.9,
+        effort: 0.5,
+        fit: 0.5,
+      },
+    });
+  });
+
+  it("rejects an all-zero ranking policy before sending a command", async () => {
+    const planningSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      applications: [{ ...snapshot.applications[0]!, opportunityPlanning }],
+    };
+    const { container } = await renderCommands(planningSnapshot);
+    for (const input of container.querySelectorAll<HTMLInputElement>(
+      'input[id^="ranking-weight-"]',
+    )) {
+      changeInput(input, "0");
+    }
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[aria-label="Configure ranking policy for Alpha"]',
+      )!,
+    );
+
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(
+      "At least one ranking weight must be positive",
+    );
+  });
+
+  it("rejects an out-of-range opportunity assessment before sending a command", async () => {
+    const planningSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      applications: [{ ...snapshot.applications[0]!, opportunityPlanning }],
+    };
+    const { container } = await renderCommands(planningSnapshot);
+    changeInput(
+      container.querySelector<HTMLInputElement>(
+        'input[aria-label="impact for First-week guidance"]',
+      )!,
+      "2",
+    );
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[aria-label="Evaluate First-week guidance"]',
+      )!,
+    );
+
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(
+      "Too big: expected number to be <=1",
+    );
+  });
+
+  it("requires an explicit reason and submits an opportunity disposition", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const opportunityId = planningOpportunityId;
+    const planningSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      applications: [
+        {
+          ...snapshot.applications[0]!,
+          opportunityPlanning,
+        },
+      ],
+    };
+    const { container } = await renderCommands(planningSnapshot);
+    const accepted = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Accepted",
+    )!;
+    await clickButton(accepted);
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("A decision reason is required.");
+
+    changeInput(
+      container.querySelector<HTMLTextAreaElement>(
+        `textarea[id="decision-reason-${opportunityId}"]`,
+      )!,
+      "Evidence is strong enough for hypothesis design.",
+    );
+    await clickButton(accepted);
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "opportunity.disposition.record",
+      applicationId: "app-1",
+      opportunityId,
+      input: {
+        requestId: expect.any(String),
+        status: "accepted",
+        reason: "Evidence is strong enough for hypothesis design.",
+      },
     });
   });
 

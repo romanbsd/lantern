@@ -182,6 +182,15 @@ if (!databaseUrl) {
     expect(snapshot.policy).toEqual(policy);
     expect(snapshot.rankings).toHaveLength(2);
     expect(snapshot.rankings[0]?.evaluation).toEqual(second);
+    const portfolio = await store.snapshots([
+      applicationId,
+      otherApplicationId,
+    ]);
+    expect(portfolio.get(applicationId)?.rankings).toHaveLength(2);
+    expect(portfolio.get(otherApplicationId)).toEqual({
+      policy: null,
+      rankings: [],
+    });
     const events = await sql<Array<{ event_type: string }>>`
       SELECT event_type FROM company_events
        WHERE application_id = ${applicationId}

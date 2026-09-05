@@ -2,6 +2,7 @@ import {
   ApplicationConfigurationSchema,
   HostnamePattern,
   type ApplicationConfiguration,
+  type OpportunityPlanningSnapshot,
 } from "@lantern/contracts";
 import {
   applicationOnboardingState,
@@ -10,6 +11,7 @@ import {
   type ApplicationReadiness,
 } from "@lantern/core";
 import type { Sql } from "postgres";
+import { PostgresOpportunityPlanningStore } from "./opportunity-planning-store.js";
 
 export type DashboardApplication = {
   id: string;
@@ -81,6 +83,7 @@ export type DashboardApplication = {
       summary: string;
     } | null;
   };
+  opportunityPlanning: OpportunityPlanningSnapshot;
   lastActivityAt: string | null;
   integrationConnections: readonly {
     id: string;
@@ -548,7 +551,15 @@ export class PostgresDashboardStore {
       `,
     ]);
 
-    const applications = applicationRows.map(mapApplication);
+    const planningByApplication = await new PostgresOpportunityPlanningStore(
+      this.sql,
+    ).snapshots(applicationRows.map((row) => row.id));
+    const applications = applicationRows.map((row) =>
+      mapApplication(
+        row,
+        planningByApplication.get(row.id) ?? { policy: null, rankings: [] },
+      ),
+    );
     const projection = projectionRows[0] ?? {
       pending_projections: 0,
       dead_lettered_projections: 0,
@@ -653,7 +664,10 @@ export class PostgresDashboardStore {
   }
 }
 
-function mapApplication(row: ApplicationRow): DashboardApplication {
+function mapApplication(
+  row: ApplicationRow,
+  opportunityPlanning: OpportunityPlanningSnapshot,
+): DashboardApplication {
   const configuration = ApplicationConfigurationSchema.parse(row.configuration);
   const activation = evaluateApplicationReadiness(configuration, "activation");
   const pagespeed = evaluateApplicationReadiness(
@@ -726,6 +740,7 @@ function mapApplication(row: ApplicationRow): DashboardApplication {
           }
         : null,
     },
+    opportunityPlanning,
     lastActivityAt: row.last_activity_at?.toISOString() ?? null,
     integrationConnections: row.integration_connections,
     schedules: row.schedules.map((schedule) => ({

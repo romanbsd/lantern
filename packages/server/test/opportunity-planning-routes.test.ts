@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type {
   OpportunityDisposition,
+  Opportunity,
   OpportunityPlanningSnapshot,
   OpportunityRankingEvaluation,
   OpportunityRankingPolicy,
@@ -69,9 +70,23 @@ function harness() {
     requestId,
     decidedAt: now,
   };
+  const opportunity: Opportunity = {
+    id: opportunityId,
+    applicationId,
+    observedAt: now,
+    observationIds: ["e1111111-1111-4111-8111-111111111111"],
+    audience: "New users",
+    topic: "Activation",
+    whyNow: "Recent evidence changed.",
+    productConnection: "Onboarding drives activation.",
+    suggestedHypothesis: "A clearer first task improves activation.",
+    estimatedHalfLifeDays: 30,
+    confidence: 0.8,
+    risk: "low",
+  };
   const snapshot: OpportunityPlanningSnapshot = {
     policy,
-    rankings: [{ opportunityId, evaluation, disposition }],
+    rankings: [{ opportunityId, opportunity, evaluation, disposition }],
   };
   const store = {
     snapshot: vi.fn(async () => snapshot),

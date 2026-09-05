@@ -100,26 +100,41 @@ type DispositionRow = {
   request_id: string;
   decided_at: Date | string;
 };
+type PlanningRow = {
+  application_id: string;
+  opportunity_id: string;
+  opportunity: unknown;
+  evaluation: EvaluationRow | null;
+  disposition: DispositionRow | null;
+};
 
 export class PostgresOpportunityPlanningStore implements OpportunityPlanningStore {
   constructor(private readonly sql: Sql) {}
 
   async snapshot(applicationId: string): Promise<OpportunityPlanningSnapshot> {
+    return (
+      (await this.snapshots([applicationId])).get(applicationId) ?? {
+        policy: null,
+        rankings: [],
+      }
+    );
+  }
+
+  async snapshots(
+    applicationIds: readonly string[],
+  ): Promise<ReadonlyMap<string, OpportunityPlanningSnapshot>> {
+    if (applicationIds.length === 0) return new Map();
     const [policies, rows] = await Promise.all([
       this.sql<PolicyRow[]>`
-        SELECT application_id, version, weights, created_at, created_by
+        SELECT DISTINCT ON (application_id)
+               application_id, version, weights, created_at, created_by
           FROM opportunity_ranking_policies
-         WHERE application_id = ${applicationId}
-         ORDER BY version DESC LIMIT 1
+         WHERE application_id = ANY(${applicationIds}::uuid[])
+         ORDER BY application_id, version DESC
       `,
-      this.sql<
-        Array<{
-          opportunity_id: string;
-          evaluation: EvaluationRow | null;
-          disposition: DispositionRow | null;
-        }>
-      >`
-        SELECT o.id AS opportunity_id,
+      this.sql<PlanningRow[]>`
+        SELECT o.application_id, o.id AS opportunity_id,
+               o.specification AS opportunity,
                to_jsonb(e.*) AS evaluation,
                to_jsonb(d.*) AS disposition
           FROM opportunities o
@@ -135,18 +150,36 @@ export class PostgresOpportunityPlanningStore implements OpportunityPlanningStor
                AND opportunity_id = o.id
              ORDER BY decided_at DESC, id DESC LIMIT 1
           ) d ON true
-         WHERE o.application_id = ${applicationId}
-         ORDER BY e.score DESC NULLS LAST, o.observed_at DESC, o.id
+         WHERE o.application_id = ANY(${applicationIds}::uuid[])
+         ORDER BY o.application_id, e.score DESC NULLS LAST,
+                  o.observed_at DESC, o.id
       `,
     ]);
-    return OpportunityPlanningSnapshotSchema.parse({
-      policy: policies[0] ? mapPolicy(policies[0]) : null,
-      rankings: rows.map((row) => ({
-        opportunityId: row.opportunity_id,
-        evaluation: row.evaluation ? mapEvaluation(row.evaluation) : null,
-        disposition: row.disposition ? mapDisposition(row.disposition) : null,
-      })),
-    });
+    const policyByApplication = new Map(
+      policies.map((policy) => [policy.application_id, mapPolicy(policy)]),
+    );
+    const rowsByApplication = new Map<string, PlanningRow[]>();
+    for (const row of rows) {
+      const grouped = rowsByApplication.get(row.application_id) ?? [];
+      grouped.push(row);
+      rowsByApplication.set(row.application_id, grouped);
+    }
+    return new Map(
+      applicationIds.map((applicationId) => [
+        applicationId,
+        OpportunityPlanningSnapshotSchema.parse({
+          policy: policyByApplication.get(applicationId) ?? null,
+          rankings: (rowsByApplication.get(applicationId) ?? []).map((row) => ({
+            opportunityId: row.opportunity_id,
+            opportunity: row.opportunity,
+            evaluation: row.evaluation ? mapEvaluation(row.evaluation) : null,
+            disposition: row.disposition
+              ? mapDisposition(row.disposition)
+              : null,
+          })),
+        }),
+      ]),
+    );
   }
 
   async configurePolicy(

@@ -1,36 +1,18 @@
 import { Router } from "express";
 import {
   ApplicationIdSchema,
-  OpportunityAssessmentSchema,
-  OpportunityDispositionStatusSchema,
+  OpportunityDispositionRequestSchema,
   OpportunityIdSchema,
-  OpportunityRankingWeightsSchema,
+  OpportunityRankingEvaluationRequestSchema,
+  OpportunityRankingPolicyRequestSchema,
 } from "@lantern/contracts";
 import type { OpportunityPlanningStore } from "@lantern/db";
-import type { AuditRecorder } from "@lantern/observability";
-import { z } from "zod";
 import { operatorFrom } from "../http.js";
-
-const PolicyInput = z
-  .object({
-    requestId: z.uuid(),
-    weights: OpportunityRankingWeightsSchema,
-  })
-  .strict();
-const EvaluationInput = OpportunityAssessmentSchema.extend({
-  requestId: z.uuid(),
-}).strict();
-const DispositionInput = z
-  .object({
-    requestId: z.uuid(),
-    status: OpportunityDispositionStatusSchema,
-    reason: z.string().trim().min(1).max(2_000),
-  })
-  .strict();
+import type { OperatorCommandService } from "../operator-command-service.js";
 
 export function createOpportunityPlanningRouter(
   store: OpportunityPlanningStore,
-  audit: AuditRecorder,
+  commands: OperatorCommandService,
 ): Router {
   const router = Router({ mergeParams: true });
 
@@ -47,18 +29,13 @@ export function createOpportunityPlanningRouter(
       const applicationId = ApplicationIdSchema.parse(
         request.params.applicationId,
       );
-      const input = PolicyInput.parse(request.body);
+      const input = OpportunityRankingPolicyRequestSchema.parse(request.body);
       const operator = operatorFrom(response);
-      const policy = await store.configurePolicy(applicationId, input.weights, {
-        id: operator.id,
-        requestId: input.requestId,
-      });
-      await audit({
-        eventType: "opportunity_ranking_policy.configured",
-        message: "opportunity ranking policy configured",
+      const policy = await commands.configureOpportunityRankingPolicy(
         applicationId,
-        metadata: { requestId: input.requestId, version: policy.version },
-      });
+        input,
+        operator.id,
+      );
       response.status(201).json(policy);
     },
   );
@@ -72,27 +49,16 @@ export function createOpportunityPlanningRouter(
       const opportunityId = OpportunityIdSchema.parse(
         request.params.opportunityId,
       );
-      const { requestId, ...assessment } = EvaluationInput.parse(request.body);
+      const input = OpportunityRankingEvaluationRequestSchema.parse(
+        request.body,
+      );
       const operator = operatorFrom(response);
-      const evaluation = await store.evaluate(
+      const evaluation = await commands.evaluateOpportunity(
         applicationId,
         opportunityId,
-        assessment,
-        { id: operator.id, requestId },
+        input,
+        operator.id,
       );
-      await audit({
-        eventType: "opportunity.ranked",
-        message: "opportunity ranked",
-        applicationId,
-        metadata: {
-          evidenceIds: evaluation.evidenceIds,
-          evaluationId: evaluation.id,
-          opportunityId,
-          policyVersion: evaluation.policyVersion,
-          requestId,
-          score: evaluation.score,
-        },
-      });
       response.status(201).json(evaluation);
     },
   );
@@ -106,26 +72,14 @@ export function createOpportunityPlanningRouter(
       const opportunityId = OpportunityIdSchema.parse(
         request.params.opportunityId,
       );
-      const input = DispositionInput.parse(request.body);
+      const input = OpportunityDispositionRequestSchema.parse(request.body);
       const operator = operatorFrom(response);
-      const disposition = await store.recordDisposition(
+      const disposition = await commands.recordOpportunityDisposition(
         applicationId,
         opportunityId,
-        input.status,
-        input.reason,
-        { id: operator.id, requestId: input.requestId },
+        input,
+        operator.id,
       );
-      await audit({
-        eventType: "opportunity.disposition_recorded",
-        message: "opportunity disposition recorded",
-        applicationId,
-        metadata: {
-          dispositionId: disposition.id,
-          opportunityId,
-          requestId: input.requestId,
-          status: disposition.status,
-        },
-      });
       response.status(201).json(disposition);
     },
   );

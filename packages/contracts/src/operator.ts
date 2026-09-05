@@ -4,6 +4,7 @@ import { ApplicationSchema, ApplicationSlugSchema } from "./common.js";
 import {
   ApplicationIdSchema,
   IntegrationConnectionIdSchema,
+  OpportunityIdSchema,
   RunScheduleIdSchema,
 } from "./identifiers.js";
 import { ApprovalSchema } from "./publishing.js";
@@ -26,6 +27,11 @@ import {
   IntegrationConnectionInputSchema,
   IntegrationConnectionPatchSchema,
 } from "./integrations.js";
+import {
+  OpportunityDispositionRequestSchema,
+  OpportunityRankingEvaluationRequestSchema,
+  OpportunityRankingPolicyRequestSchema,
+} from "./opportunity-planning.js";
 
 /** RFC-1123 hostname (lowercase), max 253 chars total. */
 export const HostnamePattern =
@@ -517,6 +523,29 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       applicationId: ApplicationIdSchema,
       scheduleId: RunScheduleIdSchema,
       input: ScheduleRunNowInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("opportunity_ranking.policy.configure"),
+      applicationId: ApplicationIdSchema,
+      input: OpportunityRankingPolicyRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("opportunity.evaluate"),
+      applicationId: ApplicationIdSchema,
+      opportunityId: OpportunityIdSchema,
+      input: OpportunityRankingEvaluationRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("opportunity.disposition.record"),
+      applicationId: ApplicationIdSchema,
+      opportunityId: OpportunityIdSchema,
+      input: OpportunityDispositionRequestSchema,
     })
     .strict(),
 ]);

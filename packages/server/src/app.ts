@@ -174,6 +174,7 @@ export function createApp(options: {
     options.runControl,
     scheduleStore,
     customerVoicePrivacy,
+    opportunityPlanningStore,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -234,7 +235,7 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/opportunity-planning",
-    createOpportunityPlanningRouter(opportunityPlanningStore, recordAudit),
+    createOpportunityPlanningRouter(opportunityPlanningStore, commands),
   );
   app.use(
     "/api/applications/:applicationId/external-actions",

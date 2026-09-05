@@ -386,7 +386,11 @@ flowchart LR
   opportunity --> scorer
   scorer --> evaluation[(Append-only ranking evaluation)]
   evaluation --> ranked[Ranked planning snapshot]
-  operator[Authenticated operator] --> disposition[(Accepted / rejected / deferred + reason)]
+  operator[Authenticated operator] --> payload[Payload planning controls]
+  payload --> signed[Signed Lantern command]
+  signed --> service[Shared operator command service]
+  service --> assessment
+  service --> disposition[(Accepted / rejected / deferred + reason)]
   disposition --> ranked
   evaluation --> events[Company + audit events]
   disposition --> events
@@ -407,10 +411,14 @@ OpenSoul, Mnemon, and notification adapters to consume the lifecycle without
 becoming its source of truth. The detailed delivery and verification contract is
 in [evidence-learning-lifecycle-plan.md](./evidence-learning-lifecycle-plan.md).
 The adjacent authoritative planning API is mounted at
-`/api/applications/:applicationId/opportunity-planning`. Its current boundary is
-implemented and real-PostgreSQL tested, but it is not yet exposed through
-Payload and does not yet schedule marketing-director proposals or hydrate
-authorized Mnemon patterns.
+`/api/applications/:applicationId/opportunity-planning`. Payload's SELECT-only
+dashboard projection batch-loads the same policy, opportunity specifications,
+latest evaluations with citations, and latest dispositions. Its mutation forms
+send project-scoped, idempotent commands through the private signed boundary;
+both HTTP entry points converge on `OperatorCommandService`, so validation,
+store mutation, and audit attribution are not duplicated in Payload. The
+system does not yet schedule marketing-director proposals or hydrate authorized
+Mnemon patterns.
 
 ## Unified measurement
 
