@@ -1,6 +1,6 @@
 export class NonRetryableAgentError extends Error {
   readonly retryable = false;
-  override readonly name = "NonRetryableAgentError";
+  override readonly name: string = "NonRetryableAgentError";
 }
 
 export function isNonRetryableAgentError(error: unknown): boolean {

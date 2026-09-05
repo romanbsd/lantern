@@ -248,10 +248,71 @@ The bridge translates schemas, progress, cancellation, human input,
 idempotency, persistence, and recovery; Eve agent code never receives a JID or
 XMPP stanza.
 
-The initial reviewed Eve package baseline is `eve` `0.51.1` on Node 24+, which
-fits Lantern's Node 26 runtime. Production will pin the exact package and source
-revision rather than following `latest`. Eve is currently beta, so upgrades are
-adapter changes requiring fixture-agent evals and Lantern lifecycle tests.
+The implemented Eve foundation pins `eve` `0.52.1` on Node 24+, which fits
+Lantern's Node 26 runtime. The npm artifact has no published `gitHead` and the
+upstream repository has no matching version tag, so Lantern records the exact
+package version and lockfile integrity rather than fabricating a source commit.
+Eve is currently beta, so upgrades are adapter changes requiring fixture-agent
+evals and Lantern lifecycle tests.
+
+### Eve host boundary and recovery
+
+Eve is a separate Node HTTP service. The Lantern HTTP process still only
+records and queues work. A pg-boss worker handles a queued Lantern run and calls
+the `EveHost` facade, which uses Eve's public `eve/client` API. The facade can be
+replaced by a later XMPP implementation without changing agent business logic.
+
+```mermaid
+sequenceDiagram
+  participant API as Lantern HTTP
+  participant DB as PostgreSQL
+  participant Q as pg-boss
+  participant W as Lantern worker
+  participant EH as EveHost facade
+  participant E as Eve Node host
+
+  API->>DB: create scoped run and command
+  API->>Q: enqueue in same transaction
+  Q->>W: deliver run id
+  W->>EH: invoke registered capability
+  EH->>DB: reserve run to Eve binding
+  EH->>E: create session and first turn
+  E-->>EH: durable session id and event stream
+  EH->>DB: attach session and checkpoint cursor, turn, usage, result
+  EH-->>W: completed, waiting, or cancelled result
+  W->>DB: authoritative Lantern run transition and lifecycle message
+```
+
+`eve_run_bindings` is application-scoped and has a composite foreign key to
+the authoritative run. It stores the pinned agent revision, immutable request
+digest, model class, exact tool/connection grants, Eve session and current turn,
+stream cursor, provider usage/cost, and last result. It does not store
+authoritative policy, budget, evidence, approval, or external-action state.
+Before a new or recovered active turn contacts Eve, the facade idempotently
+reserves the configured worst-case model cost through the existing PostgreSQL
+budget store. A completed, failed, or cancelled turn settles reported cost into
+that ledger; a human-input wait keeps the reservation open across restart and
+settles cumulative session cost after resume. When Eve omits `costUsd`, Lantern
+calculates the charge from provider token counts and the registered model price
+instead of silently accounting zero.
+
+If a worker restarts after the Eve session id has been attached, it reattaches
+at the saved cursor and consumes the existing turn instead of submitting a new
+one. A retry of a terminal binding returns its saved result. There is one
+unavoidable protocol compromise: Eve assigns the session id and its create
+route has no caller idempotency key. A crash after Eve accepts creation but
+before Lantern records the returned id is therefore ambiguous. Lantern reserves
+a `creating` row first and fails closed on that state; it never blindly creates
+a second session. Operational reconciliation of that narrow state is future
+work unless Eve adds caller-selected ids or idempotent creation.
+
+Capability grants come from the versioned Lantern registry, never the run
+payload or model output. Lantern sends only scoped identifiers and grants as
+turn context and correlation headers, checks emitted tool requests against the
+grant set, and cancels a violating turn. Real tools remain Lantern-owned facades
+and must recheck application scope, policy, approval, and idempotency when they
+are added in M06-S01b; event-stream checking is defense in depth, not the sole
+authorization boundary.
 
 ```mermaid
 stateDiagram-v2

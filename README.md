@@ -262,15 +262,25 @@ documented in [the OpenSoul adapter guide](docs/opensoul-organizational-adapter.
 
 New organizational agents will use the maintained lowercase
 [`eve`](https://github.com/vercel/eve) framework. Resolve the current release at
-implementation time, review it, and pin the exact package and upstream
-revision; the reviewed 2026-09-04 baseline is `eve` `0.51.1`, compatible with
-Lantern's Node 26 runtime. Eve supplies agent instructions, skills, typed tools,
+implementation time and pin the reviewed artifact. The current foundation pins
+`eve` `0.52.1` exactly; its npm artifact is locked by integrity because the
+published package does not include a `gitHead`. It supports Lantern's Node 26
+runtime. Eve supplies agent instructions, skills, typed tools,
 MCP connections, schedules, subagents, durable sessions, and evals. Lantern
 continues to own run state, project isolation, cost, evidence, policy,
 approvals, and effects. XMPP is deliberately later: transport-neutral Eve
 exports will be exposed through the
 [Eve ↔ XMPP Agent Gateway bridge](https://github.com/romanbsd/xmpp-agent-gateway/blob/master/bridge/README.md)
 only when cross-host agent discovery and recovery are needed.
+
+The framework fixture is intentionally provider-free. Run `pnpm eve:fixture`
+to boot Eve's local host and execute its deterministic session-continuity eval,
+or `pnpm eve:fixture:build` to verify the self-hosted Node artifact. For manual
+inspection, build first and run `./scripts/eve-fixture.sh start`; the bind and
+port default to `127.0.0.1:2000` and accept `LANTERN_EVE_HOST_BIND` and
+`LANTERN_EVE_HOST_PORT`. Real role agents arrive in M06-S01b and will use the
+existing configurable `gpt-5-mini`/`gpt-5.5` policy and `OPENAI_API_KEY` rather
+than the fixture model.
 
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 

@@ -966,6 +966,71 @@ export const agentRuns = pgTable(
   ],
 );
 
+export const eveRunBindings = pgTable(
+  "eve_run_bindings",
+  {
+    applicationId: uuid("application_id").notNull(),
+    runId: uuid("run_id").notNull(),
+    agentId: text("agent_id").notNull(),
+    agentRevision: text("agent_revision").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    sessionId: text("session_id"),
+    turnId: text("turn_id"),
+    status: text("status").notNull().default("creating"),
+    modelClass: text("model_class").notNull(),
+    toolGrants: jsonb("tool_grants").notNull().default([]),
+    connectionGrants: jsonb("connection_grants").notNull().default([]),
+    streamIndex: integer("stream_index").notNull().default(0),
+    inputTokens: bigint("input_tokens", { mode: "number" })
+      .notNull()
+      .default(0),
+    outputTokens: bigint("output_tokens", { mode: "number" })
+      .notNull()
+      .default(0),
+    cacheReadTokens: bigint("cache_read_tokens", { mode: "number" })
+      .notNull()
+      .default(0),
+    cacheWriteTokens: bigint("cache_write_tokens", { mode: "number" })
+      .notNull()
+      .default(0),
+    costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
+    output: jsonb("output"),
+    error: jsonb("error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.runId] }),
+    foreignKey({
+      name: "eve_run_bindings_run_fk",
+      columns: [table.applicationId, table.runId],
+      foreignColumns: [agentRuns.applicationId, agentRuns.id],
+    }).onDelete("cascade"),
+    unique("eve_run_bindings_session_unique").on(table.sessionId),
+    index("eve_run_bindings_recovery_idx").on(table.status, table.updatedAt),
+    check(
+      "eve_run_bindings_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "eve_run_bindings_status",
+      sql`${table.status} IN ('creating', 'active', 'waiting', 'completed', 'failed', 'cancelled')`,
+    ),
+    check(
+      "eve_run_bindings_model_class",
+      sql`${table.modelClass} IN ('default', 'large')`,
+    ),
+    check(
+      "eve_run_bindings_session_state",
+      sql`(${table.status} = 'creating' AND ${table.sessionId} IS NULL) OR (${table.status} <> 'creating' AND ${table.sessionId} IS NOT NULL)`,
+    ),
+  ],
+);
+
 export const runSchedules = pgTable(
   "run_schedules",
   {
