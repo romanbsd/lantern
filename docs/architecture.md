@@ -306,6 +306,38 @@ a `creating` row first and fails closed on that state; it never blindly creates
 a second session. Operational reconciliation of that narrow state is future
 work unless Eve adds caller-selected ids or idempotent creation.
 
+### Role packs and durable delegation
+
+The marketing organization is described by immutable Lantern role packs, not
+by mutable prompts or provider identities. Each pack owns capabilities, a model
+tier, typed Lantern tool grants, exact MCP method grants, escalation rules,
+delegation edges, a depth ceiling, schemas, and reviewed source revisions. Its
+SHA-256 revision is persisted on every marketing run.
+
+```mermaid
+flowchart LR
+  D[Director run] -->|validated child run| R[Researcher]
+  D -->|validated child run| A[Growth analyst]
+  D -->|validated child run| S[Content strategist]
+  S -->|validated child run| P[Creative producer]
+  P -->|validated child run| Q[Quality editor]
+  DB[(Lantern PostgreSQL)] --- D
+  DB --- R
+  DB --- A
+  DB --- S
+  DB --- P
+  DB --- Q
+```
+
+An agent can only return a `delegationCandidate`. Deterministic code verifies
+the parent revision, declared role edge, capability ownership, depth, and every
+application-scoped evidence ID before creating a child through the normal
+transactional run/pg-boss path. The child inherits trace and correlation IDs,
+records the parent as causation, and receives a stable handoff key. A retry with
+the same handoff is idempotent; changed content under that key is a conflict.
+Eve-local subagents may help within one accountable step, but they never replace
+this durable graph when ownership crosses roles.
+
 Capability grants come from the versioned Lantern registry, never the run
 payload or model output. Lantern sends only scoped identifiers and grants as
 turn context and correlation headers, checks emitted tool requests against the

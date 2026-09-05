@@ -493,6 +493,11 @@
             "parentRunId": {
               "oneOf": [{ "$ref": "#/$defs/Uuid" }, { "type": "null" }]
             },
+            "roleRevision": {
+              "type": ["string", "null"],
+              "minLength": 1,
+              "maxLength": 200
+            },
             "startedAt": { "type": ["string", "null"], "format": "date-time" },
             "completedAt": { "type": ["string", "null"], "format": "date-time" }
           }
@@ -647,6 +652,7 @@
         "summary",
         "artifacts",
         "proposedActions",
+        "delegationCandidates",
         "memoryCitations",
         "memoryCandidates",
         "lifecycleCandidates"
@@ -682,6 +688,46 @@
               },
               "riskClass": { "type": "integer", "minimum": 0, "maximum": 4 },
               "request": {}
+            }
+          }
+        },
+        "delegationCandidates": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "roleId",
+              "capability",
+              "objective",
+              "evidenceIds"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+              },
+              "roleId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,63}$"
+              },
+              "capability": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"
+              },
+              "objective": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "evidenceIds": {
+                "type": "array",
+                "maxItems": 100,
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/Uuid" }
+              }
             }
           }
         },

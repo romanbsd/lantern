@@ -94,11 +94,23 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 ## Marketing Agent OS
 
 - Source: `https://github.com/iamwaqargulzar/Marketing-Agent-OS`
-- Inspected revision: `9bbd7d814729cdd0f5079811b30cb2e3f7dc8f67`
+- Inspected revision: `adb39acf84ce8920bc6880218eba38f6648aa599`
 - License: Apache-2.0 wrapper with retained per-source licenses.
 - Runtime: portable instruction skills with optional standard-library Python helpers.
 - Reusable: a small audited subset covering product marketing, SEO, content quality, CRO, experiments, analytics, and referrals.
 - Integration decision: selectively adapt and pin individual skills with provenance. Never install the full catalog into every agent.
+
+## ASO Skills
+
+- Source: `https://github.com/Eronred/aso-skills`
+- Inspected revision: `4df730f456c21e42b9a2ea2be89fb32caf787728`
+- License: MIT
+- Runtime: portable instruction skills and reference material.
+- Reusable: application context before analysis; explicit platform, locale,
+  competitor, and current-listing boundaries; prioritized ASO audits.
+- Integration decision: donor-only reviewed concepts. Lantern owns store
+  schemas, current snapshots, evidence provenance, policy, approval, and all
+  external mutations.
 
 ## Pulse CMO
 

@@ -15,6 +15,7 @@ export interface AgentRunStore {
     idempotencyKey: string,
   ): Promise<Run | null>;
   getById(runId: string): Promise<Run | null>;
+  listChildren(applicationId: string, parentRunId: string): Promise<Run[]>;
   markRunning(runId: string): Promise<Run>;
   markWaiting(runId: string): Promise<Run>;
   markRetryQueued(runId: string): Promise<Run>;

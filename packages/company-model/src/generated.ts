@@ -204,6 +204,7 @@ export interface Run {
   output?: JsonValue;
   error?: JsonValue | null;
   parentRunId: Uuid | null;
+  roleRevision?: string | null;
   startedAt: string | null;
   completedAt: string | null;
 }
@@ -280,6 +281,13 @@ export interface AgentResult {
     capability: string;
     riskClass: number;
     request: JsonValue;
+  }[];
+  delegationCandidates: readonly {
+    key: string;
+    roleId: string;
+    capability: string;
+    objective: string;
+    evidenceIds: readonly Uuid[];
   }[];
   memoryCitations: readonly Uuid[];
   memoryCandidates: readonly {

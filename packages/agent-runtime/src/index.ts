@@ -11,6 +11,8 @@ export * from "./external-action-runtime.js";
 export * from "./integration-health.js";
 export * from "./company-event-projector.js";
 export * from "./marketing.js";
+export * from "./marketing-role-packs.js";
+export * from "./role-delegation.js";
 export * from "./market-claim.js";
 export * from "./model-routing.js";
 export * from "./schedule-dispatcher.js";

@@ -793,6 +793,9 @@ work of M06-S01b, preventing a fixture from being mistaken for autonomy.
 
 ### M06-S01b — Role packs and durable delegation
 
+Status: **implemented at Lantern control-plane level; production Eve agent
+workspace and real-host exercise remain before this milestone is complete**.
+
 Build: Eve agents/role packs for director, researcher, growth analyst,
 ASO/release manager, content strategist, writer/creative producer,
 quality/compliance editor, and lifecycle manager; import reviewed
@@ -803,6 +806,15 @@ local subagent internally.
 
 Exit: a strategy request creates a restart-safe task graph whose nodes carry app
 scope, budget, role revision, evidence, and terminal status.
+
+Delivered in the control-plane slice: eight immutable role packs; exact source
+revisions; typed Lantern tool grants and empty-by-default MCP method grants;
+model tiers, escalation rules, role ownership, and bounded delegation; canonical
+delegation candidates; deterministic evidence validation; role-revision-pinned
+child runs with inherited trace/correlation and application scope; replay-safe
+handoff keys; and application-scoped child queries. Child execution continues
+to use the existing marketing executor until the production Eve workspace is
+built and exercised, so this is not yet claimed as end-to-end Eve autonomy.
 
 ### M06-S02 — Review and compliance workflow
 

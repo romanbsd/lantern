@@ -98,6 +98,7 @@ async function main(): Promise<void> {
     { migrate: false },
   );
   const runStore = new PostgresRunStore(database.sql);
+  const runCoordinator = new AgentRunCoordinator(runStore, transport);
   const runtime = new AgentWorkerRuntime(
     runStore,
     transport,
@@ -148,7 +149,7 @@ async function main(): Promise<void> {
   const scheduler = new ScheduleDispatcher(
     new PostgresScheduleStore(database.sql),
     runStore,
-    new AgentRunCoordinator(runStore, transport),
+    runCoordinator,
     logger.child({ component: "scheduler" }),
     {
       owner: `lantern-worker:${String(process.pid)}`,
@@ -184,6 +185,7 @@ async function main(): Promise<void> {
       maxOutputTokens: config.maxOutputTokens,
     },
     logger.child({ component: "marketing-team" }),
+    runCoordinator,
     companyMemory,
     environment,
   );
