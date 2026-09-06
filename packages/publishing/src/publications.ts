@@ -19,6 +19,13 @@ export type PayloadPublicationContext = {
   currentStatus: "draft" | "published";
   publishingEnabled: boolean;
   assetStatus: string;
+  variant: {
+    id: string;
+    status: "draft" | "reviewed" | "stale";
+    sourceContentSha256: string;
+    currentSourceContentSha256: string;
+    payloadContentSha256: string;
+  } | null;
 };
 
 export interface PayloadPublicationRepository {
@@ -105,6 +112,7 @@ export function buildPayloadPublicationActionRequest(input: {
       "Only an approved asset can be published",
     );
   }
+  assertLocalizedVariantPublishable(context, mutation.operation);
   const targetStatus =
     mutation.operation === "unpublish" ? "draft" : "published";
   if (context.currentStatus === targetStatus) {
@@ -138,7 +146,29 @@ export function buildPayloadPublicationActionRequest(input: {
     targetContentSha256: context.draft.contentSha256,
     canonicalUrl,
     previewDiff: diff(before, after).map(toDiffEntry),
+    ...(context.variant ? { variantId: context.variant.id } : {}),
   });
+}
+
+export function assertLocalizedVariantPublishable(
+  context: PayloadPublicationContext,
+  operation: PayloadPublicationMutationInput["operation"],
+): void {
+  if (!context.variant || operation === "unpublish") return;
+  if (
+    context.variant.status !== "reviewed" ||
+    context.variant.sourceContentSha256 !==
+      context.variant.currentSourceContentSha256
+  ) {
+    throw new PayloadPublicationStateError(
+      "Localized content must be reviewed against the current source revision",
+    );
+  }
+  if (context.variant.payloadContentSha256 !== context.draft.contentSha256) {
+    throw new PayloadPublicationStateError(
+      "Payload draft content does not match the reviewed localized variant",
+    );
+  }
 }
 
 export class PayloadPublicationService {

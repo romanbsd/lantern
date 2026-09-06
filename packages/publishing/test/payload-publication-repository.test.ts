@@ -52,6 +52,7 @@ const publicationRow = {
   remote_revision: "revision-2",
   canonical_url: "https://content.example.test/learn/safe-growing",
   evidence_id: actionId,
+  variant_id: null,
   compensates_action_id: null,
   occurred_at: new Date("2026-09-06T01:00:00.000Z"),
 };
@@ -66,6 +67,7 @@ describe("PostgresPayloadPublicationRepository", () => {
             asset_status: "approved",
             publishing_enabled: true,
             current_status: null,
+            variant: null,
           },
         ];
       }
@@ -95,6 +97,7 @@ describe("PostgresPayloadPublicationRepository", () => {
             asset_status: "approved",
             publishing_enabled: true,
             current_status: null,
+            variant: null,
           },
         ];
       }

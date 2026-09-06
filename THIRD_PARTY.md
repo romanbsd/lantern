@@ -24,6 +24,34 @@ Inspected upstreams and current adoption status:
 | ASO Skills         | `4df730f456c21e42b9a2ea2be89fb32caf787728` | MIT                              | Reviewed ASO context and audit concepts adapted into Lantern role packs |
 | AdClaw             | `25bf9601f30f069dc5c24f4845abc9ce120d809b` | Apache-2.0                       | Integration patterns assessed only; no material incorporated            |
 
+### Named first adapters (inspection targets only)
+
+These products are named in
+`docs/autonomous-mobile-app-company-milestone-plan.md` as preferred first
+adapters. They are **not** runtime pins until a slice records exact revision,
+license notice, and validation. Full notes live in
+`docs/upstream-assessment.md` under "Named first adapters".
+
+| Product                                           | Intended slice                 | Status                                            |
+| ------------------------------------------------- | ------------------------------ | ------------------------------------------------- |
+| Paperclip (OpenSoul pin as distribution snapshot) | Control plane                  | Inspection/reference; fork deployment outstanding |
+| Garage or hosted S3/B2/Wasabi                     | M04-S05 artifacts              | Named; not started                                |
+| DeepL / Google Cloud Translation                  | M07-S03 draft translation tool | Named; optional later                             |
+| Fastlane                                          | M08 Apple store boundary       | Named; pin at implementation                      |
+| AppTweak                                          | M08 ASO `source_claim`         | Named; not started                                |
+| AppFollow                                         | M11 review ops (optional)      | Named; not started                                |
+| Dittofeed                                         | M09 lifecycle                  | Named; optional Compose profile                   |
+| GrowthBook                                        | M10 / M14 experiments          | Named; not started                                |
+| PostHog                                           | M10 / M14 observation          | Named; not started                                |
+| Postiz                                            | M11 social execution           | Named; license review before default image        |
+| adport                                            | M12 paid media                 | Named; not started                                |
+| UnifAPI Agents                                    | M05 researcher sensors         | Named; not started                                |
+| Chatwoot                                          | M16 support / incidents        | Named; later connector                            |
+| Product feedback                                  | M05 / M16                      | **In-house**; Fider integration rejected          |
+| E2B or Daytona                                    | M15 coding isolate             | Named; not started                                |
+| Semgrep / CodeQL / OSV                            | M15 security gates             | Named; not started                                |
+| RevenueCat or Adapty                              | M16 subscription revenue       | Named; read-only later                            |
+
 ## Incorporated material
 
 ### Marketing role-pack concepts

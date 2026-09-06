@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ExternalAction } from "@lantern/company-model";
 import { canonicalSha256 } from "@lantern/db";
 import {
+  PostgresCreativeVariantStore,
   PostgresPayloadDraftRepository,
   PostgresPayloadPublicationRepository,
   buildPayloadDraftActionRequest,
@@ -148,6 +149,35 @@ if (!databaseUrl) {
   });
 
   it("atomically records publication evidence and preserves project isolation", async () => {
+    const draft = await repository.get(applicationId, assetId, "en-US");
+    if (!draft) throw new Error("Expected the Payload draft fixture");
+    const variants = new PostgresCreativeVariantStore(sql);
+    const variant = await variants.upsert(
+      applicationId,
+      {
+        variantId: "70111111-1111-4111-8111-111111111111",
+        sourceAssetId: assetId,
+        locale: "en-US",
+        mode: "transcreation",
+        expectedSourceContentSha256: "a".repeat(64),
+        expectedVariantContentSha256: null,
+        content: { payload: draft.content, links: [] },
+        terminology: [],
+        fallbackLocale: null,
+        marketClaimEvidenceIds: [],
+      },
+      "translator",
+    );
+    await variants.review(
+      applicationId,
+      variant.id,
+      {
+        expectedSourceContentSha256: variant.sourceContentSha256,
+        expectedVariantContentSha256: variant.contentSha256,
+        notes: "Reviewed in locale",
+      },
+      "locale-reviewer",
+    );
     await sql`
       INSERT INTO application_controls (
         application_id, publishing_enabled, external_actions_enabled
@@ -224,6 +254,7 @@ if (!databaseUrl) {
       actionId: action.id,
       evidenceId: action.id,
       status: "published",
+      variantId: variant.id,
     });
     await expect(publications.list(applicationId)).resolves.toEqual([
       publication,
@@ -239,5 +270,63 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND id = ${action.id}
     `;
     expect(evidence[0]?.source).toBe("payload:publication_observation");
+  });
+
+  it("reviews only current localized revisions and stales them after source edits", async () => {
+    const variants = new PostgresCreativeVariantStore(sql);
+    const variantId = "70111111-1111-4111-8111-111111111111";
+    const created = (await variants.list(applicationId))[0];
+    if (!created) throw new Error("Expected the localized variant fixture");
+    await expect(
+      variants.review(
+        applicationId,
+        variantId,
+        {
+          expectedSourceContentSha256: created.sourceContentSha256,
+          expectedVariantContentSha256: created.contentSha256,
+          notes: null,
+        },
+        "translator",
+      ),
+    ).rejects.toThrow(/authors cannot independently review/);
+    const outcome = await variants.recordOutcome(applicationId, variantId, {
+      outcomeId: "70222222-2222-4222-8222-222222222222",
+      publicationId: "70999999-9999-4999-8999-999999999999",
+      experimentId,
+      metric: "signup_conversion",
+      value: 0.12,
+      confidence: 0.8,
+      evidenceId: "70999999-9999-4999-8999-999999999999",
+      measuredAt: "2026-09-06T10:00:00.000Z",
+    });
+    expect(outcome).toMatchObject({ variantId, metric: "signup_conversion" });
+    await expect(
+      variants.listOutcomes(applicationId, variantId),
+    ).resolves.toEqual([outcome]);
+    await expect(variants.list(otherApplicationId)).resolves.toEqual([]);
+
+    await sql`
+      UPDATE assets SET content_sha256 = ${"c".repeat(64)}, updated_at = clock_timestamp()
+       WHERE application_id = ${applicationId} AND id = ${assetId}
+    `;
+    await expect(variants.list(applicationId)).resolves.toEqual([
+      expect.objectContaining({
+        id: variantId,
+        status: "stale",
+        reviewerId: null,
+      }),
+    ]);
+    await expect(
+      variants.review(
+        applicationId,
+        variantId,
+        {
+          expectedSourceContentSha256: created.sourceContentSha256,
+          expectedVariantContentSha256: created.contentSha256,
+          notes: null,
+        },
+        "locale-reviewer",
+      ),
+    ).rejects.toThrow(/current source/);
   });
 }

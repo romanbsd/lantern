@@ -820,10 +820,12 @@ tombstones; this lets the existing correction lifecycle remain deterministic.
 The terms reference is recorded as provenance, but retrieved terms and feed
 content are untrusted data and cannot alter policy or authorization. The host
 allowlist is an operator trust boundary rather than DNS pinning, so shared or
-user-controlled hosting domains must not be allowlisted. A vendor such as
-Fider can be connected by a small source-side exporter once it can provide
-bounded pagination, update timestamps, and deletion events; Lantern does not
-weaken immutable correction semantics to mirror a convenient upstream API.
+user-controlled hosting domains must not be allowlisted. Product feedback is
+Lantern-owned (no Fider integration). An existing first-party feedback or
+support product can still be connected by a small source-side exporter once it
+can provide bounded pagination, update timestamps, and deletion events; Lantern
+does not weaken immutable correction semantics to mirror a convenient upstream
+API.
 
 An authenticated Payload operator can now target the current customer-voice
 evidence ID with an idempotent redact or delete request. One PostgreSQL
@@ -1328,6 +1330,52 @@ The operator API exposes application-scoped evidence ingestion and action
 approval. `company_events` is the transactional durable event/outbox substrate;
 consumers acknowledge publication explicitly, so a later XMPP or external bus
 does not become the source of truth.
+
+### Localized creative lineage and publishing
+
+Localization is a governed derivative of an approved source asset, not a loose
+field on a Payload document. `localized_creative_variants` identifies one
+variant per application, source asset, and locale. It stores the exact source
+revision and digest, the normalized Payload content and links, a canonical
+variant digest, a separate Payload-content digest, mode, terminology, optional
+reviewed fallback, and evidence IDs for market-specific claims. Immutable
+revision and review tables preserve who authored and reviewed each exact pair of
+source/variant digests. Provider-specific translation output is normalized at
+this boundary and never becomes a core model.
+
+```mermaid
+flowchart LR
+  source[Source asset revision] --> variant[Localized variant revision]
+  evidence[(Immutable evidence)] -->|required for market claim| variant
+  variant --> checks[Unicode, locale, link, media and terminology checks]
+  checks --> review{Independent review}
+  review -->|current digests| draft[Matching Payload draft]
+  draft --> gate{Publish transaction gate}
+  gate --> publication[Variant-tagged publication event]
+  publication --> delivery[(Delivery evidence)]
+  publication --> outcome[Variant outcome]
+  experiment[Experiment] --> outcome
+  measurement[(Measurement evidence)] --> outcome
+  source -. digest changes .-> stale[Variant becomes stale]
+  stale -. blocks .-> gate
+```
+
+Publish and restore are checked twice. Proposal construction includes the
+variant ID in the exact approved request and requires `reviewed` state, the
+current source digest, and a Payload draft digest matching the reviewed variant.
+The worker transaction locks and re-resolves that context before storing the
+publication event, closing the approval-to-delivery race. Unpublish remains
+available for correction even if the source has since changed. The publication
+event and later outcome both carry the variant ID, so delivery and business
+results are never accidentally aggregated across locales.
+
+Source edits trigger staleness in PostgreSQL, which is the enforcement backstop
+for every writer. Fallbacks are deliberately limited to a reviewed current
+variant for the same source asset; multi-hop fallback resolution is not yet
+implemented. Translation providers are also intentionally absent from this
+slice. A later DeepL or Google adapter may propose `translation` drafts, while
+Eve agents own transcreation and Lantern continues to own validation, review,
+evidence, and publication eligibility.
 
 ```mermaid
 flowchart LR
