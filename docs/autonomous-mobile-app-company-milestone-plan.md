@@ -1,10 +1,13 @@
 # Autonomous mobile-app company milestone plan
 
-Status: approved direction; implementation roadmap as of 2026-09-04
+Status: approved direction; implementation roadmap revised 2026-09-06
 
-Delivery: M01-S01 through M05-S01 are complete at the levels stated below;
-M05-S02 is in progress, including customer-voice intake and typed competitor
-source claims.
+Delivery: M01 through M07-S03 are complete at the levels stated below.
+M05-S02 still needs source-side feedback/support product adapters and live
+smoke tests. M08-S01 (store snapshot and ASO workspace) is the next build slice.
+Many delivered slices remain fixture-tested rather than real-service or
+VPS-proven; G2 cannot close until the production-proofing backlog below
+passes.
 
 This is the execution roadmap from Lantern's current foundation to autonomous
 promotion and lifecycle management for any number of mobile applications.
@@ -17,6 +20,12 @@ Lantern will use its in-house TypeScript
 The source was initially copied from Mnemon and is now owned and evolved here.
 Hindsight may still be used by development tools, but it is not a
 Lantern service, dependency, or source of product truth.
+
+**Paperclip is the intended company control-plane product.** The
+`vendor/opensoul` pin is a dated Paperclip marketing-distribution snapshot and
+Lantern-side signed-task boundary reference, not a second organization model.
+Payload remains the deployed operator dashboard until a reviewed Paperclip
+fork is production-deployed.
 
 ## Ultimate outcome
 
@@ -48,9 +57,9 @@ At the goal line:
 - safe actions earn bounded autonomy per application and capability;
 - every public write, customer contact, store submission, and spend is exact,
   idempotent, reconcilable, and killable;
-- Payload is the operational dashboard, OpenSoul is the eventual organization
-  and delegation workspace, and Lantern remains the sole policy, execution,
-  budget, and audit authority;
+- Payload is the operational dashboard, Paperclip (via the OpenSoul pin /
+  reviewed fork) is the eventual organization and delegation workspace, and
+  Lantern remains the sole policy, execution, budget, and audit authority;
 - organizational agents are authored and executed with the latest reviewed,
   pinned release of the lowercase `eve` framework; their tools and connections
   are capability-scoped rather than inferred from prompts;
@@ -69,29 +78,39 @@ Already implemented and to be extended:
 - generic application creation, with Spore and Mycologist seeded normally;
 - PostgreSQL-authoritative runs, messages, evidence, lifecycle records,
   external actions, approvals, budgets, audit events, and memory records;
+- tenant-safe Mnemon projection and scoped recall behind `CompanyMemory`;
 - pg-boss delivery, separate workers, retry, cancellation, recovery, and dead
   letters;
 - worker-only `OPENAI_API_KEY`, configurable model/pricing ceilings, and
   per-application spending caps;
-- seven marketing capabilities and deterministic consumption of proposed
-  actions, memory candidates, observations, opportunities, and hypotheses;
-- PageSpeed evidence collection and evidence-fed agent context;
-- Payload's authenticated dashboard and command relay;
-- adapter manifests and bounded OpenSoul, role-pack, Growth OS, and PageSpeed
-  seams;
+- secrets resolution, DB role separation, OpenTelemetry, alerts, and
+  encrypted backup/restore drills (Compose local; systemd VPS path);
+- dynamic application onboarding, integration connections, and the signed
+  OpenSoul/Paperclip task bridge (fork deployment still outstanding);
+- unified measurement contracts plus GA4, Search Console, App Store Connect,
+  Google Play Reporting, and Play Cloud Storage collectors (several still
+  fixture-tested only);
+- durable schedules, customer-voice intake, market claims, opportunity
+  ranking, and weekly marketing-director cadence;
+- Eve runtime foundation, eight marketing role packs, RunWisp fleet control
+  plane, review/compliance workflow, and campaign/template/calendar domain;
+- Payload draft/preview and approval-gated publishing (simulated provider
+  paths; not yet real-service exercised);
 - Docker/Compose development support and a Linux VPS deployment path.
 
-This baseline does **not** claim that OpenSoul, Mnemon, store writes, lifecycle
-providers, social networks, ad networks, or autonomous scheduling are live.
+This baseline does **not** claim that Paperclip/OpenSoul is production-
+deployed, that store writes, lifecycle, social, or ad adapters are live, that
+Eve mid-turn restart or credentialed role turns are production-proven, or that
+G2's independently measured owned-content loop has been live-exercised.
 
 ## Invariants and component boundaries
 
 ```mermaid
 flowchart TB
   operator[Operator] --> payload[Payload operational dashboard]
-  operator -. organization .-> opensoul[OpenSoul future control plane]
+  operator -. organization .-> paperclip[Paperclip future control plane]
   payload --> api[Lantern API and command service]
-  opensoul -. signed scoped requests .-> api
+  paperclip -. signed scoped requests .-> api
   api --> db[(Lantern PostgreSQL authoritative)]
   api --> queue[pg-boss]
   queue --> worker[Lantern workers]
@@ -118,13 +137,16 @@ provider state and Mnemon are reconciled projections.
 | ----------- | --------------------------------------------------------------------- | ------------------------------------------------------ |
 | Lantern     | policy, budgets, runs, evidence, approvals, actions, lifecycle, audit | human-auth UI or provider-specific business models     |
 | Payload     | operational dashboard, human commands, authored CMS content           | execution truth, budget settlement, policy enforcement |
-| OpenSoul    | organization, roles, goals, delegation, collaboration                 | provider execution or authoritative ledgers            |
+| Paperclip   | organization, roles, goals, delegation, collaboration                 | provider execution or authoritative ledgers            |
 | pg-boss     | durable local work delivery                                           | domain state or decisions                              |
 | eve         | agent authoring, tools, connections, sessions, schedules, and evals   | Lantern policy, budgets, evidence, approvals, or truth |
 | Mnemon      | rebuildable ranked recall and graph retrieval                         | facts, retention policy, or tenant authorization       |
 | Adapters    | bounded translation and remote reconciliation                         | cross-provider orchestration or hidden policy          |
 | MCP         | typed access to maintained external capabilities                      | implicit authority or provider objects in core models  |
 | XMPP bridge | later cross-host agent discovery and task-lifecycle transport         | agent business logic or Lantern operational state      |
+
+The OpenSoul pin remains the inspected Paperclip distribution reference for the
+signed task adapter (M03-S03). Do not introduce a second org model.
 
 ### Agent and tool framework decisions
 
@@ -219,15 +241,20 @@ flowchart LR
   M02[02 Production platform] --> M03[03 Portfolio and integrations]
   M03 --> M04
   M03 --> M05[05 Scheduling and intake]
+  M04 --> M04S05[M04-S05 object storage]
   M04 --> M06[06 eve marketing team]
   M05 --> M06
   M06 --> M07[07 Owned content]
-  M06 --> M08[08 ASO and stores]
+  M07 --> G2S00[G2-S00 production proofing]
+  M04S05 --> G2S00
+  G2S00 --> M08[08 ASO and stores]
+  M04S05 --> M08
   M04 --> M09[09 Lifecycle messaging]
   M07 --> M10[10 Experiments and learning]
   M08 --> M10
   M09 --> M10
   M10 --> M11[11 Social and community]
+  M04S05 --> M11
   M10 --> M12[12 Paid acquisition]
   M11 --> M13[13 Earned autonomy]
   M12 --> M13
@@ -238,6 +265,40 @@ flowchart LR
 
 M01, M02, and the domain-only part of M03 can proceed independently. Live
 provider credentials wait for M02's secrets, recovery, and telemetry gates.
+M04-S05 feeds large artifacts into M07 media, M08 screenshots, M11 social
+packages, and oversized store exports. G2-S00 blocks approval-gated store
+writes until the owned-content loop is live-proven.
+
+## Named first adapters
+
+Every remaining write or intelligence slice names a first third-party product.
+Lantern owns policy, digest, approval, budget, reconciliation, and evidence.
+The product is a pinned adapter; provider objects never enter domain models.
+Alternatives are fallbacks when an application already runs them, not an
+invitation to rebuild the capability in-house.
+
+| Slice / capability            | First adapter (preferred)                                         | Acceptable fallbacks                                  | Do not build / reject                                                                  |
+| ----------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| M04-S05 large artifacts       | Garage (self-host) or hosted S3/B2/Wasabi via S3 API              | Existing `LANTERN_BACKUP_S3_URI` bucket               | Archived MinIO as a new dependency                                                     |
+| M07-S03 draft translation     | DeepL API (proposal tool only)                                    | Google Cloud Translation                              | Crowdin/Phrase/Lokalise/Tolgee as review SoT                                           |
+| M08 store writes              | Official ASC API + Google Play MCP; pinned Fastlane where needed  | —                                                     | AppAgent / ASO Connect runtimes (AGPL)                                                 |
+| M08 ASO intelligence          | AppTweak API/MCP as `source_claim`                                | DataForSEO App Store endpoints                        | Scrapers or private store APIs                                                         |
+| M08 / M11 review ops          | Official Play/ASC reviews; AppFollow for inbox/reply if needed    | —                                                     | Treating third-party ranks as facts                                                    |
+| M09 lifecycle journeys        | Dittofeed (MIT, optional Compose profile)                         | Customer.io / OneSignal / Braze if already used       | Novu for marketing journeys; recipient PII in Mnemon                                   |
+| M10 experiment statistics     | GrowthBook (flags + stats)                                        | Statsig / Eppo if already paid                        | In-house A/B statistics engine                                                         |
+| M10 / M14 product observation | PostHog                                                           | App's existing analytics                              | Dual SoT between PostHog and GrowthBook                                                |
+| M11 social multi-network      | Postiz (self-host; license review before default image)           | Ayrshare or Late.dev (hosted)                         | Per-network OAuth for 8 platforms first                                                |
+| M11 social canary             | One official platform API                                         | —                                                     | Private/login-evasion social agents                                                    |
+| M12 paid media                | adport (preview-first CLI/MCP) + official Meta/Google Ads MCPs    | Pipeboard only if already in use                      | Unified in-house ads API                                                               |
+| M05 / M16 product feedback    | In-house Lantern feedback intake (contracts + Payload + evidence) | Configured first-party feed if an app already has one | Fider integration (rejected: not worth the adapter cost; needs Lantern-shaped changes) |
+| M16 support / incidents       | Chatwoot (support)                                                | App's existing support tool via adapter               | Embedding a full support CRM in Lantern                                                |
+| M05 researcher public web     | UnifAPI Agents as `source_claim` sensors                          | Manual market-claim path already shipped              | Unverified scrape as fact                                                              |
+| M15 coding sandbox            | Eve worktrees + E2B or Daytona isolate                            | —                                                     | Unbounded host-network coding agents                                                   |
+| M15 security gates            | Semgrep / CodeQL / OSV                                            | Existing CI checks                                    | LLM-only security claims                                                               |
+| M16 subscription revenue      | RevenueCat or Adapty (read-only)                                  | Store proceeds already collected                      | Payments product inside Lantern                                                        |
+
+Control plane: Paperclip is the product; the OpenSoul pin is the dated
+inspection/distribution snapshot for the signed task boundary.
 
 ## M01 — Tenant-safe Mnemon memory
 
@@ -594,6 +655,24 @@ production proven. Apple ratings/reviews and quality remain deferred: this
 slice found no need to broaden the proven Apple Analytics Reports read path
 without a separately reviewed privacy-safe official contract.
 
+### M04-S05 — S3-compatible object-storage artifact tier
+
+Status: **not started; required before ASO screenshots, social media packages,
+and oversized store exports**.
+
+Build: content-addressed artifact backend behind the existing `RawArtifact`
+contract; store digests, sensitivity, and provenance in PostgreSQL; put bytes
+larger than the 512 KiB PostgreSQL ceiling in an S3-compatible bucket; reuse
+the deployment pattern already used by `LANTERN_BACKUP_S3_URI`. Prefer Garage
+on a small VPS or a hosted S3/B2/Wasabi bucket. Do not adopt archived MinIO as
+a new dependency. Authorization, application scope, and evidence immutability
+remain in Lantern; the bucket is a blob backend, not a second evidence store.
+
+Exit: a store-export ZIP or screenshot over 512 KiB retains the same digest
+contract as small PostgreSQL artifacts; restore/rebuild never requires the
+bucket to be authoritative for policy; missing objects fail closed rather than
+truncating evidence.
+
 ## M05 — Scheduling and intelligence intake
 
 Goal: continuously turn fresh evidence into bounded work.
@@ -703,10 +782,15 @@ and non-resurrection. This is operational suppression over sanitized immutable
 evidence, not a claim of physical erasure; hard-erasure/crypto-shredding policy
 remains future work.
 
-Still pending in this slice: a source-side adapter for each selected feedback
-or support product and real Google Play/feed smoke tests.
-Google Play does not emit reliable review-deletion tombstones, so absence is
-never treated as deletion.
+Still pending in this slice: in-house product-feedback intake (Lantern-owned
+contracts, Payload workflow, and evidence links—**do not integrate Fider**;
+it is not worth the adapter cost and the needed shape differs from Fider),
+Chatwoot or an existing-app support adapter where support themes are required,
+and real Google Play/feed smoke tests. Researcher public-web sensing should use
+UnifAPI Agents normalized to `market_claim` / `source_claim`; optional page
+archives belong in the M04-S05 object-storage tier. Google Play does not emit
+reliable review-deletion tombstones, so absence is never treated as deletion.
+Apple ratings/reviews remain deferred to the official ASC contract in M08-S01.
 
 ### M05-S03 — Opportunity ranking and planning cadence
 
@@ -996,20 +1080,60 @@ not something inferred from immediate indexability.
 
 Build: translation/transcreation/market-claim distinction; source revision,
 locale, reviewer, terminology, and fallback; text/Unicode/link/media/alt-text
-validation; separate delivery and outcomes per variant.
+validation; separate delivery and outcomes per variant. Keep Lantern as SoT for
+variant lineage, stale-on-source-edit, review, market-claim evidence, and
+publish eligibility. Do not adopt Crowdin, Phrase, Lokalise, or Tolgee as the
+review or publish authority. Optional later proposal tool: DeepL (preferred) or
+Google Cloud Translation for first-draft `translation` mode only; Eve still
+owns transcreation, and deterministic checks still gate publish. Large media
+bytes use M04-S05 rather than PostgreSQL.
 
 Exit: source edits make dependent variants stale and only reviewed current
 variants can publish.
 
+Delivered: Lantern now owns application-scoped localized variant lineage for
+each source asset and locale. The typed contract distinguishes literal
+translation, transcreation, and evidence-backed market claims; records the
+exact source revision and both canonical variant and Payload content digests;
+and validates locale agreement, NFC/well-formed Unicode, HTTP(S) links, media
+alt text, terminology, and reviewed fallbacks. Market claims can reference only
+immutable evidence from the same application.
+
+Each edit appends an immutable variant revision and resets review state. Review
+identity comes from the authenticated operator session; neither the source
+author nor the variant author can self-review. A database trigger marks every
+dependent variant stale when its source asset digest changes. Payload publish
+and restore proposals fail unless the matching localized variant is reviewed,
+bound to the current source digest, and byte-for-byte represented by the active
+Payload draft digest; the worker transaction repeats the check before recording
+delivery. Publication events carry the variant ID and immutable measured
+outcomes bind variant, publication, experiment, and evidence inside one
+application. The Payload dashboard shows review state and per-variant outcomes.
+
+Contracts, publication policy, HTTP routes, dashboard rendering, migrations,
+and disposable-PostgreSQL behavior are tested. No machine-translation provider
+was added: DeepL remains an optional future proposal tool, and no localized
+variant has yet been delivered against a real Payload service.
+
 ## M08 — ASO, stores, and release promotion
 
 Goal: manage storefront lifecycle through official interfaces.
+
+Prerequisite: G2-S00 production-proofing and M04-S05 object storage for
+screenshot and large-asset bytes. Do not start approval-gated store writes
+while G2's owned-content loop remains only fixture-tested.
 
 ### M08-S01 — Store snapshot and ASO workspace
 
 Build: version Apple/Google listings, localizations, screenshots, ratings,
 reviews, and competitor evidence; create evidence-linked keyword/conversion
 opportunities and exact listing diffs; Payload listing/readiness views.
+Competitor keyword volume, difficulty, and listing intelligence come from
+AppTweak (preferred; MCP available) or DataForSEO as `source_claim`
+observations—never as facts. Owned-app reviews stay on official Play/ASC APIs;
+AppFollow is optional for inbox/reply operations later. Do not run AppAgent or
+ASO Connect as runtimes. Screenshot composition uses Fastlane
+snapshot/frameit or a screenshot SaaS; store bytes in M04-S05.
 
 Exit: proposals cite current snapshots and refuse a listing revision changed
 after analysis.
@@ -1021,10 +1145,11 @@ native API collectors remain the comparison oracle until MCP parity is proven.
 ### M08-S02 — Approval-gated metadata writes
 
 Build: official Apple adapter and the operator Google Play MCP adapter, with
-pinned Fastlane only where it is the maintained official boundary;
-stage/validate text and images; exact method/input digests; per-method grants;
-partial-locale reconciliation; post-write snapshots; no private APIs. Treat MCP
-output as untrusted provider data and normalize it at the adapter boundary.
+pinned Fastlane only where it is the maintained official boundary for metadata,
+screenshots, and IPA upload; stage/validate text and images; exact
+method/input digests; per-method grants; partial-locale reconciliation;
+post-write snapshots; no private APIs. Treat MCP output as untrusted provider
+data and normalize it at the adapter boundary.
 
 Exit: replay finds the existing edit and partial success never resubmits a
 successful locale. Split providers if needed by the slice envelope.
@@ -1054,9 +1179,15 @@ recipient data never enters Lantern logs, prompts, or Mnemon.
 
 ### M09-S02 — First lifecycle delivery adapter
 
-Build: select one maintained provider from current app needs; exact
+Build: pin Dittofeed as the default first adapter when no ESP already exists
+(MIT, self-hostable journeys across email/push/SMS; optional Compose profile,
+not default VPS). If an application already runs Customer.io, OneSignal, or
+Braze, implement the same port against that provider. Use Novu only for
+transactional notification routing, not marketing journeys. Exact
 create/update/pause journey actions; template/test-send/schedule validation;
-accepted/delivered/failed/unsubscribed/paused reconciliation.
+accepted/delivered/failed/unsubscribed/paused reconciliation. Recipient
+membership and device tokens stay in the delivery provider; only aggregates
+become Lantern evidence.
 
 Exit: test then small approved cohort completes idempotently with suppression
 and delivery evidence.
@@ -1074,14 +1205,26 @@ inconclusive, never won.
 
 Goal: make channel outcomes defensible decisions and future context.
 
-### M10-S01 — Assignment and evaluation engine
+Do **not** implement an in-house A/B statistics engine. Research architecture
+already forbids rebuilding experiment math that GrowthBook and similar
+products provide.
 
-Build: exposure references, metric, guardrails, sample/duration/stop rules, and
-analysis version; external or Lantern assignment ports; scheduled idempotent
-evaluation; calculation evidence; explicit outcome and stop/continue/scale.
+### M10-S01 — Experiment provider adapters and decision ledger
 
-Exit: golden datasets reproduce decisions and prevent peeking or stale data from
-silently winning.
+Build: GrowthBook adapter for flags, allocation, and frequentist/Bayesian
+results (official MCP allowed behind method grants); PostHog adapter for
+funnels, retention, session evidence, and product events used as observation
+inputs. Prefer PostHog for observation and GrowthBook for experiment decision;
+do not run both as overlapping systems of record. Statsig or Eppo only if an
+application already pays for them. Lantern owns the experiment contract,
+exposure references, metric/guardrail/stop rules as policy inputs, scheduled
+idempotent evaluation jobs that ingest provider results, calculation evidence
+digests, and explicit stop/continue/scale decisions. Peeking and stale-data
+guards remain deterministic Lantern policy over provider timestamps.
+
+Exit: golden fixtures reproduce Lantern stop/continue/scale decisions from
+pinned provider result artifacts; peeking or stale provider windows cannot
+silently win; Lantern never becomes the runtime flag evaluator.
 
 ### M10-S02 — Attribution and causal confidence
 
@@ -1117,18 +1260,26 @@ write.
 
 ### M11-S02 — First official publishing adapter
 
-Build: choose one platform by business/API viability; least-privilege OAuth and
-account binding; staged media/preview; exact publish and ambiguous-result
-reconciliation; engagement evidence; per-account rate/frequency policy.
+Build: choose one platform by business/API viability as the canary; least-
+privilege OAuth and account binding; staged media/preview; exact publish and
+ambiguous-result reconciliation; engagement evidence; per-account
+rate/frequency policy. After the canary, use Postiz as the self-hosted
+multi-network execution layer (API + MCP; re-check license before embedding in
+the default image). Hosted fallbacks: Ayrshare or Late.dev if ops cost
+dominates. Creative and campaign records remain Lantern SoT; Postiz is
+distribution only. Do not build per-network OAuth/media/scheduling for eight
+platforms before the canary and Postiz path are proven. Large media uses
+M04-S05.
 
 Exit: dry run, approval, schedule, cancellation, timeout, duplicate prevention,
 and canary account all pass.
 
 ### M11-S03 — Listening and response workflow
 
-Build: official mention/comment/review ingestion; uncertain urgency/topic/
-sentiment classification; product/support opportunity routing; approved replies
-until earned autonomy; no private login, evasion, or unsolicited outreach.
+Build: official mention/comment/review ingestion; AppFollow optional for
+review-inbox reply workflows; uncertain urgency/topic/sentiment
+classification; product/support opportunity routing; approved replies until
+earned autonomy; no private login, evasion, or unsolicited outreach.
 
 Exit: crisis terms escalate, hostile content stays inert, and replies cite exact
 conversation evidence.
@@ -1139,10 +1290,16 @@ Goal: introduce spend only after non-paid measurement and reconciliation work.
 
 ### M12-S01 — Read-only ad reconciliation
 
-Build: one official platform read adapter; bind accounts/campaigns to apps;
-reconcile spend/delivery/conversion with Lantern ledgers and normalized
-analytics; alert unknown campaigns, currency, lag, and ceiling risk; preserve
-provider-vs-Lantern attribution.
+Build: adport as the normalized paid-media control plane (Apache-2.0 CLI/MCP,
+preview-first writes, operator-owned credentials) plus official Meta Ads MCP
+and Google Ads MCP behind the same allowlist pattern as Play MCP. Start with
+providers adport has live-exercised (prefer Google/Apple/Microsoft before
+less-mature Meta/TikTok paths). Bind accounts/campaigns to apps; reconcile
+spend/delivery/conversion with Lantern ledgers and normalized analytics; alert
+unknown campaigns, currency, lag, and ceiling risk; preserve provider-vs-
+Lantern attribution. Agents never call Ads MCPs except through a Lantern
+`ExternalAction`. Skip Triple Whale / Pipeboard unless an app already lives
+there. Do not build a unified ads API.
 
 Exit: sandbox/fixture corrections and partial days reconcile without write
 scopes.
@@ -1205,7 +1362,8 @@ Goal: connect promotion results to product discovery and prioritization.
 
 Build: product goal/problem/roadmap item/decision/dependency/success metric;
 evidence-linked feedback clusters; product-role priority and acceptance
-proposals; human commitment initially; selected OpenSoul task sync.
+proposals; human commitment initially; selected Paperclip/OpenSoul task sync.
+nanopm remains a skill/process source, not an authoritative wiki.
 
 Exit: every item traces to evidence and goal; rejection/supersession remains
 available to later planning.
@@ -1213,17 +1371,20 @@ available to later planning.
 ### M14-S02 — Product analytics and funnels
 
 Build: configurable funnels/cohorts and privacy-safe aggregate queries; PostHog
-or current app analytics behind a normalized port; event-schema versions and
-instrumentation gaps; observations rather than causal claims; acquisition-to-
-quality linkage only with adequate identity coverage.
+as the preferred product-analytics adapter (or current app analytics) behind a
+normalized port; event-schema versions and instrumentation gaps; observations
+rather than causal claims; acquisition-to-quality linkage only with adequate
+identity coverage. Align with M10: PostHog observes; GrowthBook decides
+experiments.
 
 Exit: fixtures reproduce funnels, missing events are explicit, and raw health
 or person-level events never reach prompts/memory.
 
 ### M14-S03 — Feature flags and product experiments
 
-Build: flag/variant/allocation/targeting/rollback contracts; GrowthBook, PostHog,
-or existing provider adapter; exact create/change/stop actions; M10 outcome
+Build: flag/variant/allocation/targeting/rollback contracts; GrowthBook as the
+preferred flag/experiment adapter (PostHog or existing provider only when
+already the app's runtime); exact create/change/stop actions; M10 outcome
 ingestion; mandatory rollback owner and criteria.
 
 Exit: a canary creates, measures, stops, and reconciles without Lantern becoming
@@ -1236,27 +1397,29 @@ Goal: extend governed work from growth into mobile product delivery.
 ### M15-S01 — Repository and issue adapters
 
 Build: bind repositories, branches, issue projects, CI, and owners to apps;
-least-privilege GitHub issue/PR/status adapters; immutable commit/diff/review/
-check/artifact evidence; OpenSoul mapping; tightly scoped credentials.
+least-privilege GitHub issue/PR/status adapters (official API/MCP); immutable
+commit/diff/review/check/artifact evidence; Paperclip/OpenSoul mapping;
+tightly scoped credentials. No second issue tracker.
 
 Exit: a roadmap item creates and tracks an issue without code-write authority.
 
 ### M15-S02 — Sandboxed coding agents
 
-Build: ephemeral worktrees/containers with explicit tools/network/repository;
-branch-only edits, diff/size/secret/time/model limits, transcripts/artifacts;
-separate planner/implementer/reviewer; untrusted repo instructions; approval
-before external PRs until earned.
+Build: Eve worktrees plus an existing isolate (E2B or Daytona) with explicit
+tools/network/repository policy; branch-only edits, diff/size/secret/time/model
+limits, transcripts/artifacts; separate planner/implementer/reviewer; untrusted
+repo instructions; approval before external PRs until earned. Do not invent a
+bespoke sandbox platform.
 
 Exit: escape/network/secret tests fail closed, cancellation preserves audit, and
 a fixture produces a reviewable PR artifact.
 
 ### M15-S03 — Independent review/test/security gates
 
-Build: CI, coverage, static analysis, dependencies, mobile tests, and findings
-as evidence; independent review roles; deterministic required checks; targeted
-and full suites by risk; no unexplained baseline refresh; recurring-defect
-learning.
+Build: CI, coverage, static analysis (Semgrep/CodeQL/OSV), dependencies, mobile
+tests, and findings as evidence; independent review roles; deterministic
+required checks; targeted and full suites by risk; no unexplained baseline
+refresh; recurring-defect learning. LLM output alone is never a security pass.
 
 Exit: seeded defects and failing checks block promotion; flaky/infrastructure
 failures are classified and never called passes.
@@ -1277,19 +1440,23 @@ Goal: add remaining departments without isolated models or agent silos.
 
 ### M16-S01 — Support and incident intake
 
-Build: Fider/Chatwoot or existing support adapters rather than embedding;
-redacted themes/incidents/severity/evidence; drafted replies/remediation with
-approval; links to roadmap/lifecycle/release; deletion and retention policy.
+Build: in-house product-feedback intake is already the M05 path (no Fider).
+For support conversations, prefer Chatwoot or an existing support adapter
+rather than embedding a full CRM; redacted themes/incidents/severity/evidence;
+drafted replies/remediation with approval; links to roadmap/lifecycle/release;
+deletion and retention policy.
 
 Exit: a support incident starts a cross-department response without raw
 conversation data in shared memory.
 
 ### M16-S02 — Finance and unit economics
 
-Build: read-only revenue/billing inputs; separate accounting facts from growth
-estimates; reconcile model, messaging, infrastructure, store, and ad costs;
-approval thresholds and segregation for future monetary actions; confidence
-caveats.
+Build: read-only revenue/billing inputs; store proceeds already collected plus
+RevenueCat or Adapty when subscriptions are the revenue SoT; separate
+accounting facts from growth estimates; reconcile model, messaging,
+infrastructure, store, and ad costs; approval thresholds and segregation for
+future monetary actions; confidence caveats. No payments product inside
+Lantern.
 
 Exit: reports reconcile to source totals and this slice cannot move money.
 
@@ -1318,6 +1485,45 @@ Gate advancement requires a clean VPS rehearsal, restore drill, hostile scope
 tests, concurrent budget-boundary tests, reconciliation drills, and operator
 sign-off. Later gates never remove global, application, or capability stops.
 
+### G2-S00 — Production-proofing before store writes
+
+Status: **required; blocks M08 approval-gated writes and G2 closure**.
+
+Build: a dedicated live drill, not a footnote. Until every exit below passes,
+do not start approval-gated store metadata writes or claim G2.
+
+Exit:
+
+- one credentialed Eve marketing-role turn records cost and evidence on a real
+  Lantern run;
+- clean VPS / mid-turn RunWisp restart recovers without duplicating side
+  effects (see M06-S01c and eve-self-hosting notes);
+- live Payload draft → exact-digest approval → publish → public-URL evidence →
+  compensating unpublish;
+- at least one live measurement collector (GA4 or Search Console) writes the
+  shared ledger;
+- ASC and Play collectors remain explicitly fixture-only when live credentials
+  are absent—G2 must not pretend they are production-proven.
+
+### Production-proofing backlog
+
+G2 cannot close while any of these remain open. Track claim level honestly:
+designed → implemented → tested → real-service tested → end-to-end exercised →
+production proven.
+
+| Item                                          | Current claim level (as of 2026-09-06) | Blocks          |
+| --------------------------------------------- | -------------------------------------- | --------------- |
+| Credentialed Eve role turn with cost/evidence | implemented / locally compiled         | G2-S00, M08     |
+| Eve mid-turn / clean-VPS RunWisp restart      | implemented / focused tests            | G2-S00, M08     |
+| Live Payload publish + compensation           | fixture-tested                         | G2-S00, G2      |
+| Live GA4 or GSC collection into ledger        | GSC fixture-only; GA4 fixture-tested   | G2-S00, G2      |
+| ASC Analytics Reports live smoke              | fixture-tested                         | G3 honesty      |
+| Google Play Reporting / reviews live smoke    | fixture-tested                         | G3 honesty      |
+| Play Cloud Storage export live smoke          | fixture-tested                         | G3 honesty      |
+| M04-S05 object-storage artifact tier          | not started                            | M08 media, M11  |
+| Paperclip/OpenSoul production fork deployment | adapter only; pin is inspection ref    | org workspace   |
+| M07-S03 localized creative variants           | in progress                            | G2 completeness |
+
 ## Accumulating end-to-end tests
 
 1. **Third-app isolation:** the generated app cannot read, recall, spend,
@@ -1336,7 +1542,7 @@ sign-off. Later gates never remove global, application, or capability stops.
 7. **Hostile evidence:** injected instructions, secrets, personal/health data,
    and malformed content are bounded and inert.
 8. **Control-plane outage:** workers complete durable jobs while Payload or
-   OpenSoul is down; dashboards later reconcile from Lantern.
+   Paperclip/OpenSoul is down; dashboards later reconcile from Lantern.
 9. **Kill propagation:** global, app, and capability stops prevent any new
    external effect from queued or active work.
 10. **Full loop:** evidence → opportunity → campaign/experiment → reviewed asset
@@ -1354,18 +1560,38 @@ sign-off. Later gates never remove global, application, or capability stops.
 - building mobile binaries inside Lantern before the CI artifact boundary;
 - raw personal, health, support, or recipient data in Mnemon;
 - a global fully-autonomous switch. Authority is always scoped, limited,
-  observable, expiring, and reversible.
+  observable, expiring, and reversible;
+- rebuilding social, ads, or experiment-statistics engines that Postiz,
+  adport, and GrowthBook already cover;
+- adopting Crowdin/Phrase/Lokalise/Tolgee as localization SoT, archived MinIO
+  as a new object-store dependency, or AppAgent/ASO Connect as store runtimes;
+- Fider as a feedback product: integrate nothing; implement Lantern-owned
+  product-feedback intake instead (adapter cost not justified; required UX and
+  evidence shape differ).
 
 ## Immediate order
 
-M01 through M05-S01 are delivered at the levels stated above; the production
-OpenSoul fork/deployment deviation is documented in M03-S03 and live store
-credentials remain outstanding. M05-S02 is in progress: its Google Play review,
-configured first-party feedback/support, and typed competitor-claim paths are
-implemented, while data-subject operations remain. Eve adoption begins in
-M06-S01a after voice-of-customer intake produces bounded durable work; XMPP
-remains a later bridge, not a prerequisite.
+1. Finish **M07-S03** localized creative variants (Lantern remains SoT; DeepL
+   optional later as a proposal tool only).
+2. Complete **G2-S00** production-proofing: credentialed Eve turn, VPS/mid-turn
+   restart, live Payload publish/unpublish, and at least one live GA4 or GSC
+   collector write. Do not close G2 while these remain fixture-only.
+3. Deliver **M04-S05** S3-compatible artifact storage (Garage or hosted
+   S3/B2/Wasabi) before ASO screenshots and social media packages.
+4. Only then start **M08** store snapshots and approval-gated metadata writes
+   (official ASC + Play MCP; Fastlane where required; AppTweak as
+   `source_claim` intelligence).
+5. Continue M05-S02 leftovers in parallel where they do not block G2: in-house
+   product-feedback intake (not Fider), Chatwoot or existing-app support/feed
+   adapters as needed, UnifAPI researcher sensors, and live Play/feed smoke
+   tests.
+6. Next major capability after G3 prerequisites: **M09** Dittofeed (or existing
+   ESP), then **M10** GrowthBook + PostHog adapters (no in-house stats engine),
+   then **M11** official canary + Postiz, then **M12** adport + official Ads
+   MCPs.
 
-At every gate, mark delivered slices, record deviations and evidence, remove
-obsolete work instead of retaining compatibility layers, and choose the next
-largest slice that still obeys the envelope.
+The production Paperclip/OpenSoul fork deviation remains documented in
+M03-S03. XMPP remains a later bridge, not a prerequisite. At every gate, mark
+delivered slices, record deviations and evidence, remove obsolete work instead
+of retaining compatibility layers, and choose the next largest slice that still
+obeys the envelope.

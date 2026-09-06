@@ -15,7 +15,7 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 - Reusable: authenticated/public deployment mode, Better Auth email/password sessions, tasks, heartbeats, approvals, budgets, audit trails, encrypted secrets, external `DATABASE_URL`.
 - Current pin: `vendor/opensoul` at `32c1d1cbcb84bffbca39068367ef1ec33daa33c2`.
 - Upstream drift: as verified on 2026-09-03, OpenSoul is now a preconfigured Paperclip marketing distribution. The older assumed `/api/companies/:id/projects` client was removed because it no longer had verified compatibility.
-- Integration decision: the pin is an inspected reference, while Lantern owns a stable signed task anti-corruption boundary. A production deployment still requires a reviewed Lantern-maintained fork with a thin Paperclip/OpenSoul adapter. The fork may use maintained authentication, organization, task, heartbeat, and dashboard facilities, but it cannot become authoritative for Lantern runs, budgets, evidence, policies, approvals, or external actions.
+- Integration decision: **Paperclip is the company control-plane product.** The OpenSoul pin is an inspected dated distribution snapshot and Lantern-side signed-task anti-corruption boundary reference; a production Lantern-maintained Paperclip/OpenSoul fork does not yet exist. The fork may use maintained authentication, organization, task, heartbeat, and dashboard facilities, but it cannot become authoritative for Lantern runs, budgets, evidence, policies, approvals, or external actions. Do not introduce a second organization model.
 - Conflict: default quickstart favors embedded PostgreSQL/Docker, while Lantern requires external PostgreSQL and native systemd.
 - Logging observed: Pino and `pino-http`, child-process stdout/stderr callbacks,
   an activity log, and a local pretty-printed file without internal rotation.
@@ -139,9 +139,38 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 - Logging integration: Payload accepts a Pino logger instance, so the CMS uses
   Lantern's shared JSON logger and conservative document-mutation hooks.
 
+## Named first adapters (inspection targets, not runtime pins)
+
+The milestone plan names first third-party adapters for remaining slices. These
+entries are inspection targets until a dedicated slice pins an exact revision,
+license notice, and adapter boundary. Do not treat this list as executable
+dependencies.
+
+| Product                             | Role in Lantern                                                              | Inspection notes                                                                     |
+| ----------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Paperclip                           | Company control-plane product; OpenSoul pin is a dated distribution snapshot | Prefer Paperclip as the product name; do not start a second org model                |
+| Garage or hosted S3/B2/Wasabi       | M04-S05 content-addressed artifact bytes                                     | Reuse `LANTERN_BACKUP_S3_URI` pattern; do not adopt archived MinIO                   |
+| DeepL (or Google Cloud Translation) | Optional M07-S03 draft-translation proposal tool                             | Never SoT for review/publish; Crowdin/Phrase/Lokalise/Tolgee rejected as SoT         |
+| Fastlane                            | Apple metadata/screenshots/IPA where it remains the official boundary        | Pin via Gemfile/container; not a submodule                                           |
+| AppTweak                            | M08 ASO keyword/competitor `source_claim` sensor (MCP available)             | Never promote ranks to facts; DataForSEO is cheaper public-data fallback             |
+| AppFollow                           | Optional review-inbox/reply operations                                       | Owned reviews stay on official Play/ASC APIs                                         |
+| Dittofeed                           | Default M09 lifecycle journeys if no ESP exists                              | MIT; optional Compose profile; Customer.io/OneSignal/Braze if already used           |
+| GrowthBook                          | M10/M14 experiment flags and statistics                                      | Official MCP; Lantern owns decisions, not runtime flag evaluation                    |
+| PostHog                             | M10/M14 product observation, funnels, retention                              | Prefer observation SoT; do not dual-SoT with GrowthBook                              |
+| Postiz                              | M11 multi-network social execution after one-platform canary                 | Self-host; re-check license before default image; Ayrshare/Late.dev hosted fallbacks |
+| adport                              | M12 paid-media preview-first CLI/MCP                                         | Apache-2.0; start with live-exercised providers; plus official Meta/Google Ads MCPs  |
+| UnifAPI Agents                      | Researcher public-web/SEO/competitor `source_claim` sensors                  | Normalize to market claims; optional archives in object storage                      |
+| Chatwoot                            | Support / incident connector                                                 | Later adapter; not an embedded CRM                                                   |
+| Product feedback (in-house)         | M05 / M16 feedback intake                                                    | **Do not integrate Fider**; Lantern-owned contracts + Payload + evidence             |
+| E2B or Daytona                      | M15 coding-agent isolate                                                     | Eve worktrees + isolate; do not invent a sandbox platform                            |
+| Semgrep / CodeQL / OSV              | M15 security gates                                                           | Deterministic required checks                                                        |
+| RevenueCat or Adapty                | M16 subscription revenue read-only                                           | Store proceeds already collected; no payments product in Lantern                     |
+
 ## Adoption rules
 
 - Record every copied file or materially adapted concept in `THIRD_PARTY.md` before merge.
 - Preserve copyright/license notices for copied code.
 - Prefer clean-room implementation of small concepts when copying would import unnecessary runtime assumptions.
 - Upstream updates are explicit review events; no automated update may change executable prompts, permissions, or dependencies.
+- Named first adapters above become `THIRD_PARTY.md` pins only after license,
+  revision, and adapter-boundary review for the implementing slice.
