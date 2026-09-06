@@ -866,12 +866,36 @@ turn or production approval has been exercised.
 
 ### M06-S03 — Campaign and content-plan domain
 
+Status: **in progress; M06-S03a campaign coordination implemented and
+PostgreSQL-tested, reusable template boundary remains**.
+
 Build: campaign, brief, audience, content item, asset revision, distribution
 plan, target metric, calendar, and links to opportunities/hypotheses/runs/actions;
 allow public templates but not cross-app private facts.
 
 Exit: one campaign coordinates web, store, lifecycle, and social deliverables,
 each independently approvable and reconcilable.
+
+Delivered in M06-S03a: canonical campaign, brief, target metric, distribution,
+and deliverable contracts; application-scoped PostgreSQL campaign/reference/
+deliverable/mutation records; connected opportunity → hypothesis → experiment
+validation; exact asset-revision, Eve-run, and external-action provenance;
+optimistic status/link mutations with canonical request-digest replay safety;
+and derived readiness that never duplicates approval, asset, run, or action
+authority. Completion fails until every deliverable is independently
+distributed. The authenticated API exposes snapshot, create, transition, and
+deliverable-link operations, while Payload shows all channel deliverables and
+their current readiness. Disposable PostgreSQL coverage proves a single
+campaign can coordinate web, store, lifecycle, and social items with different
+readiness, detects asset drift without changing siblings, refuses cross-project
+links without partial mutation, and preserves isolation even when two
+applications reuse campaign and deliverable UUIDs.
+
+Remaining in M06-S03b: reusable campaign templates and calendar-oriented
+editing. Public templates must be placeholder-only and contain no application
+references or private facts; application templates must remain private. This
+boundary requires explicit storage/query enforcement rather than a visibility
+label applied to ordinary campaign rows.
 
 ## M07 — Owned content
 

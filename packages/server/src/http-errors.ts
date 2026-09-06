@@ -33,6 +33,9 @@ import {
   RunScheduleStateError,
   CustomerVoiceConflictError,
   CustomerVoiceItemNotFoundError,
+  CampaignConflictError,
+  CampaignNotFoundError,
+  CampaignReferenceError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 import { RunIdempotencyConflictError } from "@lantern/agent-runtime";
@@ -109,7 +112,8 @@ export function classifyHttpError(
     error instanceof RunScheduleNotFoundError ||
     error instanceof CustomerVoiceItemNotFoundError ||
     error instanceof OpportunityPlanningNotFoundError ||
-    error instanceof AssetReviewNotFoundError
+    error instanceof AssetReviewNotFoundError ||
+    error instanceof CampaignNotFoundError
   ) {
     return knownError(
       error,
@@ -136,7 +140,9 @@ export function classifyHttpError(
     error instanceof RunIdempotencyConflictError ||
     error instanceof CustomerVoiceConflictError ||
     error instanceof OpportunityPlanningConflictError ||
-    error instanceof AssetReviewConflictError
+    error instanceof AssetReviewConflictError ||
+    error instanceof CampaignConflictError ||
+    error instanceof CampaignReferenceError
   ) {
     return knownError(
       error,

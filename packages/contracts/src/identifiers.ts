@@ -21,6 +21,14 @@ export type ExperimentId = z.infer<typeof ExperimentIdSchema>;
 export const AssetIdSchema = z.uuid().brand<"AssetId">();
 export type AssetId = z.infer<typeof AssetIdSchema>;
 
+export const CampaignIdSchema = z.uuid().brand<"CampaignId">();
+export type CampaignId = z.infer<typeof CampaignIdSchema>;
+
+export const CampaignDeliverableIdSchema = z
+  .uuid()
+  .brand<"CampaignDeliverableId">();
+export type CampaignDeliverableId = z.infer<typeof CampaignDeliverableIdSchema>;
+
 export const ApprovalIdSchema = z.uuid().brand<"ApprovalId">();
 export type ApprovalId = z.infer<typeof ApprovalIdSchema>;
 

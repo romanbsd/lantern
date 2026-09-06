@@ -9,6 +9,7 @@ import {
   type ContentReviewCritique,
   type ContentReviewPolicy,
   type ContentReviewIssue,
+  type Campaign,
 } from "@lantern/contracts";
 import {
   applicationOnboardingState,
@@ -19,6 +20,7 @@ import {
 } from "@lantern/core";
 import type { Sql } from "postgres";
 import { PostgresOpportunityPlanningStore } from "./opportunity-planning-store.js";
+import { PostgresCampaignStore } from "./campaign-store.js";
 
 export type DashboardApplication = {
   id: string;
@@ -207,6 +209,7 @@ export type DashboardSnapshot = {
   pendingApprovals: readonly DashboardPendingApproval[];
   operationalAlerts: readonly DashboardOperationalAlert[];
   contentReviews: readonly DashboardContentReview[];
+  campaigns: readonly Campaign[];
   recentActivity: readonly DashboardActivity[];
 };
 
@@ -634,6 +637,9 @@ export class PostgresDashboardStore {
     const planningByApplication = await new PostgresOpportunityPlanningStore(
       this.sql,
     ).snapshots(applicationRows.map((row) => row.id));
+    const campaignsByApplication = await new PostgresCampaignStore(
+      this.sql,
+    ).snapshots(applicationRows.map((row) => row.id));
     const applications = applicationRows.map((row) =>
       mapApplication(
         row,
@@ -723,6 +729,9 @@ export class PostgresDashboardStore {
           createdAt: row.created_at.toISOString(),
         };
       }),
+      campaigns: applicationRows.flatMap(
+        (row) => campaignsByApplication.get(row.id)?.campaigns ?? [],
+      ),
       recentActivity: activityRows.map((row) => ({
         id: row.id,
         occurredAt: row.occurred_at.toISOString(),

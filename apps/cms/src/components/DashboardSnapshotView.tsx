@@ -460,6 +460,63 @@ export function DashboardSnapshotView({
       </section>
 
       <section
+        aria-labelledby="snapshot-campaigns"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-campaigns">Campaign plans</h2>
+        {snapshot.campaigns.length === 0 ? (
+          <p role="status" className="dashboard-snapshot__empty">
+            No campaign plans are available.
+          </p>
+        ) : (
+          <ol className="dashboard-snapshot__activity-list">
+            {snapshot.campaigns.map((campaign) => {
+              const application = snapshot.applications.find(
+                (item) => item.id === campaign.applicationId,
+              );
+              return (
+                <li
+                  key={campaign.id}
+                  className="dashboard-snapshot__activity-item"
+                >
+                  <header className="dashboard-snapshot__activity-header">
+                    <h3>
+                      {application?.name ?? campaign.applicationId} ·{" "}
+                      {campaign.name}
+                    </h3>
+                    <p>
+                      <strong>{campaign.status}</strong> · version{" "}
+                      {campaign.version}
+                    </p>
+                  </header>
+                  <p>{campaign.brief.objective}</p>
+                  <p className="dashboard-snapshot__muted">
+                    Audience: {campaign.brief.audience} · Opportunities:{" "}
+                    {campaign.opportunityIds.length} · Hypotheses:{" "}
+                    {campaign.hypothesisIds.length}
+                  </p>
+                  <ul className="dashboard-snapshot__list">
+                    {campaign.deliverables.map((deliverable) => (
+                      <li key={deliverable.id}>
+                        {deliverable.channel} · {deliverable.name} ·{" "}
+                        <strong>{deliverable.readiness.state}</strong>
+                        {deliverable.distribution.scheduledAt
+                          ? ` · ${formatIso(deliverable.distribution.scheduledAt)}`
+                          : ""}
+                        {deliverable.readiness.issues.length > 0
+                          ? ` — ${deliverable.readiness.issues.join("; ")}`
+                          : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
+
+      <section
         aria-labelledby="snapshot-content-reviews"
         className="dashboard-snapshot__card"
       >
