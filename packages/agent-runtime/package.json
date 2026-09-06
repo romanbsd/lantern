@@ -28,6 +28,7 @@
     "@lantern/memory": "workspace:*",
     "@lantern/models": "workspace:*",
     "@lantern/observability": "workspace:*",
+    "@lantern/product-policies": "workspace:*",
     "eve": "0.52.1",
     "pg-boss": "^12.29.0",
     "postgres": "^3.4.9",

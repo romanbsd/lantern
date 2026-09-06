@@ -76,6 +76,7 @@ import {
   type ApplicationStore,
   type AssetApprovalStore,
   AssetReviewNotFoundError,
+  AssetReviewConflictError,
   type AssetReviewStore,
   type IntegrationConnectionStore,
   RunScheduleNotFoundError,
@@ -87,7 +88,11 @@ import {
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
 import { createHash, randomUUID } from "node:crypto";
-import { knownCapabilities, schemaHash } from "@lantern/agent-runtime";
+import {
+  knownCapabilities,
+  marketingRolePackRegistry,
+  schemaHash,
+} from "@lantern/agent-runtime";
 import { validateScheduleInput } from "@lantern/core";
 import {
   contentEvidenceCitations,
@@ -1307,6 +1312,116 @@ export class OperatorCommandService {
       },
     });
     return review;
+  }
+
+  async queueAssetQualityReview(
+    rawApplicationId: string,
+    rawAssetId: string,
+    rawRequest: AssetReviewRequest,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.assetReviews || !this.runControl) {
+      throw new Error("Model asset reviews are not configured");
+    }
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const assetId = z.uuid().parse(rawAssetId);
+    const request = AssetReviewRequestSchema.parse(rawRequest);
+    const application = await this.requireApplication(applicationId);
+    if (application.status !== "active") {
+      throw new AssetReviewConflictError(
+        "Model content review requires an active application",
+      );
+    }
+    const companyId = await this.applications.companyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+    const context = await this.assetReviews.loadContext(applicationId, assetId);
+    if (!context) {
+      throw new AssetReviewNotFoundError(
+        "Asset does not exist in the requested application",
+      );
+    }
+    const subject = {
+      channel: context.asset.channel,
+      locale: request.locale,
+      title: context.asset.title,
+      content: context.asset.content,
+      callToAction: context.asset.callToAction,
+      risk: context.asset.risk,
+    } as const;
+    const citations = contentEvidenceCitations(subject);
+    const knownEvidenceIds = await this.assetReviews.knownEvidenceIds(
+      applicationId,
+      citations,
+    );
+    const evaluation = evaluateContentReview({
+      policy: context.configuration.contentReviewPolicy,
+      subject,
+      knownEvidenceIds,
+    });
+    if (evaluation.verdict !== "passed") {
+      throw new AssetReviewConflictError(
+        "Deterministic content review must pass before model critique",
+      );
+    }
+    const modelEvidenceIds = await this.assetReviews.modelEvidenceIds(
+      applicationId,
+      evaluation.citedEvidenceIds,
+    );
+    if (evaluation.citedEvidenceIds.some((id) => !modelEvidenceIds.has(id))) {
+      throw new AssetReviewConflictError(
+        "Content cites evidence that is not available to the model reviewer",
+      );
+    }
+    const role =
+      marketingRolePackRegistry.requireCapability("marketing.quality");
+    const run = await this.runControl.create({
+      companyId,
+      applicationId,
+      role: role.id,
+      roleRevision: role.revision,
+      capability: "marketing.quality",
+      input: {
+        requestId: request.requestId,
+        assetId,
+        contentSha256: context.asset.contentSha256,
+        policyRevision: evaluation.policyRevision,
+        locale: request.locale,
+        policy: evaluation.policy,
+        asset: {
+          channel: context.asset.channel,
+          title: context.asset.title,
+          content: context.asset.content,
+          callToAction: context.asset.callToAction,
+          risk: context.asset.risk,
+        },
+        deterministicIssues: evaluation.issues,
+        evidenceIds: evaluation.citedEvidenceIds,
+      },
+      recipient: "worker",
+      idempotencyKey: `asset-quality:${assetId}:${request.requestId}`,
+      requestedBy: { kind: "human", id: actorId },
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.audit({
+      eventType: "asset.model_review.queued",
+      message: "Independent model content review queued",
+      companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        assetId,
+        requestId: request.requestId,
+        contentSha256: context.asset.contentSha256,
+        policyRevision: evaluation.policyRevision,
+        evidenceIds: evaluation.citedEvidenceIds,
+        roleRevision: role.revision,
+      },
+    });
+    return run;
   }
 }
 

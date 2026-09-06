@@ -386,6 +386,7 @@ function sampleResult(): AgentResult {
         },
       ],
     },
+    contentReviewCritique: null,
   };
 }
 

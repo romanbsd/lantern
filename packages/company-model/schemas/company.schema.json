@@ -655,7 +655,8 @@
         "delegationCandidates",
         "memoryCitations",
         "memoryCandidates",
-        "lifecycleCandidates"
+        "lifecycleCandidates",
+        "contentReviewCritique"
       ],
       "properties": {
         "summary": { "type": "string", "minLength": 1, "maxLength": 10000 },
@@ -937,6 +938,88 @@
               }
             }
           }
+        },
+        "contentReviewCritique": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "assetId",
+                "contentSha256",
+                "policyRevision",
+                "locale",
+                "verdict",
+                "summary",
+                "confidence",
+                "findings"
+              ],
+              "properties": {
+                "assetId": { "$ref": "#/$defs/Uuid" },
+                "contentSha256": { "$ref": "#/$defs/Sha256" },
+                "policyRevision": { "$ref": "#/$defs/Sha256" },
+                "locale": { "type": "string", "minLength": 2, "maxLength": 35 },
+                "verdict": { "enum": ["passed", "failed", "escalated"] },
+                "summary": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 10000
+                },
+                "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+                "findings": {
+                  "type": "array",
+                  "maxItems": 200,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "category",
+                      "severity",
+                      "field",
+                      "message",
+                      "evidenceIds"
+                    ],
+                    "properties": {
+                      "category": {
+                        "enum": [
+                          "evidence",
+                          "brand",
+                          "platform",
+                          "compliance",
+                          "quality"
+                        ]
+                      },
+                      "severity": {
+                        "enum": ["error", "warning", "suggestion"]
+                      },
+                      "field": {
+                        "enum": [
+                          "title",
+                          "content",
+                          "callToAction",
+                          "locale",
+                          "risk",
+                          "general"
+                        ]
+                      },
+                      "message": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "uniqueItems": true,
+                        "items": { "$ref": "#/$defs/Uuid" }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            { "type": "null" }
+          ]
         }
       }
     },

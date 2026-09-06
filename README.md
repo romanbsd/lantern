@@ -221,6 +221,9 @@ recent audit activity from Lantern PostgreSQL through
 `LANTERN_DATABASE_URL`; Payload PostgreSQL stores its users and authored
 content. The supplied Compose topology provisions this as the SELECT-only
 `lantern_dashboard` role.
+The dashboard also shows the append-only content-review timeline, including
+deterministic issues, Eve critique provenance, stale content/policy markers,
+and exact reviewed/current policy snapshots.
 Evidence-backed agent research is materialized into the same lifecycle view as
 deterministic observation, opportunity, and hypothesis records; agents cannot
 create experiments or declare outcomes.
@@ -250,6 +253,16 @@ Lantern's private service URL. During rotation, put the replacement in the CMS
 and server current-secret setting; the server may temporarily accept the old
 value via `LANTERN_CMS_COMMAND_PREVIOUS_SECRET`. Remove it after all CMS
 instances have restarted.
+
+Queue an independent quality/compliance review with
+`POST /api/applications/:applicationId/assets/:assetId/reviews/queue` and a
+body of `{ "requestId": "<uuid>", "locale": "en" }`. Lantern queues the
+review only when deterministic checks pass, binds it to the current content and
+policy digests, and rechecks both when the Eve result returns. Configure which
+risk levels additionally require this model verdict with
+`contentReviewPolicy.modelReviewRequiredFor` (default: `["high"]`). A model
+failure or escalation blocks approval; model output cannot override a
+deterministic failure.
 
 OpenSoul task ingress uses a separate expiring HMAC boundary. Configure the
 same `LANTERN_OPENSOUL_SIGNING_SECRET` and

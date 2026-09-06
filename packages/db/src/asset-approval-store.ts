@@ -33,6 +33,8 @@ export class AssetApprovalPolicyError extends Error {
     readonly requiredReviewers: number | null,
     readonly passingReviewers: number,
     readonly policyRevision: string,
+    readonly modelReviewRequired = false,
+    readonly passingModelReview = false,
   ) {
     super(message);
   }
@@ -111,10 +113,18 @@ export class PostgresAssetApprovalStore implements AssetApprovalStore {
           );
         }
         const requiredReviewers = policy.requiredReviewers[context.risk];
-        const counts = await transaction<Array<{ passing_reviewers: string }>>`
-          SELECT COUNT(*)::text AS passing_reviewers
+        const counts = await transaction<
+          Array<{
+            passing_reviewers: string;
+            passing_model_review: boolean;
+          }>
+        >`
+          SELECT COUNT(*) FILTER (WHERE verdict = 'passed')::text AS passing_reviewers,
+                 COALESCE(bool_or(review_kind = 'model' AND verdict = 'passed'), false)
+                   AS passing_model_review
             FROM (
-              SELECT DISTINCT ON (r.reviewer_id) r.reviewer_id, r.verdict
+              SELECT DISTINCT ON (r.reviewer_id) r.reviewer_id, r.verdict,
+                     r.review_kind
                 FROM asset_reviews r
                 JOIN asset_revisions ar
                   ON ar.application_id = r.application_id AND ar.id = r.asset_revision_id
@@ -125,15 +135,25 @@ export class PostgresAssetApprovalStore implements AssetApprovalStore {
                  AND r.reviewer_id <> ${context.author_id}
                ORDER BY r.reviewer_id, r.created_at DESC, r.id DESC
             ) latest_reviews
-           WHERE latest_reviews.verdict = 'passed'
         `;
         const passingReviewers = Number(counts[0]?.passing_reviewers ?? "0");
-        if (passingReviewers < requiredReviewers) {
+        const modelReviewRequired = policy.modelReviewRequiredFor.includes(
+          context.risk,
+        );
+        const passingModelReview = counts[0]?.passing_model_review === true;
+        if (
+          passingReviewers < requiredReviewers ||
+          (modelReviewRequired && !passingModelReview)
+        ) {
           throw new AssetApprovalPolicyError(
-            "Asset approval requires passing independent content reviews for the current content and policy",
+            modelReviewRequired && !passingModelReview
+              ? "Asset approval requires a passing model review for the current content and policy"
+              : "Asset approval requires passing independent content reviews for the current content and policy",
             requiredReviewers,
             passingReviewers,
             policyRevision,
+            modelReviewRequired,
+            passingModelReview,
           );
         }
       }

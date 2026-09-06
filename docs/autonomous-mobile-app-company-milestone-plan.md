@@ -825,8 +825,8 @@ production-proven autonomy.
 
 ### M06-S02 — Review and compliance workflow
 
-Status: **in progress; deterministic policy and approval gate implemented and
-PostgreSQL-tested, independent Eve critique remains**.
+Status: **implemented and PostgreSQL-tested; real-model and production exercise
+remain**.
 
 Build: configurable brand voice, prohibited claims, disclaimers, citations,
 locale and platform constraints; deterministic checks before model critique;
@@ -846,11 +846,23 @@ only each distinct reviewer's latest passing verdict for the asset's exact
 current content digest and current policy revision. Prohibited-risk assets fail closed. Unit, HTTP, schema,
 and real-PostgreSQL tests cover these boundaries.
 
-Remaining in M06-S02b: route quality/compliance Eve role output through a typed
-critique contract, preserve its model/evidence provenance beside deterministic
-issues, define when a model review is additionally required, and surface the
-review timeline and exact policy diff in Payload. Model critique may add a
-failure or escalation but may never override a deterministic failure.
+Delivered in M06-S02b: an authenticated queue endpoint creates an exact
+asset/content/policy/locale-bound `marketing.quality` run only after the
+deterministic evaluator passes; cited application evidence is explicitly
+hydrated into the bounded Eve prompt; the generated `AgentResult` contract owns
+a typed quality/compliance critique; and the worker rejects missing revisions,
+binding drift, invented evidence, contradictory pass/error output, and any
+side-effect proposal. Application-known evidence is separately filtered through
+the model-readable sensitivity and lifecycle boundary. Completion re-reads
+current state and re-runs the
+deterministic evaluator before appending a model review with run, response,
+model, role-revision, and critique provenance. Escalation is stored as failure.
+`modelReviewRequiredFor` configures the risk levels that require a latest
+passing model verdict in addition to the distinct-reviewer threshold. Payload
+shows the review timeline, stale/current content and policy markers, findings,
+and exact reviewed/current policy snapshots. Unit, HTTP, UI, schema, migration,
+and disposable PostgreSQL tests cover these boundaries. No credentialed Eve
+turn or production approval has been exercised.
 
 ### M06-S03 — Campaign and content-plan domain
 

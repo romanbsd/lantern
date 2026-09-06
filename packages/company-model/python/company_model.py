@@ -245,6 +245,7 @@ class AgentResult(TypedDict, total=False):
     memoryCitations: Required[list[Uuid]]
     memoryCandidates: Required[list[dict[str, JsonValue]]]
     lifecycleCandidates: Required[dict[str, JsonValue]]
+    contentReviewCritique: Required[dict[str, JsonValue] | None]
 
 class MemoryRecord(TypedDict, total=False):
     id: Required[Uuid]

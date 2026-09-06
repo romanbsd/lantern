@@ -30,5 +30,23 @@ export function createAssetReviewsRouter(
     },
   );
 
+  router.post<{ applicationId: string; assetId: string }>(
+    "/:assetId/reviews/queue",
+    async (request, response) => {
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      );
+      const assetId = z.uuid().parse(request.params.assetId);
+      const reviewRequest = AssetReviewRequestSchema.parse(request.body);
+      const run = await commands.queueAssetQualityReview(
+        applicationId,
+        assetId,
+        reviewRequest,
+        operatorFrom(response).id,
+      );
+      response.status(202).json({ run });
+    },
+  );
+
   return router;
 }

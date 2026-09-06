@@ -1246,7 +1246,7 @@ message users, modify a store listing, or release software.
 Asset approval is now a two-layer decision. The application configuration owns
 a product-neutral `contentReviewPolicy`; Spore can therefore require its health
 claim/disclaimer rules without placing microdosing logic in the runtime. The
-deterministic evaluator runs before any future Eve critique and produces stable
+deterministic evaluator runs before an Eve critique and produces stable
 issue fingerprints from prohibited claims and phrases, required brand language
 and disclaimers, channel/locale length rules, prohibited risk, and inline
 `[evidence:<uuid>]` citations. Citation lookup is constrained to the asset's
@@ -1265,10 +1265,15 @@ flowchart LR
   asset[Exact asset content SHA] --> rules[Deterministic evaluator]
   evidence[(Application evidence)] --> rules
   hash --> rules
-  rules --> revision[(Immutable asset revision)]
-  rules --> review[(Append-only review + issues)]
+  rules -->|pass| eve[Eve quality/compliance editor]
+  eve --> binding{Re-read content + policy<br/>re-run deterministic rules}
+  binding -->|exact match| revision[(Immutable asset revision)]
+  binding -->|stale or invalid| stop[Fail run without review]
+  rules --> review[(Append-only deterministic review)]
+  revision --> modelReview[(Append-only model review<br/>run/model/evidence provenance)]
   revision --> review
   review --> threshold{Latest verdict per reviewer\nfor content + policy}
+  modelReview --> threshold
   threshold -->|insufficient| blocked[Approval fails closed]
   threshold -->|satisfied| approve[Approval may resolve]
   approve --> publish[Existing publication gate]
@@ -1279,11 +1284,27 @@ and current application configuration. It counts only each distinct reviewer's
 latest passing verdict matching both the current content SHA and current policy revision. A later failed review revokes that reviewer's earlier pass. Editing the
 asset or changing policy therefore invalidates prior readiness without mutating
 history. A prohibited-risk asset is unapprovable regardless of review count.
+For risk levels listed in `contentReviewPolicy.modelReviewRequiredFor`, the
+threshold also requires the quality/compliance editor's latest verdict for the
+exact content and policy to pass. Its stable reviewer identity prevents role
+upgrades from being counted as multiple independent reviewers.
 
-The current slice is deliberately deterministic. The next review slice adds the
-Eve quality/compliance editor as a typed, provenance-bearing second layer and a
-Payload review timeline. Model critique can make a decision stricter or request
-human judgment; it cannot waive deterministic rules or manufacture evidence.
+`POST /api/applications/:applicationId/assets/:assetId/reviews/queue` is the
+specialized model-review intake. It snapshots the exact content and canonical
+policy revision into the run and queues the immutable Eve role revision. The
+quality result contract is side-effect-free: it cannot propose external
+actions, delegation, memory retention, or lifecycle materialization. It may
+pass, fail, or escalate a deterministic pass; escalation persists as a failed
+review, and it can never waive deterministic issues. Before persistence, the
+worker verifies every finding citation was in the queued application scope,
+rejects confidential or lifecycle-inactive evidence that is not model-readable,
+re-reads the asset and configuration, and repeats deterministic evaluation.
+
+Payload reads the append-only timeline as a projection. Each entry identifies
+the reviewer, run, model, exact content and policy digests, model findings, and
+whether content or policy has since changed. When policy changed, the dashboard
+renders both complete policy snapshots so an operator can inspect the exact
+decision-basis difference. Payload remains read-only for this projection.
 
 ## Authentication and secrets
 

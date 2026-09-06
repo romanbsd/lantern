@@ -204,6 +204,7 @@ const snapshot: DashboardSnapshot = {
     },
   ],
   operationalAlerts: [],
+  contentReviews: [],
   recentActivity: [],
 };
 
@@ -1026,6 +1027,7 @@ describe("DashboardCommands", () => {
             disclaimerRules: [],
             channelRules: [],
             requiredReviewers: { low: 1, medium: 1, high: 2 },
+            modelReviewRequiredFor: ["high"],
           },
           platforms: [],
           packageIdentifiers: {

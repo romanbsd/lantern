@@ -95,6 +95,8 @@ export function classifyHttpError(
         requiredReviewers: error.requiredReviewers,
         passingReviewers: error.passingReviewers,
         policyRevision: error.policyRevision,
+        modelReviewRequired: error.modelReviewRequired,
+        passingModelReview: error.passingModelReview,
       },
     };
   }
