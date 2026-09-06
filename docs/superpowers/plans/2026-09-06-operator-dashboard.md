@@ -185,12 +185,19 @@ export type AttentionKind =
 
 export type AttentionItem = {
   id: string;
-  applicationId: string;
+  applicationId: string | null; // null only for genuine fleet-scoped alerts
   applicationName: string;
   kind: AttentionKind;
   severity: "critical" | "error" | "warning" | "info";
   title: string;
   href: string;
+  occurredAt: string;
+};
+
+export type DeadLetteredProjection = {
+  applicationId: string;
+  applicationName: string;
+  count: number;
   occurredAt: string;
 };
 
@@ -238,6 +245,11 @@ export type ApplicationCard = {
 
 `href` values must match the spec: `/approvals` for approvals; `/applications/:id` for failed work / alerts / dead letters; `/applications/:id/measurement` for collections; `/applications/:id/campaigns` for blocked deliverables; `/applications/:id/listing` for listing proposals; `/applications/:id/setup` for `valid` drafts; `/applications/:id/learning` for `product_feedback`. Fleet-scoped alerts (`applicationId == null`) use `/agents`.
 
+Dead-letter attention is supplied as application-scoped projection rows, not a
+portfolio total. Never invent an application scope: unscoped infrastructure
+dead letters remain operational telemetry until the dashboard has a truthful
+system-level destination.
+
 Product feedback attention (one row per matching submission, kind `product_feedback`): `lifecycle === "active"` and (`status === "new"` or (`priority` is `high` or `urgent` and `status` is `new` or `considering`)). Exclude `resolved`, `dismissed`, `planned`, and redacted/deleted lifecycle. Do not emit two rows for the same id.
 
 `strip.attentionCount` **must** be `attention.length`.
@@ -254,7 +266,7 @@ it("does not count a healthy collection as attention", () => {
     operationalAlerts: [],
     campaigns: [],
     storeListingProposals: [],
-    deadLetteredProjections: 0,
+    deadLetteredProjections: [],
   });
   expect(items.filter((item) => item.kind === "collection")).toEqual([]);
 });

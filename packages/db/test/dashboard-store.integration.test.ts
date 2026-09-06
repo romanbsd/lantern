@@ -327,6 +327,43 @@ if (!databaseUrl) {
     ]);
   });
 
+  it("assembles the bounded operator portfolio read model from PostgreSQL", async () => {
+    const store = new PostgresDashboardStore(sql);
+
+    const home = await store.portfolioHome();
+    const cards = await store.applicationCards();
+
+    expect(home.strip).toEqual({
+      attentionCount: 3,
+      pendingApprovals: 1,
+      spentMicros: "1500000",
+      monthlyLimitMicros: "10000000",
+      criticalAlerts: 0,
+    });
+    expect(new Set(home.attention.map((item) => item.kind))).toEqual(
+      new Set(["approval", "alert", "failed_work"]),
+    );
+    expect(
+      home.attention.every((item) => item.applicationId === applicationId),
+    ).toBe(true);
+    expect(home.charts.spendByApplication).toEqual([
+      {
+        applicationId,
+        name: "Spore",
+        spentMicros: "1500000",
+        reservedMicros: "250000",
+        remainingMicros: "8250000",
+      },
+    ]);
+    expect(cards).toEqual([
+      expect.objectContaining({
+        id: applicationId,
+        attentionCount: 3,
+        latestLearning: "Activation improved without harming retention.",
+      }),
+    ]);
+  });
+
   it("routes primary and additional hosts from the active application profile", async () => {
     const store = new PostgresDashboardStore(sql);
     await expect(
