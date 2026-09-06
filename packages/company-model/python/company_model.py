@@ -244,6 +244,7 @@ class AgentResult(TypedDict, total=False):
     delegationCandidates: Required[list[dict[str, JsonValue]]]
     memoryCitations: Required[list[Uuid]]
     memoryCandidates: Required[list[dict[str, JsonValue]]]
+    memoryLinks: NotRequired[list[dict[str, JsonValue]]]
     lifecycleCandidates: Required[dict[str, JsonValue]]
     contentReviewCritique: Required[dict[str, JsonValue] | None]
 

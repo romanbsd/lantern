@@ -1,4 +1,12 @@
 import type { MemoryRecord } from "@lantern/company-model";
+import type {
+  EdgeType,
+  RecallHit,
+  RecallIntent,
+  RecallSignals,
+} from "@lantern/mnemon";
+
+export type MemoryRecallIntent = RecallIntent;
 
 export type MemoryRecallQuery = {
   companyId: string;
@@ -12,6 +20,36 @@ export type MemoryRecallQuery = {
   limit?: number;
   /** Natural-language ranking query. PostgreSQL ignores it; derived indexes use it. */
   text?: string;
+  /** Mnemon intent override. Omitted when the derived index should classify the query. */
+  intent?: MemoryRecallIntent;
+  /** Walk Mnemon neighbors from IDs already authorized for this run. */
+  fromIds?: readonly string[];
+};
+
+export type DerivedRecallHit = {
+  id: string;
+  score: number;
+  intent: MemoryRecallIntent;
+  matchedVia: RecallHit["matchedVia"];
+  signals: RecallSignals;
+};
+
+export type RecalledMemory = MemoryRecord & {
+  recall?: {
+    score: number;
+    intent: MemoryRecallIntent;
+    matchedVia: RecallHit["matchedVia"];
+    signals: RecallSignals;
+  };
+};
+
+export type MemoryLinkRequest = {
+  companyId: string;
+  applicationId: string | null;
+  sourceId: string;
+  targetId: string;
+  edgeType: EdgeType;
+  weight?: number;
 };
 
 export type MemoryReflection = {
@@ -28,7 +66,13 @@ export type MemoryRebuildReport = {
 
 export interface CompanyMemory {
   retain(record: MemoryRecord): Promise<MemoryRecord>;
-  recall(query: MemoryRecallQuery): Promise<readonly MemoryRecord[]>;
+  recall(query: MemoryRecallQuery): Promise<readonly RecalledMemory[]>;
+  link(request: MemoryLinkRequest): Promise<void>;
+  /** Re-authorize candidate IDs against current canonical rows and policy. */
+  hydrate(
+    ids: readonly string[],
+    query: MemoryRecallQuery,
+  ): Promise<readonly MemoryRecord[]>;
   reflect(
     question: string,
     query: MemoryRecallQuery,
@@ -52,9 +96,8 @@ export interface DerivedMemoryBackend {
     scope: { companyId: string; applicationId: string | null },
     records: readonly MemoryRecord[],
   ): Promise<void>;
-  recall(
-    query: MemoryRecallQuery & { text: string },
-  ): Promise<readonly string[]>;
+  recall(query: MemoryRecallQuery): Promise<readonly DerivedRecallHit[]>;
+  link(request: MemoryLinkRequest): Promise<void>;
   reflect(question: string, records: readonly MemoryRecord[]): Promise<string>;
   health(): Promise<{ ready: boolean; degraded?: boolean; reason?: string }>;
   inspect(scope: {

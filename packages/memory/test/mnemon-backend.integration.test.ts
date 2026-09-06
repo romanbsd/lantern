@@ -159,7 +159,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
         text: "concise onboarding",
         limit: 10,
       }),
-    ).resolves.toEqual([current.id]);
+    ).resolves.toEqual([expect.objectContaining({ id: current.id })]);
   });
 
   it("falls back to keyword indexing when an embedding provider is unavailable", async () => {
@@ -183,7 +183,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
       await degraded.index(record);
       await expect(
         degraded.recall({ companyId, applicationId, text: "onboarding" }),
-      ).resolves.toEqual([record.id]);
+      ).resolves.toEqual([expect.objectContaining({ id: record.id })]);
       await expect(degraded.health()).resolves.toMatchObject({
         ready: true,
         degraded: true,
@@ -227,13 +227,12 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     );
     await memory.rebuild({ companyId, applicationId });
     await drainAll(projector);
-    await expect(
-      backend.recall({
-        companyId,
-        applicationId,
-        text: "authoritative onboarding",
-      }),
-    ).resolves.toContain(record.id);
+    const recovered = await backend.recall({
+      companyId,
+      applicationId,
+      text: "authoritative onboarding",
+    });
+    expect(recovered.map((hit) => hit.id)).toContain(record.id);
   });
 
   async function activeRows(id: string) {

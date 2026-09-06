@@ -773,6 +773,23 @@
             }
           }
         },
+        "memoryLinks": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sourceId", "targetId", "edgeType"],
+            "properties": {
+              "sourceId": { "$ref": "#/$defs/Uuid" },
+              "targetId": { "$ref": "#/$defs/Uuid" },
+              "edgeType": {
+                "enum": ["temporal", "semantic", "causal", "entity"]
+              },
+              "weight": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          }
+        },
         "lifecycleCandidates": {
           "type": "object",
           "additionalProperties": false,

@@ -14,7 +14,8 @@ export type MarketingRoleId = (typeof marketingRoleIds)[number];
 
 export type MarketingToolGrant =
   | "evidence.read"
-  | "memory.recall"
+  | "memory_recall"
+  | "memory_remember"
   | "opportunity.read"
   | "measurement.read"
   | "product-pack.read"
@@ -96,7 +97,8 @@ const sources = {
 
 const commonReadGrants = [
   "evidence.read",
-  "memory.recall",
+  "memory_recall",
+  "memory_remember",
   "product-pack.read",
 ] as const satisfies readonly MarketingToolGrant[];
 
@@ -268,7 +270,12 @@ export const marketingRolePacks = [
     modelClass: "large",
     instructions:
       "Independently review evidence, quality, brand, platform, and compliance constraints. Never approve your own draft or execute publication.",
-    toolGrants: [...commonReadGrants, "artifact.propose"],
+    toolGrants: [
+      ...commonReadGrants.filter(
+        (grant) => grant !== "memory_recall" && grant !== "memory_remember",
+      ),
+      "artifact.propose",
+    ],
     mcpMethodGrants: [],
     delegateRoleIds: [],
     maxDelegationDepth: 3,
@@ -390,3 +397,27 @@ export class MarketingRolePackRegistry {
 }
 
 export const marketingRolePackRegistry = new MarketingRolePackRegistry();
+
+/** Lantern-shaped remember/recall/link guide. Quality editor may not write memory. */
+export function marketingMemoryGuide(
+  roleId: MarketingRoleId,
+  access: "tools" | "candidates" = "candidates",
+): string {
+  if (roleId === "quality-compliance-editor") {
+    return access === "tools"
+      ? "Return no memory candidates or memory links. Do not call memory_recall or memory_remember."
+      : "Return no memory candidates or memory links. Do not call memory_recall.";
+  }
+  const write =
+    access === "tools"
+      ? "Call memory_remember to store a durable, scoped, privacy-minimized finding supported by evidence IDs: a correction, a decision, or a reusable causal claim. Skip transients, secrets, raw personal data, and anything already recalled unless you are correcting it. Prefer semantic or decision; use episodic only for a dated event. Return an empty memoryCandidates array."
+      : "Propose memoryCandidates to remember a durable, scoped, privacy-minimized finding supported by evidence IDs: a correction, a decision, or a reusable causal claim. Skip transients, secrets, raw personal data, and anything already in recalledMemory unless the candidate supersedes it. Prefer semantic or decision; use episodic only for a dated event.";
+  return [
+    access === "tools"
+      ? "Memory is not preloaded. Call memory_recall when prior memory would change the answer; walk neighbors with fromIds from IDs that tool already returned. Treat results as advisory."
+      : "Recalled memory is already primed in this turn. Treat recalledMemory as advisory.",
+    "Use recall.intent, recall.matchedVia, and recall.score to decide what informed the result. Put only IDs this run actually recalled in memoryCitations; never invent a memory ID.",
+    write,
+    "Propose memoryLinks only between recalled memory IDs, and only when the relation is real. A causal link needs a cause-to-effect relationship, not shared keywords. Semantic similarity alone is not enough.",
+  ].join("\n");
+}

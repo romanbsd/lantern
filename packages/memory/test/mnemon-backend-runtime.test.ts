@@ -9,6 +9,7 @@ import {
 
 const mocks = vi.hoisted(() => {
   class EmbeddingError extends Error {}
+  class NotFoundError extends Error {}
   const poolQuery = vi.fn(async () => ({ rows: [{ ok: 1 }] }));
   const poolEnd = vi.fn(async () => undefined);
   const clients: Array<{
@@ -18,16 +19,20 @@ const mocks = vi.hoisted(() => {
     upsert: ReturnType<typeof vi.fn>;
     forget: ReturnType<typeof vi.fn>;
     recall: ReturnType<typeof vi.fn>;
+    related: ReturnType<typeof vi.fn>;
+    link: ReturnType<typeof vi.fn>;
     list: ReturnType<typeof vi.fn>;
     status: ReturnType<typeof vi.fn>;
     close: ReturnType<typeof vi.fn>;
   }> = [];
   return {
     EmbeddingError,
+    NotFoundError,
     poolQuery,
     poolEnd,
     clients,
     failEmbedding: false,
+    notFoundId: null as string | null,
     listedIds: ["99999999-9999-4999-8999-999999999999"],
     healthError: undefined as Error | undefined,
   };
@@ -35,6 +40,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("@lantern/mnemon", () => ({
   MnemonEmbeddingError: mocks.EmbeddingError,
+  MnemonNotFoundError: mocks.NotFoundError,
   HttpEmbeddingProvider: class {
     readonly model = "configured";
     readonly dimensions = 8;
@@ -53,6 +59,19 @@ vi.mock("@lantern/mnemon", () => ({
           return { id: input.id };
         }),
         forget: vi.fn(async (id: string) => ({ id, forgotten: true })),
+        related: vi.fn(async (id: string) => {
+          if (mocks.notFoundId && id === mocks.notFoundId) {
+            throw new mocks.NotFoundError(`insight ${id} not found`);
+          }
+          return [
+            {
+              id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              depth: 1,
+              viaEdgeType: "causal",
+            },
+            { id, depth: 0 },
+          ];
+        }),
         recall: vi.fn(async () => {
           if (embedding && mocks.failEmbedding) {
             throw new mocks.EmbeddingError("embedding offline");
@@ -63,6 +82,7 @@ vi.mock("@lantern/mnemon", () => ({
               : [hit("shared"), hit("77777777-7777-4777-8777-777777777777")],
           };
         }),
+        link: vi.fn(async () => undefined),
         list: vi.fn(async () => mocks.listedIds.map((id) => ({ id }))),
         status: vi.fn(async () => ({ insights: 1 })),
         close: vi.fn(async () => undefined),
@@ -82,6 +102,7 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
   beforeEach(() => {
     mocks.clients.length = 0;
     mocks.failEmbedding = false;
+    mocks.notFoundId = null;
     mocks.listedIds = ["99999999-9999-4999-8999-999999999999"];
     mocks.poolQuery.mockReset().mockResolvedValue({ rows: [{ ok: 1 }] });
     mocks.poolEnd.mockReset().mockResolvedValue(undefined);
@@ -135,12 +156,13 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
         applicationId,
         includeCompanyMemory: true,
         text: "onboarding",
+        intent: "WHY",
         limit: 3,
       }),
     ).resolves.toEqual([
-      "99999999-9999-4999-8999-999999999999",
-      "shared",
-      "77777777-7777-4777-8777-777777777777",
+      derivedHit("99999999-9999-4999-8999-999999999999"),
+      derivedHit("shared"),
+      derivedHit("77777777-7777-4777-8777-777777777777"),
     ]);
     expect(mocks.clients.map((client) => client.namespace)).toEqual([
       `company:${companyId}:application:${applicationId}`,
@@ -150,10 +172,105 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
       query: "onboarding",
       limit: 3,
       source: "lantern-memory",
+      intent: "WHY",
     });
     await expect(
       backend.recall({ companyId, applicationId, text: " " }),
     ).rejects.toThrow(/query is required/);
+    await backend.close();
+  });
+
+  it("walks authorized graph neighbors and merges them into ranked recall", async () => {
+    const backend = new MnemonDerivedMemoryBackend({
+      pool,
+      logger,
+    });
+    const fromId = "99999999-9999-4999-8999-999999999999";
+    await expect(
+      backend.recall({
+        companyId,
+        applicationId,
+        text: "why did activation drop?",
+        intent: "WHY",
+        fromIds: [fromId],
+        limit: 5,
+      }),
+    ).resolves.toEqual([
+      derivedHit("99999999-9999-4999-8999-999999999999"),
+      derivedHit("shared"),
+      {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        score: 0.5,
+        intent: "WHY",
+        matchedVia: "causal",
+        signals: { keyword: 0, entity: 0, similarity: 0, graph: 1 },
+      },
+    ]);
+    expect(mocks.clients[0]?.related).toHaveBeenCalledWith(fromId, {
+      maxDepth: 2,
+      limit: 5,
+      edgeType: "causal",
+    });
+    await backend.close();
+  });
+
+  it("skips neighbor anchors that are not yet in the derived index", async () => {
+    const backend = new MnemonDerivedMemoryBackend({
+      pool,
+      logger,
+    });
+    const indexed = "66666666-6666-4666-8666-666666666666";
+    const missing = "77777777-7777-4777-8777-777777777777";
+    mocks.notFoundId = missing;
+    await expect(
+      backend.recall({
+        companyId,
+        applicationId,
+        fromIds: [missing, indexed],
+        intent: "WHY",
+        limit: 5,
+      }),
+    ).resolves.toEqual([
+      {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        score: 0.5,
+        intent: "WHY",
+        matchedVia: "causal",
+        signals: { keyword: 0, entity: 0, similarity: 0, graph: 1 },
+      },
+    ]);
+    expect(mocks.clients[0]?.related).toHaveBeenCalledWith(missing, {
+      maxDepth: 2,
+      limit: 5,
+      edgeType: "causal",
+    });
+    await backend.close();
+  });
+
+  it("applies scoped links through the Mnemon protocol", async () => {
+    const backend = new MnemonDerivedMemoryBackend({
+      pool,
+      logger,
+    });
+    const sourceId = "99999999-9999-4999-8999-999999999999";
+    const targetId = "77777777-7777-4777-8777-777777777777";
+    await backend.link({
+      companyId,
+      applicationId,
+      sourceId,
+      targetId,
+      edgeType: "causal",
+      weight: 0.8,
+    });
+    expect(mocks.clients[0]?.namespace).toBe(
+      `company:${companyId}:application:${applicationId}`,
+    );
+    expect(mocks.clients[0]?.link).toHaveBeenCalledWith({
+      sourceId,
+      targetId,
+      edgeType: "causal",
+      weight: 0.8,
+    });
     await backend.close();
   });
 
@@ -257,7 +374,23 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
 });
 
 function hit(id: string) {
-  return { insight: { id } };
+  return {
+    insight: { id },
+    score: 0.8,
+    intent: "GENERAL" as const,
+    matchedVia: "hybrid" as const,
+    signals: { keyword: 1, entity: 0, similarity: 0, graph: 0 },
+  };
+}
+
+function derivedHit(id: string) {
+  return {
+    id,
+    score: 0.8,
+    intent: "GENERAL",
+    matchedVia: "hybrid",
+    signals: { keyword: 1, entity: 0, similarity: 0, graph: 0 },
+  };
 }
 
 function memoryRecord(): MemoryRecord {

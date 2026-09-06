@@ -86,6 +86,16 @@ export class PostgresEveRunBindingStore {
     return rows[0] ? mapBinding(rows[0]) : null;
   }
 
+  async getBySessionId(sessionId: string): Promise<EveRunBinding | null> {
+    const rows = await this.sql<BindingRow[]>`
+      SELECT * FROM eve_run_bindings
+       WHERE session_id = ${sessionId}
+       ORDER BY updated_at DESC
+       LIMIT 1
+    `;
+    return rows[0] ? mapBinding(rows[0]) : null;
+  }
+
   async attachSession(
     applicationId: string,
     runId: string,

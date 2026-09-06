@@ -2,15 +2,23 @@ import type { MemoryRecord } from "@lantern/company-model";
 import {
   HttpEmbeddingProvider,
   MnemonEmbeddingError,
+  MnemonNotFoundError,
   createMnemon,
+  type EdgeType,
   type EmbeddingProtocol,
   type EmbeddingProvider,
   type ManagedInsightInput,
   type Mnemon,
+  type RelatedInsight,
 } from "@lantern/mnemon";
 import { normalizeError, type LanternLogger } from "@lantern/observability";
 import type { Pool } from "pg";
-import type { DerivedMemoryBackend, MemoryRecallQuery } from "./types.js";
+import type {
+  DerivedMemoryBackend,
+  DerivedRecallHit,
+  MemoryLinkRequest,
+  MemoryRecallQuery,
+} from "./types.js";
 
 export type MnemonDerivedMemoryBackendOptions = {
   pool: Pool;
@@ -124,10 +132,12 @@ export class MnemonDerivedMemoryBackend implements DerivedMemoryBackend {
     for (const record of records) await this.index(record);
   }
 
-  async recall(
-    query: MemoryRecallQuery & { text: string },
-  ): Promise<readonly string[]> {
-    if (!query.text.trim()) throw new Error("A recall query is required");
+  async recall(query: MemoryRecallQuery): Promise<readonly DerivedRecallHit[]> {
+    const text = query.text?.trim() ?? "";
+    const fromIds = query.fromIds?.filter((id) => UUID_RE.test(id)) ?? [];
+    if (!text && fromIds.length === 0) {
+      throw new Error("A recall query is required");
+    }
     const scopes = [
       { companyId: query.companyId, applicationId: query.applicationId },
       ...(query.includeCompanyMemory === true
@@ -135,18 +145,90 @@ export class MnemonDerivedMemoryBackend implements DerivedMemoryBackend {
         : []),
     ];
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
-    const ranked: string[] = [];
-    for (const scope of scopes) {
-      const client = await this.clientFor(scope, true);
-      const result = await this.withEmbeddingFallback(scope, client, (mnemon) =>
-        mnemon.recall({ query: query.text, limit, source: "lantern-memory" }),
-      );
-      for (const hit of result.results) {
-        if (!ranked.includes(hit.insight.id)) ranked.push(hit.insight.id);
-        if (ranked.length === limit) return ranked;
+    const ranked: DerivedRecallHit[] = [];
+    const seen = new Set<string>();
+    const pushRanked = (hit: DerivedRecallHit): boolean => {
+      if (seen.has(hit.id)) return false;
+      seen.add(hit.id);
+      ranked.push(hit);
+      return ranked.length === limit;
+    };
+    if (text) {
+      for (const scope of scopes) {
+        const client = await this.clientFor(scope, true);
+        const result = await this.withEmbeddingFallback(
+          scope,
+          client,
+          (mnemon) =>
+            mnemon.recall({
+              query: text,
+              limit,
+              source: "lantern-memory",
+              ...(query.intent ? { intent: query.intent } : {}),
+            }),
+        );
+        for (const hit of result.results) {
+          if (
+            pushRanked({
+              id: hit.insight.id,
+              score: hit.score,
+              intent: hit.intent,
+              matchedVia: hit.matchedVia,
+              signals: hit.signals,
+            })
+          ) {
+            return ranked;
+          }
+        }
+      }
+    }
+    if (fromIds.length > 0) {
+      const walkScope = scopes[0];
+      if (!walkScope) return ranked;
+      const client = await this.clientFor(walkScope, true);
+      const edgeType = edgeTypeForIntent(query.intent);
+      for (const fromId of fromIds) {
+        let neighbors: RelatedInsight[];
+        try {
+          neighbors = await client.related(fromId, {
+            maxDepth: 2,
+            limit,
+            ...(edgeType ? { edgeType } : {}),
+          });
+        } catch (error) {
+          if (error instanceof MnemonNotFoundError) continue;
+          throw error;
+        }
+        for (const neighbor of neighbors) {
+          if (neighbor.depth === 0) continue;
+          if (
+            pushRanked({
+              id: neighbor.id,
+              score: 1 / (1 + neighbor.depth),
+              intent: query.intent ?? "GENERAL",
+              matchedVia: neighbor.viaEdgeType ?? "semantic",
+              signals: { keyword: 0, entity: 0, similarity: 0, graph: 1 },
+            })
+          ) {
+            return ranked;
+          }
+        }
       }
     }
     return ranked;
+  }
+
+  async link(request: MemoryLinkRequest): Promise<void> {
+    const client = await this.clientFor(
+      { companyId: request.companyId, applicationId: request.applicationId },
+      false,
+    );
+    await client.link({
+      sourceId: request.sourceId,
+      targetId: request.targetId,
+      edgeType: request.edgeType,
+      ...(request.weight === undefined ? {} : { weight: request.weight }),
+    });
   }
 
   reflect(question: string, records: readonly MemoryRecord[]): Promise<string> {
@@ -291,6 +373,21 @@ function toManagedInsight(record: MemoryRecord): ManagedInsightInput {
       correlationId: record.correlationId,
     },
   };
+}
+
+function edgeTypeForIntent(
+  intent: MemoryRecallQuery["intent"],
+): EdgeType | undefined {
+  switch (intent) {
+    case "WHY":
+      return "causal";
+    case "WHEN":
+      return "temporal";
+    case "ENTITY":
+      return "entity";
+    default:
+      return undefined;
+  }
 }
 
 function categoryFor(

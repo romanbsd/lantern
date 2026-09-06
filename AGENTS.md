@@ -96,8 +96,10 @@ not required unless requested.
   projector; every adapter runtime must exist in its deployment image.
 - Persist evidence and lifecycle links before claiming an autonomous loop.
   Recalled memory is advisory: expose only policy-authorized records, require
-  citations to be a subset of that recall, and preserve those IDs with the
-  recommendation.
+  citations and memory links to resolve to valid policy-authorized records for
+  the application, and preserve those IDs with the recommendation. Citations
+  are validated by canonical hydration, not by a run-scoped recall subset, so
+  agents may remember and recall freely mid-run.
 - Generate idempotency keys once per logical UI operation, retain them across
   ambiguous retries, and disable duplicate submissions while in flight.
 - Preserve completed provider output and settled cost even if cancellation
