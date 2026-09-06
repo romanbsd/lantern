@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Run } from "@lantern/company-model";
+import { boundedRecalledMemory, type RecalledMemory } from "@lantern/memory";
 import {
   MarketingRolePackPolicyError,
   MarketingRolePackRegistry,
@@ -8,6 +9,7 @@ import {
   marketingRolePackRegistry,
   marketingRolePacks,
   marketingRoleIds,
+  marketingMemoryGuide,
   createMarketingEveRegistrations,
   type CreateRunRequest,
 } from "../src/index.js";
@@ -29,6 +31,13 @@ describe("marketing role packs", () => {
       expect(pack.mcpMethodGrants).toEqual([]);
       expect(pack.toolGrants).not.toContain("external-action.execute");
       expect(Object.isFrozen(pack.delegateRoleIds)).toBe(true);
+      if (pack.id === "quality-compliance-editor") {
+        expect(pack.toolGrants).not.toContain("memory_recall");
+        expect(pack.toolGrants).not.toContain("memory_remember");
+      } else {
+        expect(pack.toolGrants).toContain("memory_recall");
+        expect(pack.toolGrants).toContain("memory_remember");
+      }
     }
     expect(
       marketingRolePackRegistry.requireCapability("marketing.strategy").id,
@@ -244,6 +253,75 @@ function parentRun(input: unknown = { objective: "Plan growth" }): Run {
     completedAt: null,
   };
 }
+
+describe("marketing memory guide", () => {
+  it("teaches tool recall and remember for Eve retaining roles", () => {
+    const guide = marketingMemoryGuide("researcher", "tools");
+    expect(guide).toMatch(/not preloaded/i);
+    expect(guide).toMatch(/memory_recall/);
+    expect(guide).toMatch(/memory_remember/);
+    expect(guide).toMatch(/empty memoryCandidates/);
+    expect(guide).not.toMatch(/already primed|catalog|one-line/i);
+    expect(guide).toMatch(/recall\.intent/);
+    expect(guide).toMatch(/recall\.matchedVia/);
+    expect(guide).toMatch(/memoryCitations/);
+    expect(guide).toMatch(/memoryLinks/);
+    expect(guide).toMatch(/cause-to-effect/);
+    expect(guide).not.toMatch(/bias toward storing/i);
+    expect(guide).not.toMatch(/mnemon /i);
+  });
+
+  it("teaches judged remember through AgentResult when tools are unavailable", () => {
+    const guide = marketingMemoryGuide("researcher");
+    expect(guide).toMatch(/already primed/);
+    expect(guide).toMatch(/memoryCandidates/);
+    expect(guide).toMatch(/supersedes/);
+    expect(guide).not.toMatch(/memory_remember/);
+  });
+
+  it("forbids memory writes for the quality-compliance editor", () => {
+    const guide = marketingMemoryGuide("quality-compliance-editor", "tools");
+    expect(guide).toMatch(/Return no memory candidates or memory links/);
+    expect(guide).toMatch(/Do not call memory_recall/);
+    expect(guide).toMatch(/memory_remember/);
+    expect(guide).not.toMatch(/Propose memoryCandidates/);
+    expect(guide).not.toMatch(/Propose memoryLinks/);
+  });
+});
+
+describe("bounded recalled memory", () => {
+  it("includes ranking signals when Mnemon ranked the record", () => {
+    const records = [
+      {
+        id: "66666666-6666-4666-8666-666666666666",
+        memoryClass: "semantic",
+        content: "Activation dropped after the longer onboarding.",
+        confidence: 0.8,
+        evidenceIds: [evidenceId],
+        recall: {
+          score: 0.91,
+          intent: "WHY",
+          matchedVia: "hybrid",
+          signals: { keyword: 0.2, entity: 0.1, similarity: 0.8, graph: 0.4 },
+        },
+      },
+    ] as RecalledMemory[];
+    expect(boundedRecalledMemory(records)).toEqual([
+      {
+        id: "66666666-6666-4666-8666-666666666666",
+        memoryClass: "semantic",
+        content: "Activation dropped after the longer onboarding.",
+        confidence: 0.8,
+        evidenceIds: [evidenceId],
+        recall: {
+          score: 0.91,
+          intent: "WHY",
+          matchedVia: "hybrid",
+        },
+      },
+    ]);
+  });
+});
 
 function childRun(request: CreateRunRequest): Run {
   return {

@@ -26,6 +26,8 @@ import {
   PostgresEveFleetStore,
   PostgresStoreListingStore,
   PostgresProductFeedbackStore,
+  PostgresEveRunBindingStore,
+  PostgresEvidenceStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
@@ -91,6 +93,8 @@ import { createCampaignsRouter } from "./routes/campaigns.js";
 import { createContentDraftsRouter } from "./routes/content-drafts.js";
 import { createCreativeVariantsRouter } from "./routes/creative-variants.js";
 import { createStoreListingsRouter } from "./routes/store-listings.js";
+import { createMemoryRouter } from "./routes/memory.js";
+import { PostgresCompanyMemory, type CompanyMemory } from "@lantern/memory";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -134,6 +138,7 @@ export function createApp(options: {
   eveFleetStore?: EveFleetStore;
   eveFleetReconcilePaths?: EveFleetReconcilePaths;
   runwispSocketPath?: string;
+  memory?: Pick<CompanyMemory, "recall" | "retain">;
 }): Express {
   const app = express();
   const logger =
@@ -305,6 +310,28 @@ export function createApp(options: {
       }),
     );
   }
+
+  const eveBindings = new PostgresEveRunBindingStore(options.database.sql);
+  const evidence = new PostgresEvidenceStore(options.database.sql);
+  const memory =
+    options.memory ?? new PostgresCompanyMemory(options.database.sql);
+  const companyIdForApplication = async (applicationId: string) => {
+    const rows = await options.database.sql<
+      Array<{ company_id: string }>
+    >`SELECT company_id FROM applications WHERE id = ${applicationId}`;
+    return rows[0]?.company_id ?? null;
+  };
+  app.use(
+    "/internal/memory",
+    createMemoryRouter({
+      lookupBinding: (sessionId) => eveBindings.getBySessionId(sessionId),
+      companyIdForApplication,
+      recall: (query) => memory.recall(query),
+      requireEvidence: (applicationId, evidenceIds) =>
+        evidence.requireAll(applicationId, evidenceIds),
+      retain: (record) => memory.retain(record),
+    }),
+  );
 
   app.get("/api/session", (_request, response) => {
     response.json({ user: operatorFrom(response) });

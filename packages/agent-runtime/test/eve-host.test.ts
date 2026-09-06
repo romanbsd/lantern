@@ -114,7 +114,7 @@ class FakeEveClient implements EveClientPort {
     this.starts += 1;
     expect(input.agentId).toBe("lantern-fixture");
     expect(input.context).toMatchObject({
-      lantern: { applicationId, runId, toolGrants: ["evidence.read"] },
+      lantern: { applicationId, runId },
     });
     expect(input.headers["x-lantern-application-id"]).toBe(applicationId);
     return this.stream(this.startEvents, this.startFailureAfter);
@@ -466,6 +466,26 @@ describe("EveHost", () => {
     expect(budget.settlements[0]).toMatchObject({ actualCostMicros: "4" });
   });
 
+  it("allows a granted memory_recall tool request", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "actions.requested",
+        data: {
+          turnId: "turn-1",
+          actions: [{ kind: "tool-call", toolName: "memory_recall" }],
+        },
+      },
+      { type: "session.completed", data: { result: { ok: true } } },
+    ];
+    await expect(
+      hostWithGrants(client, bindings, ["memory_recall"]).invoke(invocation()),
+    ).resolves.toMatchObject({ status: "completed" });
+    expect(client.cancellations).toEqual([]);
+  });
+
   it("cancels an invocation that requests an ungranted tool", async () => {
     const bindings = new MemoryBindings();
     const client = new FakeEveClient();
@@ -560,6 +580,15 @@ function host(
   bindings: EveRunBindingStore,
   budget: EveBudgetPort = new FakeBudget(),
 ) {
+  return hostWithGrants(client, bindings, ["evidence.read"], budget);
+}
+
+function hostWithGrants(
+  client: EveClientPort,
+  bindings: EveRunBindingStore,
+  toolGrants: readonly string[],
+  budget: EveBudgetPort = new FakeBudget(),
+) {
   return new EveHost(
     client,
     bindings,
@@ -573,7 +602,7 @@ function host(
         estimatedCostMicros: 10_000,
         inputMicrosPerMillionTokens: 2_000,
         outputMicrosPerMillionTokens: 4_000,
-        toolGrants: ["evidence.read"],
+        toolGrants,
         connectionGrants: [],
         outputSchema: {
           type: "object",

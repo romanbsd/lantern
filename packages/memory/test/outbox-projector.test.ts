@@ -189,6 +189,7 @@ function harness(task: MemoryOutboxTask, records: readonly MemoryRecord[]) {
     remove: vi.fn(async () => undefined),
     replace: vi.fn(async () => undefined),
     recall: vi.fn(async () => []),
+    link: vi.fn(async () => undefined),
     reflect: vi.fn(async () => ""),
     health: vi.fn(async () => ({ ready: true })),
     close: vi.fn(async () => undefined),

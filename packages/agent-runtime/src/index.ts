@@ -1,3 +1,4 @@
+export * from "./deterministic-id.js";
 export * from "./agent-result-processor.js";
 export * from "./coordinator.js";
 export * from "./customer-voice-collection.js";
@@ -14,6 +15,8 @@ export * from "./content-review-critique.js";
 export * from "./marketing.js";
 export * from "./marketing-role-packs.js";
 export * from "./role-delegation.js";
+export * from "./memory-recall-authorization.js";
+export * from "./memory-tool-contract.js";
 export * from "./market-claim.js";
 export * from "./model-routing.js";
 export * from "./schedule-dispatcher.js";

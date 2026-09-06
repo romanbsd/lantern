@@ -297,6 +297,12 @@ export interface AgentResult {
     confidence: number;
     evidenceIds: readonly Uuid[];
   }[];
+  memoryLinks?: readonly {
+    sourceId: Uuid;
+    targetId: Uuid;
+    edgeType: "temporal" | "semantic" | "causal" | "entity";
+    weight?: number;
+  }[];
   lifecycleCandidates: {
     observations: readonly {
       key: string;

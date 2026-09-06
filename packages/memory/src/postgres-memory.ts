@@ -12,6 +12,7 @@ import type {
   MemoryRecallQuery,
   MemoryRebuildReport,
   MemoryReflection,
+  RecalledMemory,
 } from "./types.js";
 
 export type MemoryRow = {
@@ -68,7 +69,7 @@ export class PostgresCompanyMemory implements CompanyMemory {
     return parsed;
   }
 
-  async recall(query: MemoryRecallQuery): Promise<readonly MemoryRecord[]> {
+  async recall(query: MemoryRecallQuery): Promise<readonly RecalledMemory[]> {
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
     const temporal = query.temporalContext ?? new Date().toISOString();
     const permitted = query.permittedSensitivity ?? [
@@ -103,6 +104,14 @@ export class PostgresCompanyMemory implements CompanyMemory {
        LIMIT ${limit}
     `;
     return rows.map(mapMemoryRow);
+  }
+
+  link(): Promise<void> {
+    return Promise.reject(
+      new Error(
+        "Graph edges require the Mnemon-derived backend; PostgresCompanyMemory does not support link()",
+      ),
+    );
   }
 
   /** Re-authorize derived-index IDs against current canonical rows. */

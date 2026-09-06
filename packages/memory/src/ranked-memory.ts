@@ -3,7 +3,9 @@ import { normalizeError, type LanternLogger } from "@lantern/observability";
 import type {
   CompanyMemory,
   DerivedMemoryBackend,
+  MemoryLinkRequest,
   MemoryRecallQuery,
+  RecalledMemory,
 } from "./types.js";
 import type { PostgresCompanyMemory } from "./postgres-memory.js";
 
@@ -15,27 +17,61 @@ export class RankedCompanyMemory implements CompanyMemory {
     private readonly logger: LanternLogger,
   ) {}
 
-  async recall(query: MemoryRecallQuery): Promise<readonly MemoryRecord[]> {
-    if (!query.text?.trim()) return this.authoritative.recall(query);
+  async recall(query: MemoryRecallQuery): Promise<readonly RecalledMemory[]> {
+    if (!query.text?.trim() && (query.fromIds?.length ?? 0) === 0) {
+      return this.authoritative.recall(query);
+    }
     try {
-      const ids = await this.derived.recall({ ...query, text: query.text });
-      const records = await this.authoritative.hydrate(ids, query);
+      const hits = await this.derived.recall(query);
+      const records = await this.authoritative.hydrate(
+        hits.map((hit) => hit.id),
+        query,
+      );
+      const ranking = new Map(hits.map((hit) => [hit.id, hit]));
+      const recalled = records.map((record) => {
+        const hit = ranking.get(record.id);
+        return hit
+          ? {
+              ...record,
+              recall: {
+                score: hit.score,
+                intent: hit.intent,
+                matchedVia: hit.matchedVia,
+                signals: hit.signals,
+              },
+            }
+          : record;
+      });
       this.logger.debug(
         {
           eventType: "memory.recall.ranked",
-          candidateCount: ids.length,
-          hydratedCount: records.length,
+          candidateCount: hits.length,
+          hydratedCount: recalled.length,
         },
         "Recalled authorized memory through Mnemon ranking",
       );
-      return records;
+      return recalled;
     } catch (error) {
       this.logger.warn(
         { err: normalizeError(error), eventType: "memory.recall.fallback" },
-        "Mnemon recall failed; using authoritative PostgreSQL ordering",
+        "Recalled memory through the authoritative backend",
       );
+      if (!query.text?.trim() && (query.fromIds?.length ?? 0) > 0) {
+        // The authoritative backend has no graph; a fromIds-only follow-up
+        // cannot be answered without the derived index. Returning unrelated
+        // top-ranked memories would be misleading.
+        return [];
+      }
       return this.authoritative.recall(query);
     }
+  }
+
+  link(request: MemoryLinkRequest) {
+    return this.derived.link(request);
+  }
+
+  hydrate(ids: readonly string[], query: MemoryRecallQuery) {
+    return this.authoritative.hydrate(ids, query);
   }
 
   retain(record: MemoryRecord) {

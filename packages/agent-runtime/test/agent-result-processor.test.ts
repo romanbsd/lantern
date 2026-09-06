@@ -11,7 +11,11 @@ import type {
   PostgresLifecycleStore,
 } from "@lantern/db";
 import type { CompanyMemory } from "@lantern/memory";
-import { AgentResultProcessor, NonRetryableAgentError } from "../src/index.js";
+import {
+  AgentResultProcessor,
+  NonRetryableAgentError,
+  recallQueryForRun,
+} from "../src/index.js";
 
 const evidenceId = "55555555-5555-4555-8555-555555555555";
 
@@ -33,6 +37,11 @@ function harness(
     return record;
   });
   const recall = vi.fn(async () => retained);
+  const link = vi.fn(async () => undefined);
+  const hydrate = vi.fn(
+    async (ids: readonly string[]): Promise<readonly MemoryRecord[]> =>
+      ids.map((id) => ({ id }) as unknown as MemoryRecord),
+  );
   const materializeAgentCandidates = vi.fn(
     async (input: {
       observations: readonly { id: string }[];
@@ -49,6 +58,8 @@ function harness(
   const memory: CompanyMemory = {
     retain,
     recall,
+    link,
+    hydrate,
     reflect: vi.fn(),
     supersede: vi.fn(),
     invalidate: vi.fn(),
@@ -60,6 +71,8 @@ function harness(
     memory,
     retain,
     recall,
+    link,
+    hydrate,
     materializeAgentCandidates,
     processor: new AgentResultProcessor(
       actions as unknown as PostgresExternalActionStore,
@@ -85,6 +98,7 @@ describe("AgentResultProcessor", () => {
       proposedActions: 2,
       citedMemories: 0,
       retainedMemories: 1,
+      linkedMemories: 0,
       materializedObservations: 1,
       materializedOpportunities: 1,
       materializedHypotheses: 1,
@@ -287,12 +301,59 @@ describe("AgentResultProcessor", () => {
       includeCompanyMemory: false,
       permittedSensitivity: ["public", "internal"],
       limit: 20,
-      text: "{}",
+      text: "marketing.plan",
+      intent: "GENERAL",
+      temporalContext: sampleRun().createdAt,
     });
   });
 
-  it("rejects memory citations that were not authorized for the run", async () => {
-    const { processor, actions, materializeAgentCandidates } = harness();
+  it("builds an intent-native recall query from the run goal", () => {
+    const run = {
+      ...sampleRun(),
+      capability: "marketing.research",
+      input: { goal: "Why did activation drop after the new onboarding?" },
+    };
+    expect(recallQueryForRun(run)).toEqual({
+      companyId: run.companyId,
+      applicationId: run.applicationId,
+      includeCompanyMemory: false,
+      permittedSensitivity: ["public", "internal"],
+      limit: 20,
+      text: "Why did activation drop after the new onboarding?",
+      intent: "WHY",
+      temporalContext: run.createdAt,
+    });
+    expect(
+      recallQueryForRun({
+        ...sampleRun(),
+        capability: "marketing.lifecycle",
+        input: { question: "when did churn spike?" },
+      }),
+    ).toMatchObject({
+      intent: "WHEN",
+      temporalContext: sampleRun().createdAt,
+    });
+    expect(
+      recallQueryForRun({ ...sampleRun(), capability: "marketing.aso" }).intent,
+    ).toBe("ENTITY");
+    expect(
+      recallQueryForRun({
+        ...sampleRun(),
+        capability: "marketing.analytics",
+      }).intent,
+    ).toBe("ENTITY");
+    expect(
+      recallQueryForRun({
+        ...sampleRun(),
+        capability: "marketing.strategy",
+      }).intent,
+    ).toBe("WHY");
+  });
+
+  it("rejects memory citations that do not resolve to valid policy-authorized memory", async () => {
+    const { processor, hydrate, actions, materializeAgentCandidates } =
+      harness();
+    hydrate.mockResolvedValue([]);
     const result = {
       ...sampleResult(),
       memoryCitations: ["66666666-6666-4666-8666-666666666666"],
@@ -300,16 +361,33 @@ describe("AgentResultProcessor", () => {
 
     await expect(
       processor.process(sampleRun(), result, {
-        responseId: "resp-unrecalled-memory",
+        responseId: "resp-unresolved-memory",
         model: "gpt-5-mini",
-        recalledMemoryIds: [],
       }),
-    ).rejects.toThrow("was not recalled for this run");
+    ).rejects.toThrow("does not resolve to a valid, policy-authorized record");
     expect(materializeAgentCandidates).not.toHaveBeenCalled();
     expect(actions.propose).not.toHaveBeenCalled();
   });
 
-  it("preserves authorized recalled-memory provenance", async () => {
+  it("accepts citations of memory resolved through hydration", async () => {
+    const { processor, materializeAgentCandidates } = harness();
+    const followUpId = "77777777-7777-4777-8777-777777777777";
+    const report = await processor.process(
+      sampleRun(),
+      { ...sampleResult(), memoryCitations: [followUpId] },
+      {
+        responseId: "resp-follow-up-memory",
+        model: "gpt-5-mini",
+      },
+    );
+
+    expect(report.citedMemories).toBe(1);
+    expect(materializeAgentCandidates).toHaveBeenCalledWith(
+      expect.objectContaining({ memoryCitationIds: [followUpId] }),
+    );
+  });
+
+  it("preserves cited-memory provenance", async () => {
     const { processor, materializeAgentCandidates } = harness();
     const memoryId = "66666666-6666-4666-8666-666666666666";
     const report = await processor.process(
@@ -318,7 +396,6 @@ describe("AgentResultProcessor", () => {
       {
         responseId: "resp-recalled-memory",
         model: "gpt-5-mini",
-        recalledMemoryIds: [memoryId],
       },
     );
 
@@ -326,6 +403,70 @@ describe("AgentResultProcessor", () => {
     expect(materializeAgentCandidates).toHaveBeenCalledWith(
       expect.objectContaining({ memoryCitationIds: [memoryId] }),
     );
+  });
+
+  it("applies memory links whose endpoints resolve", async () => {
+    const { processor, link, materializeAgentCandidates } = harness();
+    const sourceId = "66666666-6666-4666-8666-666666666666";
+    const targetId = "77777777-7777-4777-8777-777777777777";
+    const report = await processor.process(
+      sampleRun(),
+      {
+        ...sampleResult(),
+        memoryLinks: [
+          {
+            sourceId,
+            targetId,
+            edgeType: "causal",
+            weight: 0.7,
+          },
+        ],
+      },
+      {
+        responseId: "resp-memory-link",
+        model: "gpt-5-mini",
+      },
+    );
+
+    expect(report.linkedMemories).toBe(1);
+    expect(link).toHaveBeenCalledWith({
+      companyId: sampleRun().companyId,
+      applicationId: sampleRun().applicationId,
+      sourceId,
+      targetId,
+      edgeType: "causal",
+      weight: 0.7,
+    });
+    expect(materializeAgentCandidates).toHaveBeenCalled();
+  });
+
+  it("rejects memory links whose endpoints do not resolve", async () => {
+    const { processor, hydrate, link, actions, materializeAgentCandidates } =
+      harness();
+    const sourceId = "66666666-6666-4666-8666-666666666666";
+    const targetId = "77777777-7777-4777-8777-777777777777";
+    hydrate.mockImplementation(async (ids) =>
+      ids
+        .filter((id) => id === sourceId)
+        .map((id) => ({ id }) as unknown as MemoryRecord),
+    );
+
+    await expect(
+      processor.process(
+        sampleRun(),
+        {
+          ...sampleResult(),
+          memoryLinks: [{ sourceId, targetId, edgeType: "semantic" }],
+        },
+        {
+          responseId: "resp-unresolved-link",
+          model: "gpt-5-mini",
+        },
+      ),
+    ).rejects.toThrow("does not resolve to a valid, policy-authorized record");
+    expect(link).not.toHaveBeenCalled();
+    expect(materializeAgentCandidates).not.toHaveBeenCalled();
+    expect(actions.propose).not.toHaveBeenCalled();
   });
 });
 

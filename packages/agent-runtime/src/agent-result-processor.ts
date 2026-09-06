@@ -23,6 +23,9 @@ import {
 import {
   assertMemoryRetentionAllowed,
   type CompanyMemory,
+  type MemoryRecallIntent,
+  type MemoryRecallQuery,
+  type RecalledMemory,
 } from "@lantern/memory";
 import { NonRetryableAgentError } from "./execution-error.js";
 import { deterministicUuid } from "./deterministic-id.js";
@@ -31,10 +34,66 @@ export type AgentResultProcessingReport = {
   proposedActions: number;
   citedMemories: number;
   retainedMemories: number;
+  linkedMemories: number;
   materializedObservations: number;
   materializedOpportunities: number;
   materializedHypotheses: number;
 };
+
+const RECALL_QUESTION_KEYS = [
+  "question",
+  "goal",
+  "objective",
+  "query",
+  "summary",
+] as const;
+
+const RECALL_INTENT_BY_CAPABILITY: Readonly<
+  Record<string, MemoryRecallIntent>
+> = {
+  "marketing.research": "WHY",
+  "marketing.strategy": "WHY",
+  "marketing.opportunity_review": "WHY",
+  "marketing.lifecycle": "WHEN",
+  "marketing.aso": "ENTITY",
+  "marketing.analytics": "ENTITY",
+};
+
+export function recallIntentForCapability(
+  capability: string,
+): MemoryRecallIntent {
+  return RECALL_INTENT_BY_CAPABILITY[capability] ?? "GENERAL";
+}
+
+export function recallQueryForRun(run: Run): MemoryRecallQuery {
+  return {
+    companyId: run.companyId,
+    applicationId: run.applicationId,
+    includeCompanyMemory: false,
+    permittedSensitivity: ["public", "internal"],
+    limit: 20,
+    text: recallTextForRun(run),
+    intent: recallIntentForCapability(run.capability),
+    temporalContext: run.createdAt,
+  };
+}
+
+function recallTextForRun(run: Run): string {
+  const input = run.input;
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    const record = input as Record<string, unknown>;
+    for (const key of RECALL_QUESTION_KEYS) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim()) {
+        return value.trim().slice(0, 8_000);
+      }
+    }
+  }
+  const serialized = JSON.stringify(run.input);
+  return serialized === "{}"
+    ? run.capability
+    : `${run.capability} ${serialized}`.slice(0, 8_000);
+}
 
 // Deterministic risk floor per capability. Approval gating never trusts the
 // model's own riskClass: an LLM can understate risk, so the effective risk is
@@ -55,15 +114,30 @@ export class AgentResultProcessor {
     private readonly riskPolicy: ActionRiskPolicy = () => 2,
   ) {}
 
-  async recallForRun(run: Run): Promise<readonly MemoryRecord[]> {
-    return this.memory.recall({
-      companyId: run.companyId,
-      applicationId: run.applicationId,
-      includeCompanyMemory: false,
-      permittedSensitivity: ["public", "internal"],
-      limit: 20,
-      text: JSON.stringify(run.input).slice(0, 8_000),
-    });
+  async recallForRun(run: Run): Promise<readonly RecalledMemory[]> {
+    return this.memory.recall(recallQueryForRun(run));
+  }
+
+  private async unresolvedMemoryIds(
+    run: Run,
+    ids: readonly string[],
+    now: string,
+  ): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const unique = [...new Set(ids)];
+    const valid = new Set(
+      (
+        await this.memory.hydrate(unique, {
+          companyId: run.companyId,
+          applicationId: run.applicationId,
+          includeCompanyMemory: false,
+          permittedSensitivity: ["public", "internal"],
+          limit: unique.length,
+          temporalContext: now,
+        })
+      ).map((memory) => memory.id),
+    );
+    return unique.filter((id) => !valid.has(id));
   }
 
   async process(
@@ -72,7 +146,6 @@ export class AgentResultProcessor {
     source: {
       responseId: string;
       model: string;
-      recalledMemoryIds?: readonly string[];
     },
   ): Promise<AgentResultProcessingReport> {
     const now = this.clock().toISOString();
@@ -90,13 +163,23 @@ export class AgentResultProcessor {
       );
     }
     const resultSha256 = canonicalSha256(result);
-    const authorizedMemoryIds = new Set(source.recalledMemoryIds ?? []);
-    for (const memoryId of result.memoryCitations) {
-      if (!authorizedMemoryIds.has(memoryId)) {
-        throw new NonRetryableAgentError(
-          `Agent cited memory ${memoryId} that was not recalled for this run`,
-        );
-      }
+    const links = result.memoryLinks ?? [];
+    const citedIds = [
+      ...result.memoryCitations,
+      ...links.flatMap((link) => [link.sourceId, link.targetId]),
+    ];
+    // Citations and link endpoints are validated by hydration against the
+    // canonical store: they must resolve to records that are in the run's
+    // application scope, policy-permitted (public/internal), and currently
+    // valid. This deliberately does NOT require a run-scoped recall subset:
+    // agents may remember and recall freely mid-run. The residual risk is a
+    // citation of a valid memory the run never observed, which is impractical
+    // because the model can only know UUIDs it was shown.
+    const unresolved = await this.unresolvedMemoryIds(run, citedIds, now);
+    if (unresolved.length > 0) {
+      throw new NonRetryableAgentError(
+        `Agent cited or linked memory that does not resolve to a valid, policy-authorized record for this application: ${unresolved.join(", ")}`,
+      );
     }
     const provenance: readonly Provenance[] = [
       {
@@ -160,6 +243,16 @@ export class AgentResultProcessor {
         ...lifecycle,
       });
       for (const memory of memories) await this.memory.retain(memory);
+      for (const link of links) {
+        await this.memory.link({
+          companyId: run.companyId,
+          applicationId: run.applicationId,
+          sourceId: link.sourceId,
+          targetId: link.targetId,
+          edgeType: link.edgeType,
+          ...(link.weight === undefined ? {} : { weight: link.weight }),
+        });
+      }
       for (const [index, proposal] of result.proposedActions.entries()) {
         const riskClass = this.effectiveRiskClass(
           proposal.capability,
@@ -201,6 +294,7 @@ export class AgentResultProcessor {
         proposedActions: result.proposedActions.length,
         citedMemories: result.memoryCitations.length,
         retainedMemories: memories.length,
+        linkedMemories: links.length,
         materializedObservations: lifecycleReport.observationIds.length,
         materializedOpportunities: lifecycleReport.opportunityIds.length,
         materializedHypotheses: lifecycleReport.hypothesisIds.length,

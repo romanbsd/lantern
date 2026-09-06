@@ -25,6 +25,8 @@ import { materializeSecretEnvironment } from "@lantern/config";
 import {
   MemoryProjectionOperations,
   MnemonDerivedMemoryBackend,
+  PostgresCompanyMemory,
+  RankedCompanyMemory,
   mnemonBackendOptionsFromEnv,
 } from "@lantern/memory";
 import { createAuth } from "./auth.js";
@@ -124,6 +126,11 @@ async function main(): Promise<void> {
       memoryProjectionCommands: new MemoryProjectionOperations(
         database.sql,
         memoryBackend,
+      ),
+      memory: new RankedCompanyMemory(
+        new PostgresCompanyMemory(database.sql),
+        memoryBackend,
+        logger.child({ component: "memory-recall" }),
       ),
       payloadPublicUrl: config.payloadPublicUrl,
     });
