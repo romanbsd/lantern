@@ -21,7 +21,6 @@ describe("loadWorkerConfig", () => {
       largeInputPrice: 3_000_000n,
       largeOutputPrice: 4_000_000n,
       maxOutputTokens: 4_000,
-      marketingAgentBackend: "eve",
       eveAgentHosts: {
         director: "http://127.0.0.1:20200",
         researcher: "http://127.0.0.1:20201",

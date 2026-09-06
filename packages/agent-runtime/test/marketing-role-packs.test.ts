@@ -256,7 +256,7 @@ function parentRun(input: unknown = { objective: "Plan growth" }): Run {
 
 describe("marketing memory guide", () => {
   it("teaches tool recall and remember for Eve retaining roles", () => {
-    const guide = marketingMemoryGuide("researcher", "tools");
+    const guide = marketingMemoryGuide("researcher");
     expect(guide).toMatch(/not preloaded/i);
     expect(guide).toMatch(/memory_recall/);
     expect(guide).toMatch(/memory_remember/);
@@ -271,16 +271,8 @@ describe("marketing memory guide", () => {
     expect(guide).not.toMatch(/mnemon /i);
   });
 
-  it("teaches judged remember through AgentResult when tools are unavailable", () => {
-    const guide = marketingMemoryGuide("researcher");
-    expect(guide).toMatch(/already primed/);
-    expect(guide).toMatch(/memoryCandidates/);
-    expect(guide).toMatch(/supersedes/);
-    expect(guide).not.toMatch(/memory_remember/);
-  });
-
   it("forbids memory writes for the quality-compliance editor", () => {
-    const guide = marketingMemoryGuide("quality-compliance-editor", "tools");
+    const guide = marketingMemoryGuide("quality-compliance-editor");
     expect(guide).toMatch(/Return no memory candidates or memory links/);
     expect(guide).toMatch(/Do not call memory_recall/);
     expect(guide).toMatch(/memory_remember/);

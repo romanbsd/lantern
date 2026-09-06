@@ -177,9 +177,6 @@ importers:
       '@lantern/memory':
         specifier: workspace:*
         version: link:../memory
-      '@lantern/models':
-        specifier: workspace:*
-        version: link:../models
       '@lantern/observability':
         specifier: workspace:*
         version: link:../observability
@@ -404,18 +401,12 @@ importers:
       '@lantern/config':
         specifier: workspace:*
         version: link:../config
-      '@lantern/contracts':
-        specifier: workspace:*
-        version: link:../contracts
       '@lantern/observability':
         specifier: workspace:*
         version: link:../observability
       openai:
         specifier: ^7.9.0
         version: 7.9.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.3)(undici@8.10.1)(ws@8.21.3)(zod@4.5.4)
-      zod:
-        specifier: ^4.5.4
-        version: 4.5.4
     devDependencies:
       typescript:
         specifier: ^6.0.3

@@ -83,7 +83,7 @@ Already implemented and to be extended:
 - tenant-safe Mnemon projection and scoped recall behind `CompanyMemory`;
 - pg-boss delivery, separate workers, retry, cancellation, recovery, and dead
   letters;
-- worker-only `OPENAI_API_KEY`, configurable model/pricing ceilings, and
+- Eve-role `OPENAI_API_KEY`, configurable model/pricing ceilings, and
   per-application spending caps;
 - secrets resolution, DB role separation, OpenTelemetry, alerts, and
   encrypted backup/restore drills (Compose local; systemd VPS path);
@@ -926,7 +926,7 @@ context, and session limits and disables side-effecting framework tools. The
 worker defaults to role-aware Eve HTTP routing, persists the authoritative
 run/session binding, accounts through the application budget ledger,
 materializes structured results through the existing deterministic policy
-pipeline, and retains the direct OpenAI executor only as an explicit fallback.
+pipeline.
 Local Eve build and manifest inspection pass for every role. No credentialed
 model turn or clean Linux restart has been exercised yet, so this is not
 production-proven autonomy.

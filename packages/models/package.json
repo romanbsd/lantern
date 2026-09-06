@@ -15,10 +15,8 @@
   },
   "dependencies": {
     "@lantern/config": "workspace:*",
-    "@lantern/contracts": "workspace:*",
     "@lantern/observability": "workspace:*",
-    "openai": "^7.9.0",
-    "zod": "^4.5.4"
+    "openai": "^7.9.0"
   },
   "devDependencies": {
     "typescript": "^6.0.3",
