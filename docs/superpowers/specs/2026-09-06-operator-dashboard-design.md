@@ -28,7 +28,7 @@ did we learn, and what should we decide next?
 | Home | **Hybrid** — attention queue first, then at most four snapshot-honest charts. |
 | Chart data | Home = point-in-time snapshot. Workspaces = batched 28-day measurement windows. |
 | Sitemap | **App workspace is the place.** Short portfolio nav. |
-| Widgets | Small custom Lantern kit + Recharts wrapper. No Payload UI, shadcn, MUI, or `packages/ui`. |
+| Widgets | Small custom Lantern kit + Recharts wrapper. Tailwind **only** on the operator route group. No Payload UI, shadcn, MUI, or `packages/ui`. |
 | Writes | Existing `POST /payload-api/lantern/commands` → `OperatorCommandService`. |
 | Reads | CMS SELECT-only projection methods. Not one giant `snapshot()` per page. |
 
@@ -260,17 +260,24 @@ task, Overview may show `origin: task` plus the stored id as text.
 
 ## Widgets and charts
 
-**Kit (custom, in `apps/cms`, extract later only if copied):**
+**Styling:** Tailwind CSS v4, imported only from the operator layout
+(`apps/cms/src/app/(operator)/`). Payload `/admin` keeps `@payloadcms/next/css`
+and must not import Tailwind. Do not grow `dashboard.scss` for new pages.
+Pages use utilities; do not add per-page stylesheets.
+
+**Kit (React primitives in `apps/cms`, extract later only if copied):**
 `PageHeader`, `Stat`, `Card`, `AttentionRow`, `FieldDiff`, `EmptyState`,
-`Confirm`, `StatusPill`, form row. Tokens continue from theme variables already
-used in `dashboard.scss`. Native form controls; existing command submit helper.
+`Confirm`, `StatusPill`, form row. Native form controls; existing command
+submit helper. Primitives are className composition, not a CSS component
+library.
 
 **Charts:** Recharts only, behind a wrapper that requires a non-empty series,
 title (the question), axis units, legend when multiple series, and a caption
 (source + window). Empty series → do not mount the chart. Gap ≠ 0.
 
-**Do not add:** `@payloadcms/ui` in the shell, Tailwind/shadcn, MUI, hand-rolled
-SVG chart engines, leftover `@lantern/ui` dashboard components.
+**Do not add:** `@payloadcms/ui` in the shell, shadcn, MUI, hand-rolled SVG
+chart engines, leftover `@lantern/ui` dashboard components, a second global
+CSS pipeline that reaches `/admin`.
 
 ## Errors and empty states
 
@@ -331,7 +338,8 @@ No live Paperclip E2E. No fake time-series generators.
 
 ## Delivery order (for the later implementation plan)
 
-1. Shell, auth gate, nav, nginx `/` → operator routes. Agents moved into chrome.
+1. Shell, auth gate, Tailwind on the operator layout only, nav, nginx `/` →
+   operator routes. Agents moved into chrome.
 2. Page-scoped reads + `portfolioHome()` attention union. Home + Applications.
 3. Approvals with `FieldDiff` + existing resolve commands.
 4. Overview + `applicationChartWindow` + Recharts wrapper.
