@@ -92,7 +92,7 @@ approvals, spend vs monthly ceiling, critical alerts.
 
 **Attention queue (primary).** Server-derived union, newest/highest severity
 first. Do **not** use `summary.attentionRequired` as this count (it omits
-approvals and listing proposals).
+approvals, listing proposals, and product feedback).
 
 | Kind                               | Source                                         | Jump                            |
 | ---------------------------------- | ---------------------------------------------- | ------------------------------- |
@@ -105,6 +105,8 @@ approvals and listing proposals).
 | Stale listing proposal             | `storeListingProposals` with `status: stale`   | `…/listing`                     |
 | Dead-lettered projection           | projection summary                             | Overview                        |
 | Draft ready to activate            | `onboardingState === "valid"`                  | `…/setup`                       |
+| Untriaged product feedback         | `productFeedback` with `lifecycle: active` and `status: new` | `…/learning`                    |
+| Urgent/high feedback still open    | `productFeedback` active, `priority` urgent or high, `status` new or considering | `…/learning`                    |
 
 Each row: application, kind, one-line why, one jump. Empty: “Nothing needs you.
 Open an application to steer.”
@@ -154,8 +156,8 @@ recorded”; (2) top three `opportunityPlanning.rankings` with jumps to Learning
 3. Are collectors keeping the window fresh? — last success vs `freshUntil`.
 
 **Support cards:** collection health list, unready campaign deliverables,
-listing version + open proposal. No Agents embed. No forms that belong on other
-tabs.
+listing version + open proposal, untriaged product-feedback count. No Agents
+embed. No forms that belong on other tabs.
 
 Empty draft: readiness checklist + “Finish Setup.” No empty chart frames.
 
@@ -165,6 +167,12 @@ Full rankings, dispose + reason, ranking policy weights, evaluate. Experiment
 lifecycle and attributable outcomes when present. Only place for weight sliders.
 Not a Mnemon browser. Creative variants and content-review issues appear here
 (or on the approval card) only when they block a decision — not as dump pages.
+
+In-house product feedback (added in `f026426`, not Fider) lives here: list
+active submissions, submit (`product_feedback.submit`), triage
+(`product_feedback.triage` with `expectedVersion`). Privacy tombstones already
+null the text via the current evidence pointer — do not show redacted/deleted
+rows as actionable. Do not add a Feedback nav tab.
 
 ### Campaigns
 
@@ -196,6 +204,8 @@ readiness:
 - Schedules
 - Dangerous — memory rebuild, market-claim intake, customer-voice redact/delete
   (confirm required)
+
+Product feedback submit/triage is **not** Setup (see Learning).
 
 ### Agents
 
@@ -233,7 +243,7 @@ Page-scoped methods (names indicative):
 | `applicationCards()`                | Applications list                                             |
 | `applicationOverview(id)`           | Overview header, belief, top-3, next decision, support counts |
 | `applicationChartWindow(id, range)` | Overview + Measurement charts                                 |
-| `applicationLearning(id)`           | Learning                                                      |
+| `applicationLearning(id)`           | Learning — rankings, outcomes, product feedback               |
 | `applicationCampaigns(id)`          | Campaigns                                                     |
 | `applicationListing(id)`            | Listing                                                       |
 | `applicationMeasurement(id)`        | Measurement (cursors, connections)                            |
@@ -335,6 +345,7 @@ No live Paperclip E2E. No fake time-series generators.
 - Reviving `packages/ui` as the gateway.
 - Audit-log nav item, generic series explorer, dashboard widget marketplace.
 - Embedding Payload collection tables in the shell.
+- A Feedback nav tab or a second dump of `snapshot.productFeedback`.
 
 ## Delivery order (for the later implementation plan)
 

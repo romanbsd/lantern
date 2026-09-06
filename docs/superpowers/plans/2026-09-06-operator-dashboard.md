@@ -10,6 +10,9 @@
 
 **Spec:** `docs/superpowers/specs/2026-09-06-operator-dashboard-design.md`
 
+**Revision:** After `f026426` (in-house product intake). Feedback is Learning +
+attention, not a new tab and not another dump section.
+
 ## Global Constraints
 
 - Every app-scoped read throws if `applicationId` is missing.
@@ -20,7 +23,8 @@
 - No Paperclip/OpenSoul HTTP from operator pages.
 - No M08-S02 store-write controls on Listing.
 - Commands use one idempotency key per gesture; 409 does not mint a new key.
-- Do not add sections to `DashboardSnapshotView` while this lands.
+- Do not add sections to `DashboardSnapshotView` while this lands. The
+  Product feedback dump added in `f026426` is retired in Task 12, not expanded.
 - Prefer extracting existing `DashboardCommands` forms over rewriting them.
 
 ## File map
@@ -163,7 +167,7 @@ EOF
 
 **Interfaces:**
 
-- Consumes: snapshot-shaped slices already loaded today (applications, pendingApprovals, operationalAlerts, campaigns, storeListingProposals, projection dead letters)
+- Consumes: snapshot-shaped slices already loaded today (applications, pendingApprovals, operationalAlerts, campaigns, storeListingProposals, `productFeedback` from `f026426`, projection dead letters)
 - Produces:
 
 ```ts
@@ -176,7 +180,8 @@ export type AttentionKind =
   | "listing_proposal"
   | "stale_listing_proposal"
   | "dead_letter"
-  | "ready_to_activate";
+  | "ready_to_activate"
+  | "product_feedback";
 
 export type AttentionItem = {
   id: string;
@@ -231,13 +236,15 @@ export type ApplicationCard = {
 };
 ```
 
-`href` values must match the spec: `/approvals` for approvals; `/applications/:id` for failed work / alerts / dead letters; `/applications/:id/measurement` for collections; `/applications/:id/campaigns` for blocked deliverables; `/applications/:id/listing` for listing proposals; `/applications/:id/setup` for `valid` drafts. Fleet-scoped alerts (`applicationId == null`) use `/agents`.
+`href` values must match the spec: `/approvals` for approvals; `/applications/:id` for failed work / alerts / dead letters; `/applications/:id/measurement` for collections; `/applications/:id/campaigns` for blocked deliverables; `/applications/:id/listing` for listing proposals; `/applications/:id/setup` for `valid` drafts; `/applications/:id/learning` for `product_feedback`. Fleet-scoped alerts (`applicationId == null`) use `/agents`.
+
+Product feedback attention (one row per matching submission, kind `product_feedback`): `lifecycle === "active"` and (`status === "new"` or (`priority` is `high` or `urgent` and `status` is `new` or `considering`)). Exclude `resolved`, `dismissed`, `planned`, and redacted/deleted lifecycle. Do not emit two rows for the same id.
 
 `strip.attentionCount` **must** be `attention.length`.
 
 - [ ] **Step 1: Write failing deriveAttention tests**
 
-Cover at least: one of each kind is included; a healthy collection is excluded; a `stale` listing proposal uses kind `stale_listing_proposal`; a `current` proposal uses `listing_proposal`; approval rows increment count; the function does not read `summary.attentionRequired`.
+Cover at least: one of each kind is included; a healthy collection is excluded; a `stale` listing proposal uses kind `stale_listing_proposal`; a `current` proposal uses `listing_proposal`; approval rows increment count; `status: new` active feedback is included and jumps to `/applications/:id/learning`; `resolved` or `lifecycle: redacted` feedback is excluded; the function does not read `summary.attentionRequired`.
 
 ```ts
 it("does not count a healthy collection as attention", () => {
@@ -616,6 +623,7 @@ export type ApplicationOverview = {
     staleOrFailedCollections: number;
     unreadyDeliverables: number;
     listingSummary: string | null;
+    untriagedFeedback: number;
   };
 };
 ```
@@ -664,22 +672,22 @@ EOF
 
 **Files:**
 
-- Modify: `packages/db/src/dashboard-store.ts` — `applicationLearning(applicationId)` returns `opportunityPlanning` + lifecycle experiment counts + variant/review items **only if** they block a decision (failed review on a pending asset). Otherwise omit.
+- Modify: `packages/db/src/dashboard-store.ts` — `applicationLearning(applicationId)` returns `opportunityPlanning` + lifecycle experiment counts + that app’s `productFeedback` (from `PostgresProductFeedbackStore.list`) + variant/review items **only if** they block a decision (failed review on a pending asset). Otherwise omit.
 - Create: `apps/cms/src/app/(operator)/applications/[applicationId]/learning/page.tsx`
-- Move from `DashboardCommands.tsx`: `OpportunityPlanningControls`, `OpportunityCard` into `apps/cms/src/components/OperatorLearning.tsx`
+- Move from `DashboardCommands.tsx`: `OpportunityPlanningControls`, `OpportunityCard`, `ProductFeedbackControls` into `apps/cms/src/components/OperatorLearning.tsx`
 - Create: `apps/cms/test/operator-learning.test.tsx`
 - Modify: `apps/cms/test/dashboard-commands.test.tsx` — import from new module or keep re-export
 
 **Interfaces:**
 
-- Consumes: existing opportunity commands (`opportunity.ranking.configure`, evaluate, dispose) already issued by those forms
-- Produces: Learning page is the **only** place with ranking weight sliders
+- Consumes: existing opportunity commands (`opportunity.ranking.configure`, evaluate, dispose) and product-feedback commands (`product_feedback.submit`, `product_feedback.triage` with `expectedVersion`) already issued by those forms
+- Produces: Learning page is the **only** place with ranking weight sliders and product-feedback submit/triage. A 409 from stale `expectedVersion` uses the same “State changed — refresh” rule as Task 4.
 
 - [ ] **Step 1: Write test that weight inputs are on Learning markup and not on OperatorOverview markup**
 
 - [ ] **Step 2: Run to verify fail**
 
-- [ ] **Step 3: Move forms; wire page; empty rankings copy `No ranked opportunities.`**
+- [ ] **Step 3: Move forms; wire page; empty rankings copy `No ranked opportunities.`; empty feedback copy `No product feedback has been recorded.` (same words as today’s dump, on Learning only). Do not render redacted/deleted rows as triage targets.**
 
 - [ ] **Step 4: Run `apps/cms/test/operator-learning.test.tsx` and opportunity-related dashboard-commands tests**
 
@@ -806,7 +814,7 @@ EOF
 - Create: `apps/cms/src/app/(operator)/applications/[applicationId]/setup/page.tsx`
 - Create: `apps/cms/src/components/OperatorSetup.tsx`
 - Create: `apps/cms/src/operator-ui/confirm.tsx`
-- Move remaining `DashboardCommands` forms: configuration, budget, controls, lifecycle (Archive), integrations (non-collector CRUD), schedules, memory rebuild, market-claim, customer-voice privacy
+- Move remaining `DashboardCommands` forms: configuration, budget, controls, lifecycle (Archive), integrations (non-collector CRUD), schedules, memory rebuild, market-claim, customer-voice privacy. **Do not** move `ProductFeedbackControls` here (Task 7).
 - Create: `apps/cms/test/operator-setup.test.tsx`
 
 **Interfaces:**
@@ -856,7 +864,7 @@ EOF
 
 Only `LanternDashboard`, tests, and `(site)/learn` host helper should remain. Learn host routing is `applicationSlugForHost` on the same store — **do not delete that**.
 
-- [ ] **Step 2: Redirect Payload dashboard view to `/`. Delete dump sections. Update tests.**
+- [ ] **Step 2: Redirect Payload dashboard view to `/`. Delete dump sections including Product feedback (`f026426`). Update tests (`dashboard-view.test.ts` feedback cases move to `operator-learning.test.tsx` or die).**
 
 - [ ] **Step 3: Run**
 
@@ -891,6 +899,7 @@ EOF
 | Chart window + Recharts wrapper + no invented zeros          | 5              |
 | Overview cockpit + header + 404                              | 6              |
 | Learning / Campaigns / Listing / Measurement / Setup         | 7–11           |
+| Product feedback attention + Learning intake/triage          | 2, 7           |
 | No store writes, privacy on Setup, Paperclip absent          | 9–11           |
 | Retire `snapshot()` dump                                     | 12             |
 | Testing bar (isolation, 409 key, empty charts)               | 2, 4, 5, 6, 12 |
