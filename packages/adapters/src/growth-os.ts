@@ -228,12 +228,22 @@ async function runBoundedProcess(options: {
         options.environment,
       );
       if (exitCode !== 0) {
-        reject(
-          new GrowthOsProcessError(
-            `Growth OS exited with ${String(exitCode)}: ${errorOutput}`,
-            exitCode,
-          ),
+        const error = new GrowthOsProcessError(
+          `Growth OS exited with ${String(exitCode)}: ${errorOutput}`,
+          exitCode,
         );
+        options.logger?.error(
+          {
+            err: error,
+            eventType: "adapter.growth_os.process_failed",
+            adapter: options.adapter,
+            command: options.command,
+            exitCode,
+            stderr: errorOutput,
+          },
+          "Growth OS process failed",
+        );
+        reject(error);
         return;
       }
       if (errorOutput) {

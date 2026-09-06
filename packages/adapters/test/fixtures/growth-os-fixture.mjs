@@ -4,7 +4,10 @@ const [, , adapter, command, ...rest] = process.argv;
 const modeIndex = rest.indexOf("--property-id");
 const mode = modeIndex >= 0 ? rest[modeIndex + 1] : undefined;
 if (mode === "exit") {
-  process.stderr.write("fixture failure");
+  const secret = process.env.GROWTH_OS_API_KEY;
+  process.stderr.write(
+    secret ? `fixture failure ${secret}` : "fixture failure",
+  );
   process.exit(7);
 }
 if (mode === "invalid-json") {
