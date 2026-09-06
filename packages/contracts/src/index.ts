@@ -19,3 +19,4 @@ export * from "./publishing.js";
 export * from "./search-console.js";
 export * from "./schedules.js";
 export * from "./store-reports.js";
+export * from "./store-listings.js";

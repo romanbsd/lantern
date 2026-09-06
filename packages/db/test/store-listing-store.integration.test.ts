@@ -1,0 +1,297 @@
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  PostgresStoreListingStore,
+  StoreListingConflictError,
+} from "../src/store-listing-store.js";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+if (!databaseUrl) {
+  describe.skip("store listing PostgreSQL integration", () => {
+    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+  });
+} else {
+  const schema = `lantern_store_listing_${randomBytes(6).toString("hex")}`;
+  const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const applicationId = "91919191-9191-4191-8191-919191919191";
+  const otherApplicationId = "92929292-9292-4292-8292-929292929292";
+  const evidenceId = "22222222-2222-4222-8222-222222222222";
+  const otherEvidenceId = "23232323-2323-4232-8232-232323232323";
+  const opportunityId = "33333333-3333-4333-8333-333333333333";
+  const screenshotArtifactId = "34343434-3434-4434-8434-343434343434";
+  const screenshotBytes = "image-bytes";
+  const screenshotSha256 = createHash("sha256")
+    .update(screenshotBytes)
+    .digest("hex");
+  let sql: ReturnType<typeof postgres>;
+
+  beforeAll(async () => {
+    const setup = postgres(databaseUrl, { max: 1, prepare: false });
+    await setup.unsafe(`CREATE SCHEMA ${quote(schema)}`);
+    await setup.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    const directory = new URL("../migrations/", import.meta.url);
+    const source = readdirSync(directory)
+      .filter((name) => /^\d+.*\.sql$/.test(name))
+      .sort()
+      .map((name) => readFileSync(new URL(name, directory), "utf8"))
+      .join("\n");
+    await setup.unsafe(source);
+    await setup`INSERT INTO applications
+      (id, company_id, slug, name, status, default_monthly_budget_micros)
+      VALUES
+      (${applicationId}, ${companyId}, 'listing-app', 'Listing App', 'active', 1000000),
+      (${otherApplicationId}, ${companyId}, 'listing-other', 'Other App', 'active', 1000000)`;
+    await setup`INSERT INTO evidence_records
+      (application_id, id, company_id, source, observed_at, content,
+       content_sha256, confidence, sensitivity, trace_id, created_by_kind,
+       created_by_id)
+      VALUES
+      (${applicationId}, ${evidenceId}, ${companyId}, 'google-play',
+       '2026-09-06T08:00:00.000Z', '{"listing":"v1"}', ${"a".repeat(64)},
+       1, 'internal', ${evidenceId}, 'service', 'play-adapter'),
+      (${otherApplicationId}, ${otherEvidenceId}, ${companyId}, 'google-play',
+       '2026-09-06T08:00:00.000Z', '{"listing":"other"}', ${"b".repeat(64)},
+       1, 'internal', ${otherEvidenceId}, 'service', 'play-adapter')`;
+    await setup`INSERT INTO opportunities
+      (application_id, id, observed_at, specification)
+      VALUES (${applicationId}, ${opportunityId}, '2026-09-06T08:00:00.000Z',
+        '{"topic":"store conversion"}')`;
+    await setup`INSERT INTO raw_artifacts (
+      application_id, id, company_id, provider, stream, source_id, media_type,
+      encoding, content, content_sha256, byte_size, collected_at, sensitivity,
+      provenance, trace_id, created_by_kind, created_by_id
+    ) VALUES (
+      ${applicationId}, ${screenshotArtifactId}, ${companyId}, 'google-play',
+      'listing-screenshot', 'phone-1', 'image/png', 'utf8', ${screenshotBytes},
+      ${screenshotSha256}, ${Buffer.byteLength(screenshotBytes)},
+      '2026-09-06T08:00:00.000Z', 'internal', '[]',
+      ${screenshotArtifactId}, 'service', 'play-adapter'
+    )`;
+    await setup.end({ timeout: 5 });
+    sql = postgres(databaseUrl, {
+      max: 4,
+      prepare: false,
+      connection: { search_path: `${schema},public` },
+    });
+  });
+
+  afterAll(async () => {
+    await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
+    await sql.end({ timeout: 5 });
+  });
+
+  it("versions snapshots, computes exact proposals, and marks stale analysis", async () => {
+    const store = new PostgresStoreListingStore(sql);
+    const first = await store.recordSnapshot(
+      applicationId,
+      snapshotInput("snapshot-request-001", "revision-1", "Mindful routines"),
+      "collector",
+    );
+    expect(first).toMatchObject({
+      applicationId,
+      version: 1,
+      evidenceIds: [evidenceId],
+    });
+    await expect(
+      store.recordSnapshot(
+        applicationId,
+        snapshotInput("snapshot-request-001", "revision-reused", "Changed"),
+        "collector",
+      ),
+    ).rejects.toThrow(/reused with different input/);
+    await expect(
+      store.recordSnapshot(
+        applicationId,
+        {
+          ...snapshotInput(
+            "snapshot-request-same-revision",
+            "revision-1",
+            "Mindful routines",
+          ),
+          evidenceIds: [otherEvidenceId],
+        },
+        "collector",
+      ),
+    ).rejects.toThrow(/reused with different evidence/);
+
+    const proposal = await store.createProposal(
+      applicationId,
+      {
+        requestId: "proposal-request-001",
+        platform: "google_play",
+        externalAppId: "com.example.spore",
+        expectedBaseRevisionSha256: first.revisionSha256,
+        evidenceIds: [evidenceId],
+        opportunityIds: [opportunityId],
+        targetContent: listingContent("A mindful daily routine"),
+      },
+      "operator-1",
+    );
+    expect(proposal).toMatchObject({
+      status: "current",
+      baseSnapshotId: first.id,
+      evidenceIds: [evidenceId],
+      opportunityIds: [opportunityId],
+      diff: [
+        {
+          type: "CHANGE",
+          path: ["localizations", 0, "subtitle"],
+          oldValue: "Mindful routines",
+          value: "A mindful daily routine",
+        },
+      ],
+    });
+
+    const second = await store.recordSnapshot(
+      applicationId,
+      snapshotInput("snapshot-request-002", "revision-2", "Provider changed"),
+      "collector",
+    );
+    expect(second.version).toBe(2);
+    await expect(
+      store.requireCurrentProposal(applicationId, proposal.id),
+    ).rejects.toThrow(/proposal is stale/);
+    await expect(
+      store.createProposal(
+        applicationId,
+        {
+          requestId: "proposal-request-stale",
+          platform: "google_play",
+          externalAppId: "com.example.spore",
+          expectedBaseRevisionSha256: first.revisionSha256,
+          evidenceIds: [evidenceId],
+          opportunityIds: [],
+          targetContent: listingContent("Another proposal"),
+        },
+        "operator-1",
+      ),
+    ).rejects.toThrow(/changed after analysis/);
+    await expect(store.listProposals(applicationId)).resolves.toEqual([
+      expect.objectContaining({ id: proposal.id, status: "stale" }),
+    ]);
+  });
+
+  it("rejects cross-application evidence and serializes concurrent versions", async () => {
+    const store = new PostgresStoreListingStore(sql);
+    await expect(
+      store.recordSnapshot(
+        applicationId,
+        {
+          ...snapshotInput(
+            "snapshot-request-crossed",
+            "revision-crossed",
+            "Crossed",
+          ),
+          evidenceIds: [otherEvidenceId],
+        },
+        "collector",
+      ),
+    ).rejects.toBeInstanceOf(StoreListingConflictError);
+
+    const invalidScreenshot = snapshotInput(
+      "snapshot-request-bad-image",
+      "revision-bad-image",
+      "Bad image",
+    );
+    invalidScreenshot.content.screenshots = [
+      {
+        locale: "en-US",
+        artifactId: screenshotArtifactId,
+        deviceClass: "phone",
+        position: 0,
+        contentSha256: "f".repeat(64),
+      },
+    ];
+    await expect(
+      store.recordSnapshot(applicationId, invalidScreenshot, "collector"),
+    ).rejects.toThrow(/match application artifact digests/);
+
+    const screenshotSnapshot = snapshotInput(
+      "snapshot-request-image",
+      "revision-image",
+      "With image",
+    );
+    screenshotSnapshot.content.screenshots = [
+      {
+        locale: "en-US",
+        artifactId: screenshotArtifactId,
+        deviceClass: "phone",
+        position: 0,
+        contentSha256: screenshotSha256,
+      },
+    ];
+    await expect(
+      store.recordSnapshot(applicationId, screenshotSnapshot, "collector"),
+    ).resolves.toMatchObject({ version: 3 });
+
+    const [third, fourth] = await Promise.all([
+      store.recordSnapshot(
+        applicationId,
+        snapshotInput("snapshot-request-003", "revision-3", "Third"),
+        "collector",
+      ),
+      store.recordSnapshot(
+        applicationId,
+        snapshotInput("snapshot-request-004", "revision-4", "Fourth"),
+        "collector",
+      ),
+    ]);
+    expect([third.version, fourth.version].sort()).toEqual([4, 5]);
+    await expect(
+      sql`UPDATE store_listing_snapshots SET source_revision = 'rewritten'
+           WHERE application_id = ${applicationId} AND id = ${third.id}`,
+    ).rejects.toThrow(/snapshots rows are immutable/);
+    const proposals = await store.listProposals(applicationId);
+    const proposalId = proposals[0]?.id;
+    expect(proposalId).toBeDefined();
+    if (!proposalId) {
+      throw new Error("Expected a store listing proposal");
+    }
+    await expect(
+      sql`UPDATE store_listing_proposals SET created_by = 'rewritten'
+           WHERE application_id = ${applicationId} AND id = ${proposalId}`,
+    ).rejects.toThrow(/proposals rows are immutable/);
+  });
+
+  function snapshotInput(
+    requestId: string,
+    sourceRevision: string,
+    subtitle: string,
+  ) {
+    return {
+      requestId,
+      platform: "google_play" as const,
+      externalAppId: "com.example.spore",
+      sourceRevision,
+      sourceUpdatedAt: "2026-09-06T08:00:00.000Z",
+      collectedAt: "2026-09-06T09:00:00.000Z",
+      evidenceIds: [evidenceId],
+      content: listingContent(subtitle),
+    };
+  }
+
+  function listingContent(subtitle: string) {
+    return {
+      defaultLocale: "en-US",
+      localizations: [
+        {
+          locale: "en-US",
+          name: "Spore",
+          subtitle,
+          shortDescription: null,
+          fullDescription: "Build a consistent routine.",
+          promotionalText: null,
+          keywords: ["routine"],
+          releaseNotes: null,
+        },
+      ],
+      screenshots: [],
+      rating: { average: 4.5, count: 20 },
+      reviews: [],
+    };
+  }
+}

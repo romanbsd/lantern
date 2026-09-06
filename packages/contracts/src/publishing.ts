@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { IsoDateTimeSchema, RiskLevelSchema } from "./common.js";
+import {
+  IsoDateTimeSchema,
+  JsonDiffEntrySchema,
+  RiskLevelSchema,
+  type JsonDiffEntry,
+} from "./common.js";
 import {
   ApprovalIdSchema,
   AssetIdSchema,
@@ -172,15 +177,8 @@ export type PayloadDraftMutationInput = z.infer<
   typeof PayloadDraftMutationInputSchema
 >;
 
-export const PayloadDraftDiffEntrySchema = z
-  .object({
-    type: z.enum(["CREATE", "REMOVE", "CHANGE"]),
-    path: z.array(z.union([z.string(), z.number().int()])).max(20),
-    value: z.json().optional(),
-    oldValue: z.json().optional(),
-  })
-  .strict();
-export type PayloadDraftDiffEntry = z.infer<typeof PayloadDraftDiffEntrySchema>;
+export const PayloadDraftDiffEntrySchema = JsonDiffEntrySchema;
+export type PayloadDraftDiffEntry = JsonDiffEntry;
 
 export const PayloadDraftActionRequestSchema = z
   .object({

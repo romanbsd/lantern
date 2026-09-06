@@ -32,6 +32,14 @@ authoritative for scope, digest, sensitivity, and provenance; reads fail if the
 object is missing or does not match its recorded size and SHA-256. Supply AWS
 credentials through the standard variables or private `_FILE` counterparts.
 
+The authenticated API exposes the read-side store lifecycle workspace at
+`/api/applications/:applicationId/store-listings`. Snapshot records are
+immutable and evidence-linked; proposals contain exact deterministic diffs and
+become stale as soon as a newer provider revision is recorded. The Payload
+dashboard renders both. These routes record normalized state only—they do not
+write to Apple or Google storefronts, and no store mutation is enabled before
+the G2 production-proofing gate.
+
 Every runtime secret accepts either `NAME` or `NAME_FILE`, never both. File
 references are intended for systemd credentials, Docker secrets, or another
 mounted secret store and must point to a private regular file. Compose uses

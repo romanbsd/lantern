@@ -50,6 +50,20 @@ export type AgentRunId = z.infer<typeof AgentRunIdSchema>;
 export const RunScheduleIdSchema = z.uuid().brand<"RunScheduleId">();
 export type RunScheduleId = z.infer<typeof RunScheduleIdSchema>;
 
+export const StoreListingSnapshotIdSchema = z
+  .uuid()
+  .brand<"StoreListingSnapshotId">();
+export type StoreListingSnapshotId = z.infer<
+  typeof StoreListingSnapshotIdSchema
+>;
+
+export const StoreListingProposalIdSchema = z
+  .uuid()
+  .brand<"StoreListingProposalId">();
+export type StoreListingProposalId = z.infer<
+  typeof StoreListingProposalIdSchema
+>;
+
 export const IntegrationConnectionIdSchema = z
   .uuid()
   .brand<"IntegrationConnectionId">();

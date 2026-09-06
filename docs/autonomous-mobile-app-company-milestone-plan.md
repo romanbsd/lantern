@@ -3,9 +3,11 @@
 Status: approved direction; implementation roadmap revised 2026-09-06
 
 Delivery: M01 through M07-S03 and the prerequisite M04-S05 are complete at the
-levels stated below. M05-S02 still needs source-side feedback/support product
-adapters and live smoke tests. G2 production proofing is the immediate gate;
-M08-S01 (store snapshot and ASO workspace) is the next feature build after it.
+levels stated below. M08-S01a's provider-neutral read-side workspace is locally
+implemented without enabling store writes. M05-S02 still needs source-side
+feedback/support product adapters and live smoke tests. G2 production proofing
+remains the immediate external gate; M08 provider adapters and all M08-S02
+writes follow it.
 Many delivered slices remain fixture-tested rather than real-service or
 VPS-proven; G2 cannot close until the production-proofing backlog below passes.
 
@@ -1136,6 +1138,10 @@ while G2's owned-content loop remains only fixture-tested.
 
 ### M08-S01 — Store snapshot and ASO workspace
 
+Status: **in progress; M08-S01a provider-neutral snapshot/proposal foundation
+implemented and locally PostgreSQL-tested; official provider ingestion and ASO
+intelligence remain pending**.
+
 Build: version Apple/Google listings, localizations, screenshots, ratings,
 reviews, and competitor evidence; create evidence-linked keyword/conversion
 opportunities and exact listing diffs; Payload listing/readiness views.
@@ -1152,6 +1158,19 @@ after analysis.
 Google Play snapshots should use the operator-provided Google Play MCP through
 Lantern's pinned MCP adapter and explicit read-method allowlist. The existing
 native API collectors remain the comparison oracle until MCP parity is proven.
+
+Delivered in M08-S01a: strict shared Apple/Google listing contracts cover
+localizations, screenshot artifact references, aggregate ratings, and bounded
+author-free review content. PostgreSQL stores immutable application-scoped
+snapshot versions with evidence links, provider revisions, and canonical
+digests. Evidence, opportunity, and screenshot references must resolve inside
+the same application; screenshot digests must match immutable raw artifacts.
+Proposal creation locks the application, binds the latest snapshot revision,
+calculates a deterministic exact diff, rejects no-op or stale-base proposals,
+and derives `current` versus `stale` whenever read. Authenticated API routes and
+the Payload dashboard expose snapshots, exact diffs, citations, and readiness.
+No store API mutation, Google Play MCP invocation, AppTweak claim ingestion, or
+live provider collection is part of M08-S01a.
 
 ### M08-S02 — Approval-gated metadata writes
 
@@ -1522,18 +1541,18 @@ G2 cannot close while any of these remain open. Track claim level honestly:
 designed → implemented → tested → real-service tested → end-to-end exercised →
 production proven.
 
-| Item                                          | Current claim level (as of 2026-09-06) | Blocks          |
-| --------------------------------------------- | -------------------------------------- | --------------- |
-| Credentialed Eve role turn with cost/evidence | implemented / locally compiled         | G2-S00, M08     |
-| Eve mid-turn / clean-VPS RunWisp restart      | implemented / focused tests            | G2-S00, M08     |
-| Live Payload publish + compensation           | fixture-tested                         | G2-S00, G2      |
-| Live GA4 or GSC collection into ledger        | GSC fixture-only; GA4 fixture-tested   | G2-S00, G2      |
-| ASC Analytics Reports live smoke              | fixture-tested                         | G3 honesty      |
-| Google Play Reporting / reviews live smoke    | fixture-tested                         | G3 honesty      |
-| Play Cloud Storage export live smoke          | fixture-tested                         | G3 honesty      |
-| M04-S05 object-storage artifact tier          | implemented / local integration tests  | live proof      |
-| Paperclip/OpenSoul production fork deployment | adapter only; pin is inspection ref    | org workspace   |
-| M07-S03 localized creative variants           | implemented / local tests              | G2 live proof   |
+| Item                                          | Current claim level (as of 2026-09-06) | Blocks        |
+| --------------------------------------------- | -------------------------------------- | ------------- |
+| Credentialed Eve role turn with cost/evidence | implemented / locally compiled         | G2-S00, M08   |
+| Eve mid-turn / clean-VPS RunWisp restart      | implemented / focused tests            | G2-S00, M08   |
+| Live Payload publish + compensation           | fixture-tested                         | G2-S00, G2    |
+| Live GA4 or GSC collection into ledger        | GSC fixture-only; GA4 fixture-tested   | G2-S00, G2    |
+| ASC Analytics Reports live smoke              | fixture-tested                         | G3 honesty    |
+| Google Play Reporting / reviews live smoke    | fixture-tested                         | G3 honesty    |
+| Play Cloud Storage export live smoke          | fixture-tested                         | G3 honesty    |
+| M04-S05 object-storage artifact tier          | implemented / local integration tests  | live proof    |
+| Paperclip/OpenSoul production fork deployment | adapter only; pin is inspection ref    | org workspace |
+| M07-S03 localized creative variants           | implemented / local tests              | G2 live proof |
 
 ## Accumulating end-to-end tests
 
@@ -1587,9 +1606,10 @@ production proven.
    collector write. Do not close G2 while these remain fixture-only.
 2. Smoke-test **M04-S05** against the selected Garage or hosted S3-compatible
    bucket; the implementation and local PostgreSQL integration are complete.
-3. Only then start **M08** store snapshots and approval-gated metadata writes
-   (official ASC + Play MCP; Fastlane where required; AppTweak as
-   `source_claim` intelligence).
+3. After G2, complete **M08-S01** official ASC + Play MCP snapshot ingestion and
+   AppTweak `source_claim` intelligence, then begin M08-S02 approval-gated
+   metadata writes. The provider-neutral M08-S01a workspace is already locally
+   implemented; it does not unlock external writes.
 4. Continue M05-S02 leftovers in parallel where they do not block G2: in-house
    product-feedback intake (not Fider), Chatwoot or existing-app support/feed
    adapters as needed, UnifAPI researcher sensors, and live Play/feed smoke

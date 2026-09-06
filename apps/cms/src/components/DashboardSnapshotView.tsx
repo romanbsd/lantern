@@ -81,6 +81,12 @@ function formatIso(iso: string): string {
 export function DashboardSnapshotView({
   snapshot,
 }: DashboardSnapshotViewProps) {
+  const applicationNames = new Map(
+    snapshot.applications.map((application) => [
+      application.id,
+      application.name,
+    ]),
+  );
   return (
     <main className="dashboard-snapshot">
       <header className="dashboard-snapshot__header">
@@ -712,6 +718,98 @@ export function DashboardSnapshotView({
               );
             })}
           </ol>
+        )}
+      </section>
+
+      <section
+        aria-labelledby="snapshot-store-listings"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-store-listings">Store listing workspace</h2>
+        {snapshot.storeListingSnapshots.length === 0 &&
+        snapshot.storeListingProposals.length === 0 ? (
+          <p role="status" className="dashboard-snapshot__empty">
+            No store listing snapshots or proposals are available.
+          </p>
+        ) : (
+          <>
+            <h3>Versioned snapshots</h3>
+            <ol className="dashboard-snapshot__activity-list">
+              {snapshot.storeListingSnapshots.map((listing) => (
+                <li
+                  key={listing.id}
+                  className="dashboard-snapshot__activity-item"
+                >
+                  <header className="dashboard-snapshot__activity-header">
+                    <h4>
+                      {applicationNames.get(listing.applicationId) ??
+                        listing.applicationId}{" "}
+                      · {listing.platform} · v{listing.version}
+                    </h4>
+                    <p>{listing.externalAppId}</p>
+                  </header>
+                  <p>
+                    {listing.content.localizations.length} localizations ·{" "}
+                    {listing.content.screenshots.length} screenshots ·{" "}
+                    {listing.content.reviews.length} reviews
+                    {listing.content.rating
+                      ? " · rating " +
+                        listing.content.rating.average.toFixed(2) +
+                        " (" +
+                        String(listing.content.rating.count) +
+                        ")"
+                      : ""}
+                  </p>
+                  <p className="dashboard-snapshot__muted">
+                    Revision {listing.revisionSha256.slice(0, 12)} · source{" "}
+                    {listing.sourceRevision} · {listing.evidenceIds.length}{" "}
+                    evidence links
+                  </p>
+                  <time dateTime={listing.collectedAt}>
+                    {formatIso(listing.collectedAt)}
+                  </time>
+                </li>
+              ))}
+            </ol>
+            <h3>Exact proposals</h3>
+            {snapshot.storeListingProposals.length === 0 ? (
+              <p className="dashboard-snapshot__empty">
+                No listing proposals are available.
+              </p>
+            ) : (
+              <ol className="dashboard-snapshot__activity-list">
+                {snapshot.storeListingProposals.map((proposal) => (
+                  <li
+                    key={proposal.id}
+                    className="dashboard-snapshot__activity-item"
+                  >
+                    <header className="dashboard-snapshot__activity-header">
+                      <h4>
+                        {applicationNames.get(proposal.applicationId) ??
+                          proposal.applicationId}{" "}
+                        · {proposal.platform}
+                      </h4>
+                      <p>
+                        <strong>{proposal.status}</strong> ·{" "}
+                        {proposal.diff.length} exact changes
+                      </p>
+                    </header>
+                    <p>{proposal.externalAppId}</p>
+                    <p className="dashboard-snapshot__muted">
+                      Base {proposal.baseRevisionSha256.slice(0, 12)} · target{" "}
+                      {proposal.targetContentSha256.slice(0, 12)} ·{" "}
+                      {proposal.evidenceIds.length} evidence ·{" "}
+                      {proposal.opportunityIds.length} opportunities
+                    </p>
+                    <details>
+                      <summary>Exact listing diff</summary>
+                      <pre>{JSON.stringify(proposal.diff, null, 2)}</pre>
+                    </details>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </>
         )}
       </section>
 

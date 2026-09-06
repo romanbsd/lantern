@@ -28,7 +28,9 @@ import type {
   CreativeVariant,
   CreativeVariantContent,
   DistributionPlan,
+  JsonDiffEntry,
   PayloadDraftContent,
+  StoreListingContent,
 } from "@lantern/contracts";
 
 export const applicationStatus = pgEnum("application_status", [
@@ -1980,6 +1982,185 @@ export const rawArtifacts = pgTable(
       "raw_artifacts_byte_size_check",
       sql`${table.byteSize} BETWEEN 0 AND 1073741824`,
     ),
+  ],
+);
+
+export const storeListingSnapshots = pgTable(
+  "store_listing_snapshots",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    platform: text("platform")
+      .notNull()
+      .$type<"apple_app_store" | "google_play">(),
+    externalAppId: text("external_app_id").notNull(),
+    version: integer("version").notNull(),
+    sourceRevision: text("source_revision").notNull(),
+    revisionSha256: text("revision_sha256").notNull(),
+    content: jsonb("content").notNull().$type<StoreListingContent>(),
+    sourceUpdatedAt: timestamp("source_updated_at", { withTimezone: true }),
+    collectedAt: timestamp("collected_at", { withTimezone: true }).notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    requestId: text("request_id").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    unique("store_listing_snapshots_version_unique").on(
+      table.applicationId,
+      table.platform,
+      table.externalAppId,
+      table.version,
+    ),
+    unique("store_listing_snapshots_revision_unique").on(
+      table.applicationId,
+      table.platform,
+      table.externalAppId,
+      table.revisionSha256,
+    ),
+    unique("store_listing_snapshots_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    index("store_listing_snapshots_latest_idx").on(
+      table.applicationId,
+      table.platform,
+      table.externalAppId,
+      table.version,
+    ),
+  ],
+);
+
+export const storeListingSnapshotEvidence = pgTable(
+  "store_listing_snapshot_evidence",
+  {
+    applicationId: uuid("application_id").notNull(),
+    snapshotId: uuid("snapshot_id").notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.snapshotId, table.evidenceId],
+    }),
+    foreignKey({
+      name: "store_listing_snapshot_evidence_snapshot_fk",
+      columns: [table.applicationId, table.snapshotId],
+      foreignColumns: [
+        storeListingSnapshots.applicationId,
+        storeListingSnapshots.id,
+      ],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "store_listing_snapshot_evidence_record_fk",
+      columns: [table.applicationId, table.evidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const storeListingProposals = pgTable(
+  "store_listing_proposals",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    platform: text("platform")
+      .notNull()
+      .$type<"apple_app_store" | "google_play">(),
+    externalAppId: text("external_app_id").notNull(),
+    baseSnapshotId: uuid("base_snapshot_id").notNull(),
+    baseRevisionSha256: text("base_revision_sha256").notNull(),
+    targetContent: jsonb("target_content")
+      .notNull()
+      .$type<StoreListingContent>(),
+    targetContentSha256: text("target_content_sha256").notNull(),
+    diff: jsonb("diff").notNull().$type<JsonDiffEntry[]>(),
+    requestSha256: text("request_sha256").notNull(),
+    requestId: text("request_id").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "store_listing_proposals_base_snapshot_fk",
+      columns: [table.applicationId, table.baseSnapshotId],
+      foreignColumns: [
+        storeListingSnapshots.applicationId,
+        storeListingSnapshots.id,
+      ],
+    }).onDelete("restrict"),
+    unique("store_listing_proposals_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    index("store_listing_proposals_created_idx").on(
+      table.applicationId,
+      table.createdAt,
+      table.id,
+    ),
+  ],
+);
+
+export const storeListingProposalEvidence = pgTable(
+  "store_listing_proposal_evidence",
+  {
+    applicationId: uuid("application_id").notNull(),
+    proposalId: uuid("proposal_id").notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.proposalId, table.evidenceId],
+    }),
+    foreignKey({
+      name: "store_listing_proposal_evidence_proposal_fk",
+      columns: [table.applicationId, table.proposalId],
+      foreignColumns: [
+        storeListingProposals.applicationId,
+        storeListingProposals.id,
+      ],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "store_listing_proposal_evidence_record_fk",
+      columns: [table.applicationId, table.evidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const storeListingProposalOpportunities = pgTable(
+  "store_listing_proposal_opportunities",
+  {
+    applicationId: uuid("application_id").notNull(),
+    proposalId: uuid("proposal_id").notNull(),
+    opportunityId: uuid("opportunity_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.proposalId, table.opportunityId],
+    }),
+    foreignKey({
+      name: "store_listing_proposal_opportunities_proposal_fk",
+      columns: [table.applicationId, table.proposalId],
+      foreignColumns: [
+        storeListingProposals.applicationId,
+        storeListingProposals.id,
+      ],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "store_listing_proposal_opportunities_opportunity_fk",
+      columns: [table.applicationId, table.opportunityId],
+      foreignColumns: [opportunities.applicationId, opportunities.id],
+    }).onDelete("restrict"),
   ],
 );
 

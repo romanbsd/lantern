@@ -21,6 +21,8 @@ import {
   type PayloadContentDraft,
   type PayloadDraftDiffEntry,
   type PayloadPublicationRecord,
+  type StoreListingProposal,
+  type StoreListingSnapshot,
 } from "@lantern/contracts";
 import {
   applicationOnboardingState,
@@ -32,6 +34,7 @@ import {
 import type { Sql } from "postgres";
 import { PostgresOpportunityPlanningStore } from "./opportunity-planning-store.js";
 import { PostgresCampaignStore } from "./campaign-store.js";
+import { PostgresStoreListingStore } from "./store-listing-store.js";
 
 export type DashboardApplication = {
   id: string;
@@ -225,6 +228,8 @@ export type DashboardSnapshot = {
   publications: readonly PayloadPublicationRecord[];
   creativeVariants: readonly CreativeVariant[];
   creativeVariantOutcomes: readonly CreativeVariantOutcome[];
+  storeListingSnapshots: readonly StoreListingSnapshot[];
+  storeListingProposals: readonly StoreListingProposal[];
   campaigns: readonly Campaign[];
   campaignTemplates: readonly {
     applicationId: string;
@@ -791,6 +796,14 @@ export class PostgresDashboardStore {
         applicationTemplates: [],
       },
     }));
+    const storeListingStore = new PostgresStoreListingStore(this.sql);
+    const storeListingWorkspaces = await Promise.all(
+      applicationRows.map(async (row) => ({
+        applicationId: row.id,
+        snapshots: await storeListingStore.listSnapshots(row.id),
+        proposals: await storeListingStore.listProposals(row.id),
+      })),
+    );
     const applications = applicationRows.map((row) =>
       mapApplication(
         row,
@@ -955,6 +968,12 @@ export class PostgresDashboardStore {
           evidenceId: row.evidence_id,
           measuredAt: row.measured_at.toISOString(),
         }),
+      ),
+      storeListingSnapshots: storeListingWorkspaces.flatMap(
+        (workspace) => workspace.snapshots,
+      ),
+      storeListingProposals: storeListingWorkspaces.flatMap(
+        (workspace) => workspace.proposals,
       ),
       campaigns: applicationRows.flatMap(
         (row) => campaignsByApplication.get(row.id)?.campaigns ?? [],

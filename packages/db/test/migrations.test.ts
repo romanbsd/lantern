@@ -126,6 +126,23 @@ describe("applyMigrations", () => {
     expect(source).toContain("ADD COLUMN variant_id uuid");
   });
 
+  it("defines immutable scoped store snapshots and revision-bound proposals", async () => {
+    const source = await readFile(
+      new URL(
+        "../migrations/0031_store_listing_workspace.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE store_listing_snapshots");
+    expect(source).toContain("CREATE TABLE store_listing_snapshot_evidence");
+    expect(source).toContain("CREATE TABLE store_listing_proposals");
+    expect(source).toContain("FOREIGN KEY (application_id, base_snapshot_id)");
+    expect(source).toContain("REFERENCES opportunities(application_id, id)");
+    expect(source).toContain("store_listing_snapshots_immutable");
+    expect(source).toContain("store_listing_proposals_immutable");
+  });
+
   it("defines immutable, policy-versioned, project-scoped asset reviews", async () => {
     const source = await readFile(
       new URL("../migrations/0022_content_review.sql", import.meta.url),
