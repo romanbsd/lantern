@@ -631,7 +631,7 @@ export function AgentDetailContent() {
           Agent:{" "}
           {agentState.kind === "loaded" ? agentState.data.name : agentKey}
         </h1>
-        <a href="/admin/agents">← Back to fleet</a>
+        <a href="/agents">← Back to fleet</a>
       </header>
 
       <nav aria-label="Agent tabs" className="dashboard-snapshot__card">

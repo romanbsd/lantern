@@ -94,18 +94,18 @@ approvals, spend vs monthly ceiling, critical alerts.
 first. Do **not** use `summary.attentionRequired` as this count (it omits
 approvals, listing proposals, and product feedback).
 
-| Kind                               | Source                                         | Jump                            |
-| ---------------------------------- | ---------------------------------------------- | ------------------------------- |
-| Approval                           | `pendingApprovals`                             | `/approvals` (card)             |
-| Critical / error alert             | `operationalAlerts`                            | Overview, or `/agents` if fleet |
-| Failed or stale collection         | `measurement.collections`                      | `…/measurement`                 |
-| Failed run / failed action         | `work`                                         | Overview                        |
-| Blocked campaign deliverable       | `campaigns[].deliverables.readiness`           | `…/campaigns`                   |
-| Listing proposal awaiting decision | `storeListingProposals` with `status: current` | `…/listing`                     |
-| Stale listing proposal             | `storeListingProposals` with `status: stale`   | `…/listing`                     |
-| Dead-lettered projection           | projection summary                             | Overview                        |
-| Draft ready to activate            | `onboardingState === "valid"`                  | `…/setup`                       |
-| Untriaged product feedback         | `productFeedback` with `lifecycle: active` and `status: new` | `…/learning`                    |
+| Kind                               | Source                                                                           | Jump                            |
+| ---------------------------------- | -------------------------------------------------------------------------------- | ------------------------------- |
+| Approval                           | `pendingApprovals`                                                               | `/approvals` (card)             |
+| Critical / error alert             | `operationalAlerts`                                                              | Overview, or `/agents` if fleet |
+| Failed or stale collection         | `measurement.collections`                                                        | `…/measurement`                 |
+| Failed run / failed action         | `work`                                                                           | Overview                        |
+| Blocked campaign deliverable       | `campaigns[].deliverables.readiness`                                             | `…/campaigns`                   |
+| Listing proposal awaiting decision | `storeListingProposals` with `status: current`                                   | `…/listing`                     |
+| Stale listing proposal             | `storeListingProposals` with `status: stale`                                     | `…/listing`                     |
+| Dead-lettered projection           | projection summary                                                               | Overview                        |
+| Draft ready to activate            | `onboardingState === "valid"`                                                    | `…/setup`                       |
+| Untriaged product feedback         | `productFeedback` with `lifecycle: active` and `status: new`                     | `…/learning`                    |
 | Urgent/high feedback still open    | `productFeedback` active, `priority` urgent or high, `status` new or considering | `…/learning`                    |
 
 Each row: application, kind, one-line why, one jump. Empty: “Nothing needs you.

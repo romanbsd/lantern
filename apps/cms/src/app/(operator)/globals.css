@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+@theme {
+  --color-lantern-ink: #17211b;
+  --color-lantern-paper: #f5f2e9;
+  --color-lantern-moss: #315844;
+  --color-lantern-gold: #d6a84b;
+}
+
+body {
+  margin: 0;
+  background: var(--color-lantern-paper);
+  color: var(--color-lantern-ink);
+}

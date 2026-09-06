@@ -40,7 +40,6 @@ export default buildConfig({
   admin: {
     user: "users",
     components: {
-      afterNavLinks: ["/src/components/AgentsNavLink#AgentsNavLink"],
       views: {
         dashboard: {
           Component: "/src/components/LanternDashboard#LanternDashboard",

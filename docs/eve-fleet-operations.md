@@ -12,7 +12,7 @@ persistence.
 | Desired worker definitions | Lantern PostgreSQL `eve_fleet_agents`            |
 | Process lifecycle          | RunWisp                                          |
 | Agent/session execution    | Eve                                              |
-| Operator UI / commands     | Payload → Lantern `OperatorCommandService`       |
+| Operator UI / commands     | Lantern CMS → `OperatorCommandService`           |
 | Durable Workflow state     | PostgreSQL Workflow world (when enabled)         |
 | Transport routing          | XMPP gateway (consumes generated endpoints JSON) |
 
@@ -31,13 +31,14 @@ Compose packaging uses the same model: one `runwisp` service, worker
 `eve-workflow-data` volume for all role `.eve` state, and `eve-fleet sync`
 after migrate/provision (`docker-compose.yml`).
 
-## Normal operator path (Payload)
+## Normal operator path
 
-1. Open `/admin/agents`.
+1. Open `/agents`. The legacy `/admin/agents` URL redirects here.
 2. Inspect process state + Eve HTTP health.
 3. Start / stop / restart through authorized commands (service name is derived
    server-side; never accepted from the browser).
-4. Edit metadata or runtime fields on the agent Configuration tab.
+4. Edit metadata or runtime fields on the agent Configuration tab. Payload
+   remains available at `/admin` for content and collection management.
 5. Runtime-affecting edits increment `desiredRevision` and reconcile the full
    fleet under a PostgreSQL advisory lock.
 
