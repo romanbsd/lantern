@@ -494,14 +494,20 @@ export function DashboardSnapshotView({
                     Audience: {campaign.brief.audience} · Opportunities:{" "}
                     {campaign.opportunityIds.length} · Hypotheses:{" "}
                     {campaign.hypothesisIds.length}
+                    {campaign.templateSource
+                      ? ` · ${campaign.templateSource.scope} template ${campaign.templateSource.templateId} v${campaign.templateSource.version}`
+                      : " · custom plan"}
                   </p>
                   <ul className="dashboard-snapshot__list">
                     {campaign.deliverables.map((deliverable) => (
                       <li key={deliverable.id}>
                         {deliverable.channel} · {deliverable.name} ·{" "}
                         <strong>{deliverable.readiness.state}</strong>
+                        {deliverable.dueAt
+                          ? ` · due ${formatIso(deliverable.dueAt)}`
+                          : ""}
                         {deliverable.distribution.scheduledAt
-                          ? ` · ${formatIso(deliverable.distribution.scheduledAt)}`
+                          ? ` · distribute ${formatIso(deliverable.distribution.scheduledAt)}`
                           : ""}
                         {deliverable.readiness.issues.length > 0
                           ? ` — ${deliverable.readiness.issues.join("; ")}`
@@ -513,6 +519,51 @@ export function DashboardSnapshotView({
               );
             })}
           </ol>
+        )}
+      </section>
+
+      <section
+        aria-labelledby="snapshot-campaign-templates"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-campaign-templates">Campaign templates</h2>
+        {snapshot.campaignTemplates.every(
+          (entry) =>
+            entry.templates.publicTemplates.length === 0 &&
+            entry.templates.applicationTemplates.length === 0,
+        ) ? (
+          <p role="status" className="dashboard-snapshot__empty">
+            No reusable campaign templates are available.
+          </p>
+        ) : (
+          <ul className="dashboard-snapshot__list">
+            {snapshot.campaignTemplates.map((entry) => {
+              const application = snapshot.applications.find(
+                (item) => item.id === entry.applicationId,
+              );
+              return (
+                <li key={entry.applicationId}>
+                  <strong>{application?.name ?? entry.applicationId}</strong> ·{" "}
+                  public: {entry.templates.publicTemplates.length} · private:{" "}
+                  {entry.templates.applicationTemplates.length}
+                  <ul>
+                    {entry.templates.publicTemplates.map((template) => (
+                      <li key={`public:${template.id}`}>
+                        public · {template.key} ·{" "}
+                        {template.blueprint.deliverables.length} deliverables
+                      </li>
+                    ))}
+                    {entry.templates.applicationTemplates.map((template) => (
+                      <li key={`application:${template.id}`}>
+                        private · {template.name} ·{" "}
+                        {template.blueprint.deliverables.length} deliverables
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </section>
 

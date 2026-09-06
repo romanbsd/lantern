@@ -229,6 +229,10 @@ or social deliverable's independently derived readiness. Campaign state never
 replaces asset review, approval, run, or external-action state; it projects
 those authoritative records and marks an exact asset-revision link as drifted
 when the asset changes.
+The same projection shows campaign due/distribution dates, exact template
+provenance, company-shared structural templates, and application-private
+templates. Shared templates contain typed parameter references and channel
+structure only; private default values never enter shared storage.
 Evidence-backed agent research is materialized into the same lifecycle view as
 deterministic observation, opportunity, and hypothesis records; agents cannot
 create experiments or declare outcomes.
@@ -278,6 +282,15 @@ UUID `requestId`; status and link changes also require `expectedVersion`.
 Campaign creation fails unless its opportunities, hypotheses, and experiments
 belong to the application and form a connected traceability chain. Completion
 fails until every deliverable reconciles as distributed.
+
+Reusable templates use the same scoped API. `GET /templates` lists the
+company-shared structural templates plus only that application's private
+templates. `POST /templates/public` creates a placeholder-only shared template,
+`POST /templates/application` creates a private template with optional typed
+defaults, and `POST /from-template` materializes an ordinary campaign with
+exact source-version provenance. `PUT /:campaignId/calendar` atomically changes
+the campaign window and selected deliverable due/distribution dates using
+optimistic versions.
 
 OpenSoul task ingress uses a separate expiring HMAC boundary. Configure the
 same `LANTERN_OPENSOUL_SIGNING_SECRET` and

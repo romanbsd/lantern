@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import {
   CampaignSchema,
+  ApplicationCampaignTemplateSchema,
   CreateCampaignRequestSchema,
+  PublicCampaignTemplateSchema,
 } from "@lantern/contracts";
 import type { CampaignStore, DatabaseClient } from "@lantern/db";
 import type { AuditStore } from "@lantern/observability";
@@ -98,12 +100,85 @@ const campaign = CampaignSchema.parse({
   updatedAt: now,
 });
 
+const templateDefinition = {
+  parameters: [
+    { key: "campaign_name", kind: "text" },
+    { key: "objective", kind: "text" },
+    { key: "audience", kind: "text" },
+    { key: "message", kind: "text" },
+    { key: "item_name", kind: "text" },
+    { key: "item_brief", kind: "text" },
+    { key: "destination", kind: "text" },
+    { key: "locale", kind: "text" },
+    { key: "metric_key", kind: "text" },
+    { key: "target", kind: "number" },
+    { key: "unit", kind: "text" },
+  ],
+  blueprint: {
+    campaignNameParameter: "campaign_name",
+    objectiveParameter: "objective",
+    audienceParameter: "audience",
+    messageParameter: "message",
+    offerParameter: null,
+    constraintsParameter: null,
+    durationDays: 7,
+    deliverables: [
+      {
+        key: "launch-page",
+        channel: "web",
+        format: "page",
+        risk: "low",
+        direction: "increase",
+        nameParameter: "item_name",
+        briefParameter: "item_brief",
+        destinationParameter: "destination",
+        localeParameter: "locale",
+        metricKeyParameter: "metric_key",
+        baselineParameter: null,
+        targetParameter: "target",
+        unitParameter: "unit",
+        dueOffsetDays: 2,
+        scheduledOffsetDays: 3,
+      },
+    ],
+  },
+} as const;
+const templateId = "99999999-1111-4111-8111-111111111111";
+const publicTemplate = PublicCampaignTemplateSchema.parse({
+  scope: "public",
+  id: templateId,
+  key: "product-launch",
+  ...templateDefinition,
+  version: 1,
+  createdBy: actor.user.id,
+  createdAt: now,
+});
+const applicationTemplate = ApplicationCampaignTemplateSchema.parse({
+  scope: "application",
+  applicationId,
+  id: "99999999-2222-4222-8222-222222222222",
+  name: "Private launch",
+  ...templateDefinition,
+  defaults: { locale: "en-US" },
+  version: 1,
+  createdBy: actor.user.id,
+  createdAt: now,
+});
+
 function harness() {
   const store = {
     snapshot: vi.fn(async () => ({ campaigns: [campaign] })),
     snapshots: vi.fn(
       async () => new Map([[applicationId, { campaigns: [campaign] }]]),
     ),
+    templates: vi.fn(async () => ({
+      publicTemplates: [publicTemplate],
+      applicationTemplates: [applicationTemplate],
+    })),
+    templateSnapshots: vi.fn(async () => new Map()),
+    createPublicTemplate: vi.fn(async () => publicTemplate),
+    createApplicationTemplate: vi.fn(async () => applicationTemplate),
+    instantiate: vi.fn(async () => campaign),
     create: vi.fn(async () => campaign),
     transition: vi.fn(async () => ({
       ...campaign,
@@ -111,6 +186,7 @@ function harness() {
       version: 2,
     })),
     linkDeliverable: vi.fn(async () => campaign),
+    updateCalendar: vi.fn(async () => campaign),
   } satisfies CampaignStore;
   const audit = { record: vi.fn(async () => {}) } satisfies AuditStore;
   const sql = (async () => []) as unknown as DatabaseClient["sql"];
@@ -191,6 +267,111 @@ describe("campaign routes", () => {
       campaignId,
       deliverableId,
       link,
+      { id: actor.user.id },
+    );
+  });
+
+  it("creates scoped templates and instantiates a campaign", async () => {
+    const { app, store } = harness();
+    const publicRequest = {
+      requestId: "99999999-3333-4333-8333-333333333333",
+      key: "product-launch",
+      ...templateDefinition,
+    };
+    const privateRequest = {
+      requestId: "99999999-4444-4444-8444-444444444444",
+      name: "Private launch",
+      ...templateDefinition,
+      defaults: { locale: "en-US" },
+    };
+    const listed = await request(app).get(
+      `/api/applications/${applicationId}/campaigns/templates`,
+    );
+    const publicCreated = await request(app)
+      .post(`/api/applications/${applicationId}/campaigns/templates/public`)
+      .set("Origin", trustedOrigin)
+      .send(publicRequest);
+    const privateCreated = await request(app)
+      .post(
+        `/api/applications/${applicationId}/campaigns/templates/application`,
+      )
+      .set("Origin", trustedOrigin)
+      .send(privateRequest);
+    const instanceRequest = {
+      requestId: "99999999-5555-4555-8555-555555555555",
+      scope: "public",
+      templateId,
+      values: {
+        campaign_name: "Launch",
+        objective: "Activate",
+        audience: "Growers",
+        message: "Start",
+        item_name: "Page",
+        item_brief: "Explain",
+        destination: "/launch",
+        locale: "en-US",
+        metric_key: "activation",
+        target: 12,
+        unit: "percent",
+      },
+      opportunityIds: createRequest.opportunityIds,
+      hypothesisIds: createRequest.hypothesisIds,
+      experimentIds: [],
+      startsAt: "2026-09-10T00:00:00.000Z",
+    };
+    const instantiated = await request(app)
+      .post(`/api/applications/${applicationId}/campaigns/from-template`)
+      .set("Origin", trustedOrigin)
+      .send(instanceRequest);
+    expect(listed.status).toBe(200);
+    expect(publicCreated.status).toBe(201);
+    expect(privateCreated.status).toBe(201);
+    expect(instantiated.status).toBe(201);
+    expect(store.templates).toHaveBeenCalledWith(applicationId);
+    expect(store.createPublicTemplate).toHaveBeenCalledWith(
+      applicationId,
+      expect.objectContaining({ key: "product-launch" }),
+      { id: actor.user.id },
+    );
+    expect(store.createApplicationTemplate).toHaveBeenCalledWith(
+      applicationId,
+      expect.objectContaining({ name: "Private launch" }),
+      { id: actor.user.id },
+    );
+    expect(store.instantiate).toHaveBeenCalledWith(
+      applicationId,
+      expect.objectContaining({ templateId }),
+      { id: actor.user.id },
+    );
+  });
+
+  it("updates a campaign calendar atomically through one command", async () => {
+    const { app, store } = harness();
+    const calendar = {
+      requestId: "99999999-6666-4666-8666-666666666666",
+      expectedVersion: 1,
+      startsAt: "2026-09-10T00:00:00.000Z",
+      endsAt: "2026-09-20T00:00:00.000Z",
+      deliverables: [
+        {
+          id: deliverableId,
+          expectedVersion: 1,
+          dueAt: "2026-09-12T00:00:00.000Z",
+          scheduledAt: "2026-09-13T00:00:00.000Z",
+        },
+      ],
+    };
+    const response = await request(app)
+      .put(
+        `/api/applications/${applicationId}/campaigns/${campaignId}/calendar`,
+      )
+      .set("Origin", trustedOrigin)
+      .send(calendar);
+    expect(response.status).toBe(200);
+    expect(store.updateCalendar).toHaveBeenCalledWith(
+      applicationId,
+      campaignId,
+      calendar,
       { id: actor.user.id },
     );
   });

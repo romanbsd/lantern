@@ -70,10 +70,20 @@ import {
   CreateCampaignRequestSchema,
   CampaignStatusRequestSchema,
   CampaignDeliverableLinkRequestSchema,
+  CampaignCalendarRequestSchema,
+  CreateApplicationCampaignTemplateRequestSchema,
+  CreatePublicCampaignTemplateRequestSchema,
+  InstantiateCampaignTemplateRequestSchema,
+  type ApplicationCampaignTemplate,
   type Campaign,
+  type CampaignCalendarRequest,
   type CreateCampaignRequest,
+  type CreateApplicationCampaignTemplateRequest,
+  type CreatePublicCampaignTemplateRequest,
   type CampaignStatusRequest,
   type CampaignDeliverableLinkRequest,
+  type InstantiateCampaignTemplateRequest,
+  type PublicCampaignTemplate,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -481,6 +491,102 @@ export class OperatorCommandService {
         campaignId,
         deliverableId,
         readiness: deliverable?.readiness.state,
+        requestId: input.requestId,
+      },
+    });
+    return campaign;
+  }
+
+  async createPublicCampaignTemplate(
+    applicationId: string,
+    rawInput: CreatePublicCampaignTemplateRequest,
+    actorId: string,
+  ): Promise<PublicCampaignTemplate> {
+    const input = CreatePublicCampaignTemplateRequestSchema.parse(rawInput);
+    const template = await this.campaignStore().createPublicTemplate(
+      ApplicationIdSchema.parse(applicationId),
+      input,
+      { id: actorId },
+    );
+    await this.audit({
+      eventType: "campaign_template.public_created",
+      message: "Public placeholder-only campaign template created",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: { requestId: input.requestId, templateId: template.id },
+    });
+    return template;
+  }
+
+  async createApplicationCampaignTemplate(
+    applicationId: string,
+    rawInput: CreateApplicationCampaignTemplateRequest,
+    actorId: string,
+  ): Promise<ApplicationCampaignTemplate> {
+    const input =
+      CreateApplicationCampaignTemplateRequestSchema.parse(rawInput);
+    const template = await this.campaignStore().createApplicationTemplate(
+      ApplicationIdSchema.parse(applicationId),
+      input,
+      { id: actorId },
+    );
+    await this.audit({
+      eventType: "campaign_template.application_created",
+      message: "Application-private campaign template created",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: { requestId: input.requestId, templateId: template.id },
+    });
+    return template;
+  }
+
+  async instantiateCampaignTemplate(
+    applicationId: string,
+    rawInput: InstantiateCampaignTemplateRequest,
+    actorId: string,
+  ): Promise<Campaign> {
+    const input = InstantiateCampaignTemplateRequestSchema.parse(rawInput);
+    const campaign = await this.campaignStore().instantiate(
+      ApplicationIdSchema.parse(applicationId),
+      input,
+      { id: actorId },
+    );
+    await this.audit({
+      eventType: "campaign.instantiated",
+      message: "Campaign instantiated from a reusable template",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        campaignId: campaign.id,
+        requestId: input.requestId,
+        templateId: input.templateId,
+        templateScope: input.scope,
+      },
+    });
+    return campaign;
+  }
+
+  async updateCampaignCalendar(
+    applicationId: string,
+    campaignId: string,
+    rawInput: CampaignCalendarRequest,
+    actorId: string,
+  ): Promise<Campaign> {
+    const input = CampaignCalendarRequestSchema.parse(rawInput);
+    const campaign = await this.campaignStore().updateCalendar(
+      ApplicationIdSchema.parse(applicationId),
+      campaignId,
+      input,
+      { id: actorId },
+    );
+    await this.audit({
+      eventType: "campaign.calendar_changed",
+      message: "Campaign calendar changed atomically",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        campaignId,
+        deliverableIds: input.deliverables.map((item) => item.id),
         requestId: input.requestId,
       },
     });

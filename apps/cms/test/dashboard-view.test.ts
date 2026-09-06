@@ -6,6 +6,7 @@ import {
   ApplicationConfigurationSchema,
   AssetIdSchema,
   CampaignSchema,
+  PublicCampaignTemplateSchema,
 } from "@lantern/contracts";
 import { DashboardSnapshotView } from "../src/components/DashboardSnapshotView.js";
 
@@ -209,6 +210,7 @@ const baselineSnapshot: DashboardSnapshot = {
   ],
   contentReviews: [],
   campaigns: [],
+  campaignTemplates: [],
   recentActivity: [
     {
       id: "evt-1",
@@ -468,6 +470,68 @@ describe("DashboardSnapshotView", () => {
     expect(html).toContain("Increase qualified activation");
   });
 
+  it("renders the scoped campaign template inventory", () => {
+    const publicTemplate = PublicCampaignTemplateSchema.parse({
+      scope: "public",
+      id: "aaaaaaaa-1111-4111-8111-111111111111",
+      key: "product-launch",
+      parameters: [
+        { key: "text_value", kind: "text" },
+        { key: "number_value", kind: "number" },
+      ],
+      blueprint: {
+        campaignNameParameter: "text_value",
+        objectiveParameter: "text_value",
+        audienceParameter: "text_value",
+        messageParameter: "text_value",
+        offerParameter: null,
+        constraintsParameter: null,
+        durationDays: 7,
+        deliverables: [
+          {
+            key: "launch-page",
+            channel: "web",
+            format: "page",
+            risk: "low",
+            direction: "increase",
+            nameParameter: "text_value",
+            briefParameter: "text_value",
+            destinationParameter: "text_value",
+            localeParameter: "text_value",
+            metricKeyParameter: "text_value",
+            baselineParameter: null,
+            targetParameter: "number_value",
+            unitParameter: "text_value",
+            dueOffsetDays: 2,
+            scheduledOffsetDays: 3,
+          },
+        ],
+      },
+      version: 1,
+      createdBy: "operator-1",
+      createdAt: "2026-09-06T00:00:00.000Z",
+    });
+    const html = renderToStaticMarkup(
+      createElement(DashboardSnapshotView, {
+        snapshot: {
+          ...baselineSnapshot,
+          campaignTemplates: [
+            {
+              applicationId: baselineSnapshot.applications[0]!.id,
+              templates: {
+                publicTemplates: [publicTemplate],
+                applicationTemplates: [],
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(html).toContain("Campaign templates");
+    expect(html).toContain("product-launch");
+    expect(html).toContain("public: 1");
+  });
+
   it("renders clear states when there is no application data or activity", () => {
     const emptySnapshot: DashboardSnapshot = {
       generatedAt: "2026-09-02T10:00:00.000Z",
@@ -492,6 +556,7 @@ describe("DashboardSnapshotView", () => {
       operationalAlerts: [],
       contentReviews: [],
       campaigns: [],
+      campaignTemplates: [],
       recentActivity: [],
     };
 

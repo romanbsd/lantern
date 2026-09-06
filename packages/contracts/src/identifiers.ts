@@ -29,6 +29,9 @@ export const CampaignDeliverableIdSchema = z
   .brand<"CampaignDeliverableId">();
 export type CampaignDeliverableId = z.infer<typeof CampaignDeliverableIdSchema>;
 
+export const CampaignTemplateIdSchema = z.uuid().brand<"CampaignTemplateId">();
+export type CampaignTemplateId = z.infer<typeof CampaignTemplateIdSchema>;
+
 export const ApprovalIdSchema = z.uuid().brand<"ApprovalId">();
 export type ApprovalId = z.infer<typeof ApprovalIdSchema>;
 

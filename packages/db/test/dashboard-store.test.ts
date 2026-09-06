@@ -76,6 +76,29 @@ describe("PostgresDashboardStore", () => {
       if (strings.join("").includes("FROM campaign_")) {
         return Promise.resolve([]);
       }
+      if (strings.join("").includes("FROM public_campaign_templates")) {
+        return Promise.resolve([]);
+      }
+      if (strings.join("").includes("FROM application_campaign_templates")) {
+        return Promise.resolve([]);
+      }
+      if (strings.join("").includes("SELECT company_id FROM applications")) {
+        return Promise.resolve([
+          { company_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
+        ]);
+      }
+      if (strings.join("").includes("SELECT id::text, company_id::text")) {
+        return Promise.resolve([
+          {
+            id: "11111111-1111-4111-8111-111111111111",
+            company_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          },
+          {
+            id: "33333333-3333-4333-8333-333333333333",
+            company_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          },
+        ]);
+      }
       return Promise.resolve([
         applicationRow({
           name: "Spore",

@@ -1,19 +1,38 @@
 import { randomUUID } from "node:crypto";
+import { addDays } from "date-fns";
 import type { Sql } from "postgres";
 import {
+  ApplicationCampaignTemplateSchema,
+  CampaignCalendarRequestSchema,
   CampaignDeliverableLinkRequestSchema,
   CampaignSchema,
   CampaignSnapshotSchema,
   CampaignStatusRequestSchema,
+  CampaignTemplateSnapshotSchema,
+  CreateApplicationCampaignTemplateRequestSchema,
   CreateCampaignRequestSchema,
+  CreatePublicCampaignTemplateRequestSchema,
+  DistributionPlanSchema,
+  InstantiateCampaignTemplateRequestSchema,
+  PublicCampaignTemplateSchema,
+  type ApplicationCampaignTemplate,
   type Campaign,
+  type CampaignCalendarRequest,
   type CampaignDeliverable,
   type CampaignDeliverableLinkRequest,
   type CampaignDeliverableReadiness,
   type CampaignSnapshot,
   type CampaignStatus,
   type CampaignStatusRequest,
+  type CampaignTemplateBlueprint,
+  type CampaignTemplateParameter,
+  type CampaignTemplateSnapshot,
+  type CampaignTemplateValues,
+  type CreateApplicationCampaignTemplateRequest,
   type CreateCampaignRequest,
+  type CreatePublicCampaignTemplateRequest,
+  type InstantiateCampaignTemplateRequest,
+  type PublicCampaignTemplate,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/core";
 import { insertCompanyEvent } from "./company-event-store.js";
@@ -25,6 +44,25 @@ export interface CampaignStore {
   snapshots(
     applicationIds: readonly string[],
   ): Promise<ReadonlyMap<string, CampaignSnapshot>>;
+  templates(applicationId: string): Promise<CampaignTemplateSnapshot>;
+  templateSnapshots(
+    applicationIds: readonly string[],
+  ): Promise<ReadonlyMap<string, CampaignTemplateSnapshot>>;
+  createPublicTemplate(
+    applicationId: string,
+    request: CreatePublicCampaignTemplateRequest,
+    actor: CampaignActor,
+  ): Promise<PublicCampaignTemplate>;
+  createApplicationTemplate(
+    applicationId: string,
+    request: CreateApplicationCampaignTemplateRequest,
+    actor: CampaignActor,
+  ): Promise<ApplicationCampaignTemplate>;
+  instantiate(
+    applicationId: string,
+    request: InstantiateCampaignTemplateRequest,
+    actor: CampaignActor,
+  ): Promise<Campaign>;
   create(
     applicationId: string,
     request: CreateCampaignRequest,
@@ -41,6 +79,12 @@ export interface CampaignStore {
     campaignId: string,
     deliverableId: string,
     request: CampaignDeliverableLinkRequest,
+    actor: CampaignActor,
+  ): Promise<Campaign>;
+  updateCalendar(
+    applicationId: string,
+    campaignId: string,
+    request: CampaignCalendarRequest,
     actor: CampaignActor,
   ): Promise<Campaign>;
 }
@@ -116,7 +160,43 @@ type MutationRow = {
   request_sha256: string;
   campaign_id: string;
   deliverable_id: string | null;
-  kind: "create" | "status" | "link";
+  kind: "create" | "status" | "link" | "calendar" | "instantiate";
+};
+
+type PublicTemplateRow = {
+  company_id: string;
+  id: string;
+  template_key: string;
+  parameters: unknown;
+  blueprint: unknown;
+  version: number;
+  request_id: string;
+  request_sha256: string;
+  created_by: string;
+  created_at: Date | string;
+};
+
+type ApplicationTemplateRow = {
+  application_id: string;
+  id: string;
+  name: string;
+  parameters: unknown;
+  blueprint: unknown;
+  defaults: unknown;
+  version: number;
+  request_id: string;
+  request_sha256: string;
+  created_by: string;
+  created_at: Date | string;
+};
+
+type TemplateUseRow = {
+  application_id: string;
+  campaign_id: string;
+  scope: "public" | "application";
+  template_id: string;
+  template_version: number;
+  template_sha256: string;
 };
 
 const statusTransitions: Readonly<
@@ -142,6 +222,231 @@ export class PostgresCampaignStore implements CampaignStore {
     return snapshotManyWith(this.sql, applicationIds);
   }
 
+  async templates(applicationId: string): Promise<CampaignTemplateSnapshot> {
+    const snapshots = await this.templateSnapshots([applicationId]);
+    const snapshot = snapshots.get(applicationId);
+    if (!snapshot)
+      throw new CampaignReferenceError("Application was not found");
+    return snapshot;
+  }
+
+  templateSnapshots(
+    applicationIds: readonly string[],
+  ): Promise<ReadonlyMap<string, CampaignTemplateSnapshot>> {
+    return templateSnapshotsWith(this.sql, applicationIds);
+  }
+
+  async createPublicTemplate(
+    applicationId: string,
+    rawRequest: CreatePublicCampaignTemplateRequest,
+    actor: CampaignActor,
+  ): Promise<PublicCampaignTemplate> {
+    const request = CreatePublicCampaignTemplateRequestSchema.parse(rawRequest);
+    const requestSha256 = canonicalSha256(request);
+    return this.sql.begin(async (rawTransaction) => {
+      const tx = rawTransaction as unknown as Sql;
+      const companyId = await companyFor(tx, applicationId);
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`campaign-template:public:${companyId}:${request.requestId}`}, 0))`;
+      const existing = await tx<PublicTemplateRow[]>`
+        SELECT * FROM public_campaign_templates
+         WHERE company_id = ${companyId} AND request_id = ${request.requestId}
+      `;
+      if (existing[0]) {
+        if (existing[0].request_sha256 !== requestSha256) {
+          throw new CampaignConflictError(
+            "Public template request ID was reused with different input",
+          );
+        }
+        return mapPublicTemplate(existing[0]);
+      }
+      const id = randomUUID();
+      const now = new Date().toISOString();
+      const rows = await tx<PublicTemplateRow[]>`
+        INSERT INTO public_campaign_templates (
+          company_id, id, template_key, parameters, blueprint, version,
+          request_id, request_sha256, created_by, created_at
+        ) VALUES (
+          ${companyId}, ${id}, ${request.key}, ${tx.json(request.parameters)},
+          ${tx.json(request.blueprint)}, 1, ${request.requestId},
+          ${requestSha256}, ${actor.id}, ${now}
+        ) ON CONFLICT (company_id, template_key) DO NOTHING RETURNING *
+      `;
+      if (!rows[0]) {
+        throw new CampaignConflictError("Public template key already exists");
+      }
+      await insertCompanyEvent(tx, {
+        companyId,
+        applicationId,
+        runId: null,
+        eventType: "campaign_template.public_created",
+        aggregateType: "campaign_template",
+        aggregateId: id,
+        idempotencyKey: request.requestId,
+        payload: { actorId: actor.id, key: request.key },
+        occurredAt: now,
+      });
+      return mapPublicTemplate(rows[0]);
+    });
+  }
+
+  async createApplicationTemplate(
+    applicationId: string,
+    rawRequest: CreateApplicationCampaignTemplateRequest,
+    actor: CampaignActor,
+  ): Promise<ApplicationCampaignTemplate> {
+    const request =
+      CreateApplicationCampaignTemplateRequestSchema.parse(rawRequest);
+    const requestSha256 = canonicalSha256(request);
+    return this.sql.begin(async (rawTransaction) => {
+      const tx = rawTransaction as unknown as Sql;
+      const companyId = await companyFor(tx, applicationId);
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`campaign-template:application:${applicationId}:${request.requestId}`}, 0))`;
+      const existing = await tx<ApplicationTemplateRow[]>`
+        SELECT * FROM application_campaign_templates
+         WHERE application_id = ${applicationId}
+           AND request_id = ${request.requestId}
+      `;
+      if (existing[0]) {
+        if (existing[0].request_sha256 !== requestSha256) {
+          throw new CampaignConflictError(
+            "Application template request ID was reused with different input",
+          );
+        }
+        return mapApplicationTemplate(existing[0]);
+      }
+      const id = randomUUID();
+      const now = new Date().toISOString();
+      const rows = await tx<ApplicationTemplateRow[]>`
+        INSERT INTO application_campaign_templates (
+          application_id, id, name, parameters, blueprint, defaults, version,
+          request_id, request_sha256, created_by, created_at
+        ) VALUES (
+          ${applicationId}, ${id}, ${request.name},
+          ${tx.json(request.parameters)}, ${tx.json(request.blueprint)},
+          ${tx.json(request.defaults)}, 1, ${request.requestId},
+          ${requestSha256}, ${actor.id}, ${now}
+        ) ON CONFLICT (application_id, name) DO NOTHING RETURNING *
+      `;
+      if (!rows[0]) {
+        throw new CampaignConflictError(
+          "Application template name already exists",
+        );
+      }
+      await insertCompanyEvent(tx, {
+        companyId,
+        applicationId,
+        runId: null,
+        eventType: "campaign_template.application_created",
+        aggregateType: "campaign_template",
+        aggregateId: id,
+        idempotencyKey: request.requestId,
+        payload: { actorId: actor.id, name: request.name },
+        occurredAt: now,
+      });
+      return mapApplicationTemplate(rows[0]);
+    });
+  }
+
+  async instantiate(
+    applicationId: string,
+    rawRequest: InstantiateCampaignTemplateRequest,
+    actor: CampaignActor,
+  ): Promise<Campaign> {
+    const request = InstantiateCampaignTemplateRequestSchema.parse(rawRequest);
+    const requestSha256 = canonicalSha256(request);
+    return this.sql.begin(async (rawTransaction) => {
+      const tx = rawTransaction as unknown as Sql;
+      const repeated = await existingMutation(
+        tx,
+        applicationId,
+        request.requestId,
+        requestSha256,
+        "instantiate",
+      );
+      if (repeated)
+        return requireCampaign(tx, applicationId, repeated.campaign_id);
+      const companyId = await companyFor(tx, applicationId);
+      const template = await loadTemplate(
+        tx,
+        companyId,
+        applicationId,
+        request.scope,
+        request.templateId,
+      );
+      const values = {
+        ...(template.scope === "application" ? template.defaults : {}),
+        ...request.values,
+      };
+      assertTemplateValues(template.parameters, values);
+      const createRequest = materializeTemplate(
+        request,
+        template.blueprint,
+        values,
+      );
+      await requireReferences(tx, applicationId, createRequest);
+      const campaignId = await insertCampaign(
+        tx,
+        applicationId,
+        createRequest,
+        actor,
+      );
+      const templateSha256 = canonicalSha256(
+        template.scope === "application"
+          ? {
+              parameters: template.parameters,
+              blueprint: template.blueprint,
+              defaults: template.defaults,
+            }
+          : {
+              parameters: template.parameters,
+              blueprint: template.blueprint,
+            },
+      );
+      const publicTemplateId =
+        request.scope === "public" ? request.templateId : null;
+      const applicationTemplateId =
+        request.scope === "application" ? request.templateId : null;
+      const now = new Date().toISOString();
+      await tx`
+        INSERT INTO campaign_template_instantiations (
+          application_id, campaign_id, company_id, scope, public_template_id,
+          application_template_id, template_version, template_sha256,
+          instantiated_at
+        ) VALUES (
+          ${applicationId}, ${campaignId}, ${companyId}, ${request.scope},
+          ${publicTemplateId}, ${applicationTemplateId}, ${template.version},
+          ${templateSha256}, ${now}
+        )
+      `;
+      await recordMutation(
+        tx,
+        applicationId,
+        request.requestId,
+        requestSha256,
+        campaignId,
+        null,
+        "instantiate",
+      );
+      await insertCompanyEvent(tx, {
+        companyId,
+        applicationId,
+        runId: null,
+        eventType: "campaign.instantiated",
+        aggregateType: "campaign",
+        aggregateId: campaignId,
+        idempotencyKey: request.requestId,
+        payload: {
+          actorId: actor.id,
+          templateId: request.templateId,
+          templateScope: request.scope,
+          templateVersion: template.version,
+        },
+        occurredAt: now,
+      });
+      return requireCampaign(tx, applicationId, campaignId);
+    });
+  }
+
   async create(
     applicationId: string,
     rawRequest: CreateCampaignRequest,
@@ -162,52 +467,13 @@ export class PostgresCampaignStore implements CampaignStore {
         return requireCampaign(tx, applicationId, repeated.campaign_id);
 
       const companyId = await requireReferences(tx, applicationId, request);
-      const campaignId = randomUUID();
+      const campaignId = await insertCampaign(
+        tx,
+        applicationId,
+        request,
+        actor,
+      );
       const now = new Date().toISOString();
-      await tx`
-        INSERT INTO campaigns (
-          application_id, id, name, status, version, brief, starts_at, ends_at,
-          created_by, created_at, updated_at
-        ) VALUES (
-          ${applicationId}, ${campaignId}, ${request.name}, 'draft', 1,
-          ${tx.json(request.brief)}, ${request.startsAt}, ${request.endsAt},
-          ${actor.id}, ${now}, ${now}
-        )
-      `;
-      await tx`
-        INSERT INTO campaign_opportunities
-          (application_id, campaign_id, opportunity_id)
-        SELECT ${applicationId}, ${campaignId}, id
-          FROM unnest(${request.opportunityIds}::uuid[]) AS id
-      `;
-      await tx`
-        INSERT INTO campaign_hypotheses
-          (application_id, campaign_id, hypothesis_id)
-        SELECT ${applicationId}, ${campaignId}, id
-          FROM unnest(${request.hypothesisIds}::uuid[]) AS id
-      `;
-      if (request.experimentIds.length > 0) {
-        await tx`
-          INSERT INTO campaign_experiments
-            (application_id, campaign_id, experiment_id)
-          SELECT ${applicationId}, ${campaignId}, id
-            FROM unnest(${request.experimentIds}::uuid[]) AS id
-        `;
-      }
-      for (const item of request.deliverables) {
-        await tx`
-          INSERT INTO campaign_deliverables (
-            application_id, id, campaign_id, name, channel, format, brief,
-            risk, distribution, target_metric, due_at, version, created_at,
-            updated_at
-          ) VALUES (
-            ${applicationId}, ${randomUUID()}, ${campaignId}, ${item.name},
-            ${item.channel}, ${item.format}, ${item.brief}, ${item.risk},
-            ${tx.json(item.distribution)}, ${tx.json(item.targetMetric)},
-            ${item.dueAt}, 1, ${now}, ${now}
-          )
-        `;
-      }
       await recordMutation(
         tx,
         applicationId,
@@ -401,6 +667,155 @@ export class PostgresCampaignStore implements CampaignStore {
       return requireCampaign(tx, applicationId, campaignId);
     });
   }
+
+  async updateCalendar(
+    applicationId: string,
+    campaignId: string,
+    rawRequest: CampaignCalendarRequest,
+    actor: CampaignActor,
+  ): Promise<Campaign> {
+    const request = CampaignCalendarRequestSchema.parse(rawRequest);
+    const requestSha256 = canonicalSha256({ campaignId, ...request });
+    return this.sql.begin(async (rawTransaction) => {
+      const tx = rawTransaction as unknown as Sql;
+      const repeated = await existingMutation(
+        tx,
+        applicationId,
+        request.requestId,
+        requestSha256,
+        "calendar",
+      );
+      if (repeated) return requireCampaign(tx, applicationId, campaignId);
+      const campaignRows = await tx<CampaignRow[]>`
+        SELECT * FROM campaigns
+         WHERE application_id = ${applicationId} AND id = ${campaignId}
+         FOR UPDATE
+      `;
+      const campaign = campaignRows[0];
+      if (!campaign) throw new CampaignNotFoundError("Campaign was not found");
+      if (campaign.version !== request.expectedVersion) {
+        throw new CampaignConflictError("Campaign version changed");
+      }
+      if (["completed", "cancelled"].includes(campaign.status)) {
+        throw new CampaignConflictError(
+          "Terminal campaign calendars cannot change",
+        );
+      }
+      const ids = request.deliverables.map((item) => item.id);
+      const rows = await tx<
+        Array<{ id: string; version: number; distribution: unknown }>
+      >`
+        SELECT id, version, distribution FROM campaign_deliverables
+         WHERE application_id = ${applicationId} AND campaign_id = ${campaignId}
+           AND id = ANY(${ids}::uuid[])
+         ORDER BY id FOR UPDATE
+      `;
+      if (rows.length !== ids.length) {
+        throw new CampaignReferenceError(
+          "Calendar deliverables must belong to the campaign application",
+        );
+      }
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      for (const item of request.deliverables) {
+        if (byId.get(item.id)?.version !== item.expectedVersion) {
+          throw new CampaignConflictError(
+            "Campaign deliverable version changed",
+          );
+        }
+      }
+      const now = new Date().toISOString();
+      await tx`
+        UPDATE campaigns SET starts_at = ${request.startsAt},
+          ends_at = ${request.endsAt}, version = version + 1,
+          updated_at = ${now}
+         WHERE application_id = ${applicationId} AND id = ${campaignId}
+      `;
+      for (const item of request.deliverables) {
+        const current = byId.get(item.id);
+        if (!current) {
+          throw new CampaignReferenceError(
+            "Calendar deliverables must belong to the campaign application",
+          );
+        }
+        const distribution = DistributionPlanSchema.parse(current.distribution);
+        await tx`
+          UPDATE campaign_deliverables
+             SET due_at = ${item.dueAt},
+                 distribution = ${tx.json({
+                   ...distribution,
+                   scheduledAt: item.scheduledAt,
+                 })},
+                 version = version + 1, updated_at = ${now}
+           WHERE application_id = ${applicationId}
+             AND campaign_id = ${campaignId} AND id = ${item.id}
+        `;
+      }
+      await recordMutation(
+        tx,
+        applicationId,
+        request.requestId,
+        requestSha256,
+        campaignId,
+        null,
+        "calendar",
+      );
+      const companyId = await companyFor(tx, applicationId);
+      await insertCompanyEvent(tx, {
+        companyId,
+        applicationId,
+        runId: null,
+        eventType: "campaign.calendar_changed",
+        aggregateType: "campaign",
+        aggregateId: campaignId,
+        idempotencyKey: request.requestId,
+        payload: {
+          actorId: actor.id,
+          deliverableIds: ids,
+          endsAt: request.endsAt,
+          startsAt: request.startsAt,
+        },
+        occurredAt: now,
+      });
+      return requireCampaign(tx, applicationId, campaignId);
+    });
+  }
+}
+
+async function templateSnapshotsWith(
+  sql: Sql,
+  applicationIds: readonly string[],
+): Promise<ReadonlyMap<string, CampaignTemplateSnapshot>> {
+  if (applicationIds.length === 0) return new Map();
+  const applications = await sql<Array<{ id: string; company_id: string }>>`
+    SELECT id::text, company_id::text FROM applications
+     WHERE id = ANY(${applicationIds}::uuid[]) ORDER BY id
+  `;
+  const companyIds = [...new Set(applications.map((row) => row.company_id))];
+  const [publicRows, applicationRows] = await Promise.all([
+    sql<PublicTemplateRow[]>`
+      SELECT * FROM public_campaign_templates
+       WHERE company_id = ANY(${companyIds}::uuid[])
+       ORDER BY company_id, template_key, id
+    `,
+    sql<ApplicationTemplateRow[]>`
+      SELECT * FROM application_campaign_templates
+       WHERE application_id = ANY(${applicationIds}::uuid[])
+       ORDER BY application_id, name, id
+    `,
+  ]);
+  return new Map(
+    applications.map((application) => [
+      application.id,
+      CampaignTemplateSnapshotSchema.parse({
+        publicTemplates: publicRows
+          .filter((row) => row.company_id === application.company_id)
+          .map(mapPublicTemplate),
+        applicationTemplates: applicationRows
+          .filter((row) => row.application_id === application.id)
+          .map(mapApplicationTemplate),
+      }),
+    ]),
+  );
 }
 
 async function snapshotWith(
@@ -422,6 +837,7 @@ async function snapshotManyWith(
     opportunityRows,
     hypothesisRows,
     experimentRows,
+    templateUseRows,
   ] = await Promise.all([
     sql<CampaignRow[]>`
         SELECT * FROM campaigns
@@ -474,11 +890,30 @@ async function snapshotManyWith(
        WHERE application_id = ANY(${applicationIds}::uuid[])
        ORDER BY application_id, campaign_id, experiment_id
     `,
+    sql<TemplateUseRow[]>`
+      SELECT application_id, campaign_id, scope,
+             COALESCE(public_template_id, application_template_id)::text AS template_id,
+             template_version, template_sha256
+        FROM campaign_template_instantiations
+       WHERE application_id = ANY(${applicationIds}::uuid[])
+       ORDER BY application_id, campaign_id
+    `,
   ]);
   const deliverables = groupDeliverables(deliverableRows);
   const opportunities = groupReferences(opportunityRows);
   const hypotheses = groupReferences(hypothesisRows);
   const experiments = groupReferences(experimentRows);
+  const templateUses = new Map(
+    templateUseRows.map((row) => [
+      scoped(row.application_id, row.campaign_id),
+      {
+        scope: row.scope,
+        templateId: row.template_id,
+        version: row.template_version,
+        sha256: row.template_sha256,
+      },
+    ]),
+  );
   return new Map(
     applicationIds.map((applicationId) => [
       applicationId,
@@ -502,6 +937,8 @@ async function snapshotManyWith(
             endsAt: iso(row.ends_at),
             deliverables:
               deliverables.get(scoped(row.application_id, row.id)) ?? [],
+            templateSource:
+              templateUses.get(scoped(row.application_id, row.id)) ?? null,
             createdBy: row.created_by,
             createdAt: iso(row.created_at),
             updatedAt: iso(row.updated_at),
@@ -629,6 +1066,7 @@ async function existingMutation(
   requestSha256: string,
   kind: MutationRow["kind"],
 ): Promise<MutationRow | null> {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`campaign:${applicationId}:${requestId}`}, 0))`;
   const rows = await sql<MutationRow[]>`
     SELECT request_sha256, campaign_id, deliverable_id, kind
       FROM campaign_mutations
@@ -662,6 +1100,233 @@ function recordMutation(
       ${deliverableId}, ${kind}
     )
   `;
+}
+
+async function insertCampaign(
+  sql: Sql,
+  applicationId: string,
+  request: CreateCampaignRequest,
+  actor: CampaignActor,
+): Promise<string> {
+  const campaignId = randomUUID();
+  const now = new Date().toISOString();
+  await sql`
+    INSERT INTO campaigns (
+      application_id, id, name, status, version, brief, starts_at, ends_at,
+      created_by, created_at, updated_at
+    ) VALUES (
+      ${applicationId}, ${campaignId}, ${request.name}, 'draft', 1,
+      ${sql.json(request.brief)}, ${request.startsAt}, ${request.endsAt},
+      ${actor.id}, ${now}, ${now}
+    )
+  `;
+  await sql`
+    INSERT INTO campaign_opportunities
+      (application_id, campaign_id, opportunity_id)
+    SELECT ${applicationId}, ${campaignId}, id
+      FROM unnest(${request.opportunityIds}::uuid[]) AS id
+  `;
+  await sql`
+    INSERT INTO campaign_hypotheses
+      (application_id, campaign_id, hypothesis_id)
+    SELECT ${applicationId}, ${campaignId}, id
+      FROM unnest(${request.hypothesisIds}::uuid[]) AS id
+  `;
+  if (request.experimentIds.length > 0) {
+    await sql`
+      INSERT INTO campaign_experiments
+        (application_id, campaign_id, experiment_id)
+      SELECT ${applicationId}, ${campaignId}, id
+        FROM unnest(${request.experimentIds}::uuid[]) AS id
+    `;
+  }
+  for (const item of request.deliverables) {
+    await sql`
+      INSERT INTO campaign_deliverables (
+        application_id, id, campaign_id, name, channel, format, brief,
+        risk, distribution, target_metric, due_at, version, created_at,
+        updated_at
+      ) VALUES (
+        ${applicationId}, ${randomUUID()}, ${campaignId}, ${item.name},
+        ${item.channel}, ${item.format}, ${item.brief}, ${item.risk},
+        ${sql.json(item.distribution)}, ${sql.json(item.targetMetric)},
+        ${item.dueAt}, 1, ${now}, ${now}
+      )
+    `;
+  }
+  return campaignId;
+}
+
+function mapPublicTemplate(row: PublicTemplateRow): PublicCampaignTemplate {
+  return PublicCampaignTemplateSchema.parse({
+    scope: "public",
+    id: row.id,
+    key: row.template_key,
+    parameters: row.parameters,
+    blueprint: row.blueprint,
+    version: row.version,
+    createdBy: row.created_by,
+    createdAt: iso(row.created_at),
+  });
+}
+
+function mapApplicationTemplate(
+  row: ApplicationTemplateRow,
+): ApplicationCampaignTemplate {
+  return ApplicationCampaignTemplateSchema.parse({
+    scope: "application",
+    applicationId: row.application_id,
+    id: row.id,
+    name: row.name,
+    parameters: row.parameters,
+    blueprint: row.blueprint,
+    defaults: row.defaults,
+    version: row.version,
+    createdBy: row.created_by,
+    createdAt: iso(row.created_at),
+  });
+}
+
+async function loadTemplate(
+  sql: Sql,
+  companyId: string,
+  applicationId: string,
+  scope: "public" | "application",
+  templateId: string,
+): Promise<PublicCampaignTemplate | ApplicationCampaignTemplate> {
+  if (scope === "public") {
+    const rows = await sql<PublicTemplateRow[]>`
+      SELECT * FROM public_campaign_templates
+       WHERE company_id = ${companyId} AND id = ${templateId}
+    `;
+    if (rows[0]) return mapPublicTemplate(rows[0]);
+  } else {
+    const rows = await sql<ApplicationTemplateRow[]>`
+      SELECT * FROM application_campaign_templates
+       WHERE application_id = ${applicationId} AND id = ${templateId}
+    `;
+    if (rows[0]) return mapApplicationTemplate(rows[0]);
+  }
+  throw new CampaignReferenceError(
+    "Campaign template is not available to this application",
+  );
+}
+
+function assertTemplateValues(
+  parameters: readonly CampaignTemplateParameter[],
+  values: CampaignTemplateValues,
+): void {
+  const kinds = new Map(
+    parameters.map((parameter) => [parameter.key, parameter.kind]),
+  );
+  for (const [key, value] of Object.entries(values)) {
+    const kind = kinds.get(key);
+    const matches =
+      (kind === "text" && typeof value === "string") ||
+      (kind === "number" && typeof value === "number") ||
+      (kind === "text_list" && Array.isArray(value));
+    if (!matches) {
+      throw new CampaignReferenceError(
+        `Template value ${key} is undeclared or has the wrong type`,
+      );
+    }
+  }
+  const missing = parameters.filter(
+    (parameter) => values[parameter.key] === undefined,
+  );
+  if (missing.length > 0) {
+    throw new CampaignReferenceError(
+      `Template values are missing: ${missing.map((item) => item.key).join(", ")}`,
+    );
+  }
+}
+
+function materializeTemplate(
+  request: InstantiateCampaignTemplateRequest,
+  blueprint: CampaignTemplateBlueprint,
+  values: CampaignTemplateValues,
+): CreateCampaignRequest {
+  const startsAt = new Date(request.startsAt);
+  const atOffset = (offset: number | null): string | null =>
+    offset === null ? null : addDays(startsAt, offset).toISOString();
+  return CreateCampaignRequestSchema.parse({
+    requestId: request.requestId,
+    name: templateText(values, blueprint.campaignNameParameter),
+    brief: {
+      objective: templateText(values, blueprint.objectiveParameter),
+      audience: templateText(values, blueprint.audienceParameter),
+      message: templateText(values, blueprint.messageParameter),
+      offer:
+        blueprint.offerParameter === null
+          ? null
+          : templateText(values, blueprint.offerParameter),
+      constraints:
+        blueprint.constraintsParameter === null
+          ? []
+          : templateTextList(values, blueprint.constraintsParameter),
+    },
+    opportunityIds: request.opportunityIds,
+    hypothesisIds: request.hypothesisIds,
+    experimentIds: request.experimentIds,
+    startsAt: request.startsAt,
+    endsAt:
+      blueprint.durationDays === null
+        ? null
+        : addDays(startsAt, blueprint.durationDays).toISOString(),
+    deliverables: blueprint.deliverables.map((item) => ({
+      name: templateText(values, item.nameParameter),
+      channel: item.channel,
+      format: item.format,
+      brief: templateText(values, item.briefParameter),
+      risk: item.risk,
+      distribution: {
+        destination: templateText(values, item.destinationParameter),
+        locale: templateText(values, item.localeParameter),
+        scheduledAt: atOffset(item.scheduledOffsetDays),
+        notes: "",
+      },
+      targetMetric: {
+        metricKey: templateText(values, item.metricKeyParameter),
+        direction: item.direction,
+        baseline:
+          item.baselineParameter === null
+            ? null
+            : templateNumber(values, item.baselineParameter),
+        target: templateNumber(values, item.targetParameter),
+        unit: templateText(values, item.unitParameter),
+      },
+      dueAt: atOffset(item.dueOffsetDays),
+    })),
+  });
+}
+
+function templateText(values: CampaignTemplateValues, key: string): string {
+  const value = values[key];
+  if (typeof value !== "string") {
+    throw new CampaignReferenceError(`Template value ${key} must be text`);
+  }
+  return value;
+}
+
+function templateNumber(values: CampaignTemplateValues, key: string): number {
+  const value = values[key];
+  if (typeof value !== "number") {
+    throw new CampaignReferenceError(`Template value ${key} must be numeric`);
+  }
+  return value;
+}
+
+function templateTextList(
+  values: CampaignTemplateValues,
+  key: string,
+): string[] {
+  const value = values[key];
+  if (!Array.isArray(value)) {
+    throw new CampaignReferenceError(
+      `Template value ${key} must be a text list`,
+    );
+  }
+  return value;
 }
 
 async function requireReferences(

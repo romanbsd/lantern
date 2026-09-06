@@ -62,6 +62,21 @@ describe("applyMigrations", () => {
     expect(source).toContain("PRIMARY KEY (application_id, request_id)");
   });
 
+  it("separates public structural templates from application-private defaults", async () => {
+    const source = await readFile(
+      new URL(
+        "../migrations/0025_campaign_templates_calendar.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE public_campaign_templates");
+    expect(source).toContain("CREATE TABLE application_campaign_templates");
+    expect(source).toContain("CREATE TABLE campaign_template_instantiations");
+    expect(source).toContain("campaign_template_instantiations_application_fk");
+    expect(source).toContain("'calendar', 'instantiate'");
+  });
+
   it("defines immutable, policy-versioned, project-scoped asset reviews", async () => {
     const source = await readFile(
       new URL("../migrations/0022_content_review.sql", import.meta.url),

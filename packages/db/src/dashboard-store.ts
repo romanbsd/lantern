@@ -10,6 +10,7 @@ import {
   type ContentReviewPolicy,
   type ContentReviewIssue,
   type Campaign,
+  type CampaignTemplateSnapshot,
 } from "@lantern/contracts";
 import {
   applicationOnboardingState,
@@ -210,6 +211,10 @@ export type DashboardSnapshot = {
   operationalAlerts: readonly DashboardOperationalAlert[];
   contentReviews: readonly DashboardContentReview[];
   campaigns: readonly Campaign[];
+  campaignTemplates: readonly {
+    applicationId: string;
+    templates: CampaignTemplateSnapshot;
+  }[];
   recentActivity: readonly DashboardActivity[];
 };
 
@@ -637,9 +642,20 @@ export class PostgresDashboardStore {
     const planningByApplication = await new PostgresOpportunityPlanningStore(
       this.sql,
     ).snapshots(applicationRows.map((row) => row.id));
-    const campaignsByApplication = await new PostgresCampaignStore(
-      this.sql,
-    ).snapshots(applicationRows.map((row) => row.id));
+    const campaignStore = new PostgresCampaignStore(this.sql);
+    const campaignsByApplication = await campaignStore.snapshots(
+      applicationRows.map((row) => row.id),
+    );
+    const templatesByApplication = await campaignStore.templateSnapshots(
+      applicationRows.map((row) => row.id),
+    );
+    const campaignTemplates = applicationRows.map((row) => ({
+      applicationId: row.id,
+      templates: templatesByApplication.get(row.id) ?? {
+        publicTemplates: [],
+        applicationTemplates: [],
+      },
+    }));
     const applications = applicationRows.map((row) =>
       mapApplication(
         row,
@@ -732,6 +748,7 @@ export class PostgresDashboardStore {
       campaigns: applicationRows.flatMap(
         (row) => campaignsByApplication.get(row.id)?.campaigns ?? [],
       ),
+      campaignTemplates,
       recentActivity: activityRows.map((row) => ({
         id: row.id,
         occurredAt: row.occurred_at.toISOString(),
