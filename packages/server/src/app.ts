@@ -25,6 +25,7 @@ import {
   PostgresCampaignStore,
   PostgresEveFleetStore,
   PostgresStoreListingStore,
+  PostgresProductFeedbackStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
@@ -37,6 +38,7 @@ import {
   type CampaignStore,
   type EveFleetStore,
   type StoreListingStore,
+  type ProductFeedbackStore,
 } from "@lantern/db";
 import {
   PayloadDraftService,
@@ -127,6 +129,7 @@ export function createApp(options: {
   payloadPublicUrl?: string;
   creativeVariantStore?: CreativeVariantStore;
   storeListingStore?: StoreListingStore;
+  productFeedbackStore?: ProductFeedbackStore;
   trustedOrigins: readonly string[];
   eveFleetStore?: EveFleetStore;
   eveFleetReconcilePaths?: EveFleetReconcilePaths;
@@ -187,6 +190,9 @@ export function createApp(options: {
   const storeListingStore =
     options.storeListingStore ??
     new PostgresStoreListingStore(options.database.sql);
+  const productFeedbackStore =
+    options.productFeedbackStore ??
+    new PostgresProductFeedbackStore(options.database.sql);
   const openSoulTaskService =
     options.openSoulTaskService ??
     (options.runControl
@@ -259,6 +265,7 @@ export function createApp(options: {
     payloadDraftService,
     payloadPublicationService,
     eveFleet,
+    productFeedbackStore,
   );
 
   if (options.payloadCommandSecrets?.length) {

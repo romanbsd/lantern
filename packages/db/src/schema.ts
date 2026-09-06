@@ -30,6 +30,9 @@ import type {
   DistributionPlan,
   JsonDiffEntry,
   PayloadDraftContent,
+  ProductFeedbackCategory,
+  ProductFeedbackPriority,
+  ProductFeedbackStatus,
   StoreListingContent,
 } from "@lantern/contracts";
 
@@ -2338,7 +2341,7 @@ export const customerVoiceItems = pgTable(
     companyId: uuid("company_id").notNull(),
     provider: text("provider").notNull(),
     stream: text("stream").notNull(),
-    connectionId: uuid("connection_id").notNull(),
+    connectionId: uuid("connection_id"),
     externalKeySha256: text("external_key_sha256").notNull(),
     currentEvidenceId: uuid("current_evidence_id").notNull(),
     lifecycle: text("lifecycle")
@@ -2385,10 +2388,143 @@ export const customerVoiceItems = pgTable(
       "customer_voice_items_lifecycle",
       sql`${table.lifecycle} IN ('active', 'redacted', 'deleted')`,
     ),
+    check(
+      "customer_voice_items_connection_origin",
+      sql`${table.connectionId} IS NOT NULL OR ${table.provider} = 'lantern-product-feedback'`,
+    ),
     index("customer_voice_items_current_idx").on(
       table.applicationId,
       table.lifecycle,
       table.sourceUpdatedAt,
+    ),
+  ],
+);
+
+export const productFeedbackSubmissions = pgTable(
+  "product_feedback_submissions",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    requestId: uuid("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    provider: text("provider").notNull().default("lantern-product-feedback"),
+    stream: text("stream")
+      .notNull()
+      .default("customer_voice.feedback.operator"),
+    externalKeySha256: text("external_key_sha256").notNull(),
+    category: text("category").$type<ProductFeedbackCategory>().notNull(),
+    platform: text("platform").$type<"ios" | "android" | "web" | "other">(),
+    locale: text("locale"),
+    appVersion: text("app_version"),
+    status: text("status")
+      .$type<ProductFeedbackStatus>()
+      .notNull()
+      .default("new"),
+    priority: text("priority")
+      .$type<ProductFeedbackPriority>()
+      .notNull()
+      .default("normal"),
+    version: integer("version").notNull().default(1),
+    triageReason: text("triage_reason"),
+    submittedBy: text("submitted_by").notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "product_feedback_application_fk",
+      columns: [table.applicationId],
+      foreignColumns: [applications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "product_feedback_voice_fk",
+      columns: [
+        table.applicationId,
+        table.provider,
+        table.stream,
+        table.externalKeySha256,
+      ],
+      foreignColumns: [
+        customerVoiceItems.applicationId,
+        customerVoiceItems.provider,
+        customerVoiceItems.stream,
+        customerVoiceItems.externalKeySha256,
+      ],
+    }).onDelete("restrict"),
+    unique("product_feedback_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    check(
+      "product_feedback_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "product_feedback_external_sha256",
+      sql`${table.externalKeySha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "product_feedback_provider",
+      sql`${table.provider} = 'lantern-product-feedback'`,
+    ),
+    check(
+      "product_feedback_stream",
+      sql`${table.stream} = 'customer_voice.feedback.operator'`,
+    ),
+    check("product_feedback_version", sql`${table.version} > 0`),
+    index("product_feedback_queue_idx").on(
+      table.applicationId,
+      table.status,
+      table.priority,
+      table.updatedAt,
+      table.id,
+    ),
+  ],
+);
+
+export const productFeedbackEvents = pgTable(
+  "product_feedback_events",
+  {
+    applicationId: uuid("application_id").notNull(),
+    feedbackId: uuid("feedback_id").notNull(),
+    sequence: integer("sequence").notNull(),
+    requestId: uuid("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    kind: text("kind").$type<"submitted" | "triaged">().notNull(),
+    status: text("status").$type<ProductFeedbackStatus>().notNull(),
+    priority: text("priority").$type<ProductFeedbackPriority>().notNull(),
+    reason: text("reason"),
+    actorId: text("actor_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.feedbackId, table.sequence],
+    }),
+    foreignKey({
+      name: "product_feedback_events_feedback_fk",
+      columns: [table.applicationId, table.feedbackId],
+      foreignColumns: [
+        productFeedbackSubmissions.applicationId,
+        productFeedbackSubmissions.id,
+      ],
+    }).onDelete("cascade"),
+    unique("product_feedback_events_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    check("product_feedback_events_sequence", sql`${table.sequence} > 0`),
+    check(
+      "product_feedback_events_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
     ),
   ],
 );

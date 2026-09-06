@@ -25,22 +25,23 @@
 
 ## File map
 
-| Path | Responsibility |
-|---|---|
-| `packages/db/src/operator-attention.ts` | Pure `deriveAttention` + types |
-| `packages/db/src/operator-reads.ts` | Page-scoped types + `PostgresDashboardStore` methods (or sibling class) |
-| `packages/db/src/operator-charts.ts` | `applicationChartWindow` mapping |
-| `apps/cms/src/operator-auth.ts` | Payload session gate + login redirect |
-| `apps/cms/src/operator-ui/*.tsx` | Primitives + Recharts wrapper |
-| `apps/cms/src/app/(operator)/` | Shell layout, pages |
-| `apps/cms/src/components/DashboardCommands.tsx` | Split/move forms onto workspace pages; shrink |
-| `deploy/nginx/lantern.conf`, `deploy/docker/nginx.conf` | Proxy `/` and operator prefixes |
+| Path                                                    | Responsibility                                                          |
+| ------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `packages/db/src/operator-attention.ts`                 | Pure `deriveAttention` + types                                          |
+| `packages/db/src/operator-reads.ts`                     | Page-scoped types + `PostgresDashboardStore` methods (or sibling class) |
+| `packages/db/src/operator-charts.ts`                    | `applicationChartWindow` mapping                                        |
+| `apps/cms/src/operator-auth.ts`                         | Payload session gate + login redirect                                   |
+| `apps/cms/src/operator-ui/*.tsx`                        | Primitives + Recharts wrapper                                           |
+| `apps/cms/src/app/(operator)/`                          | Shell layout, pages                                                     |
+| `apps/cms/src/components/DashboardCommands.tsx`         | Split/move forms onto workspace pages; shrink                           |
+| `deploy/nginx/lantern.conf`, `deploy/docker/nginx.conf` | Proxy `/` and operator prefixes                                         |
 
 ---
 
 ### Task 1: Operator shell, Tailwind, nginx, Agents chrome
 
 **Files:**
+
 - Create: `apps/cms/src/operator-auth.ts`
 - Create: `apps/cms/src/app/(operator)/layout.tsx`
 - Create: `apps/cms/src/app/(operator)/globals.css`
@@ -61,6 +62,7 @@
 - Test: `apps/cms/test/operator-auth.test.ts`, `apps/cms/test/agents-fleet.test.tsx` (update hrefs)
 
 **Interfaces:**
+
 - Consumes: `payload.auth({ headers })` as in `apps/cms/src/app/(site)/preview/learn/[applicationSlug]/[locale]/[slug]/page.tsx`
 - Produces: `requireOperatorUser(): Promise<{ id: string }>` — redirects if unauthenticated; `operatorLoginPath(nextPath: string): string`
 
@@ -150,6 +152,7 @@ EOF
 ### Task 2: `deriveAttention` and page-scoped home/card reads
 
 **Files:**
+
 - Create: `packages/db/src/operator-attention.ts`
 - Create: `packages/db/test/operator-attention.test.ts`
 - Modify: `packages/db/src/dashboard-store.ts` — add `portfolioHome()` and `applicationCards()`
@@ -159,6 +162,7 @@ EOF
 - Test: extend `packages/db/test/dashboard-store.test.ts` for `portfolioHome` mapping with the existing SQL mock style
 
 **Interfaces:**
+
 - Consumes: snapshot-shaped slices already loaded today (applications, pendingApprovals, operationalAlerts, campaigns, storeListingProposals, projection dead letters)
 - Produces:
 
@@ -290,6 +294,7 @@ EOF
 ### Task 3: Home and Applications UI
 
 **Files:**
+
 - Create: `apps/cms/src/operator-ui/stat.tsx`
 - Create: `apps/cms/src/operator-ui/card.tsx`
 - Create: `apps/cms/src/operator-ui/page-header.tsx`
@@ -305,6 +310,7 @@ EOF
 - Create: `apps/cms/test/operator-applications.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `PortfolioHome`, `ApplicationCard` from Task 2; `getLanternDashboardStore()` from `apps/cms/src/lantern-dashboard-store.ts`
 - Produces: `OperatorHome({ home: PortfolioHome })`, `OperatorApplications({ cards: readonly ApplicationCard[] })`
 
@@ -316,9 +322,7 @@ Empty attention copy must be exactly: `Nothing needs you. Open an application to
 
 ```tsx
 it("shows the empty attention copy when the union is empty", () => {
-  const html = renderToStaticMarkup(
-    <OperatorHome home={emptyPortfolioHome} />,
-  );
+  const html = renderToStaticMarkup(<OperatorHome home={emptyPortfolioHome} />);
   expect(html).toContain("Nothing needs you. Open an application to steer.");
 });
 
@@ -326,7 +330,9 @@ it("links a collection attention row to the measurement workspace", () => {
   const html = renderToStaticMarkup(
     <OperatorHome home={homeWithStaleCollection} />,
   );
-  expect(html).toContain("/applications/11111111-1111-4111-8111-111111111111/measurement");
+  expect(html).toContain(
+    "/applications/11111111-1111-4111-8111-111111111111/measurement",
+  );
 });
 ```
 
@@ -367,6 +373,7 @@ EOF
 ### Task 4: Approvals and FieldDiff
 
 **Files:**
+
 - Create: `apps/cms/src/operator-ui/field-diff.tsx`
 - Create: `apps/cms/src/components/OperatorApprovals.tsx`
 - Modify: `packages/db/src/dashboard-store.ts` — `pendingApprovals()` (same mapping as today’s snapshot approvals)
@@ -375,6 +382,7 @@ EOF
 - Modify: extract resolve logic from `PendingApprovalCard` in `DashboardCommands.tsx` into `OperatorApprovals` (keep command types identical)
 
 **Interfaces:**
+
 - Consumes: `DashboardPendingApproval` (`kind`, `approvalId`, `actionId`, `previewDiff: JsonDiffEntry[] | null`)
 - Produces: `FieldDiff({ entries: readonly JsonDiffEntry[] })` — path joined with `.`, type, before=`oldValue`, after=`value`. Never `JSON.stringify` the array.
 
@@ -437,6 +445,7 @@ EOF
 ### Task 5: Chart window read + Recharts wrapper
 
 **Files:**
+
 - Create: `packages/db/src/operator-charts.ts`
 - Create: `packages/db/test/operator-charts.test.ts`
 - Modify: `packages/db/src/dashboard-store.ts` — `applicationChartWindow(applicationId, range)`
@@ -446,6 +455,7 @@ EOF
 - Modify: `THIRD_PARTY.md` — Recharts entry (MIT, version pinned from package.json, used only in `chart.tsx`)
 
 **Interfaces:**
+
 - Consumes: `metric_observations` via existing `PostgresMeasurementStore.listObservations(applicationId)` or a dedicated window SQL; current month spend from the application row (header, not invented daily points)
 - Produces:
 
@@ -566,6 +576,7 @@ EOF
 ### Task 6: Application Overview
 
 **Files:**
+
 - Modify: `packages/db/src/dashboard-store.ts` — `applicationOverview(applicationId)`
 - Create: `apps/cms/src/components/OperatorOverview.tsx`
 - Create: `apps/cms/src/components/ApplicationWorkspaceHeader.tsx` (shared header + switcher)
@@ -575,6 +586,7 @@ EOF
 - Create: `apps/cms/test/operator-overview.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `applicationOverview(id)`, `applicationChartWindow(id)`, `applicationCards()` for the switcher
 - Produces:
 
@@ -651,6 +663,7 @@ EOF
 ### Task 7: Learning workspace
 
 **Files:**
+
 - Modify: `packages/db/src/dashboard-store.ts` — `applicationLearning(applicationId)` returns `opportunityPlanning` + lifecycle experiment counts + variant/review items **only if** they block a decision (failed review on a pending asset). Otherwise omit.
 - Create: `apps/cms/src/app/(operator)/applications/[applicationId]/learning/page.tsx`
 - Move from `DashboardCommands.tsx`: `OpportunityPlanningControls`, `OpportunityCard` into `apps/cms/src/components/OperatorLearning.tsx`
@@ -658,6 +671,7 @@ EOF
 - Modify: `apps/cms/test/dashboard-commands.test.tsx` — import from new module or keep re-export
 
 **Interfaces:**
+
 - Consumes: existing opportunity commands (`opportunity.ranking.configure`, evaluate, dispose) already issued by those forms
 - Produces: Learning page is the **only** place with ranking weight sliders
 
@@ -685,12 +699,14 @@ EOF
 ### Task 8: Campaigns workspace
 
 **Files:**
+
 - Modify: `dashboard-store.ts` — `applicationCampaigns(applicationId)` returns that app’s campaigns + templates only
 - Create: `apps/cms/src/app/(operator)/applications/[applicationId]/campaigns/page.tsx`
 - Create: `apps/cms/src/components/OperatorCampaigns.tsx`
 - Create: `apps/cms/test/operator-campaigns.test.tsx`
 
 **Interfaces:**
+
 - Consumes: existing campaign commands already on `OperatorCommandService` (create, instantiate, status, calendar). If those forms are not in `DashboardCommands` today, ship **read-only** cards plus links to the public operator API is **not** allowed — only existing Payload commands. If a command UI does not exist yet, cards are read-only (spec: do not invent a campaign engine).
 - Produces: plan cards with deliverable `readiness.state` and issues
 
@@ -716,12 +732,14 @@ EOF
 ### Task 9: Listing workspace
 
 **Files:**
+
 - Modify: `dashboard-store.ts` — `applicationListing(applicationId)`
 - Create: `apps/cms/src/app/(operator)/applications/[applicationId]/listing/page.tsx`
 - Create: `apps/cms/src/components/OperatorListing.tsx`
 - Create: `apps/cms/test/operator-listing.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `StoreListingSnapshot`, `StoreListingProposal` (`status: "current" | "stale"`, `diff: JsonDiffEntry[]`)
 - Produces: per-platform current snapshot vs proposal; `FieldDiff` for `proposal.diff`; evidence/opportunity ids as `<a href=".../learning">`
 
@@ -749,6 +767,7 @@ EOF
 ### Task 10: Measurement workspace
 
 **Files:**
+
 - Modify: `dashboard-store.ts` — `applicationMeasurement(applicationId)`
 - Create: `apps/cms/src/app/(operator)/applications/[applicationId]/measurement/page.tsx`
 - Create: `apps/cms/src/components/OperatorMeasurement.tsx`
@@ -756,6 +775,7 @@ EOF
 - Create: `apps/cms/test/operator-measurement.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `applicationMeasurement` + `applicationChartWindow`
 - Produces: cursor list + windowed `Chart` for series that have points; privacy controls are **not** mounted here
 
@@ -781,6 +801,7 @@ EOF
 ### Task 11: Setup workspace
 
 **Files:**
+
 - Modify: `dashboard-store.ts` — `applicationSetup(applicationId)`
 - Create: `apps/cms/src/app/(operator)/applications/[applicationId]/setup/page.tsx`
 - Create: `apps/cms/src/components/OperatorSetup.tsx`
@@ -789,6 +810,7 @@ EOF
 - Create: `apps/cms/test/operator-setup.test.tsx`
 
 **Interfaces:**
+
 - Consumes: existing command types those forms already POST
 - Produces: grouped sections Profile, Money & controls, Connections, Schedules, Dangerous. Default all `<details>` closed unless `searchParams.section` is set (Home jump for activation uses `?section=profile`).
 
@@ -816,6 +838,7 @@ EOF
 ### Task 12: Retire the snapshot dump
 
 **Files:**
+
 - Modify: `apps/cms/src/components/DashboardSnapshotView.tsx` — replace body with a short notice + link to `/` **or** delete and point Payload dashboard view at a redirect
 - Modify: `apps/cms/payload.config.ts` — `admin.components.views.dashboard` → redirect component to `/`
 - Modify: `apps/cms/src/components/LanternDashboard.tsx` — `redirect("/")`
@@ -825,6 +848,7 @@ EOF
 - Modify: `README.md` — root URL is the operator shell, not `/admin`
 
 **Interfaces:**
+
 - Consumes: all Task 3–11 pages as the production UI
 - Produces: no production caller of `snapshot()` except tests you intentionally keep
 
@@ -856,20 +880,20 @@ EOF
 
 ## Spec coverage
 
-| Spec section | Task |
-|---|---|
-| Shell, nav, nginx, Payload login | 1 |
-| Agents in new chrome + `/admin/agents` redirect | 1 |
-| Tailwind operator-only | 1 |
-| `deriveAttention`, Home strip/queue, snapshot chart payloads | 2–3 |
-| Applications cards + create | 3 |
-| Approvals + FieldDiff + commands | 4 |
-| Chart window + Recharts wrapper + no invented zeros | 5 |
-| Overview cockpit + header + 404 | 6 |
-| Learning / Campaigns / Listing / Measurement / Setup | 7–11 |
-| No store writes, privacy on Setup, Paperclip absent | 9–11 |
-| Retire `snapshot()` dump | 12 |
-| Testing bar (isolation, 409 key, empty charts) | 2, 4, 5, 6, 12 |
+| Spec section                                                 | Task           |
+| ------------------------------------------------------------ | -------------- |
+| Shell, nav, nginx, Payload login                             | 1              |
+| Agents in new chrome + `/admin/agents` redirect              | 1              |
+| Tailwind operator-only                                       | 1              |
+| `deriveAttention`, Home strip/queue, snapshot chart payloads | 2–3            |
+| Applications cards + create                                  | 3              |
+| Approvals + FieldDiff + commands                             | 4              |
+| Chart window + Recharts wrapper + no invented zeros          | 5              |
+| Overview cockpit + header + 404                              | 6              |
+| Learning / Campaigns / Listing / Measurement / Setup         | 7–11           |
+| No store writes, privacy on Setup, Paperclip absent          | 9–11           |
+| Retire `snapshot()` dump                                     | 12             |
+| Testing bar (isolation, 409 key, empty charts)               | 2, 4, 5, 6, 12 |
 
 ## Placeholder / consistency notes
 

@@ -88,6 +88,10 @@ import {
   type PayloadDraftMutationInput,
   PayloadPublicationMutationInputSchema,
   type PayloadPublicationMutationInput,
+  ProductFeedbackSubmissionInputSchema,
+  ProductFeedbackTriageInputSchema,
+  type ProductFeedbackSubmissionInput,
+  type ProductFeedbackTriageInput,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -106,6 +110,7 @@ import {
   type CustomerVoicePrivacyResult,
   type OpportunityPlanningStore,
   type CampaignStore,
+  type ProductFeedbackStore,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
@@ -177,6 +182,7 @@ export class OperatorCommandService {
       "propose"
     >,
     private readonly eveFleet?: EveFleetService,
+    private readonly productFeedback?: ProductFeedbackStore,
   ) {}
 
   async execute(
@@ -284,6 +290,19 @@ export class OperatorCommandService {
       case "customer_voice.privacy_request":
         return this.applyCustomerVoicePrivacyRequest(
           command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "product_feedback.submit":
+        return this.submitProductFeedback(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "product_feedback.triage":
+        return this.triageProductFeedback(
+          command.applicationId,
+          command.feedbackId,
           command.input,
           actorId,
         );
@@ -1325,6 +1344,75 @@ export class OperatorCommandService {
         targetEvidenceId: request.evidenceId,
         tombstoneEvidenceId: result.tombstoneEvidenceId,
         invalidatedMemoryCount: result.invalidatedMemoryCount,
+      },
+    });
+    return result;
+  }
+
+  async submitProductFeedback(
+    applicationId: string,
+    rawInput: ProductFeedbackSubmissionInput,
+    actorId: string,
+  ) {
+    if (!this.productFeedback)
+      throw new Error("Product feedback intake is unavailable");
+    const input = ProductFeedbackSubmissionInputSchema.parse(rawInput);
+    const companyId = await this.applications.companyId(
+      ApplicationIdSchema.parse(applicationId),
+    );
+    if (!companyId) throw missingApplication(applicationId);
+    const result = await this.productFeedback.submit(
+      applicationId,
+      input,
+      actorId,
+    );
+    await this.audit({
+      eventType: "product_feedback.submitted",
+      message: "Product feedback recorded as immutable customer-voice evidence",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        feedbackId: result.id,
+        evidenceId: result.currentEvidenceId,
+        category: result.category,
+        platform: result.platform,
+        redactions: result.redactions,
+      },
+    });
+    return result;
+  }
+
+  async triageProductFeedback(
+    applicationId: string,
+    feedbackId: string,
+    rawInput: ProductFeedbackTriageInput,
+    actorId: string,
+  ) {
+    if (!this.productFeedback)
+      throw new Error("Product feedback triage is unavailable");
+    const input = ProductFeedbackTriageInputSchema.parse(rawInput);
+    const companyId = await this.applications.companyId(
+      ApplicationIdSchema.parse(applicationId),
+    );
+    if (!companyId) throw missingApplication(applicationId);
+    const result = await this.productFeedback.triage(
+      applicationId,
+      feedbackId,
+      input,
+      actorId,
+    );
+    await this.audit({
+      eventType: "product_feedback.triaged",
+      message: "Product feedback triage state changed",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        feedbackId: result.id,
+        status: result.status,
+        priority: result.priority,
+        version: result.version,
       },
     });
     return result;

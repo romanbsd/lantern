@@ -20,7 +20,7 @@ export type CustomerVoiceItemState = {
   applicationId: string;
   provider: string;
   stream: string;
-  connectionId: string;
+  connectionId: string | null;
   externalKeySha256: string;
   evidence: Evidence;
   lifecycle: "active" | "redacted" | "deleted";
@@ -64,6 +64,84 @@ type PrivacyRow = {
   invalidated_memory_count: number;
 };
 
+export async function recordCustomerVoiceItemInTransaction(
+  transaction: Sql,
+  input: CustomerVoiceItemState,
+): Promise<"created" | "updated" | "unchanged" | "stale" | "suppressed"> {
+  const privacyRequest = await transaction<Array<{ request_id: string }>>`
+    SELECT request_id FROM customer_voice_privacy_requests
+     WHERE application_id = ${input.applicationId}
+       AND provider = ${input.provider} AND stream = ${input.stream}
+       AND external_key_sha256 = ${input.externalKeySha256}
+     LIMIT 1
+  `;
+  if (privacyRequest[0]) {
+    await transaction`
+      UPDATE customer_voice_items SET last_seen_at = GREATEST(last_seen_at, ${input.seenAt})
+       WHERE application_id = ${input.applicationId}
+         AND provider = ${input.provider} AND stream = ${input.stream}
+         AND external_key_sha256 = ${input.externalKeySha256}
+    `;
+    return "suppressed";
+  }
+  const evidence = await recordEvidenceInTransaction(
+    transaction,
+    input.evidence,
+  );
+  const currentRows = await transaction<
+    Array<{ current_evidence_id: string; source_updated_at: Date }>
+  >`
+    SELECT current_evidence_id, source_updated_at
+      FROM customer_voice_items
+     WHERE application_id = ${input.applicationId}
+       AND provider = ${input.provider} AND stream = ${input.stream}
+       AND external_key_sha256 = ${input.externalKeySha256}
+     FOR UPDATE
+  `;
+  const current = currentRows[0];
+  if (!current) {
+    await transaction`
+      INSERT INTO customer_voice_items (
+        application_id, company_id, provider, stream, connection_id,
+        external_key_sha256, current_evidence_id, lifecycle,
+        source_updated_at, first_seen_at, last_seen_at
+      ) VALUES (
+        ${input.applicationId}, ${input.companyId}, ${input.provider},
+        ${input.stream}, ${input.connectionId}, ${input.externalKeySha256},
+        ${evidence.id}, ${input.lifecycle}, ${input.sourceUpdatedAt},
+        ${input.seenAt}, ${input.seenAt}
+      )
+    `;
+    return "created";
+  }
+  const incomingTime = new Date(input.sourceUpdatedAt).getTime();
+  const currentTime = current.source_updated_at.getTime();
+  if (incomingTime < currentTime) return "stale";
+  if (incomingTime === currentTime) {
+    if (current.current_evidence_id !== evidence.id) {
+      throw new CustomerVoiceConflictError(
+        "A customer voice source version changed without a newer timestamp",
+      );
+    }
+    await transaction`
+      UPDATE customer_voice_items SET last_seen_at = GREATEST(last_seen_at, ${input.seenAt})
+       WHERE application_id = ${input.applicationId}
+         AND provider = ${input.provider} AND stream = ${input.stream}
+         AND external_key_sha256 = ${input.externalKeySha256}
+    `;
+    return "unchanged";
+  }
+  await transaction`
+    UPDATE customer_voice_items SET current_evidence_id = ${evidence.id},
+           lifecycle = ${input.lifecycle}, source_updated_at = ${input.sourceUpdatedAt},
+           last_seen_at = GREATEST(last_seen_at, ${input.seenAt})
+     WHERE application_id = ${input.applicationId}
+       AND provider = ${input.provider} AND stream = ${input.stream}
+       AND external_key_sha256 = ${input.externalKeySha256}
+  `;
+  return "updated";
+}
+
 export class PostgresCustomerVoiceStore {
   private readonly cursors: PostgresMeasurementStore;
 
@@ -86,81 +164,12 @@ export class PostgresCustomerVoiceStore {
   async recordItem(
     input: CustomerVoiceItemState,
   ): Promise<"created" | "updated" | "unchanged" | "stale" | "suppressed"> {
-    return this.sql.begin(async (rawTransaction) => {
-      const transaction = rawTransaction as unknown as Sql;
-      const privacyRequest = await transaction<Array<{ request_id: string }>>`
-        SELECT request_id FROM customer_voice_privacy_requests
-         WHERE application_id = ${input.applicationId}
-           AND provider = ${input.provider} AND stream = ${input.stream}
-           AND external_key_sha256 = ${input.externalKeySha256}
-         LIMIT 1
-      `;
-      if (privacyRequest[0]) {
-        await transaction`
-          UPDATE customer_voice_items SET last_seen_at = GREATEST(last_seen_at, ${input.seenAt})
-           WHERE application_id = ${input.applicationId}
-             AND provider = ${input.provider} AND stream = ${input.stream}
-             AND external_key_sha256 = ${input.externalKeySha256}
-        `;
-        return "suppressed";
-      }
-      const evidence = await recordEvidenceInTransaction(
-        transaction,
-        input.evidence,
-      );
-      const currentRows = await transaction<
-        Array<{ current_evidence_id: string; source_updated_at: Date }>
-      >`
-        SELECT current_evidence_id, source_updated_at
-          FROM customer_voice_items
-         WHERE application_id = ${input.applicationId}
-           AND provider = ${input.provider} AND stream = ${input.stream}
-           AND external_key_sha256 = ${input.externalKeySha256}
-         FOR UPDATE
-      `;
-      const current = currentRows[0];
-      if (!current) {
-        await transaction`
-          INSERT INTO customer_voice_items (
-            application_id, company_id, provider, stream, connection_id,
-            external_key_sha256, current_evidence_id, lifecycle,
-            source_updated_at, first_seen_at, last_seen_at
-          ) VALUES (
-            ${input.applicationId}, ${input.companyId}, ${input.provider},
-            ${input.stream}, ${input.connectionId}, ${input.externalKeySha256},
-            ${evidence.id}, ${input.lifecycle}, ${input.sourceUpdatedAt},
-            ${input.seenAt}, ${input.seenAt}
-          )
-        `;
-        return "created";
-      }
-      const incomingTime = new Date(input.sourceUpdatedAt).getTime();
-      const currentTime = current.source_updated_at.getTime();
-      if (incomingTime < currentTime) return "stale";
-      if (incomingTime === currentTime) {
-        if (current.current_evidence_id !== evidence.id) {
-          throw new CustomerVoiceConflictError(
-            "A customer voice source version changed without a newer timestamp",
-          );
-        }
-        await transaction`
-          UPDATE customer_voice_items SET last_seen_at = GREATEST(last_seen_at, ${input.seenAt})
-           WHERE application_id = ${input.applicationId}
-             AND provider = ${input.provider} AND stream = ${input.stream}
-             AND external_key_sha256 = ${input.externalKeySha256}
-        `;
-        return "unchanged";
-      }
-      await transaction`
-        UPDATE customer_voice_items SET current_evidence_id = ${evidence.id},
-               lifecycle = ${input.lifecycle}, source_updated_at = ${input.sourceUpdatedAt},
-               last_seen_at = GREATEST(last_seen_at, ${input.seenAt})
-         WHERE application_id = ${input.applicationId}
-           AND provider = ${input.provider} AND stream = ${input.stream}
-           AND external_key_sha256 = ${input.externalKeySha256}
-      `;
-      return "updated";
-    });
+    return this.sql.begin((rawTransaction) =>
+      recordCustomerVoiceItemInTransaction(
+        rawTransaction as unknown as Sql,
+        input,
+      ),
+    );
   }
 
   async requestPrivacyAction(input: {

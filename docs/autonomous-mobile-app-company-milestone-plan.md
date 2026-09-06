@@ -727,7 +727,7 @@ hard-coded core default.
 
 Status: **in progress; generic foundation, Google Play app reviews, configured
 first-party feedback/support feeds, typed competitor source claims, and
-operator privacy suppression implemented**.
+operator privacy suppression plus in-house product-feedback intake implemented**.
 
 Build: generic paginated sensor port with official/terms constraints, cursors,
 quality, and provenance; ingest app reviews first, then configured feedback or
@@ -795,11 +795,22 @@ and non-resurrection. This is operational suppression over sanitized immutable
 evidence, not a claim of physical erasure; hard-erasure/crypto-shredding policy
 remains future work.
 
-Still pending in this slice: in-house product-feedback intake (Lantern-owned
-contracts, Payload workflow, and evidence links—**do not integrate Fider**;
-it is not worth the adapter cost and the needed shape differs from Fider),
-Chatwoot or an existing-app support adapter where support themes are required,
-and real Google Play/feed smoke tests. Researcher public-web sensing should use
+Lantern's in-house product-feedback intake is now delivered without Fider. Its
+strict contract deliberately accepts no customer identity fields. Payload can
+record application-scoped feedback and triage it with optimistic versions,
+audited status/priority transitions, and redacted reasons. Submission text is
+deterministically redacted before one atomic transaction appends immutable
+customer-voice evidence and the mutable workflow row. It reuses the same
+privacy tombstones, model filtering, and Mnemon invalidation path as collected
+reviews. Request IDs make both submission and triage replay-safe; conflicting
+reuse and cross-application access fail closed. The dashboard exposes current
+sanitized text, evidence linkage, lifecycle, and triage state. Unit, command/UI,
+migration, and disposable-PostgreSQL tests cover strict identity rejection,
+PII/health redaction, audit minimization, replay conflicts, stale versions,
+project isolation, and deletion tombstones.
+
+Still pending in this slice: Chatwoot or an existing-app support adapter where
+support themes are required, and real Google Play/feed smoke tests. Researcher public-web sensing should use
 UnifAPI Agents normalized to `market_claim` / `source_claim`; optional page
 archives belong in the M04-S05 object-storage tier. Google Play does not emit
 reliable review-deletion tombstones, so absence is never treated as deletion.
@@ -1610,8 +1621,8 @@ production proven.
    AppTweak `source_claim` intelligence, then begin M08-S02 approval-gated
    metadata writes. The provider-neutral M08-S01a workspace is already locally
    implemented; it does not unlock external writes.
-4. Continue M05-S02 leftovers in parallel where they do not block G2: in-house
-   product-feedback intake (not Fider), Chatwoot or existing-app support/feed
+4. Continue M05-S02 leftovers in parallel where they do not block G2: Chatwoot
+   or an existing-app support/feed
    adapters as needed, UnifAPI researcher sensors, and live Play/feed smoke
    tests.
 5. Next major capability after G3 prerequisites: **M09** Dittofeed (or existing

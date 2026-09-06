@@ -4,6 +4,7 @@ import {
   ApplicationConfigurationSchema,
   ApplicationIdSchema,
   MoneyMicrosSchema,
+  ProductFeedbackSchema,
   type OperatorApplication,
 } from "@lantern/contracts";
 import type {
@@ -12,6 +13,7 @@ import type {
   DatabaseClient,
   IntegrationConnectionStore,
   OpportunityPlanningStore,
+  ProductFeedbackStore,
 } from "@lantern/db";
 import type { IntegrationConnection, Run } from "@lantern/company-model";
 import type { AuditStore } from "@lantern/observability";
@@ -246,6 +248,43 @@ function stores() {
     evaluate: evaluateOpportunity,
     recordDisposition,
   };
+  const feedback = ProductFeedbackSchema.parse({
+    id: "91919191-9191-4191-8191-919191919191",
+    applicationId,
+    currentEvidenceId: "92929292-9292-4292-8292-929292929292",
+    category: "feature_request" as const,
+    platform: "ios" as const,
+    locale: "en-US",
+    appVersion: "2.4.0",
+    status: "new" as const,
+    priority: "normal" as const,
+    version: 1,
+    triageReason: null,
+    submittedBy: "payload-user:7",
+    occurredAt: "2026-09-06T10:00:00.000Z",
+    createdAt: "2026-09-06T10:00:01.000Z",
+    updatedAt: "2026-09-06T10:00:01.000Z",
+    lifecycle: "active" as const,
+    text: "Please add calendar export",
+    redactions: { email: 1 },
+  });
+  const submitProductFeedback: ProductFeedbackStore["submit"] = vi.fn(
+    async () => feedback,
+  );
+  const triageProductFeedback: ProductFeedbackStore["triage"] = vi.fn(
+    async () => ({
+      ...feedback,
+      status: "planned",
+      priority: "high",
+      version: 2,
+      triageReason: "Validated need",
+    }),
+  );
+  const productFeedback: ProductFeedbackStore = {
+    list: async () => [],
+    submit: submitProductFeedback,
+    triage: triageProductFeedback,
+  };
   return {
     applications,
     assetApprovals,
@@ -265,6 +304,9 @@ function stores() {
     configurePolicy,
     evaluateOpportunity,
     recordDisposition,
+    productFeedback,
+    submitProductFeedback,
+    triageProductFeedback,
   };
 }
 
@@ -294,6 +336,7 @@ function application(options: {
         requestPrivacyAction: options.stores.requestPrivacyAction,
       },
       opportunityPlanningStore: options.stores.opportunityPlanning,
+      productFeedbackStore: options.stores.productFeedback,
       sessionResolver: async () => null,
       trustedOrigins: ["https://trusted.example"],
       audit,
@@ -1052,6 +1095,77 @@ describe("Payload command boundary", () => {
       });
     expect(response.status).toBe(404);
     expect(state.requestPrivacyAction).not.toHaveBeenCalled();
+  });
+
+  it("records and triages product feedback without leaking source text into audit", async () => {
+    const state = stores();
+    const { app, record } = application({ stores: state });
+    const text = "Contact private@example.com and add calendar export";
+    const submitted = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "product_feedback.submit",
+          applicationId,
+          input: {
+            requestId: "93939393-9393-4393-8393-939393939393",
+            text,
+            category: "feature_request",
+            platform: "ios",
+            locale: "en-US",
+            appVersion: "2.4.0",
+            occurredAt: "2026-09-06T10:00:00Z",
+          },
+        },
+      });
+    expect(submitted.status).toBe(200);
+    expect(state.submitProductFeedback).toHaveBeenCalledWith(
+      applicationId,
+      expect.objectContaining({ text }),
+      "payload-user:7",
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "product_feedback.submitted",
+        metadata: expect.objectContaining({
+          feedbackId: "91919191-9191-4191-8191-919191919191",
+          evidenceId: "92929292-9292-4292-8292-929292929292",
+        }),
+      }),
+    );
+    expect(JSON.stringify(record.mock.calls)).not.toContain(text);
+
+    const reason = "Validated need with private@example.com";
+    const triaged = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "product_feedback.triage",
+          applicationId,
+          feedbackId: "91919191-9191-4191-8191-919191919191",
+          input: {
+            requestId: "94949494-9494-4494-8494-949494949494",
+            expectedVersion: 1,
+            status: "planned",
+            priority: "high",
+            reason,
+          },
+        },
+      });
+    expect(triaged.status).toBe(200);
+    expect(state.triageProductFeedback).toHaveBeenCalledWith(
+      applicationId,
+      "91919191-9191-4191-8191-919191919191",
+      expect.objectContaining({ reason }),
+      "payload-user:7",
+    );
+    expect(JSON.stringify(record.mock.calls)).not.toContain(reason);
   });
 
   it("queues a project-scoped competitor source claim with content idempotency", async () => {

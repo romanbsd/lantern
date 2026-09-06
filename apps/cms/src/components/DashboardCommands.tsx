@@ -33,6 +33,10 @@ import {
   type OpportunityId,
   type OpportunityRankingWeights,
   type PayloadOperatorCommand,
+  type ProductFeedbackCategory,
+  type ProductFeedbackPlatform,
+  type ProductFeedbackPriority,
+  type ProductFeedbackStatus,
   type SearchConsoleCollectionInput,
   type StoreReportCollectionInput,
   type RunScheduleId,
@@ -1932,6 +1936,222 @@ function MarketClaimControls({ applicationId }: { applicationId: string }) {
   );
 }
 
+function ProductFeedbackControls({ applicationId }: { applicationId: string }) {
+  const router = useRouter();
+  const [text, setText] = useState("");
+  const [category, setCategory] =
+    useState<ProductFeedbackCategory>("feature_request");
+  const [platform, setPlatform] = useState<ProductFeedbackPlatform | "">("");
+  const [appVersion, setAppVersion] = useState("");
+  const [submitStatus, setSubmitStatus] = useState<FormStatus>({
+    kind: "idle",
+  });
+  const [feedbackId, setFeedbackId] = useState("");
+  const [expectedVersion, setExpectedVersion] = useState("1");
+  const [triageStatus, setTriageStatus] =
+    useState<ProductFeedbackStatus>("considering");
+  const [priority, setPriority] = useState<ProductFeedbackPriority>("normal");
+  const [reason, setReason] = useState("");
+  const [triageResult, setTriageResult] = useState<FormStatus>({
+    kind: "idle",
+  });
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const ok = await executeCommand(
+      {
+        type: "product_feedback.submit",
+        applicationId: asApplicationId(applicationId),
+        input: {
+          requestId: crypto.randomUUID(),
+          text: text.trim(),
+          category,
+          platform: platform || null,
+          locale: null,
+          appVersion: appVersion.trim() || null,
+          occurredAt: new Date().toISOString(),
+        },
+      },
+      setSubmitStatus,
+    );
+    if (ok) {
+      setText("");
+      setAppVersion("");
+      router.refresh();
+    }
+  }
+
+  async function triage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const ok = await executeCommand(
+      {
+        type: "product_feedback.triage",
+        applicationId: asApplicationId(applicationId),
+        feedbackId: feedbackId.trim(),
+        input: {
+          requestId: crypto.randomUUID(),
+          expectedVersion: Number(expectedVersion),
+          status: triageStatus,
+          priority,
+          reason: reason.trim(),
+        },
+      },
+      setTriageResult,
+    );
+    if (ok) {
+      setReason("");
+      router.refresh();
+    }
+  }
+
+  return (
+    <div className="dashboard-snapshot__command-group">
+      <form
+        onSubmit={submit}
+        className="dashboard-snapshot__command-form"
+        aria-label="Submit product feedback"
+      >
+        <strong>Product feedback intake</strong>
+        <p>
+          Records identity-free input as redacted, untrusted, immutable
+          customer-voice evidence.
+        </p>
+        {formLabel("Feedback", `product-feedback-text-${applicationId}`)}
+        <textarea
+          id={`product-feedback-text-${applicationId}`}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          maxLength={20_000}
+          required
+        />
+        {formLabel("Category", `product-feedback-category-${applicationId}`)}
+        <select
+          id={`product-feedback-category-${applicationId}`}
+          value={category}
+          onChange={(event) =>
+            setCategory(event.target.value as ProductFeedbackCategory)
+          }
+        >
+          <option value="feature_request">Feature request</option>
+          <option value="bug_report">Bug report</option>
+          <option value="usability">Usability</option>
+          <option value="content">Content</option>
+          <option value="other">Other</option>
+        </select>
+        {formLabel("Platform", `product-feedback-platform-${applicationId}`)}
+        <select
+          id={`product-feedback-platform-${applicationId}`}
+          value={platform}
+          onChange={(event) =>
+            setPlatform(event.target.value as ProductFeedbackPlatform | "")
+          }
+        >
+          <option value="">Not specified</option>
+          <option value="ios">iOS</option>
+          <option value="android">Android</option>
+          <option value="web">Web</option>
+          <option value="other">Other</option>
+        </select>
+        {formLabel(
+          "App version (optional)",
+          `product-feedback-version-${applicationId}`,
+        )}
+        <input
+          id={`product-feedback-version-${applicationId}`}
+          value={appVersion}
+          onChange={(event) => setAppVersion(event.target.value)}
+          maxLength={100}
+        />
+        <button
+          type="submit"
+          className="dashboard-snapshot__button"
+          disabled={submitStatus.kind === "loading"}
+        >
+          Record feedback
+        </button>
+        <p role="status" aria-live="polite">
+          {submitStatus.kind === "success" || submitStatus.kind === "error"
+            ? submitStatus.message
+            : ""}
+        </p>
+      </form>
+      <form
+        onSubmit={triage}
+        className="dashboard-snapshot__command-form"
+        aria-label="Triage product feedback"
+      >
+        <strong>Triage product feedback</strong>
+        {formLabel("Feedback ID", `product-feedback-id-${applicationId}`)}
+        <input
+          id={`product-feedback-id-${applicationId}`}
+          value={feedbackId}
+          onChange={(event) => setFeedbackId(event.target.value)}
+          required
+        />
+        {formLabel(
+          "Expected version",
+          `product-feedback-expected-version-${applicationId}`,
+        )}
+        <input
+          id={`product-feedback-expected-version-${applicationId}`}
+          type="number"
+          min="1"
+          value={expectedVersion}
+          onChange={(event) => setExpectedVersion(event.target.value)}
+          required
+        />
+        {formLabel("Status", `product-feedback-status-${applicationId}`)}
+        <select
+          id={`product-feedback-status-${applicationId}`}
+          value={triageStatus}
+          onChange={(event) =>
+            setTriageStatus(event.target.value as ProductFeedbackStatus)
+          }
+        >
+          <option value="new">New</option>
+          <option value="considering">Considering</option>
+          <option value="planned">Planned</option>
+          <option value="resolved">Resolved</option>
+          <option value="dismissed">Dismissed</option>
+        </select>
+        {formLabel("Priority", `product-feedback-priority-${applicationId}`)}
+        <select
+          id={`product-feedback-priority-${applicationId}`}
+          value={priority}
+          onChange={(event) =>
+            setPriority(event.target.value as ProductFeedbackPriority)
+          }
+        >
+          <option value="low">Low</option>
+          <option value="normal">Normal</option>
+          <option value="high">High</option>
+          <option value="urgent">Urgent</option>
+        </select>
+        {formLabel("Reason", `product-feedback-triage-reason-${applicationId}`)}
+        <textarea
+          id={`product-feedback-triage-reason-${applicationId}`}
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          maxLength={2_000}
+          required
+        />
+        <button
+          type="submit"
+          className="dashboard-snapshot__button"
+          disabled={triageResult.kind === "loading"}
+        >
+          Update triage
+        </button>
+        <p role="status" aria-live="polite">
+          {triageResult.kind === "success" || triageResult.kind === "error"
+            ? triageResult.message
+            : ""}
+        </p>
+      </form>
+    </div>
+  );
+}
+
 function CustomerVoicePrivacyControls({
   applicationId,
 }: {
@@ -2454,6 +2674,7 @@ export function DashboardCommands({
               <ApplicationLifecycleControls application={application} />
               <OpportunityPlanningControls application={application} />
               <IntegrationConnectionControls application={application} />
+              <ProductFeedbackControls applicationId={application.id} />
               <CustomerVoicePrivacyControls applicationId={application.id} />
               <MarketClaimControls applicationId={application.id} />
               <ScheduleControls application={application} />

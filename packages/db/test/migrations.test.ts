@@ -143,6 +143,22 @@ describe("applyMigrations", () => {
     expect(source).toContain("store_listing_proposals_immutable");
   });
 
+  it("defines first-party feedback with shared evidence privacy and scoped triage", async () => {
+    const source = await readFile(
+      new URL(
+        "../migrations/0032_product_feedback_intake.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain("ALTER COLUMN connection_id DROP NOT NULL");
+    expect(source).toContain("customer_voice_items_connection_origin");
+    expect(source).toContain("CREATE TABLE product_feedback_submissions");
+    expect(source).toContain("CREATE TABLE product_feedback_events");
+    expect(source).toContain("product_feedback_voice_fk");
+    expect(source).toContain("UNIQUE (application_id, request_id)");
+  });
+
   it("defines immutable, policy-versioned, project-scoped asset reviews", async () => {
     const source = await readFile(
       new URL("../migrations/0022_content_review.sql", import.meta.url),

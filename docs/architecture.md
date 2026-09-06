@@ -856,7 +856,29 @@ content are untrusted data and cannot alter policy or authorization. The host
 allowlist is an operator trust boundary rather than DNS pinning, so shared or
 user-controlled hosting domains must not be allowlisted. Product feedback is
 Lantern-owned (no Fider integration): Lantern contracts, Payload workflow, and
-evidence links. An existing first-party feedback or support product can still be
+evidence links. The intake accepts content and coarse product context but no
+reporter identity. It writes the sanitized submission through the same
+`customer_voice_items` current-version index in the same transaction as a
+small mutable `product_feedback_submissions` workflow row. Append-only events
+record actor, status, priority, and an already-redacted reason; optimistic
+versions prevent silent concurrent triage overwrites. Payload resolves the
+current evidence pointer, so privacy tombstones immediately replace dashboard
+and model text without rewriting history.
+
+```mermaid
+flowchart LR
+  P[Authenticated Payload operator] --> C[Strict identity-free contract]
+  C --> R[Deterministic PII and health redaction]
+  R --> E[Immutable customer-voice evidence]
+  R --> W[Versioned feedback workflow]
+  W --> T[Append-only triage events]
+  E --> I[Current evidence pointer]
+  I --> D[Dashboard and model reads]
+  X[Privacy request] --> I
+  X --> M[Mnemon invalidation outbox]
+```
+
+An existing first-party feedback or support product can still be
 connected by a small source-side exporter once it can provide bounded
 pagination, update timestamps, and deletion events; Lantern does not weaken
 immutable correction semantics to mirror a convenient upstream API.

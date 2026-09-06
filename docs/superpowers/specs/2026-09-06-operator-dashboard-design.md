@@ -10,7 +10,7 @@ Lantern-owned operator product. It does not change execution authority.
 An authenticated operator must, within a few seconds of opening `/`:
 
 1. See what needs a human decision now.
-2. Understand *why* those items exist (spend, collector health, experiments
+2. Understand _why_ those items exist (spend, collector health, experiments
    concluding without learning).
 3. Jump to the application workspace that can change the next belief, experiment,
    campaign, listing, or setup control.
@@ -20,17 +20,17 @@ did we learn, and what should we decide next?
 
 ## Locked decisions
 
-| Topic | Decision |
-|---|---|
-| Host | **B** — Lantern operator shell in `apps/cms`. Payload session for auth. |
-| Payload role | Login, `users` / `media` / `learn-pages`, draft/preview/publish provider, command + Agents HTTP relay. Not the operator chrome. |
-| Paperclip / OpenSoul | Later **separate** app. No Work/goals/tasks pages. Signed task bridge unchanged. Dashboard does not call Paperclip. |
-| Home | **Hybrid** — attention queue first, then at most four snapshot-honest charts. |
-| Chart data | Home = point-in-time snapshot. Workspaces = batched 28-day measurement windows. |
-| Sitemap | **App workspace is the place.** Short portfolio nav. |
-| Widgets | Small custom Lantern kit + Recharts wrapper. Tailwind **only** on the operator route group. No Payload UI, shadcn, MUI, or `packages/ui`. |
-| Writes | Existing `POST /payload-api/lantern/commands` → `OperatorCommandService`. |
-| Reads | CMS SELECT-only projection methods. Not one giant `snapshot()` per page. |
+| Topic                | Decision                                                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Host                 | **B** — Lantern operator shell in `apps/cms`. Payload session for auth.                                                                   |
+| Payload role         | Login, `users` / `media` / `learn-pages`, draft/preview/publish provider, command + Agents HTTP relay. Not the operator chrome.           |
+| Paperclip / OpenSoul | Later **separate** app. No Work/goals/tasks pages. Signed task bridge unchanged. Dashboard does not call Paperclip.                       |
+| Home                 | **Hybrid** — attention queue first, then at most four snapshot-honest charts.                                                             |
+| Chart data           | Home = point-in-time snapshot. Workspaces = batched 28-day measurement windows.                                                           |
+| Sitemap              | **App workspace is the place.** Short portfolio nav.                                                                                      |
+| Widgets              | Small custom Lantern kit + Recharts wrapper. Tailwind **only** on the operator route group. No Payload UI, shadcn, MUI, or `packages/ui`. |
+| Writes               | Existing `POST /payload-api/lantern/commands` → `OperatorCommandService`.                                                                 |
+| Reads                | CMS SELECT-only projection methods. Not one giant `snapshot()` per page.                                                                  |
 
 ## Invariants (unchanged)
 
@@ -58,13 +58,13 @@ did we learn, and what should we decide next?
 
 ### Primary nav
 
-| Label | Route | Job |
-|---|---|---|
-| Home | `/` | Attention + snapshot charts |
-| Approvals | `/approvals` | Cross-app exact-diff inbox |
-| Applications | `/applications` | Portfolio cards; create draft app |
-| Agents | `/agents`, `/agents/:agentKey` | Existing fleet UI, new chrome |
-| Content | `/admin` | Exit to Payload |
+| Label        | Route                          | Job                               |
+| ------------ | ------------------------------ | --------------------------------- |
+| Home         | `/`                            | Attention + snapshot charts       |
+| Approvals    | `/approvals`                   | Cross-app exact-diff inbox        |
+| Applications | `/applications`                | Portfolio cards; create draft app |
+| Agents       | `/agents`, `/agents/:agentKey` | Existing fleet UI, new chrome     |
+| Content      | `/admin`                       | Exit to Payload                   |
 
 No Work, Analytics, or Paperclip items.
 
@@ -72,14 +72,14 @@ No Work, Analytics, or Paperclip items.
 
 Sticky application switcher. Application id is in the path.
 
-| Tab | Route | Job |
-|---|---|---|
-| Overview | `/applications/:applicationId` | Belief, top opportunities, next decision, windowed charts |
-| Learning | `/applications/:applicationId/learning` | Rankings, dispose, weights, evaluate, outcomes |
-| Campaigns | `/applications/:applicationId/campaigns` | Plans, templates, deliverable readiness |
-| Listing | `/applications/:applicationId/listing` | Current snapshot vs proposal, human diff |
-| Measurement | `/applications/:applicationId/measurement` | Collectors, windowed series, report queueing |
-| Setup | `/applications/:applicationId/setup` | Profile, money, controls, connections, schedules, dangerous |
+| Tab         | Route                                      | Job                                                         |
+| ----------- | ------------------------------------------ | ----------------------------------------------------------- |
+| Overview    | `/applications/:applicationId`             | Belief, top opportunities, next decision, windowed charts   |
+| Learning    | `/applications/:applicationId/learning`    | Rankings, dispose, weights, evaluate, outcomes              |
+| Campaigns   | `/applications/:applicationId/campaigns`   | Plans, templates, deliverable readiness                     |
+| Listing     | `/applications/:applicationId/listing`     | Current snapshot vs proposal, human diff                    |
+| Measurement | `/applications/:applicationId/measurement` | Collectors, windowed series, report queueing                |
+| Setup       | `/applications/:applicationId/setup`       | Profile, money, controls, connections, schedules, dangerous |
 
 Unknown `:applicationId` → 404, not a blank workspace.
 
@@ -94,17 +94,17 @@ approvals, spend vs monthly ceiling, critical alerts.
 first. Do **not** use `summary.attentionRequired` as this count (it omits
 approvals and listing proposals).
 
-| Kind | Source | Jump |
-|---|---|---|
-| Approval | `pendingApprovals` | `/approvals` (card) |
-| Critical / error alert | `operationalAlerts` | Overview, or `/agents` if fleet |
-| Failed or stale collection | `measurement.collections` | `…/measurement` |
-| Failed run / failed action | `work` | Overview |
-| Blocked campaign deliverable | `campaigns[].deliverables.readiness` | `…/campaigns` |
-| Listing proposal awaiting decision | `storeListingProposals` with `status: current` | `…/listing` |
-| Stale listing proposal | `storeListingProposals` with `status: stale` | `…/listing` |
-| Dead-lettered projection | projection summary | Overview |
-| Draft ready to activate | `onboardingState === "valid"` | `…/setup` |
+| Kind                               | Source                                         | Jump                            |
+| ---------------------------------- | ---------------------------------------------- | ------------------------------- |
+| Approval                           | `pendingApprovals`                             | `/approvals` (card)             |
+| Critical / error alert             | `operationalAlerts`                            | Overview, or `/agents` if fleet |
+| Failed or stale collection         | `measurement.collections`                      | `…/measurement`                 |
+| Failed run / failed action         | `work`                                         | Overview                        |
+| Blocked campaign deliverable       | `campaigns[].deliverables.readiness`           | `…/campaigns`                   |
+| Listing proposal awaiting decision | `storeListingProposals` with `status: current` | `…/listing`                     |
+| Stale listing proposal             | `storeListingProposals` with `status: stale`   | `…/listing`                     |
+| Dead-lettered projection           | projection summary                             | Overview                        |
+| Draft ready to activate            | `onboardingState === "valid"`                  | `…/setup`                       |
 
 Each row: application, kind, one-line why, one jump. Empty: “Nothing needs you.
 Open an application to steer.”
@@ -226,18 +226,18 @@ retries, submit disabled while in flight.
 CMS server, Payload session required, `LANTERN_DATABASE_URL` SELECT-only.
 Page-scoped methods (names indicative):
 
-| Method | Used by |
-|---|---|
-| `portfolioHome()` | Home — attention union, strip, four snapshot chart payloads |
-| `pendingApprovals()` | Approvals |
-| `applicationCards()` | Applications list |
-| `applicationOverview(id)` | Overview header, belief, top-3, next decision, support counts |
-| `applicationChartWindow(id, range)` | Overview + Measurement charts |
-| `applicationLearning(id)` | Learning |
-| `applicationCampaigns(id)` | Campaigns |
-| `applicationListing(id)` | Listing |
-| `applicationMeasurement(id)` | Measurement (cursors, connections) |
-| `applicationSetup(id)` | Setup |
+| Method                              | Used by                                                       |
+| ----------------------------------- | ------------------------------------------------------------- |
+| `portfolioHome()`                   | Home — attention union, strip, four snapshot chart payloads   |
+| `pendingApprovals()`                | Approvals                                                     |
+| `applicationCards()`                | Applications list                                             |
+| `applicationOverview(id)`           | Overview header, belief, top-3, next decision, support counts |
+| `applicationChartWindow(id, range)` | Overview + Measurement charts                                 |
+| `applicationLearning(id)`           | Learning                                                      |
+| `applicationCampaigns(id)`          | Campaigns                                                     |
+| `applicationListing(id)`            | Listing                                                       |
+| `applicationMeasurement(id)`        | Measurement (cursors, connections)                            |
+| `applicationSetup(id)`              | Setup                                                         |
 
 `applicationChartWindow` default range is 28 days, daily buckets, application
 timezone, at most three metric series plus spend. SELECT from existing

@@ -722,6 +722,51 @@ export function DashboardSnapshotView({
       </section>
 
       <section
+        aria-labelledby="snapshot-product-feedback"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-product-feedback">Product feedback</h2>
+        {snapshot.productFeedback.length === 0 ? (
+          <p role="status" className="dashboard-snapshot__empty">
+            No product feedback has been recorded.
+          </p>
+        ) : (
+          <ol className="dashboard-snapshot__activity-list">
+            {snapshot.productFeedback.map((feedback) => (
+              <li
+                key={feedback.id}
+                className="dashboard-snapshot__activity-item"
+              >
+                <header className="dashboard-snapshot__activity-header">
+                  <h3>
+                    {applicationNames.get(feedback.applicationId) ??
+                      feedback.applicationId}{" "}
+                    · {feedback.category}
+                  </h3>
+                  <p>
+                    <strong>{feedback.priority}</strong> · {feedback.status} · v
+                    {feedback.version}
+                  </p>
+                </header>
+                <p>{feedback.text ?? `[${feedback.lifecycle}]`}</p>
+                <p className="dashboard-snapshot__muted">
+                  ID {feedback.id} · evidence {feedback.currentEvidenceId}
+                  {feedback.platform ? ` · ${feedback.platform}` : ""}
+                  {feedback.appVersion ? ` · app ${feedback.appVersion}` : ""}
+                </p>
+                {feedback.triageReason ? (
+                  <p>Triage: {feedback.triageReason}</p>
+                ) : null}
+                <time dateTime={feedback.updatedAt}>
+                  {formatIso(feedback.updatedAt)}
+                </time>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <section
         aria-labelledby="snapshot-store-listings"
         className="dashboard-snapshot__card"
       >
