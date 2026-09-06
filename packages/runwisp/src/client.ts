@@ -2,7 +2,38 @@ import { Agent, fetch as undiciFetch, type Dispatcher } from "undici";
 import { z } from "zod";
 import type { EveFleetProcessState } from "@lantern/contracts";
 
-const TaskInstanceSchema = z.looseObject({
+type RunWispTaskInstance = {
+  index?: number | undefined;
+  status?: string | undefined;
+  state?: string | undefined;
+  exitCode?: number | null | undefined;
+  lastExitCode?: number | null | undefined;
+  [key: string]: unknown;
+};
+
+export type RunWispTaskSnapshot = {
+  name: string;
+  kind?: "task" | "service" | undefined;
+  description?: string | undefined;
+  group?: string | undefined;
+  autostart?: boolean | undefined;
+  status?: string | undefined;
+  state?: string | undefined;
+  instances?: RunWispTaskInstance[] | null | undefined;
+  lastRun?:
+    | {
+        id?: string | undefined;
+        status?: string | undefined;
+        exitCode?: number | null | undefined;
+        endReason?: string | undefined;
+        [key: string]: unknown;
+      }
+    | null
+    | undefined;
+  [key: string]: unknown;
+};
+
+const TaskInstanceSchema: z.ZodType<RunWispTaskInstance> = z.looseObject({
   index: z.number().int().optional(),
   status: z.string().optional(),
   state: z.string().optional(),
@@ -10,7 +41,7 @@ const TaskInstanceSchema = z.looseObject({
   lastExitCode: z.number().int().nullable().optional(),
 });
 
-const TaskResponseSchema = z.looseObject({
+const TaskResponseSchema: z.ZodType<RunWispTaskSnapshot> = z.looseObject({
   name: z.string(),
   kind: z.enum(["task", "service"]).optional(),
   description: z.string().optional(),
@@ -50,7 +81,6 @@ const RunsListSchema = z.looseObject({
     .optional(),
 });
 
-export type RunWispTaskSnapshot = z.infer<typeof TaskResponseSchema>;
 export type RunWispRunSnapshot = {
   id: string;
   task?: string;
