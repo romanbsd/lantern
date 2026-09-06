@@ -1353,11 +1353,42 @@ distributed. Each accepted mutation emits both the domain company event and
 the operator audit record. Payload reads the same projection but is not an
 approval authority.
 
-The current implementation deliberately does not expose reusable campaign
-templates. A follow-up slice must separate public, placeholder-only templates
-from application-private plans at the schema and query boundary; it must not
-make an application campaign readable to another application merely by calling
-it a template.
+Reusable templates are immutable definitions, not campaigns with a visibility
+flag. `public_campaign_templates` is company-scoped and physically cannot store
+an application identifier or default values. Its blueprint is a bounded AST of
+typed parameter references, channel/risk/format structure, and relative-day
+offsets, so shared storage never contains product copy, destinations, audience
+facts, or metrics. `application_campaign_templates` is keyed by application and
+may store typed private defaults. Queries first resolve the caller's application
+to its company, then return that company's public definitions plus only the
+caller's private rows.
+
+```mermaid
+flowchart TB
+  public[(Company-shared structural template)] -->|typed values| instantiate
+  private[(Application-private template + defaults)] -->|defaults + typed values| instantiate
+  application[Scoped application] --> instantiate[Deterministic instantiation transaction]
+  causal[Opportunity → Hypothesis → Experiment] --> instantiate
+  instantiate --> campaign[Ordinary authoritative campaign]
+  instantiate --> provenance[Template scope + ID + version + digest]
+  campaign --> calendar[Atomic campaign calendar mutation]
+  calendar --> windows[Campaign start/end]
+  calendar --> dates[Deliverable due/distribution dates]
+```
+
+Instantiation validates every supplied value against its declared parameter
+kind, rejects missing or undeclared values, validates the existing causal chain,
+materializes dates with bounded relative-day offsets, and records immutable
+template provenance. A public template is therefore reusable structure; it is
+not a channel for cross-application facts.
+
+Calendar editing is a single application-scoped transaction. It locks the
+campaign and all selected deliverables, verifies the campaign and each
+deliverable version, validates ordering and campaign-window bounds, then changes
+the campaign window and the deliverables' due/distribution dates together. Any
+missing, cross-application, terminal, or stale record rolls back the complete
+edit. Request digests and transaction advisory locks make accepted retries
+deterministic without creating duplicate campaigns or partial calendar state.
 
 ## Authentication and secrets
 

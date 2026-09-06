@@ -206,6 +206,7 @@ const snapshot: DashboardSnapshot = {
   operationalAlerts: [],
   contentReviews: [],
   campaigns: [],
+  campaignTemplates: [],
   recentActivity: [],
 };
 

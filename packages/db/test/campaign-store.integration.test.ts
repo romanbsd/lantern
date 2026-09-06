@@ -24,8 +24,10 @@ if (!databaseUrl) {
   const schema = `lantern_campaign_${randomBytes(6).toString("hex")}`;
   const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const foreignCompanyId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   const applicationId = "91111111-1111-4111-8111-111111111111";
   const otherApplicationId = "92222222-2222-4222-8222-222222222222";
+  const foreignApplicationId = "92333333-3333-4333-8333-333333333333";
   const opportunityId = "93333333-3333-4333-8333-333333333333";
   const hypothesisId = "94444444-4444-4444-8444-444444444444";
   const experimentId = "95555555-5555-4555-8555-555555555555";
@@ -67,11 +69,14 @@ if (!databaseUrl) {
       )
       .join("\n");
     await sql.unsafe(source);
+    await sql`INSERT INTO companies (id, slug, name, status)
+      VALUES (${foreignCompanyId}, 'foreign-company', 'Foreign Company', 'active')`;
     await sql`INSERT INTO applications
       (id, company_id, slug, name, status, default_monthly_budget_micros)
       VALUES
       (${applicationId}, ${companyId}, 'campaign-app', 'Campaign App', 'active', 1000000),
-      (${otherApplicationId}, ${companyId}, 'campaign-other', 'Other App', 'active', 1000000)`;
+      (${otherApplicationId}, ${companyId}, 'campaign-other', 'Other App', 'active', 1000000),
+      (${foreignApplicationId}, ${foreignCompanyId}, 'foreign-app', 'Foreign App', 'active', 1000000)`;
     await sql`INSERT INTO application_controls (application_id)
       VALUES (${applicationId}), (${otherApplicationId})`;
     const configuration = ApplicationConfigurationSchema.parse({
@@ -328,6 +333,220 @@ if (!databaseUrl) {
     expect(unchanged).toMatchObject({ assetId: null, version: 1 });
   });
 
+  it("instantiates structural public templates and keeps private defaults scoped", async () => {
+    const publicRequest = {
+      requestId: "85555555-5555-4555-8555-555555555555",
+      key: "product-launch",
+      ...templateDefinition(),
+    };
+    const publicTemplate = await store.createPublicTemplate(
+      applicationId,
+      publicRequest,
+      { id: "operator-1" },
+    );
+    const replayed = await store.createPublicTemplate(
+      applicationId,
+      publicRequest,
+      { id: "operator-1" },
+    );
+    expect(replayed.id).toBe(publicTemplate.id);
+    const privateTemplate = await store.createApplicationTemplate(
+      applicationId,
+      {
+        requestId: "86666666-6666-4666-8666-666666666666",
+        name: "Spore private launch",
+        ...templateDefinition(),
+        defaults: {
+          audience: "Spore subscribers",
+          locale: "en-US",
+          baseline: 10,
+        },
+      },
+      { id: "operator-1" },
+    );
+    const ownTemplates = await store.templates(applicationId);
+    const otherTemplates = await store.templates(otherApplicationId);
+    const foreignTemplates = await store.templates(foreignApplicationId);
+    expect(ownTemplates).toMatchObject({
+      publicTemplates: [expect.objectContaining({ key: "product-launch" })],
+      applicationTemplates: [
+        expect.objectContaining({
+          name: "Spore private launch",
+          defaults: {
+            audience: "Spore subscribers",
+            locale: "en-US",
+            baseline: 10,
+          },
+        }),
+      ],
+    });
+    expect(otherTemplates.publicTemplates[0]?.id).toBe(publicTemplate.id);
+    expect(otherTemplates.applicationTemplates).toEqual([]);
+    expect(foreignTemplates).toEqual({
+      publicTemplates: [],
+      applicationTemplates: [],
+    });
+    const publicColumns = await sql<Array<{ column_name: string }>>`
+      SELECT column_name FROM information_schema.columns
+       WHERE table_schema = ${schema} AND table_name = 'public_campaign_templates'
+       ORDER BY column_name
+    `;
+    expect(publicColumns.map((row) => row.column_name)).not.toEqual(
+      expect.arrayContaining(["application_id", "defaults"]),
+    );
+    await expect(
+      store.instantiate(
+        otherApplicationId,
+        {
+          requestId: "87777777-7777-4777-8777-777777777777",
+          scope: "application",
+          templateId: privateTemplate.id,
+          values: templateValues(),
+          opportunityIds: [otherOpportunityId],
+          hypothesisIds: [otherHypothesisId],
+          experimentIds: [],
+          startsAt: "2026-09-10T00:00:00.000Z",
+        },
+        { id: "operator-2" },
+      ),
+    ).rejects.toThrow(CampaignReferenceError);
+    const incompleteValues = templateValues();
+    delete (incompleteValues as Partial<typeof incompleteValues>).target;
+    await expect(
+      store.instantiate(
+        applicationId,
+        {
+          requestId: "88777777-7777-4777-8777-777777777777",
+          scope: "public",
+          templateId: publicTemplate.id,
+          values: incompleteValues,
+          opportunityIds: [opportunityId],
+          hypothesisIds: [hypothesisId],
+          experimentIds: [experimentId],
+          startsAt: "2026-09-10T00:00:00.000Z",
+        },
+        { id: "operator-1" },
+      ),
+    ).rejects.toThrow(/Template values are missing: target/);
+
+    const instantiateRequest = {
+      requestId: "88888888-1111-4111-8111-111111111111",
+      scope: "public" as const,
+      templateId: publicTemplate.id,
+      values: templateValues(),
+      opportunityIds: [opportunityId],
+      hypothesisIds: [hypothesisId],
+      experimentIds: [experimentId],
+      startsAt: "2026-09-10T00:00:00.000Z",
+    };
+    const campaign = await store.instantiate(
+      applicationId,
+      instantiateRequest,
+      { id: "operator-1" },
+    );
+    expect(campaign).toMatchObject({
+      name: "September launch",
+      startsAt: "2026-09-10T00:00:00.000Z",
+      endsAt: "2026-09-24T00:00:00.000Z",
+      templateSource: {
+        scope: "public",
+        templateId: publicTemplate.id,
+        version: 1,
+      },
+      deliverables: [
+        expect.objectContaining({
+          dueAt: "2026-09-13T00:00:00.000Z",
+          distribution: expect.objectContaining({
+            scheduledAt: "2026-09-15T00:00:00.000Z",
+          }),
+        }),
+      ],
+    });
+    expect(
+      (
+        await store.instantiate(applicationId, instantiateRequest, {
+          id: "operator-1",
+        })
+      ).id,
+    ).toBe(campaign.id);
+    const dashboard = await new PostgresDashboardStore(sql).snapshot();
+    expect(
+      dashboard.campaignTemplates.find(
+        (entry) => entry.applicationId === applicationId,
+      ),
+    ).toMatchObject({
+      templates: {
+        publicTemplates: [expect.objectContaining({ id: publicTemplate.id })],
+        applicationTemplates: [
+          expect.objectContaining({ id: privateTemplate.id }),
+        ],
+      },
+    });
+
+    const deliverable = campaign.deliverables[0]!;
+    const changed = await store.updateCalendar(
+      applicationId,
+      campaign.id,
+      {
+        requestId: "89999999-9999-4999-8999-999999999999",
+        expectedVersion: 1,
+        startsAt: "2026-09-12T00:00:00.000Z",
+        endsAt: "2026-09-30T00:00:00.000Z",
+        deliverables: [
+          {
+            id: deliverable.id,
+            expectedVersion: 1,
+            dueAt: "2026-09-16T00:00:00.000Z",
+            scheduledAt: "2026-09-18T00:00:00.000Z",
+          },
+        ],
+      },
+      { id: "operator-1" },
+    );
+    expect(changed).toMatchObject({
+      version: 2,
+      startsAt: "2026-09-12T00:00:00.000Z",
+      endsAt: "2026-09-30T00:00:00.000Z",
+      deliverables: [
+        expect.objectContaining({
+          version: 2,
+          dueAt: "2026-09-16T00:00:00.000Z",
+          distribution: expect.objectContaining({
+            scheduledAt: "2026-09-18T00:00:00.000Z",
+          }),
+        }),
+      ],
+    });
+    await expect(
+      store.updateCalendar(
+        applicationId,
+        campaign.id,
+        {
+          requestId: "8aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          expectedVersion: 2,
+          startsAt: "2026-09-13T00:00:00.000Z",
+          endsAt: "2026-09-30T00:00:00.000Z",
+          deliverables: [
+            {
+              id: deliverable.id,
+              expectedVersion: 1,
+              dueAt: "2026-09-17T00:00:00.000Z",
+              scheduledAt: "2026-09-19T00:00:00.000Z",
+            },
+          ],
+        },
+        { id: "operator-1" },
+      ),
+    ).rejects.toThrow(CampaignConflictError);
+    const unchanged = await store.snapshot(applicationId);
+    expect(
+      unchanged.campaigns.find((item) => item.id === campaign.id),
+    ).toMatchObject({
+      startsAt: "2026-09-12T00:00:00.000Z",
+      deliverables: [expect.objectContaining({ version: 2 })],
+    });
+  });
+
   function campaignRequest() {
     return CreateCampaignRequestSchema.parse({
       requestId: "80000000-0000-4000-8000-000000000000",
@@ -375,5 +594,71 @@ if (!databaseUrl) {
       lifecycle: "73333333-3333-4333-8333-333333333333",
       social: "74444444-4444-4444-8444-444444444444",
     }[channel];
+  }
+
+  function templateDefinition() {
+    return {
+      parameters: [
+        { key: "campaign_name", kind: "text" as const },
+        { key: "objective", kind: "text" as const },
+        { key: "audience", kind: "text" as const },
+        { key: "message", kind: "text" as const },
+        { key: "constraints", kind: "text_list" as const },
+        { key: "item_name", kind: "text" as const },
+        { key: "item_brief", kind: "text" as const },
+        { key: "destination", kind: "text" as const },
+        { key: "locale", kind: "text" as const },
+        { key: "metric_key", kind: "text" as const },
+        { key: "baseline", kind: "number" as const },
+        { key: "target", kind: "number" as const },
+        { key: "unit", kind: "text" as const },
+      ],
+      blueprint: {
+        campaignNameParameter: "campaign_name",
+        objectiveParameter: "objective",
+        audienceParameter: "audience",
+        messageParameter: "message",
+        offerParameter: null,
+        constraintsParameter: "constraints",
+        durationDays: 14,
+        deliverables: [
+          {
+            key: "launch-page",
+            channel: "web" as const,
+            format: "page",
+            risk: "low" as const,
+            direction: "increase" as const,
+            nameParameter: "item_name",
+            briefParameter: "item_brief",
+            destinationParameter: "destination",
+            localeParameter: "locale",
+            metricKeyParameter: "metric_key",
+            baselineParameter: "baseline",
+            targetParameter: "target",
+            unitParameter: "unit",
+            dueOffsetDays: 3,
+            scheduledOffsetDays: 5,
+          },
+        ],
+      },
+    };
+  }
+
+  function templateValues() {
+    return {
+      campaign_name: "September launch",
+      objective: "Increase activation",
+      audience: "New growers",
+      message: "Start a measured first grow",
+      constraints: ["Use reviewed claims"],
+      item_name: "Launch page",
+      item_brief: "Explain the workflow",
+      destination: "/launch",
+      locale: "en-US",
+      metric_key: "activation_rate",
+      baseline: 10,
+      target: 12,
+      unit: "percent",
+    };
   }
 }

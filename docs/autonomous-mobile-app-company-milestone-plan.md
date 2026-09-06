@@ -866,8 +866,8 @@ turn or production approval has been exercised.
 
 ### M06-S03 — Campaign and content-plan domain
 
-Status: **in progress; M06-S03a campaign coordination implemented and
-PostgreSQL-tested, reusable template boundary remains**.
+Status: **complete; M06-S03a campaign coordination and M06-S03b reusable
+templates/calendar editing implemented and PostgreSQL-tested**.
 
 Build: campaign, brief, audience, content item, asset revision, distribution
 plan, target metric, calendar, and links to opportunities/hypotheses/runs/actions;
@@ -891,11 +891,21 @@ readiness, detects asset drift without changing siblings, refuses cross-project
 links without partial mutation, and preserves isolation even when two
 applications reuse campaign and deliverable UUIDs.
 
-Remaining in M06-S03b: reusable campaign templates and calendar-oriented
-editing. Public templates must be placeholder-only and contain no application
-references or private facts; application templates must remain private. This
-boundary requires explicit storage/query enforcement rather than a visibility
-label applied to ordinary campaign rows.
+Delivered in M06-S03b: immutable parameterized template blueprints; physically
+separate company-shared public and application-private template tables; public
+storage with neither application identifiers nor default values; application
+templates with private typed defaults; application/company-scoped template
+queries; deterministic instantiation into ordinary campaigns with exact source
+scope/version/digest provenance; and one atomic optimistic calendar mutation
+covering the campaign window plus selected deliverable due and distribution
+times. The public blueprint is an AST of declared typed parameter references,
+channel/risk/format structure, and bounded relative-day offsets rather than
+free-form product copy. Disposable PostgreSQL tests prove shared-template reuse,
+private-template non-disclosure and cross-application refusal, deterministic
+date materialization, replay safety, template provenance, and rollback of the
+whole calendar edit when one deliverable version is stale. Payload exposes the
+template inventory and campaign calendar/provenance projection. No provider
+write or credentialed Eve execution is part of this slice.
 
 ## M07 — Owned content
 

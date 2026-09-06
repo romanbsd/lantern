@@ -16,11 +16,12 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@lantern/config": "workspace:*",
     "@lantern/company-model": "workspace:*",
+    "@lantern/config": "workspace:*",
     "@lantern/contracts": "workspace:*",
     "@lantern/core": "workspace:*",
     "@lantern/observability": "workspace:*",
+    "date-fns": "4.4.0",
     "drizzle-orm": "^0.45.2",
     "pg": "^8.23.0",
     "postgres": "^3.4.9"

@@ -21,6 +21,9 @@ import { sql } from "drizzle-orm";
 import type {
   ApplicationConfiguration,
   CampaignBrief,
+  CampaignTemplateBlueprint,
+  CampaignTemplateParameter,
+  CampaignTemplateValues,
   CampaignTargetMetric,
   DistributionPlan,
 } from "@lantern/contracts";
@@ -179,6 +182,7 @@ export const applications = pgTable(
       "applications_budget_nonnegative",
       sql`${table.defaultMonthlyBudgetMicros} >= 0`,
     ),
+    unique("applications_company_id_id_unique").on(table.companyId, table.id),
     uniqueIndex("applications_opensoul_application_unique")
       .on(table.companyId, table.openSoulApplicationId)
       .where(sql`${table.openSoulApplicationId} IS NOT NULL`),
@@ -2327,7 +2331,7 @@ export const campaignMutations = pgTable(
     ),
     check(
       "campaign_mutations_kind",
-      sql`${table.kind} IN ('create', 'status', 'link')`,
+      sql`${table.kind} IN ('create', 'status', 'link', 'calendar', 'instantiate')`,
     ),
     foreignKey({
       name: "campaign_mutations_campaign_fk",
@@ -2342,5 +2346,156 @@ export const campaignMutations = pgTable(
         campaignDeliverables.id,
       ],
     }).onDelete("cascade"),
+  ],
+);
+
+export const publicCampaignTemplates = pgTable(
+  "public_campaign_templates",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    templateKey: text("template_key").notNull(),
+    parameters: jsonb("parameters")
+      .$type<CampaignTemplateParameter[]>()
+      .notNull(),
+    blueprint: jsonb("blueprint").$type<CampaignTemplateBlueprint>().notNull(),
+    version: integer("version").notNull().default(1),
+    requestId: uuid("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.companyId, table.id] }),
+    unique("public_campaign_templates_company_key_unique").on(
+      table.companyId,
+      table.templateKey,
+    ),
+    unique("public_campaign_templates_company_request_unique").on(
+      table.companyId,
+      table.requestId,
+    ),
+    check(
+      "public_campaign_templates_key",
+      sql`${table.templateKey} ~ '^[a-z][a-z0-9-]{0,99}$'`,
+    ),
+    check("public_campaign_templates_version", sql`${table.version} > 0`),
+    check(
+      "public_campaign_templates_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    index("public_campaign_templates_company_key_idx").on(
+      table.companyId,
+      table.templateKey,
+    ),
+  ],
+);
+
+export const applicationCampaignTemplates = pgTable(
+  "application_campaign_templates",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    name: text("name").notNull(),
+    parameters: jsonb("parameters")
+      .$type<CampaignTemplateParameter[]>()
+      .notNull(),
+    blueprint: jsonb("blueprint").$type<CampaignTemplateBlueprint>().notNull(),
+    defaults: jsonb("defaults").$type<CampaignTemplateValues>().notNull(),
+    version: integer("version").notNull().default(1),
+    requestId: uuid("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    unique("application_campaign_templates_application_name_unique").on(
+      table.applicationId,
+      table.name,
+    ),
+    unique("application_campaign_templates_application_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    check(
+      "application_campaign_templates_name",
+      sql`length(${table.name}) > 0`,
+    ),
+    check("application_campaign_templates_version", sql`${table.version} > 0`),
+    check(
+      "application_campaign_templates_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    index("application_campaign_templates_application_name_idx").on(
+      table.applicationId,
+      table.name,
+    ),
+  ],
+);
+
+export const campaignTemplateInstantiations = pgTable(
+  "campaign_template_instantiations",
+  {
+    applicationId: uuid("application_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    companyId: uuid("company_id").notNull(),
+    scope: text("scope").notNull(),
+    publicTemplateId: uuid("public_template_id"),
+    applicationTemplateId: uuid("application_template_id"),
+    templateVersion: integer("template_version").notNull(),
+    templateSha256: text("template_sha256").notNull(),
+    instantiatedAt: timestamp("instantiated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.campaignId] }),
+    check(
+      "campaign_template_instantiations_scope",
+      sql`(${table.scope} = 'public' AND ${table.publicTemplateId} IS NOT NULL AND ${table.applicationTemplateId} IS NULL) OR (${table.scope} = 'application' AND ${table.publicTemplateId} IS NULL AND ${table.applicationTemplateId} IS NOT NULL)`,
+    ),
+    check(
+      "campaign_template_instantiations_version",
+      sql`${table.templateVersion} > 0`,
+    ),
+    check(
+      "campaign_template_instantiations_sha256",
+      sql`${table.templateSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    foreignKey({
+      name: "campaign_template_instantiations_campaign_fk",
+      columns: [table.applicationId, table.campaignId],
+      foreignColumns: [campaigns.applicationId, campaigns.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "campaign_template_instantiations_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "campaign_template_instantiations_public_fk",
+      columns: [table.companyId, table.publicTemplateId],
+      foreignColumns: [
+        publicCampaignTemplates.companyId,
+        publicCampaignTemplates.id,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "campaign_template_instantiations_private_fk",
+      columns: [table.applicationId, table.applicationTemplateId],
+      foreignColumns: [
+        applicationCampaignTemplates.applicationId,
+        applicationCampaignTemplates.id,
+      ],
+    }).onDelete("restrict"),
   ],
 );
