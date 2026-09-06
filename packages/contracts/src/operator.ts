@@ -18,6 +18,10 @@ import {
 } from "./customer-voice.js";
 import { MarketClaimInputSchema } from "./market-claims.js";
 import {
+  ProductFeedbackSubmissionInputSchema,
+  ProductFeedbackTriageInputSchema,
+} from "./product-feedback.js";
+import {
   RunScheduleInputSchema,
   RunSchedulePatchSchema,
   ScheduleRunNowInputSchema,
@@ -506,6 +510,21 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("customer_voice.privacy_request"),
       applicationId: ApplicationIdSchema,
       input: CustomerVoicePrivacyRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("product_feedback.submit"),
+      applicationId: ApplicationIdSchema,
+      input: ProductFeedbackSubmissionInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("product_feedback.triage"),
+      applicationId: ApplicationIdSchema,
+      feedbackId: z.uuid(),
+      input: ProductFeedbackTriageInputSchema,
     })
     .strict(),
   z

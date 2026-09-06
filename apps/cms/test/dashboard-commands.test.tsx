@@ -217,6 +217,7 @@ const snapshot: DashboardSnapshot = {
   contentDrafts: [],
   storeListingSnapshots: [],
   storeListingProposals: [],
+  productFeedback: [],
   creativeVariants: [],
   creativeVariantOutcomes: [],
   publications: [],
@@ -363,6 +364,101 @@ describe("DashboardCommands", () => {
       },
     });
     expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("submits identity-free product feedback and versioned triage", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const { container } = await renderCommands();
+    const submit = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Submit product feedback"]',
+    )!;
+    changeInput(
+      submit.querySelector<HTMLTextAreaElement>(
+        "#product-feedback-text-app-1",
+      )!,
+      "Please add calendar export",
+    );
+    changeSelect(
+      submit.querySelector<HTMLSelectElement>(
+        "#product-feedback-category-app-1",
+      )!,
+      "feature_request",
+    );
+    changeSelect(
+      submit.querySelector<HTMLSelectElement>(
+        "#product-feedback-platform-app-1",
+      )!,
+      "ios",
+    );
+    changeInput(
+      submit.querySelector<HTMLInputElement>(
+        "#product-feedback-version-app-1",
+      )!,
+      "2.4.0",
+    );
+    await submitForm(submit);
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      type: "product_feedback.submit",
+      applicationId: "app-1",
+      input: {
+        text: "Please add calendar export",
+        category: "feature_request",
+        platform: "ios",
+        locale: null,
+        appVersion: "2.4.0",
+      },
+    });
+    expect(
+      vi.mocked(submitLanternCommand).mock.calls[0]?.[0],
+    ).not.toHaveProperty("input.email");
+
+    vi.mocked(submitLanternCommand).mockClear();
+    const triage = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Triage product feedback"]',
+    )!;
+    changeInput(
+      triage.querySelector<HTMLInputElement>("#product-feedback-id-app-1")!,
+      "33333333-3333-4333-8333-333333333333",
+    );
+    changeInput(
+      triage.querySelector<HTMLInputElement>(
+        "#product-feedback-expected-version-app-1",
+      )!,
+      "3",
+    );
+    changeSelect(
+      triage.querySelector<HTMLSelectElement>(
+        "#product-feedback-status-app-1",
+      )!,
+      "planned",
+    );
+    changeSelect(
+      triage.querySelector<HTMLSelectElement>(
+        "#product-feedback-priority-app-1",
+      )!,
+      "high",
+    );
+    changeInput(
+      triage.querySelector<HTMLTextAreaElement>(
+        "#product-feedback-triage-reason-app-1",
+      )!,
+      "Validated need",
+    );
+    await submitForm(triage);
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      type: "product_feedback.triage",
+      feedbackId: "33333333-3333-4333-8333-333333333333",
+      input: {
+        expectedVersion: 3,
+        status: "planned",
+        priority: "high",
+        reason: "Validated need",
+      },
+    });
   });
 
   it("keeps a rejected customer voice privacy request visible for correction", async () => {

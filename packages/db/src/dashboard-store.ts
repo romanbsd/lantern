@@ -23,6 +23,7 @@ import {
   type PayloadPublicationRecord,
   type StoreListingProposal,
   type StoreListingSnapshot,
+  type ProductFeedback,
 } from "@lantern/contracts";
 import {
   applicationOnboardingState,
@@ -35,6 +36,7 @@ import type { Sql } from "postgres";
 import { PostgresOpportunityPlanningStore } from "./opportunity-planning-store.js";
 import { PostgresCampaignStore } from "./campaign-store.js";
 import { PostgresStoreListingStore } from "./store-listing-store.js";
+import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
 
 export type DashboardApplication = {
   id: string;
@@ -230,6 +232,7 @@ export type DashboardSnapshot = {
   creativeVariantOutcomes: readonly CreativeVariantOutcome[];
   storeListingSnapshots: readonly StoreListingSnapshot[];
   storeListingProposals: readonly StoreListingProposal[];
+  productFeedback: readonly ProductFeedback[];
   campaigns: readonly Campaign[];
   campaignTemplates: readonly {
     applicationId: string;
@@ -804,6 +807,12 @@ export class PostgresDashboardStore {
         proposals: await storeListingStore.listProposals(row.id),
       })),
     );
+    const productFeedbackStore = new PostgresProductFeedbackStore(this.sql);
+    const productFeedback = (
+      await Promise.all(
+        applicationRows.map((row) => productFeedbackStore.list(row.id)),
+      )
+    ).flat();
     const applications = applicationRows.map((row) =>
       mapApplication(
         row,
@@ -975,6 +984,7 @@ export class PostgresDashboardStore {
       storeListingProposals: storeListingWorkspaces.flatMap(
         (workspace) => workspace.proposals,
       ),
+      productFeedback,
       campaigns: applicationRows.flatMap(
         (row) => campaignsByApplication.get(row.id)?.campaigns ?? [],
       ),

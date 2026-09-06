@@ -86,6 +86,9 @@ describe("PostgresDashboardStore", () => {
       if (strings.join("").includes("FROM store_listing_proposals")) {
         return Promise.resolve([]);
       }
+      if (strings.join("").includes("FROM product_feedback_submissions")) {
+        return Promise.resolve([]);
+      }
       if (
         strings.join("").includes("FROM localized_creative_variant_outcomes")
       ) {

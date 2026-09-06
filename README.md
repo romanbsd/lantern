@@ -40,6 +40,15 @@ dashboard renders both. These routes record normalized state only—they do not
 write to Apple or Google storefronts, and no store mutation is enabled before
 the G2 production-proofing gate.
 
+Payload also provides an in-house product-feedback intake and triage workflow.
+Submissions are application-scoped and deliberately accept no customer identity
+fields. Lantern deterministically redacts direct identifiers and sensitive
+health terms before storing immutable customer-voice evidence; mutable status,
+priority, and redacted triage reasons are kept in a versioned audit trail.
+Operators can apply the existing customer-voice redact/delete command using the
+displayed evidence ID, which immediately replaces operational reads with a
+content-free tombstone and invalidates linked derived memory.
+
 Every runtime secret accepts either `NAME` or `NAME_FILE`, never both. File
 references are intended for systemd credentials, Docker secrets, or another
 mounted secret store and must point to a private regular file. Compose uses

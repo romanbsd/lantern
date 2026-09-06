@@ -8,6 +8,7 @@ import {
   CampaignSchema,
   CreativeVariantOutcomeSchema,
   CreativeVariantSchema,
+  EvidenceIdSchema,
   PayloadContentDraftSchema,
   PayloadPublicationRecordSchema,
   PublicCampaignTemplateSchema,
@@ -221,6 +222,7 @@ const baselineSnapshot: DashboardSnapshot = {
   creativeVariantOutcomes: [],
   storeListingSnapshots: [],
   storeListingProposals: [],
+  productFeedback: [],
   publications: [],
   campaigns: [],
   campaignTemplates: [],
@@ -765,6 +767,45 @@ describe("DashboardSnapshotView", () => {
     expect(html).toContain("&quot;subtitle&quot;");
   });
 
+  it("renders redacted product feedback workflow state and evidence linkage", () => {
+    const html = renderToStaticMarkup(
+      createElement(DashboardSnapshotView, {
+        snapshot: {
+          ...baselineSnapshot,
+          productFeedback: [
+            {
+              id: "11111111-1111-4111-8111-111111111111",
+              applicationId: "app-1",
+              currentEvidenceId: EvidenceIdSchema.parse(
+                "22222222-2222-4222-8222-222222222222",
+              ),
+              category: "feature_request",
+              platform: "ios",
+              locale: "en-US",
+              appVersion: "2.4.0",
+              status: "planned",
+              priority: "high",
+              version: 2,
+              triageReason: "Validated customer need",
+              submittedBy: "operator",
+              occurredAt: "2026-09-06T10:00:00.000Z",
+              createdAt: "2026-09-06T10:01:00.000Z",
+              updatedAt: "2026-09-06T10:02:00.000Z",
+              lifecycle: "active",
+              text: "Please add calendar export",
+              redactions: { email: 1 },
+            },
+          ],
+        },
+      }),
+    );
+    expect(html).toContain("Product feedback");
+    expect(html).toContain("Please add calendar export");
+    expect(html).toContain("planned");
+    expect(html).toContain("Validated customer need");
+    expect(html).toContain("22222222-2222-4222-8222-222222222222");
+  });
+
   it("renders clear states when there is no application data or activity", () => {
     const emptySnapshot: DashboardSnapshot = {
       generatedAt: "2026-09-02T10:00:00.000Z",
@@ -793,6 +834,7 @@ describe("DashboardSnapshotView", () => {
       creativeVariantOutcomes: [],
       storeListingSnapshots: [],
       storeListingProposals: [],
+      productFeedback: [],
       publications: [],
       campaigns: [],
       campaignTemplates: [],

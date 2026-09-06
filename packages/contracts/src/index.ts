@@ -16,6 +16,7 @@ export * from "./operator.js";
 export * from "./opportunity-planning.js";
 export * from "./patterns.js";
 export * from "./publishing.js";
+export * from "./product-feedback.js";
 export * from "./search-console.js";
 export * from "./schedules.js";
 export * from "./store-reports.js";
