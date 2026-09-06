@@ -1,5 +1,7 @@
+import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { createLogger } from "@lantern/observability";
 import { GrowthOsClient, GrowthOsProcessError } from "../src/index.js";
 
 const fixture = fileURLToPath(
@@ -86,6 +88,36 @@ describe("GrowthOsClient", () => {
     await expect(failure).rejects.toThrow(/fixture failure/);
   });
 
+  it("logs non-zero exits after redacting injected environment secrets", async () => {
+    const capture = captureLogger();
+    const client = new GrowthOsClient({
+      pythonExecutable: process.execPath,
+      cliModule: fixture,
+      environment: { GROWTH_OS_API_KEY: "super-secret-token" },
+      logger: capture.logger,
+    });
+
+    await expect(
+      client.call("ga4", "overview", { "property-id": "exit" }),
+    ).rejects.toMatchObject({
+      name: "GrowthOsProcessError",
+      exitCode: 7,
+    });
+
+    const failure = parsedLogEvents(capture.lines).find(
+      (event) => event.eventType === "adapter.growth_os.process_failed",
+    );
+    expect(failure).toMatchObject({
+      level: "error",
+      adapter: "ga4",
+      command: "overview",
+      exitCode: 7,
+      stderr: "fixture failure [REDACTED]",
+      msg: "Growth OS process failed",
+    });
+    expect(JSON.stringify(failure)).not.toContain("super-secret-token");
+  });
+
   it("rejects invalid JSON and provider-declared errors", async () => {
     const client = new GrowthOsClient({
       pythonExecutable: process.execPath,
@@ -122,3 +154,34 @@ describe("GrowthOsClient", () => {
     ).rejects.toThrow(/timed out/);
   });
 });
+
+function captureLogger() {
+  const lines: string[] = [];
+  const destination = new Writable({
+    write(chunk: unknown, _encoding, callback) {
+      if (!Buffer.isBuffer(chunk) && typeof chunk !== "string") {
+        throw new Error("Unexpected logger output type");
+      }
+      lines.push(Buffer.isBuffer(chunk) ? chunk.toString() : chunk);
+      callback();
+    },
+  });
+  return {
+    lines,
+    logger: createLogger({
+      service: "test-growth-os",
+      environment: "test",
+      level: "trace",
+      destination,
+    }),
+  };
+}
+
+function parsedLogEvents(lines: readonly string[]): Record<string, unknown>[] {
+  return lines.flatMap((line) =>
+    line
+      .split("\n")
+      .filter(Boolean)
+      .map((entry) => JSON.parse(entry) as Record<string, unknown>),
+  );
+}
