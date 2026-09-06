@@ -81,6 +81,9 @@ key in the Lantern worker's `PAYLOAD_API_KEY`. The worker uses it for approved
 CMS mutations; the server only creates approval-bound intents and never needs
 the provider credential. Set `PAYLOAD_SERVER_URL=http://127.0.0.1:3211` in the
 worker environment. Do not reuse a human operator key.
+Set `PAYLOAD_PUBLIC_URL` to the HTTPS origin exposed by Nginx. Lantern uses it
+only for public delivery, canonical/robots, and PageSpeed observations; the
+credentialed API remains pinned to loopback `PAYLOAD_SERVER_URL`.
 
 Set `LANTERN_DATABASE_URL` in `cms.env` to a dedicated Lantern PostgreSQL role
 with `CONNECT`, schema `USAGE`, and `SELECT` only. It supplies the dashboard read

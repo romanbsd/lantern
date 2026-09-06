@@ -36,7 +36,9 @@ import {
 } from "@lantern/db";
 import {
   PayloadDraftService,
+  PayloadPublicationService,
   PostgresPayloadDraftRepository,
+  PostgresPayloadPublicationRepository,
 } from "@lantern/publishing";
 import type { AuthSession, LanternAuth } from "./auth.js";
 import { createAuthHandler, resolveSession } from "./auth.js";
@@ -103,6 +105,11 @@ export function createApp(options: {
   scheduleStore?: RunScheduleStore;
   customerVoicePrivacy?: CustomerVoicePrivacyCommands;
   payloadDraftService?: Pick<PayloadDraftService, "list" | "propose">;
+  payloadPublicationService?: Pick<
+    PayloadPublicationService,
+    "list" | "propose"
+  >;
+  payloadPublicUrl?: string;
   trustedOrigins: readonly string[];
 }): Express {
   const app = express();
@@ -146,6 +153,13 @@ export function createApp(options: {
     new PayloadDraftService(
       new PostgresPayloadDraftRepository(options.database.sql),
       new PostgresExternalActionStore(options.database.sql),
+    );
+  const payloadPublicationService =
+    options.payloadPublicationService ??
+    new PayloadPublicationService(
+      new PostgresPayloadPublicationRepository(options.database.sql),
+      new PostgresExternalActionStore(options.database.sql),
+      options.payloadPublicUrl ?? "http://127.0.0.1:3211",
     );
   const openSoulTaskService =
     options.openSoulTaskService ??
@@ -203,6 +217,7 @@ export function createApp(options: {
     assetReviewStore,
     campaignStore,
     payloadDraftService,
+    payloadPublicationService,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -275,7 +290,11 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/content-drafts",
-    createContentDraftsRouter(payloadDraftService, commands),
+    createContentDraftsRouter(
+      payloadDraftService,
+      payloadPublicationService,
+      commands,
+    ),
   );
   app.use(
     "/api/applications/:applicationId/external-actions",

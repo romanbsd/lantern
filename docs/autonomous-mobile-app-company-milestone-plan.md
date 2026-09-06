@@ -944,6 +944,33 @@ evidence; recorded compensating unpublish/restore action.
 Exit: research → draft → review → approval → publish → measurement → learning
 survives a worker restart with one public mutation.
 
+Delivered: Lantern now creates risk-class-2, exact-digest actions for publish,
+unpublish, restore, and future-scheduled publication. The approved request
+binds the application, draft/document key, target content digest, last observed
+Payload revision, target public state, canonical URL, schedule, exact status
+diff, and optional compensating action. Only an active draft backed by an
+approved asset can publish or restore, application publishing controls are
+rechecked by the worker, and a partial unique index prevents two unresolved
+public mutations for the same document.
+
+The worker fetches Payload again before PATCH, rejects manual revision drift,
+writes a stable action key, and reconciles a lost provider response before any
+retry. On restart, expired leases are requeued only for currently registered
+reconciliation-safe capabilities; unknown capabilities remain stopped for
+manual reconciliation. The public URL is then fetched to capture delivery, body digest,
+canonical and robots metadata, and derived indexability; configured PageSpeed
+is captured as a provider observation. That immutable evidence and an
+application-scoped publication/compensation event are committed together.
+The action queue's durable `next_attempt_at` is also the publication schedule,
+so process restart does not lose approved future work. Payload's dashboard and
+operator API expose publication history and compensation lineage.
+
+Unit, API, UI, migration, and disposable-PostgreSQL tests exercise the safety
+properties. Payload and PageSpeed are simulated, and the entire
+research-to-learning exit has not been real-service or end-to-end exercised;
+Search Console outcome attribution remains a later measurement/learning step,
+not something inferred from immediate indexability.
+
 ### M07-S03 — Localization and creative variants
 
 Build: translation/transcreation/market-claim distinction; source revision,

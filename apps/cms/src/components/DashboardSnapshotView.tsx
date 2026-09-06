@@ -610,6 +610,55 @@ export function DashboardSnapshotView({
       </section>
 
       <section
+        aria-labelledby="snapshot-publications"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-publications">Payload publication history</h2>
+        {snapshot.publications.length === 0 ? (
+          <p role="status" className="dashboard-snapshot__empty">
+            No Payload publication actions have completed.
+          </p>
+        ) : (
+          <ol className="dashboard-snapshot__activity-list">
+            {snapshot.publications.map((publication) => {
+              const application = snapshot.applications.find(
+                (item) => item.id === publication.applicationId,
+              );
+              return (
+                <li
+                  key={publication.id}
+                  className="dashboard-snapshot__activity-item"
+                >
+                  <header className="dashboard-snapshot__activity-header">
+                    <h3>
+                      {application?.name ?? publication.applicationId} ·{" "}
+                      {publication.operation}
+                    </h3>
+                    <p>
+                      <strong>{publication.status}</strong>
+                    </p>
+                  </header>
+                  <p className="dashboard-snapshot__muted">
+                    Revision {publication.remoteRevision} · evidence{" "}
+                    {publication.evidenceId}
+                    {publication.compensatesActionId
+                      ? ` · compensates ${publication.compensatesActionId}`
+                      : ""}
+                  </p>
+                  <p>
+                    <time dateTime={publication.occurredAt}>
+                      {formatIso(publication.occurredAt)}
+                    </time>
+                  </p>
+                  <a href={publication.canonicalUrl}>Open public URL</a>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
+
+      <section
         aria-labelledby="snapshot-content-reviews"
         className="dashboard-snapshot__card"
       >

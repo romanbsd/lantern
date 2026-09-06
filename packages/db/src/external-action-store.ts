@@ -79,19 +79,27 @@ export class ExternalActionApprovalStateError extends Error {
 export class PostgresExternalActionStore {
   constructor(private readonly sql: Sql) {}
 
-  async propose(raw: ExternalAction): Promise<ExternalAction> {
+  async propose(
+    raw: ExternalAction,
+    notBefore: string | null = null,
+  ): Promise<ExternalAction> {
     const action = parseCompanyDefinition<ExternalAction>(
       "ExternalAction",
       raw,
     );
-    return this.sql.begin(async (rawTransaction) => {
-      const transaction = rawTransaction as unknown as Sql;
-      const rows = await transaction<ExternalActionRow[]>`
+    const nextAttemptAt =
+      notBefore && Date.parse(notBefore) > Date.parse(action.createdAt)
+        ? notBefore
+        : action.createdAt;
+    try {
+      return await this.sql.begin(async (rawTransaction) => {
+        const transaction = rawTransaction as unknown as Sql;
+        const rows = await transaction<ExternalActionRow[]>`
         INSERT INTO external_actions (
           application_id, id, company_id, run_id, approval_id, action_type,
           risk_class, request, idempotency_key, request_sha256, status,
           approved_request_sha256, created_at, trace_id, causation_id, correlation_id, provenance,
-          created_by_kind, created_by_id, provider_reference
+          created_by_kind, created_by_id, provider_reference, next_attempt_at
         ) VALUES (
           ${action.applicationId}, ${action.id}, ${action.companyId}, ${action.runId},
           NULL, ${action.capability}, ${action.riskClass},
@@ -100,7 +108,7 @@ export class PostgresExternalActionStore {
           ${action.status === "approved" ? action.requestSha256 : null}, ${action.createdAt},
           ${action.traceId}, ${action.causationId}, ${action.correlationId},
           ${transaction.json(action.provenance as never)}, ${action.createdBy.kind},
-          ${action.createdBy.id}, ${action.providerReference}
+          ${action.createdBy.id}, ${action.providerReference}, ${nextAttemptAt}
         )
         ON CONFLICT (application_id, action_type, idempotency_key) DO NOTHING
         RETURNING id, company_id, application_id, run_id, approval_id,
@@ -109,9 +117,9 @@ export class PostgresExternalActionStore {
                   correlation_id, provenance, created_by_kind, created_by_id,
                   provider_reference
       `;
-      let stored = rows[0];
-      if (!stored) {
-        const existing = await transaction<ExternalActionRow[]>`
+        let stored = rows[0];
+        if (!stored) {
+          const existing = await transaction<ExternalActionRow[]>`
           SELECT id, company_id, application_id, run_id, approval_id,
                  action_type, risk_class, request, idempotency_key,
                  request_sha256, status, created_at, trace_id, causation_id,
@@ -122,17 +130,17 @@ export class PostgresExternalActionStore {
              AND action_type = ${action.capability}
              AND idempotency_key = ${action.idempotencyKey}
         `;
-        stored = existing[0];
-        if (stored?.request_sha256 !== action.requestSha256) {
-          throw new ExternalActionConflictError(
-            "External-action idempotency key was reused for a different request",
-          );
+          stored = existing[0];
+          if (stored?.request_sha256 !== action.requestSha256) {
+            throw new ExternalActionConflictError(
+              "External-action idempotency key was reused for a different request",
+            );
+          }
+          return mapAction(stored);
         }
-        return mapAction(stored);
-      }
 
-      if (action.approvalId) {
-        await transaction`
+        if (action.approvalId) {
+          await transaction`
           INSERT INTO external_action_approvals (
             application_id, id, external_action_id, request_sha256
           ) VALUES (
@@ -140,7 +148,7 @@ export class PostgresExternalActionStore {
             ${action.requestSha256}
           )
         `;
-        const updated = await transaction<ExternalActionRow[]>`
+          const updated = await transaction<ExternalActionRow[]>`
           UPDATE external_actions SET approval_id = ${action.approvalId}
            WHERE application_id = ${action.applicationId} AND id = ${action.id}
           RETURNING id, company_id, application_id, run_id, approval_id,
@@ -149,45 +157,59 @@ export class PostgresExternalActionStore {
                     correlation_id, provenance, created_by_kind, created_by_id,
                     provider_reference
         `;
-        stored = updated[0];
-        if (!stored)
-          throw new Error("External action approval update returned no record");
-      }
+          stored = updated[0];
+          if (!stored)
+            throw new Error(
+              "External action approval update returned no record",
+            );
+        }
 
-      await insertCompanyEvent(transaction, {
-        companyId: action.companyId,
-        applicationId: action.applicationId,
-        runId: action.runId,
-        eventType: "external_action.proposed",
-        aggregateType: "external_action",
-        aggregateId: action.id,
-        idempotencyKey: action.idempotencyKey,
-        payload: {
-          capability: action.capability,
-          riskClass: action.riskClass,
-          requestSha256: action.requestSha256,
-          status: action.status,
-        },
-        occurredAt: action.createdAt,
-      });
-      if (action.status === "approved") {
         await insertCompanyEvent(transaction, {
           companyId: action.companyId,
           applicationId: action.applicationId,
           runId: action.runId,
-          eventType: "external_action.approved",
+          eventType: "external_action.proposed",
           aggregateType: "external_action",
           aggregateId: action.id,
-          idempotencyKey: `${action.idempotencyKey}:automatic-approval`,
+          idempotencyKey: action.idempotencyKey,
           payload: {
+            capability: action.capability,
+            riskClass: action.riskClass,
             requestSha256: action.requestSha256,
-            reason: "risk_class_zero",
+            status: action.status,
+            nextAttemptAt,
           },
           occurredAt: action.createdAt,
         });
+        if (action.status === "approved") {
+          await insertCompanyEvent(transaction, {
+            companyId: action.companyId,
+            applicationId: action.applicationId,
+            runId: action.runId,
+            eventType: "external_action.approved",
+            aggregateType: "external_action",
+            aggregateId: action.id,
+            idempotencyKey: `${action.idempotencyKey}:automatic-approval`,
+            payload: {
+              requestSha256: action.requestSha256,
+              reason: "risk_class_zero",
+            },
+            occurredAt: action.createdAt,
+          });
+        }
+        return mapAction(stored);
+      });
+    } catch (error) {
+      if (
+        isDatabaseError(error, "23505") &&
+        error.constraint_name === "payload_publication_one_open_per_document"
+      ) {
+        throw new ExternalActionConflictError(
+          "A publication action for this Payload document is already unresolved",
+        );
       }
-      return mapAction(stored);
-    });
+      throw error;
+    }
   }
 
   async list(applicationId: string): Promise<readonly ExternalAction[]> {
@@ -285,7 +307,9 @@ export class PostgresExternalActionStore {
     return this.finishClaim(claim, "failed", { errorCode });
   }
 
-  async recoverExpiredLeases(): Promise<number> {
+  async recoverExpiredLeases(
+    reconciliationSafeCapabilities: readonly string[] = [],
+  ): Promise<number> {
     return this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction as unknown as Sql;
       const rows = await transaction<
@@ -294,15 +318,26 @@ export class PostgresExternalActionStore {
           company_id: string;
           application_id: string;
           run_id: string | null;
+          action_type: string;
           execution_attempt_count: number;
         }>
       >`
         UPDATE external_actions
-           SET status = 'reconciling', execution_lease_id = NULL,
+           SET status = CASE
+                 WHEN action_type = ANY(${transaction.array([...reconciliationSafeCapabilities])}::text[])
+                   THEN 'approved'
+                 ELSE 'reconciling'
+               END,
+               next_attempt_at = CASE
+                 WHEN action_type = ANY(${transaction.array([...reconciliationSafeCapabilities])}::text[])
+                   THEN now()
+                 ELSE next_attempt_at
+               END,
+               execution_lease_id = NULL,
                execution_lease_expires_at = NULL,
                last_error_code = 'execution_lease_expired'
          WHERE status = 'executing' AND execution_lease_expires_at <= now()
-        RETURNING id, company_id, application_id, run_id,
+        RETURNING id, company_id, application_id, run_id, action_type,
                   execution_attempt_count
       `;
       for (const row of rows) {
@@ -310,7 +345,9 @@ export class PostgresExternalActionStore {
           companyId: row.company_id,
           applicationId: row.application_id,
           runId: row.run_id,
-          eventType: "external_action.reconciling",
+          eventType: reconciliationSafeCapabilities.includes(row.action_type)
+            ? "external_action.retry_scheduled"
+            : "external_action.reconciling",
           aggregateType: "external_action",
           aggregateId: row.id,
           idempotencyKey: `${row.id}:expired-lease:${String(row.execution_attempt_count)}`,
@@ -500,4 +537,16 @@ function mapApproval(row: ApprovalRow): ExternalActionApproval {
     resolvedBy: row.resolved_by,
     reason: row.reason,
   };
+}
+
+function isDatabaseError(
+  error: unknown,
+  code: string,
+): error is { code: string; constraint_name?: string } {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === code
+  );
 }

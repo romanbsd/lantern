@@ -1231,8 +1231,8 @@ sequenceDiagram
   W->>L: succeeded + provider document reference
 ```
 
-The adapter always writes Payload `_status: draft`; publication remains the
-next slice. Updates and archives require the exact last observed Payload
+Draft preparation always writes Payload `_status: draft`. Updates and archives
+require the exact last observed Payload
 `updatedAt` revision, so an operator's manual remote edit invalidates the
 pending action before mutation. Payload documents retain both
 `lanternDocumentKey` and `lanternLastActionKey`. If a connection fails after a
@@ -1250,7 +1250,68 @@ evidence ID is the external-action ID, which makes successful replay
 deterministic. Payload preview pages require an authenticated Payload session;
 archived drafts remain auditable but are excluded from public content queries.
 Media fields reference already-uploaded Payload media IDs and require alt text;
-binary upload and publishing are intentionally outside this slice.
+binary upload remains an authenticated Payload operator operation.
+
+### Approval-gated Payload publication
+
+Publishing is a second capability layered on the draft projection. The server
+does not hold a Payload credential: it resolves the current application-scoped
+draft and derives an immutable publish, unpublish, or restore request. The
+request digest covers the remote revision, content digest, exact state diff,
+canonical URL, optional execution time, and optional compensation link. A
+partial unique index permits only one unresolved publication action per
+document, preventing two separately approved mutations from racing on a
+provider that has no conditional-update primitive.
+At worker startup, an expired execution lease is requeued only when its
+capability has a currently registered reconciliation-safe adapter. The Payload
+adapter reads the remote action key before deciding whether to write, so a
+crash after provider acceptance resumes as observation and projection rather
+than a duplicate mutation. Unknown capabilities remain in manual
+`reconciling` state.
+
+```mermaid
+sequenceDiagram
+  actor O as Operator
+  participant A as Lantern API
+  participant L as Action ledger
+  participant W as Worker
+  participant P as Payload loopback API
+  participant U as Public URL
+  participant G as PageSpeed
+  participant E as Evidence and publication history
+
+  O->>A: publish/unpublish/restore + expected revision
+  A->>L: exact request digest + approval + next_attempt_at
+  O->>L: approve exact digest
+  Note over L,W: Future action remains durable until scheduled time
+  W->>L: lease eligible approved action
+  W->>P: re-read stable document key
+  alt revision or approved diff changed
+    W->>L: fail closed without PATCH
+  else current
+    W->>P: PATCH target status + stable action key
+    alt response lost
+      W->>P: reconcile by stable key and action key
+    end
+    W->>U: verify public delivery and search metadata
+    opt PageSpeed configured and target is published
+      W->>G: collect mobile observation
+    end
+    W->>E: transaction: immutable evidence + publication event
+    W->>L: succeed with provider reference
+  end
+```
+
+Unpublish and restore are ordinary consequential actions. A corrective action
+can identify `compensatesActionId`; Lantern verifies that the referenced
+succeeded publication belongs to the same application and stores the relation
+in immutable history. It never performs a hidden rollback. For a published
+page, delivery evidence includes HTTP status, response-body SHA-256,
+content-type, canonical metadata, robots metadata, and a conservative
+indexability result. This is immediate search-readiness evidence, not a claim
+of indexing or traffic. Search Console remains the authoritative delayed
+outcome collector. PageSpeed absence is recorded as `not_configured`; it is
+never represented as a zero score.
 
 The operator API exposes application-scoped evidence ingestion and action
 approval. `company_events` is the transactional durable event/outbox substrate;

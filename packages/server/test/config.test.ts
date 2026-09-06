@@ -29,6 +29,7 @@ describe("loadConfig", () => {
       cmsServiceId: "payload-cms",
       openSoulSigningSecrets: [baseEnvironment.LANTERN_OPENSOUL_SIGNING_SECRET],
       openSoulServiceId: "opensoul",
+      payloadPublicUrl: "http://127.0.0.1:3211",
     });
   });
 

@@ -237,3 +237,107 @@ export const PayloadDraftProviderResultSchema = z
 export type PayloadDraftProviderResult = z.infer<
   typeof PayloadDraftProviderResultSchema
 >;
+
+const PayloadPublicationMutationBaseSchema = z
+  .object({
+    assetId: AssetIdSchema,
+    locale: ContentLocaleSchema,
+    expectedRemoteRevision: z.string().min(1).max(500),
+    idempotencyKey: IdempotencyKeySchema,
+    scheduledFor: IsoDateTimeSchema.nullable().default(null),
+    compensatesActionId: z.uuid().nullable().default(null),
+  })
+  .strict();
+
+export const PayloadPublicationMutationInputSchema = z.discriminatedUnion(
+  "operation",
+  [
+    PayloadPublicationMutationBaseSchema.extend({
+      operation: z.literal("publish"),
+    }).strict(),
+    PayloadPublicationMutationBaseSchema.extend({
+      operation: z.literal("unpublish"),
+      reason: z.string().min(1).max(2_000),
+    }).strict(),
+    PayloadPublicationMutationBaseSchema.extend({
+      operation: z.literal("restore"),
+      reason: z.string().min(1).max(2_000),
+    }).strict(),
+  ],
+);
+export type PayloadPublicationMutationInput = z.infer<
+  typeof PayloadPublicationMutationInputSchema
+>;
+
+export const PayloadPublicationActionRequestSchema = z
+  .object({
+    applicationId: ApplicationIdSchema,
+    applicationSlug: z
+      .string()
+      .min(1)
+      .max(63)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    documentKey: z.string().min(1).max(500),
+    mutation: PayloadPublicationMutationInputSchema,
+    targetStatus: z.enum(["draft", "published"]),
+    targetContentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    canonicalUrl: z.url(),
+    previewDiff: PayloadDraftDiffEntrySchema.array().min(1).max(20),
+  })
+  .strict();
+export type PayloadPublicationActionRequest = z.infer<
+  typeof PayloadPublicationActionRequestSchema
+>;
+
+export const PayloadDeliveryObservationSchema = z
+  .object({
+    observedAt: IsoDateTimeSchema,
+    httpStatus: z.number().int().min(100).max(599),
+    contentType: z.string().max(500).nullable(),
+    bodySha256: z.string().regex(/^[a-f0-9]{64}$/),
+    canonicalUrl: z.url().nullable(),
+    robots: z.string().max(1_000).nullable(),
+    indexable: z.boolean(),
+  })
+  .strict();
+export type PayloadDeliveryObservation = z.infer<
+  typeof PayloadDeliveryObservationSchema
+>;
+
+export const PayloadPublicationProviderResultSchema = z
+  .object({
+    provider: z.literal("payload"),
+    providerDocumentId: z.string().min(1).max(500),
+    remoteRevision: z.string().min(1).max(500),
+    status: z.enum(["draft", "published"]),
+    canonicalUrl: z.url(),
+    publicationEvidenceId: z.uuid(),
+    delivery: PayloadDeliveryObservationSchema.nullable(),
+    pageSpeed: z.json().nullable(),
+    pageSpeedStatus: z.enum(["recorded", "not_configured", "not_applicable"]),
+    reconciled: z.boolean(),
+  })
+  .strict();
+export type PayloadPublicationProviderResult = z.infer<
+  typeof PayloadPublicationProviderResultSchema
+>;
+
+export const PayloadPublicationRecordSchema = z
+  .object({
+    id: z.uuid(),
+    applicationId: ApplicationIdSchema,
+    actionId: z.uuid(),
+    draftId: ContentDraftIdSchema,
+    operation: z.enum(["publish", "unpublish", "restore"]),
+    status: z.enum(["draft", "published"]),
+    providerDocumentId: z.string().min(1).max(500),
+    remoteRevision: z.string().min(1).max(500),
+    canonicalUrl: z.url(),
+    evidenceId: z.uuid(),
+    compensatesActionId: z.uuid().nullable(),
+    occurredAt: IsoDateTimeSchema,
+  })
+  .strict();
+export type PayloadPublicationRecord = z.infer<
+  typeof PayloadPublicationRecordSchema
+>;

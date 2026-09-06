@@ -4,6 +4,8 @@ import type { ExternalAction } from "@lantern/company-model";
 import {
   PayloadContentDraftSchema,
   PayloadDraftMutationInputSchema,
+  PayloadPublicationMutationInputSchema,
+  PayloadPublicationRecordSchema,
 } from "@lantern/contracts";
 import type { ApplicationStore, DatabaseClient } from "@lantern/db";
 import type { AuditStore } from "@lantern/observability";
@@ -78,11 +80,43 @@ const draft = PayloadContentDraftSchema.parse({
   createdAt: "2026-09-06T00:00:00.000Z",
   updatedAt: "2026-09-06T00:00:00.000Z",
 });
+const publicationMutation = PayloadPublicationMutationInputSchema.parse({
+  operation: "publish",
+  assetId,
+  locale: "en-US",
+  expectedRemoteRevision: "revision-1",
+  idempotencyKey: "payload-publication-publish-0001",
+  scheduledFor: "2026-09-07T09:00:00.000Z",
+  compensatesActionId: null,
+});
+const publication = PayloadPublicationRecordSchema.parse({
+  id: "88888888-8888-4888-8888-888888888888",
+  applicationId,
+  actionId: "99999999-9999-4999-8999-999999999999",
+  draftId: draft.id,
+  operation: "publish",
+  status: "published",
+  providerDocumentId: "page-1",
+  remoteRevision: "revision-2",
+  canonicalUrl: "https://content.example.test/learn/private-tracking",
+  evidenceId: "99999999-9999-4999-8999-999999999999",
+  compensatesActionId: null,
+  occurredAt: "2026-09-07T09:01:00.000Z",
+});
 
 function harness() {
   const payloadDraftService = {
     list: vi.fn(async () => [draft]),
     propose: vi.fn(async () => action),
+  };
+  const payloadPublicationService = {
+    list: vi.fn(async () => [publication]),
+    propose: vi.fn(async () => ({
+      ...action,
+      id: publication.actionId,
+      capability: "payload_content_publication",
+      idempotencyKey: publicationMutation.idempotencyKey,
+    })),
   };
   const applicationStore = {
     companyId: vi.fn(async () => companyId),
@@ -96,11 +130,12 @@ function harness() {
     database: { sql, db: {} as never, close: async () => {} },
     applicationStore,
     payloadDraftService,
+    payloadPublicationService,
     audit,
     sessionResolver: async () => actor,
     trustedOrigins: [trustedOrigin],
   });
-  return { app, audit, payloadDraftService };
+  return { app, audit, payloadDraftService, payloadPublicationService };
 }
 
 describe("content draft routes", () => {
@@ -149,5 +184,36 @@ describe("content draft routes", () => {
       .send({ ...mutation, content: { ...content, slug: "Unsafe Slug" } });
     expect(response.status).toBe(400);
     expect(payloadDraftService.propose).not.toHaveBeenCalled();
+  });
+
+  it("lists history and proposes a scheduled approval-gated publication", async () => {
+    const { app, audit, payloadPublicationService } = harness();
+    const listed = await request(app).get(
+      `/api/applications/${applicationId}/content-drafts/publications`,
+    );
+    expect(listed.status).toBe(200);
+    expect(listed.body.publications).toEqual([publication]);
+
+    const proposed = await request(app)
+      .post(
+        `/api/applications/${applicationId}/content-drafts/publication-actions`,
+      )
+      .set("Origin", trustedOrigin)
+      .send(publicationMutation);
+    expect(proposed.status).toBe(202);
+    expect(proposed.body.capability).toBe("payload_content_publication");
+    expect(payloadPublicationService.propose).toHaveBeenCalledWith({
+      companyId,
+      applicationId,
+      applicationSlug: "third-app",
+      mutation: publicationMutation,
+      actorId: actor.user.id,
+    });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "payload.publication.proposed",
+        applicationId,
+      }),
+    );
   });
 });

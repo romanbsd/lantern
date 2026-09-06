@@ -7,6 +7,7 @@ import {
   AssetIdSchema,
   CampaignSchema,
   PayloadContentDraftSchema,
+  PayloadPublicationRecordSchema,
   PublicCampaignTemplateSchema,
 } from "@lantern/contracts";
 import { DashboardSnapshotView } from "../src/components/DashboardSnapshotView.js";
@@ -212,6 +213,7 @@ const baselineSnapshot: DashboardSnapshot = {
   ],
   contentReviews: [],
   contentDrafts: [],
+  publications: [],
   campaigns: [],
   campaignTemplates: [],
   recentActivity: [
@@ -369,6 +371,34 @@ describe("DashboardSnapshotView", () => {
     expect(html).toContain(
       'href="http://localhost:3211/preview/learn/alpha/en-US/safe-microdosing-journal"',
     );
+  });
+
+  it("renders public mutation and compensation history", () => {
+    const publication = PayloadPublicationRecordSchema.parse({
+      id: "42111111-1111-4111-8111-111111111111",
+      applicationId: "42111111-6666-4666-8666-666666666666",
+      actionId: "42111111-2222-4222-8222-222222222222",
+      draftId: "42111111-3333-4333-8333-333333333333",
+      operation: "unpublish",
+      status: "draft",
+      providerDocumentId: "payload-doc-7",
+      remoteRevision: "revision-8",
+      canonicalUrl: "https://content.example.test/learn/safe-routine",
+      evidenceId: "42111111-4444-4444-8444-444444444444",
+      compensatesActionId: "42111111-5555-4555-8555-555555555555",
+      occurredAt: "2026-09-06T10:00:00.000Z",
+    });
+    const html = renderToStaticMarkup(
+      createElement(DashboardSnapshotView, {
+        snapshot: { ...baselineSnapshot, publications: [publication] },
+      }),
+    );
+
+    expect(html).toContain("Payload publication history");
+    expect(html).toContain("unpublish");
+    expect(html).toContain("compensates");
+    expect(html).toContain(publication.evidenceId);
+    expect(html).toContain(`href="${publication.canonicalUrl}"`);
   });
 
   it("renders model critique provenance and exact superseded policy snapshots", () => {
@@ -608,6 +638,7 @@ describe("DashboardSnapshotView", () => {
       operationalAlerts: [],
       contentReviews: [],
       contentDrafts: [],
+      publications: [],
       campaigns: [],
       campaignTemplates: [],
       recentActivity: [],

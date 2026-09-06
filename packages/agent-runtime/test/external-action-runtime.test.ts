@@ -53,7 +53,7 @@ describe("ExternalActionRuntime", () => {
 
     try {
       await runtime.start();
-      expect(store.recoverExpiredLeases).toHaveBeenCalledOnce();
+      expect(store.recoverExpiredLeases).toHaveBeenCalledWith([]);
       expect(store.failExecution).toHaveBeenCalledWith(
         expect.any(Object),
         "adapter_not_registered",
