@@ -93,7 +93,6 @@ let shuttingDown = false;
 async function main(): Promise<void> {
   const environment = materializeSecretEnvironment(process.env, [
     { name: "DATABASE_URL" },
-    { name: "OPENAI_API_KEY", required: false },
     { name: "LANTERN_PAGESPEED_API_KEY", required: false },
     { name: "LANTERN_MNEMON_EMBED_API_KEY", required: false },
     { name: "PAYLOAD_API_KEY", required: false },
@@ -255,32 +254,19 @@ async function main(): Promise<void> {
     },
     maxOutputTokens: config.maxOutputTokens,
   };
-  const marketingBackend =
-    config.marketingAgentBackend === "eve"
-      ? {
-          kind: "eve" as const,
-          host: new EveHost(
-            new EveHttpClientPort((agentId) => ({
-              host: config.eveAgentHosts[
-                agentId as keyof typeof config.eveAgentHosts
-              ],
-            })),
-            new PostgresEveRunBindingStore(database.sql),
-            new EveAgentRegistry(
-              createMarketingEveRegistrations(marketingConfig),
-            ),
-            createPostgresEveBudgetPort(database.sql),
-          ),
-        }
-      : { kind: "openai" as const };
+  const marketingHost = new EveHost(
+    new EveHttpClientPort((agentId) => ({
+      host: config.eveAgentHosts[agentId as keyof typeof config.eveAgentHosts],
+    })),
+    new PostgresEveRunBindingStore(database.sql),
+    new EveAgentRegistry(createMarketingEveRegistrations(marketingConfig)),
+    createPostgresEveBudgetPort(database.sql),
+  );
   logger.info(
     {
       eventType: "marketing.backend_configured",
-      backend: marketingBackend.kind,
-      roleCount:
-        marketingBackend.kind === "eve"
-          ? Object.keys(config.eveAgentHosts).length
-          : undefined,
+      backend: "eve",
+      roleCount: Object.keys(config.eveAgentHosts).length,
     },
     "Marketing agent backend configured",
   );
@@ -288,11 +274,9 @@ async function main(): Promise<void> {
     runtime,
     database,
     marketingConfig,
-    logger.child({ component: "marketing-team" }),
     runCoordinator,
+    marketingHost,
     companyMemory,
-    environment,
-    marketingBackend,
   );
   registerEvidenceCollectionCapabilities(
     runtime,

@@ -29,7 +29,7 @@ docker compose --env-file .env.compose up --build
 Compose passes `OPENAI_API_KEY` only into the RunWisp entrypoint, which writes
 per-role secret files under `/etc/lantern/eve-workers/`. It is neither a Docker
 build argument nor copied into an image layer, and it is not injected into the
-Lantern worker when `LANTERN_MARKETING_AGENT_BACKEND=eve`.
+Lantern worker.
 
 Public application routing comes from each active application's stored primary and additional hosts. Configure the profile and activate it in Payload; the CMS uses its read-only Lantern database pool and needs no source edit, restart, or environment host map. Activation rejects a hostname already owned by another active application.
 
@@ -121,11 +121,10 @@ until the Lantern fork adapter and restart E2E test in the
 
 All secrets accept either `NAME` or `NAME_FILE`, never both. File-backed values
 must be private regular files and are suitable for systemd credentials or a
-secret manager mount. With the default Eve marketing backend, `OPENAI_API_KEY`
-(or `OPENAI_API_KEY_FILE`) belongs in each root-owned
-`/etc/lantern/eve-workers/<role>.env`; the worker needs it only for the explicit
-direct-OpenAI fallback. Never put it in product packs, the database, the
-operator UI, or command arguments. Keep `LANTERN_OPENAI_MODEL`,
+secret manager mount. `OPENAI_API_KEY` (or `OPENAI_API_KEY_FILE`) belongs in
+each root-owned `/etc/lantern/eve-workers/<role>.env`. Never put it in product
+packs, the database, the operator UI, or command arguments. Keep
+`LANTERN_OPENAI_MODEL`,
 `LANTERN_OPENAI_LARGE_MODEL`, and the reviewed per-token price variables
 consistent between the role and worker environments so budget reconciliation
 reflects the deployed model.

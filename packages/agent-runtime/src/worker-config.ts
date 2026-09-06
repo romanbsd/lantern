@@ -62,7 +62,6 @@ const EnvironmentSchema = z
       .min(1)
       .max(100_000)
       .default(4_000),
-    LANTERN_MARKETING_AGENT_BACKEND: z.enum(["eve", "openai"]).default("eve"),
     LANTERN_EVE_AGENT_HOSTS_JSON: z.string().trim().optional(),
     LANTERN_LOG_LEVEL: z.enum(lanternLogLevels).default("info"),
     LANTERN_METRICS_HOST: z.string().trim().min(1).default("127.0.0.1"),
@@ -248,7 +247,6 @@ export type WorkerConfig = {
   largeInputPrice: bigint;
   largeOutputPrice: bigint;
   maxOutputTokens: number;
-  marketingAgentBackend: "eve" | "openai";
   eveAgentHosts: Readonly<Record<MarketingRoleId, string>>;
   logLevel: LanternLogLevel;
   metricsHost: string;
@@ -305,7 +303,6 @@ export function loadWorkerConfig(
     largeOutputPrice:
       value.LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS,
     maxOutputTokens: value.LANTERN_OPENAI_MAX_OUTPUT_TOKENS,
-    marketingAgentBackend: value.LANTERN_MARKETING_AGENT_BACKEND,
     eveAgentHosts: loadEveAgentHosts(environment),
     logLevel: value.LANTERN_LOG_LEVEL,
     metricsHost: value.LANTERN_METRICS_HOST,

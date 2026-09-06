@@ -58,8 +58,7 @@ flowchart LR
   boss --> worker[Lantern worker]
 
   worker --> eve[Eve marketing roles<br/>RunWisp-supervised]
-  worker -. explicit fallback .-> openai[OpenAI Responses API]
-  eve --> openai
+  eve --> openai[OpenAI Responses API]
   worker --> adapters[Bounded adapters]
   eve --> adapters
   adapters --> mcp[MCP connections]
@@ -88,11 +87,10 @@ The Compose deployment runs `gateway`, `server`, `worker`, `migrate`, `cms`, and
 two PostgreSQL services. Nginx redirects the operator root to Payload's
 authenticated `/admin` dashboard. Payload uses its own PostgreSQL database for
 users and authored content, and a separately configured `LANTERN_DATABASE_URL`
-for the read-only operational projection. The worker alone receives
-`OPENAI_API_KEY`. The server and Payload have no model credential and cannot
-accidentally turn a request handler into a model execution path. The direct
-OpenAI executor remains an explicit audited fallback while Eve role turns are
-not yet production-proven; it is not a second authority plane.
+for the read-only operational projection. Eve marketing workers receive
+`OPENAI_API_KEY` through RunWisp secret files. The Lantern worker, server, and
+Payload have no model credential and cannot accidentally turn a request
+handler into a model execution path.
 
 ### Payload operator dashboard
 
@@ -414,10 +412,9 @@ stateDiagram-v2
 ## Marketing team
 
 The worker currently registers seven generic marketing capabilities: research, strategy,
-content, quality, ASO, lifecycle, and analytics. Each uses the same bounded
-structured model executor. The executor checks the application kill switch,
-reserves that application's budget before provider I/O, validates `AgentResult`,
-then settles or releases the reservation.
+content, quality, ASO, lifecycle, and analytics. Each runs through Eve. EveHost
+checks the application budget ledger, validates `AgentResult`, then settles the
+reservation.
 
 Agent output may propose actions, memory candidates, and evidence-linked
 lifecycle candidates. The worker materializes all three after the provider
@@ -1679,8 +1676,9 @@ an identity provider.
 `@lantern/config` resolves each secret from `NAME` or `NAME_FILE` and fails
 closed when both, neither, an unreadable/non-regular/over-permissive file, or an
 invalid value is supplied. Resolved values redact themselves during JSON and
-runtime inspection. `OPENAI_API_KEY` is read by the worker and is absent from
-the server container. Manifests contain secret references, never values.
+runtime inspection. `OPENAI_API_KEY` is read by Eve role hosts and is absent
+from the worker and server containers. Manifests contain secret references,
+never values.
 
 Database authority is split by process: `lantern_migrator` owns migrations,
 one-shot pg-boss schema initialization, and role provisioning; `lantern_api`

@@ -26,7 +26,6 @@
     "@lantern/core": "workspace:*",
     "@lantern/db": "workspace:*",
     "@lantern/memory": "workspace:*",
-    "@lantern/models": "workspace:*",
     "@lantern/observability": "workspace:*",
     "@lantern/product-policies": "workspace:*",
     "@lantern/publishing": "workspace:*",
