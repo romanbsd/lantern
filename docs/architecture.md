@@ -1195,6 +1195,63 @@ reconciliation states. The existing Payload publication path already claims an
 approved asset transactionally and executes once through an idempotency key.
 Other provider writes remain disabled until their adapters enforce this flow:
 
+### Payload draft projection and reconciliation
+
+Payload-authored content is a provider projection, not Lantern's control-plane
+truth. The API accepts only a typed create/update/archive mutation. It resolves
+the application slug and current Lantern draft projection, verifies that the
+asset belongs to the application, then deterministically derives the stable
+document key, target content digest, and exact old/new diff. That complete
+request is the immutable external-action request and the approval binds its
+SHA-256 digest. A changed body therefore cannot reuse the earlier approval.
+
+```mermaid
+sequenceDiagram
+  actor O as Payload operator or agent
+  participant A as Lantern API
+  participant L as External-action ledger
+  participant W as Lantern worker
+  participant P as Payload API
+  participant E as Evidence store
+
+  O->>A: create/update/archive mutation
+  A->>A: scope asset + derive key, digest, exact diff
+  A->>L: intent + pending exact-digest approval
+  O->>L: approve exact request digest
+  W->>L: claim approved action + lease
+  W->>P: lookup stable Lantern document key
+  W->>P: draft mutation with action idempotency key
+  alt response is unambiguous
+    P-->>W: document + updatedAt revision
+  else response may have been lost after acceptance
+    W->>P: independent lookup by stable document key
+    P-->>W: matching action key + content digest
+  end
+  W->>E: transaction: projection snapshot + preview evidence
+  W->>L: succeeded + provider document reference
+```
+
+The adapter always writes Payload `_status: draft`; publication remains the
+next slice. Updates and archives require the exact last observed Payload
+`updatedAt` revision, so an operator's manual remote edit invalidates the
+pending action before mutation. Payload documents retain both
+`lanternDocumentKey` and `lanternLastActionKey`. If a connection fails after a
+write, the worker reads by the stable key and accepts success only when the
+application, asset, locale, action key, content digest, and requested state all
+match. If that reconciliation also fails, the action moves to explicit
+reconciliation instead of being blindly retried.
+
+The worker alone receives the dedicated Payload API key. The adapter requires
+a loopback endpoint for the supported same-host VPS deployment and disables
+redirects, preventing credential forwarding to another origin. On confirmed
+success, Lantern stores the current `payload_content_drafts` projection and an
+immutable `payload:content_preview` evidence record in one transaction. The
+evidence ID is the external-action ID, which makes successful replay
+deterministic. Payload preview pages require an authenticated Payload session;
+archived drafts remain auditable but are excluded from public content queries.
+Media fields reference already-uploaded Payload media IDs and require alt text;
+binary upload and publishing are intentionally outside this slice.
+
 The operator API exposes application-scoped evidence ingestion and action
 approval. `company_events` is the transactional durable event/outbox substrate;
 consumers acknowledge publication explicitly, so a later XMPP or external bus

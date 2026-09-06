@@ -38,6 +38,9 @@ export type ApprovalId = z.infer<typeof ApprovalIdSchema>;
 export const PublicationIdSchema = z.uuid().brand<"PublicationId">();
 export type PublicationId = z.infer<typeof PublicationIdSchema>;
 
+export const ContentDraftIdSchema = z.uuid().brand<"ContentDraftId">();
+export type ContentDraftId = z.infer<typeof ContentDraftIdSchema>;
+
 export const SharedPatternIdSchema = z.uuid().brand<"SharedPatternId">();
 export type SharedPatternId = z.infer<typeof SharedPatternIdSchema>;
 

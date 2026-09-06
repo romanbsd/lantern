@@ -26,6 +26,7 @@ import type {
   CampaignTemplateValues,
   CampaignTargetMetric,
   DistributionPlan,
+  PayloadDraftContent,
 } from "@lantern/contracts";
 
 export const applicationStatus = pgEnum("application_status", [
@@ -1529,6 +1530,80 @@ export const evidenceRecords = pgTable(
     index("evidence_records_application_observed_idx").on(
       table.applicationId,
       table.observedAt,
+      table.id,
+    ),
+  ],
+);
+
+export const payloadContentDrafts = pgTable(
+  "payload_content_drafts",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    assetId: uuid("asset_id").notNull(),
+    locale: text("locale").notNull(),
+    documentKey: text("document_key").notNull(),
+    providerDocumentId: text("provider_document_id").notNull(),
+    remoteRevision: text("remote_revision").notNull(),
+    status: text("status").notNull().$type<"draft" | "archived">(),
+    content: jsonb("content").notNull().$type<PayloadDraftContent>(),
+    contentSha256: text("content_sha256").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    lastIdempotencyKey: text("last_idempotency_key").notNull(),
+    previewUrl: text("preview_url").notNull(),
+    previewEvidenceId: uuid("preview_evidence_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "payload_content_drafts_asset_fk",
+      columns: [table.applicationId, table.assetId],
+      foreignColumns: [assets.applicationId, assets.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "payload_content_drafts_evidence_fk",
+      columns: [table.applicationId, table.previewEvidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+    check(
+      "payload_content_drafts_status",
+      sql`${table.status} IN ('draft', 'archived')`,
+    ),
+    check(
+      "payload_content_drafts_locale",
+      sql`${table.locale} ~ '^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$'`,
+    ),
+    check(
+      "payload_content_drafts_content_sha256",
+      sql`${table.contentSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "payload_content_drafts_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    unique("payload_content_drafts_asset_locale_unique").on(
+      table.applicationId,
+      table.assetId,
+      table.locale,
+    ),
+    unique("payload_content_drafts_document_key_unique").on(
+      table.applicationId,
+      table.documentKey,
+    ),
+    unique("payload_content_drafts_provider_document_unique").on(
+      table.applicationId,
+      table.providerDocumentId,
+    ),
+    index("payload_content_drafts_application_status_idx").on(
+      table.applicationId,
+      table.status,
+      table.updatedAt,
       table.id,
     ),
   ],

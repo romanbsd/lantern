@@ -653,6 +653,12 @@ function PendingApprovalCard({
       <p>{approval.subject}</p>
       <p>Risk: {approval.risk}</p>
       {approval.requestSha256 ? <p>Digest: {approval.requestSha256}</p> : null}
+      {approval.previewDiff ? (
+        <details>
+          <summary>Exact proposed change</summary>
+          <pre>{JSON.stringify(approval.previewDiff, null, 2)}</pre>
+        </details>
+      ) : null}
       <form
         className="dashboard-snapshot__command-form"
         onSubmit={(event: FormEvent<HTMLFormElement>) => {

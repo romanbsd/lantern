@@ -6,6 +6,7 @@ import {
   ApplicationConfigurationSchema,
   AssetIdSchema,
   CampaignSchema,
+  PayloadContentDraftSchema,
   PublicCampaignTemplateSchema,
 } from "@lantern/contracts";
 import { DashboardSnapshotView } from "../src/components/DashboardSnapshotView.js";
@@ -191,6 +192,7 @@ const baselineSnapshot: DashboardSnapshot = {
       risk: "medium",
       requestedAt: "2026-09-02T09:45:00.000Z",
       requestSha256: "sha256:alpha-asset",
+      previewDiff: null,
     },
   ],
   operationalAlerts: [
@@ -209,6 +211,7 @@ const baselineSnapshot: DashboardSnapshot = {
     },
   ],
   contentReviews: [],
+  contentDrafts: [],
   campaigns: [],
   campaignTemplates: [],
   recentActivity: [
@@ -317,6 +320,55 @@ describe("DashboardSnapshotView", () => {
 
     expect(html).toContain("$9007199254.740993");
     expect(html).toContain("9007199254.740993");
+  });
+
+  it("shows Payload draft revision, evidence, and authenticated preview", () => {
+    const contentDraft = PayloadContentDraftSchema.parse({
+      id: "41111111-1111-4111-8111-111111111111",
+      applicationId: "41111111-2222-4222-8222-222222222222",
+      assetId: "41111111-3333-4333-8333-333333333333",
+      locale: "en-US",
+      documentKey:
+        "41111111-2222-4222-8222-222222222222:41111111-3333-4333-8333-333333333333:en-US",
+      providerDocumentId: "payload-doc-7",
+      remoteRevision: "2026-09-06T08:00:00.000Z",
+      status: "draft",
+      content: {
+        locale: "en-US",
+        slug: "safe-microdosing-journal",
+        title: "A safer journaling routine",
+        excerpt: null,
+        body: "Draft body",
+        seo: {
+          title: "A safer journaling routine",
+          description: "A bounded preview of a safer journaling routine.",
+          canonicalPath: "/learn/safe-microdosing-journal",
+          noIndex: true,
+        },
+        media: [],
+      },
+      contentSha256: "a".repeat(64),
+      requestSha256: "b".repeat(64),
+      lastIdempotencyKey: "payload-draft-create-0001",
+      previewUrl:
+        "http://localhost:3211/preview/learn/alpha/en-US/safe-microdosing-journal",
+      previewEvidenceId: "41111111-4444-4444-8444-444444444444",
+      createdAt: "2026-09-06T08:00:00.000Z",
+      updatedAt: "2026-09-06T08:00:00.000Z",
+    });
+    const html = renderToStaticMarkup(
+      createElement(DashboardSnapshotView, {
+        snapshot: { ...baselineSnapshot, contentDrafts: [contentDraft] },
+      }),
+    );
+
+    expect(html).toContain("Payload content drafts");
+    expect(html).toContain("A safer journaling routine");
+    expect(html).toContain("2026-09-06T08:00:00.000Z");
+    expect(html).toContain("41111111-4444-4444-8444-444444444444");
+    expect(html).toContain(
+      'href="http://localhost:3211/preview/learn/alpha/en-US/safe-microdosing-journal"',
+    );
   });
 
   it("renders model critique provenance and exact superseded policy snapshots", () => {
@@ -555,6 +607,7 @@ describe("DashboardSnapshotView", () => {
       pendingApprovals: [],
       operationalAlerts: [],
       contentReviews: [],
+      contentDrafts: [],
       campaigns: [],
       campaignTemplates: [],
       recentActivity: [],

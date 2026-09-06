@@ -177,6 +177,9 @@ importers:
       '@lantern/product-policies':
         specifier: workspace:*
         version: link:../product-policies
+      '@lantern/publishing':
+        specifier: workspace:*
+        version: link:../publishing
       eve:
         specifier: 0.52.1
         version: 0.52.1(@opentelemetry/api@1.9.1)(ai@7.0.92(zod@4.5.4))
@@ -442,12 +445,21 @@ importers:
 
   packages/publishing:
     dependencies:
+      '@lantern/company-model':
+        specifier: workspace:*
+        version: link:../company-model
       '@lantern/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@lantern/db':
+        specifier: workspace:*
+        version: link:../db
       '@lantern/observability':
         specifier: workspace:*
         version: link:../observability
+      microdiff:
+        specifier: 1.6.0
+        version: 1.6.0
       postgres:
         specifier: ^3.4.9
         version: 3.4.9
@@ -491,6 +503,9 @@ importers:
       '@lantern/product-policies':
         specifier: workspace:*
         version: link:../product-policies
+      '@lantern/publishing':
+        specifier: workspace:*
+        version: link:../publishing
       better-auth:
         specifier: 1.7.2
         version: 1.7.2(@opentelemetry/api@1.9.1)(drizzle-kit@0.31.7(supports-color@7.2.0))(drizzle-orm@0.45.2(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.5)(pg@8.23.0)(postgres@3.4.9))(next@16.3.4(@opentelemetry/api@1.9.1)(@types/node@26.4.1)(babel-plugin-macros@3.1.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(sass@1.77.4))(pg@8.23.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(vitest@4.1.11)
@@ -3490,6 +3505,9 @@ packages:
   methods@1.1.2:
     resolution: {integrity: sha512-iclAHeNqNm68zFtnZ0e+1L2yUIdvzNoauKU4WBA3VvH/vPFieF7qfRlwUZU+DA9P9bPXIS90ulxoUoCH23sV2w==}
     engines: {node: '>= 0.6'}
+
+  microdiff@1.6.0:
+    resolution: {integrity: sha512-w7JWt8Bno6I8h0rEqlxr4lNG4UbT1FVtWo42wWosIiaJ+rP3pXh7shCYDnyqBrYx36LJ1CZ64p8A62aVp0sJpQ==}
 
   mime-db@1.52.0:
     resolution: {integrity: sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg==}
@@ -7227,6 +7245,8 @@ snapshots:
   merge-descriptors@2.0.0: {}
 
   methods@1.1.2: {}
+
+  microdiff@1.6.0: {}
 
   mime-db@1.52.0: {}
 

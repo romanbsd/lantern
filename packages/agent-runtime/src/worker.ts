@@ -15,6 +15,10 @@ import {
   type DatabaseClient,
 } from "@lantern/db";
 import {
+  PayloadDraftAdapter,
+  PostgresPayloadDraftRepository,
+} from "@lantern/publishing";
+import {
   closeHttpServer,
   createAuditRecorder,
   createLogger,
@@ -62,6 +66,7 @@ import {
   ExternalActionAdapterRegistry,
   ExternalActionRuntime,
 } from "./external-action-runtime.js";
+import { registerPayloadDraftActionAdapter } from "./payload-draft-actions.js";
 
 const logger = createLogger({ service: "lantern-worker", level: "info" });
 
@@ -86,6 +91,7 @@ async function main(): Promise<void> {
     { name: "OPENAI_API_KEY", required: false },
     { name: "LANTERN_PAGESPEED_API_KEY", required: false },
     { name: "LANTERN_MNEMON_EMBED_API_KEY", required: false },
+    { name: "PAYLOAD_API_KEY", required: false },
   ]);
   const config = loadWorkerConfig(environment);
   logger.level = config.logLevel;
@@ -145,9 +151,20 @@ async function main(): Promise<void> {
     memoryBackend,
     logger.child({ component: "memory-recall" }),
   );
+  const actionRegistry = new ExternalActionAdapterRegistry();
+  if (config.payloadApiKey) {
+    registerPayloadDraftActionAdapter(
+      actionRegistry,
+      new PayloadDraftAdapter(
+        config.payloadServerUrl,
+        config.payloadApiKey,
+        new PostgresPayloadDraftRepository(database.sql),
+      ),
+    );
+  }
   const actionRuntime = new ExternalActionRuntime(
     new PostgresExternalActionStore(database.sql),
-    new ExternalActionAdapterRegistry(),
+    actionRegistry,
     logger.child({ component: "external-actions" }),
     {
       pollIntervalMs: config.externalActionPollMs,
@@ -346,7 +363,8 @@ async function main(): Promise<void> {
       healthPort,
       largeModel: config.largeModel,
       auditRetentionDays: config.auditRetentionDays,
-      externalActionAdapterCount: 0,
+      externalActionAdapterCount: actionRegistry.capabilities().length,
+      payloadDraftAdapterConfigured: config.payloadApiKey !== undefined,
       pageSpeedConfigured: config.pageSpeedApiKey !== undefined,
       ga4CollectionEnabled: true,
       searchConsoleCollectionEnabled: true,

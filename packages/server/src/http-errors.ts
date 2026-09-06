@@ -39,6 +39,10 @@ import {
 } from "@lantern/db";
 import { ZodError } from "zod";
 import { RunIdempotencyConflictError } from "@lantern/agent-runtime";
+import {
+  PayloadDraftAssetNotFoundError,
+  PayloadDraftStateError,
+} from "@lantern/publishing";
 
 export type HttpErrorClassification = {
   status: 400 | 404 | 409;
@@ -113,7 +117,8 @@ export function classifyHttpError(
     error instanceof CustomerVoiceItemNotFoundError ||
     error instanceof OpportunityPlanningNotFoundError ||
     error instanceof AssetReviewNotFoundError ||
-    error instanceof CampaignNotFoundError
+    error instanceof CampaignNotFoundError ||
+    error instanceof PayloadDraftAssetNotFoundError
   ) {
     return knownError(
       error,
@@ -142,7 +147,8 @@ export function classifyHttpError(
     error instanceof OpportunityPlanningConflictError ||
     error instanceof AssetReviewConflictError ||
     error instanceof CampaignConflictError ||
-    error instanceof CampaignReferenceError
+    error instanceof CampaignReferenceError ||
+    error instanceof PayloadDraftStateError
   ) {
     return knownError(
       error,

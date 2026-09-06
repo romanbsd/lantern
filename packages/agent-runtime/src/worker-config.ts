@@ -112,6 +112,11 @@ const EnvironmentSchema = z
       .min(1)
       .max(20)
       .default(5),
+    PAYLOAD_API_KEY: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().trim().min(1).optional(),
+    ),
+    PAYLOAD_SERVER_URL: z.url().default("http://127.0.0.1:3211"),
     LANTERN_PAGESPEED_API_KEY: z.preprocess(
       (value) => (value === "" ? undefined : value),
       z.string().trim().min(1).optional(),
@@ -228,6 +233,8 @@ export type WorkerConfig = {
   externalActionLeaseMs: number;
   externalActionTimeoutMs: number;
   externalActionMaxAttempts: number;
+  payloadApiKey?: string;
+  payloadServerUrl: string;
   pageSpeedApiKey?: string;
   pageSpeedTimeoutMs: number;
   ga4TimeoutMs: number;
@@ -277,6 +284,8 @@ export function loadWorkerConfig(
     externalActionLeaseMs: value.LANTERN_EXTERNAL_ACTION_LEASE_MS,
     externalActionTimeoutMs: value.LANTERN_EXTERNAL_ACTION_TIMEOUT_MS,
     externalActionMaxAttempts: value.LANTERN_EXTERNAL_ACTION_MAX_ATTEMPTS,
+    ...(value.PAYLOAD_API_KEY ? { payloadApiKey: value.PAYLOAD_API_KEY } : {}),
+    payloadServerUrl: value.PAYLOAD_SERVER_URL,
     ...(value.LANTERN_PAGESPEED_API_KEY
       ? { pageSpeedApiKey: value.LANTERN_PAGESPEED_API_KEY }
       : {}),

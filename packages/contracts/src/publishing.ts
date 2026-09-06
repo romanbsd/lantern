@@ -6,6 +6,7 @@ import {
   ExperimentIdSchema,
   IdempotencyKeySchema,
   ApplicationIdSchema,
+  ContentDraftIdSchema,
   PublicationIdSchema,
 } from "./identifiers.js";
 
@@ -81,3 +82,158 @@ export const PublicationSchema = z
   })
   .strict();
 export type Publication = z.infer<typeof PublicationSchema>;
+
+export const ContentLocaleSchema = z
+  .string()
+  .min(2)
+  .max(35)
+  .regex(/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/);
+
+export const PayloadMediaReferenceSchema = z
+  .object({
+    providerMediaId: z.string().min(1).max(200),
+    altText: z.string().min(1).max(500),
+    placement: z.enum(["hero", "inline", "social"]),
+  })
+  .strict();
+export type PayloadMediaReference = z.infer<typeof PayloadMediaReferenceSchema>;
+
+export const PayloadSeoSchema = z
+  .object({
+    title: z.string().min(1).max(70),
+    description: z.string().min(1).max(170),
+    canonicalPath: z
+      .string()
+      .min(1)
+      .max(500)
+      .regex(/^\/(?!\/)/),
+    noIndex: z.boolean().default(false),
+  })
+  .strict();
+export type PayloadSeo = z.infer<typeof PayloadSeoSchema>;
+
+export const PayloadDraftContentSchema = z
+  .object({
+    locale: ContentLocaleSchema,
+    slug: z
+      .string()
+      .min(1)
+      .max(120)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    title: z.string().min(1).max(500),
+    excerpt: z.string().max(1_000).nullable().default(null),
+    // The exact approval request contains both the proposed body and its old/new
+    // diff. Keep the aggregate comfortably below the server's 256 KiB limit.
+    body: z.string().min(1).max(50_000),
+    seo: PayloadSeoSchema,
+    media: PayloadMediaReferenceSchema.array().max(50).default([]),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    const mediaIds = value.media.map((item) => item.providerMediaId);
+    if (new Set(mediaIds).size !== mediaIds.length) {
+      context.addIssue({
+        code: "custom",
+        message: "Media references must be unique",
+        path: ["media"],
+      });
+    }
+  });
+export type PayloadDraftContent = z.infer<typeof PayloadDraftContentSchema>;
+
+const PayloadDraftMutationBaseSchema = z
+  .object({
+    assetId: AssetIdSchema,
+    idempotencyKey: IdempotencyKeySchema,
+  })
+  .strict();
+
+export const PayloadDraftMutationInputSchema = z.discriminatedUnion(
+  "operation",
+  [
+    PayloadDraftMutationBaseSchema.extend({
+      operation: z.literal("create"),
+      content: PayloadDraftContentSchema,
+    }).strict(),
+    PayloadDraftMutationBaseSchema.extend({
+      operation: z.literal("update"),
+      expectedRemoteRevision: z.string().min(1).max(500),
+      content: PayloadDraftContentSchema,
+    }).strict(),
+    PayloadDraftMutationBaseSchema.extend({
+      operation: z.literal("archive"),
+      locale: ContentLocaleSchema,
+      expectedRemoteRevision: z.string().min(1).max(500),
+      reason: z.string().min(1).max(2_000),
+    }).strict(),
+  ],
+);
+export type PayloadDraftMutationInput = z.infer<
+  typeof PayloadDraftMutationInputSchema
+>;
+
+export const PayloadDraftDiffEntrySchema = z
+  .object({
+    type: z.enum(["CREATE", "REMOVE", "CHANGE"]),
+    path: z.array(z.union([z.string(), z.number().int()])).max(20),
+    value: z.json().optional(),
+    oldValue: z.json().optional(),
+  })
+  .strict();
+export type PayloadDraftDiffEntry = z.infer<typeof PayloadDraftDiffEntrySchema>;
+
+export const PayloadDraftActionRequestSchema = z
+  .object({
+    applicationId: ApplicationIdSchema,
+    applicationSlug: z
+      .string()
+      .min(1)
+      .max(63)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    documentKey: z.string().min(1).max(500),
+    mutation: PayloadDraftMutationInputSchema,
+    targetContentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    previewDiff: PayloadDraftDiffEntrySchema.array().max(500),
+  })
+  .strict();
+export type PayloadDraftActionRequest = z.infer<
+  typeof PayloadDraftActionRequestSchema
+>;
+
+export const PayloadContentDraftSchema = z
+  .object({
+    id: ContentDraftIdSchema,
+    applicationId: ApplicationIdSchema,
+    assetId: AssetIdSchema,
+    locale: ContentLocaleSchema,
+    documentKey: z.string().min(1).max(500),
+    providerDocumentId: z.string().min(1).max(500),
+    remoteRevision: z.string().min(1).max(500),
+    status: z.enum(["draft", "archived"]),
+    content: PayloadDraftContentSchema,
+    contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    requestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    lastIdempotencyKey: IdempotencyKeySchema,
+    previewUrl: z.url(),
+    previewEvidenceId: z.uuid(),
+    createdAt: IsoDateTimeSchema,
+    updatedAt: IsoDateTimeSchema,
+  })
+  .strict();
+export type PayloadContentDraft = z.infer<typeof PayloadContentDraftSchema>;
+
+export const PayloadDraftProviderResultSchema = z
+  .object({
+    provider: z.literal("payload"),
+    providerDocumentId: z.string().min(1).max(500),
+    remoteRevision: z.string().min(1).max(500),
+    status: z.enum(["draft", "archived"]),
+    contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    previewUrl: z.url(),
+    previewEvidenceId: z.uuid(),
+    reconciled: z.boolean(),
+  })
+  .strict();
+export type PayloadDraftProviderResult = z.infer<
+  typeof PayloadDraftProviderResultSchema
+>;
