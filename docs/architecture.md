@@ -1,14 +1,16 @@
 # Lantern architecture
 
-Status: implemented foundation and target seams, 2026-09-04
+Status: implemented foundation and target seams, revised 2026-09-06
 
 Lantern is the governed execution plane for an autonomous company that operates
 multiple applications. Spore and Mycologist are the initial applications. The
 same records, APIs, policies, queues, and adapters are designed to accept another
 application without adding application-specific orchestration code.
 
-The [reconciled implementation plan](reconciled-autonomous-company-plan.md)
-records sequencing and acceptance criteria. The broader
+Execution sequencing and claim levels live in the
+[autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md).
+The [reconciled implementation plan](reconciled-autonomous-company-plan.md) is
+historical sequencing provenance. The broader
 [autonomous-company research](autonomous-company-integration-architecture.md)
 is an input to this design, not a statement that every researched component is
 already deployed.
@@ -17,11 +19,16 @@ already deployed.
 
 Lantern owns the invariants that must remain authoritative: application scope,
 run state, model cost, per-application spending ceilings, policy, evidence,
-approvals, memory provenance, and external-action records. OpenSoul is the
-intended company-facing control plane. Payload is the current operator-facing
-dashboard and content system. New organizational agents will use the maintained
-lowercase `eve` framework. Provider systems, MCP servers, and imported role
-packs are replaceable integrations behind Lantern-owned adapters.
+approvals, memory provenance, and external-action records. **Paperclip** is the
+intended company-facing control-plane product (organization, goals, tasks,
+collaboration). The `vendor/opensoul` pin is a dated Paperclip marketing-
+distribution snapshot and Lantern signed-task boundary reference—not a second
+org model. Payload is the deployed operator-facing dashboard and content system
+until a reviewed Paperclip fork is production-deployed. Exact-digest approval
+for provider writes stays on Payload until Paperclip can represent the same
+immutable digests. New organizational agents use the maintained lowercase `eve`
+framework. Provider systems, MCP servers, and imported role packs are
+replaceable integrations behind Lantern-owned adapters.
 
 Three rules organize the system:
 
@@ -30,6 +37,11 @@ Three rules organize the system:
    lifetime of a model or provider operation.
 3. PostgreSQL facts are authoritative. Semantic memory is derived and
    rebuildable.
+
+Claim honesty: designed → implemented → tested → real-service tested →
+end-to-end exercised → production proven. Architecture describes seams even when
+a slice is only fixture-tested; it must not imply G2 or production autonomy
+from fixtures alone.
 
 ## Runtime topology
 
@@ -40,22 +52,23 @@ flowchart LR
   gateway --> api[Lantern HTTP API]
   gateway --> cms[Payload content routes]
 
-  opensoul[OpenSoul control plane<br/>future deployed integration] -->|run API| api
+  paperclip[Paperclip control plane<br/>future deployed fork] -->|signed run API| api
   api -->|transaction: run + command + job| pg[(Lantern PostgreSQL)]
   pg --> boss[pg-boss queue]
   boss --> worker[Lantern worker]
 
   worker --> eve[Eve marketing roles<br/>RunWisp-supervised]
-  worker --> openai[OpenAI Responses API<br/>current bounded executor]
+  worker -. explicit fallback .-> openai[OpenAI Responses API]
   eve --> openai
-  worker --> pagespeed[PageSpeed Insights API]
   worker --> adapters[Bounded adapters]
   eve --> adapters
   adapters --> mcp[MCP connections]
   mcp --> playmcp[Operator Google Play MCP]
   adapters --> cms
-  adapters --> growth[Growth OS CLI]
-  adapters -. future .-> channels[Stores / lifecycle / social / ads]
+  adapters --> measure[GA4 / GSC / store collectors]
+  adapters --> growth[Growth OS CLI<br/>legacy bounded]
+  adapters -. named ports .-> channels[Lifecycle / social / ads / stores]
+  adapters -. M04-S05 .-> blobs[S3-compatible artifact blobs]
   worker --> pg
   dashboard -->|read-only operational projection| pg
   dashboard -->|Agents UI commands| api
@@ -77,7 +90,9 @@ authenticated `/admin` dashboard. Payload uses its own PostgreSQL database for
 users and authored content, and a separately configured `LANTERN_DATABASE_URL`
 for the read-only operational projection. The worker alone receives
 `OPENAI_API_KEY`. The server and Payload have no model credential and cannot
-accidentally turn a request handler into a model execution path.
+accidentally turn a request handler into a model execution path. The direct
+OpenAI executor remains an explicit audited fallback while Eve role turns are
+not yet production-proven; it is not a second authority plane.
 
 ### Payload operator dashboard
 
@@ -184,7 +199,7 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-  actor O as Operator / OpenSoul
+  actor O as Operator / Paperclip
   participant A as Lantern API
   participant D as PostgreSQL
   participant Q as pg-boss
@@ -233,9 +248,9 @@ and provenance.
 The generator emits TypeScript and Python types deterministically. Build checks
 detect hand-edited generated files or schema drift. Lantern consistently calls
 managed products `Application` records in contracts, persistence, APIs, budget
-scope, publishing, and the operator UI. `OpenSoulProject` remains intentionally
-named after the upstream OpenSoul resource and is translated at its adapter
-boundary.
+scope, publishing, and the operator UI. Paperclip/OpenSoul project identifiers
+remain adapter-boundary names translated into Lantern `Application` scope; they
+are never a second product identity inside the domain.
 
 ## Agent communication
 
@@ -318,8 +333,12 @@ unavoidable protocol compromise: Eve assigns the session id and its create
 route has no caller idempotency key. A crash after Eve accepts creation but
 before Lantern records the returned id is therefore ambiguous. Lantern reserves
 a `creating` row first and fails closed on that state; it never blindly creates
-a second session. Operational reconciliation of that narrow state is future
-work unless Eve adds caller-selected ids or idempotent creation.
+a second session. Until Eve adds caller-selected ids or idempotent creation,
+`eve-fleet doctor` (and operator runbooks) must include an explicit
+**reconcile-creating-bindings** procedure: list stuck `creating` rows, verify
+whether an Eve session exists for the reserved digest, attach or fail the
+Lantern binding, and never auto-create a second session. Production Eve claims
+require that procedure to be documented and exercised, not left as folklore.
 
 ### Role packs and durable delegation
 
@@ -554,10 +573,25 @@ stored with lifecycle events and the run's idempotent materialization report.
 Provider measurement is stored in four layers with different mutation rules.
 `RawArtifact` retains the source bytes as UTF-8 or canonical base64 plus their
 SHA-256 digest, provider source identifier, media type, collection time, source
-update time, sensitivity, and provenance. PostgreSQL is the initial artifact
-store and enforces a 512 KiB limit; an object-storage backend can later preserve
-the same content-addressed contract for larger reports. Provider secrets and
-personal identities are never artifact metadata.
+update time, sensitivity, and provenance. PostgreSQL stores bytes up to 512 KiB
+inline. Provider secrets and personal identities are never artifact metadata.
+
+### ArtifactBlobStore (M04-S05)
+
+Bytes larger than the PostgreSQL ceiling—store-export ZIPs, screenshots, social
+media, page archives—use the implemented `ArtifactBlobStore` port and AWS SDK
+S3 adapter behind the same content-addressed contract. The worker uploads under
+`applications/<application-id>/sha256/<digest>` before committing metadata.
+A failed transaction can leave only an inert content-addressed orphan; it cannot
+create authoritative evidence. Prefer Garage on a small VPS or a hosted
+S3/B2/Wasabi bucket. Do not adopt archived MinIO as a new dependency.
+
+Lantern keeps digests, sensitivity, provenance, and authorization in PostgreSQL,
+whose row constraint permits exactly one location: inline content or an S3 key.
+On retrieval Lantern rechecks byte size and SHA-256 before returning the original
+`RawArtifact`. A missing, oversized, corrupt, cross-application, or unsupported
+backend fails closed; adapters never truncate evidence to fit PostgreSQL. The
+object ceiling defaults to 64 MiB and remains deployment-configurable.
 
 The evidence-to-artifact foreign key is introduced as `NOT VALID`: PostgreSQL
 enforces it for new and changed evidence immediately, while a deployment with
@@ -821,11 +855,11 @@ The terms reference is recorded as provenance, but retrieved terms and feed
 content are untrusted data and cannot alter policy or authorization. The host
 allowlist is an operator trust boundary rather than DNS pinning, so shared or
 user-controlled hosting domains must not be allowlisted. Product feedback is
-Lantern-owned (no Fider integration). An existing first-party feedback or
-support product can still be connected by a small source-side exporter once it
-can provide bounded pagination, update timestamps, and deletion events; Lantern
-does not weaken immutable correction semantics to mirror a convenient upstream
-API.
+Lantern-owned (no Fider integration): Lantern contracts, Payload workflow, and
+evidence links. An existing first-party feedback or support product can still be
+connected by a small source-side exporter once it can provide bounded
+pagination, update timestamps, and deletion events; Lantern does not weaken
+immutable correction semantics to mirror a convenient upstream API.
 
 An authenticated Payload operator can now target the current customer-voice
 evidence ID with an idempotent redact or delete request. One PostgreSQL
@@ -839,9 +873,11 @@ Neither the reason nor customer text is included in structured audit metadata.
 This is operational suppression, not physical erasure: the previously
 sanitized immutable evidence remains available to authorized audit reads.
 Legal hard-erasure or crypto-shredding policy remains future work and must not
-be implied by the `delete` command. Raw response bodies are deliberately not
-retained; immutable evidence keeps bounded sanitized content and a response
-digest without preserving customer PII in an auxiliary artifact.
+be implied by the `delete` command. If Spore health or other regulated data is
+in scope, hard-erasure becomes a gate before broad lifecycle messaging. Raw
+response bodies are deliberately not retained; immutable evidence keeps bounded
+sanitized content and a response digest without preserving customer PII in an
+auxiliary artifact.
 
 ### Competitor source-claim boundary
 
@@ -1133,6 +1169,35 @@ Portfolio sharing must be selected explicitly and is constrained to the same
 company. Disabling is reversible; destructive deletion is intentionally absent
 from the MVP audit surface.
 
+### Adapter capability ports
+
+Stable ports freeze buy-vs-build. Lantern owns policy, digest, approval, budget,
+reconciliation, and evidence. The product behind a port is a pinned adapter;
+provider objects never enter domain models. First products and rejects match the
+[milestone named-adapters table](autonomous-mobile-app-company-milestone-plan.md#named-first-adapters).
+
+| Port                 | Lantern owns                   | First product                               | Must not own                  |
+| -------------------- | ------------------------------ | ------------------------------------------- | ----------------------------- |
+| `ArtifactBlobStore`  | digests + authz                | Garage or hosted S3/B2/Wasabi               | policy / evidence SoT         |
+| `LifecycleJourney`   | approvals + aggregate outcomes | Dittofeed (or existing ESP)                 | recipient PII / device tokens |
+| `ExperimentStats`    | stop/continue/scale decisions  | GrowthBook                                  | runtime flag evaluation       |
+| `ProductObservation` | `MetricObservation`            | PostHog (or app analytics)                  | person-level prompts/memory   |
+| `SocialPublish`      | `ExternalAction`               | one official canary → Postiz                | campaign SoT                  |
+| `PaidMedia`          | caps + digests                 | adport + official Ads MCPs                  | spend ledger                  |
+| `ProductFeedback`    | evidence + privacy tombstones  | **in-house**                                | Fider                         |
+| `SupportThemes`      | redacted themes / severity     | Chatwoot (or existing tool)                 | raw threads in Mnemon         |
+| `StoreListing`       | snapshots + write digests      | ASC API + Play MCP; Fastlane where required | AppAgent/ASO Connect runtimes |
+| `AsoIntelligence`    | `source_claim` observations    | AppTweak (DataForSEO fallback)              | ranks-as-facts                |
+
+### Experiment and observation rule
+
+GrowthBook (or an equivalent already paid for) owns allocation and statistical
+result. PostHog owns product observation, funnels, and retention. Lantern owns
+hypothesis, exposure references, attribution caveats, stop/continue/scale
+**decisions**, and memory promotion. Do not implement an in-house A/B
+statistics engine and do not run PostHog and GrowthBook as overlapping systems
+of record. Never promote provider experiment objects into the company schema.
+
 ```mermaid
 sequenceDiagram
   actor O as Payload operator
@@ -1157,26 +1222,34 @@ sequenceDiagram
   P->>Q: Read safe dashboard projection
 ```
 
-Implemented boundaries are:
+Implemented boundaries include:
 
-- a signed OpenSoul task anti-corruption boundary with durable company,
+- a signed Paperclip/OpenSoul task anti-corruption boundary with durable company,
   project, agent, task, run, and nonce mappings;
+- Eve host facade, role packs, RunWisp fleet desired state, and Payload Agents
+  command relay;
+- measurement collectors for PageSpeed, GA4, Search Console, App Store Connect,
+  Google Play Reporting, and Play Cloud Storage exports (several still
+  fixture-tested only);
+- customer-voice, market-claim, opportunity ranking, campaign/template, review,
+  Payload draft/publish, and localized creative-variant seams;
 - a guarded skill-source importer with allowlisting, root/symlink checks, size
   limits, and content hashes;
-- the existing bounded Growth OS CLI adapter;
-- a fixed-destination PageSpeed Insights collector with normalized metrics,
-  bounded errors, timeout, and retry classification;
+- the existing bounded Growth OS CLI adapter (legacy; native collectors are
+  preferred for new measurement);
 - manifest validation and deterministic hashing.
 
-OpenSoul is pinned at
+Paperclip/OpenSoul is pinned at
 `32c1d1cbcb84bffbca39068367ef1ec33daa33c2` under `vendor/opensoul`. Upstream
-is now a Paperclip marketing distribution, so the pin is an inspected reference
+is a Paperclip marketing distribution, so the pin is an inspected reference
 rather than a deployed dependency. Lantern deliberately removed the stale
 assumed project API client and owns the stable service contract described in
 the [OpenSoul adapter guide](opensoul-organizational-adapter.md). A future
-Lantern-maintained fork must call that boundary and emit structured stdout.
+Lantern-maintained Paperclip fork must call that boundary and emit structured
+stdout. Defer deploying the fork until after G2 live drills unless organization
+UI is blocking; the signed bridge already protects Lantern authority.
 
-Task intake persists an OpenSoul intent before invoking the existing atomic
+Task intake persists an organizational intent before invoking the existing atomic
 run/message/pg-boss transaction. Startup recovery scans unattached intents and
 uses the canonical application/capability/idempotency tuple to find a run that
 was committed before attachment or to queue it exactly once. This small saga
@@ -1196,9 +1269,10 @@ stateDiagram-v2
   Running --> Cancelled: signed cancellation
 ```
 
-OpenSoul's current approval types do not represent Lantern's exact immutable
-external-action digest. Every OpenSoul task snapshot therefore declares Payload
-as its approval authority; OpenSoul cannot approve provider writes.
+Paperclip/OpenSoul current approval types do not represent Lantern's exact
+immutable external-action digest. Every organizational task snapshot therefore
+declares Payload as its approval authority; the control-plane product cannot
+approve provider writes until it can bind the same digests.
 
 ## External actions and approvals
 
@@ -1415,7 +1489,8 @@ Unsupported company-event types are never claimed. The production worker runs
 the Mnemon projector and scoped recall path, while authoritative hydration and
 operator health controls keep derived ranking outside the trust boundary.
 
-No model output, OpenSoul task, or role pack is authority to spend, publish,
+No model output, Paperclip/OpenSoul task, or role pack is authority to spend,
+publish,
 message users, modify a store listing, or release software.
 
 ### Content review before asset approval
@@ -1573,11 +1648,11 @@ Payload's built-in authentication protects the current operator dashboard.
 The older Lantern API console uses Better Auth rather than custom
 password/session code while its remaining command flows are migrated into
 Payload.
-OpenSoul may use its maintained OIDC support where available, or its maintained
-user/password flow for the MVP. Lantern service-to-service authentication will
-consume an upstream-maintained OIDC integration when one is available; human
-passwords must not be forwarded and Lantern will not implement an identity
-provider.
+A future Paperclip fork may use its maintained OIDC support where available, or
+its maintained user/password flow for the MVP. Lantern service-to-service
+authentication will consume an upstream-maintained OIDC integration when one is
+available; human passwords must not be forwarded and Lantern will not implement
+an identity provider.
 
 `@lantern/config` resolves each secret from `NAME` or `NAME_FILE` and fails
 closed when both, neither, an unreadable/non-regular/over-permissive file, or an
@@ -1622,7 +1697,7 @@ flowchart LR
     api[Server + Better Auth]
     worker[Worker + pg-boss + OpenAI]
     cms[Payload CMS]
-    adapters[OpenSoul / Growth OS / skill adapters]
+    adapters[Paperclip / Growth OS / skill adapters]
   end
 
   api -->|JSON stdout/stderr| runtime[Docker local driver<br/>or journald]
@@ -1689,26 +1764,38 @@ provider, projection, or execution failure.
 
 ## Compromises
 
-- The current operator API and Payload UI remain authoritative while the pinned
-  OpenSoul/Paperclip reference is not yet a reviewed Lantern fork or deployed
-  runtime. The Lantern-side task bridge is complete, but the upstream-side thin
-  adapter and its end-to-end deployment test remain future work.
+- Payload remains the deployed operator UI and exact-digest approval authority
+  while the Paperclip product fork is not production-deployed. The Lantern-side
+  signed task bridge exists; the upstream thin client and end-to-end deployment
+  test do not. Defer the fork until after G2 unless org UI blocks progress.
 - PostgreSQL stores managed products in the `applications` table and uses
   `application_id` throughout application-scoped records.
 - pg-boss is the local durable transport, while the research design prefers
   XMPP for organization-wide peer discovery. The transport port preserves the
-  seam.
+  seam; XMPP is not a prerequisite for Eve.
 - PostgreSQL reflection currently returns source records without model
   synthesis. Mnemon-ranked recall is rehydrated and re-authorized from canonical
-  PostgreSQL rows before it enters agent context.
-- Only marketing model capabilities plus the PageSpeed evidence collector are
-  registered. Public channel writes and
-  the full engineering/review/testing company remain policy-gated future work.
+  PostgreSQL rows before it enters agent context. Server and worker each own
+  both a `postgres-js` pool and a Mnemon `pg` pool; document connection-budget
+  math before scaling process counts, and unify drivers only if pressure shows.
+- Marketing Eve roles, campaigns, review, Payload publishing, localized
+  variants, schedules, VOC, and measurement collectors are implemented at mixed
+  claim levels. Many store/analytics collectors and Payload publish paths remain
+  **fixture-tested**, not real-service or VPS-proven. G2 (independently measured
+  owned-content loop) is **not closed** until G2-S00 live drills pass. Store
+  writes, lifecycle, social, paid, and engineering/QA departments remain
+  policy-gated future work.
+- The M04-S05 object-storage path is implemented and locally tested, but still
+  needs a real Garage/S3 smoke test and orphan-retention operations before it is
+  production proven.
+- Eve session create has no caller idempotency key; stuck `creating` bindings
+  need an explicit reconcile procedure before production Eve claims.
 - Business audit records written at HTTP orchestration boundaries are not yet
   in the same database transaction as every underlying domain mutation. Domain
   tables remain authoritative and audit failure is visible as a logged
-  `audit.write_failed` event rather than an API error, but a future
-  transactional audit/outbox port should remove this dual-write seam.
+  `audit.write_failed` event rather than an API error. Closing this dual-write
+  seam (transactional audit or outbox) is G2/G3 hardening, not perpetual MVP
+  debt—later write channels multiply the gap.
 - There is no bundled metrics, trace, or log collector. Docker and journald
   provide bounded local log retention, Prometheus endpoints remain private, and
   OTLP/HTTP plus structured stdout are explicit seams for a VPS-level collector.
@@ -1719,17 +1806,26 @@ provider, projection, or execution failure.
 
 ## Future work
 
-Near-term work is to create and review the Lantern OpenSoul/Paperclip fork, add
-its thin client for the implemented signed service contract, and add store/Fastlane,
-lifecycle, and social-export adapters with contract and reconciliation tests.
-The dependency-ordered slices are in the
-[autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md).
+Near-term work follows the milestone Immediate order—not the older “ship GA4
+next / Paperclip fork first” narrative:
 
-For the evidence loop, PageSpeed establishes the collection seam. The next
-steps are scheduled collection and GA4/Search Console/app-store adapters using
-the delivered artifact, metric, cursor, and freshness contracts, plus measurement
-jobs that convert independently observed results into governed experiment
-transitions.
+1. **G2-S00 production-proofing** (architectural gate before store writes):
+   credentialed Eve role turn with cost/evidence; clean VPS / mid-turn RunWisp
+   restart; live Payload draft → approve → publish → public-URL evidence →
+   compensating unpublish; at least one live GA4 or Search Console collector
+   write. ASC/Play remain explicitly fixture-only until live credentials exist.
+2. **M04-S05 `ArtifactBlobStore`**: S3-compatible content-addressed bytes for
+   oversized artifacts (Garage or hosted S3/B2/Wasabi).
+3. **M08** store snapshots and approval-gated metadata writes (ASC + Play MCP;
+   Fastlane where required; AppTweak as `source_claim`).
+4. Then lifecycle (Dittofeed), experiments (GrowthBook + PostHog adapters; no
+   in-house stats engine), social (official canary then Postiz), paid (adport +
+   Ads MCPs), and in-house product feedback.
+
+The Paperclip fork and thin client remain scheduled work but are not on the G2
+critical path. Dependency-ordered slices, named adapters, and the
+production-proofing backlog live in the
+[autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md).
 
 The later autonomous company adds engineering, review, QA, release, support,
 finance, and operations as capabilities using the same `Run`, `AgentMessage`,
@@ -1740,5 +1836,5 @@ domain services.
 
 Operational hardening still includes recording a full encrypted restore on a
 clean Ubuntu host, resource limits, TLS/secret management, an installed
-collector, paging delivery and alert rules, and a clean-checkout VPS acceptance
-run.
+collector, paging delivery and alert rules, Eve `creating`-binding reconcile
+drills, transactional audit/outbox, and a clean-checkout VPS acceptance run.

@@ -160,6 +160,32 @@ const EnvironmentSchema = z
       .min(1_000)
       .max(120_000)
       .default(30_000),
+    LANTERN_ARTIFACT_S3_URI: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().trim().startsWith("s3://").optional(),
+    ),
+    LANTERN_ARTIFACT_S3_ENDPOINT: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.url().optional(),
+    ),
+    LANTERN_ARTIFACT_S3_REGION: z.string().trim().min(1).default("us-east-1"),
+    LANTERN_ARTIFACT_S3_FORCE_PATH_STYLE: z
+      .enum(["true", "false"])
+      .default("false"),
+    LANTERN_ARTIFACT_S3_SERVER_SIDE_ENCRYPTION: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.enum(["AES256", "aws:kms"]).optional(),
+    ),
+    LANTERN_ARTIFACT_S3_KMS_KEY_ID: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().trim().min(1).optional(),
+    ),
+    LANTERN_MAX_OBJECT_ARTIFACT_BYTES: z.coerce
+      .number()
+      .int()
+      .min(512 * 1_024)
+      .max(1024 * 1_024 * 1_024)
+      .default(64 * 1_024 * 1_024),
     LANTERN_CUSTOMER_VOICE_FEED_TIMEOUT_MS: z.coerce
       .number()
       .int()
@@ -246,6 +272,13 @@ export type WorkerConfig = {
   appStoreConnectTimeoutMs: number;
   googlePlayTimeoutMs: number;
   googlePlayExportTimeoutMs: number;
+  artifactS3Uri?: string;
+  artifactS3Endpoint?: string;
+  artifactS3Region: string;
+  artifactS3ForcePathStyle: boolean;
+  artifactS3ServerSideEncryption?: "AES256" | "aws:kms";
+  artifactS3KmsKeyId?: string;
+  maxObjectArtifactBytes: number;
   customerVoiceFeedTimeoutMs: number;
   customerVoiceFeedAllowedHosts: readonly string[];
   memoryProjectorPollMs: number;
@@ -300,6 +333,25 @@ export function loadWorkerConfig(
     appStoreConnectTimeoutMs: value.LANTERN_APP_STORE_CONNECT_TIMEOUT_MS,
     googlePlayTimeoutMs: value.LANTERN_GOOGLE_PLAY_TIMEOUT_MS,
     googlePlayExportTimeoutMs: value.LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS,
+    ...(value.LANTERN_ARTIFACT_S3_URI
+      ? { artifactS3Uri: value.LANTERN_ARTIFACT_S3_URI }
+      : {}),
+    ...(value.LANTERN_ARTIFACT_S3_ENDPOINT
+      ? { artifactS3Endpoint: value.LANTERN_ARTIFACT_S3_ENDPOINT }
+      : {}),
+    artifactS3Region: value.LANTERN_ARTIFACT_S3_REGION,
+    artifactS3ForcePathStyle:
+      value.LANTERN_ARTIFACT_S3_FORCE_PATH_STYLE === "true",
+    ...(value.LANTERN_ARTIFACT_S3_SERVER_SIDE_ENCRYPTION
+      ? {
+          artifactS3ServerSideEncryption:
+            value.LANTERN_ARTIFACT_S3_SERVER_SIDE_ENCRYPTION,
+        }
+      : {}),
+    ...(value.LANTERN_ARTIFACT_S3_KMS_KEY_ID
+      ? { artifactS3KmsKeyId: value.LANTERN_ARTIFACT_S3_KMS_KEY_ID }
+      : {}),
+    maxObjectArtifactBytes: value.LANTERN_MAX_OBJECT_ARTIFACT_BYTES,
     customerVoiceFeedTimeoutMs: value.LANTERN_CUSTOMER_VOICE_FEED_TIMEOUT_MS,
     customerVoiceFeedAllowedHosts:
       value.LANTERN_CUSTOMER_VOICE_FEED_ALLOWED_HOSTS,

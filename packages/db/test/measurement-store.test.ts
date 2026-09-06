@@ -6,6 +6,7 @@ import type {
   RawArtifact,
 } from "@lantern/company-model";
 import type { Sql } from "postgres";
+import type { ArtifactBlobStore } from "@lantern/contracts";
 import { describe, expect, it } from "vitest";
 import {
   CollectionCursorConflictError,
@@ -280,6 +281,72 @@ describe("PostgresMeasurementStore", () => {
       id: cursorId,
     });
   });
+
+  it("places large artifacts in application-scoped blob storage", async () => {
+    const content = "x".repeat(512 * 1_024 + 1);
+    const large = artifact({
+      content,
+      byteSize: Buffer.byteLength(content),
+      contentSha256: createHash("sha256").update(content).digest("hex"),
+    });
+    const input = ingestion({ artifact: large });
+    const fake = fakeDatabase(input, undefined, undefined, true);
+    const puts: Parameters<ArtifactBlobStore["put"]>[0][] = [];
+    const blobStore: ArtifactBlobStore = {
+      backend: "s3",
+      put: async (value) => void puts.push(value),
+      get: async () => Buffer.from(content),
+    };
+    const store = new PostgresMeasurementStore(fake.sql, { blobStore });
+
+    await expect(store.ingest(input)).resolves.toMatchObject({
+      artifact: { contentSha256: large.contentSha256 },
+    });
+    expect(puts).toEqual([
+      expect.objectContaining({
+        applicationId,
+        key: `applications/${applicationId}/sha256/${large.contentSha256}`,
+        sha256: large.contentSha256,
+      }),
+    ]);
+    await expect(
+      store.getArtifact(applicationId, artifactId),
+    ).resolves.toMatchObject({
+      id: large.id,
+      applicationId,
+      content,
+      contentSha256: large.contentSha256,
+      byteSize: large.byteSize,
+    });
+  });
+
+  it("fails closed for missing or corrupt large-artifact objects", async () => {
+    const content = "x".repeat(512 * 1_024 + 1);
+    const large = artifact({
+      content,
+      byteSize: Buffer.byteLength(content),
+      contentSha256: createHash("sha256").update(content).digest("hex"),
+    });
+    const input = ingestion({ artifact: large });
+    const fake = fakeDatabase(input, undefined, undefined, true);
+    await expect(
+      new PostgresMeasurementStore(fake.sql).getArtifact(
+        applicationId,
+        artifactId,
+      ),
+    ).rejects.toThrow(/storage is unavailable/);
+    const blobStore: ArtifactBlobStore = {
+      backend: "s3",
+      put: async () => undefined,
+      get: async () => Buffer.from("corrupt"),
+    };
+    await expect(
+      new PostgresMeasurementStore(fake.sql, { blobStore }).getArtifact(
+        applicationId,
+        artifactId,
+      ),
+    ).rejects.toThrow(/size does not match/);
+  });
 });
 
 function ingestion(overrides: Partial<ReturnType<typeof baseIngestion>> = {}) {
@@ -388,7 +455,7 @@ function envelope(id: string) {
   };
 }
 
-function artifactRow(value: RawArtifact) {
+function artifactRow(value: RawArtifact, external = false) {
   return {
     application_id: value.applicationId,
     id: value.id,
@@ -398,7 +465,11 @@ function artifactRow(value: RawArtifact) {
     source_id: value.sourceId,
     media_type: value.mediaType,
     encoding: value.encoding,
-    content: value.content,
+    content: external ? null : value.content,
+    storage_backend: external ? "s3" : null,
+    storage_key: external
+      ? `applications/${value.applicationId}/sha256/${value.contentSha256}`
+      : null,
     content_sha256: value.contentSha256,
     byte_size: value.byteSize,
     collected_at: new Date(value.collectedAt),
@@ -494,6 +565,7 @@ function fakeDatabase(
   input: ReturnType<typeof baseIngestion>,
   existingCursor?: ReturnType<typeof cursorRow>,
   updatedCursor?: ReturnType<typeof cursorRow>,
+  externalArtifact = false,
 ) {
   const queries: string[] = [];
   const query = (async (strings: TemplateStringsArray) => {
@@ -503,7 +575,7 @@ function fakeDatabase(
       statement.includes("INSERT INTO raw_artifacts") ||
       statement.includes("FROM raw_artifacts")
     )
-      return [artifactRow(input.artifact)];
+      return [artifactRow(input.artifact, externalArtifact)];
     if (statement.includes("INSERT INTO metric_series"))
       return [seriesRow(input.series[0]!)];
     if (

@@ -2,12 +2,12 @@
 
 Status: approved direction; implementation roadmap revised 2026-09-06
 
-Delivery: M01 through M07-S03 are complete at the levels stated below.
-M05-S02 still needs source-side feedback/support product adapters and live
-smoke tests. M08-S01 (store snapshot and ASO workspace) is the next build slice.
+Delivery: M01 through M07-S03 and the prerequisite M04-S05 are complete at the
+levels stated below. M05-S02 still needs source-side feedback/support product
+adapters and live smoke tests. G2 production proofing is the immediate gate;
+M08-S01 (store snapshot and ASO workspace) is the next feature build after it.
 Many delivered slices remain fixture-tested rather than real-service or
-VPS-proven; G2 cannot close until the production-proofing backlog below
-passes.
+VPS-proven; G2 cannot close until the production-proofing backlog below passes.
 
 This is the execution roadmap from Lantern's current foundation to autonomous
 promotion and lifecycle management for any number of mobile applications.
@@ -657,8 +657,7 @@ without a separately reviewed privacy-safe official contract.
 
 ### M04-S05 — S3-compatible object-storage artifact tier
 
-Status: **not started; required before ASO screenshots, social media packages,
-and oversized store exports**.
+Status: **implemented and locally tested; real Garage/S3 smoke test pending**.
 
 Build: content-addressed artifact backend behind the existing `RawArtifact`
 contract; store digests, sensitivity, and provenance in PostgreSQL; put bytes
@@ -672,6 +671,18 @@ Exit: a store-export ZIP or screenshot over 512 KiB retains the same digest
 contract as small PostgreSQL artifacts; restore/rebuild never requires the
 bucket to be authoritative for policy; missing objects fail closed rather than
 truncating evidence.
+
+Delivered: `RawArtifact` remains the ingest/read contract while PostgreSQL now
+records exactly one byte location. Inline bytes retain the 512 KiB ceiling;
+larger bounded payloads use an application-keyed, content-addressed
+`ArtifactBlobStore` implemented with the current AWS S3 SDK. Worker configuration
+supports Garage and hosted S3-compatible endpoints, path-style addressing,
+server-side encryption, KMS, standard credential variables and private `_FILE`
+credentials. Reads rehydrate and verify size plus SHA-256, and missing/corrupt or
+cross-application objects fail closed. Unit tests cover S3 request scoping and
+integrity behavior; disposable-PostgreSQL coverage proves external placement and
+rehydration. A credentialed bucket smoke test remains outstanding, so this is
+not real-service tested or production proven.
 
 ## M05 — Scheduling and intelligence intake
 
@@ -1520,9 +1531,9 @@ production proven.
 | ASC Analytics Reports live smoke              | fixture-tested                         | G3 honesty      |
 | Google Play Reporting / reviews live smoke    | fixture-tested                         | G3 honesty      |
 | Play Cloud Storage export live smoke          | fixture-tested                         | G3 honesty      |
-| M04-S05 object-storage artifact tier          | not started                            | M08 media, M11  |
+| M04-S05 object-storage artifact tier          | implemented / local integration tests  | live proof      |
 | Paperclip/OpenSoul production fork deployment | adapter only; pin is inspection ref    | org workspace   |
-| M07-S03 localized creative variants           | in progress                            | G2 completeness |
+| M07-S03 localized creative variants           | implemented / local tests              | G2 live proof   |
 
 ## Accumulating end-to-end tests
 
@@ -1571,21 +1582,19 @@ production proven.
 
 ## Immediate order
 
-1. Finish **M07-S03** localized creative variants (Lantern remains SoT; DeepL
-   optional later as a proposal tool only).
-2. Complete **G2-S00** production-proofing: credentialed Eve turn, VPS/mid-turn
+1. Complete **G2-S00** production-proofing: credentialed Eve turn, VPS/mid-turn
    restart, live Payload publish/unpublish, and at least one live GA4 or GSC
    collector write. Do not close G2 while these remain fixture-only.
-3. Deliver **M04-S05** S3-compatible artifact storage (Garage or hosted
-   S3/B2/Wasabi) before ASO screenshots and social media packages.
-4. Only then start **M08** store snapshots and approval-gated metadata writes
+2. Smoke-test **M04-S05** against the selected Garage or hosted S3-compatible
+   bucket; the implementation and local PostgreSQL integration are complete.
+3. Only then start **M08** store snapshots and approval-gated metadata writes
    (official ASC + Play MCP; Fastlane where required; AppTweak as
    `source_claim` intelligence).
-5. Continue M05-S02 leftovers in parallel where they do not block G2: in-house
+4. Continue M05-S02 leftovers in parallel where they do not block G2: in-house
    product-feedback intake (not Fider), Chatwoot or existing-app support/feed
    adapters as needed, UnifAPI researcher sensors, and live Play/feed smoke
    tests.
-6. Next major capability after G3 prerequisites: **M09** Dittofeed (or existing
+5. Next major capability after G3 prerequisites: **M09** Dittofeed (or existing
    ESP), then **M10** GrowthBook + PostHog adapters (no in-house stats engine),
    then **M11** official canary + Postiz, then **M12** adport + official Ads
    MCPs.

@@ -22,6 +22,16 @@ Payload command boundary, then pause/resume or run them immediately from the
 dashboard. Scheduled work always becomes an ordinary audited, budgeted Lantern
 run; the HTTP process never invokes agent work inline.
 
+Raw artifacts up to 512 KiB stay inline in PostgreSQL. To retain larger store
+exports, screenshots, or media without changing the `RawArtifact` contract, set
+`LANTERN_ARTIFACT_S3_URI=s3://bucket/prefix` in the worker environment. Garage
+and hosted S3-compatible services are supported through optional endpoint,
+region, and path-style settings. The default large-object ceiling is 64 MiB and
+is configurable with `LANTERN_MAX_OBJECT_ARTIFACT_BYTES`. PostgreSQL remains
+authoritative for scope, digest, sensitivity, and provenance; reads fail if the
+object is missing or does not match its recorded size and SHA-256. Supply AWS
+credentials through the standard variables or private `_FILE` counterparts.
+
 Every runtime secret accepts either `NAME` or `NAME_FILE`, never both. File
 references are intended for systemd credentials, Docker secrets, or another
 mounted secret store and must point to a private regular file. Compose uses

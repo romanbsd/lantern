@@ -6,6 +6,7 @@ import type {
   MetricSeries,
   RawArtifact,
 } from "@lantern/company-model";
+import type { ArtifactBlobStore } from "@lantern/contracts";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -223,6 +224,118 @@ if (!databaseUrl) {
         }),
       ],
     });
+  });
+
+  it("stores large bytes outside PostgreSQL and verifies them on rehydration", async () => {
+    const largeArtifactId = "61616161-6161-4161-8161-616161616161";
+    const largeSeriesId = "62626262-6262-4262-8262-626262626262";
+    const largeCursorId = "63636363-6363-4363-8363-636363636363";
+    const content = "z".repeat(512 * 1_024 + 1);
+    const digest = createHash("sha256").update(content).digest("hex");
+    const objects = new Map<string, Uint8Array>();
+    const blobStore: ArtifactBlobStore = {
+      backend: "s3",
+      put: async ({ key, bytes }) => void objects.set(key, bytes),
+      get: async ({ key }) => {
+        const bytes = objects.get(key);
+        if (!bytes) throw new Error("missing fixture object");
+        return bytes;
+      },
+    };
+    const metricBase = {
+      ...envelope(largeSeriesId),
+      type: "metric_series" as const,
+      provider: "fixture-large",
+      stream: "screenshots",
+      metric: "artifact_count",
+      unit: "count",
+      dimensions: {},
+      definitionSha256: "",
+    };
+    const artifact: RawArtifact = {
+      ...envelope(largeArtifactId),
+      type: "raw_artifact",
+      provider: "fixture-large",
+      stream: "screenshots",
+      sourceId: "screenshot-1",
+      mediaType: "image/png",
+      encoding: "base64",
+      content: Buffer.from(content).toString("base64"),
+      contentSha256: digest,
+      byteSize: Buffer.byteLength(content),
+      collectedAt: "2026-09-03T00:00:00Z",
+      sourceUpdatedAt: null,
+      sensitivity: "internal",
+    };
+    const metric: MetricSeries = {
+      ...metricBase,
+      definitionSha256: metricSeriesDefinitionSha256(metricBase),
+    };
+    const position = { completed: true };
+    const store = new PostgresMeasurementStore(sql, { blobStore });
+    await store.ingest({
+      artifact,
+      series: [metric],
+      observations: [
+        {
+          ...envelope("64646464-6464-4464-8464-646464646464"),
+          type: "metric_observation",
+          seriesId: largeSeriesId,
+          windowStart: "2026-09-02T00:00:00Z",
+          windowEnd: "2026-09-03T00:00:00Z",
+          value: "1",
+          identityCoverage: 1,
+          attributionConfidence: 1,
+          rawArtifactId: largeArtifactId,
+          normalizationRevision: "large-v1",
+          normalizedAt: "2026-09-03T00:01:00Z",
+          freshUntil: "2026-09-10T00:00:00Z",
+        },
+      ],
+      cursor: {
+        ...envelope(largeCursorId),
+        type: "collection_cursor",
+        provider: "fixture-large",
+        stream: "screenshots",
+        cursor: position,
+        cursorSha256: canonicalSha256(position),
+        watermarkAt: "2026-09-03T00:00:00Z",
+        lastAttemptAt: "2026-09-03T00:01:00Z",
+        lastSuccessAt: "2026-09-03T00:01:00Z",
+        freshUntil: "2026-09-10T00:00:00Z",
+        status: "healthy",
+        errorCode: null,
+        errorMessage: null,
+        updatedAt: "2026-09-03T00:01:00Z",
+        version: 1,
+      },
+    });
+    const rows = await sql<
+      Array<{
+        content: string | null;
+        storage_backend: string | null;
+        storage_key: string | null;
+      }>
+    >`SELECT content, storage_backend, storage_key FROM raw_artifacts
+       WHERE application_id = ${applicationId} AND id = ${largeArtifactId}`;
+    expect(rows[0]).toEqual({
+      content: null,
+      storage_backend: "s3",
+      storage_key: `applications/${applicationId}/sha256/${digest}`,
+    });
+    await expect(
+      store.getArtifact(applicationId, largeArtifactId),
+    ).resolves.toMatchObject({
+      id: largeArtifactId,
+      applicationId,
+      content: artifact.content,
+      contentSha256: digest,
+      byteSize: artifact.byteSize,
+    });
+    objects.clear();
+    await expect(
+      store.getArtifact(applicationId, largeArtifactId),
+    ).rejects.toThrow(/object could not be read/);
   });
 
   function ingestion(

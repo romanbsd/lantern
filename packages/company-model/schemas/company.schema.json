@@ -246,9 +246,13 @@
             "sourceId": { "type": "string", "minLength": 1, "maxLength": 1000 },
             "mediaType": { "type": "string", "minLength": 1, "maxLength": 120 },
             "encoding": { "enum": ["utf8", "base64"] },
-            "content": { "type": "string", "maxLength": 700000 },
+            "content": { "type": "string", "maxLength": 1431655768 },
             "contentSha256": { "$ref": "#/$defs/Sha256" },
-            "byteSize": { "type": "integer", "minimum": 0, "maximum": 524288 },
+            "byteSize": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1073741824
+            },
             "collectedAt": { "type": "string", "format": "date-time" },
             "sourceUpdatedAt": {
               "type": ["string", "null"],

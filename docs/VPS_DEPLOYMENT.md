@@ -258,6 +258,26 @@ confidential evidence and emits metrics only for the bound package. Keep the
 credential file mode at `0600`; the server and Payload processes do not receive
 it.
 
+For raw artifacts above 512 KiB, configure an S3-compatible bucket only in
+`worker.env`:
+
+```sh
+LANTERN_ARTIFACT_S3_URI=s3://lantern-artifacts/production
+LANTERN_ARTIFACT_S3_ENDPOINT=https://s3.example.com
+LANTERN_ARTIFACT_S3_REGION=us-east-1
+LANTERN_ARTIFACT_S3_FORCE_PATH_STYLE=true
+LANTERN_ARTIFACT_S3_SERVER_SIDE_ENCRYPTION=AES256
+LANTERN_MAX_OBJECT_ARTIFACT_BYTES=67108864
+AWS_ACCESS_KEY_ID_FILE=/etc/lantern/credentials/artifact-access-key
+AWS_SECRET_ACCESS_KEY_FILE=/etc/lantern/credentials/artifact-secret-key
+```
+
+Use a bucket policy restricted to the configured prefix and worker service
+account. The API and Payload do not need bucket credentials. The database dump
+is authoritative for metadata but does not contain external bytes, so retain and
+version the artifact bucket alongside database backups. A missing or corrupt
+object is surfaced as unavailable evidence rather than silently truncated.
+
 New applications created through Lantern commands are drafts with model,
 publishing, and analytics controls disabled. Creating the record does not
 provision provider credentials or manufacture a safe product policy; review

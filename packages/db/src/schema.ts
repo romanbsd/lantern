@@ -1934,7 +1934,9 @@ export const rawArtifacts = pgTable(
     sourceId: text("source_id").notNull(),
     mediaType: text("media_type").notNull(),
     encoding: text("encoding").notNull(),
-    content: text("content").notNull(),
+    content: text("content"),
+    storageBackend: text("storage_backend"),
+    storageKey: text("storage_key"),
     contentSha256: text("content_sha256").notNull(),
     byteSize: integer("byte_size").notNull(),
     collectedAt: timestamp("collected_at", { withTimezone: true }).notNull(),
@@ -1968,6 +1970,15 @@ export const rawArtifacts = pgTable(
       table.applicationId,
       table.collectedAt,
       table.id,
+    ),
+    check(
+      "raw_artifacts_exactly_one_storage_location",
+      sql`(${table.content} IS NOT NULL AND ${table.storageBackend} IS NULL AND ${table.storageKey} IS NULL)
+          OR (${table.content} IS NULL AND ${table.storageBackend} = 's3' AND ${table.storageKey} IS NOT NULL)`,
+    ),
+    check(
+      "raw_artifacts_byte_size_check",
+      sql`${table.byteSize} BETWEEN 0 AND 1073741824`,
     ),
   ],
 );
