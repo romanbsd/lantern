@@ -12,12 +12,14 @@ import type {
   PayloadPublicationRepository,
   RecordPayloadPublicationInput,
 } from "./publications.js";
+import { assertLocalizedVariantPublishable } from "./publications.js";
 
 type ContextRow = {
   draft: PayloadContentDraft;
   asset_status: string;
   publishing_enabled: boolean;
   current_status: "draft" | "published" | null;
+  variant: PayloadPublicationContext["variant"];
 };
 
 type PublicationRow = {
@@ -31,13 +33,14 @@ type PublicationRow = {
   remote_revision: string;
   canonical_url: string;
   evidence_id: string;
+  variant_id: string | null;
   compensates_action_id: string | null;
   occurred_at: Date;
 };
 
 const publicationColumns = `
   id, application_id, action_id, draft_id, operation, status,
-  provider_document_id, remote_revision, canonical_url, evidence_id,
+  provider_document_id, remote_revision, canonical_url, evidence_id, variant_id,
   compensates_action_id, occurred_at
 `;
 
@@ -66,12 +69,22 @@ export class PostgresPayloadPublicationRepository implements PayloadPublicationR
              ) AS draft,
              asset.status AS asset_status,
              controls.publishing_enabled,
-             latest.status AS current_status
+             latest.status AS current_status,
+             CASE WHEN variant.id IS NULL THEN NULL ELSE jsonb_build_object(
+               'id', variant.id, 'status', variant.status,
+               'sourceContentSha256', variant.source_content_sha256,
+               'currentSourceContentSha256', asset.content_sha256,
+               'payloadContentSha256', variant.payload_content_sha256
+             ) END AS variant
         FROM payload_content_drafts draft
         JOIN assets asset
           ON asset.application_id = draft.application_id AND asset.id = draft.asset_id
         JOIN application_controls controls
           ON controls.application_id = draft.application_id
+        LEFT JOIN localized_creative_variants variant
+          ON variant.application_id = draft.application_id
+         AND variant.source_asset_id = draft.asset_id
+         AND variant.locale = draft.locale
         LEFT JOIN LATERAL (
           SELECT event.status
             FROM payload_publication_events event
@@ -90,6 +103,7 @@ export class PostgresPayloadPublicationRepository implements PayloadPublicationR
       assetStatus: row.asset_status,
       publishingEnabled: row.publishing_enabled,
       currentStatus: row.current_status ?? "draft",
+      variant: row.variant,
     };
   }
 
@@ -99,7 +113,7 @@ export class PostgresPayloadPublicationRepository implements PayloadPublicationR
   ): Promise<PayloadPublicationRecord | null> {
     const rows = await this.sql<PublicationRow[]>`
       SELECT id, application_id, action_id, draft_id, operation, status,
-             provider_document_id, remote_revision, canonical_url, evidence_id,
+             provider_document_id, remote_revision, canonical_url, evidence_id, variant_id,
              compensates_action_id, occurred_at
         FROM payload_publication_events
        WHERE application_id = ${applicationId} AND action_id = ${actionId}
@@ -131,7 +145,7 @@ export class PostgresPayloadPublicationRepository implements PayloadPublicationR
   ): Promise<readonly PayloadPublicationRecord[]> {
     const rows = await this.sql<PublicationRow[]>`
       SELECT id, application_id, action_id, draft_id, operation, status,
-             provider_document_id, remote_revision, canonical_url, evidence_id,
+             provider_document_id, remote_revision, canonical_url, evidence_id, variant_id,
              compensates_action_id, occurred_at
         FROM payload_publication_events
        WHERE application_id = ${applicationId}
@@ -155,6 +169,7 @@ export class PostgresPayloadPublicationRepository implements PayloadPublicationR
       delivery: input.delivery,
       pageSpeed: input.pageSpeed,
       pageSpeedStatus: input.pageSpeedStatus,
+      variantId: input.request.variantId ?? null,
     } as const;
     const contentSha256 = canonicalSha256(evidenceContent);
     const evidence: Evidence = {
@@ -206,17 +221,26 @@ export class PostgresPayloadPublicationRepository implements PayloadPublicationR
           "Payload publication revision changed before recording",
         );
       }
+      assertLocalizedVariantPublishable(
+        context,
+        input.request.mutation.operation,
+      );
+      if ((input.request.variantId ?? null) !== (context.variant?.id ?? null)) {
+        throw new Error(
+          "Payload publication localized variant changed before recording",
+        );
+      }
       await recordEvidenceInTransaction(transaction, evidence);
       const rows = await transaction<PublicationRow[]>`
         INSERT INTO payload_publication_events (
           application_id, id, action_id, draft_id, operation, status,
-          provider_document_id, remote_revision, canonical_url, evidence_id,
+          provider_document_id, remote_revision, canonical_url, evidence_id, variant_id,
           compensates_action_id, occurred_at
         ) VALUES (
           ${input.action.applicationId}, ${input.action.id}, ${input.action.id},
           ${context.draft.id}, ${input.request.mutation.operation}, ${input.status},
           ${input.providerDocumentId}, ${input.remoteRevision},
-          ${input.request.canonicalUrl}, ${input.action.id},
+          ${input.request.canonicalUrl}, ${input.action.id}, ${input.request.variantId ?? null},
           ${input.request.mutation.compensatesActionId}, ${input.observedAt}
         )
         ON CONFLICT ON CONSTRAINT payload_publication_events_action_unique
@@ -227,7 +251,7 @@ export class PostgresPayloadPublicationRepository implements PayloadPublicationR
       if (!row) {
         const existing = await transaction<PublicationRow[]>`
           SELECT id, application_id, action_id, draft_id, operation, status,
-                 provider_document_id, remote_revision, canonical_url, evidence_id,
+                 provider_document_id, remote_revision, canonical_url, evidence_id, variant_id,
                  compensates_action_id, occurred_at
             FROM payload_publication_events
            WHERE application_id = ${input.action.applicationId}
@@ -258,12 +282,22 @@ async function lockContext(
 ): Promise<PayloadPublicationContext | null> {
   const rows = await sql<ContextRow[]>`
     SELECT to_jsonb(draft) AS draft, asset.status AS asset_status,
-           controls.publishing_enabled, latest.status AS current_status
+           controls.publishing_enabled, latest.status AS current_status,
+           CASE WHEN variant.id IS NULL THEN NULL ELSE jsonb_build_object(
+             'id', variant.id, 'status', variant.status,
+             'sourceContentSha256', variant.source_content_sha256,
+             'currentSourceContentSha256', asset.content_sha256,
+             'payloadContentSha256', variant.payload_content_sha256
+           ) END AS variant
       FROM payload_content_drafts draft
       JOIN assets asset
         ON asset.application_id = draft.application_id AND asset.id = draft.asset_id
       JOIN application_controls controls
         ON controls.application_id = draft.application_id
+      LEFT JOIN localized_creative_variants variant
+        ON variant.application_id = draft.application_id
+       AND variant.source_asset_id = draft.asset_id
+       AND variant.locale = draft.locale
       LEFT JOIN LATERAL (
         SELECT event.status FROM payload_publication_events event
          WHERE event.application_id = draft.application_id AND event.draft_id = draft.id
@@ -298,6 +332,7 @@ async function lockContext(
     assetStatus: row.asset_status,
     publishingEnabled: row.publishing_enabled,
     currentStatus: row.current_status ?? "draft",
+    variant: row.variant,
   };
 }
 
@@ -313,6 +348,7 @@ function mapPublication(row: PublicationRow): PayloadPublicationRecord {
     remoteRevision: row.remote_revision,
     canonicalUrl: row.canonical_url,
     evidenceId: row.evidence_id,
+    variantId: row.variant_id,
     compensatesActionId: row.compensates_action_id,
     occurredAt: row.occurred_at.toISOString(),
   });

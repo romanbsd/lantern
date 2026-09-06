@@ -43,6 +43,8 @@ import {
   PayloadDraftAssetNotFoundError,
   PayloadDraftStateError,
   PayloadPublicationStateError,
+  CreativeVariantConflictError,
+  CreativeVariantNotFoundError,
 } from "@lantern/publishing";
 
 export type HttpErrorClassification = {
@@ -119,7 +121,8 @@ export function classifyHttpError(
     error instanceof OpportunityPlanningNotFoundError ||
     error instanceof AssetReviewNotFoundError ||
     error instanceof CampaignNotFoundError ||
-    error instanceof PayloadDraftAssetNotFoundError
+    error instanceof PayloadDraftAssetNotFoundError ||
+    error instanceof CreativeVariantNotFoundError
   ) {
     return knownError(
       error,
@@ -150,7 +153,8 @@ export function classifyHttpError(
     error instanceof CampaignConflictError ||
     error instanceof CampaignReferenceError ||
     error instanceof PayloadDraftStateError ||
-    error instanceof PayloadPublicationStateError
+    error instanceof PayloadPublicationStateError ||
+    error instanceof CreativeVariantConflictError
   ) {
     return knownError(
       error,

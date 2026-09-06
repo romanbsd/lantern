@@ -56,6 +56,7 @@ class MemoryRepository implements PayloadPublicationRepository {
     currentStatus: this.status,
     publishingEnabled: true,
     assetStatus: "approved",
+    variant: null,
   });
   getByAction = async () => this.recordValue;
   validateCompensation = async () => true;
@@ -213,6 +214,7 @@ describe("PayloadPublicationAdapter", () => {
         currentStatus: "draft" as const,
         publishingEnabled: true,
         assetStatus: "approved" as const,
+        variant: null,
       }),
       getByAction: repository.getByAction,
       validateCompensation: repository.validateCompensation,

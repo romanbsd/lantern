@@ -55,6 +55,7 @@ function repository(
       currentStatus: "draft",
       publishingEnabled: true,
       assetStatus: "approved",
+      variant: null,
       ...overrides,
     }),
     getByAction: async () => null,
@@ -209,5 +210,56 @@ describe("PayloadPublicationService", () => {
         },
       ),
     ).rejects.toThrow(/not found in this application/);
+  });
+
+  it("publishes only reviewed localized content bound to the current source and draft", async () => {
+    const actions: PayloadPublicationActionStore = {
+      propose: async (action) => action,
+    };
+    const mutation: PayloadPublicationMutationInput = {
+      operation: "publish",
+      assetId,
+      locale: "en",
+      expectedRemoteRevision: "revision-1",
+      idempotencyKey: "payload-publication-localized-0001",
+      scheduledFor: null,
+      compensatesActionId: null,
+    };
+    const propose = (
+      variant: NonNullable<
+        Awaited<ReturnType<PayloadPublicationRepository["context"]>>
+      >["variant"],
+    ) =>
+      new PayloadPublicationService(
+        repository({ variant }),
+        actions,
+        "https://content.example.test",
+      ).propose({
+        companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        applicationId,
+        applicationSlug: "mycologist",
+        actorId: "operator-1",
+        mutation,
+      });
+    const current = {
+      id: "66666666-6666-4666-8666-666666666666",
+      status: "reviewed" as const,
+      sourceContentSha256: "b".repeat(64),
+      currentSourceContentSha256: "b".repeat(64),
+      payloadContentSha256: draft.contentSha256,
+    };
+
+    await expect(propose({ ...current, status: "draft" })).rejects.toThrow(
+      /reviewed against the current source/,
+    );
+    await expect(
+      propose({ ...current, currentSourceContentSha256: "c".repeat(64) }),
+    ).rejects.toThrow(/current source/);
+    await expect(
+      propose({ ...current, payloadContentSha256: "d".repeat(64) }),
+    ).rejects.toThrow(/does not match/);
+    await expect(propose(current)).resolves.toMatchObject({
+      request: { variantId: current.id },
+    });
   });
 });
