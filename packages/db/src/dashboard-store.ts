@@ -37,6 +37,15 @@ import { PostgresOpportunityPlanningStore } from "./opportunity-planning-store.j
 import { PostgresCampaignStore } from "./campaign-store.js";
 import { PostgresStoreListingStore } from "./store-listing-store.js";
 import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
+import {
+  deriveAttention,
+  type AttentionApplication,
+  type AttentionKind,
+  type AttentionListingProposal,
+  type AttentionProductFeedback,
+  type AttentionSources,
+  type DeadLetteredProjection,
+} from "./operator-attention.js";
 
 export type DashboardApplication = {
   id: string;
@@ -241,6 +250,45 @@ export type DashboardSnapshot = {
   recentActivity: readonly DashboardActivity[];
 };
 
+export type PortfolioHome = {
+  generatedAt: string;
+  strip: {
+    attentionCount: number;
+    pendingApprovals: number;
+    spentMicros: string;
+    monthlyLimitMicros: string;
+    criticalAlerts: number;
+  };
+  attention: ReturnType<typeof deriveAttention>;
+  charts: {
+    attentionByKind: readonly { kind: AttentionKind; count: number }[];
+    spendByApplication: readonly {
+      applicationId: string;
+      name: string;
+      spentMicros: string;
+      reservedMicros: string;
+      remainingMicros: string;
+    }[];
+    collectorHealth: { healthy: number; stale: number; failed: number };
+    learning: {
+      experimentsRunning: number;
+      experimentsConcluded: number;
+      applicationsWithoutLearning: number;
+    };
+  };
+};
+
+export type ApplicationCard = {
+  id: string;
+  name: string;
+  slug: string;
+  onboardingState: DashboardApplication["onboardingState"];
+  attentionCount: number;
+  spentMicros: string;
+  monthlyLimitMicros: string;
+  latestLearning: string | null;
+};
+
 type ApplicationRow = {
   id: string;
   slug: string;
@@ -293,6 +341,53 @@ type ApplicationRow = {
     lastCheckedAt: string | null;
   }>;
   schedules: DashboardApplication["schedules"];
+};
+
+type PortfolioApplicationRow = {
+  id: string;
+  slug: string;
+  name: string;
+  status: DashboardApplication["status"];
+  configuration: unknown;
+  monthly_limit_micros: string;
+  spent_micros: string;
+  reserved_micros: string;
+  failed_runs: number;
+  reconciling_actions: number;
+  failed_actions: number;
+  collection_freshness: DashboardApplication["measurement"]["collections"];
+  experiments_running: number;
+  experiments_concluded: number;
+  latest_learning_experiment_title: string | null;
+  latest_learning_experiment_status: string | null;
+  latest_learning_summary: string | null;
+  last_activity_at: Date | null;
+};
+
+type AttentionListingProposalRow = {
+  id: string;
+  application_id: string;
+  platform: AttentionListingProposal["platform"];
+  status: AttentionListingProposal["status"];
+  created_at: Date;
+};
+
+type AttentionProductFeedbackRow = {
+  id: string;
+  application_id: string;
+  category: string;
+  status: AttentionProductFeedback["status"];
+  priority: AttentionProductFeedback["priority"];
+  lifecycle: AttentionProductFeedback["lifecycle"];
+  occurred_at: Date;
+  updated_at: Date;
+};
+
+type DeadLetteredProjectionRow = {
+  application_id: string;
+  application_name: string;
+  count: number;
+  occurred_at: Date;
 };
 
 type ProjectionRow = {
@@ -440,6 +535,341 @@ export class PostgresDashboardStore {
     private readonly sql: Sql,
     private readonly mnemonSchema = "mnemon",
   ) {}
+
+  async portfolioHome(): Promise<PortfolioHome> {
+    const sources = await this.portfolioSources();
+    const attention = deriveAttention(sources);
+    const attentionCounts = new Map<AttentionKind, number>();
+    for (const item of attention) {
+      attentionCounts.set(item.kind, (attentionCounts.get(item.kind) ?? 0) + 1);
+    }
+
+    return {
+      generatedAt: sources.generatedAt,
+      strip: {
+        attentionCount: attention.length,
+        pendingApprovals: sources.pendingApprovals.length,
+        spentMicros: sumMicros(
+          sources.applications.map((application) => application.spentMicros),
+        ),
+        monthlyLimitMicros: sumMicros(
+          sources.applications.map(
+            (application) => application.monthlyLimitMicros,
+          ),
+        ),
+        criticalAlerts: sources.operationalAlerts.filter(
+          (alert) => alert.severity === "critical",
+        ).length,
+      },
+      attention,
+      charts: {
+        attentionByKind: attentionKindOrder.flatMap((kind) => {
+          const count = attentionCounts.get(kind) ?? 0;
+          return count > 0 ? [{ kind, count }] : [];
+        }),
+        spendByApplication: sources.applications.map((application) => ({
+          applicationId: application.id,
+          name: application.name,
+          spentMicros: application.spentMicros,
+          reservedMicros: application.reservedMicros,
+          remainingMicros: remainingMicros(application),
+        })),
+        collectorHealth: sources.applications.reduce(
+          (health, application) => {
+            for (const collection of application.measurement.collections) {
+              if (collection.status === "healthy") health.healthy += 1;
+              else if (collection.status === "stale") health.stale += 1;
+              else health.failed += 1;
+            }
+            return health;
+          },
+          { healthy: 0, stale: 0, failed: 0 },
+        ),
+        learning: sources.applications.reduce(
+          (learning, application) => ({
+            experimentsRunning:
+              learning.experimentsRunning +
+              (application.lifecycle?.experiments.running ?? 0),
+            experimentsConcluded:
+              learning.experimentsConcluded +
+              (application.lifecycle?.experiments.concluded ?? 0),
+            applicationsWithoutLearning:
+              learning.applicationsWithoutLearning +
+              (application.lifecycle?.latestLearning ? 0 : 1),
+          }),
+          {
+            experimentsRunning: 0,
+            experimentsConcluded: 0,
+            applicationsWithoutLearning: 0,
+          },
+        ),
+      },
+    };
+  }
+
+  async applicationCards(): Promise<readonly ApplicationCard[]> {
+    const sources = await this.portfolioSources();
+    const attention = deriveAttention(sources);
+    const attentionByApplication = new Map<string, number>();
+    for (const item of attention) {
+      if (!item.applicationId) continue;
+      attentionByApplication.set(
+        item.applicationId,
+        (attentionByApplication.get(item.applicationId) ?? 0) + 1,
+      );
+    }
+    return sources.applications.map((application) => ({
+      id: application.id,
+      name: application.name,
+      slug: application.slug,
+      onboardingState: application.onboardingState,
+      attentionCount: attentionByApplication.get(application.id) ?? 0,
+      spentMicros: application.spentMicros,
+      monthlyLimitMicros: application.monthlyLimitMicros,
+      latestLearning: application.lifecycle?.latestLearning?.summary ?? null,
+    }));
+  }
+
+  private async portfolioSources(): Promise<AttentionSources> {
+    const generatedAt = new Date().toISOString();
+    const [
+      applicationRows,
+      approvalRows,
+      alertRows,
+      proposalRows,
+      feedbackRows,
+      deadLetterRows,
+    ] = await Promise.all([
+      this.sql<PortfolioApplicationRow[]>`
+        SELECT app.id::text, app.slug, app.name, app.status,
+               configuration.configuration,
+               app.default_monthly_budget_micros::text AS monthly_limit_micros,
+               COALESCE(budget.spent_micros, 0)::text AS spent_micros,
+               COALESCE(budget.reserved_micros, 0)::text AS reserved_micros,
+               COALESCE(runs.failed_runs, 0)::int AS failed_runs,
+               COALESCE(actions.reconciling, 0)::int AS reconciling_actions,
+               COALESCE(actions.failed, 0)::int AS failed_actions,
+               COALESCE(measurement.collection_freshness, '[]'::jsonb)
+                 AS collection_freshness,
+               COALESCE(lifecycle.experiments_running, 0)::int
+                 AS experiments_running,
+               COALESCE(lifecycle.experiments_concluded, 0)::int
+                 AS experiments_concluded,
+               lifecycle.latest_learning_experiment_title,
+               lifecycle.latest_learning_experiment_status,
+               lifecycle.latest_learning_summary,
+               activity.last_activity_at
+          FROM applications app
+          JOIN application_configurations configuration
+            ON configuration.application_id = app.id
+          LEFT JOIN LATERAL (
+            SELECT
+              COALESCE(sum(actual_cost_micros)
+                FILTER (WHERE status = 'settled'), 0) AS spent_micros,
+              COALESCE(sum(estimated_cost_micros)
+                FILTER (WHERE status = 'reserved'), 0) AS reserved_micros
+              FROM budget_reservations
+             WHERE application_id = app.id
+               AND billing_month = to_char(clock_timestamp(), 'YYYY-MM')
+          ) budget ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE status IN ('failed', 'dead_letter'))
+                     AS failed_runs
+              FROM agent_runs WHERE application_id = app.id
+          ) runs ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE status = 'reconciling') AS reconciling,
+                   count(*) FILTER (WHERE status = 'failed') AS failed
+              FROM external_actions WHERE application_id = app.id
+          ) actions ON true
+          LEFT JOIN LATERAL (
+            SELECT jsonb_agg(jsonb_build_object(
+              'provider', cursor.provider,
+              'stream', cursor.stream,
+              'status', CASE
+                WHEN cursor.status = 'failed' THEN 'failed'
+                WHEN cursor.last_success_at IS NULL THEN 'never'
+                WHEN cursor.fresh_until <= now() THEN 'stale'
+                ELSE 'healthy'
+              END,
+              'watermarkAt', cursor.watermark_at,
+              'lastAttemptAt', cursor.last_attempt_at,
+              'lastSuccessAt', cursor.last_success_at,
+              'freshUntil', cursor.fresh_until,
+              'errorCode', cursor.error_code,
+              'errorMessage', cursor.error_message
+            ) ORDER BY cursor.provider, cursor.stream) AS collection_freshness
+              FROM collection_cursors cursor
+             WHERE cursor.application_id = app.id
+          ) measurement ON true
+          LEFT JOIN LATERAL (
+            SELECT
+              count(*) FILTER (WHERE experiment.status IN
+                ('approved', 'running', 'insufficient_data', 'scaled'))
+                AS experiments_running,
+              count(*) FILTER (WHERE experiment.status IN
+                ('won', 'lost', 'inconclusive', 'retired'))
+                AS experiments_concluded,
+              (array_agg(experiment.title ORDER BY experiment.updated_at DESC)
+                FILTER (WHERE NULLIF(experiment.specification ->> 'learning', '')
+                  IS NOT NULL))[1] AS latest_learning_experiment_title,
+              (array_agg(experiment.status::text ORDER BY experiment.updated_at DESC)
+                FILTER (WHERE NULLIF(experiment.specification ->> 'learning', '')
+                  IS NOT NULL))[1] AS latest_learning_experiment_status,
+              (array_agg(experiment.specification ->> 'learning'
+                ORDER BY experiment.updated_at DESC)
+                FILTER (WHERE NULLIF(experiment.specification ->> 'learning', '')
+                  IS NOT NULL))[1] AS latest_learning_summary
+              FROM experiments experiment
+             WHERE experiment.application_id = app.id
+          ) lifecycle ON true
+          LEFT JOIN LATERAL (
+            SELECT max(occurred_at) AS last_activity_at FROM audit_events
+             WHERE application_id = app.id
+          ) activity ON true
+         ORDER BY app.slug
+      `,
+      this.sql<PendingApprovalRow[]>`
+        SELECT 'asset'::text AS approval_kind, approval.id::text AS approval_id,
+               NULL::text AS action_id, approval.application_id::text,
+               app.name AS application_name, asset.title AS subject,
+               asset.risk::text AS risk, approval.requested_at,
+               NULL::text AS request_sha256, NULL::jsonb AS preview_diff
+          FROM approvals approval
+          JOIN applications app ON app.id = approval.application_id
+          JOIN assets asset ON asset.id = approval.asset_id
+                            AND asset.application_id = approval.application_id
+         WHERE approval.status = 'pending'
+        UNION ALL
+        SELECT 'external_action'::text AS approval_kind,
+               approval.id::text AS approval_id, action.id::text AS action_id,
+               approval.application_id::text, app.name AS application_name,
+               action.action_type AS subject, action.risk_class::text AS risk,
+               approval.requested_at, approval.request_sha256,
+               action.request -> 'previewDiff' AS preview_diff
+          FROM external_action_approvals approval
+          JOIN applications app ON app.id = approval.application_id
+          JOIN external_actions action ON action.id = approval.external_action_id
+                                      AND action.application_id = approval.application_id
+         WHERE approval.status = 'pending'
+         ORDER BY requested_at DESC
+         LIMIT 100
+      `,
+      this.sql<OperationalAlertRow[]>`
+        SELECT alert.id::text, alert.fingerprint, alert.kind, alert.severity,
+               alert.message, alert.application_id::text,
+               app.name AS application_name, alert.run_id::text,
+               alert.occurrence_count, alert.first_seen_at, alert.last_seen_at
+          FROM operational_alerts alert
+          LEFT JOIN applications app ON app.id = alert.application_id
+         WHERE alert.status = 'open'
+         ORDER BY CASE alert.severity
+                    WHEN 'critical' THEN 1 WHEN 'error' THEN 2 ELSE 3
+                  END,
+                  alert.last_seen_at DESC, alert.id DESC
+         LIMIT 100
+      `,
+      this.sql<AttentionListingProposalRow[]>`
+        SELECT proposal.id::text, proposal.application_id::text,
+               proposal.platform,
+               CASE WHEN proposal.base_revision_sha256 = latest.revision_sha256
+                 THEN 'current' ELSE 'stale' END AS status,
+               proposal.created_at
+          FROM store_listing_proposals proposal
+          JOIN LATERAL (
+            SELECT snapshot.revision_sha256
+              FROM store_listing_snapshots snapshot
+             WHERE snapshot.application_id = proposal.application_id
+               AND snapshot.platform = proposal.platform
+               AND snapshot.external_app_id = proposal.external_app_id
+             ORDER BY snapshot.version DESC LIMIT 1
+          ) latest ON true
+         ORDER BY proposal.created_at DESC, proposal.id DESC
+         LIMIT 500
+      `,
+      this.sql<AttentionProductFeedbackRow[]>`
+        SELECT feedback.id::text, feedback.application_id::text,
+               feedback.category, feedback.status, feedback.priority,
+               voice.lifecycle, feedback.occurred_at, feedback.updated_at
+          FROM product_feedback_submissions feedback
+          JOIN customer_voice_items voice
+            ON voice.application_id = feedback.application_id
+           AND voice.provider = feedback.provider
+           AND voice.stream = feedback.stream
+           AND voice.external_key_sha256 = feedback.external_key_sha256
+         WHERE voice.lifecycle = 'active'
+           AND (
+             feedback.status = 'new'
+             OR (
+               feedback.status = 'considering'
+               AND feedback.priority IN ('high', 'urgent')
+             )
+           )
+         ORDER BY feedback.updated_at DESC, feedback.id
+         LIMIT 500
+      `,
+      this.sql<DeadLetteredProjectionRow[]>`
+        WITH dead_letters AS (
+          SELECT event.application_id, event.dead_lettered_at AS occurred_at
+            FROM company_events event
+           WHERE event.application_id IS NOT NULL
+             AND event.dead_lettered_at IS NOT NULL
+          UNION ALL
+          SELECT memory.application_id, outbox.dead_lettered_at AS occurred_at
+            FROM memory_outbox outbox
+            JOIN memory_records memory ON memory.id = outbox.memory_id
+           WHERE outbox.dead_lettered_at IS NOT NULL
+        )
+        SELECT dead.application_id::text, app.name AS application_name,
+               count(*)::int AS count, max(dead.occurred_at) AS occurred_at
+          FROM dead_letters dead
+          JOIN applications app ON app.id = dead.application_id
+         GROUP BY dead.application_id, app.name
+         ORDER BY max(dead.occurred_at) DESC, dead.application_id
+      `,
+    ]);
+
+    const applications = applicationRows.map(mapPortfolioApplication);
+    const campaignsByApplication = await new PostgresCampaignStore(
+      this.sql,
+    ).snapshots(applications.map((application) => application.id));
+
+    return {
+      generatedAt,
+      applications,
+      pendingApprovals: approvalRows.map(mapPendingApproval),
+      operationalAlerts: alertRows.map(mapOperationalAlert),
+      campaigns: applications.flatMap(
+        (application) =>
+          campaignsByApplication.get(application.id)?.campaigns ?? [],
+      ),
+      storeListingProposals: proposalRows.map((row) => ({
+        id: row.id,
+        applicationId: row.application_id,
+        platform: row.platform,
+        status: row.status,
+        createdAt: row.created_at.toISOString(),
+      })),
+      productFeedback: feedbackRows.map((row) => ({
+        id: row.id,
+        applicationId: row.application_id,
+        category: row.category,
+        status: row.status,
+        priority: row.priority,
+        lifecycle: row.lifecycle,
+        occurredAt: row.occurred_at.toISOString(),
+        updatedAt: row.updated_at.toISOString(),
+      })),
+      deadLetteredProjections: deadLetterRows.map(
+        (row): DeadLetteredProjection => ({
+          applicationId: row.application_id,
+          applicationName: row.application_name,
+          count: row.count,
+          occurredAt: row.occurred_at.toISOString(),
+        }),
+      ),
+    };
+  }
 
   async snapshot(activityLimit = 30): Promise<DashboardSnapshot> {
     const limit = Math.min(Math.max(activityLimit, 1), 100);
@@ -848,33 +1278,8 @@ export class PostgresDashboardStore {
           projection.last_memory_rebuild_at?.toISOString() ?? null,
       },
       applications,
-      pendingApprovals: approvalRows.map((row) => ({
-        kind: row.approval_kind,
-        approvalId: row.approval_id,
-        actionId: row.action_id,
-        applicationId: row.application_id,
-        applicationName: row.application_name,
-        subject: row.subject,
-        risk: row.risk,
-        requestedAt: row.requested_at.toISOString(),
-        requestSha256: row.request_sha256,
-        previewDiff: PayloadDraftDiffEntrySchema.array()
-          .nullable()
-          .parse(row.preview_diff ?? null),
-      })),
-      operationalAlerts: alertRows.map((row) => ({
-        id: row.id,
-        fingerprint: row.fingerprint,
-        kind: row.kind,
-        severity: row.severity,
-        message: row.message,
-        applicationId: row.application_id,
-        applicationName: row.application_name,
-        runId: row.run_id,
-        occurrenceCount: row.occurrence_count,
-        firstSeenAt: row.first_seen_at.toISOString(),
-        lastSeenAt: row.last_seen_at.toISOString(),
-      })),
+      pendingApprovals: approvalRows.map(mapPendingApproval),
+      operationalAlerts: alertRows.map(mapOperationalAlert),
       contentReviews: contentReviewRows.map((row) => {
         const reviewPolicy = ContentReviewPolicySchema.parse(row.review_policy);
         const currentPolicy = ApplicationConfigurationSchema.parse(
@@ -1038,6 +1443,122 @@ export class PostgresDashboardStore {
     }
     return rows[0]?.slug ?? null;
   }
+}
+
+const attentionKindOrder: readonly AttentionKind[] = [
+  "approval",
+  "alert",
+  "collection",
+  "failed_work",
+  "blocked_deliverable",
+  "listing_proposal",
+  "stale_listing_proposal",
+  "dead_letter",
+  "ready_to_activate",
+  "product_feedback",
+];
+
+function mapPortfolioApplication(
+  row: PortfolioApplicationRow,
+): AttentionApplication {
+  const configuration = ApplicationConfigurationSchema.parse(row.configuration);
+  const activation = evaluateApplicationReadiness(configuration, "activation");
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    onboardingState: applicationOnboardingState(row.status, activation.ready),
+    monthlyLimitMicros: row.monthly_limit_micros,
+    spentMicros: row.spent_micros,
+    reservedMicros: row.reserved_micros,
+    work: {
+      queuedRuns: 0,
+      activeRuns: 0,
+      failedRuns: row.failed_runs,
+      pendingApprovals: 0,
+      executingActions: 0,
+      reconcilingActions: row.reconciling_actions,
+      failedActions: row.failed_actions,
+    },
+    measurement: {
+      rawArtifacts: 0,
+      series: 0,
+      observations: 0,
+      collections: row.collection_freshness.map((collection) => ({
+        ...collection,
+        watermarkAt: normalizeIso(collection.watermarkAt),
+        lastAttemptAt:
+          normalizeIso(collection.lastAttemptAt) ?? collection.lastAttemptAt,
+        lastSuccessAt: normalizeIso(collection.lastSuccessAt),
+        freshUntil: normalizeIso(collection.freshUntil),
+      })),
+    },
+    lifecycle: {
+      observations: 0,
+      opportunities: 0,
+      hypotheses: 0,
+      experiments: {
+        draft: 0,
+        running: row.experiments_running,
+        concluded: row.experiments_concluded,
+      },
+      latestLearning: row.latest_learning_experiment_title
+        ? {
+            experimentTitle: row.latest_learning_experiment_title,
+            experimentStatus: row.latest_learning_experiment_status ?? "",
+            summary: row.latest_learning_summary ?? "",
+          }
+        : null,
+    },
+    lastActivityAt: row.last_activity_at?.toISOString() ?? null,
+  };
+}
+
+function mapPendingApproval(row: PendingApprovalRow): DashboardPendingApproval {
+  return {
+    kind: row.approval_kind,
+    approvalId: row.approval_id,
+    actionId: row.action_id,
+    applicationId: row.application_id,
+    applicationName: row.application_name,
+    subject: row.subject,
+    risk: row.risk,
+    requestedAt: row.requested_at.toISOString(),
+    requestSha256: row.request_sha256,
+    previewDiff: PayloadDraftDiffEntrySchema.array()
+      .nullable()
+      .parse(row.preview_diff ?? null),
+  };
+}
+
+function mapOperationalAlert(
+  row: OperationalAlertRow,
+): DashboardOperationalAlert {
+  return {
+    id: row.id,
+    fingerprint: row.fingerprint,
+    kind: row.kind,
+    severity: row.severity,
+    message: row.message,
+    applicationId: row.application_id,
+    applicationName: row.application_name,
+    runId: row.run_id,
+    occurrenceCount: row.occurrence_count,
+    firstSeenAt: row.first_seen_at.toISOString(),
+    lastSeenAt: row.last_seen_at.toISOString(),
+  };
+}
+
+function sumMicros(values: readonly string[]): string {
+  return values.reduce((total, value) => total + BigInt(value), 0n).toString();
+}
+
+function remainingMicros(application: AttentionApplication): string {
+  const remaining =
+    BigInt(application.monthlyLimitMicros) -
+    BigInt(application.spentMicros) -
+    BigInt(application.reservedMicros);
+  return (remaining > 0n ? remaining : 0n).toString();
 }
 
 function mapApplication(

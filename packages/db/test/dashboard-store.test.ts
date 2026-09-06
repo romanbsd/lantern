@@ -3,6 +3,77 @@ import type { Sql } from "postgres";
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
 
 describe("PostgresDashboardStore", () => {
+  it("builds the home decision queue from page-scoped reads instead of the legacy summary", async () => {
+    const { sql, queries } = portfolioSql();
+
+    const home = await new PostgresDashboardStore(sql).portfolioHome();
+
+    expect(home.strip).toEqual({
+      attentionCount: 1,
+      pendingApprovals: 1,
+      spentMicros: "1500000",
+      monthlyLimitMicros: "10000000",
+      criticalAlerts: 0,
+    });
+    expect(home.attention).toEqual([
+      expect.objectContaining({
+        id: "approval:99999999-9999-4999-8999-999999999999",
+        applicationId: "11111111-1111-4111-8111-111111111111",
+        kind: "approval",
+        href: "/approvals",
+      }),
+    ]);
+    expect(home.strip.attentionCount).toBe(home.attention.length);
+    expect(home.charts).toMatchObject({
+      attentionByKind: [{ kind: "approval", count: 1 }],
+      spendByApplication: [
+        {
+          applicationId: "11111111-1111-4111-8111-111111111111",
+          name: "Spore",
+          spentMicros: "1500000",
+          reservedMicros: "250000",
+          remainingMicros: "8250000",
+        },
+      ],
+      collectorHealth: { healthy: 1, stale: 0, failed: 0 },
+      learning: {
+        experimentsRunning: 0,
+        experimentsConcluded: 1,
+        applicationsWithoutLearning: 0,
+      },
+    });
+    expect(queries.some((query) => query.includes("FROM asset_reviews"))).toBe(
+      false,
+    );
+    expect(
+      queries.some((query) => query.includes("FROM payload_content_drafts")),
+    ).toBe(false);
+    expect(
+      queries.some((query) =>
+        query.includes("FROM localized_creative_variants"),
+      ),
+    ).toBe(false);
+  });
+
+  it("maps application cards from the same bounded portfolio read model", async () => {
+    const { sql } = portfolioSql();
+
+    const cards = await new PostgresDashboardStore(sql).applicationCards();
+
+    expect(cards).toEqual([
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "Spore",
+        slug: "spore",
+        onboardingState: "active",
+        attentionCount: 1,
+        spentMicros: "1500000",
+        monthlyLimitMicros: "10000000",
+        latestLearning: "Activation improved without harming retention.",
+      },
+    ]);
+  });
+
   it("maps application health and derives portfolio totals without losing bigint precision", async () => {
     const calls: unknown[][] = [];
     const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -361,4 +432,81 @@ function applicationRow(overrides: Record<string, unknown> = {}) {
     schedules: [],
     ...overrides,
   };
+}
+
+function portfolioSql(): { sql: Sql; queries: string[] } {
+  const queries: string[] = [];
+  const sql = ((strings: TemplateStringsArray) => {
+    const query = strings.join("");
+    queries.push(query);
+    if (query.includes("AS approval_kind")) {
+      return Promise.resolve([
+        {
+          approval_kind: "external_action",
+          approval_id: "99999999-9999-4999-8999-999999999999",
+          action_id: "77777777-7777-4777-8777-777777777777",
+          application_id: "11111111-1111-4111-8111-111111111111",
+          application_name: "Spore",
+          subject: "publisher.write",
+          risk: "2",
+          requested_at: new Date("2026-09-07T11:00:00.000Z"),
+          request_sha256: "a".repeat(64),
+          preview_diff: null,
+        },
+      ]);
+    }
+    if (
+      query.includes("FROM operational_alerts") ||
+      query.includes("FROM store_listing_proposals") ||
+      query.includes("FROM product_feedback_submissions") ||
+      query.includes("WITH dead_letters AS") ||
+      query.includes("FROM campaigns") ||
+      query.includes("FROM campaign_deliverables") ||
+      query.includes("FROM campaign_opportunities") ||
+      query.includes("FROM campaign_hypotheses") ||
+      query.includes("FROM campaign_experiments") ||
+      query.includes("FROM campaign_template_instantiations")
+    ) {
+      return Promise.resolve([]);
+    }
+    if (query.includes("FROM applications app")) {
+      return Promise.resolve([
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          slug: "spore",
+          name: "Spore",
+          status: "active",
+          configuration: { productSummary: "A wellness application." },
+          monthly_limit_micros: "10000000",
+          spent_micros: "1500000",
+          reserved_micros: "250000",
+          failed_runs: 0,
+          reconciling_actions: 0,
+          failed_actions: 0,
+          collection_freshness: [
+            {
+              provider: "fixture-provider",
+              stream: "daily-users",
+              status: "healthy",
+              watermarkAt: "2026-09-07T00:00:00.000Z",
+              lastAttemptAt: "2026-09-07T01:00:00.000Z",
+              lastSuccessAt: "2026-09-07T01:00:00.000Z",
+              freshUntil: "2026-09-08T01:00:00.000Z",
+              errorCode: null,
+              errorMessage: null,
+            },
+          ],
+          experiments_running: 0,
+          experiments_concluded: 1,
+          latest_learning_experiment_title: "Short onboarding",
+          latest_learning_experiment_status: "won",
+          latest_learning_summary:
+            "Activation improved without harming retention.",
+          last_activity_at: new Date("2026-09-07T10:00:00.000Z"),
+        },
+      ]);
+    }
+    throw new Error(`Unexpected portfolio query: ${query}`);
+  }) as unknown as Sql;
+  return { sql, queries };
 }

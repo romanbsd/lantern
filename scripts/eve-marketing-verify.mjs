@@ -3,7 +3,10 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { marketingRoleIds } from "../packages/agent-runtime/dist/marketing-role-packs.js";
+import {
+  marketingRoleIds,
+  marketingRolePackRegistry,
+} from "../packages/agent-runtime/dist/marketing-role-packs.js";
 
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const allowedFrameworkTools = new Set([
@@ -11,6 +14,7 @@ const allowedFrameworkTools = new Set([
   "task_update",
   "task_cancel",
 ]);
+const lanternEveTools = new Set(["memory_recall", "memory_remember"]);
 
 for (const roleId of marketingRoleIds) {
   const manifestPath = join(
@@ -44,16 +48,27 @@ for (const roleId of marketingRoleIds) {
   );
   assert(manifest.skills?.length === 0, `${roleId}: unexpected skill`);
   assert(manifest.subagents?.length === 0, `${roleId}: unexpected subagent`);
+  const rolePack = marketingRolePackRegistry.requireRole(roleId);
+  const expectedTools = new Set([
+    ...allowedFrameworkTools,
+    ...rolePack.toolGrants.filter((grant) => lanternEveTools.has(grant)),
+  ]);
+  const activeTools = new Set(
+    (manifest.tools ?? []).map((tool) => String(tool.name)),
+  );
   for (const tool of manifest.tools ?? []) {
     assert(
-      allowedFrameworkTools.has(tool.name),
+      expectedTools.has(tool.name),
       `${roleId}: unexpected active tool ${String(tool.name)}`,
     );
+  }
+  for (const tool of expectedTools) {
+    assert(activeTools.has(tool), `${roleId}: missing active tool ${tool}`);
   }
 }
 
 console.log(
-  `[VERIFY] ${marketingRoleIds.length} Eve marketing roles use direct OpenAI routing with no external tools, skills, connections, or subagents`,
+  `[VERIFY] ${marketingRoleIds.length} Eve marketing roles use direct OpenAI routing with only role-granted Lantern tools and no external tools, skills, connections, or subagents`,
 );
 
 function assert(condition, message) {

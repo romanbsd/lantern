@@ -18,6 +18,7 @@ export * from "./migrations.js";
 export * from "./operational-alert-store.js";
 export * from "./opensoul-store.js";
 export * from "./opportunity-planning-store.js";
+export * from "./operator-attention.js";
 export * from "./product-feedback-store.js";
 export * from "./application-store.js";
 export * from "./asset-approval-store.js";
