@@ -16,8 +16,11 @@ import {
 } from "@lantern/db";
 import {
   PayloadDraftAdapter,
+  PayloadPublicationAdapter,
   PostgresPayloadDraftRepository,
+  PostgresPayloadPublicationRepository,
 } from "@lantern/publishing";
+import { PageSpeedCollector } from "@lantern/adapters";
 import {
   closeHttpServer,
   createAuditRecorder,
@@ -67,6 +70,7 @@ import {
   ExternalActionRuntime,
 } from "./external-action-runtime.js";
 import { registerPayloadDraftActionAdapter } from "./payload-draft-actions.js";
+import { registerPayloadPublicationActionAdapter } from "./payload-publication-actions.js";
 
 const logger = createLogger({ service: "lantern-worker", level: "info" });
 
@@ -153,12 +157,30 @@ async function main(): Promise<void> {
   );
   const actionRegistry = new ExternalActionAdapterRegistry();
   if (config.payloadApiKey) {
+    const draftRepository = new PostgresPayloadDraftRepository(database.sql);
     registerPayloadDraftActionAdapter(
       actionRegistry,
       new PayloadDraftAdapter(
         config.payloadServerUrl,
         config.payloadApiKey,
-        new PostgresPayloadDraftRepository(database.sql),
+        draftRepository,
+      ),
+    );
+    registerPayloadPublicationActionAdapter(
+      actionRegistry,
+      new PayloadPublicationAdapter(
+        config.payloadServerUrl,
+        config.payloadPublicUrl,
+        config.payloadApiKey,
+        new PostgresPayloadPublicationRepository(database.sql),
+        config.pageSpeedApiKey
+          ? new PageSpeedCollector(
+              config.pageSpeedApiKey,
+              config.pageSpeedTimeoutMs,
+              fetch,
+              logger.child({ component: "payload-publication-pagespeed" }),
+            )
+          : undefined,
       ),
     );
   }

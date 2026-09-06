@@ -234,6 +234,47 @@ if (!databaseUrl) {
     await expect(
       actionStore.claimNextApproved(["social.publish"]),
     ).resolves.toBeNull();
+
+    const scheduledAction: ExternalAction = {
+      ...action,
+      id: "69696969-6969-4696-8696-696969696969",
+      status: "approved",
+      riskClass: 0,
+      approvalId: null,
+      request: { channel: "social", text: "Scheduled delivery" },
+      requestSha256: canonicalSha256({
+        channel: "social",
+        text: "Scheduled delivery",
+      }),
+      idempotencyKey: `${runId}:action:scheduled`,
+    };
+    await actionStore.propose(scheduledAction, "2099-01-01T00:00:00.000Z");
+    await expect(
+      actionStore.claimNextApproved(["social.publish"]),
+    ).resolves.toBeNull();
+    await sql`
+      UPDATE external_actions SET next_attempt_at = now()
+       WHERE application_id = ${applicationId} AND id = ${scheduledAction.id}
+    `;
+    const scheduledClaim = await actionStore.claimNextApproved([
+      "social.publish",
+    ]);
+    expect(scheduledClaim).toMatchObject({
+      action: { id: scheduledAction.id },
+    });
+    await sql`
+      UPDATE external_actions SET execution_lease_expires_at = now() - interval '1 second'
+       WHERE application_id = ${applicationId} AND id = ${scheduledAction.id}
+    `;
+    await expect(
+      actionStore.recoverExpiredLeases(["social.publish"]),
+    ).resolves.toBe(1);
+    await expect(
+      actionStore.claimNextApproved(["social.publish"]),
+    ).resolves.toMatchObject({
+      action: { id: scheduledAction.id },
+      attempt: 2,
+    });
     expect(await actionStore.list(applicationId)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: action.id, status: "succeeded" }),
@@ -250,6 +291,7 @@ if (!databaseUrl) {
         "external_action.approved",
         "external_action.succeeded",
         "external_action.reconciling",
+        "external_action.retry_scheduled",
       ]),
     );
     const claimedEvents = await events.claimPending("integration-projector", [

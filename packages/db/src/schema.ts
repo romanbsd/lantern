@@ -1609,6 +1609,69 @@ export const payloadContentDrafts = pgTable(
   ],
 );
 
+export const payloadPublicationEvents = pgTable(
+  "payload_publication_events",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    actionId: uuid("action_id").notNull(),
+    draftId: uuid("draft_id").notNull(),
+    operation: text("operation")
+      .notNull()
+      .$type<"publish" | "unpublish" | "restore">(),
+    status: text("status").notNull().$type<"draft" | "published">(),
+    providerDocumentId: text("provider_document_id").notNull(),
+    remoteRevision: text("remote_revision").notNull(),
+    canonicalUrl: text("canonical_url").notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+    compensatesActionId: uuid("compensates_action_id"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    unique("payload_publication_events_action_unique").on(
+      table.applicationId,
+      table.actionId,
+    ),
+    foreignKey({
+      name: "payload_publication_events_action_fk",
+      columns: [table.applicationId, table.actionId],
+      foreignColumns: [externalActions.applicationId, externalActions.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "payload_publication_events_draft_fk",
+      columns: [table.applicationId, table.draftId],
+      foreignColumns: [
+        payloadContentDrafts.applicationId,
+        payloadContentDrafts.id,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "payload_publication_events_evidence_fk",
+      columns: [table.applicationId, table.evidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "payload_publication_events_compensation_fk",
+      columns: [table.applicationId, table.compensatesActionId],
+      foreignColumns: [externalActions.applicationId, externalActions.id],
+    }).onDelete("restrict"),
+    check(
+      "payload_publication_events_operation",
+      sql`${table.operation} IN ('publish', 'unpublish', 'restore')`,
+    ),
+    check(
+      "payload_publication_events_status",
+      sql`${table.status} IN ('draft', 'published')`,
+    ),
+    index("payload_publication_events_application_time_idx").on(
+      table.applicationId,
+      table.occurredAt,
+      table.id,
+    ),
+  ],
+);
+
 export const rawArtifacts = pgTable(
   "raw_artifacts",
   {

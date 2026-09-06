@@ -44,6 +44,7 @@ const EnvironmentSchema = z
       .string()
       .regex(/^[a-z][a-z0-9-]{2,63}$/u)
       .default("opensoul"),
+    PAYLOAD_PUBLIC_URL: z.url().default("http://127.0.0.1:3211"),
   })
   .loose();
 
@@ -66,6 +67,7 @@ export type ServerConfig = {
   cmsServiceId: string;
   openSoulSigningSecrets: readonly string[];
   openSoulServiceId: string;
+  payloadPublicUrl: string;
 };
 
 export function loadConfig(
@@ -132,5 +134,6 @@ export function loadConfig(
         : []),
     ],
     openSoulServiceId: value.LANTERN_OPENSOUL_SERVICE_ID,
+    payloadPublicUrl: value.PAYLOAD_PUBLIC_URL,
   };
 }

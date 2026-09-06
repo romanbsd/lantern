@@ -246,6 +246,15 @@ The worker accepts only a loopback `PAYLOAD_SERVER_URL` because Payload and
 Lantern share the supported VPS host. Media in this slice means bounded
 references to existing Payload `media` records; binary upload remains an
 authenticated Payload operator operation.
+Publication history is available at `GET /publications` below the same route,
+and `POST /publication-actions` proposes typed publish, unpublish, or restore
+work. Every request includes the last observed Payload revision and creates a
+risk-class-2 approval; an optional `scheduledFor` delays worker eligibility,
+and `compensatesActionId` makes corrective unpublish/restore work explicit.
+Set `PAYLOAD_PUBLIC_URL` to the browser-visible Payload origin used to derive
+canonical `/learn/:slug` URLs. After mutation the worker verifies delivery and
+canonical/robots indexability, records immutable evidence, and includes a
+PageSpeed observation when `LANTERN_PAGESPEED_API_KEY` is configured.
 Evidence-backed agent research is materialized into the same lifecycle view as
 deterministic observation, opportunity, and hypothesis records; agents cannot
 create experiments or declare outcomes.

@@ -44,6 +44,7 @@ describe("loadWorkerConfig", () => {
       externalActionTimeoutMs: 30_000,
       externalActionMaxAttempts: 5,
       payloadServerUrl: "http://127.0.0.1:3211",
+      payloadPublicUrl: "http://127.0.0.1:3211",
       pageSpeedTimeoutMs: 30_000,
       ga4TimeoutMs: 30_000,
       searchConsoleTimeoutMs: 30_000,

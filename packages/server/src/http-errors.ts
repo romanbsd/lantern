@@ -42,6 +42,7 @@ import { RunIdempotencyConflictError } from "@lantern/agent-runtime";
 import {
   PayloadDraftAssetNotFoundError,
   PayloadDraftStateError,
+  PayloadPublicationStateError,
 } from "@lantern/publishing";
 
 export type HttpErrorClassification = {
@@ -148,7 +149,8 @@ export function classifyHttpError(
     error instanceof AssetReviewConflictError ||
     error instanceof CampaignConflictError ||
     error instanceof CampaignReferenceError ||
-    error instanceof PayloadDraftStateError
+    error instanceof PayloadDraftStateError ||
+    error instanceof PayloadPublicationStateError
   ) {
     return knownError(
       error,

@@ -91,6 +91,21 @@ describe("applyMigrations", () => {
     expect(source).toContain("UNIQUE (application_id, provider_document_id)");
   });
 
+  it("records project-scoped Payload publication and compensation evidence", async () => {
+    const source = await readFile(
+      new URL("../migrations/0027_payload_publications.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE payload_publication_events");
+    expect(source).toContain("UNIQUE (application_id, action_id)");
+    expect(source).toContain("FOREIGN KEY (application_id, evidence_id)");
+    expect(source).toContain(
+      "FOREIGN KEY (application_id, compensates_action_id)",
+    );
+    expect(source).toContain("next_attempt_at >= created_at");
+    expect(source).toContain("payload_publication_one_open_per_document");
+  });
+
   it("defines immutable, policy-versioned, project-scoped asset reviews", async () => {
     const source = await readFile(
       new URL("../migrations/0022_content_review.sql", import.meta.url),

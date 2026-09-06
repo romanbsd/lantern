@@ -13,8 +13,10 @@ import {
   type CampaignTemplateSnapshot,
   PayloadContentDraftSchema,
   PayloadDraftDiffEntrySchema,
+  PayloadPublicationRecordSchema,
   type PayloadContentDraft,
   type PayloadDraftDiffEntry,
+  type PayloadPublicationRecord,
 } from "@lantern/contracts";
 import {
   applicationOnboardingState,
@@ -216,6 +218,7 @@ export type DashboardSnapshot = {
   operationalAlerts: readonly DashboardOperationalAlert[];
   contentReviews: readonly DashboardContentReview[];
   contentDrafts: readonly PayloadContentDraft[];
+  publications: readonly PayloadPublicationRecord[];
   campaigns: readonly Campaign[];
   campaignTemplates: readonly {
     applicationId: string;
@@ -333,6 +336,21 @@ type PayloadContentDraftRow = {
   updated_at: Date;
 };
 
+type PayloadPublicationRow = {
+  id: string;
+  application_id: string;
+  action_id: string;
+  draft_id: string;
+  operation: string;
+  status: string;
+  provider_document_id: string;
+  remote_revision: string;
+  canonical_url: string;
+  evidence_id: string;
+  compensates_action_id: string | null;
+  occurred_at: Date;
+};
+
 type OperationalAlertRow = {
   id: string;
   fingerprint: string;
@@ -384,6 +402,7 @@ export class PostgresDashboardStore {
       alertRows,
       contentReviewRows,
       contentDraftRows,
+      publicationRows,
     ] = await Promise.all([
       this.sql<ApplicationRow[]>`
         SELECT app.id::text, app.slug, app.name, app.status, app.timezone,
@@ -674,6 +693,15 @@ export class PostgresDashboardStore {
          ORDER BY updated_at DESC, id DESC
          LIMIT 200
       `,
+      this.sql<PayloadPublicationRow[]>`
+        SELECT id::text, application_id::text, action_id::text, draft_id::text,
+               operation, status, provider_document_id, remote_revision,
+               canonical_url, evidence_id::text, compensates_action_id::text,
+               occurred_at
+          FROM payload_publication_events
+         ORDER BY occurred_at DESC, id DESC
+         LIMIT 200
+      `,
     ]);
 
     const planningByApplication = await new PostgresOpportunityPlanningStore(
@@ -803,6 +831,22 @@ export class PostgresDashboardStore {
           previewEvidenceId: row.preview_evidence_id,
           createdAt: row.created_at.toISOString(),
           updatedAt: row.updated_at.toISOString(),
+        }),
+      ),
+      publications: publicationRows.map((row) =>
+        PayloadPublicationRecordSchema.parse({
+          id: row.id,
+          applicationId: row.application_id,
+          actionId: row.action_id,
+          draftId: row.draft_id,
+          operation: row.operation,
+          status: row.status,
+          providerDocumentId: row.provider_document_id,
+          remoteRevision: row.remote_revision,
+          canonicalUrl: row.canonical_url,
+          evidenceId: row.evidence_id,
+          compensatesActionId: row.compensates_action_id,
+          occurredAt: row.occurred_at.toISOString(),
         }),
       ),
       campaigns: applicationRows.flatMap(

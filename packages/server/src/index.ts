@@ -125,6 +125,7 @@ async function main(): Promise<void> {
         database.sql,
         memoryBackend,
       ),
+      payloadPublicUrl: config.payloadPublicUrl,
     });
     const server = createServer(app);
     await listenHttpServer(server, config.port, config.host);

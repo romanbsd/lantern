@@ -2,10 +2,13 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { ExternalAction } from "@lantern/company-model";
 import { canonicalSha256 } from "@lantern/db";
 import {
   PostgresPayloadDraftRepository,
+  PostgresPayloadPublicationRepository,
   buildPayloadDraftActionRequest,
+  buildPayloadPublicationActionRequest,
 } from "../src/index.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -142,5 +145,99 @@ if (!databaseUrl) {
     await expect(
       repository.get(otherApplicationId, assetId, "en-US"),
     ).resolves.toBeNull();
+  });
+
+  it("atomically records publication evidence and preserves project isolation", async () => {
+    await sql`
+      INSERT INTO application_controls (
+        application_id, publishing_enabled, external_actions_enabled
+      ) VALUES (${applicationId}, true, true)
+    `;
+    const publications = new PostgresPayloadPublicationRepository(sql);
+    const context = await publications.context(applicationId, assetId, "en-US");
+    if (!context) throw new Error("Expected publication context");
+    const request = buildPayloadPublicationActionRequest({
+      applicationId,
+      applicationSlug: "payload-app",
+      publicBaseUrl: "https://content.example.test",
+      context,
+      mutation: {
+        operation: "publish",
+        assetId,
+        locale: "en-US",
+        expectedRemoteRevision: "revision-1",
+        idempotencyKey: "payload-publication-publish-0001",
+        scheduledFor: null,
+        compensatesActionId: null,
+      },
+    });
+    const requestSha256 = canonicalSha256(request);
+    const publicationActionId = "70999999-9999-4999-8999-999999999999";
+    const action: ExternalAction = {
+      id: publicationActionId,
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: "2026-09-06T09:00:00.000Z",
+      createdBy: { kind: "human", id: "operator-1" },
+      traceId: publicationActionId,
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      runId: null,
+      capability: "payload_content_publication",
+      riskClass: 2,
+      status: "approved",
+      request,
+      requestSha256,
+      idempotencyKey: request.mutation.idempotencyKey,
+      approvalId: null,
+      providerReference: "payload-doc-1",
+    };
+    await sql`
+      INSERT INTO external_actions (
+        application_id, id, company_id, action_type, risk_class, request,
+        idempotency_key, request_sha256, status, approved_request_sha256,
+        created_at, trace_id, provenance, created_by_kind, created_by_id,
+        provider_reference
+      ) VALUES (
+        ${applicationId}, ${action.id}, ${companyId}, ${action.capability},
+        ${action.riskClass}, ${sql.json(request)}, ${action.idempotencyKey},
+        ${requestSha256}, 'approved', ${requestSha256}, ${action.createdAt},
+        ${action.traceId}, '[]', 'human', 'operator-1', 'payload-doc-1'
+      )
+    `;
+    const publication = await publications.record({
+      action,
+      request,
+      providerDocumentId: "payload-doc-1",
+      remoteRevision: "revision-2",
+      status: "published",
+      observedAt: "2026-09-06T09:01:00.000Z",
+      delivery: { httpStatus: 200, indexable: true },
+      pageSpeed: { performanceScore: 0.9 },
+      pageSpeedStatus: "recorded",
+    });
+
+    expect(publication).toMatchObject({
+      actionId: action.id,
+      evidenceId: action.id,
+      status: "published",
+    });
+    await expect(publications.list(applicationId)).resolves.toEqual([
+      publication,
+    ]);
+    await expect(
+      publications.getByAction(otherApplicationId, action.id),
+    ).resolves.toBeNull();
+    await expect(
+      publications.validateCompensation(otherApplicationId, action.id),
+    ).resolves.toBe(false);
+    const evidence = await sql<Array<{ source: string }>>`
+      SELECT source FROM evidence_records
+       WHERE application_id = ${applicationId} AND id = ${action.id}
+    `;
+    expect(evidence[0]?.source).toBe("payload:publication_observation");
   });
 }

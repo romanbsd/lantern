@@ -4,4 +4,7 @@ export * from "./payload.js";
 export * from "./payload-draft-adapter.js";
 export * from "./payload-draft-repository.js";
 export * from "./payload-draft-service.js";
+export * from "./payload-publication-adapter.js";
+export * from "./payload-publication-repository.js";
+export * from "./publications.js";
 export * from "./postgres-repository.js";

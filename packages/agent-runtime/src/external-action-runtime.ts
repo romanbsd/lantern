@@ -47,7 +47,9 @@ export interface ExternalActionExecutionStore {
     claim: ExternalActionClaim,
     errorCode: string,
   ): Promise<ExternalAction>;
-  recoverExpiredLeases(): Promise<number>;
+  recoverExpiredLeases(
+    reconciliationSafeCapabilities?: readonly string[],
+  ): Promise<number>;
 }
 
 export class ExternalActionExecutionError extends Error {
@@ -103,7 +105,9 @@ export class ExternalActionRuntime {
   ) {}
 
   async start(): Promise<void> {
-    const recovered = await this.store.recoverExpiredLeases();
+    const recovered = await this.store.recoverExpiredLeases(
+      this.registry.capabilities(),
+    );
     this.logger.info(
       {
         eventType: "external_action.runtime_started",
