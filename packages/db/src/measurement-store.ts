@@ -6,11 +6,13 @@ import type {
   RawArtifact,
 } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
+import type { ArtifactBlobStore } from "@lantern/contracts";
 import type { Sql } from "postgres";
 import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
 
 export const MAX_RAW_ARTIFACT_BYTES = 512 * 1_024;
+export const DEFAULT_MAX_OBJECT_ARTIFACT_BYTES = 64 * 1_024 * 1_024;
 export const MAX_COLLECTION_CURSOR_BYTES = 16 * 1_024;
 export const MAX_MEASUREMENT_SERIES_PER_INGESTION = 500;
 export const MAX_METRIC_OBSERVATIONS_PER_INGESTION = 5_000;
@@ -41,6 +43,15 @@ export class CollectionCursorConflictError extends Error {
   override readonly name = "CollectionCursorConflictError";
 }
 
+export class ArtifactUnavailableError extends Error {
+  override readonly name = "ArtifactUnavailableError";
+}
+
+export type MeasurementStoreOptions = {
+  blobStore?: ArtifactBlobStore;
+  maxObjectBytes?: number;
+};
+
 type ArtifactRow = {
   application_id: string;
   id: string;
@@ -50,7 +61,9 @@ type ArtifactRow = {
   source_id: string;
   media_type: string;
   encoding: RawArtifact["encoding"];
-  content: string;
+  content: string | null;
+  storage_backend: string | null;
+  storage_key: string | null;
   content_sha256: string;
   byte_size: number;
   collected_at: Date;
@@ -161,13 +174,49 @@ export function metricSeriesDefinitionSha256(
 }
 
 export class PostgresMeasurementStore {
-  constructor(private readonly sql: Sql) {}
+  private readonly blobStore: ArtifactBlobStore | undefined;
+  private readonly maxObjectBytes: number;
+
+  constructor(
+    private readonly sql: Sql,
+    options: MeasurementStoreOptions = {},
+  ) {
+    this.blobStore = options.blobStore;
+    this.maxObjectBytes =
+      options.maxObjectBytes ?? DEFAULT_MAX_OBJECT_ARTIFACT_BYTES;
+    if (this.maxObjectBytes < MAX_RAW_ARTIFACT_BYTES) {
+      throw new MeasurementLimitError(
+        "Object artifact limit cannot be below the inline artifact limit",
+      );
+    }
+  }
 
   async ingest(raw: MeasurementIngestion): Promise<MeasurementIngestionResult> {
-    const ingestion = validateMeasurementIngestion(raw);
+    const ingestion = validateMeasurementIngestion(
+      raw,
+      this.blobStore ? this.maxObjectBytes : MAX_RAW_ARTIFACT_BYTES,
+    );
+    const bytes = rawArtifactBytes(ingestion.artifact);
+    const external = bytes.byteLength > MAX_RAW_ARTIFACT_BYTES;
+    const storageKey = external ? artifactObjectKey(ingestion.artifact) : null;
+    if (external) {
+      if (!this.blobStore || !storageKey) {
+        throw new MeasurementLimitError(
+          "Large raw artifacts require object storage",
+        );
+      }
+      await this.blobStore.put({
+        applicationId: ingestion.artifact.applicationId,
+        key: storageKey,
+        bytes,
+        mediaType: ingestion.artifact.mediaType,
+        sha256: ingestion.artifact.contentSha256,
+        sensitivity: ingestion.artifact.sensitivity,
+      });
+    }
     return this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction as unknown as Sql;
-      const artifact = await insertArtifact(transaction, ingestion.artifact);
+      await insertArtifact(transaction, ingestion.artifact, storageKey);
       const series: MetricSeries[] = [];
       for (const item of ingestion.series) {
         series.push(await insertSeries(transaction, item));
@@ -186,7 +235,7 @@ export class PostgresMeasurementStore {
         aggregateId: cursor.id,
         idempotencyKey: `${cursor.provider}:${cursor.stream}:${String(cursor.version)}`,
         payload: {
-          artifactId: artifact.id,
+          artifactId: ingestion.artifact.id,
           observations: observations.length,
           provider: cursor.provider,
           stream: cursor.stream,
@@ -194,7 +243,7 @@ export class PostgresMeasurementStore {
         },
         occurredAt: cursor.updatedAt,
       });
-      return { artifact, series, observations, cursor };
+      return { artifact: ingestion.artifact, series, observations, cursor };
     });
   }
 
@@ -284,13 +333,46 @@ export class PostgresMeasurementStore {
   ): Promise<RawArtifact | null> {
     const rows = await this.sql<ArtifactRow[]>`
       SELECT application_id, id, company_id, provider, stream, source_id,
-             media_type, encoding, content, content_sha256, byte_size,
+             media_type, encoding, content, storage_backend, storage_key,
+             content_sha256, byte_size,
              collected_at, source_updated_at, sensitivity, provenance, trace_id,
              causation_id, correlation_id, created_by_kind, created_by_id, created_at
         FROM raw_artifacts
        WHERE application_id = ${applicationId} AND id = ${id}
     `;
-    return rows[0] ? mapArtifact(rows[0]) : null;
+    const row = rows[0];
+    if (!row) return null;
+    if (row.content !== null) return mapArtifact(row, row.content);
+    if (!row.storage_backend || !row.storage_key || !this.blobStore) {
+      throw new ArtifactUnavailableError(
+        `Raw artifact ${id} object storage is unavailable`,
+      );
+    }
+    if (row.storage_backend !== this.blobStore.backend) {
+      throw new ArtifactUnavailableError(
+        `Raw artifact ${id} requires unsupported ${row.storage_backend} storage`,
+      );
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = await this.blobStore.get({
+        applicationId,
+        key: row.storage_key,
+        maxBytes: this.maxObjectBytes,
+        sha256: row.content_sha256,
+      });
+    } catch (error) {
+      throw new ArtifactUnavailableError(
+        `Raw artifact ${id} object could not be read`,
+        { cause: error },
+      );
+    }
+    verifyStoredArtifactBytes(row, bytes);
+    const content =
+      row.encoding === "utf8"
+        ? Buffer.from(bytes).toString("utf8")
+        : Buffer.from(bytes).toString("base64");
+    return mapArtifact(row, content);
   }
 
   async listObservations(
@@ -348,6 +430,7 @@ export class PostgresMeasurementStore {
 
 export function validateMeasurementIngestion(
   raw: MeasurementIngestion,
+  maxArtifactBytes = MAX_RAW_ARTIFACT_BYTES,
 ): MeasurementIngestion {
   if (raw.series.length > MAX_MEASUREMENT_SERIES_PER_INGESTION) {
     throw new MeasurementLimitError(
@@ -359,7 +442,7 @@ export function validateMeasurementIngestion(
       `Measurement ingestion exceeds ${String(MAX_METRIC_OBSERVATIONS_PER_INGESTION)} observations`,
     );
   }
-  const artifact = validateRawArtifact(raw.artifact);
+  const artifact = validateRawArtifact(raw.artifact, maxArtifactBytes);
   const series = raw.series.map((item) =>
     parseCompanyDefinition<MetricSeries>("MetricSeries", item),
   );
@@ -438,12 +521,15 @@ export function validateMeasurementIngestion(
   return { artifact, series, observations, cursor };
 }
 
-export function validateRawArtifact(raw: RawArtifact): RawArtifact {
+export function validateRawArtifact(
+  raw: RawArtifact,
+  maxBytes = MAX_RAW_ARTIFACT_BYTES,
+): RawArtifact {
   const artifact = parseCompanyDefinition<RawArtifact>("RawArtifact", raw);
   const bytes = rawArtifactBytes(artifact);
-  if (bytes.length > MAX_RAW_ARTIFACT_BYTES) {
+  if (bytes.length > maxBytes) {
     throw new MeasurementLimitError(
-      `Raw artifact exceeds ${String(MAX_RAW_ARTIFACT_BYTES)} bytes`,
+      `Raw artifact exceeds ${String(maxBytes)} bytes`,
     );
   }
   if (bytes.length !== artifact.byteSize) {
@@ -484,17 +570,20 @@ export function validateCollectionCursor(
 async function insertArtifact(
   sql: Sql,
   artifact: RawArtifact,
-): Promise<RawArtifact> {
+  storageKey: string | null,
+): Promise<void> {
+  const external = storageKey !== null;
   const rows = await sql<ArtifactRow[]>`
     INSERT INTO raw_artifacts (
       application_id, id, company_id, provider, stream, source_id, media_type,
-      encoding, content, content_sha256, byte_size, collected_at,
+      encoding, content, storage_backend, storage_key, content_sha256, byte_size, collected_at,
       source_updated_at, sensitivity, provenance, trace_id, causation_id,
       correlation_id, created_by_kind, created_by_id, created_at
     ) VALUES (
       ${artifact.applicationId}, ${artifact.id}, ${artifact.companyId},
       ${artifact.provider}, ${artifact.stream}, ${artifact.sourceId},
-      ${artifact.mediaType}, ${artifact.encoding}, ${artifact.content},
+      ${artifact.mediaType}, ${artifact.encoding}, ${external ? null : artifact.content},
+      ${external ? "s3" : null}, ${storageKey},
       ${artifact.contentSha256}, ${artifact.byteSize}, ${artifact.collectedAt},
       ${artifact.sourceUpdatedAt}, ${artifact.sensitivity},
       ${sql.json(artifact.provenance as never)}, ${artifact.traceId},
@@ -508,12 +597,15 @@ async function insertArtifact(
         AND raw_artifacts.source_id = EXCLUDED.source_id
         AND raw_artifacts.media_type = EXCLUDED.media_type
         AND raw_artifacts.encoding = EXCLUDED.encoding
+        AND raw_artifacts.storage_backend IS NOT DISTINCT FROM EXCLUDED.storage_backend
+        AND raw_artifacts.storage_key IS NOT DISTINCT FROM EXCLUDED.storage_key
         AND raw_artifacts.byte_size = EXCLUDED.byte_size
         AND raw_artifacts.collected_at = EXCLUDED.collected_at
         AND raw_artifacts.source_updated_at IS NOT DISTINCT FROM EXCLUDED.source_updated_at
         AND raw_artifacts.sensitivity = EXCLUDED.sensitivity
     RETURNING application_id, id, company_id, provider, stream, source_id,
-              media_type, encoding, content, content_sha256, byte_size,
+              media_type, encoding, content, storage_backend, storage_key,
+              content_sha256, byte_size,
               collected_at, source_updated_at, sensitivity, provenance, trace_id,
               causation_id, correlation_id, created_by_kind, created_by_id, created_at
   `;
@@ -521,7 +613,6 @@ async function insertArtifact(
     throw new MeasurementIntegrityError(
       `Raw artifact ${artifact.id} is immutable`,
     );
-  return mapArtifact(rows[0]);
 }
 
 async function insertSeries(
@@ -767,7 +858,7 @@ function envelope(row: ArtifactRow | SeriesRow | ObservationRow | CursorRow) {
   };
 }
 
-function mapArtifact(row: ArtifactRow): RawArtifact {
+function mapArtifact(row: ArtifactRow, content: string): RawArtifact {
   return parseCompanyDefinition<RawArtifact>("RawArtifact", {
     ...envelope(row),
     type: "raw_artifact",
@@ -776,13 +867,31 @@ function mapArtifact(row: ArtifactRow): RawArtifact {
     sourceId: row.source_id,
     mediaType: row.media_type,
     encoding: row.encoding,
-    content: row.content,
+    content,
     contentSha256: row.content_sha256,
     byteSize: row.byte_size,
     collectedAt: row.collected_at.toISOString(),
     sourceUpdatedAt: row.source_updated_at?.toISOString() ?? null,
     sensitivity: row.sensitivity,
   });
+}
+
+function artifactObjectKey(artifact: RawArtifact): string {
+  return `applications/${artifact.applicationId}/sha256/${artifact.contentSha256}`;
+}
+
+function verifyStoredArtifactBytes(row: ArtifactRow, bytes: Uint8Array): void {
+  if (bytes.byteLength !== row.byte_size) {
+    throw new ArtifactUnavailableError(
+      `Raw artifact ${row.id} object size does not match PostgreSQL metadata`,
+    );
+  }
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  if (digest !== row.content_sha256) {
+    throw new ArtifactUnavailableError(
+      `Raw artifact ${row.id} object digest does not match PostgreSQL metadata`,
+    );
+  }
 }
 
 function mapSeries(row: SeriesRow): MetricSeries {

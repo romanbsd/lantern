@@ -23,6 +23,7 @@ import {
   ApplicationConfigurationSchema,
   SearchConsoleCollectionInputSchema,
   type ApplicationConfiguration,
+  type ArtifactBlobStore,
 } from "@lantern/contracts";
 import {
   canonicalSha256,
@@ -171,9 +172,14 @@ export function registerSearchConsoleCollectionCapability(
   environment: NodeJS.ProcessEnv,
   timeoutMs: number,
   logger: LanternLogger,
+  blobStore?: ArtifactBlobStore,
+  maxObjectBytes?: number,
 ): void {
   const connections = new PostgresIntegrationConnectionStore(database.sql);
-  const measurements = new PostgresMeasurementStore(database.sql);
+  const measurements = new PostgresMeasurementStore(database.sql, {
+    ...(blobStore ? { blobStore } : {}),
+    ...(maxObjectBytes === undefined ? {} : { maxObjectBytes }),
+  });
   runtime.register(
     searchConsoleCollectionCapability,
     createSearchConsoleCollectionHandler({

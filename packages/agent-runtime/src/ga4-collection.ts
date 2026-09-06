@@ -9,7 +9,10 @@ import {
   type Ga4Report,
   type Ga4ReportRequest,
 } from "@lantern/adapters";
-import { Ga4CollectionInputSchema } from "@lantern/contracts";
+import {
+  Ga4CollectionInputSchema,
+  type ArtifactBlobStore,
+} from "@lantern/contracts";
 import {
   parseCompanyDefinition,
   type CollectionCursor,
@@ -159,9 +162,14 @@ export function registerGa4CollectionCapability(
   environment: NodeJS.ProcessEnv,
   timeoutMs: number,
   logger: LanternLogger,
+  blobStore?: ArtifactBlobStore,
+  maxObjectBytes?: number,
 ): void {
   const connections = new PostgresIntegrationConnectionStore(database.sql);
-  const measurements = new PostgresMeasurementStore(database.sql);
+  const measurements = new PostgresMeasurementStore(database.sql, {
+    ...(blobStore ? { blobStore } : {}),
+    ...(maxObjectBytes === undefined ? {} : { maxObjectBytes }),
+  });
   runtime.register(
     ga4CollectionCapability,
     createGa4CollectionHandler({

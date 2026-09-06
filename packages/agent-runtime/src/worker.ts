@@ -20,7 +20,7 @@ import {
   PostgresPayloadDraftRepository,
   PostgresPayloadPublicationRepository,
 } from "@lantern/publishing";
-import { PageSpeedCollector } from "@lantern/adapters";
+import { PageSpeedCollector, S3ArtifactBlobStore } from "@lantern/adapters";
 import {
   closeHttpServer,
   createAuditRecorder,
@@ -76,6 +76,7 @@ const logger = createLogger({ service: "lantern-worker", level: "info" });
 
 type WorkerResources = {
   database: DatabaseClient;
+  artifactBlobStore?: S3ArtifactBlobStore;
   healthServer?: Server;
   retentionTimer?: NodeJS.Timeout;
   runtime: AgentWorkerRuntime;
@@ -96,6 +97,9 @@ async function main(): Promise<void> {
     { name: "LANTERN_PAGESPEED_API_KEY", required: false },
     { name: "LANTERN_MNEMON_EMBED_API_KEY", required: false },
     { name: "PAYLOAD_API_KEY", required: false },
+    { name: "AWS_ACCESS_KEY_ID", required: false },
+    { name: "AWS_SECRET_ACCESS_KEY", required: false },
+    { name: "AWS_SESSION_TOKEN", required: false },
   ]);
   const config = loadWorkerConfig(environment);
   logger.level = config.logLevel;
@@ -111,6 +115,25 @@ async function main(): Promise<void> {
   });
 
   const database = createDatabaseClient(config.databaseUrl);
+  const artifactBlobStore = config.artifactS3Uri
+    ? new S3ArtifactBlobStore({
+        uri: config.artifactS3Uri,
+        region: config.artifactS3Region,
+        forcePathStyle: config.artifactS3ForcePathStyle,
+        ...(config.artifactS3Endpoint
+          ? { endpoint: config.artifactS3Endpoint }
+          : {}),
+        ...(config.artifactS3ServerSideEncryption
+          ? {
+              serverSideEncryption: config.artifactS3ServerSideEncryption,
+            }
+          : {}),
+        ...(config.artifactS3KmsKeyId
+          ? { kmsKeyId: config.artifactS3KmsKeyId }
+          : {}),
+        ...artifactCredentials(environment),
+      })
+    : undefined;
   const audit = new PostgresAuditStore(database.sql);
   const alerts = new PostgresOperationalAlertStore(database.sql);
   const transport = PgBossAgentTransport.fromConnectionString(
@@ -211,6 +234,7 @@ async function main(): Promise<void> {
   // Make partial startup resources visible to the shared shutdown path.
   resources = {
     database,
+    ...(artifactBlobStore ? { artifactBlobStore } : {}),
     runtime,
     actionRuntime,
     memoryProjector,
@@ -287,6 +311,8 @@ async function main(): Promise<void> {
     environment,
     config.ga4TimeoutMs,
     logger.child({ component: "ga4-collection" }),
+    artifactBlobStore,
+    config.maxObjectArtifactBytes,
   );
   registerSearchConsoleCollectionCapability(
     runtime,
@@ -294,6 +320,8 @@ async function main(): Promise<void> {
     environment,
     config.searchConsoleTimeoutMs,
     logger.child({ component: "search-console-collection" }),
+    artifactBlobStore,
+    config.maxObjectArtifactBytes,
   );
   registerStoreReportCollectionCapability(
     runtime,
@@ -303,6 +331,8 @@ async function main(): Promise<void> {
     config.googlePlayTimeoutMs,
     config.googlePlayExportTimeoutMs,
     logger.child({ component: "store-report-collection" }),
+    artifactBlobStore,
+    config.maxObjectArtifactBytes,
   );
   registerCustomerVoiceCollectionCapability(
     runtime,
@@ -389,12 +419,39 @@ async function main(): Promise<void> {
       payloadDraftAdapterConfigured: config.payloadApiKey !== undefined,
       pageSpeedConfigured: config.pageSpeedApiKey !== undefined,
       ga4CollectionEnabled: true,
+      artifactBlobStoreConfigured: artifactBlobStore !== undefined,
       searchConsoleCollectionEnabled: true,
       schedulerPollMs: config.schedulerPollMs,
       metricsUrl: telemetry.metricsUrl,
     },
     "Lantern agent worker started",
   );
+}
+
+function artifactCredentials(environment: NodeJS.ProcessEnv): {
+  credentials?: {
+    accessKeyId: string;
+    secretAccessKey: string;
+    sessionToken?: string;
+  };
+} {
+  const accessKeyId = environment.AWS_ACCESS_KEY_ID;
+  const secretAccessKey = environment.AWS_SECRET_ACCESS_KEY;
+  if (!accessKeyId && !secretAccessKey) return {};
+  if (!accessKeyId || !secretAccessKey) {
+    throw new Error(
+      "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must be configured together",
+    );
+  }
+  return {
+    credentials: {
+      accessKeyId,
+      secretAccessKey,
+      ...(environment.AWS_SESSION_TOKEN
+        ? { sessionToken: environment.AWS_SESSION_TOKEN }
+        : {}),
+    },
+  };
 }
 
 async function handleHealth(
@@ -441,6 +498,7 @@ async function shutdown(signal: string): Promise<void> {
   current.actionRuntime.stop();
   current.memoryProjector.stop();
   const healthServer = current.healthServer;
+  const artifactBlobStore = current.artifactBlobStore;
   const cleanupSteps = [
     ...(healthServer
       ? [
@@ -471,6 +529,15 @@ async function shutdown(signal: string): Promise<void> {
       message: "Mnemon memory backend shutdown failed",
       run: () => current.memoryBackend.close(),
     },
+    ...(artifactBlobStore
+      ? [
+          {
+            eventType: "artifact.storage_close_failed",
+            message: "Artifact object storage client shutdown failed",
+            run: () => Promise.resolve(artifactBlobStore.close()),
+          },
+        ]
+      : []),
     {
       eventType: "database.close_failed",
       message: "Worker database shutdown failed",

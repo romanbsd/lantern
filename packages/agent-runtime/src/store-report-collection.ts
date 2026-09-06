@@ -38,6 +38,7 @@ import {
   parseAppleAnalyticsAccountIdentity,
   storeReportCollectionCapability,
   type ApplicationConfiguration,
+  type ArtifactBlobStore,
   type StoreReportProvider,
 } from "@lantern/contracts";
 import {
@@ -221,6 +222,8 @@ export function registerStoreReportCollectionCapability(
   googlePlayTimeoutMs: number,
   googlePlayExportTimeoutMs: number,
   logger: LanternLogger,
+  blobStore?: ArtifactBlobStore,
+  maxObjectBytes?: number,
 ): void {
   const registry = new StoreReportCollectorRegistry();
   registry.register(appleAppStoreConnectProvider, (connection) => {
@@ -320,7 +323,10 @@ export function registerStoreReportCollectionCapability(
     storeReportCollectionCapability,
     createStoreReportCollectionHandler({
       connections: new PostgresIntegrationConnectionStore(database.sql),
-      measurements: new PostgresMeasurementStore(database.sql),
+      measurements: new PostgresMeasurementStore(database.sql, {
+        ...(blobStore ? { blobStore } : {}),
+        ...(maxObjectBytes === undefined ? {} : { maxObjectBytes }),
+      }),
       collectors: registry,
       loadConfiguration: async (applicationId) => {
         const rows = await database.sql<Array<{ configuration: unknown }>>`

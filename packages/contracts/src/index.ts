@@ -1,4 +1,5 @@
 export * from "./budgets.js";
+export * from "./artifacts.js";
 export * from "./campaigns.js";
 export * from "./common.js";
 export * from "./content-review.js";

@@ -35,7 +35,7 @@ license notice, and validation. Full notes live in
 | Product                                           | Intended slice                 | Status                                            |
 | ------------------------------------------------- | ------------------------------ | ------------------------------------------------- |
 | Paperclip (OpenSoul pin as distribution snapshot) | Control plane                  | Inspection/reference; fork deployment outstanding |
-| Garage or hosted S3/B2/Wasabi                     | M04-S05 artifacts              | Named; not started                                |
+| Garage or hosted S3/B2/Wasabi                     | M04-S05 artifacts              | S3 adapter implemented; live backend not selected |
 | DeepL / Google Cloud Translation                  | M07-S03 draft translation tool | Named; optional later                             |
 | Fastlane                                          | M08 Apple store boundary       | Named; pin at implementation                      |
 | AppTweak                                          | M08 ASO `source_claim`         | Named; not started                                |
@@ -53,6 +53,15 @@ license notice, and validation. Full notes live in
 | RevenueCat or Adapty                              | M16 subscription revenue       | Named; read-only later                            |
 
 ## Incorporated material
+
+### AWS SDK for JavaScript S3 client
+
+- Package: `@aws-sdk/client-s3` version `3.1127.0`, Apache-2.0.
+- Lantern files: `packages/adapters/src/s3-artifact-blob-store.ts`.
+- Use: official S3 protocol client only; Lantern owns application scoping,
+  content addressing, integrity verification, metadata authority, and policy.
+- Validation: adapter request/limit tests plus PostgreSQL artifact integration
+  tests; a real Garage or hosted-S3 smoke test remains pending.
 
 ### Marketing role-pack concepts
 
