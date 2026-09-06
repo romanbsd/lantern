@@ -51,6 +51,7 @@ export default defineConfig({
               "packages/db/src/campaign-store.ts",
               "packages/db/src/eve-fleet-store.ts",
               "packages/db/src/customer-voice-store.ts",
+              "packages/publishing/src/creative-variant-store.ts",
               "packages/memory/src/postgres-memory.ts",
               "packages/agent-runtime/src/pg-boss-transport.ts",
               // Mnemon's facade and PostgreSQL implementation are exercised by

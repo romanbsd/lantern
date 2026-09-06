@@ -613,6 +613,60 @@ export function DashboardSnapshotView({
       </section>
 
       <section
+        aria-labelledby="snapshot-creative-variants"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-creative-variants">Localized creative variants</h2>
+        {snapshot.creativeVariants.length === 0 ? (
+          <p role="status" className="dashboard-snapshot__empty">
+            No localized creative variants are available.
+          </p>
+        ) : (
+          <ol className="dashboard-snapshot__activity-list">
+            {snapshot.creativeVariants.map((variant) => {
+              const application = snapshot.applications.find(
+                (item) => item.id === variant.applicationId,
+              );
+              const outcomes = snapshot.creativeVariantOutcomes.filter(
+                (outcome) => outcome.variantId === variant.id,
+              );
+              return (
+                <li
+                  key={variant.id}
+                  className="dashboard-snapshot__activity-item"
+                >
+                  <header className="dashboard-snapshot__activity-header">
+                    <h3>
+                      {application?.name ?? variant.applicationId} ·{" "}
+                      {variant.locale}
+                    </h3>
+                    <p>
+                      <strong>{variant.status}</strong> · {variant.mode}
+                    </p>
+                  </header>
+                  <p>{variant.content.payload.title}</p>
+                  <p className="dashboard-snapshot__muted">
+                    Source {variant.sourceContentSha256.slice(0, 12)} · variant{" "}
+                    {variant.contentSha256.slice(0, 12)} · {outcomes.length}{" "}
+                    attributable outcome{outcomes.length === 1 ? "" : "s"}
+                    {variant.fallbackLocale
+                      ? ` · fallback ${variant.fallbackLocale}`
+                      : ""}
+                  </p>
+                  {outcomes.map((outcome) => (
+                    <p key={outcome.outcomeId}>
+                      {outcome.metric}: {outcome.value} · confidence{" "}
+                      {outcome.confidence}
+                    </p>
+                  ))}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
+
+      <section
         aria-labelledby="snapshot-publications"
         className="dashboard-snapshot__card"
       >
