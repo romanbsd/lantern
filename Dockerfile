@@ -47,7 +47,8 @@ RUN apt-get update \
 FROM node:26-trixie-slim AS server
 ENV NODE_ENV=production \
     LANTERN_HOST=0.0.0.0 \
-    LANTERN_PORT=3210
+    LANTERN_PORT=3210 \
+    PATH=/app/packages/runwisp/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 WORKDIR /app
 COPY --from=build --chown=node:node /workspace/node_modules ./node_modules
 COPY --from=build --chown=node:node /workspace/package.json ./package.json
@@ -76,18 +77,38 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:3212/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
 CMD ["node", "packages/agent-runtime/dist/worker.js"]
 
-FROM node:26-trixie-slim AS eve-marketing
+FROM node:26-trixie-slim AS runwisp
 ENV NODE_ENV=production \
-    NITRO_HOST=0.0.0.0 \
-    NITRO_PORT=20200
-WORKDIR /app/apps/eve-marketing-team/agents/director
-COPY --from=build --chown=node:node /workspace/node_modules /app/node_modules
-COPY --from=build --chown=node:node /workspace/package.json /app/package.json
-COPY --from=build --chown=node:node /workspace/packages /app/packages
-COPY --from=build --chown=node:node /workspace/apps/eve-marketing-team /app/apps/eve-marketing-team
-USER node
-EXPOSE 20200
-CMD ["node", ".output/server/index.mjs"]
+    LANTERN_ROOT=/opt/lantern/current \
+    RUNWISP_CONFIG=/etc/runwisp/runwisp.toml \
+    RUNWISP_DATA=/var/lib/runwisp \
+    RUNWISP_SOCKET=/run/lantern/runwisp.sock \
+    RUNWISP_HOST=127.0.0.1 \
+    RUNWISP_PORT=9477
+WORKDIR /opt/lantern/current
+COPY --from=build --chown=node:node /workspace/node_modules /opt/lantern/current/node_modules
+COPY --from=build --chown=node:node /workspace/package.json /opt/lantern/current/package.json
+COPY --from=build --chown=node:node /workspace/packages /opt/lantern/current/packages
+COPY --from=build --chown=node:node /workspace/apps/eve-marketing-team /opt/lantern/current/apps/eve-marketing-team
+COPY --from=build --chown=node:node --chmod=755 /workspace/scripts/start-eve-worker /opt/lantern/current/scripts/start-eve-worker
+COPY --chmod=755 deploy/docker/runwisp-entrypoint.sh /usr/local/bin/runwisp-entrypoint
+COPY deploy/runwisp/runwisp.toml /etc/runwisp/runwisp.toml
+COPY deploy/runwisp/eve-workers.seed.toml /etc/runwisp/eve-workers.seed.toml
+COPY deploy/runwisp/agent-hosts.seed.json /etc/runwisp/agent-hosts.seed.json
+COPY deploy/runwisp/roles.txt /etc/runwisp/roles.txt
+RUN mkdir -p /etc/runwisp/conf.d /etc/lantern/eve-workers \
+      /opt/lantern/current/var/eve-fleet /var/lib/runwisp /var/lib/lantern/eve-workflow \
+      /run/lantern \
+    && ln -sf /opt/lantern/current/packages/runwisp/node_modules/.bin/runwisp \
+      /usr/local/bin/runwisp \
+    && chown -R node:node /etc/runwisp /etc/lantern /var/lib/runwisp \
+      /var/lib/lantern /run/lantern /opt/lantern/current
+# Entrypoint starts as root so named volumes for Eve `.eve` state can be
+# chowned, then drops to `node` before exec'ing RunWisp.
+USER root
+HEALTHCHECK --interval=10s --timeout=3s --start-period=45s --retries=12 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:20200/eve/v1/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+ENTRYPOINT ["runwisp-entrypoint"]
 
 FROM node:26-trixie-slim AS cms
 ENV NODE_ENV=production \

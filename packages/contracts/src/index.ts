@@ -4,6 +4,7 @@ export * from "./common.js";
 export * from "./content-review.js";
 export * from "./customer-voice.js";
 export * from "./eve.js";
+export * from "./eve-fleet.js";
 export * from "./experiments.js";
 export * from "./ga4.js";
 export * from "./identifiers.js";

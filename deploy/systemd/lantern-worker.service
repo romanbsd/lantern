@@ -1,7 +1,7 @@
 [Unit]
 Description=Lantern autonomous company agent worker
-After=network-online.target postgresql.service lantern-eve-marketing.target
-Wants=network-online.target lantern-eve-marketing.target
+After=network-online.target postgresql.service lantern-runwisp.service
+Wants=network-online.target lantern-runwisp.service
 
 [Service]
 Type=simple

@@ -1,0 +1,260 @@
+import { Agent, fetch as undiciFetch, type Dispatcher } from "undici";
+import { z } from "zod";
+import type { EveFleetProcessState } from "@lantern/contracts";
+
+const TaskInstanceSchema = z.looseObject({
+  index: z.number().int().optional(),
+  status: z.string().optional(),
+  state: z.string().optional(),
+  exitCode: z.number().int().nullable().optional(),
+  lastExitCode: z.number().int().nullable().optional(),
+});
+
+const TaskResponseSchema = z.looseObject({
+  name: z.string(),
+  kind: z.enum(["task", "service"]).optional(),
+  description: z.string().optional(),
+  group: z.string().optional(),
+  autostart: z.boolean().optional(),
+  status: z.string().optional(),
+  state: z.string().optional(),
+  instances: z.array(TaskInstanceSchema).nullable().optional(),
+  lastRun: z
+    .looseObject({
+      id: z.string().optional(),
+      status: z.string().optional(),
+      exitCode: z.number().int().nullable().optional(),
+      endReason: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
+});
+
+const TasksResponseSchema = z.looseObject({
+  items: z.array(TaskResponseSchema).nullable(),
+});
+
+const RunsListSchema = z.looseObject({
+  items: z
+    .array(
+      z.looseObject({
+        id: z.string(),
+        task: z.string().optional(),
+        status: z.string().optional(),
+        exitCode: z.number().int().nullable().optional(),
+        startAt: z.string().optional(),
+        endAt: z.string().nullable().optional(),
+      }),
+    )
+    .nullable()
+    .optional(),
+});
+
+export type RunWispTaskSnapshot = z.infer<typeof TaskResponseSchema>;
+export type RunWispRunSnapshot = {
+  id: string;
+  task?: string;
+  status?: string;
+  exitCode?: number | null;
+  startAt?: string;
+  endAt?: string | null;
+};
+
+export class RunWispClientError extends Error {
+  override readonly name = "RunWispClientError";
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+
+export type RunWispClientOptions = {
+  /** Absolute path to RunWisp control socket. */
+  socketPath: string;
+  fetchImpl?: typeof undiciFetch;
+  dispatcher?: Dispatcher;
+};
+
+/**
+ * Typed wrapper around RunWisp 0.16 REST API over the local Unix control socket.
+ * Socket requests are authenticated by SO_PEERCRED (same UID) — no password.
+ */
+export class RunWispUnixClient {
+  private readonly dispatcher: Dispatcher;
+  private readonly fetchImpl: typeof undiciFetch;
+
+  constructor(private readonly options: RunWispClientOptions) {
+    this.dispatcher =
+      options.dispatcher ??
+      new Agent({ connect: { socketPath: options.socketPath } });
+    this.fetchImpl = options.fetchImpl ?? undiciFetch;
+  }
+
+  async listTasks(): Promise<readonly RunWispTaskSnapshot[]> {
+    const body = TasksResponseSchema.parse(
+      await this.requestJson("GET", "/api/tasks"),
+    );
+    return body.items ?? [];
+  }
+
+  async getTask(name: string): Promise<RunWispTaskSnapshot | null> {
+    try {
+      return TaskResponseSchema.parse(
+        await this.requestJson("GET", `/api/tasks/${encodeURIComponent(name)}`),
+      );
+    } catch (error) {
+      if (error instanceof RunWispClientError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async restartTask(name: string): Promise<void> {
+    await this.requestJson(
+      "POST",
+      `/api/tasks/${encodeURIComponent(name)}/restart`,
+    );
+  }
+
+  async stopTask(name: string): Promise<void> {
+    await this.requestJson(
+      "POST",
+      `/api/tasks/${encodeURIComponent(name)}/stop`,
+    );
+  }
+
+  async startTask(name: string): Promise<void> {
+    // Services use restart to bring an autostart=false or stopped instance up.
+    await this.restartTask(name);
+  }
+
+  async reload(): Promise<void> {
+    await this.requestJson("POST", "/api/daemon/reload");
+  }
+
+  async listRuns(taskName: string): Promise<readonly RunWispRunSnapshot[]> {
+    const body = RunsListSchema.parse(
+      await this.requestJson(
+        "GET",
+        `/api/tasks/${encodeURIComponent(taskName)}/runs`,
+      ),
+    );
+    return (body.items ?? []).map((item) => ({
+      id: item.id,
+      ...(item.task !== undefined ? { task: item.task } : {}),
+      ...(item.status !== undefined ? { status: item.status } : {}),
+      ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
+      ...(item.startAt !== undefined ? { startAt: item.startAt } : {}),
+      ...(item.endAt !== undefined ? { endAt: item.endAt } : {}),
+    }));
+  }
+
+  /** Most recent run for a task (last list entry; API append order). */
+  async latestRun(taskName: string): Promise<RunWispRunSnapshot | null> {
+    const runs = await this.listRuns(taskName);
+    return runs.at(-1) ?? null;
+  }
+
+  async *streamRunLog(
+    runId: string,
+    signal?: AbortSignal,
+  ): AsyncGenerator<string, void, void> {
+    const response = await this.fetchImpl(
+      `http://runwisp.local/api/runs/${encodeURIComponent(runId)}/log/stream`,
+      {
+        method: "GET",
+        dispatcher: this.dispatcher,
+        ...(signal !== undefined ? { signal } : {}),
+      },
+    );
+    if (!response.ok || !response.body) {
+      throw new RunWispClientError(
+        `RunWisp log stream failed with status ${String(response.status)}`,
+        response.status,
+      );
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      for (;;) {
+        const result: { done: boolean; value?: Uint8Array } =
+          await reader.read();
+        if (result.done) break;
+        const chunk = result.value;
+        if (!(chunk instanceof Uint8Array)) continue;
+        buffer += decoder.decode(chunk, { stream: true });
+        const chunks = buffer.split("\n\n");
+        buffer = chunks.pop() ?? "";
+        for (const part of chunks) {
+          const dataLines = part
+            .split("\n")
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice("data:".length).trimStart());
+          if (dataLines.length > 0) yield dataLines.join("\n");
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  processStateFor(task: RunWispTaskSnapshot | null): EveFleetProcessState {
+    if (!task) return "absent";
+    const raw = (
+      task.state ??
+      task.status ??
+      task.instances?.[0]?.state ??
+      task.instances?.[0]?.status ??
+      ""
+    ).toLowerCase();
+    if (raw.includes("fatal")) return "fatal";
+    if (raw.includes("restart")) return "restarting";
+    if (raw.includes("run") || raw.includes("up") || raw.includes("active")) {
+      return "running";
+    }
+    if (raw.includes("stop") || raw.includes("exited")) return "stopped";
+    return "unknown";
+  }
+
+  lastExitCode(task: RunWispTaskSnapshot | null): number | null {
+    if (!task) return null;
+    return (
+      task.lastRun?.exitCode ??
+      task.instances?.[0]?.lastExitCode ??
+      task.instances?.[0]?.exitCode ??
+      null
+    );
+  }
+
+  private async requestJson(method: string, path: string): Promise<unknown> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`http://runwisp.local${path}`, {
+        method,
+        dispatcher: this.dispatcher,
+        headers: { accept: "application/json" },
+      });
+    } catch (error) {
+      throw new RunWispClientError(
+        `RunWisp supervisor unreachable at ${this.options.socketPath}: ${
+          error instanceof Error ? error.message : "unknown error"
+        }`,
+      );
+    }
+    if (!response.ok) {
+      const text = await response.text();
+      throw new RunWispClientError(
+        `RunWisp ${method} ${path} failed: ${text.slice(0, 500)}`,
+        response.status,
+      );
+    }
+    if (response.status === 204) return null;
+    const text = await response.text();
+    if (!text) return null;
+    return JSON.parse(text) as unknown;
+  }
+}

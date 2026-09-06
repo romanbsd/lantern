@@ -2637,3 +2637,53 @@ export const campaignTemplateInstantiations = pgTable(
     }).onDelete("restrict"),
   ],
 );
+
+/**
+ * Platform-scoped Eve worker fleet desired state (host infrastructure).
+ * Not application product data — Payload is a view/command relay only.
+ */
+export const eveFleetAgents = pgTable(
+  "eve_fleet_agents",
+  {
+    key: text("key").primaryKey(),
+    name: text("name").notNull(),
+    description: text("description"),
+    enabled: boolean("enabled").notNull().default(true),
+    workerPath: text("worker_path").notNull(),
+    port: integer("port").notNull(),
+    runtimeProfile: text("runtime_profile"),
+    xmppEnabled: boolean("xmpp_enabled").notNull().default(false),
+    xmppJid: text("xmpp_jid"),
+    desiredRevision: bigint("desired_revision", { mode: "number" })
+      .notNull()
+      .default(1),
+    appliedRevision: bigint("applied_revision", { mode: "number" }),
+    lastReconcileAt: timestamp("last_reconcile_at", { withTimezone: true }),
+    lastReconcileStatus: text("last_reconcile_status"),
+    lastReconcileError: text("last_reconcile_error"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("eve_fleet_agents_port_unique").on(table.port),
+    check("eve_fleet_agents_key", sql`${table.key} ~ '^[a-z][a-z0-9-]*$'`),
+    check(
+      "eve_fleet_agents_name",
+      sql`length(${table.name}) > 0 AND length(${table.name}) <= 200`,
+    ),
+    check(
+      "eve_fleet_agents_desired_revision",
+      sql`${table.desiredRevision} > 0`,
+    ),
+    check(
+      "eve_fleet_agents_reconcile_status",
+      sql`${table.lastReconcileStatus} IS NULL OR ${table.lastReconcileStatus} IN ('pending', 'applied', 'failed')`,
+    ),
+    index("eve_fleet_agents_enabled_idx").on(table.enabled),
+  ],
+);

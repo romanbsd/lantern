@@ -1,7 +1,0 @@
-[Unit]
-Description=Lantern Eve marketing team
-Requires=lantern-eve-marketing@director.service lantern-eve-marketing@researcher.service lantern-eve-marketing@growth-analyst.service lantern-eve-marketing@aso-release-manager.service lantern-eve-marketing@content-strategist.service lantern-eve-marketing@creative-producer.service lantern-eve-marketing@quality-compliance-editor.service lantern-eve-marketing@lifecycle-manager.service
-After=lantern-eve-marketing@director.service lantern-eve-marketing@researcher.service lantern-eve-marketing@growth-analyst.service lantern-eve-marketing@aso-release-manager.service lantern-eve-marketing@content-strategist.service lantern-eve-marketing@creative-producer.service lantern-eve-marketing@quality-compliance-editor.service lantern-eve-marketing@lifecycle-manager.service
-
-[Install]
-WantedBy=multi-user.target

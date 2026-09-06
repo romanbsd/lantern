@@ -20,11 +20,33 @@ not required unless requested.
   never promote them into the domain.
 - PostgreSQL is authoritative operational state. Payload is a dashboard and
   command relay; Mnemon is derived, rebuildable memory.
+- Eve worker **desired state** lives in Lantern PostgreSQL (`eve_fleet_agents`).
+  RunWisp owns process lifecycle. Eve owns session/turn execution. Payload
+  Agents UI only views and relays commands — never treat Payload as fleet SoT.
 - Route every mutation entry point through one domain/application service. Do
   not duplicate validation, policy, persistence, or audit logic in HTTP, Payload,
   workers, or adapters.
 - Keep runtime services container-neutral. Support native Linux + systemd as
   the MVP deployment; Docker remains optional packaging.
+
+## Eve fleet (RunWisp)
+
+- One host systemd unit: `lantern-runwisp.service`. Do **not** add per-worker
+  systemd or Compose services for Eve roles.
+- First fleet keys: `director`, `researcher`, `growth-analyst`,
+  `aso-release-manager`, `content-strategist`, `creative-producer`,
+  `quality-compliance-editor`, `lifecycle-manager` on ports `20200`–`20207`.
+  Service name is always derived as `eve-<key>` server-side.
+- Talk to RunWisp over Unix socket `/run/lantern/runwisp.sock` as the same UID
+  (`User=lantern`). Eve worker HTTP stays on `127.0.0.1:<port>` — Eve cannot
+  bind a Unix socket.
+- Mutations: `OperatorCommandService` agent.* commands → optional reconcile
+  under advisory lock → deterministic TOML + `agent-hosts.json` /
+  `endpoints.json`. Never interpolate secrets into generated config.
+- Recovery CLI only: `eve-fleet` (`validate|sync|doctor|health|status|logs`).
+  No second control plane / hand-maintained `fleet.toml`.
+- Operator docs: [docs/eve-fleet-operations.md](docs/eve-fleet-operations.md),
+  [docs/eve-self-hosting-notes.md](docs/eve-self-hosting-notes.md).
 
 ## Non-negotiable invariants
 

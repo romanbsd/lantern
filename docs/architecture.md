@@ -45,7 +45,7 @@ flowchart LR
   pg --> boss[pg-boss queue]
   boss --> worker[Lantern worker]
 
-  worker --> eve[eve agent host<br/>future M06-S01a]
+  worker --> eve[Eve marketing roles<br/>RunWisp-supervised]
   worker --> openai[OpenAI Responses API<br/>current bounded executor]
   eve --> openai
   worker --> pagespeed[PageSpeed Insights API]
@@ -58,10 +58,18 @@ flowchart LR
   adapters -. future .-> channels[Stores / lifecycle / social / ads]
   worker --> pg
   dashboard -->|read-only operational projection| pg
+  dashboard -->|Agents UI commands| api
+  api -->|reconcile| runwisp[RunWisp daemon<br/>Unix socket]
+  runwisp --> eve
   dashboard --> payload
   cms --> payload[(Payload PostgreSQL)]
   eve -. transport-neutral exports later .-> xmpp[XMPP Agent Gateway bridge]
 ```
+
+Eve desired state lives in Lantern PostgreSQL (`eve_fleet_agents`). One host
+unit `lantern-runwisp.service` supervises the eight marketing roles; Payload
+Agents views only relay operator commands. See
+[eve-fleet-operations.md](eve-fleet-operations.md).
 
 The Compose deployment runs `gateway`, `server`, `worker`, `migrate`, `cms`, and
 two PostgreSQL services. Nginx redirects the operator root to Payload's
@@ -80,6 +88,9 @@ approval and external-action queues, experiment/content delivery, evidence and
 memory counts, projector backlog/dead letters, and recent audit activity. This
 is a query projection only: Payload does not copy these
 facts into collections and its database never becomes an execution ledger.
+The Agents fleet views (`/admin/agents`) follow the same rule: they read and
+command Lantern `eve_fleet_agents` / RunWisp state; they do not persist fleet
+desired state in Payload collections.
 
 ```mermaid
 flowchart LR

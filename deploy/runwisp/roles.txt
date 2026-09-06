@@ -1,0 +1,8 @@
+director
+researcher
+growth-analyst
+aso-release-manager
+content-strategist
+creative-producer
+quality-compliance-editor
+lifecycle-manager

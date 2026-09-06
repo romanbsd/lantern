@@ -6,58 +6,47 @@ x-logging: &lantern-logging
     max-size: ${LANTERN_LOG_MAX_SIZE:-20m}
     max-file: ${LANTERN_LOG_MAX_FILES:-5}
 
-x-eve-marketing: &eve-marketing
-  build:
-    context: .
-    target: eve-marketing
-  environment: &eve-marketing-environment
-    OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY}
-    LANTERN_OPENAI_MODEL: ${LANTERN_OPENAI_MODEL:-gpt-5-mini}
-    LANTERN_OPENAI_LARGE_MODEL: ${LANTERN_OPENAI_LARGE_MODEL:-gpt-5.5}
-    LANTERN_OPENAI_MAX_OUTPUT_TOKENS: ${LANTERN_OPENAI_MAX_OUTPUT_TOKENS:-4000}
-    LANTERN_EVE_MODEL_CONTEXT_WINDOW_TOKENS: ${LANTERN_EVE_MODEL_CONTEXT_WINDOW_TOKENS:-400000}
-    LANTERN_EVE_MAX_INPUT_TOKENS: ${LANTERN_EVE_MAX_INPUT_TOKENS:-100000}
-    LANTERN_EVE_SESSION_TIMEOUT_MS: ${LANTERN_EVE_SESSION_TIMEOUT_MS:-900000}
-    LANTERN_EVE_MAX_TOKEN_COST_USD: ${LANTERN_EVE_MAX_TOKEN_COST_USD:-2}
-    NITRO_HOST: 0.0.0.0
-    NITRO_PORT: 20200
-  init: true
-  read_only: true
-  tmpfs: [/tmp]
-  security_opt: [no-new-privileges:true]
-  cap_drop: [ALL]
+x-postgres: &postgres
+  image: postgres:18-alpine
+  command:
+    - postgres
+    - -c
+    - log_connections=on
+    - -c
+    - log_disconnections=on
+    - -c
+    - log_lock_waits=on
+    - -c
+    - log_min_duration_statement=1000
   restart: unless-stopped
   networks: [backend]
   logging: *lantern-logging
-  healthcheck:
-    test:
-      [
-        "CMD",
-        "node",
-        "-e",
-        "fetch('http://127.0.0.1:20200/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
-      ]
-    interval: 10s
-    timeout: 3s
-    retries: 12
+
+x-eve-fleet-paths: &eve-fleet-paths
+  LANTERN_ROOT: /opt/lantern/current
+  LANTERN_RUNWISP_SOCKET: /run/lantern/runwisp.sock
+  LANTERN_EVE_START_WORKER: /opt/lantern/current/scripts/start-eve-worker
+  LANTERN_EVE_FLEET_ENV_FILE: /etc/lantern/eve-fleet.env
+  LANTERN_EVE_WORKER_SECRETS_DIR: /etc/lantern/eve-workers
+  LANTERN_EVE_WORKERS_TOML: /etc/runwisp/conf.d/eve-workers.toml
+  LANTERN_EVE_ENDPOINTS_JSON: /opt/lantern/current/var/eve-fleet/endpoints.json
+  LANTERN_EVE_AGENT_HOSTS_JSON_FILE: /opt/lantern/current/var/eve-fleet/agent-hosts.json
+  RUNWISP_CONFIG: /etc/runwisp/runwisp.toml
+
+x-eve-fleet-volumes: &eve-fleet-volumes
+  - runwisp-runtime:/run/lantern
+  - runwisp-data:/var/lib/runwisp
+  - runwisp-conf:/etc/runwisp/conf.d
+  - eve-fleet-var:/opt/lantern/current/var/eve-fleet
+  - eve-lantern-etc:/etc/lantern
 
 services:
   lantern-db:
-    image: postgres:18-alpine
+    <<: *postgres
     environment:
       POSTGRES_DB: lantern
       POSTGRES_USER: lantern_migrator
       POSTGRES_PASSWORD: ${LANTERN_MIGRATOR_DB_PASSWORD:?Set LANTERN_MIGRATOR_DB_PASSWORD}
-    command:
-      - postgres
-      - -c
-      - log_connections=on
-      - -c
-      - log_disconnections=on
-      - -c
-      - log_lock_waits=on
-      - -c
-      - log_min_duration_statement=1000
     volumes:
       - lantern-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -65,26 +54,13 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    restart: unless-stopped
-    networks: [backend]
-    logging: *lantern-logging
 
   payload-db:
-    image: postgres:18-alpine
+    <<: *postgres
     environment:
       POSTGRES_DB: lantern_payload
       POSTGRES_USER: lantern_payload
       POSTGRES_PASSWORD: ${PAYLOAD_DB_PASSWORD:?Set PAYLOAD_DB_PASSWORD}
-    command:
-      - postgres
-      - -c
-      - log_connections=on
-      - -c
-      - log_disconnections=on
-      - -c
-      - log_lock_waits=on
-      - -c
-      - log_min_duration_statement=1000
     volumes:
       - payload-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -92,9 +68,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    restart: unless-stopped
-    networks: [backend]
-    logging: *lantern-logging
 
   migrate:
     build:
@@ -127,11 +100,60 @@ services:
     networks: [backend]
     logging: *lantern-logging
 
+  runwisp:
+    build:
+      context: .
+      target: runwisp
+    environment:
+      <<: *eve-fleet-paths
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY}
+      LANTERN_OPENAI_MODEL: ${LANTERN_OPENAI_MODEL:-gpt-5-mini}
+      LANTERN_OPENAI_LARGE_MODEL: ${LANTERN_OPENAI_LARGE_MODEL:-gpt-5.5}
+      LANTERN_OPENAI_MAX_OUTPUT_TOKENS: ${LANTERN_OPENAI_MAX_OUTPUT_TOKENS:-4000}
+      LANTERN_EVE_MODEL_CONTEXT_WINDOW_TOKENS: ${LANTERN_EVE_MODEL_CONTEXT_WINDOW_TOKENS:-400000}
+      LANTERN_EVE_MAX_INPUT_TOKENS: ${LANTERN_EVE_MAX_INPUT_TOKENS:-100000}
+      LANTERN_EVE_SESSION_TIMEOUT_MS: ${LANTERN_EVE_SESSION_TIMEOUT_MS:-900000}
+      LANTERN_EVE_MAX_TOKEN_COST_USD: ${LANTERN_EVE_MAX_TOKEN_COST_USD:-2}
+    volumes:
+      - runwisp-runtime:/run/lantern
+      - runwisp-data:/var/lib/runwisp
+      - runwisp-conf:/etc/runwisp/conf.d
+      - eve-fleet-var:/opt/lantern/current/var/eve-fleet
+      - eve-lantern-etc:/etc/lantern
+      - eve-workflow-data:/var/lib/lantern/eve-workflow
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    networks: [backend]
+    logging: *lantern-logging
+
+  eve-fleet-sync:
+    build:
+      context: .
+      target: server
+    environment:
+      <<: *eve-fleet-paths
+      LANTERN_DATABASE_URL: postgresql://lantern_api:${LANTERN_API_DB_PASSWORD}@lantern-db:5432/lantern
+    command: ["node", "packages/eve-fleet/dist/cli.js", "sync"]
+    volumes: *eve-fleet-volumes
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+      runwisp:
+        condition: service_healthy
+    restart: "no"
+    networks: [backend]
+    logging: *lantern-logging
+
   server:
     build:
       context: .
       target: server
     environment:
+      <<: *eve-fleet-paths
       NODE_ENV: ${NODE_ENV:-development}
       DATABASE_URL: postgresql://lantern_api:${LANTERN_API_DB_PASSWORD}@lantern-db:5432/lantern
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
@@ -153,8 +175,11 @@ services:
       LANTERN_AUDIT_RETENTION_DAYS: ${LANTERN_AUDIT_RETENTION_DAYS:-180}
       PAYLOAD_SERVER_URL: http://cms:3211
       PAYLOAD_API_KEY: ${PAYLOAD_API_KEY:-}
+    volumes: *eve-fleet-volumes
     depends_on:
       provision:
+        condition: service_completed_successfully
+      eve-fleet-sync:
         condition: service_completed_successfully
     init: true
     read_only: true
@@ -169,7 +194,10 @@ services:
     build:
       context: .
       target: worker
+    # Share RunWisp's network namespace so Eve loopback ports 20200–20207 are reachable.
+    network_mode: "service:runwisp"
     environment:
+      <<: *eve-fleet-paths
       NODE_ENV: ${NODE_ENV:-development}
       DATABASE_URL: postgresql://lantern_worker:${LANTERN_WORKER_DB_PASSWORD}@lantern-db:5432/lantern
       LANTERN_PAGESPEED_API_KEY: ${LANTERN_PAGESPEED_API_KEY:-}
@@ -195,7 +223,6 @@ services:
       LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS: ${LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS:?Set LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS}
       LANTERN_OPENAI_MAX_OUTPUT_TOKENS: ${LANTERN_OPENAI_MAX_OUTPUT_TOKENS:-4000}
       LANTERN_MARKETING_AGENT_BACKEND: ${LANTERN_MARKETING_AGENT_BACKEND:-eve}
-      LANTERN_EVE_AGENT_HOSTS_JSON: '{"director":"http://eve-director:20200","researcher":"http://eve-researcher:20200","growth-analyst":"http://eve-growth-analyst:20200","aso-release-manager":"http://eve-aso-release-manager:20200","content-strategist":"http://eve-content-strategist:20200","creative-producer":"http://eve-creative-producer:20200","quality-compliance-editor":"http://eve-quality-compliance-editor:20200","lifecycle-manager":"http://eve-lifecycle-manager:20200"}'
       LANTERN_EXTERNAL_ACTION_POLL_MS: ${LANTERN_EXTERNAL_ACTION_POLL_MS:-2000}
       LANTERN_EXTERNAL_ACTION_LEASE_MS: ${LANTERN_EXTERNAL_ACTION_LEASE_MS:-60000}
       LANTERN_EXTERNAL_ACTION_TIMEOUT_MS: ${LANTERN_EXTERNAL_ACTION_TIMEOUT_MS:-30000}
@@ -212,24 +239,12 @@ services:
       LANTERN_AUDIT_RETENTION_DAYS: ${LANTERN_AUDIT_RETENTION_DAYS:-180}
       LANTERN_WORKER_HEALTH_HOST: 0.0.0.0
       LANTERN_WORKER_HEALTH_PORT: 3212
+    volumes:
+      - eve-fleet-var:/opt/lantern/current/var/eve-fleet:ro
     depends_on:
-      provision:
+      eve-fleet-sync:
         condition: service_completed_successfully
-      eve-director:
-        condition: service_healthy
-      eve-researcher:
-        condition: service_healthy
-      eve-growth-analyst:
-        condition: service_healthy
-      eve-aso-release-manager:
-        condition: service_healthy
-      eve-content-strategist:
-        condition: service_healthy
-      eve-creative-producer:
-        condition: service_healthy
-      eve-quality-compliance-editor:
-        condition: service_healthy
-      eve-lifecycle-manager:
+      runwisp:
         condition: service_healthy
     init: true
     read_only: true
@@ -237,64 +252,7 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     restart: unless-stopped
-    networks: [backend]
     logging: *lantern-logging
-
-  eve-director:
-    <<: *eve-marketing
-    working_dir: /app/apps/eve-marketing-team/agents/director
-    command: ["node", ".output/server/index.mjs"]
-    volumes:
-      - eve-director-data:/app/apps/eve-marketing-team/agents/director/.eve/.workflow-data
-
-  eve-researcher:
-    <<: *eve-marketing
-    working_dir: /app/apps/eve-marketing-team/agents/researcher
-    command: ["node", ".output/server/index.mjs"]
-    volumes:
-      - eve-researcher-data:/app/apps/eve-marketing-team/agents/researcher/.eve/.workflow-data
-
-  eve-growth-analyst:
-    <<: *eve-marketing
-    working_dir: /app/apps/eve-marketing-team/agents/growth-analyst
-    command: ["node", ".output/server/index.mjs"]
-    volumes:
-      - eve-growth-analyst-data:/app/apps/eve-marketing-team/agents/growth-analyst/.eve/.workflow-data
-
-  eve-aso-release-manager:
-    <<: *eve-marketing
-    working_dir: /app/apps/eve-marketing-team/agents/aso-release-manager
-    command: ["node", ".output/server/index.mjs"]
-    volumes:
-      - eve-aso-release-manager-data:/app/apps/eve-marketing-team/agents/aso-release-manager/.eve/.workflow-data
-
-  eve-content-strategist:
-    <<: *eve-marketing
-    working_dir: /app/apps/eve-marketing-team/agents/content-strategist
-    command: ["node", ".output/server/index.mjs"]
-    volumes:
-      - eve-content-strategist-data:/app/apps/eve-marketing-team/agents/content-strategist/.eve/.workflow-data
-
-  eve-creative-producer:
-    <<: *eve-marketing
-    working_dir: /app/apps/eve-marketing-team/agents/creative-producer
-    command: ["node", ".output/server/index.mjs"]
-    volumes:
-      - eve-creative-producer-data:/app/apps/eve-marketing-team/agents/creative-producer/.eve/.workflow-data
-
-  eve-quality-compliance-editor:
-    <<: *eve-marketing
-    working_dir: /app/apps/eve-marketing-team/agents/quality-compliance-editor
-    command: ["node", ".output/server/index.mjs"]
-    volumes:
-      - eve-quality-compliance-editor-data:/app/apps/eve-marketing-team/agents/quality-compliance-editor/.eve/.workflow-data
-
-  eve-lifecycle-manager:
-    <<: *eve-marketing
-    working_dir: /app/apps/eve-marketing-team/agents/lifecycle-manager
-    command: ["node", ".output/server/index.mjs"]
-    volumes:
-      - eve-lifecycle-manager-data:/app/apps/eve-marketing-team/agents/lifecycle-manager/.eve/.workflow-data
 
   queue-init:
     build:
@@ -366,14 +324,12 @@ services:
 volumes:
   lantern-db-data:
   payload-db-data:
-  eve-director-data:
-  eve-researcher-data:
-  eve-growth-analyst-data:
-  eve-aso-release-manager-data:
-  eve-content-strategist-data:
-  eve-creative-producer-data:
-  eve-quality-compliance-editor-data:
-  eve-lifecycle-manager-data:
+  runwisp-runtime:
+  runwisp-data:
+  runwisp-conf:
+  eve-fleet-var:
+  eve-lantern-etc:
+  eve-workflow-data:
 
 networks:
   backend:

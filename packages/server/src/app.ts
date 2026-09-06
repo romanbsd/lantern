@@ -23,6 +23,7 @@ import {
   PostgresScheduleStore,
   PostgresCustomerVoiceStore,
   PostgresCampaignStore,
+  PostgresEveFleetStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
@@ -33,6 +34,7 @@ import {
   type OpportunityPlanningStore,
   type RunScheduleStore,
   type CampaignStore,
+  type EveFleetStore,
 } from "@lantern/db";
 import {
   PayloadDraftService,
@@ -40,6 +42,11 @@ import {
   PostgresPayloadDraftRepository,
   PostgresPayloadPublicationRepository,
 } from "@lantern/publishing";
+import {
+  defaultEveFleetReconcilePaths,
+  RunWispUnixClient,
+  type EveFleetReconcilePaths,
+} from "@lantern/runwisp";
 import type { AuthSession, LanternAuth } from "./auth.js";
 import { createAuthHandler, resolveSession } from "./auth.js";
 import {
@@ -65,6 +72,8 @@ import type { ExternalActionCommandStore } from "./operator-command-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-service.js";
 import type { CustomerVoicePrivacyCommands } from "./operator-command-service.js";
 import { createPayloadCommandsRouter } from "./routes/payload-commands.js";
+import { createPayloadAgentsRouter } from "./routes/payload-agents.js";
+import { EveFleetService } from "./eve-fleet-service.js";
 import { createLifecycleRouter } from "./routes/lifecycle.js";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
 import { createOpenSoulTasksRouter } from "./routes/opensoul-tasks.js";
@@ -111,6 +120,9 @@ export function createApp(options: {
   >;
   payloadPublicUrl?: string;
   trustedOrigins: readonly string[];
+  eveFleetStore?: EveFleetStore;
+  eveFleetReconcilePaths?: EveFleetReconcilePaths;
+  runwispSocketPath?: string;
 }): Express {
   const app = express();
   const logger =
@@ -203,6 +215,20 @@ export function createApp(options: {
     logger,
     service: "lantern-server",
   });
+  const eveFleetStore =
+    options.eveFleetStore ?? new PostgresEveFleetStore(options.database.sql);
+  const runwisp = new RunWispUnixClient({
+    socketPath:
+      options.runwispSocketPath ??
+      process.env.LANTERN_RUNWISP_SOCKET ??
+      "/run/lantern/runwisp.sock",
+  });
+  const eveFleet = new EveFleetService({
+    store: eveFleetStore,
+    runwisp,
+    paths: options.eveFleetReconcilePaths ?? defaultEveFleetReconcilePaths(),
+    audit: recordAudit,
+  });
   const commands = new OperatorCommandService(
     applicationStore,
     assetApprovalStore,
@@ -218,6 +244,7 @@ export function createApp(options: {
     campaignStore,
     payloadDraftService,
     payloadPublicationService,
+    eveFleet,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -227,6 +254,19 @@ export function createApp(options: {
         secrets: options.payloadCommandSecrets,
         serviceId: options.payloadServiceId ?? "payload-cms",
         commands,
+        logger,
+      }),
+    );
+    app.use(
+      "/internal/payload/agents",
+      createPayloadAgentsRouter({
+        secrets: options.payloadCommandSecrets,
+        serviceId: options.payloadServiceId ?? "payload-cms",
+        fleet: eveFleet,
+        sql: options.database.sql as unknown as Parameters<
+          typeof createPayloadAgentsRouter
+        >[0]["sql"],
+        runwisp,
         logger,
       }),
     );

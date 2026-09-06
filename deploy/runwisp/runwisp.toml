@@ -1,0 +1,12 @@
+# Lantern-owned RunWisp root config.
+# Generated Eve worker services live in conf.d/eve-workers.toml (do not edit by hand).
+
+[daemon]
+include = ["/etc/runwisp/conf.d/*.toml"]
+shutdown_timeout = "40s"
+
+[defaults]
+log_max_size = "100mb"
+log_on_full = "drop_old"
+keep_runs = 100
+keep_for = "14d"

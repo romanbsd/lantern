@@ -16,6 +16,8 @@ packages/models/tsconfig.json
 packages/product-policies/tsconfig.json
 packages/publishing/tsconfig.json
 packages/agent-runtime/tsconfig.json
+packages/runwisp/tsconfig.json
+packages/eve-fleet/tsconfig.json
 packages/server/tsconfig.json
 "
 
@@ -29,6 +31,8 @@ node packages/company-model/scripts/generate.mjs --check
 for project in $typescript_projects; do
   ./node_modules/.bin/tsc -p "$project"
 done
+
+node "$repository_root/scripts/render-eve-fleet-seed.mjs"
 
 "$repository_root/scripts/eve-marketing-team.sh" build
 
