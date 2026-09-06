@@ -67,6 +67,13 @@ import {
   AssetReviewRequestSchema,
   type AssetReview,
   type AssetReviewRequest,
+  CreateCampaignRequestSchema,
+  CampaignStatusRequestSchema,
+  CampaignDeliverableLinkRequestSchema,
+  type Campaign,
+  type CreateCampaignRequest,
+  type CampaignStatusRequest,
+  type CampaignDeliverableLinkRequest,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -84,6 +91,7 @@ import {
   type RunScheduleStore,
   type CustomerVoicePrivacyResult,
   type OpportunityPlanningStore,
+  type CampaignStore,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
@@ -143,6 +151,7 @@ export class OperatorCommandService {
     private readonly customerVoicePrivacy?: CustomerVoicePrivacyCommands,
     private readonly opportunityPlanning?: OpportunityPlanningStore,
     private readonly assetReviews?: AssetReviewStore,
+    private readonly campaigns?: CampaignStore,
   ) {}
 
   async execute(
@@ -390,6 +399,94 @@ export class OperatorCommandService {
     return disposition;
   }
 
+  async createCampaign(
+    applicationId: string,
+    rawInput: CreateCampaignRequest,
+    actorId: string,
+  ): Promise<Campaign> {
+    const input = CreateCampaignRequestSchema.parse(rawInput);
+    const campaign = await this.campaignStore().create(
+      ApplicationIdSchema.parse(applicationId),
+      input,
+      { id: actorId },
+    );
+    await this.audit({
+      eventType: "campaign.created",
+      message: "Campaign plan created",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        campaignId: campaign.id,
+        deliverableCount: campaign.deliverables.length,
+        requestId: input.requestId,
+      },
+    });
+    return campaign;
+  }
+
+  async transitionCampaign(
+    applicationId: string,
+    campaignId: string,
+    rawInput: CampaignStatusRequest,
+    actorId: string,
+  ): Promise<Campaign> {
+    const input = CampaignStatusRequestSchema.parse(rawInput);
+    const campaign = await this.campaignStore().transition(
+      ApplicationIdSchema.parse(applicationId),
+      campaignId,
+      input,
+      { id: actorId },
+    );
+    await this.audit({
+      eventType: "campaign.status_changed",
+      message: "Campaign status changed",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        campaignId,
+        requestId: input.requestId,
+        status: campaign.status,
+        version: campaign.version,
+      },
+    });
+    return campaign;
+  }
+
+  async linkCampaignDeliverable(
+    applicationId: string,
+    campaignId: string,
+    deliverableId: string,
+    rawInput: CampaignDeliverableLinkRequest,
+    actorId: string,
+  ): Promise<Campaign> {
+    const input = CampaignDeliverableLinkRequestSchema.parse(rawInput);
+    const campaign = await this.campaignStore().linkDeliverable(
+      ApplicationIdSchema.parse(applicationId),
+      campaignId,
+      deliverableId,
+      input,
+      { id: actorId },
+    );
+    const deliverable = campaign.deliverables.find(
+      (item) => item.id === deliverableId,
+    );
+    await this.audit({
+      eventType: "campaign.deliverable_linked",
+      message: "Campaign deliverable provenance links changed",
+      applicationId,
+      runId: input.runId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        assetId: input.assetId,
+        campaignId,
+        deliverableId,
+        readiness: deliverable?.readiness.state,
+        requestId: input.requestId,
+      },
+    });
+    return campaign;
+  }
+
   async createSchedule(
     applicationId: string,
     rawInput: RunScheduleInput,
@@ -605,6 +702,11 @@ export class OperatorCommandService {
     if (!this.opportunityPlanning)
       throw new Error("Opportunity planning is unavailable");
     return this.opportunityPlanning;
+  }
+
+  private campaignStore(): CampaignStore {
+    if (!this.campaigns) throw new Error("Campaign planning is not configured");
+    return this.campaigns;
   }
 
   private async requireApplication(

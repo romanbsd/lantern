@@ -1306,6 +1306,59 @@ whether content or policy has since changed. When policy changed, the dashboard
 renders both complete policy snapshots so an operator can inspect the exact
 decision-basis difference. Payload remains read-only for this projection.
 
+### Campaign coordination without duplicate authority
+
+The campaign domain is an application-scoped coordination layer over existing
+authoritative lifecycle and effect records. A campaign owns its brief,
+audience, target period, and one or more web, store, lifecycle, or social
+deliverables. Creation requires at least one selected opportunity and
+hypothesis, verifies that each hypothesis derives from a selected opportunity,
+and allows experiments only when they implement one of the selected
+hypotheses. Composite PostgreSQL foreign keys make cross-application links
+invalid even when two applications deliberately reuse the same UUID.
+
+Each deliverable owns its format, bounded brief, risk, distribution plan,
+target metric, due time, and optimistic version. It may point to one exact
+asset revision, the Eve run that produced or coordinated it, and the external
+action that distributed it. These are provenance links, not copied state.
+Readiness is derived when read: changed asset content becomes `drifted`, review
+or approval failure becomes `blocked`, a pending approval remains
+`pending_approval`, and only a published asset or successful external action
+becomes `distributed`. One deliverable changing cannot silently advance its
+siblings.
+
+```mermaid
+flowchart LR
+  evidence[(Evidence)] --> opportunity[Opportunity]
+  opportunity --> hypothesis[Hypothesis]
+  hypothesis --> campaign[Campaign brief]
+  hypothesis --> experiment[Experiment]
+  experiment --> campaign
+  campaign --> web[Web deliverable]
+  campaign --> store[Store deliverable]
+  campaign --> lifecycle[Lifecycle deliverable]
+  campaign --> social[Social deliverable]
+  web & store & lifecycle & social --> exact[Exact asset revision]
+  exact --> approval[Existing independent review + approval]
+  approval --> action[External action / publication]
+  action --> reconcile[Derived readiness]
+```
+
+Campaign creation, status transitions, and deliverable link changes are
+transactional and idempotent by application-scoped request UUID plus canonical
+request digest. Reuse with different input fails. Status and link mutations
+require an expected version; completed and cancelled campaigns are terminal,
+and completion is refused until all deliverables are independently
+distributed. Each accepted mutation emits both the domain company event and
+the operator audit record. Payload reads the same projection but is not an
+approval authority.
+
+The current implementation deliberately does not expose reusable campaign
+templates. A follow-up slice must separate public, placeholder-only templates
+from application-private plans at the schema and query boundary; it must not
+make an application campaign readable to another application merely by calling
+it a template.
+
 ## Authentication and secrets
 
 Payload's built-in authentication protects the current operator dashboard.

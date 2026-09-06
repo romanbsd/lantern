@@ -224,6 +224,11 @@ content. The supplied Compose topology provisions this as the SELECT-only
 The dashboard also shows the append-only content-review timeline, including
 deterministic issues, Eve critique provenance, stale content/policy markers,
 and exact reviewed/current policy snapshots.
+It also shows application-scoped campaign plans and each web, store, lifecycle,
+or social deliverable's independently derived readiness. Campaign state never
+replaces asset review, approval, run, or external-action state; it projects
+those authoritative records and marks an exact asset-revision link as drifted
+when the asset changes.
 Evidence-backed agent research is materialized into the same lifecycle view as
 deterministic observation, opportunity, and hypothesis records; agents cannot
 create experiments or declare outcomes.
@@ -263,6 +268,16 @@ risk levels additionally require this model verdict with
 `contentReviewPolicy.modelReviewRequiredFor` (default: `["high"]`). A model
 failure or escalation blocks approval; model output cannot override a
 deterministic failure.
+
+Campaign planning is available at
+`/api/applications/:applicationId/campaigns`. Create a campaign with `POST /`,
+change its lifecycle with `POST /:campaignId/transitions`, and attach exact
+asset-revision, Eve-run, and external-action provenance to one deliverable with
+`PUT /:campaignId/deliverables/:deliverableId/links`. Every mutation carries a
+UUID `requestId`; status and link changes also require `expectedVersion`.
+Campaign creation fails unless its opportunities, hypotheses, and experiments
+belong to the application and form a connected traceability chain. Completion
+fails until every deliverable reconciles as distributed.
 
 OpenSoul task ingress uses a separate expiring HMAC boundary. Configure the
 same `LANTERN_OPENSOUL_SIGNING_SECRET` and

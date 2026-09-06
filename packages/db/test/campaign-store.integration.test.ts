@@ -1,0 +1,379 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  ApplicationConfigurationSchema,
+  CreateCampaignRequestSchema,
+  OpportunitySchema,
+} from "@lantern/contracts";
+import {
+  CampaignConflictError,
+  CampaignReferenceError,
+  PostgresCampaignStore,
+} from "../src/campaign-store.js";
+import { PostgresDashboardStore } from "../src/dashboard-store.js";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+if (!databaseUrl) {
+  describe.skip("campaign PostgreSQL integration", () => {
+    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+  });
+} else {
+  const schema = `lantern_campaign_${randomBytes(6).toString("hex")}`;
+  const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const applicationId = "91111111-1111-4111-8111-111111111111";
+  const otherApplicationId = "92222222-2222-4222-8222-222222222222";
+  const opportunityId = "93333333-3333-4333-8333-333333333333";
+  const hypothesisId = "94444444-4444-4444-8444-444444444444";
+  const experimentId = "95555555-5555-4555-8555-555555555555";
+  const otherAssetId = "96666666-6666-4666-8666-666666666666";
+  const otherOpportunityId = "96666666-1111-4111-8111-666666666666";
+  const otherHypothesisId = "91111111-2222-4222-8222-111111111111";
+  const runId = "97777777-7777-4777-8777-777777777777";
+  const actionId = "98888888-8888-4888-8888-888888888888";
+  const assetIds = {
+    web: "90111111-1111-4111-8111-111111111111",
+    store: "90222222-2222-4222-8222-222222222222",
+    lifecycle: "90333333-3333-4333-8333-333333333333",
+    social: "90444444-4444-4444-8444-444444444444",
+  } as const;
+  const revisionIds = {
+    web: "90555555-5555-4555-8555-555555555555",
+    store: "90666666-6666-4666-8666-666666666666",
+    lifecycle: "90777777-7777-4777-8777-777777777777",
+    social: "90888888-8888-4888-8888-888888888888",
+  } as const;
+  const assetHashes = {
+    web: "a".repeat(64),
+    store: "b".repeat(64),
+    lifecycle: "c".repeat(64),
+    social: "d".repeat(64),
+  } as const;
+  let sql: ReturnType<typeof postgres>;
+  let store: PostgresCampaignStore;
+
+  beforeAll(async () => {
+    sql = postgres(databaseUrl, { max: 1, prepare: false });
+    await sql.unsafe(`CREATE SCHEMA ${quote(schema)}`);
+    await sql.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    const source = readdirSync(new URL("../migrations/", import.meta.url))
+      .filter((name) => /^\d+.*\.sql$/.test(name))
+      .sort()
+      .map((name) =>
+        readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"),
+      )
+      .join("\n");
+    await sql.unsafe(source);
+    await sql`INSERT INTO applications
+      (id, company_id, slug, name, status, default_monthly_budget_micros)
+      VALUES
+      (${applicationId}, ${companyId}, 'campaign-app', 'Campaign App', 'active', 1000000),
+      (${otherApplicationId}, ${companyId}, 'campaign-other', 'Other App', 'active', 1000000)`;
+    await sql`INSERT INTO application_controls (application_id)
+      VALUES (${applicationId}), (${otherApplicationId})`;
+    const configuration = ApplicationConfigurationSchema.parse({
+      productSummary: "A campaign integration fixture.",
+    });
+    await sql`INSERT INTO application_configurations (application_id, configuration)
+      VALUES (${applicationId}, ${sql.json(configuration)}),
+             (${otherApplicationId}, ${sql.json(configuration)})`;
+    const opportunity = OpportunitySchema.parse({
+      id: opportunityId,
+      applicationId,
+      observedAt: "2026-09-06T00:00:00.000Z",
+      observationIds: ["99999999-9999-4999-8999-999999999999"],
+      audience: "New growers",
+      topic: "Activation",
+      whyNow: "Current evidence identifies a gap.",
+      productConnection: "The first workflow establishes product value.",
+      suggestedHypothesis: "Coordinated messaging improves activation.",
+      estimatedHalfLifeDays: 30,
+      confidence: 0.8,
+      risk: "low",
+    });
+    await sql`INSERT INTO opportunities (application_id, id, observed_at, specification)
+      VALUES (${applicationId}, ${opportunityId}, ${opportunity.observedAt},
+              ${sql.json(opportunity)})`;
+    await sql`INSERT INTO hypotheses (application_id, id, specification)
+      VALUES (${applicationId}, ${hypothesisId}, '{}')`;
+    await sql`INSERT INTO hypothesis_opportunities
+      (application_id, hypothesis_id, opportunity_id)
+      VALUES (${applicationId}, ${hypothesisId}, ${opportunityId})`;
+    await sql`INSERT INTO experiments
+      (application_id, id, hypothesis_id, title, status, specification)
+      VALUES (${applicationId}, ${experimentId}, ${hypothesisId}, 'Campaign experiment', 'approved', '{}')`;
+    for (const [channel, id] of Object.entries(assetIds)) {
+      const status =
+        channel === "web"
+          ? "approved"
+          : channel === "store"
+            ? "pending_approval"
+            : channel === "social"
+              ? "published"
+              : "draft";
+      await sql`INSERT INTO assets
+        (application_id, id, experiment_id, status, channel, format, title,
+         content, call_to_action, risk, content_sha256, author_id)
+        VALUES (${applicationId}, ${id}, ${experimentId}, ${status}, ${channel},
+          'copy', ${`${channel} deliverable`}, ${`${channel} content`}, 'Try it',
+          'low', ${assetHashes[channel as keyof typeof assetHashes]}, 'author-1')`;
+      await sql`INSERT INTO asset_revisions
+        (application_id, id, asset_id, revision, content_sha256, snapshot, author_id)
+        VALUES (${applicationId}, ${revisionIds[channel as keyof typeof revisionIds]},
+          ${id}, 1, ${assetHashes[channel as keyof typeof assetHashes]}, '{}', 'author-1')`;
+    }
+    await sql`INSERT INTO approvals (application_id, id, asset_id, status)
+      VALUES
+      (${applicationId}, '90999999-9999-4999-8999-999999999999', ${assetIds.web}, 'approved'),
+      (${applicationId}, '90000000-0000-4000-8000-000000000000', ${assetIds.store}, 'pending')`;
+    await sql`INSERT INTO agent_runs
+      (id, company_id, application_id, role, capability, status, input,
+       idempotency_key, trace_id, requested_by_kind, requested_by_id)
+      VALUES (${runId}, ${companyId}, ${applicationId}, 'content-strategist',
+        'marketing.strategy', 'running', '{}', 'campaign-run', ${runId},
+        'human', 'operator-1')`;
+    await sql`INSERT INTO external_actions
+      (application_id, id, company_id, run_id, action_type, request,
+       idempotency_key, request_sha256, status, trace_id)
+      VALUES (${applicationId}, ${actionId}, ${companyId}, ${runId}, 'social.publish',
+        '{}', 'campaign-social-action', ${"a".repeat(64)}, 'succeeded', ${runId})`;
+    const otherOpportunity = OpportunitySchema.parse({
+      ...opportunity,
+      id: otherOpportunityId,
+      applicationId: otherApplicationId,
+    });
+    await sql`INSERT INTO opportunities (application_id, id, observed_at, specification)
+      VALUES (${otherApplicationId}, ${otherOpportunityId},
+              ${otherOpportunity.observedAt}, ${sql.json(otherOpportunity)})`;
+    await sql`INSERT INTO hypotheses (application_id, id, specification)
+      VALUES (${otherApplicationId}, ${otherHypothesisId}, '{}')`;
+    await sql`INSERT INTO hypothesis_opportunities
+      (application_id, hypothesis_id, opportunity_id)
+      VALUES (${otherApplicationId}, ${otherHypothesisId}, ${otherOpportunityId})`;
+    await sql`INSERT INTO experiments
+      (application_id, id, hypothesis_id, title, status, specification)
+      VALUES (${otherApplicationId}, '92222222-3333-4333-8333-222222222222',
+        ${otherHypothesisId}, 'Other experiment', 'approved', '{}')`;
+    await sql`INSERT INTO assets
+      (application_id, id, experiment_id, status, channel, format, title,
+       content, call_to_action, risk, content_sha256, author_id)
+      VALUES (${otherApplicationId}, ${otherAssetId},
+        '92222222-3333-4333-8333-222222222222', 'approved', 'web', 'copy',
+        'Other asset', 'Other content', 'Try it', 'low', ${"f".repeat(64)}, 'author-2')`;
+    store = new PostgresCampaignStore(sql);
+  });
+
+  afterAll(async () => {
+    await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
+    await sql.end({ timeout: 5 });
+  });
+
+  it("coordinates four independently reconcilable channel deliverables", async () => {
+    const request = campaignRequest();
+    const created = await store.create(applicationId, request, {
+      id: "operator-1",
+    });
+    const replayed = await store.create(applicationId, request, {
+      id: "operator-1",
+    });
+    expect(replayed.id).toBe(created.id);
+    expect(created.deliverables.map((item) => item.channel)).toEqual([
+      "web",
+      "store",
+      "lifecycle",
+      "social",
+    ]);
+    const sharedDeliverableId = created.deliverables[0]!.id;
+    await sql`INSERT INTO campaigns
+      (application_id, id, name, brief, created_by)
+      VALUES (${otherApplicationId}, ${created.id}, 'Other scoped campaign',
+              ${sql.json(request.brief)}, 'operator-2')`;
+    await sql`INSERT INTO campaign_opportunities
+      (application_id, campaign_id, opportunity_id)
+      VALUES (${otherApplicationId}, ${created.id}, ${otherOpportunityId})`;
+    await sql`INSERT INTO campaign_hypotheses
+      (application_id, campaign_id, hypothesis_id)
+      VALUES (${otherApplicationId}, ${created.id}, ${otherHypothesisId})`;
+    await sql`INSERT INTO campaign_deliverables
+      (application_id, id, campaign_id, name, channel, format, brief, risk,
+       distribution, target_metric)
+      VALUES (${otherApplicationId}, ${sharedDeliverableId}, ${created.id},
+              'Other web item', 'web', 'copy', 'Other brief', 'low',
+              ${sql.json(request.deliverables[0]!.distribution)},
+              ${sql.json(request.deliverables[0]!.targetMetric)})`;
+    const scopedSnapshots = await store.snapshots([
+      applicationId,
+      otherApplicationId,
+    ]);
+    expect(
+      scopedSnapshots.get(applicationId)?.campaigns[0]?.deliverables,
+    ).toHaveLength(4);
+    expect(scopedSnapshots.get(otherApplicationId)?.campaigns[0]).toMatchObject(
+      {
+        name: "Other scoped campaign",
+        opportunityIds: [otherOpportunityId],
+        deliverables: [expect.objectContaining({ name: "Other web item" })],
+      },
+    );
+
+    let campaign = created;
+    for (const deliverable of created.deliverables) {
+      const channel = deliverable.channel;
+      campaign = await store.linkDeliverable(
+        applicationId,
+        created.id,
+        deliverable.id,
+        {
+          requestId: requestIdFor(channel),
+          expectedVersion: 1,
+          assetId: assetIds[channel],
+          assetRevisionId: revisionIds[channel],
+          runId: channel === "social" ? runId : null,
+          externalActionId: channel === "social" ? actionId : null,
+        },
+        { id: "operator-1" },
+      );
+    }
+    expect(
+      Object.fromEntries(
+        campaign.deliverables.map((item) => [
+          item.channel,
+          item.readiness.state,
+        ]),
+      ),
+    ).toEqual({
+      lifecycle: "needs_review",
+      social: "distributed",
+      store: "pending_approval",
+      web: "approved",
+    });
+
+    await sql`UPDATE assets SET content_sha256 = ${"e".repeat(64)}
+      WHERE application_id = ${applicationId} AND id = ${assetIds.web}`;
+    const afterDrift = await store.snapshot(applicationId);
+    expect(
+      afterDrift.campaigns[0]?.deliverables.find(
+        (item) => item.channel === "web",
+      )?.readiness,
+    ).toMatchObject({ state: "drifted", linkedContentSha256: "a".repeat(64) });
+    expect(
+      afterDrift.campaigns[0]?.deliverables.find(
+        (item) => item.channel === "social",
+      )?.readiness.state,
+    ).toBe("distributed");
+    const dashboard = await new PostgresDashboardStore(sql).snapshot();
+    expect(
+      dashboard.campaigns.find((item) => item.id === created.id),
+    ).toMatchObject({
+      name: "Coordinated launch",
+      deliverables: expect.arrayContaining([
+        expect.objectContaining({
+          channel: "web",
+          readiness: expect.objectContaining({ state: "drifted" }),
+        }),
+        expect.objectContaining({
+          channel: "social",
+          readiness: expect.objectContaining({ state: "distributed" }),
+        }),
+      ]),
+    });
+
+    await expect(
+      store.transition(
+        applicationId,
+        created.id,
+        {
+          requestId: "81111111-1111-4111-8111-111111111111",
+          expectedVersion: 1,
+          status: "completed",
+          reason: "Done",
+        },
+        { id: "operator-1" },
+      ),
+    ).rejects.toThrow(CampaignConflictError);
+  });
+
+  it("refuses cross-application references before mutation", async () => {
+    const created = await store.create(
+      applicationId,
+      {
+        ...campaignRequest(),
+        requestId: "82222222-2222-4222-8222-222222222222",
+        name: "Isolation campaign",
+      },
+      { id: "operator-1" },
+    );
+    await expect(
+      store.linkDeliverable(
+        applicationId,
+        created.id,
+        created.deliverables[0]!.id,
+        {
+          requestId: "83333333-3333-4333-8333-333333333333",
+          expectedVersion: 1,
+          assetId: otherAssetId,
+          assetRevisionId: "84444444-4444-4444-8444-444444444444",
+          runId: null,
+          externalActionId: null,
+        },
+        { id: "operator-1" },
+      ),
+    ).rejects.toThrow(CampaignReferenceError);
+    const snapshot = await store.snapshot(applicationId);
+    const unchanged = snapshot.campaigns.find((item) => item.id === created.id)
+      ?.deliverables[0];
+    expect(unchanged).toMatchObject({ assetId: null, version: 1 });
+  });
+
+  function campaignRequest() {
+    return CreateCampaignRequestSchema.parse({
+      requestId: "80000000-0000-4000-8000-000000000000",
+      name: "Coordinated launch",
+      brief: {
+        objective: "Increase qualified activation",
+        audience: "New growers",
+        message: "A measured first grow",
+        constraints: ["Use reviewed claims only"],
+      },
+      opportunityIds: [opportunityId],
+      hypothesisIds: [hypothesisId],
+      experimentIds: [experimentId],
+      startsAt: null,
+      endsAt: null,
+      deliverables: (["web", "store", "lifecycle", "social"] as const).map(
+        (channel) => ({
+          name: `${channel} launch`,
+          channel,
+          format: "copy",
+          brief: `Prepare ${channel} copy`,
+          risk: "low",
+          distribution: {
+            destination: `${channel}:primary`,
+            locale: "en-US",
+            scheduledAt: null,
+          },
+          targetMetric: {
+            metricKey: `${channel}_activation`,
+            direction: "increase",
+            baseline: 10,
+            target: 12,
+            unit: "users",
+          },
+          dueAt: null,
+        }),
+      ),
+    });
+  }
+
+  function requestIdFor(channel: keyof typeof assetIds): string {
+    return {
+      web: "71111111-1111-4111-8111-111111111111",
+      store: "72222222-2222-4222-8222-222222222222",
+      lifecycle: "73333333-3333-4333-8333-333333333333",
+      social: "74444444-4444-4444-8444-444444444444",
+    }[channel];
+  }
+}

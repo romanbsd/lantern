@@ -18,7 +18,12 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { ApplicationConfiguration } from "@lantern/contracts";
+import type {
+  ApplicationConfiguration,
+  CampaignBrief,
+  CampaignTargetMetric,
+  DistributionPlan,
+} from "@lantern/contracts";
 
 export const applicationStatus = pgEnum("application_status", [
   "draft",
@@ -67,6 +72,19 @@ export const assetStatus = pgEnum("asset_status", [
   "approved",
   "published",
   "retired",
+]);
+export const campaignStatus = pgEnum("campaign_status", [
+  "draft",
+  "active",
+  "paused",
+  "completed",
+  "cancelled",
+]);
+export const campaignChannel = pgEnum("campaign_channel", [
+  "web",
+  "store",
+  "lifecycle",
+  "social",
 ]);
 export const agentRunStatus = pgEnum("agent_run_status", [
   "queued",
@@ -789,6 +807,11 @@ export const assetRevisions = pgTable(
       table.applicationId,
       table.assetId,
       table.contentSha256,
+    ),
+    unique("asset_revisions_application_id_asset_unique").on(
+      table.applicationId,
+      table.id,
+      table.assetId,
     ),
   ],
 );
@@ -2083,3 +2106,241 @@ export const authVerifications = pgTable("verification", {
   createdAt: timestamp("created_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }),
 });
+
+export const campaigns = pgTable(
+  "campaigns",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    name: text("name").notNull(),
+    status: campaignStatus("status").notNull().default("draft"),
+    version: integer("version").notNull().default(1),
+    brief: jsonb("brief").$type<CampaignBrief>().notNull(),
+    startsAt: timestamp("starts_at", { withTimezone: true }),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    check("campaigns_name_nonempty", sql`length(${table.name}) > 0`),
+    check("campaigns_version_positive", sql`${table.version} > 0`),
+    check(
+      "campaigns_schedule",
+      sql`${table.startsAt} IS NULL OR ${table.endsAt} IS NULL OR ${table.endsAt} > ${table.startsAt}`,
+    ),
+    index("campaigns_application_status_idx").on(
+      table.applicationId,
+      table.status,
+      table.updatedAt,
+    ),
+  ],
+);
+
+export const campaignOpportunities = pgTable(
+  "campaign_opportunities",
+  {
+    applicationId: uuid("application_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    opportunityId: uuid("opportunity_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.campaignId, table.opportunityId],
+    }),
+    foreignKey({
+      name: "campaign_opportunities_campaign_fk",
+      columns: [table.applicationId, table.campaignId],
+      foreignColumns: [campaigns.applicationId, campaigns.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "campaign_opportunities_opportunity_fk",
+      columns: [table.applicationId, table.opportunityId],
+      foreignColumns: [opportunities.applicationId, opportunities.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const campaignHypotheses = pgTable(
+  "campaign_hypotheses",
+  {
+    applicationId: uuid("application_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    hypothesisId: uuid("hypothesis_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.campaignId, table.hypothesisId],
+    }),
+    foreignKey({
+      name: "campaign_hypotheses_campaign_fk",
+      columns: [table.applicationId, table.campaignId],
+      foreignColumns: [campaigns.applicationId, campaigns.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "campaign_hypotheses_hypothesis_fk",
+      columns: [table.applicationId, table.hypothesisId],
+      foreignColumns: [hypotheses.applicationId, hypotheses.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const campaignExperiments = pgTable(
+  "campaign_experiments",
+  {
+    applicationId: uuid("application_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    experimentId: uuid("experiment_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.campaignId, table.experimentId],
+    }),
+    foreignKey({
+      name: "campaign_experiments_campaign_fk",
+      columns: [table.applicationId, table.campaignId],
+      foreignColumns: [campaigns.applicationId, campaigns.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "campaign_experiments_experiment_fk",
+      columns: [table.applicationId, table.experimentId],
+      foreignColumns: [experiments.applicationId, experiments.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const campaignDeliverables = pgTable(
+  "campaign_deliverables",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    name: text("name").notNull(),
+    channel: campaignChannel("channel").notNull(),
+    format: text("format").notNull(),
+    brief: text("brief").notNull(),
+    risk: riskLevel("risk").notNull(),
+    distribution: jsonb("distribution").$type<DistributionPlan>().notNull(),
+    targetMetric: jsonb("target_metric")
+      .$type<CampaignTargetMetric>()
+      .notNull(),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    assetId: uuid("asset_id"),
+    assetRevisionId: uuid("asset_revision_id"),
+    runId: uuid("run_id"),
+    externalActionId: uuid("external_action_id"),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    unique("campaign_deliverables_name_unique").on(
+      table.applicationId,
+      table.campaignId,
+      table.channel,
+      table.name,
+    ),
+    foreignKey({
+      name: "campaign_deliverables_campaign_fk",
+      columns: [table.applicationId, table.campaignId],
+      foreignColumns: [campaigns.applicationId, campaigns.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "campaign_deliverables_asset_fk",
+      columns: [table.applicationId, table.assetId],
+      foreignColumns: [assets.applicationId, assets.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "campaign_deliverables_revision_fk",
+      columns: [table.applicationId, table.assetRevisionId, table.assetId],
+      foreignColumns: [
+        assetRevisions.applicationId,
+        assetRevisions.id,
+        assetRevisions.assetId,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "campaign_deliverables_run_fk",
+      columns: [table.applicationId, table.runId],
+      foreignColumns: [agentRuns.applicationId, agentRuns.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "campaign_deliverables_action_fk",
+      columns: [table.applicationId, table.externalActionId],
+      foreignColumns: [externalActions.applicationId, externalActions.id],
+    }).onDelete("restrict"),
+    check(
+      "campaign_deliverables_name_nonempty",
+      sql`length(${table.name}) > 0`,
+    ),
+    check(
+      "campaign_deliverables_format_nonempty",
+      sql`length(${table.format}) > 0`,
+    ),
+    check(
+      "campaign_deliverables_brief_nonempty",
+      sql`length(${table.brief}) > 0`,
+    ),
+    check("campaign_deliverables_version_positive", sql`${table.version} > 0`),
+    check(
+      "campaign_deliverables_revision_requires_asset",
+      sql`${table.assetRevisionId} IS NULL OR ${table.assetId} IS NOT NULL`,
+    ),
+    index("campaign_deliverables_application_due_idx").on(
+      table.applicationId,
+      table.dueAt,
+      table.campaignId,
+    ),
+  ],
+);
+
+export const campaignMutations = pgTable(
+  "campaign_mutations",
+  {
+    applicationId: uuid("application_id").notNull(),
+    requestId: uuid("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    deliverableId: uuid("deliverable_id"),
+    kind: text("kind").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.requestId] }),
+    check(
+      "campaign_mutations_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "campaign_mutations_kind",
+      sql`${table.kind} IN ('create', 'status', 'link')`,
+    ),
+    foreignKey({
+      name: "campaign_mutations_campaign_fk",
+      columns: [table.applicationId, table.campaignId],
+      foreignColumns: [campaigns.applicationId, campaigns.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "campaign_mutations_deliverable_fk",
+      columns: [table.applicationId, table.deliverableId],
+      foreignColumns: [
+        campaignDeliverables.applicationId,
+        campaignDeliverables.id,
+      ],
+    }).onDelete("cascade"),
+  ],
+);

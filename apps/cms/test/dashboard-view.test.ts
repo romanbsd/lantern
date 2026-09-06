@@ -5,6 +5,7 @@ import type { DashboardSnapshot } from "@lantern/db";
 import {
   ApplicationConfigurationSchema,
   AssetIdSchema,
+  CampaignSchema,
 } from "@lantern/contracts";
 import { DashboardSnapshotView } from "../src/components/DashboardSnapshotView.js";
 
@@ -207,6 +208,7 @@ const baselineSnapshot: DashboardSnapshot = {
     },
   ],
   contentReviews: [],
+  campaigns: [],
   recentActivity: [
     {
       id: "evt-1",
@@ -389,6 +391,83 @@ describe("DashboardSnapshotView", () => {
     expect(html).toContain("Required disclaimer is missing.");
   });
 
+  it("renders coordinated campaign deliverables with independent readiness", () => {
+    const campaign = CampaignSchema.parse({
+      id: "71111111-1111-4111-8111-111111111111",
+      applicationId: "72222222-2222-4222-8222-222222222222",
+      name: "Autumn launch",
+      status: "active",
+      version: 2,
+      brief: {
+        objective: "Increase qualified activation",
+        audience: "New growers",
+        message: "A measured first grow",
+        offer: null,
+        constraints: [],
+      },
+      opportunityIds: ["73333333-3333-4333-8333-333333333333"],
+      hypothesisIds: ["74444444-4444-4444-8444-444444444444"],
+      experimentIds: [],
+      startsAt: null,
+      endsAt: null,
+      deliverables: [
+        {
+          id: "75555555-5555-4555-8555-555555555555",
+          applicationId: "72222222-2222-4222-8222-222222222222",
+          campaignId: "71111111-1111-4111-8111-111111111111",
+          name: "Store listing",
+          channel: "store",
+          format: "listing",
+          brief: "Update the value proposition",
+          risk: "medium",
+          distribution: {
+            destination: "google-play:production",
+            locale: "en-US",
+            scheduledAt: null,
+            notes: "",
+          },
+          targetMetric: {
+            metricKey: "store_conversion",
+            direction: "increase",
+            baseline: 0.2,
+            target: 0.24,
+            unit: "ratio",
+          },
+          dueAt: null,
+          assetId: null,
+          assetRevisionId: null,
+          runId: null,
+          externalActionId: null,
+          version: 1,
+          readiness: {
+            state: "pending_approval",
+            issues: [],
+            assetStatus: "pending_approval",
+            currentContentSha256: "a".repeat(64),
+            linkedContentSha256: "a".repeat(64),
+            approvalStatus: "pending",
+            externalActionStatus: null,
+          },
+          createdAt: "2026-09-06T00:00:00.000Z",
+          updatedAt: "2026-09-06T00:00:00.000Z",
+        },
+      ],
+      createdBy: "operator-1",
+      createdAt: "2026-09-06T00:00:00.000Z",
+      updatedAt: "2026-09-06T00:01:00.000Z",
+    });
+    const html = renderToStaticMarkup(
+      createElement(DashboardSnapshotView, {
+        snapshot: { ...baselineSnapshot, campaigns: [campaign] },
+      }),
+    );
+    expect(html).toContain("Campaign plans");
+    expect(html).toContain("Autumn launch");
+    expect(html).toContain("Store listing");
+    expect(html).toContain("pending_approval");
+    expect(html).toContain("Increase qualified activation");
+  });
+
   it("renders clear states when there is no application data or activity", () => {
     const emptySnapshot: DashboardSnapshot = {
       generatedAt: "2026-09-02T10:00:00.000Z",
@@ -412,6 +491,7 @@ describe("DashboardSnapshotView", () => {
       pendingApprovals: [],
       operationalAlerts: [],
       contentReviews: [],
+      campaigns: [],
       recentActivity: [],
     };
 

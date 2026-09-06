@@ -22,6 +22,7 @@ import {
   PostgresOpportunityPlanningStore,
   PostgresScheduleStore,
   PostgresCustomerVoiceStore,
+  PostgresCampaignStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
@@ -31,6 +32,7 @@ import {
   type OpenSoulTaskStore,
   type OpportunityPlanningStore,
   type RunScheduleStore,
+  type CampaignStore,
 } from "@lantern/db";
 import type { AuthSession, LanternAuth } from "./auth.js";
 import { createAuthHandler, resolveSession } from "./auth.js";
@@ -64,6 +66,7 @@ import { OpenSoulTaskService } from "./opensoul-task-service.js";
 import { createSchedulesRouter } from "./routes/schedules.js";
 import { createOpportunityPlanningRouter } from "./routes/opportunity-planning.js";
 import { createAssetReviewsRouter } from "./routes/asset-reviews.js";
+import { createCampaignsRouter } from "./routes/campaigns.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -79,6 +82,7 @@ export function createApp(options: {
   externalActionStore?: ExternalActionCommandStore;
   lifecycleStore?: LifecycleStore;
   opportunityPlanningStore?: OpportunityPlanningStore;
+  campaignStore?: CampaignStore;
   integrationConnectionStore?: IntegrationConnectionStore;
   budgetStore?: BudgetReservationStore;
   runControl?: RunControl;
@@ -118,6 +122,8 @@ export function createApp(options: {
   const opportunityPlanningStore =
     options.opportunityPlanningStore ??
     new PostgresOpportunityPlanningStore(options.database.sql);
+  const campaignStore =
+    options.campaignStore ?? new PostgresCampaignStore(options.database.sql);
   const integrationConnectionStore =
     options.integrationConnectionStore ??
     new PostgresIntegrationConnectionStore(options.database.sql);
@@ -183,6 +189,7 @@ export function createApp(options: {
     customerVoicePrivacy,
     opportunityPlanningStore,
     assetReviewStore,
+    campaignStore,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -248,6 +255,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/opportunity-planning",
     createOpportunityPlanningRouter(opportunityPlanningStore, commands),
+  );
+  app.use(
+    "/api/applications/:applicationId/campaigns",
+    createCampaignsRouter(campaignStore, commands),
   );
   app.use(
     "/api/applications/:applicationId/external-actions",

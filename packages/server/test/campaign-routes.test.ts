@@ -1,0 +1,197 @@
+import { describe, expect, it, vi } from "vitest";
+import request from "supertest";
+import {
+  CampaignSchema,
+  CreateCampaignRequestSchema,
+} from "@lantern/contracts";
+import type { CampaignStore, DatabaseClient } from "@lantern/db";
+import type { AuditStore } from "@lantern/observability";
+import { createApp } from "../src/app.js";
+
+const applicationId = "11111111-1111-4111-8111-111111111111";
+const campaignId = "22222222-2222-4222-8222-222222222222";
+const deliverableId = "33333333-3333-4333-8333-333333333333";
+const requestId = "44444444-4444-4444-8444-444444444444";
+const now = "2026-09-06T10:00:00.000Z";
+const trustedOrigin = "https://trusted.example";
+const actor = {
+  session: { id: "session-1", userId: "operator-1" },
+  user: { id: "operator-1", email: "operator@example.com", name: "Operator" },
+};
+
+const createRequest = CreateCampaignRequestSchema.parse({
+  requestId,
+  name: "Launch",
+  brief: {
+    objective: "Increase activation",
+    audience: "New growers",
+    message: "A calmer first grow",
+    constraints: [],
+  },
+  opportunityIds: ["55555555-5555-4555-8555-555555555555"],
+  hypothesisIds: ["66666666-6666-4666-8666-666666666666"],
+  experimentIds: [],
+  startsAt: null,
+  endsAt: null,
+  deliverables: [
+    {
+      name: "Launch page",
+      channel: "web",
+      format: "page",
+      brief: "Explain the workflow",
+      risk: "low",
+      distribution: {
+        destination: "/launch",
+        locale: "en-US",
+        scheduledAt: null,
+      },
+      targetMetric: {
+        metricKey: "activation",
+        direction: "increase",
+        baseline: 0.2,
+        target: 0.25,
+        unit: "ratio",
+      },
+      dueAt: null,
+    },
+  ],
+});
+
+const campaign = CampaignSchema.parse({
+  id: campaignId,
+  applicationId,
+  name: createRequest.name,
+  status: "draft",
+  version: 1,
+  brief: createRequest.brief,
+  opportunityIds: createRequest.opportunityIds,
+  hypothesisIds: createRequest.hypothesisIds,
+  experimentIds: [],
+  startsAt: null,
+  endsAt: null,
+  deliverables: [
+    {
+      id: deliverableId,
+      applicationId,
+      campaignId,
+      ...createRequest.deliverables[0],
+      assetId: null,
+      assetRevisionId: null,
+      runId: null,
+      externalActionId: null,
+      version: 1,
+      readiness: {
+        state: "unassigned",
+        issues: [],
+        assetStatus: null,
+        currentContentSha256: null,
+        linkedContentSha256: null,
+        approvalStatus: null,
+        externalActionStatus: null,
+      },
+      createdAt: now,
+      updatedAt: now,
+    },
+  ],
+  createdBy: actor.user.id,
+  createdAt: now,
+  updatedAt: now,
+});
+
+function harness() {
+  const store = {
+    snapshot: vi.fn(async () => ({ campaigns: [campaign] })),
+    snapshots: vi.fn(
+      async () => new Map([[applicationId, { campaigns: [campaign] }]]),
+    ),
+    create: vi.fn(async () => campaign),
+    transition: vi.fn(async () => ({
+      ...campaign,
+      status: "active",
+      version: 2,
+    })),
+    linkDeliverable: vi.fn(async () => campaign),
+  } satisfies CampaignStore;
+  const audit = { record: vi.fn(async () => {}) } satisfies AuditStore;
+  const sql = (async () => []) as unknown as DatabaseClient["sql"];
+  const app = createApp({
+    database: { sql, db: {} as never, close: async () => {} },
+    campaignStore: store,
+    audit,
+    sessionResolver: async () => actor,
+    trustedOrigins: [trustedOrigin],
+  });
+  return { app, audit, store };
+}
+
+describe("campaign routes", () => {
+  it("returns only the requested application's campaign snapshot", async () => {
+    const { app, store } = harness();
+    const response = await request(app).get(
+      `/api/applications/${applicationId}/campaigns`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.body.campaigns[0].id).toBe(campaignId);
+    expect(store.snapshot).toHaveBeenCalledWith(applicationId);
+  });
+
+  it("creates and transitions a campaign as the authenticated operator", async () => {
+    const { app, audit, store } = harness();
+    const created = await request(app)
+      .post(`/api/applications/${applicationId}/campaigns`)
+      .set("Origin", trustedOrigin)
+      .send(createRequest);
+    const transitioned = await request(app)
+      .post(
+        `/api/applications/${applicationId}/campaigns/${campaignId}/transitions`,
+      )
+      .set("Origin", trustedOrigin)
+      .send({
+        requestId,
+        expectedVersion: 1,
+        status: "active",
+        reason: "Ready",
+      });
+
+    expect(created.status).toBe(201);
+    expect(transitioned.status).toBe(201);
+    expect(store.create).toHaveBeenCalledWith(applicationId, createRequest, {
+      id: actor.user.id,
+    });
+    expect(store.transition).toHaveBeenCalledWith(
+      applicationId,
+      campaignId,
+      expect.objectContaining({ status: "active" }),
+      { id: actor.user.id },
+    );
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: "campaign.created" }),
+    );
+  });
+
+  it("links one deliverable without mutating its siblings", async () => {
+    const { app, store } = harness();
+    const link = {
+      requestId,
+      expectedVersion: 1,
+      assetId: "77777777-7777-4777-8777-777777777777",
+      assetRevisionId: "88888888-8888-4888-8888-888888888888",
+      runId: null,
+      externalActionId: null,
+    };
+    const response = await request(app)
+      .put(
+        `/api/applications/${applicationId}/campaigns/${campaignId}/deliverables/${deliverableId}/links`,
+      )
+      .set("Origin", trustedOrigin)
+      .send(link);
+    expect(response.status).toBe(200);
+    expect(store.linkDeliverable).toHaveBeenCalledWith(
+      applicationId,
+      campaignId,
+      deliverableId,
+      link,
+      { id: actor.user.id },
+    );
+  });
+});

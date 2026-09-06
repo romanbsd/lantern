@@ -46,6 +46,22 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines project-scoped campaigns and exact deliverable provenance", async () => {
+    const source = await readFile(
+      new URL("../migrations/0024_campaign_planning.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE campaigns");
+    expect(source).toContain("CREATE TABLE campaign_deliverables");
+    expect(source).toContain("CREATE TABLE campaign_mutations");
+    expect(source).toContain(
+      "FOREIGN KEY (application_id, asset_revision_id, asset_id)",
+    );
+    expect(source).toContain("REFERENCES agent_runs(application_id, id)");
+    expect(source).toContain("REFERENCES external_actions(application_id, id)");
+    expect(source).toContain("PRIMARY KEY (application_id, request_id)");
+  });
+
   it("defines immutable, policy-versioned, project-scoped asset reviews", async () => {
     const source = await readFile(
       new URL("../migrations/0022_content_review.sql", import.meta.url),

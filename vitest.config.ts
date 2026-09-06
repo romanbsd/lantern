@@ -42,6 +42,7 @@ export default defineConfig({
               "packages/db/src/evidence-store.ts",
               "packages/db/src/external-action-store.ts",
               "packages/db/src/opportunity-planning-store.ts",
+              "packages/db/src/campaign-store.ts",
               "packages/memory/src/postgres-memory.ts",
               "packages/agent-runtime/src/pg-boss-transport.ts",
               // Mnemon's facade and PostgreSQL implementation are exercised by
