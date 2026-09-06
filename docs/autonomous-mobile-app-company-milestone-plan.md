@@ -920,6 +920,21 @@ capture remote revision and preview evidence; show exact approval diff.
 Exit: timeout after remote acceptance creates no duplicate, and any body change
 needs a new digest.
 
+Delivered: Lantern now derives an exact, application-scoped Payload draft
+intent from the current provider projection and stores it as a risk-class-1
+external action pending approval. The worker-only adapter creates, updates, or
+soft-archives `_status: draft` documents, writes the stable Lantern document
+key and action key into Payload, rejects stale remote revisions, and performs
+an independent read after an ambiguous response. A confirmed projection and
+immutable `payload:content_preview` evidence record are committed together in
+Lantern PostgreSQL. Payload has authenticated previews, media references, SEO
+and locale fields, and dashboard views for the exact approval diff and current
+remote revision. Unit/API/UI tests cover digest drift, duplicate prevention,
+stale/manual-edit rejection, archive behavior, loopback-only configuration,
+and identity drift; a disposable PostgreSQL test covers the atomic projection,
+evidence, and cross-application isolation. Provider behavior is simulated, so
+this slice is tested but not yet real-service tested.
+
 ### M07-S02 — Approval-gated publishing
 
 Build: publish/unpublish/schedule actions; remote revision recheck; stale

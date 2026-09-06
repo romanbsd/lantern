@@ -568,6 +568,48 @@ export function DashboardSnapshotView({
       </section>
 
       <section
+        aria-labelledby="snapshot-content-drafts"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-content-drafts">Payload content drafts</h2>
+        {snapshot.contentDrafts.length === 0 ? (
+          <p role="status" className="dashboard-snapshot__empty">
+            No Payload content drafts are available.
+          </p>
+        ) : (
+          <ol className="dashboard-snapshot__activity-list">
+            {snapshot.contentDrafts.map((draft) => {
+              const application = snapshot.applications.find(
+                (item) => item.id === draft.applicationId,
+              );
+              return (
+                <li
+                  key={draft.id}
+                  className="dashboard-snapshot__activity-item"
+                >
+                  <header className="dashboard-snapshot__activity-header">
+                    <h3>
+                      {application?.name ?? draft.applicationId} ·{" "}
+                      {draft.content.title}
+                    </h3>
+                    <p>
+                      <strong>{draft.status}</strong> · {draft.locale}
+                    </p>
+                  </header>
+                  <p className="dashboard-snapshot__muted">
+                    Revision {draft.remoteRevision} · content{" "}
+                    {draft.contentSha256.slice(0, 12)}
+                    {" · "}evidence {draft.previewEvidenceId}
+                  </p>
+                  <a href={draft.previewUrl}>Open authenticated preview</a>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
+
+      <section
         aria-labelledby="snapshot-content-reviews"
         className="dashboard-snapshot__card"
       >

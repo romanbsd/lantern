@@ -11,6 +11,10 @@ import {
   type ContentReviewIssue,
   type Campaign,
   type CampaignTemplateSnapshot,
+  PayloadContentDraftSchema,
+  PayloadDraftDiffEntrySchema,
+  type PayloadContentDraft,
+  type PayloadDraftDiffEntry,
 } from "@lantern/contracts";
 import {
   applicationOnboardingState,
@@ -144,6 +148,7 @@ export type DashboardPendingApproval = {
   risk: string;
   requestedAt: string;
   requestSha256: string | null;
+  previewDiff: readonly PayloadDraftDiffEntry[] | null;
 };
 
 export type DashboardOperationalAlert = {
@@ -210,6 +215,7 @@ export type DashboardSnapshot = {
   pendingApprovals: readonly DashboardPendingApproval[];
   operationalAlerts: readonly DashboardOperationalAlert[];
   contentReviews: readonly DashboardContentReview[];
+  contentDrafts: readonly PayloadContentDraft[];
   campaigns: readonly Campaign[];
   campaignTemplates: readonly {
     applicationId: string;
@@ -305,6 +311,26 @@ type PendingApprovalRow = {
   risk: string;
   requested_at: Date;
   request_sha256: string | null;
+  preview_diff: unknown;
+};
+
+type PayloadContentDraftRow = {
+  id: string;
+  application_id: string;
+  asset_id: string;
+  locale: string;
+  document_key: string;
+  provider_document_id: string;
+  remote_revision: string;
+  status: string;
+  content: unknown;
+  content_sha256: string;
+  request_sha256: string;
+  last_idempotency_key: string;
+  preview_url: string;
+  preview_evidence_id: string;
+  created_at: Date;
+  updated_at: Date;
 };
 
 type OperationalAlertRow = {
@@ -357,6 +383,7 @@ export class PostgresDashboardStore {
       projectionRows,
       alertRows,
       contentReviewRows,
+      contentDraftRows,
     ] = await Promise.all([
       this.sql<ApplicationRow[]>`
         SELECT app.id::text, app.slug, app.name, app.status, app.timezone,
@@ -543,7 +570,7 @@ export class PostgresDashboardStore {
                NULL::text AS action_id, approval.application_id::text,
                app.name AS application_name, asset.title AS subject,
                asset.risk::text AS risk, approval.requested_at,
-               NULL::text AS request_sha256
+               NULL::text AS request_sha256, NULL::jsonb AS preview_diff
           FROM approvals approval
           JOIN applications app ON app.id = approval.application_id
           JOIN assets asset ON asset.id = approval.asset_id
@@ -554,7 +581,8 @@ export class PostgresDashboardStore {
                approval.id::text AS approval_id, action.id::text AS action_id,
                approval.application_id::text, app.name AS application_name,
                action.action_type AS subject, action.risk_class::text AS risk,
-               approval.requested_at, approval.request_sha256
+               approval.requested_at, approval.request_sha256,
+               action.request -> 'previewDiff' AS preview_diff
           FROM external_action_approvals approval
           JOIN applications app ON app.id = approval.application_id
           JOIN external_actions action ON action.id = approval.external_action_id
@@ -637,6 +665,15 @@ export class PostgresDashboardStore {
          ORDER BY review.created_at DESC, review.id DESC
          LIMIT 100
       `,
+      this.sql<PayloadContentDraftRow[]>`
+        SELECT id::text, application_id::text, asset_id::text, locale,
+               document_key, provider_document_id, remote_revision, status,
+               content, content_sha256, request_sha256, last_idempotency_key,
+               preview_url, preview_evidence_id::text, created_at, updated_at
+          FROM payload_content_drafts
+         ORDER BY updated_at DESC, id DESC
+         LIMIT 200
+      `,
     ]);
 
     const planningByApplication = await new PostgresOpportunityPlanningStore(
@@ -701,6 +738,9 @@ export class PostgresDashboardStore {
         risk: row.risk,
         requestedAt: row.requested_at.toISOString(),
         requestSha256: row.request_sha256,
+        previewDiff: PayloadDraftDiffEntrySchema.array()
+          .nullable()
+          .parse(row.preview_diff ?? null),
       })),
       operationalAlerts: alertRows.map((row) => ({
         id: row.id,
@@ -745,6 +785,26 @@ export class PostgresDashboardStore {
           createdAt: row.created_at.toISOString(),
         };
       }),
+      contentDrafts: contentDraftRows.map((row) =>
+        PayloadContentDraftSchema.parse({
+          id: row.id,
+          applicationId: row.application_id,
+          assetId: row.asset_id,
+          locale: row.locale,
+          documentKey: row.document_key,
+          providerDocumentId: row.provider_document_id,
+          remoteRevision: row.remote_revision,
+          status: row.status,
+          content: row.content,
+          contentSha256: row.content_sha256,
+          requestSha256: row.request_sha256,
+          lastIdempotencyKey: row.last_idempotency_key,
+          previewUrl: row.preview_url,
+          previewEvidenceId: row.preview_evidence_id,
+          createdAt: row.created_at.toISOString(),
+          updatedAt: row.updated_at.toISOString(),
+        }),
+      ),
       campaigns: applicationRows.flatMap(
         (row) => campaignsByApplication.get(row.id)?.campaigns ?? [],
       ),

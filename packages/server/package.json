@@ -24,6 +24,7 @@
     "@lantern/memory": "workspace:*",
     "@lantern/observability": "workspace:*",
     "@lantern/product-policies": "workspace:*",
+    "@lantern/publishing": "workspace:*",
     "better-auth": "1.7.2",
     "express": "^5.2.1",
     "zod": "^4.5.4"

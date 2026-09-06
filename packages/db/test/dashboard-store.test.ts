@@ -25,6 +25,7 @@ describe("PostgresDashboardStore", () => {
             risk: "2",
             requested_at: new Date("2026-09-02T12:03:00Z"),
             request_sha256: "a".repeat(64),
+            preview_diff: null,
           },
         ]);
       }
@@ -68,6 +69,9 @@ describe("PostgresDashboardStore", () => {
         ]);
       }
       if (strings.join("").includes("FROM asset_reviews review")) {
+        return Promise.resolve([]);
+      }
+      if (strings.join("").includes("FROM payload_content_drafts")) {
         return Promise.resolve([]);
       }
       if (strings.join("").includes("FROM campaigns")) {
@@ -244,6 +248,7 @@ describe("PostgresDashboardStore", () => {
       risk: "2",
       requestedAt: "2026-09-02T12:03:00.000Z",
       requestSha256: "a".repeat(64),
+      previewDiff: null,
     });
     expect(snapshot.operationalAlerts[0]).toMatchObject({
       severity: "critical",

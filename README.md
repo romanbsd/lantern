@@ -233,6 +233,19 @@ The same projection shows campaign due/distribution dates, exact template
 provenance, company-shared structural templates, and application-private
 templates. Shared templates contain typed parameter references and channel
 structure only; private default values never enter shared storage.
+Payload draft preparation is available at
+`/api/applications/:applicationId/content-drafts`. `POST /actions` accepts a
+typed create, update, or archive mutation and creates a risk-class-1 external
+action pending approval. Lantern derives the application/document identity,
+content digest, and exact old/new diff; callers cannot supply those control
+fields. The dashboard shows that exact diff before approval and, after worker
+execution, the Payload remote revision, authenticated preview link, and
+immutable preview-evidence ID. Configure a dedicated Payload API key only in
+the worker with `PAYLOAD_API_KEY`; leave it unset to keep the adapter disabled.
+The worker accepts only a loopback `PAYLOAD_SERVER_URL` because Payload and
+Lantern share the supported VPS host. Media in this slice means bounded
+references to existing Payload `media` records; binary upload remains an
+authenticated Payload operator operation.
 Evidence-backed agent research is materialized into the same lifecycle view as
 deterministic observation, opportunity, and hypothesis records; agents cannot
 create experiments or declare outcomes.

@@ -77,6 +77,20 @@ describe("applyMigrations", () => {
     expect(source).toContain("'calendar', 'instantiate'");
   });
 
+  it("keeps Payload draft projections scoped and tied to immutable evidence", async () => {
+    const source = await readFile(
+      new URL("../migrations/0026_payload_content_drafts.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE payload_content_drafts");
+    expect(source).toContain("FOREIGN KEY (application_id, asset_id)");
+    expect(source).toContain(
+      "FOREIGN KEY (application_id, preview_evidence_id)",
+    );
+    expect(source).toContain("UNIQUE (application_id, asset_id, locale)");
+    expect(source).toContain("UNIQUE (application_id, provider_document_id)");
+  });
+
   it("defines immutable, policy-versioned, project-scoped asset reviews", async () => {
     const source = await readFile(
       new URL("../migrations/0022_content_review.sql", import.meta.url),

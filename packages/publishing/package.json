@@ -14,8 +14,11 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@lantern/company-model": "workspace:*",
     "@lantern/contracts": "workspace:*",
+    "@lantern/db": "workspace:*",
     "@lantern/observability": "workspace:*",
+    "microdiff": "1.6.0",
     "postgres": "^3.4.9",
     "zod": "^4.5.4"
   },

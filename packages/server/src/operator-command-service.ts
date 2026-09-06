@@ -84,6 +84,8 @@ import {
   type CampaignDeliverableLinkRequest,
   type InstantiateCampaignTemplateRequest,
   type PublicCampaignTemplate,
+  PayloadDraftMutationInputSchema,
+  type PayloadDraftMutationInput,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -118,6 +120,7 @@ import {
 } from "@lantern/product-policies";
 import { z } from "zod";
 import type { RunControl } from "./routes/runs.js";
+import type { PayloadDraftService } from "@lantern/publishing";
 
 export interface ExternalActionCommandStore {
   list(applicationId: string): Promise<readonly ExternalAction[]>;
@@ -162,6 +165,7 @@ export class OperatorCommandService {
     private readonly opportunityPlanning?: OpportunityPlanningStore,
     private readonly assetReviews?: AssetReviewStore,
     private readonly campaigns?: CampaignStore,
+    private readonly payloadDrafts?: Pick<PayloadDraftService, "propose">,
   ) {}
 
   async execute(
@@ -591,6 +595,45 @@ export class OperatorCommandService {
       },
     });
     return campaign;
+  }
+
+  async proposePayloadDraft(
+    rawApplicationId: string,
+    rawMutation: PayloadDraftMutationInput,
+    actorId: string,
+  ): Promise<ExternalAction> {
+    if (!this.payloadDrafts)
+      throw new Error("Payload content drafts are unavailable");
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const mutation = PayloadDraftMutationInputSchema.parse(rawMutation);
+    const companyId = await this.applications.companyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+    const application = (await this.applications.list()).find(
+      (candidate) => candidate.id === applicationId,
+    );
+    if (!application) throw missingApplication(applicationId);
+    const action = await this.payloadDrafts.propose({
+      companyId,
+      applicationId,
+      applicationSlug: application.slug,
+      mutation,
+      actorId,
+    });
+    await this.audit({
+      eventType: "payload.content_draft.proposed",
+      message: `Payload content draft ${mutation.operation} proposed`,
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        actionId: action.id,
+        approvalId: action.approvalId,
+        assetId: mutation.assetId,
+        operation: mutation.operation,
+        requestSha256: action.requestSha256,
+      },
+    });
+    return action;
   }
 
   async createSchedule(

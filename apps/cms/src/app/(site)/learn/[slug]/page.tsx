@@ -26,6 +26,7 @@ export default async function LearnPage({
         { slug: { equals: slug } },
         { applicationSlug: { equals: applicationSlug } },
         { _status: { equals: "published" } },
+        { archivedAt: { exists: false } },
       ],
     },
   });

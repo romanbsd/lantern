@@ -34,6 +34,10 @@ import {
   type RunScheduleStore,
   type CampaignStore,
 } from "@lantern/db";
+import {
+  PayloadDraftService,
+  PostgresPayloadDraftRepository,
+} from "@lantern/publishing";
 import type { AuthSession, LanternAuth } from "./auth.js";
 import { createAuthHandler, resolveSession } from "./auth.js";
 import {
@@ -67,6 +71,7 @@ import { createSchedulesRouter } from "./routes/schedules.js";
 import { createOpportunityPlanningRouter } from "./routes/opportunity-planning.js";
 import { createAssetReviewsRouter } from "./routes/asset-reviews.js";
 import { createCampaignsRouter } from "./routes/campaigns.js";
+import { createContentDraftsRouter } from "./routes/content-drafts.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -97,6 +102,7 @@ export function createApp(options: {
   memoryProjectionCommands?: MemoryProjectionCommands;
   scheduleStore?: RunScheduleStore;
   customerVoicePrivacy?: CustomerVoicePrivacyCommands;
+  payloadDraftService?: Pick<PayloadDraftService, "list" | "propose">;
   trustedOrigins: readonly string[];
 }): Express {
   const app = express();
@@ -135,6 +141,12 @@ export function createApp(options: {
   const customerVoicePrivacy =
     options.customerVoicePrivacy ??
     new PostgresCustomerVoiceStore(options.database.sql);
+  const payloadDraftService =
+    options.payloadDraftService ??
+    new PayloadDraftService(
+      new PostgresPayloadDraftRepository(options.database.sql),
+      new PostgresExternalActionStore(options.database.sql),
+    );
   const openSoulTaskService =
     options.openSoulTaskService ??
     (options.runControl
@@ -190,6 +202,7 @@ export function createApp(options: {
     opportunityPlanningStore,
     assetReviewStore,
     campaignStore,
+    payloadDraftService,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -259,6 +272,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/campaigns",
     createCampaignsRouter(campaignStore, commands),
+  );
+  app.use(
+    "/api/applications/:applicationId/content-drafts",
+    createContentDraftsRouter(payloadDraftService, commands),
   );
   app.use(
     "/api/applications/:applicationId/external-actions",

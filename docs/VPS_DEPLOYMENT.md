@@ -77,8 +77,10 @@ renamed `/payload-api` routes required by the dashboard; Lantern's own API keeps
 the `/api` prefix.
 
 Create a separate Payload service identity with an API key and place only that
-key in the Lantern server's `PAYLOAD_API_KEY`. Lantern uses it for approved CMS
-publishing. Do not reuse a human operator key.
+key in the Lantern worker's `PAYLOAD_API_KEY`. The worker uses it for approved
+CMS mutations; the server only creates approval-bound intents and never needs
+the provider credential. Set `PAYLOAD_SERVER_URL=http://127.0.0.1:3211` in the
+worker environment. Do not reuse a human operator key.
 
 Set `LANTERN_DATABASE_URL` in `cms.env` to a dedicated Lantern PostgreSQL role
 with `CONNECT`, schema `USAGE`, and `SELECT` only. It supplies the dashboard read

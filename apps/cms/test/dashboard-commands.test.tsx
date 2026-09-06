@@ -190,6 +190,7 @@ const snapshot: DashboardSnapshot = {
       risk: "medium",
       requestedAt: "2026-09-01T09:00:00.000Z",
       requestSha256: "sha256:asset-1",
+      previewDiff: null,
     },
     {
       kind: "external_action",
@@ -201,10 +202,19 @@ const snapshot: DashboardSnapshot = {
       risk: "low",
       requestedAt: "2026-09-01T09:15:00.000Z",
       requestSha256: null,
+      previewDiff: [
+        {
+          type: "CHANGE",
+          path: ["body"],
+          oldValue: "Old body",
+          value: "Reviewed body",
+        },
+      ],
     },
   ],
   operationalAlerts: [],
   contentReviews: [],
+  contentDrafts: [],
   campaigns: [],
   campaignTemplates: [],
   recentActivity: [],
@@ -1246,6 +1256,8 @@ describe("DashboardCommands", () => {
     );
 
     const { container } = await renderCommands();
+    expect(container.textContent).toContain("Exact proposed change");
+    expect(container.textContent).toContain("Reviewed body");
     const reasonTextarea = container.querySelector<HTMLTextAreaElement>(
       'textarea[id="approval-reason-action-1"]',
     )!;
