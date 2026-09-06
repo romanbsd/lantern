@@ -1,0 +1,12 @@
+#!/usr/sh
+set -eu
+
+# Exec Eve so RunWisp SIGTERM reaches the worker process directly.
+role=${1:?role required}
+port=${2:?port required}
+root=${LANTERN_ROOT:-/opt/lantern/current}
+agent_dir="$root/apps/eve-marketing-team/agents/$role"
+eve="$root/apps/eve-marketing-team/node_modules/.bin/eve"
+
+cd "$agent_dir"
+exec "$eve" start --agent "$role" --host 127.0.0.1 --port "$port"

@@ -135,6 +135,22 @@ describe("applyMigrations", () => {
     expect(source).toContain("status IN ('creating', 'active', 'waiting'");
   });
 
+  it("defines platform-scoped Eve fleet desired state seeded with marketing roles", async () => {
+    const source = await readFile(
+      new URL("../migrations/0028_eve_fleet_agents.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE eve_fleet_agents");
+    expect(source).toContain(
+      "CONSTRAINT eve_fleet_agents_port_unique UNIQUE (port)",
+    );
+    expect(source).toContain("'director'");
+    expect(source).toContain("20200");
+    expect(source).toContain("'lifecycle-manager'");
+    expect(source).toContain("20207");
+    expect(source).not.toMatch(/\bapplication_id\b/);
+  });
+
   it("defines versioned opportunity ranking and append-only dispositions", async () => {
     const source = await readFile(
       new URL("../migrations/0019_opportunity_planning.sql", import.meta.url),

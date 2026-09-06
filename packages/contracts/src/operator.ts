@@ -33,6 +33,10 @@ import {
   OpportunityRankingEvaluationRequestSchema,
   OpportunityRankingPolicyRequestSchema,
 } from "./opportunity-planning.js";
+import {
+  EveFleetAgentKeySchema,
+  EveFleetAgentPatchSchema,
+} from "./eve-fleet.js";
 
 /** RFC-1123 hostname (lowercase), max 253 chars total. */
 export const HostnamePattern =
@@ -563,6 +567,48 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       applicationId: ApplicationIdSchema,
       opportunityId: OpportunityIdSchema,
       input: OpportunityDispositionRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("agent.update"),
+      key: EveFleetAgentKeySchema,
+      input: EveFleetAgentPatchSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("agent.enable"),
+      key: EveFleetAgentKeySchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("agent.disable"),
+      key: EveFleetAgentKeySchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("agent.runtime.start"),
+      key: EveFleetAgentKeySchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("agent.runtime.stop"),
+      key: EveFleetAgentKeySchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("agent.runtime.restart"),
+      key: EveFleetAgentKeySchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("agent.reconcile"),
     })
     .strict(),
 ]);

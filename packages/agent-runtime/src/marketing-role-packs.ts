@@ -1,20 +1,15 @@
 import { createHash } from "node:crypto";
+import {
+  MARKETING_EVE_FLEET_BASE_PORT,
+  MARKETING_EVE_FLEET_ROLES,
+} from "@lantern/contracts";
 import type {
   MarketingCapability,
   MarketingModelClass,
 } from "./model-routing.js";
 
-export const marketingRoleIds = [
-  "director",
-  "researcher",
-  "growth-analyst",
-  "aso-release-manager",
-  "content-strategist",
-  "creative-producer",
-  "quality-compliance-editor",
-  "lifecycle-manager",
-] as const;
-
+export { MARKETING_EVE_FLEET_BASE_PORT };
+export const marketingRoleIds = MARKETING_EVE_FLEET_ROLES;
 export type MarketingRoleId = (typeof marketingRoleIds)[number];
 
 export type MarketingToolGrant =

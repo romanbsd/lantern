@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { lanternLogLevels, type LanternLogLevel } from "@lantern/observability";
 import {
+  MARKETING_EVE_FLEET_BASE_PORT,
   marketingRoleIds,
   type MarketingRoleId,
 } from "./marketing-role-packs.js";
@@ -9,7 +11,7 @@ export const defaultEveAgentHosts = Object.freeze(
   Object.fromEntries(
     marketingRoleIds.map((roleId, index) => [
       roleId,
-      `http://127.0.0.1:${String(20_200 + index)}`,
+      `http://127.0.0.1:${String(MARKETING_EVE_FLEET_BASE_PORT + index)}`,
     ]),
   ) as Record<MarketingRoleId, string>,
 );
@@ -271,7 +273,7 @@ export function loadWorkerConfig(
       value.LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS,
     maxOutputTokens: value.LANTERN_OPENAI_MAX_OUTPUT_TOKENS,
     marketingAgentBackend: value.LANTERN_MARKETING_AGENT_BACKEND,
-    eveAgentHosts: parseEveAgentHosts(value.LANTERN_EVE_AGENT_HOSTS_JSON),
+    eveAgentHosts: loadEveAgentHosts(environment),
     logLevel: value.LANTERN_LOG_LEVEL,
     metricsHost: value.LANTERN_METRICS_HOST,
     metricsPort: value.LANTERN_WORKER_METRICS_PORT,
@@ -309,6 +311,23 @@ export function loadWorkerConfig(
     schedulerLeaseMs: value.LANTERN_SCHEDULER_LEASE_MS,
     schedulerBatchSize: value.LANTERN_SCHEDULER_BATCH_SIZE,
   };
+}
+
+function loadEveAgentHosts(
+  environment: NodeJS.ProcessEnv,
+): Readonly<Record<MarketingRoleId, string>> {
+  const filePath = environment.LANTERN_EVE_AGENT_HOSTS_JSON_FILE?.trim();
+  if (filePath) {
+    try {
+      return parseEveAgentHosts(readFileSync(filePath, "utf8"));
+    } catch (error) {
+      throw new Error(
+        `Failed to read LANTERN_EVE_AGENT_HOSTS_JSON_FILE (${filePath})`,
+        { cause: error },
+      );
+    }
+  }
+  return parseEveAgentHosts(environment.LANTERN_EVE_AGENT_HOSTS_JSON);
 }
 
 function parseEveAgentHosts(

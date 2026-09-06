@@ -346,13 +346,16 @@ port default to `127.0.0.1:2000` and accept `LANTERN_EVE_HOST_BIND` and
 The production marketing workspace defines all eight role hosts under
 `apps/eve-marketing-team`. `pnpm eve:marketing:build` compiles every role and
 verifies the resolved direct-OpenAI model, limits, and least-privilege manifest;
-`pnpm eve:marketing:info` prints the compiled role summaries. For local
-inspection, start one role
-with `pnpm eve:marketing:start -- director`; its deterministic default port is
-20200 (the remaining roles use 20201 through 20207 in role-list order). The
-worker defaults to `LANTERN_MARKETING_AGENT_BACKEND=eve` and routes each role
-through `LANTERN_EVE_AGENT_HOSTS_JSON`, or the loopback port map when unset.
-Set the backend to `openai` only for the legacy in-process fallback.
+`pnpm eve:marketing:info` prints the compiled role summaries. Production
+supervises roles with RunWisp (`lantern-runwisp.service`); desired state is
+PostgreSQL `eve_fleet_agents`, not per-role systemd. For local inspection, start
+one role with `pnpm eve:marketing:start -- director`; its deterministic default
+port is 20200 (the remaining roles use 20201 through 20207 in role-list order).
+The worker defaults to `LANTERN_MARKETING_AGENT_BACKEND=eve` and routes each
+role through `LANTERN_EVE_AGENT_HOSTS_JSON_FILE` / `LANTERN_EVE_AGENT_HOSTS_JSON`,
+or the loopback port map when unset. Operator docs:
+[eve-fleet-operations.md](docs/eve-fleet-operations.md).
+Set the backend to `openai` only for the explicit in-process OpenAI fallback.
 
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 

@@ -7,11 +7,16 @@ checks, artifacts, and external-state boundaries are suitable for containers.
 
 ## Docker Compose option
 
-The root [Dockerfile](../Dockerfile) has independent `server`, `worker`, `cms`,
-and `ui` targets. [docker-compose.yml](../docker-compose.yml) adds isolated
-PostgreSQL services, one-shot migration/queue-initialization/role-provisioning
-jobs, health-gated startup, persistent database volumes, and an unprivileged
-gateway on port 8080.
+The root [Dockerfile](../Dockerfile) has independent `server`, `worker`,
+`runwisp`, `cms`, and `ui` targets. [docker-compose.yml](../docker-compose.yml)
+adds isolated PostgreSQL services, one-shot migration / queue-init / role
+provisioning / Eve fleet sync jobs, a single RunWisp supervisor for the eight
+marketing roles (ports `20200`–`20207` on loopback inside the RunWisp network
+namespace), health-gated startup, persistent volumes, and an unprivileged
+gateway on port 8080. The Lantern worker shares the RunWisp container network
+so it can reach Eve on `127.0.0.1` without exposing those ports on the Docker
+network. The server mounts the RunWisp Unix socket and reconcile paths for the
+Payload Agents control plane.
 
 For a local stack:
 
@@ -21,7 +26,10 @@ cp .env.compose.example .env.compose
 docker compose --env-file .env.compose up --build
 ```
 
-Compose passes `OPENAI_API_KEY` only to the Lantern worker process. It is neither a Docker build argument nor copied into an image layer.
+Compose passes `OPENAI_API_KEY` only into the RunWisp entrypoint, which writes
+per-role secret files under `/etc/lantern/eve-workers/`. It is neither a Docker
+build argument nor copied into an image layer, and it is not injected into the
+Lantern worker when `LANTERN_MARKETING_AGENT_BACKEND=eve`.
 
 Public application routing comes from each active application's stored primary and additional hosts. Configure the profile and activate it in Payload; the CMS uses its read-only Lantern database pool and needs no source edit, restart, or environment host map. Activation rejects a hostname already owned by another active application.
 
@@ -115,24 +123,24 @@ All secrets accept either `NAME` or `NAME_FILE`, never both. File-backed values
 must be private regular files and are suitable for systemd credentials or a
 secret manager mount. With the default Eve marketing backend, `OPENAI_API_KEY`
 (or `OPENAI_API_KEY_FILE`) belongs in each root-owned
-`/etc/lantern/eve-<role>.env`; the worker needs it only for the explicit direct-
-OpenAI fallback. Never put it in product packs, the database, the operator UI,
-or command arguments. Keep `LANTERN_OPENAI_MODEL`,
+`/etc/lantern/eve-workers/<role>.env`; the worker needs it only for the explicit
+direct-OpenAI fallback. Never put it in product packs, the database, the
+operator UI, or command arguments. Keep `LANTERN_OPENAI_MODEL`,
 `LANTERN_OPENAI_LARGE_MODEL`, and the reviewed per-token price variables
 consistent between the role and worker environments so budget reconciliation
 reflects the deployed model.
 
 Build the role workspace with `pnpm eve:marketing:build`, install
-`deploy/systemd/lantern-eve-marketing@.service`, and create one private
-environment file per role. Each file sets `OPENAI_API_KEY`, the model and Eve
-limit variables, plus its assigned `LANTERN_EVE_HOST_PORT` (20200 through 20207
-in the order printed by `pnpm eve:marketing:info`). Enable only these exact
-instances: `director`, `researcher`, `growth-analyst`, `aso-release-manager`,
-`content-strategist`, `creative-producer`, `quality-compliance-editor`, and
-`lifecycle-manager`. The template bind-mounts each role's fixed
-`.eve/.workflow-data` path from its own `/var/lib/lantern-eve-<role>` state
-directory. Keep every port on loopback and configure the worker's
-`LANTERN_EVE_AGENT_HOSTS_JSON` only if the defaults differ.
+`deploy/systemd/lantern-runwisp.service`, and seed desired state via migration
+`0028_eve_fleet_agents.sql` (eight marketing roles on ports `20200`–`20207`).
+Create one private environment file per role under `/etc/lantern/eve-workers/`.
+Each file sets `OPENAI_API_KEY` and the model / Eve limit variables. RunWisp
+owns process lifecycle; enable `lantern-runwisp.service` (the worker unit wants
+it). Point the worker at generated hosts with
+`LANTERN_EVE_AGENT_HOSTS_JSON_FILE=/opt/lantern/current/var/eve-fleet/agent-hosts.json`
+(or leave unset to use the same loopback defaults). Keep every Eve HTTP port on
+loopback. Operator recovery: `eve-fleet` CLI and
+[eve-fleet-operations.md](eve-fleet-operations.md).
 
 To enable `evidence.collect.pagespeed`, add `LANTERN_PAGESPEED_API_KEY` only to
 `/etc/lantern/worker.env`; optionally set `LANTERN_PAGESPEED_TIMEOUT_MS`

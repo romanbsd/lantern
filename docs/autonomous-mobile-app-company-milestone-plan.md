@@ -823,6 +823,27 @@ Local Eve build and manifest inspection pass for every role. No credentialed
 model turn or clean Linux restart has been exercised yet, so this is not
 production-proven autonomy.
 
+### M06-S01c — Eve fleet control plane (RunWisp + Payload)
+
+Status: **implemented in code and focused tests; credentialed Eve mid-turn
+restart and clean-VPS cutover remain before production proven**.
+
+Build: platform-scoped `eve_fleet_agents` desired state in Lantern PostgreSQL;
+deterministic RunWisp TOML + agent-hosts/endpoints JSON; Unix-socket RunWisp
+adapter; advisory-locked reconcile; OperatorCommandService `agent.*` commands;
+Payload Agents list/detail/logs UI as view + command relay only; `eve-fleet`
+recovery CLI; single `lantern-runwisp.service` (no per-role Eve systemd).
+
+Exit: operator can inspect and start/stop/restart the eight marketing roles
+through Payload; failed validate leaves live config untouched; worker reads
+generated hosts JSON; recovery CLI works when Payload is down.
+
+Delivered: contracts + migration seed for the eight marketing roles
+(`20200`–`20207`); `@lantern/runwisp` pin `0.16.3`; server reconcile path;
+Payload Agents views; deploy unit + ops docs. Mid-turn Workflow lock release
+after restart is **not** production-proven — see
+[eve-self-hosting-notes.md](eve-self-hosting-notes.md).
+
 ### M06-S02 — Review and compliance workflow
 
 Status: **implemented and PostgreSQL-tested; real-model and production exercise

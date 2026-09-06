@@ -16,6 +16,8 @@ packages/models/tsconfig.json
 packages/product-policies/tsconfig.json
 packages/publishing/tsconfig.json
 packages/agent-runtime/tsconfig.json
+packages/runwisp/tsconfig.json
+packages/eve-fleet/tsconfig.json
 packages/server/tsconfig.json
 packages/ui/tsconfig.json
 apps/cms/tsconfig.json

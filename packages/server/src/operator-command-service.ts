@@ -126,6 +126,7 @@ import type {
   PayloadDraftService,
   PayloadPublicationService,
 } from "@lantern/publishing";
+import type { EveFleetService } from "./eve-fleet-service.js";
 
 export interface ExternalActionCommandStore {
   list(applicationId: string): Promise<readonly ExternalAction[]>;
@@ -175,6 +176,7 @@ export class OperatorCommandService {
       PayloadPublicationService,
       "propose"
     >,
+    private readonly eveFleet?: EveFleetService,
   ) {}
 
   async execute(
@@ -338,7 +340,28 @@ export class OperatorCommandService {
           command.input,
           actorId,
         );
+      case "agent.update":
+        return this.fleet().update(command.key, command.input, actorId);
+      case "agent.enable":
+        return this.fleet().setEnabled(command.key, true, actorId);
+      case "agent.disable":
+        return this.fleet().setEnabled(command.key, false, actorId);
+      case "agent.runtime.start":
+        return this.fleet().runtimeAction(command.key, "start", actorId);
+      case "agent.runtime.stop":
+        return this.fleet().runtimeAction(command.key, "stop", actorId);
+      case "agent.runtime.restart":
+        return this.fleet().runtimeAction(command.key, "restart", actorId);
+      case "agent.reconcile":
+        return this.fleet().reconcile(actorId);
     }
+  }
+
+  private fleet(): EveFleetService {
+    if (!this.eveFleet) {
+      throw new Error("Eve fleet operations are not configured on this server");
+    }
+    return this.eveFleet;
   }
 
   async configureOpportunityRankingPolicy(

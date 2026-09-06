@@ -4,6 +4,7 @@ import { postgresAdapter } from "@payloadcms/db-postgres";
 import { buildConfig } from "payload";
 import { createLogger, parseLogLevel } from "@lantern/observability";
 import { createLanternCommandEndpoint } from "./src/lantern-command-endpoint";
+import { createLanternAgentsEndpoints } from "./src/lantern-agents-endpoints";
 import { materializeSecretEnvironment } from "@lantern/config";
 import { createPayloadCollections } from "./src/collections";
 
@@ -39,9 +40,19 @@ export default buildConfig({
   admin: {
     user: "users",
     components: {
+      afterNavLinks: ["/src/components/AgentsNavLink#AgentsNavLink"],
       views: {
         dashboard: {
           Component: "/src/components/LanternDashboard#LanternDashboard",
+        },
+        agentsFleet: {
+          Component: "/src/components/AgentsFleetView#AgentsFleetView",
+          path: "/agents",
+          exact: true,
+        },
+        agentDetail: {
+          Component: "/src/components/AgentDetailView#AgentDetailView",
+          path: "/agents/:agentKey",
         },
       },
     },
@@ -53,6 +64,12 @@ export default buildConfig({
   collections: createPayloadCollections(resolve(directory, "media")),
   endpoints: [
     createLanternCommandEndpoint({
+      lanternUrl: environment.LANTERN_COMMAND_URL ?? "http://127.0.0.1:3210",
+      secret: commandSecret,
+      serviceId: environment.LANTERN_CMS_SERVICE_ID ?? "payload-cms",
+      payloadOrigin: new URL(serverUrl).origin,
+    }),
+    ...createLanternAgentsEndpoints({
       lanternUrl: environment.LANTERN_COMMAND_URL ?? "http://127.0.0.1:3210",
       secret: commandSecret,
       serviceId: environment.LANTERN_CMS_SERVICE_ID ?? "payload-cms",

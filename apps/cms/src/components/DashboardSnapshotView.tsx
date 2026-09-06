@@ -1,5 +1,6 @@
 import type { DashboardSnapshot } from "@lantern/db";
 import { DashboardCommands } from "./DashboardCommands";
+import { AgentFleetCard } from "./AgentFleetCard";
 import "./dashboard.scss";
 
 type DashboardSnapshotViewProps = {
@@ -433,6 +434,8 @@ export function DashboardSnapshotView({
           </div>
         )}
       </section>
+
+      <AgentFleetCard />
 
       <section
         aria-labelledby="snapshot-commands"

@@ -1,0 +1,10 @@
+{
+  "aso-release-manager": "http://127.0.0.1:20203",
+  "content-strategist": "http://127.0.0.1:20204",
+  "creative-producer": "http://127.0.0.1:20205",
+  "director": "http://127.0.0.1:20200",
+  "growth-analyst": "http://127.0.0.1:20202",
+  "lifecycle-manager": "http://127.0.0.1:20207",
+  "quality-compliance-editor": "http://127.0.0.1:20206",
+  "researcher": "http://127.0.0.1:20201"
+}
