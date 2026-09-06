@@ -55,7 +55,7 @@ export function AgentFleetCard() {
       >
         <h2 id="fleet-card-heading">Agent fleet</h2>
         <p className="dashboard-snapshot__muted">
-          Fleet data unavailable. <a href="/admin/agents">View fleet →</a>
+          Fleet data unavailable. <a href="/agents">View fleet →</a>
         </p>
       </section>
     );
@@ -110,7 +110,7 @@ export function AgentFleetCard() {
         </div>
       </dl>
       <p>
-        <a href="/admin/agents">View agent fleet →</a>
+        <a href="/agents">View agent fleet →</a>
       </p>
     </section>
   );

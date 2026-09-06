@@ -9,17 +9,27 @@ import type {
   EveFleetListResponse,
   EveFleetAgentSnapshot,
 } from "@lantern/contracts";
+import type { AdminViewServerProps } from "payload";
 import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
+import { AgentDetailView } from "../src/components/AgentDetailView.js";
 import { AgentsFleetContent } from "../src/components/AgentsFleetContent.js";
+import { AgentsFleetView } from "../src/components/AgentsFleetView.js";
 import { AgentFleetCard } from "../src/components/AgentFleetCard.js";
 import { AgentDetailContent } from "../src/components/AgentDetailContent.js";
+
+const { navigationRedirect } = vi.hoisted(() => ({
+  navigationRedirect: vi.fn((path: string): never => {
+    throw new Error(`redirect:${path}`);
+  }),
+}));
 
 vi.mock("../src/lantern-command-endpoint.js", () => ({
   submitLanternCommand: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/admin/agents/researcher",
+  usePathname: () => "/agents/researcher",
+  redirect: navigationRedirect,
 }));
 
 // Minimal agent snapshot for tests
@@ -129,6 +139,7 @@ function clickButton(element: HTMLElement) {
 
 beforeEach(() => {
   vi.mocked(submitLanternCommand).mockReset();
+  navigationRedirect.mockClear();
 });
 
 afterEach(() => {
@@ -319,9 +330,25 @@ describe("AgentsFleetContent", () => {
   it("renders a details link for each agent", async () => {
     const { container } = await renderFleet();
     const links = Array.from(container.querySelectorAll("a")).filter((a) =>
-      a.href.includes("/admin/agents/researcher"),
+      a.href.includes("/agents/researcher"),
     );
     expect(links.length).toBeGreaterThan(0);
+  });
+});
+
+describe("legacy Payload agent views", () => {
+  it("redirects the fleet view to the canonical operator route", () => {
+    expect(() => AgentsFleetView({} as AdminViewServerProps)).toThrow(
+      "redirect:/agents",
+    );
+  });
+
+  it("preserves the agent key when redirecting a detail view", () => {
+    expect(() =>
+      AgentDetailView({
+        params: { agentKey: "researcher" },
+      } as unknown as AdminViewServerProps),
+    ).toThrow("redirect:/agents/researcher");
   });
 });
 
@@ -542,6 +569,9 @@ describe("AgentFleetCard", () => {
     await vi.waitFor(() => {
       expect(container.textContent).toContain("Agent fleet");
       expect(container.textContent).toContain("Reachable");
+      expect(container.querySelector("a")?.getAttribute("href")).toBe(
+        "/agents",
+      );
     });
     flushSync(() => {
       root.unmount();

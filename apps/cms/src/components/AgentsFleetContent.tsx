@@ -57,10 +57,7 @@ function AgentCommandControls({ agentKey }: { agentKey: string }) {
         >
           Restart
         </button>
-        <a
-          href={`/admin/agents/${agentKey}`}
-          className="dashboard-snapshot__button"
-        >
+        <a href={`/agents/${agentKey}`} className="dashboard-snapshot__button">
           Details →
         </a>
       </div>
