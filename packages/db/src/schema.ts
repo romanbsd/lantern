@@ -25,6 +25,8 @@ import type {
   CampaignTemplateParameter,
   CampaignTemplateValues,
   CampaignTargetMetric,
+  CreativeVariant,
+  CreativeVariantContent,
   DistributionPlan,
   PayloadDraftContent,
 } from "@lantern/contracts";
@@ -1535,6 +1537,185 @@ export const evidenceRecords = pgTable(
   ],
 );
 
+export const localizedCreativeVariants = pgTable(
+  "localized_creative_variants",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    sourceAssetId: uuid("source_asset_id").notNull(),
+    sourceRevisionId: uuid("source_revision_id").notNull(),
+    sourceContentSha256: text("source_content_sha256").notNull(),
+    locale: text("locale").notNull(),
+    mode: text("mode")
+      .notNull()
+      .$type<"translation" | "transcreation" | "market_claim">(),
+    content: jsonb("content").notNull().$type<CreativeVariantContent>(),
+    contentSha256: text("content_sha256").notNull(),
+    payloadContentSha256: text("payload_content_sha256").notNull(),
+    terminology: jsonb("terminology")
+      .notNull()
+      .$type<CreativeVariant["terminology"]>()
+      .default([]),
+    fallbackLocale: text("fallback_locale"),
+    status: text("status")
+      .notNull()
+      .$type<"draft" | "reviewed" | "stale">()
+      .default("draft"),
+    reviewerId: text("reviewer_id"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "localized_creative_variants_source_fk",
+      columns: [table.applicationId, table.sourceAssetId],
+      foreignColumns: [assets.applicationId, assets.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "localized_creative_variants_source_revision_fk",
+      columns: [
+        table.applicationId,
+        table.sourceRevisionId,
+        table.sourceAssetId,
+      ],
+      foreignColumns: [
+        assetRevisions.applicationId,
+        assetRevisions.id,
+        assetRevisions.assetId,
+      ],
+    }).onDelete("restrict"),
+    unique("localized_creative_variants_locale_unique").on(
+      table.applicationId,
+      table.sourceAssetId,
+      table.locale,
+    ),
+    check(
+      "localized_creative_variants_mode",
+      sql`${table.mode} IN ('translation', 'transcreation', 'market_claim')`,
+    ),
+    check(
+      "localized_creative_variants_source_sha256",
+      sql`${table.sourceContentSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "localized_creative_variants_content_sha256",
+      sql`${table.contentSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "localized_creative_variants_payload_sha256",
+      sql`${table.payloadContentSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "localized_creative_variants_fallback_distinct",
+      sql`${table.fallbackLocale} IS NULL OR ${table.fallbackLocale} <> ${table.locale}`,
+    ),
+    check(
+      "localized_creative_variants_review_state",
+      sql`(${table.status} = 'reviewed' AND ${table.reviewerId} IS NOT NULL AND ${table.reviewedAt} IS NOT NULL) OR (${table.status} <> 'reviewed' AND ${table.reviewerId} IS NULL AND ${table.reviewedAt} IS NULL)`,
+    ),
+    index("localized_creative_variants_application_status_idx").on(
+      table.applicationId,
+      table.status,
+      table.locale,
+      table.updatedAt,
+    ),
+  ],
+);
+
+export const localizedCreativeVariantRevisions = pgTable(
+  "localized_creative_variant_revisions",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull().defaultRandom(),
+    variantId: uuid("variant_id").notNull(),
+    sourceRevisionId: uuid("source_revision_id").notNull(),
+    sourceContentSha256: text("source_content_sha256").notNull(),
+    contentSha256: text("content_sha256").notNull(),
+    snapshot: jsonb("snapshot").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "localized_variant_revisions_variant_fk",
+      columns: [table.applicationId, table.variantId],
+      foreignColumns: [
+        localizedCreativeVariants.applicationId,
+        localizedCreativeVariants.id,
+      ],
+    }).onDelete("cascade"),
+    unique("localized_variant_revisions_content_unique").on(
+      table.applicationId,
+      table.variantId,
+      table.contentSha256,
+    ),
+  ],
+);
+
+export const localizedCreativeVariantEvidence = pgTable(
+  "localized_creative_variant_evidence",
+  {
+    applicationId: uuid("application_id").notNull(),
+    variantId: uuid("variant_id").notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+    purpose: text("purpose").notNull().$type<"market_claim">(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.variantId, table.evidenceId],
+    }),
+    foreignKey({
+      name: "localized_variant_evidence_variant_fk",
+      columns: [table.applicationId, table.variantId],
+      foreignColumns: [
+        localizedCreativeVariants.applicationId,
+        localizedCreativeVariants.id,
+      ],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "localized_variant_evidence_record_fk",
+      columns: [table.applicationId, table.evidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const localizedCreativeVariantReviews = pgTable(
+  "localized_creative_variant_reviews",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull().defaultRandom(),
+    variantId: uuid("variant_id").notNull(),
+    sourceContentSha256: text("source_content_sha256").notNull(),
+    contentSha256: text("content_sha256").notNull(),
+    reviewerId: text("reviewer_id").notNull(),
+    notes: text("notes"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "localized_variant_reviews_variant_fk",
+      columns: [table.applicationId, table.variantId],
+      foreignColumns: [
+        localizedCreativeVariants.applicationId,
+        localizedCreativeVariants.id,
+      ],
+    }).onDelete("cascade"),
+  ],
+);
+
 export const payloadContentDrafts = pgTable(
   "payload_content_drafts",
   {
@@ -1624,6 +1805,7 @@ export const payloadPublicationEvents = pgTable(
     remoteRevision: text("remote_revision").notNull(),
     canonicalUrl: text("canonical_url").notNull(),
     evidenceId: uuid("evidence_id").notNull(),
+    variantId: uuid("variant_id"),
     compensatesActionId: uuid("compensates_action_id"),
     occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
   },
@@ -1652,6 +1834,14 @@ export const payloadPublicationEvents = pgTable(
       foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
     }).onDelete("restrict"),
     foreignKey({
+      name: "payload_publication_events_variant_fk",
+      columns: [table.applicationId, table.variantId],
+      foreignColumns: [
+        localizedCreativeVariants.applicationId,
+        localizedCreativeVariants.id,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
       name: "payload_publication_events_compensation_fk",
       columns: [table.applicationId, table.compensatesActionId],
       foreignColumns: [externalActions.applicationId, externalActions.id],
@@ -1668,6 +1858,63 @@ export const payloadPublicationEvents = pgTable(
       table.applicationId,
       table.occurredAt,
       table.id,
+    ),
+  ],
+);
+
+export const localizedCreativeVariantOutcomes = pgTable(
+  "localized_creative_variant_outcomes",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    variantId: uuid("variant_id").notNull(),
+    publicationId: uuid("publication_id").notNull(),
+    experimentId: uuid("experiment_id").notNull(),
+    metric: text("metric").notNull(),
+    value: doublePrecision("value").notNull(),
+    confidence: doublePrecision("confidence").notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+    measuredAt: timestamp("measured_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "localized_variant_outcomes_variant_fk",
+      columns: [table.applicationId, table.variantId],
+      foreignColumns: [
+        localizedCreativeVariants.applicationId,
+        localizedCreativeVariants.id,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "localized_variant_outcomes_publication_fk",
+      columns: [table.applicationId, table.publicationId],
+      foreignColumns: [
+        payloadPublicationEvents.applicationId,
+        payloadPublicationEvents.id,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "localized_variant_outcomes_experiment_fk",
+      columns: [table.applicationId, table.experimentId],
+      foreignColumns: [experiments.applicationId, experiments.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "localized_variant_outcomes_evidence_fk",
+      columns: [table.applicationId, table.evidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+    check(
+      "localized_variant_outcomes_confidence",
+      sql`${table.confidence} BETWEEN 0 AND 1`,
+    ),
+    index("localized_creative_variant_outcomes_variant_idx").on(
+      table.applicationId,
+      table.variantId,
+      table.measuredAt,
     ),
   ],
 );

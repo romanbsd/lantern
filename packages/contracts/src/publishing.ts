@@ -282,6 +282,7 @@ export const PayloadPublicationActionRequestSchema = z
     targetStatus: z.enum(["draft", "published"]),
     targetContentSha256: z.string().regex(/^[a-f0-9]{64}$/),
     canonicalUrl: z.url(),
+    variantId: z.uuid().nullable().optional(),
     previewDiff: PayloadDraftDiffEntrySchema.array().min(1).max(20),
   })
   .strict();
@@ -335,6 +336,7 @@ export const PayloadPublicationRecordSchema = z
     canonicalUrl: z.url(),
     evidenceId: z.uuid(),
     compensatesActionId: z.uuid().nullable(),
+    variantId: z.uuid().nullable().optional(),
     occurredAt: IsoDateTimeSchema,
   })
   .strict();

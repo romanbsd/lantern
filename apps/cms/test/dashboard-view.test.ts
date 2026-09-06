@@ -6,6 +6,8 @@ import {
   ApplicationConfigurationSchema,
   AssetIdSchema,
   CampaignSchema,
+  CreativeVariantOutcomeSchema,
+  CreativeVariantSchema,
   PayloadContentDraftSchema,
   PayloadPublicationRecordSchema,
   PublicCampaignTemplateSchema,
@@ -213,6 +215,8 @@ const baselineSnapshot: DashboardSnapshot = {
   ],
   contentReviews: [],
   contentDrafts: [],
+  creativeVariants: [],
+  creativeVariantOutcomes: [],
   publications: [],
   campaigns: [],
   campaignTemplates: [],
@@ -399,6 +403,74 @@ describe("DashboardSnapshotView", () => {
     expect(html).toContain("compensates");
     expect(html).toContain(publication.evidenceId);
     expect(html).toContain(`href="${publication.canonicalUrl}"`);
+  });
+
+  it("renders localized review state and attributable outcomes", () => {
+    const applicationId = "43000000-0000-4000-8000-000000000000";
+    const variantId = "43111111-1111-4111-8111-111111111111";
+    const variant = CreativeVariantSchema.parse({
+      id: variantId,
+      applicationId,
+      sourceAssetId: "43222222-2222-4222-8222-222222222222",
+      sourceRevisionId: "43333333-3333-4333-8333-333333333333",
+      sourceContentSha256: "a".repeat(64),
+      locale: "de-DE",
+      mode: "transcreation",
+      content: {
+        payload: {
+          locale: "de-DE",
+          slug: "lokalisierte-kampagne",
+          title: "Lokalisierte Kampagne",
+          excerpt: null,
+          body: "Inhalt",
+          seo: {
+            title: "Lokalisierte Kampagne",
+            description:
+              "Eine sorgfaeltig lokalisierte Kampagne fuer diesen Markt.",
+            canonicalPath: "/learn/lokalisierte-kampagne",
+            noIndex: false,
+          },
+          media: [],
+        },
+        links: [],
+      },
+      contentSha256: "b".repeat(64),
+      payloadContentSha256: "c".repeat(64),
+      terminology: [],
+      fallbackLocale: null,
+      marketClaimEvidenceIds: [],
+      status: "reviewed",
+      reviewerId: "locale-reviewer",
+      reviewedAt: "2026-09-06T09:00:00.000Z",
+      createdAt: "2026-09-06T08:00:00.000Z",
+      updatedAt: "2026-09-06T09:00:00.000Z",
+    });
+    const outcome = CreativeVariantOutcomeSchema.parse({
+      applicationId,
+      outcomeId: "43444444-4444-4444-8444-444444444444",
+      variantId,
+      publicationId: "43555555-5555-4555-8555-555555555555",
+      experimentId: "43666666-6666-4666-8666-666666666666",
+      metric: "signup_conversion",
+      value: 0.12,
+      confidence: 0.8,
+      evidenceId: "43777777-7777-4777-8777-777777777777",
+      measuredAt: "2026-09-06T10:00:00.000Z",
+    });
+    const html = renderToStaticMarkup(
+      createElement(DashboardSnapshotView, {
+        snapshot: {
+          ...baselineSnapshot,
+          creativeVariants: [variant],
+          creativeVariantOutcomes: [outcome],
+        },
+      }),
+    );
+
+    expect(html).toContain("Localized creative variants");
+    expect(html).toContain("Lokalisierte Kampagne");
+    expect(html).toContain("reviewed");
+    expect(html).toContain("signup_conversion: 0.12");
   });
 
   it("renders model critique provenance and exact superseded policy snapshots", () => {
@@ -638,6 +710,8 @@ describe("DashboardSnapshotView", () => {
       operationalAlerts: [],
       contentReviews: [],
       contentDrafts: [],
+      creativeVariants: [],
+      creativeVariantOutcomes: [],
       publications: [],
       campaigns: [],
       campaignTemplates: [],

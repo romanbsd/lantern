@@ -106,6 +106,26 @@ describe("applyMigrations", () => {
     expect(source).toContain("payload_publication_one_open_per_document");
   });
 
+  it("defines revision-bound localized variants and attributable outcomes", async () => {
+    const source = await readFile(
+      new URL(
+        "../migrations/0029_localized_creative_variants.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE localized_creative_variants");
+    expect(source).toContain(
+      "CREATE TABLE localized_creative_variant_revisions",
+    );
+    expect(source).toContain(
+      "CREATE TABLE localized_creative_variant_outcomes",
+    );
+    expect(source).toContain("FOREIGN KEY (application_id, evidence_id)");
+    expect(source).toContain("assets_stale_localized_creative_variants");
+    expect(source).toContain("ADD COLUMN variant_id uuid");
+  });
+
   it("defines immutable, policy-versioned, project-scoped asset reviews", async () => {
     const source = await readFile(
       new URL("../migrations/0022_content_review.sql", import.meta.url),

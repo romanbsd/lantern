@@ -1,4 +1,5 @@
 export * from "./coordinator.js";
+export * from "./creative-variant-store.js";
 export * from "./drafts.js";
 export * from "./payload.js";
 export * from "./payload-draft-adapter.js";

@@ -11,6 +11,10 @@ import {
   type ContentReviewIssue,
   type Campaign,
   type CampaignTemplateSnapshot,
+  CreativeVariantOutcomeSchema,
+  CreativeVariantSchema,
+  type CreativeVariant,
+  type CreativeVariantOutcome,
   PayloadContentDraftSchema,
   PayloadDraftDiffEntrySchema,
   PayloadPublicationRecordSchema,
@@ -219,6 +223,8 @@ export type DashboardSnapshot = {
   contentReviews: readonly DashboardContentReview[];
   contentDrafts: readonly PayloadContentDraft[];
   publications: readonly PayloadPublicationRecord[];
+  creativeVariants: readonly CreativeVariant[];
+  creativeVariantOutcomes: readonly CreativeVariantOutcome[];
   campaigns: readonly Campaign[];
   campaignTemplates: readonly {
     applicationId: string;
@@ -347,8 +353,43 @@ type PayloadPublicationRow = {
   remote_revision: string;
   canonical_url: string;
   evidence_id: string;
+  variant_id: string | null;
   compensates_action_id: string | null;
   occurred_at: Date;
+};
+
+type CreativeVariantRow = {
+  id: string;
+  application_id: string;
+  source_asset_id: string;
+  source_revision_id: string;
+  source_content_sha256: string;
+  locale: string;
+  mode: string;
+  content: unknown;
+  content_sha256: string;
+  payload_content_sha256: string;
+  terminology: unknown;
+  fallback_locale: string | null;
+  status: string;
+  reviewer_id: string | null;
+  reviewed_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+  evidence_ids: string[];
+};
+
+type CreativeVariantOutcomeRow = {
+  application_id: string;
+  outcome_id: string;
+  variant_id: string;
+  publication_id: string;
+  experiment_id: string;
+  metric: string;
+  value: number;
+  confidence: number;
+  evidence_id: string;
+  measured_at: Date;
 };
 
 type OperationalAlertRow = {
@@ -403,6 +444,8 @@ export class PostgresDashboardStore {
       contentReviewRows,
       contentDraftRows,
       publicationRows,
+      creativeVariantRows,
+      creativeVariantOutcomeRows,
     ] = await Promise.all([
       this.sql<ApplicationRow[]>`
         SELECT app.id::text, app.slug, app.name, app.status, app.timezone,
@@ -696,10 +739,37 @@ export class PostgresDashboardStore {
       this.sql<PayloadPublicationRow[]>`
         SELECT id::text, application_id::text, action_id::text, draft_id::text,
                operation, status, provider_document_id, remote_revision,
-               canonical_url, evidence_id::text, compensates_action_id::text,
+               canonical_url, evidence_id::text, variant_id::text,
+               compensates_action_id::text,
                occurred_at
           FROM payload_publication_events
          ORDER BY occurred_at DESC, id DESC
+         LIMIT 200
+      `,
+      this.sql<CreativeVariantRow[]>`
+        SELECT variant.id::text, variant.application_id::text,
+               variant.source_asset_id::text, variant.source_revision_id::text,
+               variant.source_content_sha256, variant.locale, variant.mode,
+               variant.content, variant.content_sha256,
+               variant.payload_content_sha256, variant.terminology,
+               variant.fallback_locale, variant.status, variant.reviewer_id,
+               variant.reviewed_at, variant.created_at, variant.updated_at,
+               COALESCE(array_agg(link.evidence_id::text ORDER BY link.evidence_id)
+                 FILTER (WHERE link.evidence_id IS NOT NULL), ARRAY[]::text[]) AS evidence_ids
+          FROM localized_creative_variants variant
+          LEFT JOIN localized_creative_variant_evidence link
+            ON link.application_id = variant.application_id
+           AND link.variant_id = variant.id
+         GROUP BY variant.application_id, variant.id
+         ORDER BY variant.updated_at DESC, variant.id DESC
+         LIMIT 200
+      `,
+      this.sql<CreativeVariantOutcomeRow[]>`
+        SELECT application_id::text, id::text AS outcome_id, variant_id::text,
+               publication_id::text, experiment_id::text, metric, value,
+               confidence, evidence_id::text, measured_at
+          FROM localized_creative_variant_outcomes
+         ORDER BY measured_at DESC, id DESC
          LIMIT 200
       `,
     ]);
@@ -845,8 +915,45 @@ export class PostgresDashboardStore {
           remoteRevision: row.remote_revision,
           canonicalUrl: row.canonical_url,
           evidenceId: row.evidence_id,
+          variantId: row.variant_id,
           compensatesActionId: row.compensates_action_id,
           occurredAt: row.occurred_at.toISOString(),
+        }),
+      ),
+      creativeVariants: creativeVariantRows.map((row) =>
+        CreativeVariantSchema.parse({
+          id: row.id,
+          applicationId: row.application_id,
+          sourceAssetId: row.source_asset_id,
+          sourceRevisionId: row.source_revision_id,
+          sourceContentSha256: row.source_content_sha256,
+          locale: row.locale,
+          mode: row.mode,
+          content: row.content,
+          contentSha256: row.content_sha256,
+          payloadContentSha256: row.payload_content_sha256,
+          terminology: row.terminology,
+          fallbackLocale: row.fallback_locale,
+          marketClaimEvidenceIds: row.evidence_ids,
+          status: row.status,
+          reviewerId: row.reviewer_id,
+          reviewedAt: row.reviewed_at?.toISOString() ?? null,
+          createdAt: row.created_at.toISOString(),
+          updatedAt: row.updated_at.toISOString(),
+        }),
+      ),
+      creativeVariantOutcomes: creativeVariantOutcomeRows.map((row) =>
+        CreativeVariantOutcomeSchema.parse({
+          applicationId: row.application_id,
+          outcomeId: row.outcome_id,
+          variantId: row.variant_id,
+          publicationId: row.publication_id,
+          experimentId: row.experiment_id,
+          metric: row.metric,
+          value: row.value,
+          confidence: row.confidence,
+          evidenceId: row.evidence_id,
+          measuredAt: row.measured_at.toISOString(),
         }),
       ),
       campaigns: applicationRows.flatMap(

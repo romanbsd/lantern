@@ -41,6 +41,8 @@ import {
   PayloadPublicationService,
   PostgresPayloadDraftRepository,
   PostgresPayloadPublicationRepository,
+  PostgresCreativeVariantStore,
+  type CreativeVariantStore,
 } from "@lantern/publishing";
 import {
   defaultEveFleetReconcilePaths,
@@ -83,6 +85,7 @@ import { createOpportunityPlanningRouter } from "./routes/opportunity-planning.j
 import { createAssetReviewsRouter } from "./routes/asset-reviews.js";
 import { createCampaignsRouter } from "./routes/campaigns.js";
 import { createContentDraftsRouter } from "./routes/content-drafts.js";
+import { createCreativeVariantsRouter } from "./routes/creative-variants.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -119,6 +122,7 @@ export function createApp(options: {
     "list" | "propose"
   >;
   payloadPublicUrl?: string;
+  creativeVariantStore?: CreativeVariantStore;
   trustedOrigins: readonly string[];
   eveFleetStore?: EveFleetStore;
   eveFleetReconcilePaths?: EveFleetReconcilePaths;
@@ -173,6 +177,9 @@ export function createApp(options: {
       new PostgresExternalActionStore(options.database.sql),
       options.payloadPublicUrl ?? "http://127.0.0.1:3211",
     );
+  const creativeVariantStore =
+    options.creativeVariantStore ??
+    new PostgresCreativeVariantStore(options.database.sql);
   const openSoulTaskService =
     options.openSoulTaskService ??
     (options.runControl
@@ -335,6 +342,10 @@ export function createApp(options: {
       payloadPublicationService,
       commands,
     ),
+  );
+  app.use(
+    "/api/applications/:applicationId/creative-variants",
+    createCreativeVariantsRouter(creativeVariantStore, recordAudit),
   );
   app.use(
     "/api/applications/:applicationId/external-actions",
