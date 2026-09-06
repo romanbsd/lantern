@@ -54,6 +54,14 @@ license notice, and validation. Full notes live in
 
 ## Incorporated material
 
+### microdiff
+
+- Package: `microdiff` version `1.6.0`, MIT.
+- Lantern files: `packages/core/src/store-listings.ts`.
+- Use: established structural JSON diff engine for exact store-listing proposal
+  previews; Lantern validates, normalizes, and deterministically orders its
+  output before persistence.
+
 ### AWS SDK for JavaScript S3 client
 
 - Package: `@aws-sdk/client-s3` version `3.1127.0`, Apache-2.0.

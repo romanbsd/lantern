@@ -1762,6 +1762,42 @@ occurrences into one open row and Payload presents the row with its application
 or run target. Alert-write failure is logged but cannot mask the primary
 provider, projection, or execution failure.
 
+## Store listing read model
+
+M08 begins with a provider-neutral read-side seam, not a storefront mutation
+adapter. `StoreListingSnapshot` normalizes Apple and Google listing metadata,
+localizations, screenshot artifact references, aggregate ratings, and bounded
+author-free reviews. Full provider responses remain immutable evidence/raw
+artifacts; the normalized JSON is capped so the authenticated API retains its
+existing request-size boundary.
+
+```mermaid
+flowchart LR
+  Provider[Official store adapter or reviewed MCP] --> Evidence[Immutable evidence and raw artifacts]
+  Evidence --> Snapshot[Versioned StoreListingSnapshot]
+  Snapshot --> Proposal[Evidence-linked exact proposal diff]
+  Proposal --> Check{Base revision still latest?}
+  Check -->|yes| Ready[Current read-side proposal]
+  Check -->|no| Stale[Refuse and refresh]
+  Ready -. G2 and M08-S02 required .-> Write[Approval-gated store mutation]
+```
+
+PostgreSQL serializes snapshot and proposal creation by locking the owning
+application row. Snapshot revisions are append-only and bind provider revision,
+normalized content, citations, and canonical SHA-256. Evidence, opportunity,
+and screenshot artifact references use composite application-scoped foreign
+keys or explicit same-application validation. Screenshot metadata must match
+the referenced artifact digest. A proposal can be created only against the
+latest revision, stores a deterministic `microdiff` preview and target digest,
+and is reported as stale if a later snapshot arrives. The same current-revision
+check is an explicit seam for the future M08-S02 write transaction.
+
+Authenticated application routes and Payload expose this workspace. They can
+record normalized snapshots and proposals but contain no Apple/Google mutation
+client, method grant, approval mapping, or execution adapter. Official ASC and
+Google Play MCP ingestion, competitor `source_claim` sensors, and screenshot
+composition remain later M08-S01 work; external writes remain blocked on G2.
+
 ## Compromises
 
 - Payload remains the deployed operator UI and exact-digest approval authority
@@ -1788,6 +1824,10 @@ provider, projection, or execution failure.
 - The M04-S05 object-storage path is implemented and locally tested, but still
   needs a real Garage/S3 smoke test and orphan-retention operations before it is
   production proven.
+- The M08-S01a store-listing workspace is implemented and PostgreSQL-tested,
+  but normalized snapshot ingestion is currently an authenticated adapter seam,
+  not a live ASC or Google Play MCP collection path. It must not be described as
+  live store synchronization, ASO intelligence, or approval-gated mutation.
 - Eve session create has no caller idempotency key; stuck `creating` bindings
   need an explicit reconcile procedure before production Eve claims.
 - Business audit records written at HTTP orchestration boundaries are not yet
@@ -1814,10 +1854,11 @@ next / Paperclip fork first” narrative:
    restart; live Payload draft → approve → publish → public-URL evidence →
    compensating unpublish; at least one live GA4 or Search Console collector
    write. ASC/Play remain explicitly fixture-only until live credentials exist.
-2. **M04-S05 `ArtifactBlobStore`**: S3-compatible content-addressed bytes for
-   oversized artifacts (Garage or hosted S3/B2/Wasabi).
-3. **M08** store snapshots and approval-gated metadata writes (ASC + Play MCP;
-   Fastlane where required; AppTweak as `source_claim`).
+2. **M04-S05 `ArtifactBlobStore` live proof**: smoke-test the implemented
+   content-addressed path against Garage or hosted S3/B2/Wasabi.
+3. **M08**: complete official ASC + Play MCP snapshot ingestion and AppTweak
+   `source_claim` intelligence on the implemented read model, then add
+   approval-gated metadata writes after G2 (Fastlane where required).
 4. Then lifecycle (Dittofeed), experiments (GrowthBook + PostHog adapters; no
    in-house stats engine), social (official canary then Postiz), paid (adport +
    Ads MCPs), and in-house product feedback.

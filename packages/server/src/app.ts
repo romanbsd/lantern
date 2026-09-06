@@ -24,6 +24,7 @@ import {
   PostgresCustomerVoiceStore,
   PostgresCampaignStore,
   PostgresEveFleetStore,
+  PostgresStoreListingStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
@@ -35,6 +36,7 @@ import {
   type RunScheduleStore,
   type CampaignStore,
   type EveFleetStore,
+  type StoreListingStore,
 } from "@lantern/db";
 import {
   PayloadDraftService,
@@ -86,6 +88,7 @@ import { createAssetReviewsRouter } from "./routes/asset-reviews.js";
 import { createCampaignsRouter } from "./routes/campaigns.js";
 import { createContentDraftsRouter } from "./routes/content-drafts.js";
 import { createCreativeVariantsRouter } from "./routes/creative-variants.js";
+import { createStoreListingsRouter } from "./routes/store-listings.js";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -123,6 +126,7 @@ export function createApp(options: {
   >;
   payloadPublicUrl?: string;
   creativeVariantStore?: CreativeVariantStore;
+  storeListingStore?: StoreListingStore;
   trustedOrigins: readonly string[];
   eveFleetStore?: EveFleetStore;
   eveFleetReconcilePaths?: EveFleetReconcilePaths;
@@ -180,6 +184,9 @@ export function createApp(options: {
   const creativeVariantStore =
     options.creativeVariantStore ??
     new PostgresCreativeVariantStore(options.database.sql);
+  const storeListingStore =
+    options.storeListingStore ??
+    new PostgresStoreListingStore(options.database.sql);
   const openSoulTaskService =
     options.openSoulTaskService ??
     (options.runControl
@@ -346,6 +353,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/creative-variants",
     createCreativeVariantsRouter(creativeVariantStore, recordAudit),
+  );
+  app.use(
+    "/api/applications/:applicationId/store-listings",
+    createStoreListingsRouter(storeListingStore, recordAudit),
   );
   app.use(
     "/api/applications/:applicationId/external-actions",

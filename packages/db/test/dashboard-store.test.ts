@@ -80,6 +80,12 @@ describe("PostgresDashboardStore", () => {
       if (strings.join("").includes("FROM localized_creative_variants")) {
         return Promise.resolve([]);
       }
+      if (strings.join("").includes("FROM store_listing_snapshots")) {
+        return Promise.resolve([]);
+      }
+      if (strings.join("").includes("FROM store_listing_proposals")) {
+        return Promise.resolve([]);
+      }
       if (
         strings.join("").includes("FROM localized_creative_variant_outcomes")
       ) {
@@ -168,6 +174,7 @@ describe("PostgresDashboardStore", () => {
         }),
       ]);
     }) as unknown as Sql;
+    sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];
 
     const snapshot = await new PostgresDashboardStore(sql).snapshot(500);
 
@@ -266,6 +273,8 @@ describe("PostgresDashboardStore", () => {
       occurrenceCount: 2,
       applicationName: "Spore",
     });
+    expect(snapshot.storeListingSnapshots).toEqual([]);
+    expect(snapshot.storeListingProposals).toEqual([]);
     expect(calls[2]).toEqual([100]);
   });
 

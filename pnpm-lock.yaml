@@ -255,6 +255,9 @@ importers:
       json-canonicalize:
         specifier: 3.0.0
         version: 3.0.0
+      microdiff:
+        specifier: 1.6.0
+        version: 1.6.0
     devDependencies:
       '@types/node':
         specifier: ^26.4.1

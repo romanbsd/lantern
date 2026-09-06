@@ -215,6 +215,8 @@ const snapshot: DashboardSnapshot = {
   operationalAlerts: [],
   contentReviews: [],
   contentDrafts: [],
+  storeListingSnapshots: [],
+  storeListingProposals: [],
   creativeVariants: [],
   creativeVariantOutcomes: [],
   publications: [],

@@ -5,6 +5,16 @@ export const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 
 export const ConfidenceSchema = z.number().min(0).max(1);
 
+export const JsonDiffEntrySchema = z
+  .object({
+    type: z.enum(["CREATE", "REMOVE", "CHANGE"]),
+    path: z.array(z.union([z.string(), z.number().int()])).max(20),
+    value: z.json().optional(),
+    oldValue: z.json().optional(),
+  })
+  .strict();
+export type JsonDiffEntry = z.infer<typeof JsonDiffEntrySchema>;
+
 export const RiskLevelSchema = z.enum(["low", "medium", "high", "prohibited"]);
 export type RiskLevel = z.infer<typeof RiskLevelSchema>;
 

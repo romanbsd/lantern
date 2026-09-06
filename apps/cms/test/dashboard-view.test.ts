@@ -11,6 +11,8 @@ import {
   PayloadContentDraftSchema,
   PayloadPublicationRecordSchema,
   PublicCampaignTemplateSchema,
+  StoreListingProposalSchema,
+  StoreListingSnapshotSchema,
 } from "@lantern/contracts";
 import { DashboardSnapshotView } from "../src/components/DashboardSnapshotView.js";
 
@@ -217,6 +219,8 @@ const baselineSnapshot: DashboardSnapshot = {
   contentDrafts: [],
   creativeVariants: [],
   creativeVariantOutcomes: [],
+  storeListingSnapshots: [],
+  storeListingProposals: [],
   publications: [],
   campaigns: [],
   campaignTemplates: [],
@@ -686,6 +690,81 @@ describe("DashboardSnapshotView", () => {
     expect(html).toContain("public: 1");
   });
 
+  it("renders versioned store listings and exact stale-aware proposals", () => {
+    const applicationId = "11111111-1111-4111-8111-111111111111";
+    const content = {
+      defaultLocale: "en-US",
+      localizations: [
+        {
+          locale: "en-US",
+          name: "Spore",
+          subtitle: "Mindful routines",
+          shortDescription: null,
+          fullDescription: "Build a consistent routine.",
+          promotionalText: null,
+          keywords: ["routine"],
+          releaseNotes: null,
+        },
+      ],
+      screenshots: [],
+      rating: { average: 4.5, count: 20 },
+      reviews: [],
+    };
+    const listing = StoreListingSnapshotSchema.parse({
+      id: "12121212-1212-4212-8212-121212121212",
+      applicationId,
+      platform: "google_play",
+      externalAppId: "com.example.spore",
+      version: 2,
+      sourceRevision: "play-edit-2",
+      revisionSha256: "a".repeat(64),
+      content,
+      sourceUpdatedAt: "2026-09-05T08:00:00.000Z",
+      collectedAt: "2026-09-05T09:00:00.000Z",
+      evidenceIds: ["13131313-1313-4313-8313-131313131313"],
+      createdBy: "collector",
+      createdAt: "2026-09-05T09:00:01.000Z",
+    });
+    const proposal = StoreListingProposalSchema.parse({
+      id: "14141414-1414-4414-8414-141414141414",
+      applicationId,
+      platform: "google_play",
+      externalAppId: "com.example.spore",
+      baseSnapshotId: listing.id,
+      baseRevisionSha256: listing.revisionSha256,
+      targetContent: content,
+      targetContentSha256: "b".repeat(64),
+      diff: [
+        {
+          type: "CHANGE",
+          path: ["localizations", 0, "subtitle"],
+          oldValue: "Mindful routines",
+          value: "A mindful routine",
+        },
+      ],
+      evidenceIds: listing.evidenceIds,
+      opportunityIds: ["15151515-1515-4515-8515-151515151515"],
+      status: "stale",
+      createdBy: "operator-1",
+      createdAt: "2026-09-05T10:00:00.000Z",
+    });
+    const html = renderToStaticMarkup(
+      createElement(DashboardSnapshotView, {
+        snapshot: {
+          ...baselineSnapshot,
+          storeListingSnapshots: [listing],
+          storeListingProposals: [proposal],
+        },
+      }),
+    );
+
+    expect(html).toContain("Store listing workspace");
+    expect(html).toContain("google_play · v2");
+    expect(html).toContain("rating 4.50 (20)");
+    expect(html).toContain("<strong>stale</strong> · 1 exact changes");
+    expect(html).toContain("&quot;subtitle&quot;");
+  });
+
   it("renders clear states when there is no application data or activity", () => {
     const emptySnapshot: DashboardSnapshot = {
       generatedAt: "2026-09-02T10:00:00.000Z",
@@ -712,6 +791,8 @@ describe("DashboardSnapshotView", () => {
       contentDrafts: [],
       creativeVariants: [],
       creativeVariantOutcomes: [],
+      storeListingSnapshots: [],
+      storeListingProposals: [],
       publications: [],
       campaigns: [],
       campaignTemplates: [],

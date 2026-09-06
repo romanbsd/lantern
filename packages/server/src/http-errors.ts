@@ -36,6 +36,8 @@ import {
   CampaignConflictError,
   CampaignNotFoundError,
   CampaignReferenceError,
+  StoreListingConflictError,
+  StoreListingNotFoundError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 import { RunIdempotencyConflictError } from "@lantern/agent-runtime";
@@ -122,7 +124,8 @@ export function classifyHttpError(
     error instanceof AssetReviewNotFoundError ||
     error instanceof CampaignNotFoundError ||
     error instanceof PayloadDraftAssetNotFoundError ||
-    error instanceof CreativeVariantNotFoundError
+    error instanceof CreativeVariantNotFoundError ||
+    error instanceof StoreListingNotFoundError
   ) {
     return knownError(
       error,
@@ -154,7 +157,8 @@ export function classifyHttpError(
     error instanceof CampaignReferenceError ||
     error instanceof PayloadDraftStateError ||
     error instanceof PayloadPublicationStateError ||
-    error instanceof CreativeVariantConflictError
+    error instanceof CreativeVariantConflictError ||
+    error instanceof StoreListingConflictError
   ) {
     return knownError(
       error,
