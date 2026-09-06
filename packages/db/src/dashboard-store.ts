@@ -3,10 +3,17 @@ import {
   HostnamePattern,
   type ApplicationConfiguration,
   type OpportunityPlanningSnapshot,
+  ContentReviewCritiqueSchema,
+  ContentReviewIssueSchema,
+  ContentReviewPolicySchema,
+  type ContentReviewCritique,
+  type ContentReviewPolicy,
+  type ContentReviewIssue,
 } from "@lantern/contracts";
 import {
   applicationOnboardingState,
   evaluateApplicationReadiness,
+  canonicalSha256,
   type ApplicationOnboardingState,
   type ApplicationReadiness,
 } from "@lantern/core";
@@ -150,6 +157,30 @@ export type DashboardOperationalAlert = {
   lastSeenAt: string;
 };
 
+export type DashboardContentReview = {
+  id: string;
+  applicationId: string;
+  applicationName: string;
+  assetId: string;
+  assetTitle: string;
+  reviewKind: "deterministic" | "model";
+  verdict: "passed" | "failed";
+  reviewerId: string;
+  model: string | null;
+  runId: string | null;
+  contentSha256: string;
+  policyRevision: string;
+  currentContentSha256: string;
+  currentPolicyRevision: string;
+  contentChanged: boolean;
+  policyChanged: boolean;
+  reviewPolicy: ContentReviewPolicy;
+  currentPolicy: ContentReviewPolicy;
+  critique: ContentReviewCritique | null;
+  issues: readonly ContentReviewIssue[];
+  createdAt: string;
+};
+
 export type DashboardSnapshot = {
   generatedAt: string;
   summary: {
@@ -175,6 +206,7 @@ export type DashboardSnapshot = {
   applications: readonly DashboardApplication[];
   pendingApprovals: readonly DashboardPendingApproval[];
   operationalAlerts: readonly DashboardOperationalAlert[];
+  contentReviews: readonly DashboardContentReview[];
   recentActivity: readonly DashboardActivity[];
 };
 
@@ -281,6 +313,27 @@ type OperationalAlertRow = {
   last_seen_at: Date;
 };
 
+type ContentReviewRow = {
+  id: string;
+  application_id: string;
+  application_name: string;
+  asset_id: string;
+  asset_title: string;
+  review_kind: DashboardContentReview["reviewKind"];
+  verdict: DashboardContentReview["verdict"];
+  reviewer_id: string;
+  model: string | null;
+  run_id: string | null;
+  content_sha256: string;
+  policy_revision_sha256: string;
+  current_content_sha256: string;
+  review_policy: unknown;
+  current_configuration: unknown;
+  critique: unknown;
+  issues: unknown;
+  created_at: Date;
+};
+
 export class PostgresDashboardStore {
   constructor(
     private readonly sql: Sql,
@@ -295,6 +348,7 @@ export class PostgresDashboardStore {
       activityRows,
       projectionRows,
       alertRows,
+      contentReviewRows,
     ] = await Promise.all([
       this.sql<ApplicationRow[]>`
         SELECT app.id::text, app.slug, app.name, app.status, app.timezone,
@@ -549,6 +603,32 @@ export class PostgresDashboardStore {
                   alert.last_seen_at DESC, alert.id DESC
          LIMIT 100
       `,
+      this.sql<ContentReviewRow[]>`
+        SELECT review.id::text, review.application_id::text,
+               app.name AS application_name, review.asset_id::text,
+               asset.title AS asset_title, review.review_kind, review.verdict,
+               review.reviewer_id, review.model, review.run_id::text,
+               revision.content_sha256, review.policy_revision_sha256,
+               asset.content_sha256 AS current_content_sha256,
+               policy.policy AS review_policy,
+               configuration.configuration AS current_configuration,
+               review.critique, review.issues, review.created_at
+          FROM asset_reviews review
+          JOIN applications app ON app.id = review.application_id
+          JOIN assets asset
+            ON asset.application_id = review.application_id
+           AND asset.id = review.asset_id
+          JOIN asset_revisions revision
+            ON revision.application_id = review.application_id
+           AND revision.id = review.asset_revision_id
+          JOIN content_review_policies policy
+            ON policy.application_id = review.application_id
+           AND policy.revision_sha256 = review.policy_revision_sha256
+          JOIN application_configurations configuration
+            ON configuration.application_id = review.application_id
+         ORDER BY review.created_at DESC, review.id DESC
+         LIMIT 100
+      `,
     ]);
 
     const planningByApplication = await new PostgresOpportunityPlanningStore(
@@ -613,6 +693,36 @@ export class PostgresDashboardStore {
         firstSeenAt: row.first_seen_at.toISOString(),
         lastSeenAt: row.last_seen_at.toISOString(),
       })),
+      contentReviews: contentReviewRows.map((row) => {
+        const reviewPolicy = ContentReviewPolicySchema.parse(row.review_policy);
+        const currentPolicy = ApplicationConfigurationSchema.parse(
+          row.current_configuration,
+        ).contentReviewPolicy;
+        const currentPolicyRevision = canonicalSha256(currentPolicy);
+        return {
+          id: row.id,
+          applicationId: row.application_id,
+          applicationName: row.application_name,
+          assetId: row.asset_id,
+          assetTitle: row.asset_title,
+          reviewKind: row.review_kind,
+          verdict: row.verdict,
+          reviewerId: row.reviewer_id,
+          model: row.model,
+          runId: row.run_id,
+          contentSha256: row.content_sha256,
+          policyRevision: row.policy_revision_sha256,
+          currentContentSha256: row.current_content_sha256,
+          currentPolicyRevision,
+          contentChanged: row.content_sha256 !== row.current_content_sha256,
+          policyChanged: row.policy_revision_sha256 !== currentPolicyRevision,
+          reviewPolicy,
+          currentPolicy,
+          critique: ContentReviewCritiqueSchema.nullable().parse(row.critique),
+          issues: ContentReviewIssueSchema.array().parse(row.issues),
+          createdAt: row.created_at.toISOString(),
+        };
+      }),
       recentActivity: activityRows.map((row) => ({
         id: row.id,
         occurredAt: row.occurred_at.toISOString(),

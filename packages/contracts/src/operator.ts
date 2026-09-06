@@ -179,6 +179,7 @@ export const ApplicationConfigurationSchema = z
       disclaimerRules: [],
       channelRules: [],
       requiredReviewers: { low: 1, medium: 1, high: 2 },
+      modelReviewRequiredFor: ["high"],
     }),
     platforms: PlatformSchema.array().default([]),
     packageIdentifiers: PackageIdentifiersSchema.default({

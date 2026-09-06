@@ -18,6 +18,7 @@ import {
 } from "@lantern/db";
 import { createApp } from "../src/app.js";
 import type { BudgetReservationStore } from "../src/routes/budgets.js";
+import type { RunControl } from "../src/routes/runs.js";
 
 const trustedOrigin = "https://trusted.example";
 const applicationId = ApplicationIdSchema.parse(
@@ -150,6 +151,7 @@ function app(
     applications?: ApplicationStore;
     budgets?: BudgetReservationStore;
     assetReviews?: AssetReviewStore;
+    runControl?: RunControl;
   } = {},
 ) {
   const budgets: BudgetReservationStore = options.budgets ?? {
@@ -162,6 +164,7 @@ function app(
     applicationStore: options.applications ?? applicationStore(),
     budgetStore: budgets,
     assetReviewStore: options.assetReviews,
+    runControl: options.runControl,
     sessionResolver: async () => operator,
     trustedOrigins: [trustedOrigin],
   });
@@ -427,6 +430,12 @@ describe("operator routes", () => {
       assetRisk: "low",
       verdict: "passed",
       issues: [],
+      reviewKind: "deterministic",
+      runId: null,
+      responseId: null,
+      model: null,
+      roleRevision: null,
+      critique: null,
       reviewerId: operator.user.id,
       previousReviewId: null,
       requiredReviewers: 1,
@@ -458,7 +467,9 @@ describe("operator routes", () => {
         configuration,
       }),
       knownEvidenceIds,
+      modelEvidenceIds: knownEvidenceIds,
       record,
+      list: async () => [],
     };
 
     const response = await request(app({ assetReviews }))
@@ -481,6 +492,114 @@ describe("operator routes", () => {
         assetId,
         reviewerId: operator.user.id,
         verdict: "passed",
+      }),
+    );
+  });
+
+  it("queues an exact revision-bound independent model review", async () => {
+    const requestId = "12121212-1212-4212-8212-121212121212";
+    const companyId = "13131313-1313-4313-8313-131313131313";
+    const create = vi
+      .fn<RunControl["create"]>()
+      .mockImplementation(async (input) => ({
+        id: "14141414-1414-4414-8414-141414141414",
+        type: "run",
+        schemaVersion: "1.0.0",
+        companyId,
+        applicationId,
+        createdAt: "2026-09-06T00:00:00.000Z",
+        createdBy: input.requestedBy,
+        traceId: "15151515-1515-4515-8515-151515151515",
+        causationId: null,
+        correlationId: null,
+        provenance: [],
+        role: input.role,
+        roleRevision: input.roleRevision,
+        capability: input.capability,
+        status: "queued",
+        input: input.input,
+        parentRunId: null,
+        startedAt: null,
+        completedAt: null,
+      }));
+    const active = OperatorApplicationSchema.parse({
+      id: applicationId,
+      slug: "review-app",
+      name: "Review App",
+      status: "active",
+      defaultMonthlyBudgetMicros: "1000000",
+      timezone: "UTC",
+      createdAt: "2026-09-06T00:00:00.000Z",
+      updatedAt: "2026-09-06T00:00:00.000Z",
+      controls: {
+        modelActionsEnabled: true,
+        externalActionsEnabled: false,
+        publishingEnabled: false,
+      },
+      configuration,
+    });
+    const assetReviews: AssetReviewStore = {
+      loadContext: async () => ({
+        asset: {
+          id: assetId,
+          applicationId,
+          experimentId: "16161616-1616-4616-8616-161616161616",
+          status: "pending_approval",
+          channel: "learn",
+          format: "article",
+          title: "Bounded guide",
+          content: "A bounded product explanation.",
+          callToAction: "Learn more",
+          risk: "high",
+          contentSha256: "a".repeat(64),
+          createdAt: "2026-09-06T00:00:00.000Z",
+          updatedAt: "2026-09-06T00:00:00.000Z",
+        },
+        authorId: "author-1",
+        configuration,
+      }),
+      knownEvidenceIds: async () => new Set(),
+      modelEvidenceIds: async () => new Set(),
+      record: async () => {
+        throw new Error("not called");
+      },
+      list: async () => [],
+    };
+    const response = await request(
+      app({
+        assetReviews,
+        applications: applicationStore({
+          list: async () => [active],
+          companyId: async () => companyId,
+        }),
+        runControl: {
+          create,
+          get: async () => null,
+          cancel: async () => {
+            throw new Error("not called");
+          },
+        },
+      }),
+    )
+      .post(
+        `/api/applications/${applicationId}/assets/${assetId}/reviews/queue`,
+      )
+      .set("Origin", trustedOrigin)
+      .send({ requestId, locale: "en" });
+
+    expect(response.status).toBe(202);
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyId,
+        applicationId,
+        role: "quality-compliance-editor",
+        capability: "marketing.quality",
+        idempotencyKey: `asset-quality:${assetId}:${requestId}`,
+        input: expect.objectContaining({
+          assetId,
+          contentSha256: "a".repeat(64),
+          deterministicIssues: [],
+        }),
       }),
     );
   });

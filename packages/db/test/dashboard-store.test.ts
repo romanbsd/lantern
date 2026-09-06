@@ -67,6 +67,9 @@ describe("PostgresDashboardStore", () => {
           },
         ]);
       }
+      if (strings.join("").includes("FROM asset_reviews review")) {
+        return Promise.resolve([]);
+      }
       return Promise.resolve([
         applicationRow({
           name: "Spore",

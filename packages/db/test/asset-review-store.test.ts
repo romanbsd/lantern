@@ -58,6 +58,12 @@ function reviewRow(overrides: Record<string, unknown> = {}) {
     asset_risk: "medium",
     verdict: "passed",
     issues: [],
+    review_kind: "deterministic",
+    run_id: null,
+    response_id: null,
+    model: null,
+    role_revision: null,
+    critique: null,
     reviewer_id: "reviewer-1",
     previous_review_id: null,
     created_at: new Date("2026-09-05T00:01:00.000Z"),
@@ -69,6 +75,7 @@ function database(options: {
   context?: ReturnType<typeof contextRow> | null;
   knownEvidence?: readonly string[];
   existing?: ReturnType<typeof reviewRow> | null;
+  listedReviews?: ReturnType<typeof reviewRow>[];
   inserted?: ReturnType<typeof reviewRow> | null;
   previousReviewId?: string | null;
   passingReviewers?: number;
@@ -85,6 +92,9 @@ function database(options: {
       statement.includes("FROM asset_reviews r") &&
       statement.includes("request_id")
     ) {
+      if (statement.includes("ORDER BY r.created_at DESC")) {
+        return options.listedReviews ?? [];
+      }
       return options.existing ? [options.existing] : [];
     }
     if (statement.includes("INSERT INTO asset_revisions")) {
@@ -104,7 +114,12 @@ function database(options: {
           ];
     }
     if (statement.includes("AS passing_reviewers")) {
-      return [{ passing_reviewers: String(options.passingReviewers ?? 1) }];
+      return [
+        {
+          passing_reviewers: String(options.passingReviewers ?? 1),
+          passing_model_review: false,
+        },
+      ];
     }
     return [];
   };
@@ -156,6 +171,12 @@ describe("PostgresAssetReviewStore", () => {
     );
     await expect(
       store.knownEvidenceIds(applicationId, [evidenceId]),
+    ).resolves.toEqual(new Set([evidenceId]));
+    await expect(store.modelEvidenceIds(applicationId, [])).resolves.toEqual(
+      new Set(),
+    );
+    await expect(
+      store.modelEvidenceIds(applicationId, [evidenceId]),
     ).resolves.toEqual(new Set([evidenceId]));
   });
 
@@ -228,5 +249,30 @@ describe("PostgresAssetReviewStore", () => {
     await expect(store.record(recordInput())).rejects.toThrow(
       "Asset review returned no record",
     );
+  });
+
+  it("lists bounded review history and returns none for a missing scoped asset", async () => {
+    await expect(
+      new PostgresAssetReviewStore(database({ context: null })).list(
+        applicationId,
+        assetId,
+      ),
+    ).resolves.toEqual([]);
+
+    const store = new PostgresAssetReviewStore(
+      database({
+        context: contextRow({ risk: "prohibited" }),
+        listedReviews: [reviewRow({ asset_risk: "prohibited" })],
+        passingReviewers: 1,
+      }),
+    );
+    await expect(store.list(applicationId, assetId)).resolves.toEqual([
+      expect.objectContaining({
+        id: reviewId,
+        assetRisk: "prohibited",
+        requiredReviewers: 5,
+        approvalReady: false,
+      }),
+    ]);
   });
 });

@@ -460,6 +460,85 @@ export function DashboardSnapshotView({
       </section>
 
       <section
+        aria-labelledby="snapshot-content-reviews"
+        className="dashboard-snapshot__card"
+      >
+        <h2 id="snapshot-content-reviews">Content review timeline</h2>
+        {snapshot.contentReviews.length === 0 ? (
+          <p role="status" className="dashboard-snapshot__empty">
+            No content reviews are available.
+          </p>
+        ) : (
+          <ol className="dashboard-snapshot__activity-list">
+            {snapshot.contentReviews.map((review) => (
+              <li key={review.id} className="dashboard-snapshot__activity-item">
+                <header className="dashboard-snapshot__activity-header">
+                  <h3>
+                    {review.applicationName} · {review.assetTitle}
+                  </h3>
+                  <p>
+                    <strong>{review.verdict}</strong> · {review.reviewKind}
+                    {review.model ? ` · ${review.model}` : ""}
+                  </p>
+                </header>
+                <p>
+                  <time dateTime={review.createdAt}>
+                    {formatIso(review.createdAt)}
+                  </time>
+                  {` · Reviewer: ${review.reviewerId}`}
+                  {review.runId ? ` · Run: ${review.runId}` : ""}
+                </p>
+                <p className="dashboard-snapshot__muted">
+                  Content {review.contentSha256.slice(0, 12)} · policy{" "}
+                  {review.policyRevision.slice(0, 12)}
+                  {review.contentChanged
+                    ? " · superseded content"
+                    : " · current content"}
+                  {review.policyChanged
+                    ? " · superseded policy"
+                    : " · current policy"}
+                </p>
+                {review.critique ? (
+                  <>
+                    <p>{review.critique.summary}</p>
+                    {review.critique.findings.length > 0 ? (
+                      <ul className="dashboard-snapshot__list">
+                        {review.critique.findings.map((finding, index) => (
+                          <li key={`${review.id}:${index}`}>
+                            {finding.severity} · {finding.category} ·{" "}
+                            {finding.field}: {finding.message}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </>
+                ) : null}
+                {review.issues.length > 0 ? (
+                  <ul className="dashboard-snapshot__list">
+                    {review.issues.map((issue) => (
+                      <li key={issue.fingerprint}>
+                        deterministic · {issue.code} · {issue.field}:{" "}
+                        {issue.message}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {review.policyChanged ? (
+                  <details>
+                    <summary>Exact policy snapshots</summary>
+                    <h4>Reviewed policy</h4>
+                    <pre>{JSON.stringify(review.reviewPolicy, null, 2)}</pre>
+                    <h4>Current policy</h4>
+                    <pre>{JSON.stringify(review.currentPolicy, null, 2)}</pre>
+                  </details>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <section
         aria-labelledby="snapshot-activity"
         className="dashboard-snapshot__card"
       >

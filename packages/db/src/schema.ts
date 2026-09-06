@@ -807,6 +807,12 @@ export const assetReviews = pgTable(
     assetRisk: riskLevel("asset_risk").notNull(),
     verdict: text("verdict").notNull(),
     issues: jsonb("issues").notNull(),
+    reviewKind: text("review_kind").notNull().default("deterministic"),
+    runId: uuid("run_id"),
+    responseId: text("response_id"),
+    model: text("model"),
+    roleRevision: text("role_revision"),
+    critique: jsonb("critique"),
     reviewerId: text("reviewer_id").notNull(),
     previousReviewId: uuid("previous_review_id"),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -826,6 +832,14 @@ export const assetReviews = pgTable(
     check(
       "asset_reviews_verdict",
       sql`${table.verdict} IN ('passed', 'failed')`,
+    ),
+    check(
+      "asset_reviews_kind",
+      sql`${table.reviewKind} IN ('deterministic', 'model')`,
+    ),
+    check(
+      "asset_reviews_provenance",
+      sql`(${table.reviewKind} = 'deterministic' AND ${table.runId} IS NULL AND ${table.responseId} IS NULL AND ${table.model} IS NULL AND ${table.roleRevision} IS NULL AND ${table.critique} IS NULL) OR (${table.reviewKind} = 'model' AND ${table.runId} IS NOT NULL AND ${table.responseId} IS NOT NULL AND ${table.model} IS NOT NULL AND ${table.roleRevision} IS NOT NULL AND ${table.critique} IS NOT NULL)`,
     ),
     uniqueIndex("asset_reviews_request_unique").on(
       table.applicationId,
@@ -854,6 +868,9 @@ export const assetReviews = pgTable(
       columns: [table.applicationId, table.previousReviewId],
       foreignColumns: [table.applicationId, table.id],
     }).onDelete("restrict"),
+    uniqueIndex("asset_reviews_run_unique")
+      .on(table.applicationId, table.runId)
+      .where(sql`${table.runId} IS NOT NULL`),
     index("asset_reviews_current_idx").on(
       table.applicationId,
       table.assetId,

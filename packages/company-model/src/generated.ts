@@ -327,6 +327,23 @@ export interface AgentResult {
       confidence: number;
     }[];
   };
+  contentReviewCritique: {
+    assetId: Uuid;
+    contentSha256: Sha256;
+    policyRevision: Sha256;
+    locale: string;
+    verdict: "passed" | "failed" | "escalated";
+    summary: string;
+    confidence: number;
+    findings: readonly {
+      category: "evidence" | "brand" | "platform" | "compliance" | "quality";
+      severity: "error" | "warning" | "suggestion";
+      field:
+        "title" | "content" | "callToAction" | "locale" | "risk" | "general";
+      message: string;
+      evidenceIds: readonly Uuid[];
+    }[];
+  } | null;
 }
 
 export interface MemoryRecord {

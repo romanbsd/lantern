@@ -10,6 +10,7 @@ export * from "./execution-error.js";
 export * from "./external-action-runtime.js";
 export * from "./integration-health.js";
 export * from "./company-event-projector.js";
+export * from "./content-review-critique.js";
 export * from "./marketing.js";
 export * from "./marketing-role-packs.js";
 export * from "./role-delegation.js";

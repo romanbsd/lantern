@@ -7,6 +7,7 @@ import {
   type AssetReview,
   type AssetReviewRequest,
   type ContentReviewIssue,
+  type ContentReviewCritique,
   type ContentReviewPolicy,
 } from "@lantern/contracts";
 import type { Sql, TransactionSql } from "postgres";
@@ -37,6 +38,13 @@ export type RecordAssetReviewInput = {
   issues: readonly ContentReviewIssue[];
   requiredReviewers: number;
   expectedContentSha256: string;
+  provenance?: {
+    runId: string;
+    responseId: string;
+    model: string;
+    roleRevision: string;
+    critique: ContentReviewCritique;
+  };
 };
 
 type ReviewRow = {
@@ -51,6 +59,12 @@ type ReviewRow = {
   asset_risk: string;
   verdict: string;
   issues: unknown;
+  review_kind: "deterministic" | "model";
+  run_id: string | null;
+  response_id: string | null;
+  model: string | null;
+  role_revision: string | null;
+  critique: unknown;
   reviewer_id: string;
   previous_review_id: string | null;
   created_at: Date;
@@ -65,7 +79,12 @@ export interface AssetReviewStore {
     applicationId: string,
     evidenceIds: readonly string[],
   ): Promise<ReadonlySet<string>>;
+  modelEvidenceIds(
+    applicationId: string,
+    evidenceIds: readonly string[],
+  ): Promise<ReadonlySet<string>>;
   record(input: RecordAssetReviewInput): Promise<AssetReview>;
+  list(applicationId: string, assetId: string): Promise<readonly AssetReview[]>;
 }
 
 export class PostgresAssetReviewStore implements AssetReviewStore {
@@ -100,6 +119,70 @@ export class PostgresAssetReviewStore implements AssetReviewStore {
        WHERE application_id = ${applicationId} AND id = ANY(${evidenceIds}::uuid[])
     `;
     return new Set(rows.map(({ id }) => id));
+  }
+
+  async modelEvidenceIds(
+    applicationId: string,
+    evidenceIds: readonly string[],
+  ): Promise<ReadonlySet<string>> {
+    if (evidenceIds.length === 0) return new Set();
+    const rows = await this.sql<Array<{ id: string }>>`
+      SELECT evidence.id::text
+        FROM evidence_records evidence
+       WHERE evidence.application_id = ${applicationId}
+         AND evidence.id = ANY(${evidenceIds}::uuid[])
+         AND evidence.sensitivity IN ('public', 'internal')
+         AND (
+           evidence.source NOT LIKE 'customer_voice:%'
+           OR EXISTS (
+             SELECT 1 FROM customer_voice_items item
+              WHERE item.application_id = evidence.application_id
+                AND item.current_evidence_id = evidence.id
+                AND item.lifecycle = 'active'
+           )
+         )
+    `;
+    return new Set(rows.map(({ id }) => id));
+  }
+
+  async list(
+    applicationId: string,
+    assetId: string,
+  ): Promise<readonly AssetReview[]> {
+    const rows = await this.sql<ReviewRow[]>`
+      SELECT r.id::text, r.application_id::text, r.asset_id::text,
+             r.request_id::text, r.request_sha256, ar.content_sha256,
+             r.policy_revision_sha256, r.locale, r.asset_risk,
+             r.verdict, r.issues, r.review_kind, r.run_id::text,
+             r.response_id, r.model, r.role_revision, r.critique,
+             r.reviewer_id, r.previous_review_id::text, r.created_at
+        FROM asset_reviews r
+        JOIN asset_revisions ar
+          ON ar.application_id = r.application_id AND ar.id = r.asset_revision_id
+       WHERE r.application_id = ${applicationId} AND r.asset_id = ${assetId}
+       ORDER BY r.created_at DESC, r.id DESC
+       LIMIT 100
+    `;
+    const context = await this.loadContext(applicationId, assetId);
+    if (!context) return [];
+    return Promise.all(
+      rows.map((row) =>
+        hydrateReview(
+          this.sql as unknown as TransactionSql,
+          row,
+          context.authorId,
+          context.asset.risk === "prohibited"
+            ? 5
+            : context.configuration.contentReviewPolicy.requiredReviewers[
+                context.asset.risk
+              ],
+          context.asset.risk !== "prohibited" &&
+            context.configuration.contentReviewPolicy.modelReviewRequiredFor.includes(
+              context.asset.risk,
+            ),
+        ),
+      ),
+    );
   }
 
   async record(input: RecordAssetReviewInput): Promise<AssetReview> {
@@ -151,7 +234,8 @@ export class PostgresAssetReviewStore implements AssetReviewStore {
         SELECT r.id::text, r.application_id::text, r.asset_id::text,
                r.request_id::text, r.request_sha256, ar.content_sha256,
                r.policy_revision_sha256, r.locale, r.asset_risk,
-               r.verdict, r.issues, r.reviewer_id,
+               r.verdict, r.issues, r.review_kind, r.run_id::text,
+               r.response_id, r.model, r.role_revision, r.critique, r.reviewer_id,
                r.previous_review_id::text, r.created_at
           FROM asset_reviews r
           JOIN asset_revisions ar
@@ -170,6 +254,9 @@ export class PostgresAssetReviewStore implements AssetReviewStore {
           existing[0],
           context.authorId,
           input.requiredReviewers,
+          input.policy.modelReviewRequiredFor.includes(
+            context.asset.risk as "low" | "medium" | "high",
+          ),
         );
       }
 
@@ -208,19 +295,25 @@ export class PostgresAssetReviewStore implements AssetReviewStore {
         INSERT INTO asset_reviews (
           application_id, request_id, request_sha256, asset_id,
           asset_revision_id, policy_revision_sha256, locale, asset_risk,
-          verdict, issues, reviewer_id, previous_review_id
+          verdict, issues, review_kind, run_id, response_id, model,
+          role_revision, critique, reviewer_id, previous_review_id
         ) VALUES (
           ${input.applicationId}, ${input.request.requestId}, ${requestSha256},
           ${input.assetId}, ${revisionId}, ${input.policyRevision},
           ${input.request.locale}, ${context.asset.risk}, ${input.verdict},
-          ${transaction.json(input.issues)}, ${input.reviewerId},
+          ${transaction.json(input.issues)}, ${input.provenance ? "model" : "deterministic"},
+          ${input.provenance?.runId ?? null}, ${input.provenance?.responseId ?? null},
+          ${input.provenance?.model ?? null}, ${input.provenance?.roleRevision ?? null},
+          ${input.provenance ? transaction.json(input.provenance.critique) : null},
+          ${input.reviewerId},
           ${previous[0]?.id ?? null}
         )
         RETURNING id::text, application_id::text, asset_id::text,
                   request_id::text, request_sha256,
                   ${input.expectedContentSha256}::text AS content_sha256,
                   policy_revision_sha256, locale, asset_risk, verdict, issues,
-                  reviewer_id, previous_review_id::text, created_at
+                  review_kind, run_id::text, response_id, model, role_revision,
+                  critique, reviewer_id, previous_review_id::text, created_at
       `;
       const review = inserted[0];
       if (!review) throw new Error("Asset review returned no record");
@@ -229,6 +322,9 @@ export class PostgresAssetReviewStore implements AssetReviewStore {
         review,
         context.authorId,
         input.requiredReviewers,
+        input.policy.modelReviewRequiredFor.includes(
+          context.asset.risk as "low" | "medium" | "high",
+        ),
       );
     });
   }
@@ -239,11 +335,19 @@ async function hydrateReview(
   row: ReviewRow,
   authorId: string,
   requiredReviewers: number,
+  modelReviewRequired: boolean,
 ): Promise<AssetReview> {
-  const counts = await transaction<Array<{ passing_reviewers: string }>>`
-    SELECT COUNT(*)::text AS passing_reviewers
+  const counts = await transaction<
+    Array<{
+      passing_reviewers: string;
+      passing_model_review: boolean;
+    }>
+  >`
+    SELECT COUNT(*) FILTER (WHERE verdict = 'passed')::text AS passing_reviewers,
+           COALESCE(bool_or(review_kind = 'model' AND verdict = 'passed'), false)
+             AS passing_model_review
       FROM (
-        SELECT DISTINCT ON (r.reviewer_id) r.reviewer_id, r.verdict
+        SELECT DISTINCT ON (r.reviewer_id) r.reviewer_id, r.verdict, r.review_kind
           FROM asset_reviews r
           JOIN asset_revisions ar
             ON ar.application_id = r.application_id AND ar.id = r.asset_revision_id
@@ -254,9 +358,9 @@ async function hydrateReview(
            AND r.reviewer_id <> ${authorId}
          ORDER BY r.reviewer_id, r.created_at DESC, r.id DESC
       ) latest_reviews
-     WHERE latest_reviews.verdict = 'passed'
   `;
   const passingReviewers = Number(counts[0]?.passing_reviewers ?? "0");
+  const passingModelReview = counts[0]?.passing_model_review === true;
   return AssetReviewSchema.parse({
     id: row.id,
     applicationId: row.application_id,
@@ -268,11 +372,19 @@ async function hydrateReview(
     assetRisk: row.asset_risk,
     verdict: row.verdict,
     issues: row.issues,
+    reviewKind: row.review_kind,
+    runId: row.run_id,
+    responseId: row.response_id,
+    model: row.model,
+    roleRevision: row.role_revision,
+    critique: row.critique,
     reviewerId: row.reviewer_id,
     previousReviewId: row.previous_review_id,
     requiredReviewers,
     passingReviewers,
-    approvalReady: passingReviewers >= requiredReviewers,
+    approvalReady:
+      passingReviewers >= requiredReviewers &&
+      (!modelReviewRequired || passingModelReview),
     createdAt: row.created_at.toISOString(),
   });
 }

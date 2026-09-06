@@ -107,6 +107,12 @@ if (!databaseUrl) {
       ...citations,
     ]);
     expect(knownEvidenceIds).toEqual(new Set([evidenceId]));
+    await expect(
+      reviewStore.modelEvidenceIds(applicationId, [
+        evidenceId,
+        otherEvidenceId,
+      ]),
+    ).resolves.toEqual(new Set([evidenceId]));
     const policy = context.configuration.contentReviewPolicy;
     const policyRevision = canonicalSha256(policy);
 
@@ -157,6 +163,14 @@ if (!databaseUrl) {
       }),
     ).resolves.toEqual(first);
 
+    const modelRunId = "43434343-4343-4343-8343-434343434343";
+    await sql`INSERT INTO agent_runs
+      (id, company_id, application_id, role, capability, status, input,
+       idempotency_key, trace_id, requested_by_kind, requested_by_id,
+       completed_at)
+      VALUES (${modelRunId}, ${companyId}, ${applicationId},
+              'quality-compliance-editor', 'marketing.quality', 'completed', '{}',
+              'model-review-integration', ${modelRunId}, 'human', 'operator-1', now())`;
     const second = await reviewStore.record({
       applicationId,
       assetId,
@@ -164,18 +178,37 @@ if (!databaseUrl) {
         requestId: "39393939-3939-4393-8393-393939393939",
         locale: "en",
       }),
-      reviewerId: "reviewer-2",
+      reviewerId: "agent:quality-compliance-editor",
       policy,
       policyRevision,
       verdict: "passed",
       issues: [],
       requiredReviewers: 2,
       expectedContentSha256: context.asset.contentSha256,
+      provenance: {
+        runId: modelRunId,
+        responseId: "eve:session:turn",
+        model: "gpt-5.5",
+        roleRevision: "b".repeat(64),
+        critique: {
+          assetId,
+          contentSha256: context.asset.contentSha256,
+          policyRevision,
+          locale: "en",
+          verdict: "passed",
+          summary: "The content is supported by the cited evidence.",
+          confidence: 0.91,
+          findings: [],
+        },
+      },
     });
     expect(second).toMatchObject({
       passingReviewers: 2,
       approvalReady: true,
       previousReviewId: first.id,
+      reviewKind: "model",
+      runId: modelRunId,
+      model: "gpt-5.5",
     });
     const revoked = await reviewStore.record({
       applicationId,
@@ -226,6 +259,8 @@ if (!databaseUrl) {
       approvalReady: true,
       previousReviewId: revoked.id,
     });
+    const timeline = await reviewStore.list(applicationId, assetId);
+    expect(timeline.map(({ reviewKind }) => reviewKind)).toContain("model");
     await expect(
       approvalStore.resolve(
         applicationId,

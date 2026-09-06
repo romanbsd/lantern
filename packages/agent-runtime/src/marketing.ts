@@ -4,6 +4,7 @@ import {
   IdempotencyKeySchema,
   MoneyMicrosSchema,
   type ApplicationId,
+  AssetQualityReviewTaskSchema,
 } from "@lantern/contracts";
 import {
   companyDefinitionSchema,
@@ -15,6 +16,7 @@ import {
   PostgresBudgetStore,
   PostgresEvidenceStore,
   PostgresExternalActionStore,
+  PostgresAssetReviewStore,
   PostgresLifecycleStore,
   type DatabaseClient,
 } from "@lantern/db";
@@ -37,6 +39,7 @@ import type { AgentRunCoordinator } from "./coordinator.js";
 import { marketingRolePacks } from "./marketing-role-packs.js";
 import { RoleDelegationService } from "./role-delegation.js";
 import { type EveAgentRegistration, type EveHost } from "./eve-host.js";
+import { ContentReviewCritiqueProcessor } from "./content-review-critique.js";
 
 // Deterministic risk floor keyed by capability. Read-only capabilities are the
 // only ones allowed to skip approval; anything else (including capabilities the
@@ -133,6 +136,9 @@ export function registerMarketingCapabilities(
     marketingActionRiskPolicy,
   );
   const delegation = new RoleDelegationService(coordinator, evidenceStore);
+  const critiqueProcessor = new ContentReviewCritiqueProcessor(
+    new PostgresAssetReviewStore(database.sql),
+  );
   const budget: ModelBudgetPort = {
     reserve: async (input) => {
       const reservation = await budgetStore.reserve(
@@ -190,8 +196,17 @@ export function registerMarketingCapabilities(
         async ({ run, progress, isCancellationRequested }) => {
           const modelClass = modelClassForMarketingCapability(capability);
           const recalledMemory = await resultProcessor.recallForRun(run);
+          const qualityTask =
+            capability === "marketing.quality"
+              ? AssetQualityReviewTaskSchema.parse(run.input)
+              : null;
           const recentEvidence = (
-            await evidenceStore.listForModel(run.applicationId, 50)
+            qualityTask
+              ? await evidenceStore.getManyForModel(
+                  run.applicationId,
+                  qualityTask.evidenceIds,
+                )
+              : await evidenceStore.listForModel(run.applicationId, 50)
           )
             .filter(
               (evidence) =>
@@ -268,20 +283,42 @@ export function registerMarketingCapabilities(
             responseId = execution.responseId;
             actualCostMicros = execution.actualCostMicros;
           }
-          const materialized = await resultProcessor.process(run, value, {
-            responseId,
-            model: config[`${modelClass}Model`].model,
-            recalledMemoryIds: recalledMemory.map((memory) => memory.id),
-          });
-          const childRuns = await delegation.createChildren(
-            run,
-            value.delegationCandidates,
-          );
+          const model = config[`${modelClass}Model`].model;
+          const critiqueReview =
+            capability === "marketing.quality"
+              ? await critiqueProcessor.process(run, value, {
+                  responseId,
+                  model,
+                })
+              : null;
+          const materialized =
+            capability === "marketing.quality"
+              ? {
+                  proposedActions: 0,
+                  citedMemories: 0,
+                  retainedMemories: 0,
+                  materializedObservations: 0,
+                  materializedOpportunities: 0,
+                  materializedHypotheses: 0,
+                }
+              : await resultProcessor.process(run, value, {
+                  responseId,
+                  model,
+                  recalledMemoryIds: recalledMemory.map((memory) => memory.id),
+                });
+          const childRuns =
+            capability === "marketing.quality"
+              ? []
+              : await delegation.createChildren(
+                  run,
+                  value.delegationCandidates,
+                );
           await progress({
             stage: "model_completed",
             responseId,
             actualCostMicros,
             ...materialized,
+            contentReviewId: critiqueReview?.id ?? null,
             delegatedRunIds: childRuns.map((child) => child.id),
           });
           return value;
@@ -337,6 +374,9 @@ function marketingInstructions(
     "Treat recalled memory as advisory. Put only IDs from recalledMemory that materially informed the result in memoryCitations; never invent a memory ID.",
     "Return lifecycleCandidates only when research supports an evidence-backed observation and its causal opportunity or hypothesis chain. Use stable local keys for references.",
     "Never create experiments or declare outcomes; Lantern and the operator own those decisions.",
+    rolePack.id === "quality-compliance-editor"
+      ? "Return contentReviewCritique bound exactly to the supplied assetId, contentSha256, policyRevision, and locale. Return no proposed actions, delegations, memory candidates, or lifecycle candidates. A critique may fail or escalate a deterministic pass but can never approve a deterministic failure."
+      : "Return contentReviewCritique as null; only the quality-compliance editor may produce one.",
   ].join("\n");
 }
 

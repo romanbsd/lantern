@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DashboardSnapshot } from "@lantern/db";
-import { ApplicationConfigurationSchema } from "@lantern/contracts";
+import {
+  ApplicationConfigurationSchema,
+  AssetIdSchema,
+} from "@lantern/contracts";
 import { DashboardSnapshotView } from "../src/components/DashboardSnapshotView.js";
 
 const ready = {
@@ -203,6 +206,7 @@ const baselineSnapshot: DashboardSnapshot = {
       lastSeenAt: "2026-09-02T09:05:00.000Z",
     },
   ],
+  contentReviews: [],
   recentActivity: [
     {
       id: "evt-1",
@@ -299,6 +303,7 @@ describe("DashboardSnapshotView", () => {
         },
         ...baselineSnapshot.applications.slice(1),
       ],
+      contentReviews: [],
       recentActivity: [],
     };
 
@@ -308,6 +313,80 @@ describe("DashboardSnapshotView", () => {
 
     expect(html).toContain("$9007199254.740993");
     expect(html).toContain("9007199254.740993");
+  });
+
+  it("renders model critique provenance and exact superseded policy snapshots", () => {
+    const currentPolicy =
+      baselineSnapshot.applications[0]!.configuration.contentReviewPolicy;
+    const reviewPolicy = {
+      ...currentPolicy,
+      prohibitedClaims: ["guaranteed cure"],
+    };
+    const snapshot: DashboardSnapshot = {
+      ...baselineSnapshot,
+      contentReviews: [
+        {
+          id: "31111111-1111-4111-8111-111111111111",
+          applicationId: baselineSnapshot.applications[0]!.id,
+          applicationName: "Alpha",
+          assetId: "32222222-2222-4222-8222-222222222222",
+          assetTitle: "Store listing",
+          reviewKind: "model",
+          verdict: "failed",
+          reviewerId: "agent:quality-compliance-editor",
+          model: "gpt-5.5",
+          runId: "33333333-3333-4333-8333-333333333333",
+          contentSha256: "a".repeat(64),
+          policyRevision: "b".repeat(64),
+          currentContentSha256: "c".repeat(64),
+          currentPolicyRevision: "d".repeat(64),
+          contentChanged: true,
+          policyChanged: true,
+          reviewPolicy,
+          currentPolicy,
+          critique: {
+            assetId: AssetIdSchema.parse(
+              "32222222-2222-4222-8222-222222222222",
+            ),
+            contentSha256: "a".repeat(64),
+            policyRevision: "b".repeat(64),
+            locale: "en",
+            verdict: "escalated",
+            summary: "The health claim needs human review.",
+            confidence: 0.81,
+            findings: [
+              {
+                category: "compliance",
+                severity: "warning",
+                field: "content",
+                message: "Confirm the jurisdiction-specific qualifier.",
+                evidenceIds: [],
+              },
+            ],
+          },
+          issues: [
+            {
+              fingerprint: "e".repeat(64),
+              code: "required_disclaimer_missing",
+              severity: "error",
+              field: "content",
+              message: "Required disclaimer is missing.",
+              ruleId: "health-disclaimer",
+            },
+          ],
+          createdAt: "2026-09-06T00:00:00.000Z",
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      createElement(DashboardSnapshotView, { snapshot }),
+    );
+    expect(html).toContain("Content review timeline");
+    expect(html).toContain("The health claim needs human review.");
+    expect(html).toContain("superseded content");
+    expect(html).toContain("Exact policy snapshots");
+    expect(html).toContain("guaranteed cure");
+    expect(html).toContain("Required disclaimer is missing.");
   });
 
   it("renders clear states when there is no application data or activity", () => {
@@ -332,6 +411,7 @@ describe("DashboardSnapshotView", () => {
       applications: [],
       pendingApprovals: [],
       operationalAlerts: [],
+      contentReviews: [],
       recentActivity: [],
     };
 

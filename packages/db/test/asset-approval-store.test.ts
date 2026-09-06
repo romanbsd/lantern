@@ -50,6 +50,7 @@ function database(options: {
   resolved?: ReturnType<typeof approvalRow> | null;
   context?: ReturnType<typeof reviewContext> | null;
   passingReviewers?: number;
+  passingModelReview?: boolean;
   onAssetStatus?: (status: string) => void;
 }): Sql {
   const sql = (async (strings: TemplateStringsArray) => {
@@ -70,7 +71,12 @@ function database(options: {
           : [options.context ?? reviewContext()];
       }
       if (statement.includes("AS passing_reviewers")) {
-        return [{ passing_reviewers: String(options.passingReviewers ?? 1) }];
+        return [
+          {
+            passing_reviewers: String(options.passingReviewers ?? 1),
+            passing_model_review: options.passingModelReview ?? false,
+          },
+        ];
       }
       if (statement.includes("UPDATE approvals")) {
         return options.resolved ? [options.resolved] : [];
@@ -187,5 +193,43 @@ describe("PostgresAssetApprovalStore", () => {
     await expect(
       store.resolve(applicationId, approvalId, "approved", "operator-1", null),
     ).rejects.toBeInstanceOf(AssetApprovalPolicyError);
+  });
+
+  it("requires the configured independent model verdict in addition to reviewer count", async () => {
+    const context = reviewContext("high");
+    const withoutModel = new PostgresAssetApprovalStore(
+      database({ context, passingReviewers: 2, passingModelReview: false }),
+    );
+    await expect(
+      withoutModel.resolve(
+        applicationId,
+        approvalId,
+        "approved",
+        "operator-1",
+        null,
+      ),
+    ).rejects.toMatchObject({
+      name: "AssetApprovalPolicyError",
+      modelReviewRequired: true,
+      passingModelReview: false,
+    });
+
+    const withModel = new PostgresAssetApprovalStore(
+      database({
+        context,
+        passingReviewers: 2,
+        passingModelReview: true,
+        resolved: approvalRow({ status: "approved" }),
+      }),
+    );
+    await expect(
+      withModel.resolve(
+        applicationId,
+        approvalId,
+        "approved",
+        "operator-1",
+        null,
+      ),
+    ).resolves.toMatchObject({ status: "approved" });
   });
 });

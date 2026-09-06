@@ -64,6 +64,10 @@ export const ContentReviewPolicySchema = z
       })
       .strict()
       .default({ low: 1, medium: 1, high: 2 }),
+    modelReviewRequiredFor: z
+      .array(z.enum(["low", "medium", "high"]))
+      .max(3)
+      .default(["high"]),
   })
   .strict()
   .superRefine((policy, context) => {
@@ -138,6 +142,71 @@ export const AssetReviewRequestSchema = z
   .strict();
 export type AssetReviewRequest = z.infer<typeof AssetReviewRequestSchema>;
 
+export const ContentReviewCritiqueFindingSchema = z
+  .object({
+    category: z.enum([
+      "evidence",
+      "brand",
+      "platform",
+      "compliance",
+      "quality",
+    ]),
+    severity: z.enum(["error", "warning", "suggestion"]),
+    field: z.enum([
+      "title",
+      "content",
+      "callToAction",
+      "locale",
+      "risk",
+      "general",
+    ]),
+    message: z.string().trim().min(1).max(2_000),
+    evidenceIds: z.array(z.uuid()).max(100).default([]),
+  })
+  .strict();
+export type ContentReviewCritiqueFinding = z.infer<
+  typeof ContentReviewCritiqueFindingSchema
+>;
+
+export const ContentReviewCritiqueSchema = z
+  .object({
+    assetId: AssetIdSchema,
+    contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    policyRevision: z.string().regex(/^[a-f0-9]{64}$/),
+    locale: z.string().trim().min(2).max(35),
+    verdict: z.enum(["passed", "failed", "escalated"]),
+    summary: z.string().trim().min(1).max(10_000),
+    confidence: z.number().min(0).max(1),
+    findings: z.array(ContentReviewCritiqueFindingSchema).max(200),
+  })
+  .strict();
+export type ContentReviewCritique = z.infer<typeof ContentReviewCritiqueSchema>;
+
+export const AssetQualityReviewTaskSchema = z
+  .object({
+    requestId: z.uuid(),
+    assetId: AssetIdSchema,
+    contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    policyRevision: z.string().regex(/^[a-f0-9]{64}$/),
+    locale: z.string().trim().min(2).max(35),
+    policy: ContentReviewPolicySchema,
+    asset: z
+      .object({
+        channel: z.string().trim().min(1).max(120),
+        title: z.string().max(100_000),
+        content: z.string().max(1_000_000),
+        callToAction: z.string().max(100_000),
+        risk: RiskLevelSchema,
+      })
+      .strict(),
+    deterministicIssues: z.array(ContentReviewIssueSchema).max(500),
+    evidenceIds: z.array(z.uuid()).max(200),
+  })
+  .strict();
+export type AssetQualityReviewTask = z.infer<
+  typeof AssetQualityReviewTaskSchema
+>;
+
 export const AssetReviewSchema = z
   .object({
     id: z.uuid(),
@@ -150,6 +219,15 @@ export const AssetReviewSchema = z
     assetRisk: RiskLevelSchema,
     verdict: z.enum(["passed", "failed"]),
     issues: z.array(ContentReviewIssueSchema),
+    reviewKind: z.enum(["deterministic", "model"]),
+    runId: z.uuid().nullable(),
+    responseId: z.string().min(1).max(1_000).nullable(),
+    model: z.string().min(1).max(200).nullable(),
+    roleRevision: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .nullable(),
+    critique: ContentReviewCritiqueSchema.nullable(),
     reviewerId: z.string().min(1).max(200),
     previousReviewId: z.uuid().nullable(),
     requiredReviewers: z.number().int().min(1).max(5),
