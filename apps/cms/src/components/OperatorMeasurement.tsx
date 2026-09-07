@@ -9,6 +9,7 @@ import type {
 } from "@lantern/db";
 import {
   appleAppStoreConnectProvider,
+  chatwootProvider,
   customerVoiceFeedProvider,
   ga4Provider,
   googlePlayCloudStorageProvider,
@@ -246,7 +247,8 @@ function CollectorConnectionCard({
           />
         </header>
         <div className="flex flex-wrap gap-2">
-          {connection.provider !== customerVoiceFeedProvider ? (
+          {connection.provider !== customerVoiceFeedProvider &&
+          connection.provider !== chatwootProvider ? (
             <button
               type="button"
               className={secondaryButtonClass}
@@ -291,7 +293,8 @@ function CollectorConnectionCard({
           />
         ) : null}
         {connection.provider === googlePlayConsoleProvider ||
-        connection.provider === customerVoiceFeedProvider ? (
+        connection.provider === customerVoiceFeedProvider ||
+        connection.provider === chatwootProvider ? (
           <CustomerVoiceCollectionControls
             applicationId={applicationId}
             connection={connection}
@@ -780,6 +783,10 @@ function CustomerVoiceCollectionControls({
     "feedback",
   );
   const [termsReference, setTermsReference] = useState("");
+  const [conversationStatus, setConversationStatus] = useState<
+    "all" | "open" | "resolved" | "pending" | "snoozed"
+  >("all");
+  const [themeLabels, setThemeLabels] = useState("");
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
   async function collect(event: FormEvent<HTMLFormElement>) {
@@ -801,15 +808,25 @@ function CustomerVoiceCollectionControls({
       freshnessHours: 24,
       sensitiveTerms: terms,
     };
-    const input: CustomerVoiceCollectionInput =
-      connection.provider === customerVoiceFeedProvider
-        ? {
-            ...common,
-            provider: customerVoiceFeedProvider,
-            sourceKind,
-            termsReference: termsReference.trim(),
-          }
-        : { ...common, provider: googlePlayConsoleProvider };
+    let input: CustomerVoiceCollectionInput;
+    if (connection.provider === customerVoiceFeedProvider) {
+      input = {
+        ...common,
+        provider: customerVoiceFeedProvider,
+        sourceKind,
+        termsReference: termsReference.trim(),
+      };
+    } else if (connection.provider === chatwootProvider) {
+      input = {
+        ...common,
+        provider: chatwootProvider,
+        conversationStatus,
+        themeLabels: commaSeparatedValues(themeLabels),
+        termsReference: termsReference.trim(),
+      };
+    } else {
+      input = { ...common, provider: googlePlayConsoleProvider };
+    }
     const ok = await executeCommand(
       {
         type: "customer_voice_collection.queue",
@@ -830,7 +847,9 @@ function CustomerVoiceCollectionControls({
       <strong>
         {connection.provider === customerVoiceFeedProvider
           ? "Collect privacy-minimized customer voice feed"
-          : "Collect privacy-minimized app reviews"}
+          : connection.provider === chatwootProvider
+            ? "Collect privacy-minimized Chatwoot support themes"
+            : "Collect privacy-minimized app reviews"}
       </strong>
       {connection.provider === customerVoiceFeedProvider ? (
         <>
@@ -866,6 +885,56 @@ function CustomerVoiceCollectionControls({
           />
         </>
       ) : null}
+      {connection.provider === chatwootProvider ? (
+        <>
+          {formLabel("Conversation status", `chatwoot-status-${connection.id}`)}
+          <select
+            id={`chatwoot-status-${connection.id}`}
+            value={conversationStatus}
+            onChange={(event) =>
+              setConversationStatus(
+                event.target.value as typeof conversationStatus,
+              )
+            }
+            className={fieldClass}
+          >
+            <option value="all">All</option>
+            <option value="open">Open</option>
+            <option value="resolved">Resolved</option>
+            <option value="pending">Pending</option>
+            <option value="snoozed">Snoozed</option>
+          </select>
+          {formLabel(
+            "Approved support labels (comma-separated)",
+            `chatwoot-labels-${connection.id}`,
+          )}
+          <input
+            id={`chatwoot-labels-${connection.id}`}
+            value={themeLabels}
+            onChange={(event) => setThemeLabels(event.target.value)}
+            placeholder="billing, app_crash, onboarding"
+            required
+            className={fieldClass}
+          />
+          {formLabel(
+            "Provider terms or data-processing reference",
+            `chatwoot-terms-${connection.id}`,
+          )}
+          <input
+            id={`chatwoot-terms-${connection.id}`}
+            type="url"
+            value={termsReference}
+            onChange={(event) => setTermsReference(event.target.value)}
+            placeholder="https://support.example.com/privacy"
+            required
+            className={fieldClass}
+          />
+          <p className="text-xs text-lantern-ink/55">
+            Lantern reads only labels, status, priority, and timestamps. Message
+            bodies, contacts, senders, and attachments are ignored.
+          </p>
+        </>
+      ) : null}
       {formLabel(
         "Additional sensitive terms (comma-separated)",
         `customer-voice-sensitive-${connection.id}`,
@@ -884,7 +953,9 @@ function CustomerVoiceCollectionControls({
       >
         {connection.provider === customerVoiceFeedProvider
           ? "Queue feed collection"
-          : "Queue app review collection"}
+          : connection.provider === chatwootProvider
+            ? "Queue support-theme collection"
+            : "Queue app review collection"}
       </button>
       <StatusMessage status={status} />
     </form>

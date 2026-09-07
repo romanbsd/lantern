@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {
+  ChatwootSupportThemeSensor,
   createGooglePlayServiceAccountTokenProvider,
   CustomerVoiceFeedSensor,
   GooglePlayReviewSensor,
@@ -40,9 +41,29 @@ if (provider === "google-play-console") {
     csv("LANTERN_CUSTOMER_VOICE_FEED_ALLOWED_HOSTS"),
     integer("LANTERN_CUSTOMER_VOICE_FEED_TIMEOUT_MS", 30_000, 1_000, 120_000),
   );
+} else if (provider === "chatwoot") {
+  const conversationStatus =
+    optional("LANTERN_CUSTOMER_VOICE_SMOKE_CONVERSATION_STATUS") ?? "all";
+  if (
+    !["all", "open", "resolved", "pending", "snoozed"].includes(
+      conversationStatus,
+    )
+  )
+    throw new Error(
+      "LANTERN_CUSTOMER_VOICE_SMOKE_CONVERSATION_STATUS is invalid",
+    );
+  sensor = new ChatwootSupportThemeSensor(
+    accountIdentity,
+    secret,
+    conversationStatus,
+    csv("LANTERN_CUSTOMER_VOICE_SMOKE_THEME_LABELS"),
+    required("LANTERN_CUSTOMER_VOICE_SMOKE_TERMS_REFERENCE"),
+    csv("LANTERN_CHATWOOT_ALLOWED_HOSTS"),
+    integer("LANTERN_CHATWOOT_TIMEOUT_MS", 30_000, 1_000, 120_000),
+  );
 } else {
   throw new Error(
-    "LANTERN_CUSTOMER_VOICE_SMOKE_PROVIDER must be google-play-console or customer-voice-feed",
+    "LANTERN_CUSTOMER_VOICE_SMOKE_PROVIDER must be google-play-console, customer-voice-feed, or chatwoot",
   );
 }
 

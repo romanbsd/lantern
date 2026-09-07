@@ -42,6 +42,8 @@ import {
   marketClaimCapability,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
+  chatwootConversationsReadScope,
+  chatwootProvider,
   appleAnalyticsReadScope,
   appleAppStoreConnectProvider,
   googlePlayPublisherScope,
@@ -1283,7 +1285,11 @@ export class OperatorCommandService {
       (input.provider === customerVoiceFeedProvider
         ? !connection.grantedScopes.includes(customerVoiceFeedReadScope) ||
           !connection.secretRef
-        : !connection.grantedScopes.includes(googlePlayPublisherScope))
+        : input.provider === chatwootProvider
+          ? !connection.grantedScopes.includes(
+              chatwootConversationsReadScope,
+            ) || !connection.secretRef
+          : !connection.grantedScopes.includes(googlePlayPublisherScope))
     ) {
       throw new IntegrationConnectionStateError(
         "Connection cannot collect application-scoped customer voice",

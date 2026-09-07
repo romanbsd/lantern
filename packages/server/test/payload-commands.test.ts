@@ -1031,6 +1031,77 @@ describe("Payload command boundary", () => {
     expect(state.createRun).toHaveBeenCalledTimes(1);
   });
 
+  it("queues an exactly bound Chatwoot support-theme collection", async () => {
+    const state = stores();
+    const accountIdentity = "https://support.example.com/api/v1/accounts/42";
+    const connection = {
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "chatwoot",
+      displayName: "Spore support themes",
+      capabilities: ["evidence.collect.customer_voice"],
+      grantedScopes: ["chatwoot.conversations.read"],
+      accountIdentity,
+      secretRef: "SPORE_CHATWOOT_API_TOKEN",
+      scope: "application" as const,
+      applicationId,
+      enabled: true,
+    };
+    state.integrationConnections.get = async () => connection;
+    const { app } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      provider: "chatwoot",
+      expectedAccountIdentity: accountIdentity,
+      conversationStatus: "open",
+      themeLabels: ["billing", "app_crash"],
+      termsReference: "https://support.example.com/privacy",
+    };
+
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "customer_voice_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        capability: "evidence.collect.customer_voice",
+        input: expect.objectContaining({
+          provider: "chatwoot",
+          conversationStatus: "open",
+          themeLabels: ["billing", "app_crash"],
+        }),
+      }),
+    );
+
+    state.integrationConnections.get = async () => ({
+      ...connection,
+      grantedScopes: [],
+    });
+    const refused = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "customer_voice_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(refused.status).toBe(409);
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
   it("applies project-scoped customer voice privacy requests and audits no reason text", async () => {
     const state = stores();
     const { app, record } = application({ stores: state });

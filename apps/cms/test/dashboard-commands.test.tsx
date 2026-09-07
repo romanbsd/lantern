@@ -886,6 +886,69 @@ describe("DashboardCommands", () => {
     ).toBe(false);
   });
 
+  it("queues Chatwoot support themes without exposing a health action", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const connectionId = "e5656565-5656-4565-8565-565656565656";
+    const accountIdentity = "https://support.example.com/api/v1/accounts/42";
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: connectionId,
+          scope: "application",
+          provider: "chatwoot",
+          displayName: "Spore support themes",
+          accountIdentity,
+          secretRef: "SPORE_CHATWOOT_API_TOKEN",
+          enabled: true,
+          healthStatus: "unchecked",
+          lastCheckedAt: null,
+        },
+      ]),
+    );
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Collect customer voice for Spore support themes"]',
+    )!;
+    changeSelect(
+      form.querySelector<HTMLSelectElement>(
+        `#chatwoot-status-${connectionId}`,
+      )!,
+      "open",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>(`#chatwoot-labels-${connectionId}`)!,
+      "billing, app_crash, billing",
+    );
+    changeInput(
+      form.querySelector<HTMLInputElement>(`#chatwoot-terms-${connectionId}`)!,
+      "https://support.example.com/privacy",
+    );
+
+    await submitForm(form);
+    await waitForCommandCall();
+
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      type: "customer_voice_collection.queue",
+      applicationId: "app-1",
+      input: {
+        provider: "chatwoot",
+        expectedAccountIdentity: accountIdentity,
+        conversationStatus: "open",
+        themeLabels: ["billing", "app_crash"],
+        termsReference: "https://support.example.com/privacy",
+      },
+    });
+    expect(container.textContent).toContain(
+      "Message bodies, contacts, senders, and attachments are ignored.",
+    );
+    expect(
+      Array.from(container.querySelectorAll("button")).some(
+        (button) => button.textContent === "Check health",
+      ),
+    ).toBe(false);
+  });
+
   it("queues Google Play earnings export with the exact bucket and package binding", async () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),

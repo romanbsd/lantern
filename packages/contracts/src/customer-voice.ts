@@ -9,10 +9,13 @@ export const customerVoiceCollectionCapability =
   "evidence.collect.customer_voice";
 export const customerVoiceFeedProvider = "customer-voice-feed";
 export const customerVoiceFeedReadScope = "customer_voice.feed.read";
+export const chatwootProvider = "chatwoot";
+export const chatwootConversationsReadScope = "chatwoot.conversations.read";
 
 export const CustomerVoiceProviderSchema = z.enum([
   googlePlayConsoleProvider,
   customerVoiceFeedProvider,
+  chatwootProvider,
 ]);
 
 export const CustomerVoiceSourceKindSchema = z.enum([
@@ -35,6 +38,34 @@ export const CustomerVoiceFeedUrlSchema = z
       });
     }
   });
+
+export const ChatwootAccountIdentitySchema = z
+  .url()
+  .max(500)
+  .superRefine((raw, context) => {
+    const url = new URL(raw);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !/^\/api\/v1\/accounts\/[1-9][0-9]*$/.test(url.pathname)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "Chatwoot account identities must be credential-free HTTPS URLs ending in /api/v1/accounts/<numeric-id>",
+      });
+    }
+  });
+
+export const ChatwootThemeLabelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(50)
+  .regex(/^[a-z0-9][a-z0-9_-]*$/);
 
 const collectionBounds = {
   connectionId: z.uuid(),
@@ -64,6 +95,18 @@ export const CustomerVoiceCollectionInputSchema = z.discriminatedUnion(
         provider: z.literal(customerVoiceFeedProvider),
         expectedAccountIdentity: CustomerVoiceFeedUrlSchema,
         sourceKind: z.enum(["feedback", "support_summary"]),
+        termsReference: CustomerVoiceFeedUrlSchema,
+      })
+      .strict(),
+    z
+      .object({
+        ...collectionBounds,
+        provider: z.literal(chatwootProvider),
+        expectedAccountIdentity: ChatwootAccountIdentitySchema,
+        conversationStatus: z
+          .enum(["all", "open", "resolved", "pending", "snoozed"])
+          .default("all"),
+        themeLabels: ChatwootThemeLabelSchema.array().min(1).max(50),
         termsReference: CustomerVoiceFeedUrlSchema,
       })
       .strict(),

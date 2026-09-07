@@ -237,6 +237,26 @@ not subdomains or wildcards. Use a different connection and token per
 application. Feed hosts are operator-trusted infrastructure; DNS pinning is not
 implemented, so do not allowlist shared or user-controlled hosting domains.
 
+For Chatwoot support themes, use a dedicated read-only user/token and bind the
+connection to one exact account root. Lantern calls Chatwoot's official
+conversations-list API but projects only explicitly approved labels, status,
+priority, and timestamps; message bodies and contact/sender objects are ignored.
+
+```sh
+LANTERN_CHATWOOT_ALLOWED_HOSTS=support.example.com
+LANTERN_CHATWOOT_TIMEOUT_MS=30000
+LANTERN_CHATWOOT_API_TOKEN_FILE=/etc/lantern/credentials/chatwoot-api-token
+```
+
+Set provider `chatwoot`, capability `evidence.collect.customer_voice`, scope
+`chatwoot.conversations.read`, secret reference `LANTERN_CHATWOOT_API_TOKEN`,
+and account identity
+`https://support.example.com/api/v1/accounts/<numeric-id>`. Configure a small
+approved label taxonomy per collection, such as `billing`, `app_crash`, and
+`onboarding`; all other labels become `unclassified` and never enter evidence.
+The adapter follows Chatwoot's documented read-only
+[conversations endpoint](https://developers.chatwoot.com/api-reference/conversations/conversations-list).
+
 For delayed Google Play installs, acquisition, ratings history, and earnings,
 grant a dedicated service account access to the Play reporting bucket and keep
 that narrower credential in a separate application-specific file:
