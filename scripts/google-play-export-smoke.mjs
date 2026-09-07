@@ -3,8 +3,8 @@
 import {
   createGooglePlayCloudStorageTokenProvider,
   GooglePlayCloudStorageCollector,
-} from "@lantern/adapters";
-import { resolveSecret } from "@lantern/config";
+} from "../packages/adapters/dist/index.js";
+import { resolveSecret } from "../packages/config/dist/index.js";
 
 const accountIdentity = required("LANTERN_GOOGLE_PLAY_EXPORT_ACCOUNT_IDENTITY");
 const reportKind = required("LANTERN_GOOGLE_PLAY_EXPORT_REPORT_KIND");

@@ -1873,8 +1873,10 @@ next / Paperclip fork first” narrative:
    restart; live Payload draft → approve → publish → public-URL evidence →
    compensating unpublish; at least one live GA4 or Search Console collector
    write. ASC/Play remain explicitly fixture-only until live credentials exist.
-2. **M04-S05 `ArtifactBlobStore` live proof**: smoke-test the implemented
-   content-addressed path against Garage or hosted S3/B2/Wasabi.
+2. **M04-S05 `ArtifactBlobStore` live proof**: run the implemented
+   `pnpm smoke:artifact-s3` production-adapter path against Garage or hosted
+   S3/B2/Wasabi. The utility is tested; the credentialed result is still
+   pending.
 3. **M08**: complete official ASC + Play MCP snapshot ingestion and AppTweak
    `source_claim` intelligence on the implemented read model, then add
    approval-gated metadata writes after G2 (Fastlane where required).

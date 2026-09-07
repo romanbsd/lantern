@@ -277,6 +277,12 @@ is authoritative for metadata but does not contain external bytes, so retain and
 version the artifact bucket alongside database backups. A missing or corrupt
 object is surfaced as unavailable evidence rather than silently truncated.
 
+Before enabling large artifacts, run the production adapter's deterministic
+write/read test from
+[`artifact-s3-live-smoke.md`](artifact-s3-live-smoke.md). Save its sanitized
+JSON result with deployment evidence; do not infer success from configuration
+or unit tests.
+
 New applications created through Lantern commands are drafts with model,
 publishing, and analytics controls disabled. Creating the record does not
 provision provider credentials or manufacture a safe product policy; review

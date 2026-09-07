@@ -31,6 +31,9 @@ is configurable with `LANTERN_MAX_OBJECT_ARTIFACT_BYTES`. PostgreSQL remains
 authoritative for scope, digest, sensitivity, and provenance; reads fail if the
 object is missing or does not match its recorded size and SHA-256. Supply AWS
 credentials through the standard variables or private `_FILE` counterparts.
+Run `pnpm smoke:artifact-s3` as documented in
+[`docs/artifact-s3-live-smoke.md`](docs/artifact-s3-live-smoke.md) before
+enabling the large-object path.
 
 The authenticated API exposes the read-side store lifecycle workspace at
 `/api/applications/:applicationId/store-listings`. Snapshot records are
