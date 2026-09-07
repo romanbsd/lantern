@@ -109,5 +109,5 @@ function onboardingTone(state: ApplicationCard["onboardingState"]): StatusTone {
     paused: "warning",
     archived: "neutral",
   };
-  return tones[state];
+  return tones[state] ?? "neutral";
 }

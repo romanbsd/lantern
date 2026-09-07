@@ -351,5 +351,5 @@ function onboardingTone(
     paused: "warning",
     archived: "neutral",
   };
-  return tones[state];
+  return tones[state] ?? "neutral";
 }

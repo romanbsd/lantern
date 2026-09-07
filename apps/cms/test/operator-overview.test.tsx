@@ -1,37 +1,51 @@
+/// <reference lib="dom" />
+
+// @vitest-environment jsdom
+
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ApplicationCard,
   ApplicationChartWindow,
   ApplicationOverview,
 } from "@lantern/db";
-import { ApplicationWorkspaceHeader } from "../src/components/ApplicationWorkspaceHeader.js";
+import {
+  ApplicationWorkspaceHeader,
+  ApplicationWorkspaceNav,
+} from "../src/components/ApplicationWorkspaceHeader.js";
 import { OperatorOverview } from "../src/components/OperatorOverview.js";
 import ApplicationWorkspaceLayout from "../src/app/(operator)/applications/[applicationId]/layout.js";
 import ApplicationPage from "../src/app/(operator)/applications/[applicationId]/page.js";
+import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
 
 const {
   applicationOverview,
   applicationChartWindow,
   applicationCards,
   refresh,
+  push,
   requireOperatorUser,
   notFound,
+  pathname,
 } = vi.hoisted(() => ({
   applicationOverview: vi.fn(),
   applicationChartWindow: vi.fn(),
   applicationCards: vi.fn(),
   refresh: vi.fn(),
+  push: vi.fn(),
   requireOperatorUser: vi.fn(),
   notFound: vi.fn(() => {
     throw new Error("NEXT_NOT_FOUND");
   }),
+  pathname: { current: "/applications/11111111-1111-4111-8111-111111111111" },
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh, push: vi.fn() }),
-  usePathname: () => `/applications/11111111-1111-4111-8111-111111111111`,
+  useRouter: () => ({ refresh, push }),
+  usePathname: () => pathname.current,
   notFound,
 }));
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
@@ -41,6 +55,9 @@ vi.mock("../src/lantern-dashboard-store.js", () => ({
     applicationChartWindow,
     applicationCards,
   }),
+}));
+vi.mock("../src/lantern-command-endpoint.js", () => ({
+  submitLanternCommand: vi.fn(),
 }));
 vi.mock("recharts", () => ({
   ResponsiveContainer: ({ children }: { children: ReactNode }) => children,
@@ -218,13 +235,130 @@ describe("OperatorOverview", () => {
       "What moved after the last concluded experiment?",
     );
   });
+
+  it("renders belief, support, and windowed charts when the cockpit has data", () => {
+    const overview: ApplicationOverview = {
+      ...draftOverview,
+      onboardingState: "active",
+      reservedMicros: "250000",
+      latestLearning: {
+        experimentTitle: "Short onboarding",
+        experimentStatus: "won",
+        summary: "Activation improved without harming retention.",
+      },
+      nextDecision: {
+        id: "approval:99999999-9999-4999-8999-999999999999",
+        applicationId,
+        applicationName: "Spore",
+        kind: "approval",
+        severity: "error",
+        title: "publisher.write awaits approval",
+        href: "/approvals",
+        occurredAt: "2026-09-07T11:00:00.000Z",
+      },
+      support: {
+        staleOrFailedCollections: 1,
+        unreadyDeliverables: 1,
+        listingSummary: "Apple App Store v3 · 1 open proposal",
+        untriagedFeedback: 2,
+        collections: [
+          {
+            provider: "ga4",
+            stream: "daily-users",
+            status: "stale",
+            watermarkAt: "2026-09-06T00:00:00.000Z",
+            lastAttemptAt: "2026-09-07T01:00:00.000Z",
+            lastSuccessAt: "2026-09-06T01:00:00.000Z",
+            freshUntil: "2026-09-07T01:00:00.000Z",
+            errorCode: null,
+            errorMessage: null,
+          },
+        ],
+      },
+    };
+    const chartWindow: ApplicationChartWindow = {
+      ...emptyChartWindow,
+      spend: {
+        id: "spend",
+        title: "Spend",
+        unit: "USD",
+        points: [
+          {
+            start: "2026-09-01",
+            value: 1.5,
+            identityCoverage: null,
+            attributionConfidence: null,
+          },
+        ],
+      },
+      metrics: [
+        {
+          id: "activation",
+          title: "Activation",
+          unit: "count",
+          points: [
+            {
+              start: "2026-09-01",
+              value: 12,
+              identityCoverage: 0.8,
+              attributionConfidence: 0.7,
+            },
+          ],
+        },
+        {
+          id: "empty",
+          title: "Empty",
+          unit: "count",
+          points: [],
+        },
+      ],
+      collectors: [
+        {
+          provider: "ga4",
+          stream: "daily-users",
+          status: "stale",
+          lastSuccessAt: "2026-09-06T01:00:00.000Z",
+          freshUntil: "2026-09-07T01:00:00.000Z",
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <OperatorOverview overview={overview} chartWindow={chartWindow} />,
+    );
+
+    expect(html).toContain("Activation improved without harming retention.");
+    expect(html).toContain("publisher.write awaits approval");
+    expect(html).toContain("ga4 · daily-users");
+    expect(html).toContain("Apple App Store v3 · 1 open proposal");
+    expect(html).toContain("1 unready deliverable");
+    expect(html).toContain("Did spend stay inside the ceiling?");
+    expect(html).toContain("What moved after the last concluded experiment?");
+    expect(html).toContain("Are collectors keeping the window fresh?");
+    expect(html).toContain("last success 2026-09-06T01:00:00.000Z");
+  });
 });
 
 describe("ApplicationWorkspaceHeader", () => {
+  beforeEach(() => {
+    refresh.mockReset();
+    push.mockReset();
+    pathname.current = `/applications/${applicationId}`;
+    vi.mocked(submitLanternCommand).mockReset();
+  });
+
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
   it("offers Activate on a valid draft and never Archive", () => {
     const html = renderToStaticMarkup(
       <ApplicationWorkspaceHeader
-        overview={{ ...draftOverview, onboardingState: "valid" }}
+        overview={{
+          ...draftOverview,
+          onboardingState: "valid",
+          reservedMicros: "250000",
+        }}
         applications={cards}
       />,
     );
@@ -234,6 +368,7 @@ describe("ApplicationWorkspaceHeader", () => {
     expect(html).not.toContain("Archive");
     expect(html).toContain("Application switcher");
     expect(html).toContain("Mycologist");
+    expect(html).toContain("$0.25 reserved");
   });
 
   it("offers Pause only while the application is active", () => {
@@ -247,6 +382,106 @@ describe("ApplicationWorkspaceHeader", () => {
     expect(html).toContain("Pause");
     expect(html).not.toContain("Activate");
     expect(html).not.toContain("Archive");
+  });
+
+  it("marks the current workspace tab and switches applications", async () => {
+    pathname.current = `/applications/${applicationId}/learning`;
+    const html = renderToStaticMarkup(
+      <ApplicationWorkspaceNav applicationId={applicationId} />,
+    );
+    expect(html).toContain('aria-current="page"');
+    expect(html).toContain(`/applications/${applicationId}/learning`);
+
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ ok: true }),
+    );
+    const { container, root } = renderHeader({
+      ...draftOverview,
+      onboardingState: "valid",
+    });
+    const switcher = container.querySelector("select")!;
+    flushSync(() => {
+      switcher.value = otherApplicationId;
+      switcher.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(push).toHaveBeenCalledWith(`/applications/${otherApplicationId}`);
+    root.unmount();
+  });
+
+  it("activates a valid draft through the existing lifecycle command", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ ok: true }),
+    );
+    const { container, root } = renderHeader({
+      ...draftOverview,
+      onboardingState: "valid",
+    });
+    await click(
+      container.querySelector<HTMLButtonElement>(
+        `button[data-command="activate-${applicationId}"]`,
+      )!,
+    );
+
+    expect(submitLanternCommand).toHaveBeenCalledWith(
+      {
+        type: "application.lifecycle.transition",
+        applicationId,
+        input: { action: "activate" },
+      },
+      expect.any(String),
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+    root.unmount();
+  });
+
+  it("pauses an active application and reports command failures", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      Response.json({ error: "conflict" }, { status: 409 }),
+    );
+    const { container, root } = renderHeader({
+      ...draftOverview,
+      onboardingState: "active",
+    });
+    await click(
+      container.querySelector<HTMLButtonElement>(
+        `button[data-command="pause-${applicationId}"]`,
+      )!,
+    );
+
+    expect(container.textContent).toContain("conflict");
+    expect(refresh).not.toHaveBeenCalled();
+    root.unmount();
+  });
+
+  it("updates a kill switch without leaving Overview", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ ok: true }),
+    );
+    const { container, root } = renderHeader({
+      ...draftOverview,
+      onboardingState: "active",
+    });
+    const publishing = container.querySelector<HTMLInputElement>(
+      `input[name="command-control-publishing-${applicationId}"]`,
+    )!;
+    flushSync(() => publishing.click());
+    await nextTick();
+    await nextTick();
+
+    expect(submitLanternCommand).toHaveBeenCalledWith(
+      {
+        type: "application.controls.update",
+        applicationId,
+        input: {
+          modelActionsEnabled: true,
+          externalActionsEnabled: false,
+          publishingEnabled: true,
+        },
+      },
+      expect.any(String),
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+    root.unmount();
   });
 });
 
@@ -323,3 +558,25 @@ describe("application workspace routes", () => {
     expect(applicationChartWindow).not.toHaveBeenCalled();
   });
 });
+
+function renderHeader(overview: ApplicationOverview) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  flushSync(() =>
+    root.render(
+      <ApplicationWorkspaceHeader overview={overview} applications={cards} />,
+    ),
+  );
+  return { container, root };
+}
+
+async function click(button: HTMLButtonElement) {
+  flushSync(() => button.click());
+  await nextTick();
+  await nextTick();
+}
+
+function nextTick() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
