@@ -3,6 +3,60 @@ import type { Sql } from "postgres";
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
 
 describe("PostgresDashboardStore", () => {
+  it("loads and maps the bounded approvals inbox independently", async () => {
+    const queries: string[] = [];
+    const sql = ((strings: TemplateStringsArray) => {
+      queries.push(strings.join(""));
+      return Promise.resolve([
+        {
+          approval_kind: "external_action",
+          approval_id: "99999999-9999-4999-8999-999999999999",
+          action_id: "77777777-7777-4777-8777-777777777777",
+          application_id: "11111111-1111-4111-8111-111111111111",
+          application_name: "Spore",
+          subject: "publisher.write",
+          risk: "high",
+          requested_at: new Date("2026-09-07T11:00:00.000Z"),
+          request_sha256: "a".repeat(64),
+          preview_diff: [
+            {
+              type: "CHANGE",
+              path: ["listing", "title"],
+              oldValue: "Old",
+              value: "New",
+            },
+          ],
+        },
+      ]);
+    }) as unknown as Sql;
+
+    const approvals = await new PostgresDashboardStore(sql).pendingApprovals();
+
+    expect(approvals).toEqual([
+      {
+        kind: "external_action",
+        approvalId: "99999999-9999-4999-8999-999999999999",
+        actionId: "77777777-7777-4777-8777-777777777777",
+        applicationId: "11111111-1111-4111-8111-111111111111",
+        applicationName: "Spore",
+        subject: "publisher.write",
+        risk: "high",
+        requestedAt: "2026-09-07T11:00:00.000Z",
+        requestSha256: "a".repeat(64),
+        previewDiff: [
+          {
+            type: "CHANGE",
+            path: ["listing", "title"],
+            oldValue: "Old",
+            value: "New",
+          },
+        ],
+      },
+    ]);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain("LIMIT 100");
+  });
+
   it("builds the home decision queue from page-scoped reads instead of the legacy summary", async () => {
     const { sql, queries } = portfolioSql();
 

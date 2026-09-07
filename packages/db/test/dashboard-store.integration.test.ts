@@ -332,6 +332,7 @@ if (!databaseUrl) {
 
     const home = await store.portfolioHome();
     const cards = await store.applicationCards();
+    const approvals = await store.pendingApprovals();
 
     expect(home.strip).toEqual({
       attentionCount: 3,
@@ -360,6 +361,15 @@ if (!databaseUrl) {
         id: applicationId,
         attentionCount: 3,
         latestLearning: "Activation improved without harming retention.",
+      }),
+    ]);
+    expect(approvals).toEqual([
+      expect.objectContaining({
+        kind: "external_action",
+        approvalId: "88888888-8888-4888-8888-888888888888",
+        actionId: "66666666-6666-4666-8666-666666666666",
+        applicationId,
+        requestSha256: "c".repeat(64),
       }),
     ]);
   });
