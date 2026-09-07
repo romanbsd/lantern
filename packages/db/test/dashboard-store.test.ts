@@ -453,6 +453,60 @@ describe("PostgresDashboardStore", () => {
     expect(queries.some((query) => query.includes("error_message"))).toBe(true);
   });
 
+  it("rejects an empty applicationSetup identifier", async () => {
+    const sql = (async () => []) as unknown as Sql;
+    const store = new PostgresDashboardStore(sql);
+
+    await expect(store.applicationSetup("")).rejects.toThrow(
+      /applicationId is required/,
+    );
+  });
+
+  it("returns null when applicationSetup cannot find the application", async () => {
+    const sql = ((strings: TemplateStringsArray) => {
+      if (strings.join("").includes("JOIN application_controls")) {
+        return Promise.resolve([]);
+      }
+      throw new Error(`Unexpected query: ${strings.join("")}`);
+    }) as unknown as Sql;
+
+    await expect(
+      new PostgresDashboardStore(sql).applicationSetup(
+        "11111111-1111-4111-8111-111111111111",
+      ),
+    ).resolves.toBeNull();
+  });
+
+  it("assembles page-scoped setup configuration, connections, and schedules", async () => {
+    const { sql, queries } = setupSql();
+
+    const setup = await new PostgresDashboardStore(sql).applicationSetup(
+      "11111111-1111-4111-8111-111111111111",
+    );
+
+    expect(setup).toMatchObject({
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Spore",
+      slug: "spore",
+      status: "active",
+      monthlyLimitMicros: "10000000",
+      controls: {
+        modelActionsEnabled: true,
+        externalActionsEnabled: false,
+        publishingEnabled: true,
+      },
+      integrationConnections: [],
+      schedules: [],
+    });
+    expect(setup?.readiness.activation.ready).toBe(false);
+    expect(
+      queries.some((query) => query.includes("FROM integration_connections")),
+    ).toBe(true);
+    expect(queries.some((query) => query.includes("FROM run_schedules"))).toBe(
+      true,
+    );
+  });
+
   it("maps application health and derives portfolio totals without losing bigint precision", async () => {
     const calls: unknown[][] = [];
     const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -1084,6 +1138,42 @@ function measurementSql(): { sql: Sql; queries: string[] } {
       ]);
     }
     throw new Error(`Unexpected measurement query: ${query}`);
+  }) as unknown as Sql;
+  return { sql, queries };
+}
+
+function setupSql(): { sql: Sql; queries: string[] } {
+  const queries: string[] = [];
+  const sql = ((strings: TemplateStringsArray) => {
+    const query = strings.join("");
+    queries.push(query);
+    if (
+      query.includes("JOIN application_controls") &&
+      query.includes("company_id") &&
+      query.includes("default_monthly_budget_micros")
+    ) {
+      return Promise.resolve([
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          slug: "spore",
+          name: "Spore",
+          status: "active",
+          configuration: { productSummary: "A wellness application." },
+          monthly_limit_micros: "10000000",
+          model_actions_enabled: true,
+          external_actions_enabled: false,
+          publishing_enabled: true,
+          company_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        },
+      ]);
+    }
+    if (query.includes("FROM integration_connections")) {
+      return Promise.resolve([]);
+    }
+    if (query.includes("FROM run_schedules")) {
+      return Promise.resolve([]);
+    }
+    throw new Error(`Unexpected setup query: ${query}`);
   }) as unknown as Sql;
   return { sql, queries };
 }

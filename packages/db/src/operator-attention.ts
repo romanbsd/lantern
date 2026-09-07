@@ -185,7 +185,7 @@ export function deriveAttention(input: AttentionSources): AttentionItem[] {
         kind: "ready_to_activate",
         severity: "info",
         title: "Application setup is ready to activate",
-        href: `${applicationHref(application.id)}/setup`,
+        href: `${applicationHref(application.id)}/setup?section=profile`,
         occurredAt: lastActivityAt,
       });
     }
