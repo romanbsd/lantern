@@ -336,6 +336,7 @@ if (!databaseUrl) {
     const charts = await store.applicationChartWindow(applicationId, {
       days: 7,
     });
+    const overview = await store.applicationOverview(applicationId);
 
     expect(home.strip).toEqual({
       attentionCount: 3,
@@ -383,6 +384,27 @@ if (!databaseUrl) {
         unit: "USD",
         points: [expect.objectContaining({ value: 1.5 })],
       },
+    });
+    expect(overview).toMatchObject({
+      id: applicationId,
+      name: "Spore",
+      onboardingState: "active",
+      controls: {
+        modelActionsEnabled: true,
+        externalActionsEnabled: true,
+        publishingEnabled: false,
+      },
+      latestLearning: {
+        summary: "Activation improved without harming retention.",
+      },
+      topOpportunities: [
+        expect.objectContaining({
+          title: "First-week guidance",
+        }),
+      ],
+      nextDecision: expect.objectContaining({
+        applicationId,
+      }),
     });
   });
 

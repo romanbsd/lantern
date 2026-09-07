@@ -1,4 +1,7 @@
+import { notFound } from "next/navigation";
+import { OperatorOverview } from "../../../../components/OperatorOverview";
 import { requireOperatorUser } from "../../../../operator-auth";
+import { getLanternDashboardStore } from "../../../../lantern-dashboard-store";
 
 export default async function ApplicationPage({
   params,
@@ -7,5 +10,9 @@ export default async function ApplicationPage({
 }) {
   const { applicationId } = await params;
   await requireOperatorUser(`/applications/${applicationId}`);
-  return <h1 className="text-3xl font-semibold tracking-tight">Application</h1>;
+  const store = getLanternDashboardStore();
+  const overview = await store.applicationOverview(applicationId);
+  if (!overview) notFound();
+  const chartWindow = await store.applicationChartWindow(applicationId);
+  return <OperatorOverview overview={overview} chartWindow={chartWindow} />;
 }

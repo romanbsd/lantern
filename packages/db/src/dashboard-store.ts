@@ -40,6 +40,7 @@ import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
 import {
   deriveAttention,
   type AttentionApplication,
+  type AttentionItem,
   type AttentionKind,
   type AttentionListingProposal,
   type AttentionProductFeedback,
@@ -295,6 +296,50 @@ export type ApplicationCard = {
   spentMicros: string;
   monthlyLimitMicros: string;
   latestLearning: string | null;
+};
+
+export type ApplicationOverview = {
+  id: string;
+  name: string;
+  slug: string;
+  onboardingState: DashboardApplication["onboardingState"];
+  controls: DashboardApplication["controls"];
+  monthlyLimitMicros: string;
+  spentMicros: string;
+  reservedMicros: string;
+  readiness: DashboardApplication["readiness"];
+  latestLearning: NonNullable<
+    DashboardApplication["lifecycle"]
+  >["latestLearning"];
+  topOpportunities: readonly {
+    opportunityId: string;
+    title: string;
+    score: number;
+  }[];
+  nextDecision: AttentionItem | null;
+  support: {
+    staleOrFailedCollections: number;
+    unreadyDeliverables: number;
+    listingSummary: string | null;
+    untriagedFeedback: number;
+    collections: DashboardApplication["measurement"]["collections"];
+  };
+};
+
+type OverviewIdentityRow = {
+  id: string;
+  slug: string;
+  name: string;
+  status: DashboardApplication["status"];
+  configuration: unknown;
+  model_actions_enabled: boolean;
+  external_actions_enabled: boolean;
+  publishing_enabled: boolean;
+};
+
+type ListingVersionRow = {
+  platform: AttentionListingProposal["platform"];
+  version: number;
 };
 
 type ApplicationRow = {
@@ -785,6 +830,109 @@ export class PostgresDashboardStore {
       monthlyLimitMicros: application.monthlyLimitMicros,
       latestLearning: application.lifecycle?.latestLearning?.summary ?? null,
     }));
+  }
+
+  async applicationOverview(
+    rawApplicationId: string,
+  ): Promise<ApplicationOverview | null> {
+    const applicationId = rawApplicationId.trim();
+    if (!applicationId) throw new Error("applicationId is required");
+
+    const identityRows = await this.sql<OverviewIdentityRow[]>`
+      SELECT app.id::text, app.slug, app.name, app.status,
+             configuration.configuration,
+             controls.model_actions_enabled,
+             controls.external_actions_enabled,
+             controls.publishing_enabled
+        FROM applications app
+        JOIN application_controls controls ON controls.application_id = app.id
+        JOIN application_configurations configuration
+          ON configuration.application_id = app.id
+       WHERE app.id = ${applicationId}
+       LIMIT 1
+    `;
+    const identity = identityRows[0];
+    if (!identity) return null;
+
+    const [sources, planning, listingVersions] = await Promise.all([
+      this.portfolioSources(),
+      new PostgresOpportunityPlanningStore(this.sql).snapshot(applicationId),
+      this.sql<ListingVersionRow[]>`
+        SELECT snapshot.platform, max(snapshot.version)::int AS version
+          FROM store_listing_snapshots snapshot
+         WHERE snapshot.application_id = ${applicationId}
+         GROUP BY snapshot.platform
+         ORDER BY snapshot.platform
+      `,
+    ]);
+
+    const application = sources.applications.find(
+      (item) => item.id === applicationId,
+    );
+    if (!application) return null;
+
+    const configuration = ApplicationConfigurationSchema.parse(
+      identity.configuration,
+    );
+    const collections = application.measurement.collections;
+    const appCampaigns = sources.campaigns.filter(
+      (campaign) => campaign.applicationId === applicationId,
+    );
+    const appProposals = sources.storeListingProposals.filter(
+      (proposal) => proposal.applicationId === applicationId,
+    );
+
+    return {
+      id: application.id,
+      name: application.name,
+      slug: application.slug,
+      onboardingState: application.onboardingState,
+      controls: {
+        modelActionsEnabled: identity.model_actions_enabled,
+        externalActionsEnabled: identity.external_actions_enabled,
+        publishingEnabled: identity.publishing_enabled,
+      },
+      monthlyLimitMicros: application.monthlyLimitMicros,
+      spentMicros: application.spentMicros,
+      reservedMicros: application.reservedMicros,
+      readiness: {
+        activation: evaluateApplicationReadiness(configuration, "activation"),
+        pagespeed: evaluateApplicationReadiness(
+          configuration,
+          "evidence.collect.pagespeed",
+        ),
+      },
+      latestLearning: application.lifecycle?.latestLearning ?? null,
+      topOpportunities: planning.rankings.slice(0, 3).map((ranking) => ({
+        opportunityId: ranking.opportunityId,
+        title: ranking.opportunity.topic,
+        score: ranking.evaluation?.score ?? 0,
+      })),
+      nextDecision:
+        deriveAttention(sources).find(
+          (item) => item.applicationId === applicationId,
+        ) ?? null,
+      support: {
+        staleOrFailedCollections: collections.filter(
+          (collection) => collection.status !== "healthy",
+        ).length,
+        unreadyDeliverables: appCampaigns.reduce(
+          (count, campaign) =>
+            count +
+            campaign.deliverables.filter(
+              (deliverable) =>
+                deliverable.readiness.state !== "approved" &&
+                deliverable.readiness.state !== "distributed",
+            ).length,
+          0,
+        ),
+        listingSummary: listingSummary(listingVersions, appProposals.length),
+        untriagedFeedback: sources.productFeedback.filter(
+          (feedback) => feedback.applicationId === applicationId,
+        ).length,
+        collections,
+      },
+    };
   }
 
   private async portfolioSources(): Promise<AttentionSources> {
@@ -1666,6 +1814,23 @@ function remainingMicros(application: AttentionApplication): string {
     BigInt(application.spentMicros) -
     BigInt(application.reservedMicros);
   return (remaining > 0n ? remaining : 0n).toString();
+}
+
+function listingSummary(
+  versions: readonly ListingVersionRow[],
+  openProposalCount: number,
+): string | null {
+  const parts = versions.map((row) => {
+    const platform =
+      row.platform === "google_play" ? "Google Play" : "Apple App Store";
+    return `${platform} v${String(row.version)}`;
+  });
+  if (openProposalCount > 0) {
+    parts.push(
+      `${String(openProposalCount)} open proposal${openProposalCount === 1 ? "" : "s"}`,
+    );
+  }
+  return parts.length === 0 ? null : parts.join(" · ");
 }
 
 function mapApplication(
