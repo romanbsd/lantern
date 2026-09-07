@@ -42,6 +42,7 @@ import {
   type RunScheduleId,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
+import { ApprovalDecisionCard } from "./OperatorApprovals";
 
 type FormStatus =
   | { kind: "idle" }
@@ -604,120 +605,6 @@ function ApplicationControlsForm({
           : ""}
       </p>
     </form>
-  );
-}
-
-function PendingApprovalCard({
-  approval,
-}: {
-  approval: DashboardSnapshot["pendingApprovals"][number];
-}) {
-  const router = useRouter();
-  const identifier =
-    approval.kind === "external_action"
-      ? approval.actionId
-      : approval.approvalId;
-  const [reason, setReason] = useState("");
-  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
-
-  async function onResolve(nextStatus: "approved" | "rejected") {
-    if (status.kind === "loading" || !identifier) return;
-
-    const ok = await executeCommand(
-      approval.kind === "external_action"
-        ? {
-            type: "external_action.resolve",
-            applicationId: asApplicationId(approval.applicationId),
-            actionId: identifier,
-            input: {
-              status: nextStatus,
-              reason: reason || null,
-            },
-          }
-        : {
-            type: "approval.resolve",
-            applicationId: asApplicationId(approval.applicationId),
-            approvalId: approval.approvalId,
-            input: {
-              status: nextStatus,
-              reason: reason || null,
-            },
-          },
-      setStatus,
-    );
-    if (ok) {
-      router.refresh();
-    }
-  }
-
-  return (
-    <article className="dashboard-snapshot__pending-card">
-      <h4>{approval.applicationName}</h4>
-      <p>{approval.kind}</p>
-      <p>{approval.subject}</p>
-      <p>Risk: {approval.risk}</p>
-      {approval.requestSha256 ? <p>Digest: {approval.requestSha256}</p> : null}
-      {approval.previewDiff ? (
-        <details>
-          <summary>Exact proposed change</summary>
-          <pre>{JSON.stringify(approval.previewDiff, null, 2)}</pre>
-        </details>
-      ) : null}
-      <form
-        className="dashboard-snapshot__command-form"
-        onSubmit={(event: FormEvent<HTMLFormElement>) => {
-          event.preventDefault();
-          void onResolve("approved");
-        }}
-      >
-        <label htmlFor={`approval-reason-${identifier ?? approval.approvalId}`}>
-          Reason
-        </label>
-        <textarea
-          id={`approval-reason-${identifier ?? approval.approvalId}`}
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          rows={2}
-          disabled={status.kind === "loading"}
-          aria-label="Approval reason"
-        />
-        <div className="dashboard-snapshot__button-row">
-          <button
-            type="button"
-            className="dashboard-snapshot__button"
-            data-action="approve"
-            data-approval={identifier ?? approval.approvalId}
-            onClick={() => {
-              void onResolve("approved");
-            }}
-            disabled={status.kind === "loading"}
-          >
-            Approve
-          </button>
-          <button
-            type="button"
-            className="dashboard-snapshot__button dashboard-snapshot__button--danger"
-            data-action="reject"
-            data-approval={identifier ?? approval.approvalId}
-            onClick={() => {
-              void onResolve("rejected");
-            }}
-            disabled={status.kind === "loading"}
-          >
-            Reject
-          </button>
-        </div>
-      </form>
-      <p
-        role="status"
-        aria-live="polite"
-        className="dashboard-snapshot__status"
-      >
-        {status.kind === "success" || status.kind === "error"
-          ? status.message
-          : ""}
-      </p>
-    </article>
   );
 }
 
@@ -2691,7 +2578,7 @@ export function DashboardCommands({
         ) : (
           <div className="dashboard-snapshot__pending-list">
             {snapshot.pendingApprovals.map((approval) => (
-              <PendingApprovalCard
+              <ApprovalDecisionCard
                 key={`${approval.kind}-${approval.approvalId}-${approval.actionId ?? ""}`}
                 approval={approval}
               />

@@ -536,6 +536,36 @@ export class PostgresDashboardStore {
     private readonly mnemonSchema = "mnemon",
   ) {}
 
+  async pendingApprovals(): Promise<readonly DashboardPendingApproval[]> {
+    const rows = await this.sql<PendingApprovalRow[]>`
+      SELECT 'asset'::text AS approval_kind, approval.id::text AS approval_id,
+        NULL::text AS action_id, approval.application_id::text,
+        app.name AS application_name, asset.title AS subject,
+        asset.risk::text AS risk, approval.requested_at,
+        NULL::text AS request_sha256, NULL::jsonb AS preview_diff
+      FROM approvals approval
+      JOIN applications app ON app.id = approval.application_id
+      JOIN assets asset ON asset.id = approval.asset_id
+        AND asset.application_id = approval.application_id
+      WHERE approval.status = 'pending'
+      UNION ALL
+      SELECT 'external_action'::text AS approval_kind,
+        approval.id::text AS approval_id, action.id::text AS action_id,
+        approval.application_id::text, app.name AS application_name,
+        action.action_type AS subject, action.risk_class::text AS risk,
+        approval.requested_at, approval.request_sha256,
+        action.request -> 'previewDiff' AS preview_diff
+      FROM external_action_approvals approval
+      JOIN applications app ON app.id = approval.application_id
+      JOIN external_actions action ON action.id = approval.external_action_id
+        AND action.application_id = approval.application_id
+      WHERE approval.status = 'pending'
+      ORDER BY requested_at DESC
+      LIMIT 100
+    `;
+    return rows.map(mapPendingApproval);
+  }
+
   async portfolioHome(): Promise<PortfolioHome> {
     const sources = await this.portfolioSources();
     const attention = deriveAttention(sources);
@@ -729,32 +759,7 @@ export class PostgresDashboardStore {
           ) activity ON true
          ORDER BY app.slug
       `,
-      this.sql<PendingApprovalRow[]>`
-        SELECT 'asset'::text AS approval_kind, approval.id::text AS approval_id,
-               NULL::text AS action_id, approval.application_id::text,
-               app.name AS application_name, asset.title AS subject,
-               asset.risk::text AS risk, approval.requested_at,
-               NULL::text AS request_sha256, NULL::jsonb AS preview_diff
-          FROM approvals approval
-          JOIN applications app ON app.id = approval.application_id
-          JOIN assets asset ON asset.id = approval.asset_id
-                            AND asset.application_id = approval.application_id
-         WHERE approval.status = 'pending'
-        UNION ALL
-        SELECT 'external_action'::text AS approval_kind,
-               approval.id::text AS approval_id, action.id::text AS action_id,
-               approval.application_id::text, app.name AS application_name,
-               action.action_type AS subject, action.risk_class::text AS risk,
-               approval.requested_at, approval.request_sha256,
-               action.request -> 'previewDiff' AS preview_diff
-          FROM external_action_approvals approval
-          JOIN applications app ON app.id = approval.application_id
-          JOIN external_actions action ON action.id = approval.external_action_id
-                                      AND action.application_id = approval.application_id
-         WHERE approval.status = 'pending'
-         ORDER BY requested_at DESC
-         LIMIT 100
-      `,
+      this.pendingApprovals(),
       this.sql<OperationalAlertRow[]>`
         SELECT alert.id::text, alert.fingerprint, alert.kind, alert.severity,
                alert.message, alert.application_id::text,
@@ -837,7 +842,7 @@ export class PostgresDashboardStore {
     return {
       generatedAt,
       applications,
-      pendingApprovals: approvalRows.map(mapPendingApproval),
+      pendingApprovals: approvalRows,
       operationalAlerts: alertRows.map(mapOperationalAlert),
       campaigns: applications.flatMap(
         (application) =>
@@ -1065,32 +1070,7 @@ export class PostgresDashboardStore {
           ) schedules ON true
          ORDER BY app.slug
       `,
-      this.sql<PendingApprovalRow[]>`
-        SELECT 'asset'::text AS approval_kind, approval.id::text AS approval_id,
-               NULL::text AS action_id, approval.application_id::text,
-               app.name AS application_name, asset.title AS subject,
-               asset.risk::text AS risk, approval.requested_at,
-               NULL::text AS request_sha256, NULL::jsonb AS preview_diff
-          FROM approvals approval
-          JOIN applications app ON app.id = approval.application_id
-          JOIN assets asset ON asset.id = approval.asset_id
-                            AND asset.application_id = approval.application_id
-         WHERE approval.status = 'pending'
-        UNION ALL
-        SELECT 'external_action'::text AS approval_kind,
-               approval.id::text AS approval_id, action.id::text AS action_id,
-               approval.application_id::text, app.name AS application_name,
-               action.action_type AS subject, action.risk_class::text AS risk,
-               approval.requested_at, approval.request_sha256,
-               action.request -> 'previewDiff' AS preview_diff
-          FROM external_action_approvals approval
-          JOIN applications app ON app.id = approval.application_id
-          JOIN external_actions action ON action.id = approval.external_action_id
-                                      AND action.application_id = approval.application_id
-         WHERE approval.status = 'pending'
-         ORDER BY requested_at DESC
-         LIMIT 100
-      `,
+      this.pendingApprovals(),
       this.sql<ActivityRow[]>`
         SELECT audit.id::text, audit.occurred_at, audit.level, audit.event_type,
                audit.service, audit.message, audit.application_id::text,
@@ -1278,7 +1258,7 @@ export class PostgresDashboardStore {
           projection.last_memory_rebuild_at?.toISOString() ?? null,
       },
       applications,
-      pendingApprovals: approvalRows.map(mapPendingApproval),
+      pendingApprovals: approvalRows,
       operationalAlerts: alertRows.map(mapOperationalAlert),
       contentReviews: contentReviewRows.map((row) => {
         const reviewPolicy = ContentReviewPolicySchema.parse(row.review_policy);

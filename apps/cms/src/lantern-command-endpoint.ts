@@ -1,5 +1,7 @@
 import {
+  IdempotencyKeySchema,
   PayloadOperatorCommandSchema,
+  type IdempotencyKey,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import type { Endpoint, PayloadHandler } from "payload";
@@ -45,12 +47,25 @@ export function createLanternCommandHandler(options: {
     }
     const command = PayloadOperatorCommandSchema.parse(await request.json());
     const actorId = `payload-user:${String(request.user.id)}`;
+    const rawIdempotencyKey = request.headers.get("idempotency-key");
+    const idempotencyKey = rawIdempotencyKey
+      ? IdempotencyKeySchema.safeParse(rawIdempotencyKey)
+      : null;
+    if (idempotencyKey && !idempotencyKey.success) {
+      return Response.json(
+        { error: "invalid_idempotency_key" },
+        { status: 400 },
+      );
+    }
     const upstream = await fetchImpl(target, {
       method: "POST",
       headers: {
         authorization: `Bearer ${options.secret}`,
         "x-lantern-service-id": options.serviceId,
         "content-type": "application/json",
+        ...(idempotencyKey?.success
+          ? { "idempotency-key": idempotencyKey.data }
+          : {}),
       },
       body: JSON.stringify({ actor: { id: actorId }, command }),
       signal: AbortSignal.timeout(10_000),
@@ -84,11 +99,15 @@ async function parseUpstreamBody(response: Response): Promise<unknown> {
 
 export async function submitLanternCommand(
   command: PayloadOperatorCommand,
+  idempotencyKey?: IdempotencyKey,
 ): Promise<Response> {
   return fetch("/payload-api/lantern/commands", {
     method: "POST",
     credentials: "same-origin",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
+    },
     body: JSON.stringify(command),
   });
 }

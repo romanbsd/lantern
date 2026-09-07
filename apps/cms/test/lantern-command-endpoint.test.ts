@@ -8,13 +8,20 @@ const serviceId = "payload-cms";
 
 function payloadRequest(
   body: unknown,
-  options: { authenticated?: boolean; origin?: string } = {},
+  options: {
+    authenticated?: boolean;
+    origin?: string;
+    idempotencyKey?: string;
+  } = {},
 ): Parameters<PayloadHandler>[0] {
   const request = new Request(`${payloadOrigin}/payload-api/lantern/commands`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
       origin: options.origin ?? payloadOrigin,
+      ...(options.idempotencyKey
+        ? { "idempotency-key": options.idempotencyKey }
+        : {}),
     },
     body: JSON.stringify(body),
   });
@@ -138,5 +145,63 @@ describe("Payload Lantern command endpoint", () => {
       error: "AssetApprovalStateError",
       message: "Approval is stale",
     });
+  });
+
+  it("forwards the UI idempotency key to Lantern", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ result: { ok: true } }));
+    const handler = createLanternCommandHandler({
+      lanternUrl: "http://server:3210",
+      secret,
+      serviceId,
+      payloadOrigin,
+      fetchImpl,
+    });
+    const idempotencyKey = "11111111-1111-4111-8111-111111111111";
+
+    await handler(
+      payloadRequest(
+        {
+          type: "approval.resolve",
+          applicationId: "a1111111-1111-4111-8111-111111111111",
+          approvalId: "b1111111-1111-4111-8111-111111111111",
+          input: { status: "approved" },
+        },
+        { idempotencyKey },
+      ),
+    );
+
+    const init = fetchImpl.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get("idempotency-key")).toBe(
+      idempotencyKey,
+    );
+  });
+
+  it("rejects malformed idempotency keys before calling Lantern", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const handler = createLanternCommandHandler({
+      lanternUrl: "http://server:3210",
+      secret,
+      serviceId,
+      payloadOrigin,
+      fetchImpl,
+    });
+
+    const response = await handler(
+      payloadRequest(
+        {
+          type: "approval.resolve",
+          applicationId: "a1111111-1111-4111-8111-111111111111",
+          approvalId: "b1111111-1111-4111-8111-111111111111",
+          input: { status: "approved" },
+        },
+        { idempotencyKey: "short" },
+      ),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_idempotency_key" });
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
