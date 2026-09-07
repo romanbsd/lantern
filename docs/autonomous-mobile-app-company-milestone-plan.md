@@ -1528,7 +1528,10 @@ sign-off. Later gates never remove global, application, or capability stops.
 
 ### G2-S00 — Production-proofing before store writes
 
-Status: **required; blocks M08 approval-gated writes and G2 closure**.
+Status: **required; blocks M08 approval-gated writes and G2 closure**. The
+application-scoped PostgreSQL verifier and operator runbook are implemented in
+`scripts/g2-production-proof.mjs` and `docs/g2-production-proofing.md`; no live
+drill has passed yet.
 
 Build: a dedicated live drill, not a footnote. Until every exit below passes,
 do not start approval-gated store metadata writes or claim G2.

@@ -10,6 +10,23 @@
 
 **Spec:** `docs/superpowers/specs/2026-09-06-operator-dashboard-design.md`
 
+## Reconciliation status (2026-09-07)
+
+The implementation has landed through Task 12. The checkboxes below preserve
+the original test-first recipe; this table records delivered outcomes instead
+of retroactively claiming how every procedural step was performed.
+
+| Tasks | Outcome                                                            | Commits                                               |
+| ----- | ------------------------------------------------------------------ | ----------------------------------------------------- |
+| 1–3   | Authenticated shell, navigation, attention/home, applications      | `d27511d`, `1719923`, `4b4e094`                       |
+| 4–5   | Approval inbox with human diffs; real chart-window reads           | `4bfcba6`, `38fef6b`                                  |
+| 6     | Application overview and shared workspace header                   | `3f10f2a`, `dfcbe3f`                                  |
+| 7–11  | Learning, campaigns, listing, measurement, and setup               | `a9eeddd`, `2dc74b6`, `aba5792`, `5f6a0c3`, `6fecff5` |
+| 12    | Snapshot dump retired; operator pages are the production dashboard | `bdaba17`                                             |
+
+The next roadmap slice is G2-S00 production proofing. Store writes remain
+blocked until that real-service gate passes.
+
 **Revision:** After `f026426` (in-house product intake). Feedback is Learning +
 attention, not a new tab and not another dump section.
 

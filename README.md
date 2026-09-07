@@ -38,7 +38,10 @@ immutable and evidence-linked; proposals contain exact deterministic diffs and
 become stale as soon as a newer provider revision is recorded. The Payload
 dashboard renders both. These routes record normalized state only—they do not
 write to Apple or Google storefronts, and no store mutation is enabled before
-the G2 production-proofing gate.
+the G2 production-proofing gate. Its read-only database lineage verifier and
+live-drill instructions are in
+[`docs/g2-production-proofing.md`](docs/g2-production-proofing.md); having the
+verifier does not mean the live gate has passed.
 
 Payload also provides an in-house product-feedback intake and triage workflow.
 Submissions are application-scoped and deliberately accept no customer identity
