@@ -5,7 +5,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import type { ApplicationLearning, DashboardSnapshot } from "@lantern/db";
+import type {
+  ApplicationLearning,
+  ApplicationMeasurement,
+  DashboardSnapshot,
+} from "@lantern/db";
 import {
   ApplicationConfigurationSchema,
   OpportunityPlanningSnapshotSchema,
@@ -14,6 +18,7 @@ import {
 import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
 import { DashboardCommands } from "../src/components/DashboardCommands.js";
 import { OperatorLearning } from "../src/components/OperatorLearning.js";
+import { OperatorMeasurement } from "../src/components/OperatorMeasurement.js";
 
 const refreshMock = vi.fn();
 
@@ -262,6 +267,45 @@ async function renderLearning(learning: ApplicationLearning) {
   const root = createRoot(container);
   flushSync(() => {
     root.render(<OperatorLearning learning={learning} />);
+  });
+  await waitForNextTick();
+  return { container, root };
+}
+
+const emptyChartWindow = {
+  applicationId: "app-1",
+  range: {
+    start: "2026-08-10T00:00:00.000Z",
+    end: "2026-09-07T00:00:00.000Z",
+    timezone: "UTC",
+  },
+  spend: null,
+  metrics: [],
+  collectors: [],
+} as const;
+
+function measurementForAlpha(
+  connections: ApplicationMeasurement["integrationConnections"],
+): ApplicationMeasurement {
+  return {
+    id: "app-1",
+    name: "Alpha",
+    collections: [],
+    integrationConnections: connections,
+  };
+}
+
+async function renderMeasurement(measurement: ApplicationMeasurement) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  flushSync(() => {
+    root.render(
+      <OperatorMeasurement
+        measurement={measurement}
+        chartWindow={emptyChartWindow}
+      />,
+    );
   });
   await waitForNextTick();
   return { container, root };
@@ -645,30 +689,21 @@ describe("DashboardCommands", () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
-    const gaSnapshot: DashboardSnapshot = {
-      ...snapshot,
-      applications: snapshot.applications.map((application, index) =>
-        index === 0
-          ? {
-              ...application,
-              integrationConnections: [
-                {
-                  id: "e1111111-1111-4111-8111-111111111111",
-                  scope: "application",
-                  provider: "google-analytics-data",
-                  displayName: "Spore GA4",
-                  accountIdentity: "properties/508823119",
-                  secretRef: "SPORE_GA4_SERVICE_ACCOUNT_JSON",
-                  enabled: true,
-                  healthStatus: "healthy",
-                  lastCheckedAt: "2026-09-03T00:00:00.000Z",
-                },
-              ],
-            }
-          : application,
-      ),
-    };
-    const { container } = await renderCommands(gaSnapshot);
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: "e1111111-1111-4111-8111-111111111111",
+          scope: "application",
+          provider: "google-analytics-data",
+          displayName: "Spore GA4",
+          accountIdentity: "properties/508823119",
+          secretRef: "SPORE_GA4_SERVICE_ACCOUNT_JSON",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-03T00:00:00.000Z",
+        },
+      ]),
+    );
     const form = container.querySelector<HTMLFormElement>(
       'form[aria-label="Collect GA4 for Spore GA4"]',
     )!;
@@ -730,39 +765,21 @@ describe("DashboardCommands", () => {
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
     const connectionId = "e2222222-2222-4222-8222-222222222222";
-    const searchSnapshot: DashboardSnapshot = {
-      ...snapshot,
-      applications: snapshot.applications.map((application, index) =>
-        index === 0
-          ? {
-              ...application,
-              configuration: ApplicationConfigurationSchema.parse({
-                ...application.configuration,
-                publicHost: "spore.example",
-                analytics: {
-                  ...application.configuration.analytics,
-                  searchConsoleSiteUrl: "sc-domain:spore.example",
-                },
-                hosts: { primary: "spore.example", additional: [] },
-              }),
-              integrationConnections: [
-                {
-                  id: connectionId,
-                  scope: "application",
-                  provider: "google-search-console",
-                  displayName: "Spore Search Console",
-                  accountIdentity: "sc-domain:spore.example",
-                  secretRef: "SPORE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON",
-                  enabled: true,
-                  healthStatus: "healthy",
-                  lastCheckedAt: "2026-09-03T00:00:00.000Z",
-                },
-              ],
-            }
-          : application,
-      ),
-    };
-    const { container } = await renderCommands(searchSnapshot);
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: connectionId,
+          scope: "application",
+          provider: "google-search-console",
+          displayName: "Spore Search Console",
+          accountIdentity: "sc-domain:spore.example",
+          secretRef: "SPORE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-03T00:00:00.000Z",
+        },
+      ]),
+    );
     const form = container.querySelector<HTMLFormElement>(
       'form[aria-label="Collect Search Console for Spore Search Console"]',
     )!;
@@ -821,38 +838,21 @@ describe("DashboardCommands", () => {
     const connectionId = "e3333333-3333-4333-8333-333333333333";
     const accountIdentity =
       "apps/1234567890/analyticsReportRequests/01234567-89ab-cdef-0123-456789abcdef";
-    const appleSnapshot: DashboardSnapshot = {
-      ...snapshot,
-      applications: snapshot.applications.map((application, index) =>
-        index === 0
-          ? {
-              ...application,
-              configuration: ApplicationConfigurationSchema.parse({
-                ...application.configuration,
-                platforms: ["ios"],
-                stores: {
-                  ...application.configuration.stores,
-                  appleAppId: "1234567890",
-                },
-              }),
-              integrationConnections: [
-                {
-                  id: connectionId,
-                  scope: "application",
-                  provider: "apple-app-store-connect",
-                  displayName: "Spore App Store",
-                  accountIdentity,
-                  secretRef: "SPORE_APP_STORE_CONNECT_JSON",
-                  enabled: true,
-                  healthStatus: "healthy",
-                  lastCheckedAt: "2026-09-03T00:00:00.000Z",
-                },
-              ],
-            }
-          : application,
-      ),
-    };
-    const { container } = await renderCommands(appleSnapshot);
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: connectionId,
+          scope: "application",
+          provider: "apple-app-store-connect",
+          displayName: "Spore App Store",
+          accountIdentity,
+          secretRef: "SPORE_APP_STORE_CONNECT_JSON",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-03T00:00:00.000Z",
+        },
+      ]),
+    );
     const form = container.querySelector<HTMLFormElement>(
       'form[aria-label="Collect store reports for Spore App Store"]',
     )!;
@@ -899,38 +899,21 @@ describe("DashboardCommands", () => {
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
     const connectionId = "e4444444-4444-4444-8444-444444444444";
-    const googleSnapshot: DashboardSnapshot = {
-      ...snapshot,
-      applications: snapshot.applications.map((application, index) =>
-        index === 0
-          ? {
-              ...application,
-              configuration: ApplicationConfigurationSchema.parse({
-                ...application.configuration,
-                platforms: ["android"],
-                stores: {
-                  ...application.configuration.stores,
-                  googlePlayPackage: "com.example.spore",
-                },
-              }),
-              integrationConnections: [
-                {
-                  id: connectionId,
-                  scope: "application",
-                  provider: "google-play-console",
-                  displayName: "Spore Google Play",
-                  accountIdentity: "applications/com.example.spore",
-                  secretRef: "SPORE_GOOGLE_PLAY_JSON",
-                  enabled: true,
-                  healthStatus: "healthy",
-                  lastCheckedAt: "2026-09-03T00:00:00.000Z",
-                },
-              ],
-            }
-          : application,
-      ),
-    };
-    const { container } = await renderCommands(googleSnapshot);
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: connectionId,
+          scope: "application",
+          provider: "google-play-console",
+          displayName: "Spore Google Play",
+          accountIdentity: "applications/com.example.spore",
+          secretRef: "SPORE_GOOGLE_PLAY_JSON",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-03T00:00:00.000Z",
+        },
+      ]),
+    );
     const form = container.querySelector<HTMLFormElement>(
       'form[aria-label="Collect store reports for Spore Google Play"]',
     )!;
@@ -979,30 +962,21 @@ describe("DashboardCommands", () => {
     );
     const connectionId = "e4545454-4545-4454-8454-454545454545";
     const endpoint = "https://feedback.example.com/lantern/v1/customer-voice";
-    const feedSnapshot: DashboardSnapshot = {
-      ...snapshot,
-      applications: snapshot.applications.map((application, index) =>
-        index === 0
-          ? {
-              ...application,
-              integrationConnections: [
-                {
-                  id: connectionId,
-                  scope: "application",
-                  provider: "customer-voice-feed",
-                  displayName: "Spore feedback feed",
-                  accountIdentity: endpoint,
-                  secretRef: "SPORE_FEEDBACK_FEED_TOKEN",
-                  enabled: true,
-                  healthStatus: "unchecked",
-                  lastCheckedAt: null,
-                },
-              ],
-            }
-          : application,
-      ),
-    };
-    const { container } = await renderCommands(feedSnapshot);
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: connectionId,
+          scope: "application",
+          provider: "customer-voice-feed",
+          displayName: "Spore feedback feed",
+          accountIdentity: endpoint,
+          secretRef: "SPORE_FEEDBACK_FEED_TOKEN",
+          enabled: true,
+          healthStatus: "unchecked",
+          lastCheckedAt: null,
+        },
+      ]),
+    );
     const form = container.querySelector<HTMLFormElement>(
       'form[aria-label="Collect customer voice for Spore feedback feed"]',
     )!;
@@ -1051,38 +1025,21 @@ describe("DashboardCommands", () => {
     const connectionId = "e5555555-5555-4555-8555-555555555555";
     const accountIdentity =
       "buckets/pubsite_prod_rev_0123456789/applications/com.example.spore";
-    const exportSnapshot: DashboardSnapshot = {
-      ...snapshot,
-      applications: snapshot.applications.map((application, index) =>
-        index === 0
-          ? {
-              ...application,
-              configuration: ApplicationConfigurationSchema.parse({
-                ...application.configuration,
-                platforms: ["android"],
-                stores: {
-                  ...application.configuration.stores,
-                  googlePlayPackage: "com.example.spore",
-                },
-              }),
-              integrationConnections: [
-                {
-                  id: connectionId,
-                  scope: "application",
-                  provider: "google-play-cloud-storage",
-                  displayName: "Spore Google Play exports",
-                  accountIdentity,
-                  secretRef: "SPORE_GOOGLE_PLAY_EXPORT_JSON",
-                  enabled: true,
-                  healthStatus: "healthy",
-                  lastCheckedAt: "2026-09-03T00:00:00.000Z",
-                },
-              ],
-            }
-          : application,
-      ),
-    };
-    const { container } = await renderCommands(exportSnapshot);
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: connectionId,
+          scope: "application",
+          provider: "google-play-cloud-storage",
+          displayName: "Spore Google Play exports",
+          accountIdentity,
+          secretRef: "SPORE_GOOGLE_PLAY_EXPORT_JSON",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-03T00:00:00.000Z",
+        },
+      ]),
+    );
     const form = container.querySelector<HTMLFormElement>(
       'form[aria-label="Collect store reports for Spore Google Play exports"]',
     )!;
@@ -1102,6 +1059,326 @@ describe("DashboardCommands", () => {
         reportKind: "purchases",
         privacyCaveat: expect.stringContaining("financial"),
         coverageCaveat: expect.stringContaining("unknown, not zero"),
+      },
+    });
+  });
+
+  it("rejects out-of-range GA4 coverage before queuing", async () => {
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: "e1111111-1111-4111-8111-111111111111",
+          scope: "application",
+          provider: "google-analytics-data",
+          displayName: "Spore GA4",
+          accountIdentity: "properties/508823119",
+          secretRef: "SPORE_GA4_SERVICE_ACCOUNT_JSON",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-03T00:00:00.000Z",
+        },
+      ]),
+    );
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Collect GA4 for Spore GA4"]',
+    )!;
+    changeInput(
+      form.querySelector<HTMLInputElement>(
+        "#ga4-coverage-e1111111-1111-4111-8111-111111111111",
+      )!,
+      "1.5",
+    );
+    await submitForm(form);
+    await waitForNextTick();
+
+    expect(vi.mocked(submitLanternCommand)).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(
+      "Coverage and attribution confidence must be between 0 and 1.",
+    );
+  });
+
+  it("keeps collector command errors on the measurement page", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json(
+        { readiness: { issues: [{ message: "Property is unauthorized" }] } },
+        { status: 422 },
+      ),
+    );
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: "e1111111-1111-4111-8111-111111111111",
+          scope: "application",
+          provider: "google-analytics-data",
+          displayName: "Spore GA4",
+          accountIdentity: "properties/508823119",
+          secretRef: "SPORE_GA4_SERVICE_ACCOUNT_JSON",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-03T00:00:00.000Z",
+        },
+      ]),
+    );
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[aria-label="Collect GA4 for Spore GA4"]',
+      )!,
+    );
+    await waitForCommandCall();
+
+    expect(container.textContent).toContain("Property is unauthorized");
+    expect(refreshMock).not.toHaveBeenCalled();
+  });
+
+  it("surfaces collector network and unreadable HTTP failures", async () => {
+    vi.mocked(submitLanternCommand).mockRejectedValue(
+      new Error("network request failed"),
+    );
+    const connection = {
+      id: "e1111111-1111-4111-8111-111111111111",
+      scope: "application" as const,
+      provider: "google-analytics-data",
+      displayName: "Spore GA4",
+      accountIdentity: "properties/508823119",
+      secretRef: "SPORE_GA4_SERVICE_ACCOUNT_JSON",
+      enabled: true,
+      healthStatus: "healthy",
+      lastCheckedAt: "2026-09-03T00:00:00.000Z",
+    };
+    const first = await renderMeasurement(measurementForAlpha([connection]));
+    await submitForm(
+      first.container.querySelector<HTMLFormElement>(
+        'form[aria-label="Collect GA4 for Spore GA4"]',
+      )!,
+    );
+    await waitForNextTick();
+    await waitForNextTick();
+    expect(first.container.textContent).toContain("network request failed");
+
+    document.body.innerHTML = "";
+    vi.mocked(submitLanternCommand).mockReset();
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response("nope", { status: 500 }),
+    );
+    const second = await renderMeasurement(measurementForAlpha([connection]));
+    await submitForm(
+      second.container.querySelector<HTMLFormElement>(
+        'form[aria-label="Collect GA4 for Spore GA4"]',
+      )!,
+    );
+    await waitForCommandCall();
+    expect(second.container.textContent).toContain(
+      "Command failed with status 500",
+    );
+
+    document.body.innerHTML = "";
+    vi.mocked(submitLanternCommand).mockReset();
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ message: "queue is paused" }, { status: 409 }),
+    );
+    const third = await renderMeasurement(measurementForAlpha([connection]));
+    await submitForm(
+      third.container.querySelector<HTMLFormElement>(
+        'form[aria-label="Collect GA4 for Spore GA4"]',
+      )!,
+    );
+    await waitForCommandCall();
+    expect(third.container.textContent).toContain("queue is paused");
+
+    document.body.innerHTML = "";
+    vi.mocked(submitLanternCommand).mockReset();
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ error: "provider unavailable" }, { status: 503 }),
+    );
+    const fourth = await renderMeasurement(measurementForAlpha([connection]));
+    await submitForm(
+      fourth.container.querySelector<HTMLFormElement>(
+        'form[aria-label="Collect GA4 for Spore GA4"]',
+      )!,
+    );
+    await waitForCommandCall();
+    expect(fourth.container.textContent).toContain("provider unavailable");
+
+    document.body.innerHTML = "";
+    vi.mocked(submitLanternCommand).mockReset();
+    vi.mocked(submitLanternCommand).mockRejectedValue("nope");
+    const fifth = await renderMeasurement(measurementForAlpha([connection]));
+    await submitForm(
+      fifth.container.querySelector<HTMLFormElement>(
+        'form[aria-label="Collect GA4 for Spore GA4"]',
+      )!,
+    );
+    await waitForNextTick();
+    await waitForNextTick();
+    expect(fifth.container.textContent).toContain(
+      "Failed to submit command. Try again.",
+    );
+  });
+
+  it("checks collector health and can disable the connection", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: "e1111111-1111-4111-8111-111111111111",
+          scope: "application",
+          provider: "google-analytics-data",
+          displayName: "Spore GA4",
+          accountIdentity: "properties/508823119",
+          secretRef: "SPORE_GA4_SERVICE_ACCOUNT_JSON",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-03T00:00:00.000Z",
+        },
+      ]),
+    );
+    const buttons = Array.from(container.querySelectorAll("button"));
+    await clickButton(
+      buttons.find((button) => button.textContent === "Check health")!,
+    );
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toEqual({
+      type: "integration_connection.check",
+      applicationId: "app-1",
+      input: { connectionId: "e1111111-1111-4111-8111-111111111111" },
+    });
+
+    await clickButton(
+      buttons.find((button) => button.textContent === "Disable")!,
+    );
+    expect(vi.mocked(submitLanternCommand).mock.calls[1]?.[0]).toEqual({
+      type: "integration_connection.enabled",
+      applicationId: "app-1",
+      connectionId: "e1111111-1111-4111-8111-111111111111",
+      input: { enabled: false },
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("enables a disabled collector connection", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: "e1111111-1111-4111-8111-111111111111",
+          scope: "application",
+          provider: "google-analytics-data",
+          displayName: "Spore GA4",
+          accountIdentity: "properties/508823119",
+          secretRef: "SPORE_GA4_SERVICE_ACCOUNT_JSON",
+          enabled: false,
+          healthStatus: "unchecked",
+          lastCheckedAt: "not-a-date",
+        },
+      ]),
+    );
+    const buttons = Array.from(container.querySelectorAll("button"));
+    await clickButton(
+      buttons.find((button) => button.textContent === "Enable")!,
+    );
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      type: "integration_connection.enabled",
+      input: { enabled: true },
+    });
+  });
+
+  it("rejects out-of-range Search Console and store coverage", async () => {
+    const searchId = "e2222222-2222-4222-8222-222222222222";
+    const storeId = "e3333333-3333-4333-8333-333333333333";
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: searchId,
+          scope: "application",
+          provider: "google-search-console",
+          displayName: "Spore Search Console",
+          accountIdentity: "sc-domain:spore.example",
+          secretRef: "SPORE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: null,
+        },
+        {
+          id: storeId,
+          scope: "application",
+          provider: "apple-app-store-connect",
+          displayName: "Spore App Store",
+          accountIdentity: "apps/1/analyticsReportRequests/",
+          secretRef: "SPORE_APP_STORE_CONNECT_JSON",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: null,
+        },
+      ]),
+    );
+    const searchForm = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Collect Search Console for Spore Search Console"]',
+    )!;
+    changeInput(
+      searchForm.querySelector<HTMLInputElement>(
+        `#search-console-coverage-${searchId}`,
+      )!,
+      "-1",
+    );
+    await submitForm(searchForm);
+    const storeForm = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Collect store reports for Spore App Store"]',
+    )!;
+    changeInput(
+      storeForm.querySelector<HTMLInputElement>(`#store-coverage-${storeId}`)!,
+      "2",
+    );
+    await submitForm(storeForm);
+    await waitForNextTick();
+
+    expect(vi.mocked(submitLanternCommand)).not.toHaveBeenCalled();
+    expect(
+      Array.from(container.querySelectorAll("p[role='status']")).filter(
+        (element) =>
+          element.textContent?.includes(
+            "Coverage and attribution confidence must be between 0 and 1.",
+          ),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("queues a Search Console pages report by default", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const connectionId = "e2222222-2222-4222-8222-222222222222";
+    const { container } = await renderMeasurement(
+      measurementForAlpha([
+        {
+          id: connectionId,
+          scope: "application",
+          provider: "google-search-console",
+          displayName: "Spore Search Console",
+          accountIdentity: "sc-domain:spore.example",
+          secretRef: "SPORE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: null,
+        },
+      ]),
+    );
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[aria-label="Collect Search Console for Spore Search Console"]',
+      )!,
+    );
+    await waitForCommandCall();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      type: "search_console_collection.queue",
+      input: {
+        stream: "pages",
+        dimensions: ["page", "country", "device"],
+        privacyCaveat: expect.stringContaining("aggregated"),
       },
     });
   });

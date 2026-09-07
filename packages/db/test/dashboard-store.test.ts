@@ -377,6 +377,82 @@ describe("PostgresDashboardStore", () => {
     ).toBe(false);
   });
 
+  it("rejects an empty applicationMeasurement identifier", async () => {
+    const sql = (async () => []) as unknown as Sql;
+    const store = new PostgresDashboardStore(sql);
+
+    await expect(store.applicationMeasurement("")).rejects.toThrow(
+      /applicationId is required/,
+    );
+    await expect(store.applicationMeasurement("   ")).rejects.toThrow(
+      /applicationId is required/,
+    );
+  });
+
+  it("returns null when applicationMeasurement cannot find the application", async () => {
+    const sql = ((strings: TemplateStringsArray) => {
+      if (strings.join("").includes("SELECT app.id::text, app.name")) {
+        return Promise.resolve([]);
+      }
+      throw new Error(`Unexpected query: ${strings.join("")}`);
+    }) as unknown as Sql;
+
+    await expect(
+      new PostgresDashboardStore(sql).applicationMeasurement(
+        "11111111-1111-4111-8111-111111111111",
+      ),
+    ).resolves.toBeNull();
+  });
+
+  it("assembles page-scoped collection cursors and connections", async () => {
+    const { sql, queries } = measurementSql();
+
+    const measurement = await new PostgresDashboardStore(
+      sql,
+    ).applicationMeasurement("11111111-1111-4111-8111-111111111111");
+
+    expect(measurement).toEqual({
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Spore",
+      collections: [
+        {
+          provider: "google-analytics-data",
+          stream: "traffic",
+          status: "failed",
+          watermarkAt: null,
+          lastAttemptAt: "2026-09-07T08:00:00.000Z",
+          lastSuccessAt: "2026-09-06T08:00:00.000Z",
+          freshUntil: "2026-09-07T08:00:00.000Z",
+          errorCode: "provider_timeout",
+          errorMessage: "Provider timeout",
+        },
+      ],
+      integrationConnections: [
+        {
+          id: "e1111111-1111-4111-8111-111111111111",
+          scope: "application",
+          provider: "google-analytics-data",
+          displayName: "Spore GA4",
+          accountIdentity: "properties/508823119",
+          secretRef: "SPORE_GA4_SERVICE_ACCOUNT_JSON",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-03T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(
+      queries.some((query) => query.includes("FROM collection_cursors")),
+    ).toBe(true);
+    expect(
+      queries.some((query) => query.includes("FROM integration_connections")),
+    ).toBe(true);
+    expect(
+      queries.some((query) => query.includes("JOIN application_controls")),
+    ).toBe(false);
+    expect(queries.some((query) => query.includes("error_message"))).toBe(true);
+  });
+
   it("maps application health and derives portfolio totals without losing bigint precision", async () => {
     const calls: unknown[][] = [];
     const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -956,5 +1032,58 @@ function listingSql(): { sql: Sql; queries: string[] } {
     throw new Error(`Unexpected listing query: ${query}`);
   }) as unknown as Sql;
   sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];
+  return { sql, queries };
+}
+
+function measurementSql(): { sql: Sql; queries: string[] } {
+  const queries: string[] = [];
+  const sql = ((strings: TemplateStringsArray) => {
+    const query = strings.join("");
+    queries.push(query);
+    if (
+      query.includes("SELECT app.id::text, app.name") &&
+      query.includes("company_id") &&
+      !query.includes("application_controls")
+    ) {
+      return Promise.resolve([
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          name: "Spore",
+          company_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        },
+      ]);
+    }
+    if (query.includes("FROM collection_cursors")) {
+      return Promise.resolve([
+        {
+          provider: "google-analytics-data",
+          stream: "traffic",
+          status: "failed",
+          watermark_at: null,
+          last_attempt_at: new Date("2026-09-07T08:00:00.000Z"),
+          last_success_at: new Date("2026-09-06T08:00:00.000Z"),
+          fresh_until: new Date("2026-09-07T08:00:00.000Z"),
+          error_code: "provider_timeout",
+          error_message: "Provider timeout",
+        },
+      ]);
+    }
+    if (query.includes("FROM integration_connections")) {
+      return Promise.resolve([
+        {
+          id: "e1111111-1111-4111-8111-111111111111",
+          scope: "application",
+          provider: "google-analytics-data",
+          display_name: "Spore GA4",
+          account_identity: "properties/508823119",
+          secret_ref: "SPORE_GA4_SERVICE_ACCOUNT_JSON",
+          enabled: true,
+          health_status: "healthy",
+          last_checked_at: new Date("2026-09-03T00:00:00.000Z"),
+        },
+      ]);
+    }
+    throw new Error(`Unexpected measurement query: ${query}`);
+  }) as unknown as Sql;
   return { sql, queries };
 }

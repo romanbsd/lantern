@@ -358,6 +358,13 @@ export type ApplicationListing = {
   proposals: readonly StoreListingProposal[];
 };
 
+export type ApplicationMeasurement = {
+  id: string;
+  name: string;
+  collections: DashboardApplication["measurement"]["collections"];
+  integrationConnections: DashboardApplication["integrationConnections"];
+};
+
 type OverviewIdentityRow = {
   id: string;
   slug: string;
@@ -372,6 +379,30 @@ type OverviewIdentityRow = {
 type ListingVersionRow = {
   platform: AttentionListingProposal["platform"];
   version: number;
+};
+
+type MeasurementCollectionRow = {
+  provider: string;
+  stream: string;
+  status: DashboardApplication["measurement"]["collections"][number]["status"];
+  watermark_at: Date | string | null;
+  last_attempt_at: Date | string;
+  last_success_at: Date | string | null;
+  fresh_until: Date | string | null;
+  error_code: string | null;
+  error_message: string | null;
+};
+
+type MeasurementConnectionRow = {
+  id: string;
+  scope: "application" | "portfolio";
+  provider: string;
+  display_name: string;
+  account_identity: string;
+  secret_ref: string | null;
+  enabled: boolean;
+  health_status: string;
+  last_checked_at: Date | string | null;
 };
 
 type ApplicationRow = {
@@ -1125,6 +1156,61 @@ export class PostgresDashboardStore {
       name: identity.name,
       snapshots,
       proposals,
+    };
+  }
+
+  async applicationMeasurement(
+    rawApplicationId: string,
+  ): Promise<ApplicationMeasurement | null> {
+    const applicationId = rawApplicationId.trim();
+    if (!applicationId) throw new Error("applicationId is required");
+
+    const identityRows = await this.sql<
+      Array<{ id: string; name: string; company_id: string }>
+    >`
+      SELECT app.id::text, app.name, app.company_id::text
+        FROM applications app
+       WHERE app.id = ${applicationId}
+       LIMIT 1
+    `;
+    const identity = identityRows[0];
+    if (!identity) return null;
+
+    const [collectionRows, connectionRows] = await Promise.all([
+      this.sql<MeasurementCollectionRow[]>`
+        SELECT cursor.provider, cursor.stream,
+          CASE
+            WHEN cursor.status = 'failed' THEN 'failed'
+            WHEN cursor.last_success_at IS NULL THEN 'never'
+            WHEN cursor.fresh_until <= now() THEN 'stale'
+            ELSE 'healthy'
+          END AS status,
+          cursor.watermark_at, cursor.last_attempt_at, cursor.last_success_at,
+          cursor.fresh_until, cursor.error_code, cursor.error_message
+          FROM collection_cursors cursor
+         WHERE cursor.application_id = ${applicationId}
+         ORDER BY cursor.provider, cursor.stream
+         LIMIT 100
+      `,
+      this.sql<MeasurementConnectionRow[]>`
+        SELECT connection.id::text, connection.scope, connection.provider,
+               connection.display_name, connection.account_identity,
+               connection.secret_ref, connection.enabled,
+               connection.health_status, connection.last_checked_at
+          FROM integration_connections connection
+         WHERE connection.company_id = ${identity.company_id}
+           AND (connection.application_id = ${applicationId}
+                OR connection.scope = 'portfolio')
+         ORDER BY connection.scope, connection.provider
+         LIMIT 100
+      `,
+    ]);
+
+    return {
+      id: identity.id,
+      name: identity.name,
+      collections: collectionRows.map(mapMeasurementCollection),
+      integrationConnections: connectionRows.map(mapMeasurementConnection),
     };
   }
 
@@ -2110,6 +2196,49 @@ function mapApplication(
       nextRunAt: normalizeIso(schedule.nextRunAt) ?? schedule.nextRunAt,
     })),
   };
+}
+
+function mapMeasurementCollection(
+  row: MeasurementCollectionRow,
+): DashboardApplication["measurement"]["collections"][number] {
+  return {
+    provider: row.provider,
+    stream: row.stream,
+    status: row.status,
+    watermarkAt: isoTimestamp(row.watermark_at),
+    lastAttemptAt: requiredIso(row.last_attempt_at),
+    lastSuccessAt: isoTimestamp(row.last_success_at),
+    freshUntil: isoTimestamp(row.fresh_until),
+    errorCode: row.error_code,
+    errorMessage: row.error_message,
+  };
+}
+
+function mapMeasurementConnection(
+  row: MeasurementConnectionRow,
+): DashboardApplication["integrationConnections"][number] {
+  return {
+    id: row.id,
+    scope: row.scope,
+    provider: row.provider,
+    displayName: row.display_name,
+    accountIdentity: row.account_identity,
+    secretRef: row.secret_ref,
+    enabled: row.enabled,
+    healthStatus: row.health_status,
+    lastCheckedAt: isoTimestamp(row.last_checked_at),
+  };
+}
+
+function isoTimestamp(value: Date | string | null): string | null {
+  if (value == null) return null;
+  if (value instanceof Date) return value.toISOString();
+  return normalizeIso(value);
+}
+
+function requiredIso(value: Date | string): string {
+  if (value instanceof Date) return value.toISOString();
+  return normalizeIso(value) ?? value;
 }
 
 function normalizeIso(value: string | null): string | null {
