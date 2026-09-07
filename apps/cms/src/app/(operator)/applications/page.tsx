@@ -1,8 +1,9 @@
 import { requireOperatorUser } from "../../../operator-auth";
+import { OperatorApplications } from "../../../components/OperatorApplications";
+import { getLanternDashboardStore } from "../../../lantern-dashboard-store";
 
 export default async function ApplicationsPage() {
   await requireOperatorUser("/applications");
-  return (
-    <h1 className="text-3xl font-semibold tracking-tight">Applications</h1>
-  );
+  const cards = await getLanternDashboardStore().applicationCards();
+  return <OperatorApplications cards={cards} />;
 }
