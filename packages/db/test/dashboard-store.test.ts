@@ -197,6 +197,90 @@ describe("PostgresDashboardStore", () => {
     );
   });
 
+  it("rejects an empty applicationLearning identifier", async () => {
+    const sql = (async () => []) as unknown as Sql;
+    const store = new PostgresDashboardStore(sql);
+
+    await expect(store.applicationLearning("")).rejects.toThrow(
+      /applicationId is required/,
+    );
+    await expect(store.applicationLearning("   ")).rejects.toThrow(
+      /applicationId is required/,
+    );
+  });
+
+  it("returns null when applicationLearning cannot find the application", async () => {
+    const sql = ((strings: TemplateStringsArray) => {
+      if (
+        strings.join("").includes("SELECT app.id::text, app.name") &&
+        !strings.join("").includes("application_controls")
+      ) {
+        return Promise.resolve([]);
+      }
+      throw new Error(`Unexpected query: ${strings.join("")}`);
+    }) as unknown as Sql;
+
+    await expect(
+      new PostgresDashboardStore(sql).applicationLearning(
+        "11111111-1111-4111-8111-111111111111",
+      ),
+    ).resolves.toBeNull();
+  });
+
+  it("assembles learning from page-scoped rankings, outcomes, and feedback", async () => {
+    const { sql, queries } = learningSql();
+
+    const learning = await new PostgresDashboardStore(sql).applicationLearning(
+      "11111111-1111-4111-8111-111111111111",
+    );
+
+    expect(learning).toMatchObject({
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Spore",
+      opportunityPlanning: { policy: null, rankings: [] },
+      lifecycle: {
+        experiments: { draft: 1, running: 2, concluded: 3 },
+        latestLearning: {
+          experimentTitle: "Short onboarding",
+          experimentStatus: "won",
+          summary: "Activation improved without harming retention.",
+        },
+      },
+      productFeedback: [],
+    });
+    expect(learning?.blockingReviews).toBeUndefined();
+    expect(
+      queries.some((query) => query.includes("JOIN application_controls")),
+    ).toBe(false);
+    expect(queries.some((query) => query.includes("FROM experiments"))).toBe(
+      true,
+    );
+  });
+
+  it("includes blocking reviews only when a failed review sits on a pending asset", async () => {
+    const { sql } = learningSql({
+      blocking: [
+        {
+          id: "77777777-7777-4777-8777-777777777777",
+          asset_title: "Onboarding hero",
+          verdict: "failed" as const,
+        },
+      ],
+    });
+
+    const learning = await new PostgresDashboardStore(sql).applicationLearning(
+      "11111111-1111-4111-8111-111111111111",
+    );
+
+    expect(learning?.blockingReviews).toEqual([
+      {
+        id: "77777777-7777-4777-8777-777777777777",
+        assetTitle: "Onboarding hero",
+        verdict: "failed",
+      },
+    ]);
+  });
+
   it("maps application health and derives portfolio totals without losing bigint precision", async () => {
     const calls: unknown[][] = [];
     const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -652,5 +736,60 @@ function portfolioSql(): { sql: Sql; queries: string[] } {
     }
     throw new Error(`Unexpected portfolio query: ${query}`);
   }) as unknown as Sql;
+  return { sql, queries };
+}
+
+function learningSql(
+  options: {
+    blocking?: Array<{
+      id: string;
+      asset_title: string;
+      verdict: "failed";
+    }>;
+  } = {},
+): { sql: Sql; queries: string[] } {
+  const queries: string[] = [];
+  const sql = ((strings: TemplateStringsArray) => {
+    const query = strings.join("");
+    queries.push(query);
+    if (
+      query.includes("SELECT app.id::text, app.name") &&
+      !query.includes("application_controls")
+    ) {
+      return Promise.resolve([
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          name: "Spore",
+        },
+      ]);
+    }
+    if (
+      query.includes("FROM opportunity_ranking_policies") ||
+      query.includes("o.specification AS opportunity")
+    ) {
+      return Promise.resolve([]);
+    }
+    if (query.includes("FROM product_feedback_submissions")) {
+      return Promise.resolve([]);
+    }
+    if (query.includes("FROM experiments experiment")) {
+      return Promise.resolve([
+        {
+          experiments_draft: 1,
+          experiments_running: 2,
+          experiments_concluded: 3,
+          latest_learning_experiment_title: "Short onboarding",
+          latest_learning_experiment_status: "won",
+          latest_learning_summary:
+            "Activation improved without harming retention.",
+        },
+      ]);
+    }
+    if (query.includes("FROM asset_reviews review")) {
+      return Promise.resolve(options.blocking ?? []);
+    }
+    throw new Error(`Unexpected learning query: ${query}`);
+  }) as unknown as Sql;
+  sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];
   return { sql, queries };
 }

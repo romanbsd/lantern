@@ -326,6 +326,24 @@ export type ApplicationOverview = {
   };
 };
 
+export type ApplicationLearning = {
+  id: string;
+  name: string;
+  opportunityPlanning: OpportunityPlanningSnapshot;
+  lifecycle: {
+    experiments: NonNullable<DashboardApplication["lifecycle"]>["experiments"];
+    latestLearning: NonNullable<
+      DashboardApplication["lifecycle"]
+    >["latestLearning"];
+  };
+  productFeedback: readonly ProductFeedback[];
+  blockingReviews?: readonly {
+    id: string;
+    assetTitle: string;
+    verdict: "failed";
+  }[];
+};
+
 type OverviewIdentityRow = {
   id: string;
   slug: string;
@@ -933,6 +951,106 @@ export class PostgresDashboardStore {
         collections,
       },
     };
+  }
+
+  async applicationLearning(
+    rawApplicationId: string,
+  ): Promise<ApplicationLearning | null> {
+    const applicationId = rawApplicationId.trim();
+    if (!applicationId) throw new Error("applicationId is required");
+
+    const identityRows = await this.sql<Array<{ id: string; name: string }>>`
+      SELECT app.id::text, app.name
+        FROM applications app
+       WHERE app.id = ${applicationId}
+       LIMIT 1
+    `;
+    const identity = identityRows[0];
+    if (!identity) return null;
+
+    const [planning, productFeedback, lifecycleRows, blockingRows] =
+      await Promise.all([
+        new PostgresOpportunityPlanningStore(this.sql).snapshot(applicationId),
+        new PostgresProductFeedbackStore(this.sql).list(applicationId),
+        this.sql<
+          Array<{
+            experiments_draft: number;
+            experiments_running: number;
+            experiments_concluded: number;
+            latest_learning_experiment_title: string | null;
+            latest_learning_experiment_status: string | null;
+            latest_learning_summary: string | null;
+          }>
+        >`
+          SELECT
+            count(*) FILTER (WHERE experiment.status = 'draft')::int
+              AS experiments_draft,
+            count(*) FILTER (WHERE experiment.status IN
+              ('approved', 'running', 'insufficient_data', 'scaled'))::int
+              AS experiments_running,
+            count(*) FILTER (WHERE experiment.status IN
+              ('won', 'lost', 'inconclusive', 'retired'))::int
+              AS experiments_concluded,
+            (array_agg(experiment.title ORDER BY experiment.updated_at DESC)
+              FILTER (WHERE NULLIF(experiment.specification ->> 'learning', '')
+                IS NOT NULL))[1] AS latest_learning_experiment_title,
+            (array_agg(experiment.status::text ORDER BY experiment.updated_at DESC)
+              FILTER (WHERE NULLIF(experiment.specification ->> 'learning', '')
+                IS NOT NULL))[1] AS latest_learning_experiment_status,
+            (array_agg(experiment.specification ->> 'learning'
+              ORDER BY experiment.updated_at DESC)
+              FILTER (WHERE NULLIF(experiment.specification ->> 'learning', '')
+                IS NOT NULL))[1] AS latest_learning_summary
+            FROM experiments experiment
+           WHERE experiment.application_id = ${applicationId}
+        `,
+        this.sql<Array<{ id: string; asset_title: string; verdict: "failed" }>>`
+          SELECT review.id::text, asset.title AS asset_title, review.verdict
+            FROM asset_reviews review
+            JOIN assets asset
+              ON asset.application_id = review.application_id
+             AND asset.id = review.asset_id
+            JOIN approvals approval
+              ON approval.application_id = review.application_id
+             AND approval.asset_id = review.asset_id
+             AND approval.status = 'pending'
+           WHERE review.application_id = ${applicationId}
+             AND review.verdict = 'failed'
+           ORDER BY review.created_at DESC, review.id DESC
+           LIMIT 20
+        `,
+      ]);
+
+    const lifecycle = lifecycleRows[0];
+    const learning: ApplicationLearning = {
+      id: identity.id,
+      name: identity.name,
+      opportunityPlanning: planning,
+      lifecycle: {
+        experiments: {
+          draft: lifecycle?.experiments_draft ?? 0,
+          running: lifecycle?.experiments_running ?? 0,
+          concluded: lifecycle?.experiments_concluded ?? 0,
+        },
+        latestLearning: lifecycle?.latest_learning_experiment_title
+          ? {
+              experimentTitle: lifecycle.latest_learning_experiment_title,
+              experimentStatus:
+                lifecycle.latest_learning_experiment_status ?? "",
+              summary: lifecycle.latest_learning_summary ?? "",
+            }
+          : null,
+      },
+      productFeedback,
+    };
+    if (blockingRows.length > 0) {
+      learning.blockingReviews = blockingRows.map((row) => ({
+        id: row.id,
+        assetTitle: row.asset_title,
+        verdict: row.verdict,
+      }));
+    }
+    return learning;
   }
 
   private async portfolioSources(): Promise<AttentionSources> {
