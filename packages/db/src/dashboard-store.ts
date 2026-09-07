@@ -351,6 +351,13 @@ export type ApplicationCampaigns = {
   templates: CampaignTemplateSnapshot;
 };
 
+export type ApplicationListing = {
+  id: string;
+  name: string;
+  snapshots: readonly StoreListingSnapshot[];
+  proposals: readonly StoreListingProposal[];
+};
+
 type OverviewIdentityRow = {
   id: string;
   slug: string;
@@ -1089,6 +1096,35 @@ export class PostgresDashboardStore {
         publicTemplates: [],
         applicationTemplates: [],
       },
+    };
+  }
+
+  async applicationListing(
+    rawApplicationId: string,
+  ): Promise<ApplicationListing | null> {
+    const applicationId = rawApplicationId.trim();
+    if (!applicationId) throw new Error("applicationId is required");
+
+    const identityRows = await this.sql<Array<{ id: string; name: string }>>`
+      SELECT app.id::text, app.name
+        FROM applications app
+       WHERE app.id = ${applicationId}
+       LIMIT 1
+    `;
+    const identity = identityRows[0];
+    if (!identity) return null;
+
+    const listingStore = new PostgresStoreListingStore(this.sql);
+    const [snapshots, proposals] = await Promise.all([
+      listingStore.listSnapshots(applicationId),
+      listingStore.listProposals(applicationId),
+    ]);
+
+    return {
+      id: identity.id,
+      name: identity.name,
+      snapshots,
+      proposals,
     };
   }
 
