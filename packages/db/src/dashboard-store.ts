@@ -344,6 +344,13 @@ export type ApplicationLearning = {
   }[];
 };
 
+export type ApplicationCampaigns = {
+  id: string;
+  name: string;
+  campaigns: readonly Campaign[];
+  templates: CampaignTemplateSnapshot;
+};
+
 type OverviewIdentityRow = {
   id: string;
   slug: string;
@@ -1051,6 +1058,38 @@ export class PostgresDashboardStore {
       }));
     }
     return learning;
+  }
+
+  async applicationCampaigns(
+    rawApplicationId: string,
+  ): Promise<ApplicationCampaigns | null> {
+    const applicationId = rawApplicationId.trim();
+    if (!applicationId) throw new Error("applicationId is required");
+
+    const identityRows = await this.sql<Array<{ id: string; name: string }>>`
+      SELECT app.id::text, app.name
+        FROM applications app
+       WHERE app.id = ${applicationId}
+       LIMIT 1
+    `;
+    const identity = identityRows[0];
+    if (!identity) return null;
+
+    const campaignStore = new PostgresCampaignStore(this.sql);
+    const [snapshot, templateMap] = await Promise.all([
+      campaignStore.snapshot(applicationId),
+      campaignStore.templateSnapshots([applicationId]),
+    ]);
+
+    return {
+      id: identity.id,
+      name: identity.name,
+      campaigns: snapshot.campaigns,
+      templates: templateMap.get(applicationId) ?? {
+        publicTemplates: [],
+        applicationTemplates: [],
+      },
+    };
   }
 
   private async portfolioSources(): Promise<AttentionSources> {
