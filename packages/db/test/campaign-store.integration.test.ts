@@ -269,9 +269,11 @@ if (!databaseUrl) {
         (item) => item.channel === "social",
       )?.readiness.state,
     ).toBe("distributed");
-    const dashboard = await new PostgresDashboardStore(sql).snapshot();
+    const dashboard = await new PostgresDashboardStore(
+      sql,
+    ).applicationCampaigns(applicationId);
     expect(
-      dashboard.campaigns.find((item) => item.id === created.id),
+      dashboard?.campaigns.find((item) => item.id === created.id),
     ).toMatchObject({
       name: "Coordinated launch",
       deliverables: expect.arrayContaining([
@@ -469,18 +471,14 @@ if (!databaseUrl) {
         })
       ).id,
     ).toBe(campaign.id);
-    const dashboard = await new PostgresDashboardStore(sql).snapshot();
-    expect(
-      dashboard.campaignTemplates.find(
-        (entry) => entry.applicationId === applicationId,
-      ),
-    ).toMatchObject({
-      templates: {
-        publicTemplates: [expect.objectContaining({ id: publicTemplate.id })],
-        applicationTemplates: [
-          expect.objectContaining({ id: privateTemplate.id }),
-        ],
-      },
+    const dashboard = await new PostgresDashboardStore(
+      sql,
+    ).applicationCampaigns(applicationId);
+    expect(dashboard?.templates).toMatchObject({
+      publicTemplates: [expect.objectContaining({ id: publicTemplate.id })],
+      applicationTemplates: [
+        expect.objectContaining({ id: privateTemplate.id }),
+      ],
     });
 
     const deliverable = campaign.deliverables[0]!;

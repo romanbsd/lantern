@@ -9,7 +9,6 @@ import type {
   ApplicationLearning,
   ApplicationMeasurement,
   ApplicationSetup,
-  DashboardSnapshot,
 } from "@lantern/db";
 import {
   ApplicationConfigurationSchema,
@@ -17,23 +16,13 @@ import {
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
-import { DashboardCommands } from "../src/components/DashboardCommands.js";
+import { CreateApplicationControls } from "../src/components/DashboardCommands.js";
 import { OperatorLearning } from "../src/components/OperatorLearning.js";
 import { OperatorMeasurement } from "../src/components/OperatorMeasurement.js";
 import { OperatorSetup } from "../src/components/OperatorSetup.js";
 
 const refreshMock = vi.fn();
 
-const ready = {
-  target: "activation" as const,
-  ready: true,
-  issues: [],
-};
-const pagespeedReady = {
-  target: "evidence.collect.pagespeed" as const,
-  ready: true,
-  issues: [],
-};
 const configuration = ApplicationConfigurationSchema.parse({
   productSummary: "A test application.",
 });
@@ -73,173 +62,12 @@ vi.mock("../src/lantern-command-endpoint.js", () => ({
   submitLanternCommand: vi.fn(),
 }));
 
-const snapshot: DashboardSnapshot = {
-  generatedAt: "2026-09-02T10:00:00.000Z",
-  summary: {
-    applications: 2,
-    activeApplications: 2,
-    pendingApprovals: 2,
-    activeRuns: 0,
-    attentionRequired: 1,
-    openAlerts: 0,
-    criticalAlerts: 0,
-    staleCollections: 0,
-    failedCollections: 0,
-    pendingProjections: 0,
-    deadLetteredProjections: 0,
-    monthlyLimitMicros: "0",
-    spentMicros: "0",
-    reservedMicros: "0",
-  },
-  applications: [
-    {
-      id: "app-1",
-      slug: "alpha",
-      name: "Alpha",
-      status: "active",
-      onboardingState: "active",
-      readiness: { activation: ready, pagespeed: pagespeedReady },
-      configuration,
-      timezone: "UTC",
-      monthlyLimitMicros: "4500000000",
-      spentMicros: "120000000",
-      reservedMicros: "4000000",
-      controls: {
-        modelActionsEnabled: true,
-        externalActionsEnabled: false,
-        publishingEnabled: true,
-      },
-      work: {
-        queuedRuns: 0,
-        activeRuns: 0,
-        failedRuns: 0,
-        pendingApprovals: 0,
-        executingActions: 0,
-        reconcilingActions: 0,
-        failedActions: 0,
-      },
-      knowledge: {
-        evidenceRecords: 0,
-        activeMemoryRecords: 0,
-      },
-      measurement: {
-        rawArtifacts: 0,
-        series: 0,
-        observations: 0,
-        collections: [],
-      },
-      marketing: {
-        runningExperiments: 0,
-        draftAssets: 0,
-        publishedAssets: 0,
-        publications: 0,
-      },
-      opportunityPlanning: { policy: null, rankings: [] },
-      lastActivityAt: null,
-      integrationConnections: [],
-      schedules: [],
-    },
-    {
-      id: "app-2",
-      slug: "beta",
-      name: "Beta",
-      status: "active",
-      onboardingState: "active",
-      readiness: { activation: ready, pagespeed: pagespeedReady },
-      configuration,
-      timezone: "America/New_York",
-      monthlyLimitMicros: "500000000",
-      spentMicros: "100000000",
-      reservedMicros: "5000000",
-      controls: {
-        modelActionsEnabled: false,
-        externalActionsEnabled: true,
-        publishingEnabled: false,
-      },
-      work: {
-        queuedRuns: 0,
-        activeRuns: 0,
-        failedRuns: 0,
-        pendingApprovals: 0,
-        executingActions: 0,
-        reconcilingActions: 0,
-        failedActions: 0,
-      },
-      knowledge: {
-        evidenceRecords: 0,
-        activeMemoryRecords: 0,
-      },
-      measurement: {
-        rawArtifacts: 0,
-        series: 0,
-        observations: 0,
-        collections: [],
-      },
-      marketing: {
-        runningExperiments: 0,
-        draftAssets: 0,
-        publishedAssets: 0,
-        publications: 0,
-      },
-      opportunityPlanning: { policy: null, rankings: [] },
-      lastActivityAt: null,
-      integrationConnections: [],
-      schedules: [],
-    },
-  ],
-  pendingApprovals: [
-    {
-      kind: "asset",
-      approvalId: "approval-asset",
-      actionId: null,
-      applicationId: "app-1",
-      applicationName: "Alpha",
-      subject: "Launch campaign",
-      risk: "medium",
-      requestedAt: "2026-09-01T09:00:00.000Z",
-      requestSha256: "sha256:asset-1",
-      previewDiff: null,
-    },
-    {
-      kind: "external_action",
-      approvalId: "approval-external",
-      actionId: "action-1",
-      applicationId: "app-2",
-      applicationName: "Beta",
-      subject: "Post to x.com",
-      risk: "low",
-      requestedAt: "2026-09-01T09:15:00.000Z",
-      requestSha256: null,
-      previewDiff: [
-        {
-          type: "CHANGE",
-          path: ["body"],
-          oldValue: "Old body",
-          value: "Reviewed body",
-        },
-      ],
-    },
-  ],
-  operationalAlerts: [],
-  contentReviews: [],
-  contentDrafts: [],
-  storeListingSnapshots: [],
-  storeListingProposals: [],
-  productFeedback: [],
-  creativeVariants: [],
-  creativeVariantOutcomes: [],
-  publications: [],
-  campaigns: [],
-  campaignTemplates: [],
-  recentActivity: [],
-};
-
-async function renderCommands(value: DashboardSnapshot = snapshot) {
+async function renderCommands() {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   flushSync(() => {
-    root.render(<DashboardCommands snapshot={value} />);
+    root.render(<CreateApplicationControls />);
   });
   await waitForNextTick();
   return { container, root };
@@ -316,19 +144,24 @@ async function renderMeasurement(measurement: ApplicationMeasurement) {
 function setupForAlpha(
   overrides: Partial<ApplicationSetup> = {},
 ): ApplicationSetup {
-  const application = snapshot.applications[0]!;
   return {
-    id: application.id,
-    name: application.name,
-    slug: application.slug,
-    status: application.status,
-    onboardingState: application.onboardingState,
-    configuration: application.configuration,
-    controls: application.controls,
-    monthlyLimitMicros: application.monthlyLimitMicros,
-    readiness: { activation: application.readiness.activation },
-    integrationConnections: application.integrationConnections,
-    schedules: application.schedules,
+    id: "app-1",
+    name: "Alpha",
+    slug: "alpha",
+    status: "active",
+    onboardingState: "active",
+    configuration,
+    controls: {
+      modelActionsEnabled: true,
+      externalActionsEnabled: false,
+      publishingEnabled: true,
+    },
+    monthlyLimitMicros: "4500000000",
+    readiness: {
+      activation: { target: "activation", ready: true, issues: [] },
+    },
+    integrationConnections: [],
+    schedules: [],
     ...overrides,
   };
 }
@@ -1659,68 +1492,6 @@ describe("DashboardCommands", () => {
       input: { action: "pause" },
     });
     expect(refreshMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("submits exact approval resolve command for asset approvals", async () => {
-    vi.mocked(submitLanternCommand).mockResolvedValue(
-      new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
-
-    const { container } = await renderCommands();
-    const reasonTextarea = container.querySelector<HTMLTextAreaElement>(
-      'textarea[id="approval-reason-approval-asset"]',
-    )!;
-    const approveButton = container.querySelector<HTMLButtonElement>(
-      'button[data-action="approve"][data-approval="approval-asset"]',
-    )!;
-
-    changeInput(reasonTextarea, "looks good");
-    await clickButton(approveButton);
-    await waitForCommandCall();
-
-    const command = vi.mocked(submitLanternCommand).mock
-      .calls[0]?.[0] as PayloadOperatorCommand;
-    expect(command).toEqual({
-      type: "approval.resolve",
-      applicationId: "app-1",
-      approvalId: "approval-asset",
-      input: { status: "approved", reason: "looks good" },
-    });
-  });
-
-  it("submits exact approval resolve command for external actions", async () => {
-    vi.mocked(submitLanternCommand).mockResolvedValue(
-      new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
-
-    const { container } = await renderCommands();
-    expect(container.textContent).toContain("Exact proposed change");
-    expect(container.textContent).toContain("Reviewed body");
-    const reasonTextarea = container.querySelector<HTMLTextAreaElement>(
-      'textarea[id="approval-reason-action-1"]',
-    )!;
-    const rejectButton = container.querySelector<HTMLButtonElement>(
-      'button[data-action="reject"][data-approval="action-1"]',
-    )!;
-
-    changeInput(reasonTextarea, "risky");
-    await clickButton(rejectButton);
-    await waitForCommandCall();
-
-    const command = vi.mocked(submitLanternCommand).mock
-      .calls[0]?.[0] as PayloadOperatorCommand;
-    expect(command).toEqual({
-      type: "external_action.resolve",
-      applicationId: "app-2",
-      actionId: "action-1",
-      input: { status: "rejected", reason: "risky" },
-    });
   });
 
   it("submits ranking policy and opportunity evaluation commands", async () => {

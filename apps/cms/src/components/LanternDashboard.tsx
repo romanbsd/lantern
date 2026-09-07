@@ -1,20 +1,6 @@
-import { DefaultTemplate } from "@payloadcms/next/templates";
 import type { AdminViewServerProps } from "payload";
-import { DashboardSnapshotView } from "./DashboardSnapshotView";
-import { getLanternDashboardStore } from "../lantern-dashboard-store";
+import { redirect } from "next/navigation";
 
-export async function LanternDashboard(props: AdminViewServerProps) {
-  const snapshot = await getLanternDashboardStore().snapshot();
-  return (
-    <DefaultTemplate
-      i18n={props.i18n}
-      payload={props.payload}
-      viewType="dashboard"
-      visibleEntities={
-        props.visibleEntities ?? props.initPageResult.visibleEntities
-      }
-    >
-      <DashboardSnapshotView snapshot={snapshot} />
-    </DefaultTemplate>
-  );
+export function LanternDashboard(_props: AdminViewServerProps): never {
+  redirect("/");
 }
