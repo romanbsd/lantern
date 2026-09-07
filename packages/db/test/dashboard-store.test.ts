@@ -128,6 +128,75 @@ describe("PostgresDashboardStore", () => {
     ]);
   });
 
+  it("rejects an empty applicationOverview identifier", async () => {
+    const sql = (async () => []) as unknown as Sql;
+    const store = new PostgresDashboardStore(sql);
+
+    await expect(store.applicationOverview("")).rejects.toThrow(
+      /applicationId is required/,
+    );
+    await expect(store.applicationOverview("   ")).rejects.toThrow(
+      /applicationId is required/,
+    );
+  });
+
+  it("returns null when applicationOverview cannot find the application", async () => {
+    const sql = ((strings: TemplateStringsArray) => {
+      if (strings.join("").includes("JOIN application_controls")) {
+        return Promise.resolve([]);
+      }
+      throw new Error(`Unexpected query: ${strings.join("")}`);
+    }) as unknown as Sql;
+
+    await expect(
+      new PostgresDashboardStore(sql).applicationOverview(
+        "11111111-1111-4111-8111-111111111111",
+      ),
+    ).resolves.toBeNull();
+  });
+
+  it("assembles an application cockpit from page-scoped reads", async () => {
+    const { sql, queries } = portfolioSql();
+
+    const overview = await new PostgresDashboardStore(sql).applicationOverview(
+      "11111111-1111-4111-8111-111111111111",
+    );
+
+    expect(overview).toMatchObject({
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Spore",
+      slug: "spore",
+      onboardingState: "active",
+      controls: {
+        modelActionsEnabled: true,
+        externalActionsEnabled: false,
+        publishingEnabled: false,
+      },
+      spentMicros: "1500000",
+      monthlyLimitMicros: "10000000",
+      latestLearning: {
+        experimentTitle: "Short onboarding",
+        experimentStatus: "won",
+        summary: "Activation improved without harming retention.",
+      },
+      topOpportunities: [],
+      nextDecision: expect.objectContaining({
+        kind: "approval",
+        href: "/approvals",
+      }),
+      support: {
+        staleOrFailedCollections: 0,
+        unreadyDeliverables: 0,
+        listingSummary: null,
+        untriagedFeedback: 0,
+      },
+    });
+    expect(overview?.readiness.activation.ready).toBe(false);
+    expect(queries.some((query) => query.includes("FROM asset_reviews"))).toBe(
+      false,
+    );
+  });
+
   it("maps application health and derives portfolio totals without losing bigint precision", async () => {
     const calls: unknown[][] = [];
     const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -508,6 +577,27 @@ function portfolioSql(): { sql: Sql; queries: string[] } {
           preview_diff: null,
         },
       ]);
+    }
+    if (query.includes("JOIN application_controls")) {
+      return Promise.resolve([
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          slug: "spore",
+          name: "Spore",
+          status: "active",
+          configuration: { productSummary: "A wellness application." },
+          model_actions_enabled: true,
+          external_actions_enabled: false,
+          publishing_enabled: false,
+        },
+      ]);
+    }
+    if (
+      query.includes("FROM opportunity_ranking_policies") ||
+      query.includes("o.specification AS opportunity") ||
+      query.includes("FROM store_listing_snapshots")
+    ) {
+      return Promise.resolve([]);
     }
     if (
       query.includes("FROM operational_alerts") ||

@@ -1,0 +1,277 @@
+import Link from "next/link";
+import type { ApplicationChartWindow, ApplicationOverview } from "@lantern/db";
+import { AttentionRow } from "../operator-ui/attention-row";
+import { Card } from "../operator-ui/card";
+import { Chart } from "../operator-ui/chart";
+import { StatusPill } from "../operator-ui/status-pill";
+
+export function OperatorOverview({
+  overview,
+  chartWindow,
+}: {
+  overview: ApplicationOverview;
+  chartWindow: ApplicationChartWindow;
+}) {
+  const emptyDraft = isEmptyDraft(overview);
+  const metricSeries = chartWindow.metrics.filter(
+    (series) => series.points.length > 0,
+  );
+  const spendSeries =
+    chartWindow.spend && chartWindow.spend.points.length > 0
+      ? [chartWindow.spend]
+      : [];
+
+  return (
+    <main className="space-y-8">
+      {emptyDraft ? <EmptyDraftCallout overview={overview} /> : null}
+
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+        <section className="space-y-4" aria-labelledby="decision-heading">
+          <h2
+            id="decision-heading"
+            className="text-xl font-semibold tracking-tight"
+          >
+            Decision
+          </h2>
+          <BeliefCard overview={overview} />
+          <OpportunitiesCard overview={overview} />
+          <NextDecisionCard overview={overview} />
+        </section>
+        <SupportCards overview={overview} />
+      </div>
+
+      {emptyDraft ? null : (
+        <section className="space-y-4" aria-labelledby="window-heading">
+          <h2
+            id="window-heading"
+            className="text-xl font-semibold tracking-tight"
+          >
+            Last 28 days
+          </h2>
+          {spendSeries.length > 0 ? (
+            <Chart
+              title="Did spend stay inside the ceiling?"
+              caption="Settled spend · application timezone · gaps are missing observations"
+              series={spendSeries}
+            />
+          ) : null}
+          {metricSeries.length > 0 ? (
+            <Chart
+              title="What moved after the last concluded experiment?"
+              caption="Canonical observations · 28 days"
+              series={metricSeries}
+            />
+          ) : null}
+          <CollectorFreshness chartWindow={chartWindow} />
+        </section>
+      )}
+    </main>
+  );
+}
+
+function EmptyDraftCallout({ overview }: { overview: ApplicationOverview }) {
+  return (
+    <Card>
+      <h2 className="text-xl font-semibold tracking-tight">Finish setup</h2>
+      <p className="mt-2 text-sm leading-6 text-lantern-ink/65">
+        This draft has no learning and no collectors yet. Close the readiness
+        gaps, then activate from the workspace header.
+      </p>
+      {overview.readiness.activation.issues.length > 0 ? (
+        <ul
+          aria-label="Activation checklist"
+          className="mt-4 list-disc space-y-1 pl-5 text-sm"
+        >
+          {overview.readiness.activation.issues.map((issue) => (
+            <li key={`${issue.code}:${issue.path}`}>{issue.message}</li>
+          ))}
+        </ul>
+      ) : null}
+      <Link
+        href="./setup"
+        className="mt-5 inline-flex rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink"
+      >
+        Finish Setup
+      </Link>
+    </Card>
+  );
+}
+
+function BeliefCard({ overview }: { overview: ApplicationOverview }) {
+  return (
+    <Card>
+      <h3 className="font-semibold">Current belief</h3>
+      {overview.latestLearning ? (
+        <div className="mt-3 space-y-2 text-sm leading-6">
+          <p className="font-medium">
+            {overview.latestLearning.experimentTitle}
+          </p>
+          <p className="text-lantern-ink/70">
+            {overview.latestLearning.summary}
+          </p>
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-lantern-ink/65">
+          No learning recorded.
+        </p>
+      )}
+    </Card>
+  );
+}
+
+function OpportunitiesCard({ overview }: { overview: ApplicationOverview }) {
+  return (
+    <Card>
+      <h3 className="font-semibold">Top opportunities</h3>
+      {overview.topOpportunities.length === 0 ? (
+        <p className="mt-3 text-sm text-lantern-ink/65">
+          No ranked opportunities.
+        </p>
+      ) : (
+        <ol className="mt-3 space-y-2">
+          {overview.topOpportunities.map((opportunity) => (
+            <li key={opportunity.opportunityId}>
+              <Link
+                href={`/applications/${encodeURIComponent(overview.id)}/learning`}
+                className="flex items-baseline justify-between gap-3 text-sm hover:text-lantern-moss"
+              >
+                <span>{opportunity.title}</span>
+                <span className="tabular-nums text-lantern-ink/50">
+                  {opportunity.score.toFixed(2)}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      )}
+    </Card>
+  );
+}
+
+function NextDecisionCard({ overview }: { overview: ApplicationOverview }) {
+  return (
+    <Card>
+      <h3 className="font-semibold">Next decision</h3>
+      {overview.nextDecision ? (
+        <ul className="mt-3">
+          <AttentionRow item={overview.nextDecision} />
+        </ul>
+      ) : (
+        <p className="mt-3 text-sm text-lantern-ink/65">No pending decision.</p>
+      )}
+    </Card>
+  );
+}
+
+function SupportCards({ overview }: { overview: ApplicationOverview }) {
+  return (
+    <section className="space-y-4" aria-labelledby="support-heading">
+      <h2 id="support-heading" className="text-xl font-semibold tracking-tight">
+        Support
+      </h2>
+      <Card>
+        <h3 className="font-semibold">Collection health</h3>
+        {overview.support.collections.length === 0 ? (
+          <p className="mt-3 text-sm text-lantern-ink/65">
+            No collectors configured.
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2 text-sm">
+            {overview.support.collections.map((collection) => (
+              <li
+                key={`${collection.provider}:${collection.stream}`}
+                className="flex items-center justify-between gap-3"
+              >
+                <span>
+                  {collection.provider} · {collection.stream}
+                </span>
+                <StatusPill label={collection.status} />
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-3 text-xs text-lantern-ink/50">
+          {overview.support.staleOrFailedCollections} stale or failed
+        </p>
+      </Card>
+      <Card>
+        <h3 className="font-semibold">Campaigns</h3>
+        <p className="mt-3 text-sm">
+          {overview.support.unreadyDeliverables} unready deliverable
+          {overview.support.unreadyDeliverables === 1 ? "" : "s"}
+        </p>
+        <Link
+          href="./campaigns"
+          className="mt-3 inline-block text-sm font-medium text-lantern-moss hover:underline"
+        >
+          Open campaigns
+        </Link>
+      </Card>
+      <Card>
+        <h3 className="font-semibold">Listing</h3>
+        <p className="mt-3 text-sm text-lantern-ink/70">
+          {overview.support.listingSummary ?? "No listing snapshot yet."}
+        </p>
+        <Link
+          href="./listing"
+          className="mt-3 inline-block text-sm font-medium text-lantern-moss hover:underline"
+        >
+          Open listing
+        </Link>
+      </Card>
+      <Card>
+        <h3 className="font-semibold">Product feedback</h3>
+        <p className="mt-3 text-sm">
+          {overview.support.untriagedFeedback} untriaged
+        </p>
+        <Link
+          href="./learning"
+          className="mt-3 inline-block text-sm font-medium text-lantern-moss hover:underline"
+        >
+          Open learning
+        </Link>
+      </Card>
+    </section>
+  );
+}
+
+function CollectorFreshness({
+  chartWindow,
+}: {
+  chartWindow: ApplicationChartWindow;
+}) {
+  if (chartWindow.collectors.length === 0) return null;
+  return (
+    <Card>
+      <h3 className="font-semibold">
+        Are collectors keeping the window fresh?
+      </h3>
+      <ul className="mt-3 space-y-2 text-sm">
+        {chartWindow.collectors.map((collector) => (
+          <li
+            key={`${collector.provider}:${collector.stream}`}
+            className="flex flex-wrap items-baseline justify-between gap-2"
+          >
+            <span>
+              {collector.provider} · {collector.stream}
+            </span>
+            <span className="text-xs text-lantern-ink/50">
+              last success {collector.lastSuccessAt ?? "never"}
+              {collector.freshUntil
+                ? ` · fresh until ${collector.freshUntil}`
+                : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function isEmptyDraft(overview: ApplicationOverview): boolean {
+  return (
+    overview.onboardingState === "draft" &&
+    overview.latestLearning === null &&
+    overview.support.collections.length === 0
+  );
+}
