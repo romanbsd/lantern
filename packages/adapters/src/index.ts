@@ -12,3 +12,4 @@ export * from "./pagespeed.js";
 export * from "./skill-source.js";
 export * from "./search-console.js";
 export * from "./s3-artifact-blob-store.js";
+export * from "./s3-artifact-smoke.js";

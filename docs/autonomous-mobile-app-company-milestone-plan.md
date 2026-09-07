@@ -659,7 +659,10 @@ without a separately reviewed privacy-safe official contract.
 
 ### M04-S05 — S3-compatible object-storage artifact tier
 
-Status: **implemented and locally tested; real Garage/S3 smoke test pending**.
+Status: **implemented and locally tested; credentialed Garage/S3 execution
+pending**. The production-adapter smoke path is available as
+`pnpm smoke:artifact-s3` and documented in
+`docs/artifact-s3-live-smoke.md`; its presence is not a live result.
 
 Build: content-addressed artifact backend behind the existing `RawArtifact`
 contract; store digests, sensitivity, and provenance in PostgreSQL; put bytes
@@ -1618,8 +1621,9 @@ production proven.
 1. Complete **G2-S00** production-proofing: credentialed Eve turn, VPS/mid-turn
    restart, live Payload publish/unpublish, and at least one live GA4 or GSC
    collector write. Do not close G2 while these remain fixture-only.
-2. Smoke-test **M04-S05** against the selected Garage or hosted S3-compatible
-   bucket; the implementation and local PostgreSQL integration are complete.
+2. Run `pnpm smoke:artifact-s3` for **M04-S05** against the selected Garage or
+   hosted S3-compatible bucket; implementation, the smoke utility, and local
+   PostgreSQL integration are complete, but credentialed evidence is pending.
 3. After G2, complete **M08-S01** official ASC + Play MCP snapshot ingestion and
    AppTweak `source_claim` intelligence, then begin M08-S02 approval-gated
    metadata writes. The provider-neutral M08-S01a workspace is already locally
