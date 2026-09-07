@@ -202,28 +202,18 @@ if (!databaseUrl) {
         }),
       ),
     ).rejects.toThrow(/cannot advance the last successful checkpoint/);
-    const snapshot = await new PostgresDashboardStore(sql).snapshot();
-    expect(snapshot.summary).toMatchObject({
-      failedCollections: 1,
-      staleCollections: 0,
-    });
-    expect(
-      snapshot.applications.find((item) => item.id === applicationId)
-        ?.measurement,
-    ).toEqual({
-      rawArtifacts: 1,
-      series: 1,
-      observations: 2,
-      collections: [
-        expect.objectContaining({
-          provider: "fixture-provider",
-          stream: "daily-users",
-          status: "failed",
-          watermarkAt: "2026-09-02T00:00:00.000Z",
-          errorCode: "provider_rate_limited",
-        }),
-      ],
-    });
+    const measurement = await new PostgresDashboardStore(
+      sql,
+    ).applicationMeasurement(applicationId);
+    expect(measurement?.collections).toEqual([
+      expect.objectContaining({
+        provider: "fixture-provider",
+        stream: "daily-users",
+        status: "failed",
+        watermarkAt: "2026-09-02T00:00:00.000Z",
+        errorCode: "provider_rate_limited",
+      }),
+    ]);
   });
 
   it("stores large bytes outside PostgreSQL and verifies them on rehydration", async () => {

@@ -3,7 +3,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import type { DashboardSnapshot } from "@lantern/db";
 import {
   ApplicationConfigurationSchema,
   type ApplicationId,
@@ -11,7 +10,6 @@ import {
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
-import { ApprovalDecisionCard } from "./OperatorApprovals";
 
 type FormStatus =
   | { kind: "idle" }
@@ -272,34 +270,6 @@ export function CreateApplicationControls() {
             : ""}
         </p>
       </form>
-    </section>
-  );
-}
-
-export function DashboardCommands({
-  snapshot,
-}: {
-  snapshot: DashboardSnapshot;
-}) {
-  return (
-    <section className="dashboard-snapshot__commands">
-      <CreateApplicationControls />
-
-      <section className="dashboard-snapshot__card">
-        <h3 id="dashboard-pending-approvals">Pending approvals</h3>
-        {snapshot.pendingApprovals.length === 0 ? (
-          <p role="status">No pending approvals currently.</p>
-        ) : (
-          <div className="dashboard-snapshot__pending-list">
-            {snapshot.pendingApprovals.map((approval) => (
-              <ApprovalDecisionCard
-                key={`${approval.kind}-${approval.approvalId}-${approval.actionId ?? ""}`}
-                approval={approval}
-              />
-            ))}
-          </div>
-        )}
-      </section>
     </section>
   );
 }

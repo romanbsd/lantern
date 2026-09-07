@@ -10,7 +10,7 @@ Requirements: Docker with Compose v2.
 ./scripts/docker-local.sh
 ```
 
-On the first run, the script creates `.env.compose` from `.env.compose.example`, builds the images, starts the databases and services, waits for health checks, and serves the Payload operator dashboard at <http://localhost:8080/admin>. The root URL redirects there. Payload asks you to create the first operator on an empty database.
+On the first run, the script creates `.env.compose` from `.env.compose.example`, builds the images, starts the databases and services, waits for health checks, and serves the operator shell at <http://localhost:8080/>. Unauthenticated visits go to Payload login at `/admin`. Payload asks you to create the first operator on an empty database.
 
 The generated file contains development placeholders. Configure reviewed per-model pricing and replace `OPENAI_API_KEY` before exercising model actions; replace every secret before exposing the stack beyond local development. Routine work defaults to `gpt-5-mini`; strategy and quality default to `gpt-5.5`. Both are overridable. Each Eve role host reads the key from its environment; the Lantern HTTP server and worker never receive it.
 
@@ -237,22 +237,18 @@ The API and worker also expose Prometheus metrics on private listeners
 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to send traces to any OTLP/HTTP collector;
 set `OTEL_SDK_DISABLED=true` only for a deliberately uninstrumented runtime.
 Repeated terminal failures are deduplicated in PostgreSQL by fingerprint and
-shown as open operational alerts in Payload. Audit events remain the immutable
+shown as open operational alerts on the operator home. Audit events remain the immutable
 history; alerts represent current operator work.
 
-Payload is the human dashboard, but not the operational source of truth. It
-reads application status, controls, budgets, runs, approvals, external actions,
-evidence, lifecycle opportunities/hypotheses/experiments/learnings, memory,
-open operational alerts, and
-recent audit activity from Lantern PostgreSQL through
-`LANTERN_DATABASE_URL`; Payload PostgreSQL stores its users and authored
-content. The supplied Compose topology provisions this as the SELECT-only
-`lantern_dashboard` role.
-The dashboard also shows the append-only content-review timeline, including
-deterministic issues, Eve critique provenance, stale content/policy markers,
-and exact reviewed/current policy snapshots.
-It also shows application-scoped campaign plans and each web, store, lifecycle,
-or social deliverable's independently derived readiness. Campaign state never
+The operator shell is the human dashboard, but not the operational source of
+truth. It reads application status, controls, budgets, runs, approvals, external
+actions, evidence, lifecycle opportunities/hypotheses/experiments/learnings,
+memory, open operational alerts, and recent audit activity from Lantern
+PostgreSQL through `LANTERN_DATABASE_URL`; Payload PostgreSQL stores its users
+and authored content. The supplied Compose topology provisions this as the
+SELECT-only `lantern_dashboard` role.
+Application workspaces show campaign plans and each web, store, lifecycle, or
+social deliverable's independently derived readiness. Campaign state never
 replaces asset review, approval, run, or external-action state; it projects
 those authoritative records and marks an exact asset-revision link as drifted
 when the asset changes.
@@ -292,7 +288,7 @@ evidence, preserve the weights and derived dimensions used for the score, and
 use caller request IDs for safe replay. Operator accept/reject/defer decisions
 are appended with the authenticated actor and a mandatory reason. These APIs
 are the authoritative planning boundary; weekly agent proposals, Mnemon recall,
-and recalled-pattern provenance are not wired yet. Payload's dashboard now
+and recalled-pattern provenance are not wired yet. The operator Learning page
 shows each application's ranked opportunities, evidence citations, and current
 decision. Its controls configure the versioned weights, submit normalized
 impact/effort/fit assessments, and record accept/reject/defer reasons through
@@ -301,7 +297,7 @@ Evidence records retain bounded canonical JSON as well as its verified digest,
 and recent application evidence is passed to marketing agents only as untrusted
 context. See [the evidence collection plan](docs/authoritative-evidence-collection-plan.md).
 Authenticated Payload users can create applications, change per-application
-budget ceilings and kill switches, and resolve approvals from the dashboard.
+budget ceilings and kill switches, and resolve approvals from the operator shell.
 Those writes are relayed to Lantern over a private command endpoint and are
 validated and audited there; the browser and Payload read model never receive
 write access to Lantern PostgreSQL. Configure the same independent 32-character

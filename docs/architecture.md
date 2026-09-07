@@ -48,7 +48,7 @@ from fixtures alone.
 ```mermaid
 flowchart LR
   operator[Operator] --> gateway[Nginx gateway]
-  gateway --> dashboard[Payload operator dashboard]
+  gateway --> dashboard[Operator shell]
   gateway --> api[Lantern HTTP API]
   gateway --> cms[Payload content routes]
 
@@ -84,37 +84,36 @@ Agents views only relay operator commands. See
 [eve-fleet-operations.md](eve-fleet-operations.md).
 
 The Compose deployment runs `gateway`, `server`, `worker`, `migrate`, `cms`, and
-two PostgreSQL services. Nginx redirects the operator root to Payload's
-authenticated `/admin` dashboard. Payload uses its own PostgreSQL database for
-users and authored content, and a separately configured `LANTERN_DATABASE_URL`
-for the read-only operational projection. Eve marketing workers receive
-`OPENAI_API_KEY` through RunWisp secret files. The Lantern worker, server, and
-Payload have no model credential and cannot accidentally turn a request
-handler into a model execution path.
+two PostgreSQL services. Nginx serves the Lantern operator shell at `/`; Payload
+keeps `/admin` for login, collections, and CMS. Payload uses its own PostgreSQL
+database for users and authored content, and a separately configured
+`LANTERN_DATABASE_URL` for the read-only operational projection. Eve marketing
+workers receive `OPENAI_API_KEY` through RunWisp secret files. The Lantern
+worker, server, and Payload have no model credential and cannot accidentally
+turn a request handler into a model execution path.
 
-### Payload operator dashboard
+### Operator dashboard
 
-Payload is the primary human dashboard. Its custom dashboard view reads a
-Lantern-owned snapshot that aggregates each application's lifecycle status,
-kill switches, monthly ceiling, settled and reserved spend, agent-run health,
-approval and external-action queues, experiment/content delivery, evidence and
-memory counts, projector backlog/dead letters, and recent audit activity. This
-is a query projection only: Payload does not copy these
-facts into collections and its database never becomes an execution ledger.
-The Agents fleet views (`/admin/agents`) follow the same rule: they read and
-command Lantern `eve_fleet_agents` / RunWisp state; they do not persist fleet
-desired state in Payload collections.
+The operator product lives in the CMS `(operator)` routes. Authenticated Payload
+users work at `/`, `/approvals`, `/applications`, and `/agents`. Each page reads
+a bounded Lantern PostgreSQL projection (`portfolioHome`, `pendingApprovals`,
+`applicationOverview`, and other page-scoped methods). Payload does not copy
+these facts into collections and its database never becomes an execution ledger.
+The Agents fleet views follow the same rule: they read and command Lantern
+`eve_fleet_agents` / RunWisp state; they do not persist fleet desired state in
+Payload collections. `/admin` remains Payload's auth and content chrome; its
+custom dashboard view redirects to `/`.
 
 ```mermaid
 flowchart LR
-  operator[Authenticated Payload user] --> view[Custom Payload dashboard view]
-  view --> query[PostgresDashboardStore]
+  operator[Authenticated Payload user] --> shell[Operator shell]
+  shell --> query[PostgresDashboardStore]
   query --> control[(Lantern PostgreSQL<br/>authoritative)]
-  view --> relay[Payload command endpoint]
+  shell --> relay[Payload command endpoint]
   relay -->|private bearer credential<br/>actor id + typed command| command[Lantern command service]
   command --> policy[Validation + policy + audit]
   policy --> control
-  view --> authored[Payload collections]
+  shell --> authored[Payload collections]
   authored --> payload[(Payload PostgreSQL<br/>auth + content)]
 ```
 
@@ -1663,7 +1662,7 @@ deterministic without creating duplicate campaigns or partial calendar state.
 
 ## Authentication and secrets
 
-Payload's built-in authentication protects the current operator dashboard.
+Payload's built-in authentication protects the operator shell.
 The older Lantern API console uses Better Auth rather than custom
 password/session code while its remaining command flows are migrated into
 Payload.
