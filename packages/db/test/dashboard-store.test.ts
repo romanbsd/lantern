@@ -281,6 +281,54 @@ describe("PostgresDashboardStore", () => {
     ]);
   });
 
+  it("rejects an empty applicationCampaigns identifier", async () => {
+    const sql = (async () => []) as unknown as Sql;
+    const store = new PostgresDashboardStore(sql);
+
+    await expect(store.applicationCampaigns("")).rejects.toThrow(
+      /applicationId is required/,
+    );
+  });
+
+  it("returns null when applicationCampaigns cannot find the application", async () => {
+    const sql = ((strings: TemplateStringsArray) => {
+      if (strings.join("").includes("SELECT app.id::text, app.name")) {
+        return Promise.resolve([]);
+      }
+      throw new Error(`Unexpected query: ${strings.join("")}`);
+    }) as unknown as Sql;
+
+    await expect(
+      new PostgresDashboardStore(sql).applicationCampaigns(
+        "11111111-1111-4111-8111-111111111111",
+      ),
+    ).resolves.toBeNull();
+  });
+
+  it("assembles page-scoped campaigns and templates without portfolio extras", async () => {
+    const { sql, queries } = campaignSql();
+
+    const workspace = await new PostgresDashboardStore(
+      sql,
+    ).applicationCampaigns("11111111-1111-4111-8111-111111111111");
+
+    expect(workspace).toEqual({
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Spore",
+      campaigns: [],
+      templates: { publicTemplates: [], applicationTemplates: [] },
+    });
+    expect(queries.some((query) => query.includes("FROM campaigns"))).toBe(
+      true,
+    );
+    expect(
+      queries.some((query) => query.includes("JOIN application_controls")),
+    ).toBe(false);
+    expect(queries.some((query) => query.includes("FROM asset_reviews"))).toBe(
+      false,
+    );
+  });
+
   it("maps application health and derives portfolio totals without losing bigint precision", async () => {
     const calls: unknown[][] = [];
     const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -791,5 +839,46 @@ function learningSql(
     throw new Error(`Unexpected learning query: ${query}`);
   }) as unknown as Sql;
   sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];
+  return { sql, queries };
+}
+
+function campaignSql(): { sql: Sql; queries: string[] } {
+  const queries: string[] = [];
+  const sql = ((strings: TemplateStringsArray) => {
+    const query = strings.join("");
+    queries.push(query);
+    if (
+      query.includes("SELECT app.id::text, app.name") &&
+      !query.includes("application_controls")
+    ) {
+      return Promise.resolve([
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          name: "Spore",
+        },
+      ]);
+    }
+    if (query.includes("SELECT id::text, company_id::text")) {
+      return Promise.resolve([
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          company_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        },
+      ]);
+    }
+    if (
+      query.includes("FROM campaigns") ||
+      query.includes("FROM campaign_deliverables") ||
+      query.includes("FROM campaign_opportunities") ||
+      query.includes("FROM campaign_hypotheses") ||
+      query.includes("FROM campaign_experiments") ||
+      query.includes("FROM campaign_template_instantiations") ||
+      query.includes("FROM public_campaign_templates") ||
+      query.includes("FROM application_campaign_templates")
+    ) {
+      return Promise.resolve([]);
+    }
+    throw new Error(`Unexpected campaign query: ${query}`);
+  }) as unknown as Sql;
   return { sql, queries };
 }
