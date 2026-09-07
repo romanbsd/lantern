@@ -23,6 +23,7 @@
     "eve:marketing:verify": "./scripts/eve-marketing-team.sh verify",
     "eve:marketing:start": "./scripts/eve-marketing-team.sh start",
     "smoke:google-play-export": "node scripts/google-play-export-smoke.mjs",
+    "proof:g2": "node scripts/g2-production-proof.mjs",
     "check": "./scripts/quality.sh"
   },
   "devDependencies": {

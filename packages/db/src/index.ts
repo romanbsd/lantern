@@ -11,6 +11,7 @@ export * from "./evidence-store.js";
 export * from "./eve-fleet-store.js";
 export * from "./eve-run-binding-store.js";
 export * from "./external-action-store.js";
+export * from "./g2-production-proof-store.js";
 export * from "./lifecycle-store.js";
 export * from "./measurement-store.js";
 export * from "./integration-connection-store.js";
