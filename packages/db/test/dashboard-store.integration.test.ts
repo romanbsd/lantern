@@ -406,6 +406,27 @@ if (!databaseUrl) {
         applicationId,
       }),
     });
+
+    const learning = await store.applicationLearning(applicationId);
+    expect(learning).toMatchObject({
+      id: applicationId,
+      name: "Spore",
+      opportunityPlanning: expect.objectContaining({
+        rankings: [
+          expect.objectContaining({
+            opportunity: expect.objectContaining({
+              topic: "First-week guidance",
+            }),
+          }),
+        ],
+      }),
+      lifecycle: expect.objectContaining({
+        latestLearning: expect.objectContaining({
+          summary: "Activation improved without harming retention.",
+        }),
+      }),
+    });
+    expect(learning?.blockingReviews).toBeUndefined();
   });
 
   it("routes primary and additional hosts from the active application profile", async () => {

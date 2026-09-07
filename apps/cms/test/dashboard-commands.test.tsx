@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import type { DashboardSnapshot } from "@lantern/db";
+import type { ApplicationLearning, DashboardSnapshot } from "@lantern/db";
 import {
   ApplicationConfigurationSchema,
   OpportunityPlanningSnapshotSchema,
@@ -13,6 +13,7 @@ import {
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
 import { DashboardCommands } from "../src/components/DashboardCommands.js";
+import { OperatorLearning } from "../src/components/OperatorLearning.js";
 
 const refreshMock = vi.fn();
 
@@ -237,6 +238,35 @@ async function renderCommands(value: DashboardSnapshot = snapshot) {
   return { container, root };
 }
 
+function learningForAlpha(
+  planning: ApplicationLearning["opportunityPlanning"] = {
+    policy: null,
+    rankings: [],
+  },
+): ApplicationLearning {
+  return {
+    id: "app-1",
+    name: "Alpha",
+    opportunityPlanning: planning,
+    lifecycle: {
+      experiments: { draft: 0, running: 0, concluded: 0 },
+      latestLearning: null,
+    },
+    productFeedback: [],
+  };
+}
+
+async function renderLearning(learning: ApplicationLearning) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  flushSync(() => {
+    root.render(<OperatorLearning learning={learning} />);
+  });
+  await waitForNextTick();
+  return { container, root };
+}
+
 function changeSelect(element: HTMLSelectElement, value: string) {
   const descriptor = Object.getOwnPropertyDescriptor(
     HTMLSelectElement.prototype,
@@ -370,7 +400,7 @@ describe("DashboardCommands", () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
-    const { container } = await renderCommands();
+    const { container } = await renderLearning(learningForAlpha());
     const submit = container.querySelector<HTMLFormElement>(
       'form[aria-label="Submit product feedback"]',
     )!;
@@ -1385,16 +1415,9 @@ describe("DashboardCommands", () => {
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
     const opportunityId = planningOpportunityId;
-    const planningSnapshot: DashboardSnapshot = {
-      ...snapshot,
-      applications: [
-        {
-          ...snapshot.applications[0]!,
-          opportunityPlanning,
-        },
-      ],
-    };
-    const { container } = await renderCommands(planningSnapshot);
+    const { container } = await renderLearning(
+      learningForAlpha(opportunityPlanning),
+    );
 
     changeInput(
       container.querySelector<HTMLInputElement>(
@@ -1446,11 +1469,9 @@ describe("DashboardCommands", () => {
   });
 
   it("rejects an all-zero ranking policy before sending a command", async () => {
-    const planningSnapshot: DashboardSnapshot = {
-      ...snapshot,
-      applications: [{ ...snapshot.applications[0]!, opportunityPlanning }],
-    };
-    const { container } = await renderCommands(planningSnapshot);
+    const { container } = await renderLearning(
+      learningForAlpha(opportunityPlanning),
+    );
     for (const input of container.querySelectorAll<HTMLInputElement>(
       'input[id^="ranking-weight-"]',
     )) {
@@ -1469,11 +1490,9 @@ describe("DashboardCommands", () => {
   });
 
   it("rejects an out-of-range opportunity assessment before sending a command", async () => {
-    const planningSnapshot: DashboardSnapshot = {
-      ...snapshot,
-      applications: [{ ...snapshot.applications[0]!, opportunityPlanning }],
-    };
-    const { container } = await renderCommands(planningSnapshot);
+    const { container } = await renderLearning(
+      learningForAlpha(opportunityPlanning),
+    );
     changeInput(
       container.querySelector<HTMLInputElement>(
         'input[aria-label="impact for First-week guidance"]',
@@ -1497,16 +1516,9 @@ describe("DashboardCommands", () => {
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
     const opportunityId = planningOpportunityId;
-    const planningSnapshot: DashboardSnapshot = {
-      ...snapshot,
-      applications: [
-        {
-          ...snapshot.applications[0]!,
-          opportunityPlanning,
-        },
-      ],
-    };
-    const { container } = await renderCommands(planningSnapshot);
+    const { container } = await renderLearning(
+      learningForAlpha(opportunityPlanning),
+    );
     const accepted = Array.from(container.querySelectorAll("button")).find(
       (button) => button.textContent?.trim() === "Accepted",
     )!;

@@ -1,0 +1,816 @@
+"use client";
+
+import { useState } from "react";
+import type { FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import type { ApplicationLearning } from "@lantern/db";
+import {
+  DefaultOpportunityRankingWeights,
+  OpportunityRankingEvaluationRequestSchema,
+  OpportunityRankingWeightsSchema,
+  type ApplicationId,
+  type OpportunityDispositionStatus,
+  type OpportunityId,
+  type OpportunityPlanningSnapshot,
+  type OpportunityRankingWeights,
+  type PayloadOperatorCommand,
+  type ProductFeedback,
+  type ProductFeedbackCategory,
+  type ProductFeedbackPlatform,
+  type ProductFeedbackPriority,
+  type ProductFeedbackStatus,
+} from "@lantern/contracts";
+import { submitLanternCommand } from "../lantern-command-endpoint";
+import { Card } from "../operator-ui/card";
+import { EmptyState } from "../operator-ui/empty-state";
+import { Stat } from "../operator-ui/stat";
+import { StatusPill } from "../operator-ui/status-pill";
+
+type FormStatus =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "success"; message: string }
+  | { kind: "error"; message: string };
+
+const rankingWeightLabels: Record<keyof OpportunityRankingWeights, string> = {
+  evidenceQuality: "Evidence quality",
+  impact: "Impact",
+  confidence: "Confidence",
+  effort: "Effort penalty",
+  fit: "Product fit",
+  risk: "Risk penalty",
+  freshness: "Freshness",
+};
+
+const rankingWeightKeys = Object.keys(rankingWeightLabels) as Array<
+  keyof OpportunityRankingWeights
+>;
+
+const fieldClass =
+  "w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60";
+const primaryButtonClass =
+  "rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink disabled:cursor-not-allowed disabled:opacity-60";
+const secondaryButtonClass =
+  "rounded-md border border-lantern-ink/15 bg-white px-3.5 py-2 text-sm font-semibold hover:bg-lantern-moss/5 disabled:cursor-not-allowed disabled:opacity-60";
+
+export function OperatorLearning({
+  learning,
+}: {
+  learning: ApplicationLearning;
+}) {
+  const activeFeedback = learning.productFeedback.filter(
+    (item) => item.lifecycle === "active",
+  );
+
+  return (
+    <main className="space-y-8">
+      <OutcomesSection learning={learning} />
+      <OpportunityPlanningControls learning={learning} />
+      <ProductFeedbackSection
+        applicationId={learning.id}
+        allFeedback={learning.productFeedback}
+        activeFeedback={activeFeedback}
+      />
+    </main>
+  );
+}
+
+function OutcomesSection({ learning }: { learning: ApplicationLearning }) {
+  const { experiments, latestLearning } = learning.lifecycle;
+  return (
+    <section className="space-y-4" aria-labelledby="outcomes-heading">
+      <h2
+        id="outcomes-heading"
+        className="text-xl font-semibold tracking-tight"
+      >
+        Outcomes
+      </h2>
+      <dl className="grid gap-3 sm:grid-cols-3">
+        <Stat label="Draft experiments" value={experiments.draft} />
+        <Stat label="Running experiments" value={experiments.running} />
+        <Stat label="Concluded experiments" value={experiments.concluded} />
+      </dl>
+      <Card>
+        <h3 className="font-semibold">Latest attributable outcome</h3>
+        {latestLearning ? (
+          <div className="mt-3 space-y-2 text-sm leading-6">
+            <p className="font-medium">{latestLearning.experimentTitle}</p>
+            <p className="text-lantern-ink/70">{latestLearning.summary}</p>
+            <StatusPill label={latestLearning.experimentStatus} />
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-lantern-ink/65">
+            No learning recorded.
+          </p>
+        )}
+      </Card>
+      {learning.blockingReviews && learning.blockingReviews.length > 0 ? (
+        <Card>
+          <h3 className="font-semibold">Blocking reviews</h3>
+          <ul className="mt-3 space-y-2 text-sm">
+            {learning.blockingReviews.map((review) => (
+              <li
+                key={review.id}
+                className="flex items-baseline justify-between gap-3"
+              >
+                <span>{review.assetTitle}</span>
+                <StatusPill label={review.verdict} tone="error" />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
+    </section>
+  );
+}
+
+function OpportunityPlanningControls({
+  learning,
+}: {
+  learning: ApplicationLearning;
+}) {
+  const router = useRouter();
+  const initialWeights =
+    learning.opportunityPlanning.policy?.weights ??
+    DefaultOpportunityRankingWeights;
+  const [weights, setWeights] = useState<
+    Record<keyof OpportunityRankingWeights, string>
+  >(
+    Object.fromEntries(
+      Object.entries(initialWeights).map(([key, value]) => [
+        key,
+        String(value),
+      ]),
+    ) as Record<keyof OpportunityRankingWeights, string>,
+  );
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function configure(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const parsed = OpportunityRankingWeightsSchema.safeParse(
+      Object.fromEntries(
+        Object.entries(weights).map(([key, value]) => [key, Number(value)]),
+      ),
+    );
+    if (!parsed.success) {
+      setStatus({
+        kind: "error",
+        message: parsed.error.issues[0]?.message ?? "Invalid weights.",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "opportunity_ranking.policy.configure",
+        applicationId: asApplicationId(learning.id),
+        input: { requestId: crypto.randomUUID(), weights: parsed.data },
+      },
+      setStatus,
+      router.refresh,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <section
+      className="space-y-4"
+      aria-label={`Opportunity planning for ${learning.name}`}
+    >
+      <h2 className="text-xl font-semibold tracking-tight">
+        Opportunity planning
+      </h2>
+      <Card>
+        <p className="text-sm text-lantern-ink/65">
+          {learning.opportunityPlanning.policy
+            ? `Ranking policy v${learning.opportunityPlanning.policy.version}`
+            : "Default ranking policy will be recorded on first evaluation."}
+        </p>
+        <form
+          onSubmit={configure}
+          className="mt-4 space-y-4"
+          aria-label={`Configure ranking policy for ${learning.name}`}
+        >
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {rankingWeightKeys.map((key) => {
+              const id = `ranking-weight-${key}-${learning.id}`;
+              const label = rankingWeightLabels[key] ?? key;
+              return (
+                <div key={key}>
+                  {formLabel(label, id)}
+                  <input
+                    id={id}
+                    aria-label={`${label} weight`}
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    value={weights[key] ?? ""}
+                    onChange={(event) =>
+                      setWeights((current) => ({
+                        ...current,
+                        [key]: event.target.value,
+                      }))
+                    }
+                    disabled={status.kind === "loading"}
+                    required
+                    className={fieldClass}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <button
+            type="submit"
+            className={primaryButtonClass}
+            disabled={status.kind === "loading"}
+          >
+            Save ranking policy
+          </button>
+          <StatusMessage status={status} />
+        </form>
+      </Card>
+      {learning.opportunityPlanning.rankings.length === 0 ? (
+        <EmptyState>No ranked opportunities.</EmptyState>
+      ) : (
+        learning.opportunityPlanning.rankings.map((ranking) => (
+          <OpportunityCard
+            key={ranking.opportunityId}
+            applicationId={learning.id}
+            ranking={ranking}
+          />
+        ))
+      )}
+    </section>
+  );
+}
+
+function OpportunityCard({
+  applicationId,
+  ranking,
+}: {
+  applicationId: string;
+  ranking: OpportunityPlanningSnapshot["rankings"][number];
+}) {
+  const router = useRouter();
+  const [impact, setImpact] = useState("0.5");
+  const [effort, setEffort] = useState("0.5");
+  const [fit, setFit] = useState("0.5");
+  const [reason, setReason] = useState("");
+  const [evaluationStatus, setEvaluationStatus] = useState<FormStatus>({
+    kind: "idle",
+  });
+  const [dispositionStatus, setDispositionStatus] = useState<FormStatus>({
+    kind: "idle",
+  });
+
+  async function evaluate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = OpportunityRankingEvaluationRequestSchema.safeParse({
+      requestId: crypto.randomUUID(),
+      impact: Number(impact),
+      effort: Number(effort),
+      fit: Number(fit),
+    });
+    if (!input.success) {
+      setEvaluationStatus({
+        kind: "error",
+        message:
+          input.error.issues[0]?.message ?? "Assessment values are invalid.",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "opportunity.evaluate",
+        applicationId: asApplicationId(applicationId),
+        opportunityId: asOpportunityId(ranking.opportunityId),
+        input: input.data,
+      },
+      setEvaluationStatus,
+      router.refresh,
+    );
+    if (ok) router.refresh();
+  }
+
+  async function dispose(status: OpportunityDispositionStatus) {
+    if (!reason.trim()) {
+      setDispositionStatus({
+        kind: "error",
+        message: "A decision reason is required.",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "opportunity.disposition.record",
+        applicationId: asApplicationId(applicationId),
+        opportunityId: asOpportunityId(ranking.opportunityId),
+        input: {
+          requestId: crypto.randomUUID(),
+          status,
+          reason: reason.trim(),
+        },
+      },
+      setDispositionStatus,
+      router.refresh,
+    );
+    if (ok) {
+      setReason("");
+      router.refresh();
+    }
+  }
+
+  const evaluation = ranking.evaluation;
+  const disposition = ranking.disposition;
+  return (
+    <Card>
+      <article className="space-y-4">
+        <h3 className="text-lg font-semibold tracking-tight">
+          {ranking.opportunity.topic}
+        </h3>
+        <p className="text-sm leading-6">{ranking.opportunity.whyNow}</p>
+        <p className="text-sm text-lantern-ink/55">
+          Audience: {ranking.opportunity.audience} · Risk:{" "}
+          {ranking.opportunity.risk}
+        </p>
+        <p className="text-sm leading-6">
+          Suggested hypothesis: {ranking.opportunity.suggestedHypothesis}
+        </p>
+        {evaluation ? (
+          <p className="text-sm">
+            Score: {(evaluation.score * 100).toFixed(1)}% · Policy v
+            {evaluation.policyVersion} · Evidence:{" "}
+            {evaluation.evidenceIds.join(", ")}
+          </p>
+        ) : (
+          <p className="text-sm text-lantern-ink/55">Not evaluated yet.</p>
+        )}
+        {disposition ? (
+          <p className="text-sm">
+            Current decision: {disposition.status} — {disposition.reason}
+          </p>
+        ) : (
+          <p className="text-sm text-lantern-ink/55">
+            No operator decision yet.
+          </p>
+        )}
+
+        <form
+          onSubmit={evaluate}
+          className="space-y-4"
+          aria-label={`Evaluate ${ranking.opportunity.topic}`}
+        >
+          <div className="grid gap-3 sm:grid-cols-3">
+            {(["impact", "effort", "fit"] as const).map((dimension) => {
+              const value = { impact, effort, fit }[dimension];
+              const setter = {
+                impact: setImpact,
+                effort: setEffort,
+                fit: setFit,
+              }[dimension];
+              const id = `${dimension}-${ranking.opportunityId}`;
+              const label = dimension[0]!.toUpperCase() + dimension.slice(1);
+              return (
+                <div key={dimension}>
+                  {formLabel(label, id)}
+                  <input
+                    id={id}
+                    aria-label={`${dimension} for ${ranking.opportunity.topic}`}
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.01"
+                    value={value}
+                    onChange={(event) => setter(event.target.value)}
+                    disabled={evaluationStatus.kind === "loading"}
+                    required
+                    className={fieldClass}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <button
+            type="submit"
+            className={primaryButtonClass}
+            disabled={evaluationStatus.kind === "loading"}
+          >
+            Evaluate opportunity
+          </button>
+          <StatusMessage status={evaluationStatus} />
+        </form>
+
+        {formLabel(
+          "Decision reason",
+          `decision-reason-${ranking.opportunityId}`,
+        )}
+        <textarea
+          id={`decision-reason-${ranking.opportunityId}`}
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          disabled={dispositionStatus.kind === "loading"}
+          maxLength={2_000}
+          required
+          className={fieldClass}
+          rows={3}
+        />
+        <div className="flex flex-wrap gap-2">
+          {(["accepted", "rejected", "deferred"] as const).map((status) => (
+            <button
+              key={status}
+              type="button"
+              className={secondaryButtonClass}
+              disabled={dispositionStatus.kind === "loading"}
+              onClick={() => void dispose(status)}
+            >
+              {status[0]!.toUpperCase() + status.slice(1)}
+            </button>
+          ))}
+        </div>
+        <StatusMessage status={dispositionStatus} />
+      </article>
+    </Card>
+  );
+}
+
+function ProductFeedbackSection({
+  applicationId,
+  allFeedback,
+  activeFeedback,
+}: {
+  applicationId: string;
+  allFeedback: readonly ProductFeedback[];
+  activeFeedback: readonly ProductFeedback[];
+}) {
+  const firstActive = activeFeedback[0];
+  return (
+    <section className="space-y-4" aria-labelledby="feedback-heading">
+      <h2
+        id="feedback-heading"
+        className="text-xl font-semibold tracking-tight"
+      >
+        Product feedback
+      </h2>
+      {allFeedback.length === 0 ? (
+        <EmptyState>No product feedback has been recorded.</EmptyState>
+      ) : (
+        <ul className="space-y-3">
+          {activeFeedback.map((item) => (
+            <li key={item.id}>
+              <Card>
+                <article data-feedback-id={item.id} className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusPill label={item.status} />
+                    <StatusPill label={item.priority} />
+                    <span className="text-xs text-lantern-ink/50">
+                      v{item.version}
+                    </span>
+                  </div>
+                  <p className="text-sm leading-6">{item.text}</p>
+                </article>
+              </Card>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ProductFeedbackControls
+        applicationId={applicationId}
+        initialFeedbackId={firstActive?.id ?? ""}
+        initialExpectedVersion={String(firstActive?.version ?? 1)}
+      />
+    </section>
+  );
+}
+
+function ProductFeedbackControls({
+  applicationId,
+  initialFeedbackId,
+  initialExpectedVersion,
+}: {
+  applicationId: string;
+  initialFeedbackId: string;
+  initialExpectedVersion: string;
+}) {
+  const router = useRouter();
+  const [text, setText] = useState("");
+  const [category, setCategory] =
+    useState<ProductFeedbackCategory>("feature_request");
+  const [platform, setPlatform] = useState<ProductFeedbackPlatform | "">("");
+  const [appVersion, setAppVersion] = useState("");
+  const [submitStatus, setSubmitStatus] = useState<FormStatus>({
+    kind: "idle",
+  });
+  const [feedbackId, setFeedbackId] = useState(initialFeedbackId);
+  const [expectedVersion, setExpectedVersion] = useState(
+    initialExpectedVersion,
+  );
+  const [triageStatus, setTriageStatus] =
+    useState<ProductFeedbackStatus>("considering");
+  const [priority, setPriority] = useState<ProductFeedbackPriority>("normal");
+  const [reason, setReason] = useState("");
+  const [triageResult, setTriageResult] = useState<FormStatus>({
+    kind: "idle",
+  });
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const ok = await executeCommand(
+      {
+        type: "product_feedback.submit",
+        applicationId: asApplicationId(applicationId),
+        input: {
+          requestId: crypto.randomUUID(),
+          text: text.trim(),
+          category,
+          platform: platform || null,
+          locale: null,
+          appVersion: appVersion.trim() || null,
+          occurredAt: new Date().toISOString(),
+        },
+      },
+      setSubmitStatus,
+      router.refresh,
+    );
+    if (ok) {
+      setText("");
+      setAppVersion("");
+      router.refresh();
+    }
+  }
+
+  async function triage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const ok = await executeCommand(
+      {
+        type: "product_feedback.triage",
+        applicationId: asApplicationId(applicationId),
+        feedbackId: feedbackId.trim(),
+        input: {
+          requestId: crypto.randomUUID(),
+          expectedVersion: Number(expectedVersion),
+          status: triageStatus,
+          priority,
+          reason: reason.trim(),
+        },
+      },
+      setTriageResult,
+      router.refresh,
+    );
+    if (ok) {
+      setReason("");
+      router.refresh();
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <form
+          onSubmit={submit}
+          className="space-y-4"
+          aria-label="Submit product feedback"
+        >
+          <strong>Product feedback intake</strong>
+          <p className="text-sm leading-6 text-lantern-ink/65">
+            Records identity-free input as redacted, untrusted, immutable
+            customer-voice evidence.
+          </p>
+          {formLabel("Feedback", `product-feedback-text-${applicationId}`)}
+          <textarea
+            id={`product-feedback-text-${applicationId}`}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            maxLength={20_000}
+            required
+            className={fieldClass}
+            rows={4}
+          />
+          {formLabel("Category", `product-feedback-category-${applicationId}`)}
+          <select
+            id={`product-feedback-category-${applicationId}`}
+            value={category}
+            onChange={(event) =>
+              setCategory(event.target.value as ProductFeedbackCategory)
+            }
+            className={fieldClass}
+          >
+            <option value="feature_request">Feature request</option>
+            <option value="bug_report">Bug report</option>
+            <option value="usability">Usability</option>
+            <option value="content">Content</option>
+            <option value="other">Other</option>
+          </select>
+          {formLabel("Platform", `product-feedback-platform-${applicationId}`)}
+          <select
+            id={`product-feedback-platform-${applicationId}`}
+            value={platform}
+            onChange={(event) =>
+              setPlatform(event.target.value as ProductFeedbackPlatform | "")
+            }
+            className={fieldClass}
+          >
+            <option value="">Not specified</option>
+            <option value="ios">iOS</option>
+            <option value="android">Android</option>
+            <option value="web">Web</option>
+            <option value="other">Other</option>
+          </select>
+          {formLabel(
+            "App version (optional)",
+            `product-feedback-version-${applicationId}`,
+          )}
+          <input
+            id={`product-feedback-version-${applicationId}`}
+            value={appVersion}
+            onChange={(event) => setAppVersion(event.target.value)}
+            maxLength={100}
+            className={fieldClass}
+          />
+          <button
+            type="submit"
+            className={primaryButtonClass}
+            disabled={submitStatus.kind === "loading"}
+          >
+            Record feedback
+          </button>
+          <StatusMessage status={submitStatus} />
+        </form>
+      </Card>
+      <Card>
+        <form
+          onSubmit={triage}
+          className="space-y-4"
+          aria-label="Triage product feedback"
+        >
+          <strong>Triage product feedback</strong>
+          {formLabel("Feedback ID", `product-feedback-id-${applicationId}`)}
+          <input
+            id={`product-feedback-id-${applicationId}`}
+            value={feedbackId}
+            onChange={(event) => setFeedbackId(event.target.value)}
+            required
+            className={fieldClass}
+          />
+          {formLabel(
+            "Expected version",
+            `product-feedback-expected-version-${applicationId}`,
+          )}
+          <input
+            id={`product-feedback-expected-version-${applicationId}`}
+            type="number"
+            min="1"
+            value={expectedVersion}
+            onChange={(event) => setExpectedVersion(event.target.value)}
+            required
+            className={fieldClass}
+          />
+          {formLabel("Status", `product-feedback-status-${applicationId}`)}
+          <select
+            id={`product-feedback-status-${applicationId}`}
+            value={triageStatus}
+            onChange={(event) =>
+              setTriageStatus(event.target.value as ProductFeedbackStatus)
+            }
+            className={fieldClass}
+          >
+            <option value="new">New</option>
+            <option value="considering">Considering</option>
+            <option value="planned">Planned</option>
+            <option value="resolved">Resolved</option>
+            <option value="dismissed">Dismissed</option>
+          </select>
+          {formLabel("Priority", `product-feedback-priority-${applicationId}`)}
+          <select
+            id={`product-feedback-priority-${applicationId}`}
+            value={priority}
+            onChange={(event) =>
+              setPriority(event.target.value as ProductFeedbackPriority)
+            }
+            className={fieldClass}
+          >
+            <option value="low">Low</option>
+            <option value="normal">Normal</option>
+            <option value="high">High</option>
+            <option value="urgent">Urgent</option>
+          </select>
+          {formLabel(
+            "Reason",
+            `product-feedback-triage-reason-${applicationId}`,
+          )}
+          <textarea
+            id={`product-feedback-triage-reason-${applicationId}`}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            maxLength={2_000}
+            required
+            className={fieldClass}
+            rows={3}
+          />
+          <button
+            type="submit"
+            className={primaryButtonClass}
+            disabled={triageResult.kind === "loading"}
+          >
+            Update triage
+          </button>
+          <StatusMessage status={triageResult} />
+        </form>
+      </Card>
+    </div>
+  );
+}
+
+function StatusMessage({ status }: { status: FormStatus }) {
+  return (
+    <p role="status" aria-live="polite" className="text-sm text-lantern-ink/65">
+      {status.kind === "success" || status.kind === "error"
+        ? status.message
+        : ""}
+    </p>
+  );
+}
+
+function formLabel(label: string, controlName: string) {
+  return (
+    <label
+      htmlFor={controlName}
+      className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-lantern-ink/55"
+    >
+      {label}
+    </label>
+  );
+}
+
+function asApplicationId(value: string): ApplicationId {
+  return value as ApplicationId;
+}
+
+function asOpportunityId(value: string): OpportunityId {
+  return value as OpportunityId;
+}
+
+async function executeCommand(
+  command: PayloadOperatorCommand,
+  setStatus: (status: FormStatus) => void,
+  onConflict: () => void,
+): Promise<boolean> {
+  setStatus({ kind: "loading" });
+  let response: Response;
+  try {
+    response = await submitLanternCommand(command);
+  } catch (error) {
+    setStatus({
+      kind: "error",
+      message:
+        error instanceof Error
+          ? error.message
+          : "Failed to submit command. Try again.",
+    });
+    return false;
+  }
+
+  if (response.status === 409) {
+    setStatus({ kind: "error", message: "State changed — refresh" });
+    onConflict();
+    return false;
+  }
+
+  if (!response.ok) {
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    setStatus({
+      kind: "error",
+      message: messageFromResponseBody(response.status, body),
+    });
+    return false;
+  }
+  setStatus({ kind: "success", message: "Command submitted successfully." });
+  return true;
+}
+
+function messageFromResponseBody(status: number, body: unknown): string {
+  if (typeof body === "object" && body !== null) {
+    const record = body as Record<string, unknown>;
+    const readiness = record.readiness;
+    if (typeof readiness === "object" && readiness !== null) {
+      const issues = (readiness as { issues?: unknown }).issues;
+      if (Array.isArray(issues)) {
+        const details = issues
+          .map((issue) =>
+            typeof issue === "object" && issue !== null
+              ? String((issue as { message?: unknown }).message ?? "")
+              : "",
+          )
+          .filter(Boolean)
+          .join("; ");
+        if (details) return details;
+      }
+    }
+    if (typeof record.message === "string") return record.message;
+    if (typeof record.error === "string") return record.error;
+  }
+  return `Command failed with status ${status}`;
+}

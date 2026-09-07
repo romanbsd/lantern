@@ -1,0 +1,496 @@
+/// <reference lib="dom" />
+
+// @vitest-environment jsdom
+
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ApplicationLearning, ApplicationOverview } from "@lantern/db";
+import {
+  OpportunityPlanningSnapshotSchema,
+  ProductFeedbackSchema,
+  type ProductFeedback,
+} from "@lantern/contracts";
+import { OperatorLearning } from "../src/components/OperatorLearning.js";
+import { OperatorOverview } from "../src/components/OperatorOverview.js";
+import LearningPage from "../src/app/(operator)/applications/[applicationId]/learning/page.js";
+import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
+
+const { applicationLearning, requireOperatorUser, refresh, notFound } =
+  vi.hoisted(() => ({
+    applicationLearning: vi.fn(),
+    requireOperatorUser: vi.fn(),
+    refresh: vi.fn(),
+    notFound: vi.fn(() => {
+      throw new Error("NEXT_NOT_FOUND");
+    }),
+  }));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh }),
+  notFound,
+}));
+vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
+vi.mock("../src/lantern-dashboard-store.js", () => ({
+  getLanternDashboardStore: () => ({ applicationLearning }),
+}));
+vi.mock("../src/lantern-command-endpoint.js", () => ({
+  submitLanternCommand: vi.fn(),
+}));
+
+const applicationId = "11111111-1111-4111-8111-111111111111";
+const opportunityId = "11111111-2222-4222-8222-222222222222";
+const activeFeedbackId = "33333333-3333-4333-8333-333333333333";
+const redactedFeedbackId = "44444444-4444-4444-8444-444444444444";
+
+const opportunityPlanning = OpportunityPlanningSnapshotSchema.parse({
+  policy: null,
+  rankings: [
+    {
+      opportunityId,
+      opportunity: {
+        id: opportunityId,
+        applicationId,
+        observedAt: "2026-09-05T08:00:00.000Z",
+        observationIds: ["22222222-2222-4222-8222-222222222222"],
+        audience: "Curious beginners",
+        topic: "First-week guidance",
+        whyNow: "Recent reviews show early confusion.",
+        productConnection: "Improves onboarding.",
+        suggestedHypothesis: "A guided week improves activation.",
+        estimatedHalfLifeDays: 30,
+        confidence: 0.8,
+        risk: "low",
+      },
+      evaluation: null,
+      disposition: null,
+    },
+  ],
+});
+
+const emptyLearning: ApplicationLearning = {
+  id: applicationId,
+  name: "Spore",
+  opportunityPlanning: { policy: null, rankings: [] },
+  lifecycle: {
+    experiments: { draft: 0, running: 0, concluded: 0 },
+    latestLearning: null,
+  },
+  productFeedback: [],
+};
+
+const populatedLearning: ApplicationLearning = {
+  id: applicationId,
+  name: "Spore",
+  opportunityPlanning: OpportunityPlanningSnapshotSchema.parse({
+    policy: {
+      applicationId,
+      version: 2,
+      weights: {
+        evidenceQuality: 2,
+        impact: 3,
+        confidence: 2,
+        effort: 1,
+        fit: 2,
+        risk: 2,
+        freshness: 1,
+      },
+      createdAt: "2026-09-05T08:00:00.000Z",
+      createdBy: "payload-user:7",
+    },
+    rankings: [
+      {
+        opportunityId,
+        opportunity: {
+          id: opportunityId,
+          applicationId,
+          observedAt: "2026-09-05T08:00:00.000Z",
+          observationIds: ["22222222-2222-4222-8222-222222222222"],
+          audience: "Curious beginners",
+          topic: "First-week guidance",
+          whyNow: "Recent reviews show early confusion.",
+          productConnection: "Improves onboarding.",
+          suggestedHypothesis: "A guided week improves activation.",
+          estimatedHalfLifeDays: 30,
+          confidence: 0.8,
+          risk: "low",
+        },
+        evaluation: {
+          id: "77777777-7777-4777-8777-777777777777",
+          applicationId,
+          opportunityId,
+          policyVersion: 2,
+          dimensions: {
+            evidenceQuality: 0.8,
+            impact: 0.9,
+            confidence: 0.7,
+            effort: 0.4,
+            fit: 0.8,
+            risk: 0.2,
+            freshness: 0.9,
+          },
+          weights: {
+            evidenceQuality: 2,
+            impact: 3,
+            confidence: 2,
+            effort: 1,
+            fit: 2,
+            risk: 2,
+            freshness: 1,
+          },
+          score: 0.82,
+          observationIds: ["22222222-2222-4222-8222-222222222222"],
+          evidenceIds: ["55555555-5555-4555-8555-555555555555"],
+          evaluatedAt: "2026-09-06T10:00:00.000Z",
+          evaluatedBy: "payload-user:7",
+          requestId: "88888888-8888-4888-8888-888888888888",
+        },
+        disposition: {
+          id: "99999999-9999-4999-8999-999999999999",
+          applicationId,
+          opportunityId,
+          status: "accepted",
+          reason: "Evidence is strong enough for hypothesis design.",
+          actorId: "payload-user:7",
+          requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          decidedAt: "2026-09-06T11:00:00.000Z",
+        },
+      },
+    ],
+  }),
+  lifecycle: {
+    experiments: { draft: 1, running: 2, concluded: 3 },
+    latestLearning: {
+      experimentTitle: "Short onboarding",
+      experimentStatus: "won",
+      summary: "Activation improved without harming retention.",
+    },
+  },
+  productFeedback: [],
+  blockingReviews: [
+    {
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      assetTitle: "Onboarding hero",
+      verdict: "failed",
+    },
+  ],
+};
+
+const draftOverview = {
+  id: applicationId,
+  name: "Spore",
+  slug: "spore",
+  onboardingState: "draft",
+  controls: {
+    modelActionsEnabled: true,
+    externalActionsEnabled: false,
+    publishingEnabled: false,
+  },
+  monthlyLimitMicros: "10000000",
+  spentMicros: "0",
+  reservedMicros: "0",
+  readiness: {
+    activation: { target: "activation" as const, ready: false, issues: [] },
+    pagespeed: {
+      target: "evidence.collect.pagespeed" as const,
+      ready: false,
+      issues: [],
+    },
+  },
+  latestLearning: null,
+  topOpportunities: [],
+  nextDecision: null,
+  support: {
+    staleOrFailedCollections: 0,
+    unreadyDeliverables: 0,
+    listingSummary: null,
+    untriagedFeedback: 0,
+    collections: [],
+  },
+} satisfies ApplicationOverview;
+
+const emptyChartWindow = {
+  applicationId,
+  range: {
+    start: "2026-08-10T00:00:00.000Z",
+    end: "2026-09-07T00:00:00.000Z",
+    timezone: "UTC",
+  },
+  spend: null,
+  metrics: [],
+  collectors: [],
+};
+
+function feedback(
+  overrides: Partial<ProductFeedback> &
+    Pick<ProductFeedback, "id" | "lifecycle">,
+): ProductFeedback {
+  return ProductFeedbackSchema.parse({
+    applicationId,
+    currentEvidenceId: "55555555-5555-4555-8555-555555555555",
+    category: "feature_request",
+    platform: "ios",
+    locale: null,
+    appVersion: "2.4.0",
+    status: "new",
+    priority: "normal",
+    version: 1,
+    triageReason: null,
+    submittedBy: "payload-user:7",
+    occurredAt: "2026-09-06T10:00:00.000Z",
+    createdAt: "2026-09-06T10:00:00.000Z",
+    updatedAt: "2026-09-06T10:00:00.000Z",
+    text: "Please add calendar export",
+    redactions: {},
+    ...overrides,
+  });
+}
+
+describe("OperatorLearning", () => {
+  beforeEach(() => {
+    applicationLearning.mockReset();
+    requireOperatorUser.mockReset();
+    refresh.mockReset();
+    notFound.mockClear();
+    vi.mocked(submitLanternCommand).mockReset();
+  });
+
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it("puts ranking weight inputs on Learning and not on Overview", () => {
+    const learningHtml = renderToStaticMarkup(
+      <OperatorLearning learning={{ ...emptyLearning, opportunityPlanning }} />,
+    );
+    const overviewHtml = renderToStaticMarkup(
+      <OperatorOverview
+        overview={draftOverview}
+        chartWindow={emptyChartWindow}
+      />,
+    );
+
+    expect(learningHtml).toMatch(/input[^>]*id="ranking-weight-/);
+    expect(overviewHtml).not.toMatch(/ranking-weight-/);
+    expect(overviewHtml).not.toContain("Save ranking policy");
+  });
+
+  it("uses the empty ranking and feedback copy", () => {
+    const html = renderToStaticMarkup(
+      <OperatorLearning learning={emptyLearning} />,
+    );
+
+    expect(html).toContain("No ranked opportunities.");
+    expect(html).toContain("No product feedback has been recorded.");
+  });
+
+  it("renders outcomes, policy version, and blocking reviews when they exist", () => {
+    const html = renderToStaticMarkup(
+      <OperatorLearning learning={populatedLearning} />,
+    );
+
+    expect(html).toContain("Activation improved without harming retention.");
+    expect(html).toContain("Ranking policy v2");
+    expect(html).toContain("Score: 82.0%");
+    expect(html).toContain("Current decision: accepted");
+    expect(html).toContain("Onboarding hero");
+    expect(html).toContain("failed");
+    expect(html).not.toContain("No ranked opportunities.");
+  });
+
+  it("shows a command error without refreshing on non-conflict failures", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json(
+        { readiness: { issues: [{ message: "Missing ranking evidence" }] } },
+        { status: 422 },
+      ),
+    );
+    const { container, root } = renderLearning(emptyLearning);
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[aria-label="Configure ranking policy for Spore"]',
+      )!,
+    );
+
+    expect(container.textContent).toContain("Missing ranking evidence");
+    expect(refresh).not.toHaveBeenCalled();
+    root.unmount();
+  });
+
+  it("keeps the operator message when a command is rejected by the network", async () => {
+    vi.mocked(submitLanternCommand).mockRejectedValue(
+      new Error("network request failed"),
+    );
+    const { container, root } = renderLearning(emptyLearning);
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[aria-label="Configure ranking policy for Spore"]',
+      )!,
+    );
+
+    expect(container.textContent).toContain("network request failed");
+    expect(refresh).not.toHaveBeenCalled();
+    root.unmount();
+  });
+
+  it("falls back to the HTTP status when the error body cannot be parsed", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response("nope", { status: 500 }),
+    );
+    const { container, root } = renderLearning(emptyLearning);
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[aria-label="Configure ranking policy for Spore"]',
+      )!,
+    );
+
+    expect(container.textContent).toContain("Command failed with status 500");
+    root.unmount();
+  });
+
+  it("surfaces the command error string when the body has no readiness issues", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      Response.json({ message: "blocked by policy" }, { status: 403 }),
+    );
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      Response.json({ error: "denied" }, { status: 500 }),
+    );
+    const { container, root } = renderLearning(emptyLearning);
+    const form = container.querySelector<HTMLFormElement>(
+      'form[aria-label="Configure ranking policy for Spore"]',
+    )!;
+    await submitForm(form);
+    expect(container.textContent).toContain("blocked by policy");
+    await submitForm(form);
+    expect(container.textContent).toContain("denied");
+    root.unmount();
+  });
+
+  it("does not render redacted or deleted rows as triage targets", () => {
+    const html = renderToStaticMarkup(
+      <OperatorLearning
+        learning={{
+          ...emptyLearning,
+          productFeedback: [
+            feedback({
+              id: activeFeedbackId,
+              lifecycle: "active",
+              text: "Please add calendar export",
+            }),
+            feedback({
+              id: redactedFeedbackId,
+              lifecycle: "redacted",
+              text: null,
+            }),
+            feedback({
+              id: "66666666-6666-4666-8666-666666666666",
+              lifecycle: "deleted",
+              text: null,
+            }),
+          ],
+        }}
+      />,
+    );
+
+    expect(html).toContain("Please add calendar export");
+    expect(html).toContain(`data-feedback-id="${activeFeedbackId}"`);
+    expect(html).not.toContain(`data-feedback-id="${redactedFeedbackId}"`);
+    expect(html).not.toContain(
+      'data-feedback-id="66666666-6666-4666-8666-666666666666"',
+    );
+  });
+
+  it("reuses expectedVersion and shows State changed — refresh on stale triage", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ error: "conflict" }, { status: 409 }),
+    );
+    const { container, root } = renderLearning({
+      ...emptyLearning,
+      productFeedback: [
+        feedback({ id: activeFeedbackId, lifecycle: "active", version: 3 }),
+      ],
+    });
+    const reason = container.querySelector<HTMLTextAreaElement>(
+      `#product-feedback-triage-reason-${applicationId}`,
+    )!;
+    changeInput(reason, "Validated need");
+    await submitForm(
+      container.querySelector<HTMLFormElement>(
+        'form[aria-label="Triage product feedback"]',
+      )!,
+    );
+
+    expect(submitLanternCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "product_feedback.triage",
+        feedbackId: activeFeedbackId,
+        input: expect.objectContaining({ expectedVersion: 3 }),
+      }),
+    );
+    expect(container.textContent).toContain("State changed — refresh");
+    expect(refresh).toHaveBeenCalled();
+    root.unmount();
+  });
+
+  it("authenticates and reads applicationLearning for the production page", async () => {
+    applicationLearning.mockResolvedValue(emptyLearning);
+
+    const page = await LearningPage({
+      params: Promise.resolve({ applicationId }),
+    });
+    const html = renderToStaticMarkup(page);
+
+    expect(requireOperatorUser).toHaveBeenCalledWith(
+      `/applications/${applicationId}/learning`,
+    );
+    expect(applicationLearning).toHaveBeenCalledWith(applicationId);
+    expect(html).toContain("No ranked opportunities.");
+  });
+
+  it("returns a scoped 404 when the application does not exist", async () => {
+    applicationLearning.mockResolvedValue(null);
+
+    await expect(
+      LearningPage({ params: Promise.resolve({ applicationId }) }),
+    ).rejects.toThrow("NEXT_NOT_FOUND");
+    expect(notFound).toHaveBeenCalled();
+  });
+
+  it("does not read learning when authentication rejects", async () => {
+    requireOperatorUser.mockRejectedValue(new Error("redirect"));
+
+    await expect(
+      LearningPage({ params: Promise.resolve({ applicationId }) }),
+    ).rejects.toThrow("redirect");
+    expect(applicationLearning).not.toHaveBeenCalled();
+  });
+});
+
+function renderLearning(learning: ApplicationLearning) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  flushSync(() => root.render(<OperatorLearning learning={learning} />));
+  return { container, root };
+}
+
+function changeInput(
+  element: HTMLInputElement | HTMLTextAreaElement,
+  value: string,
+) {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    element instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype,
+    "value",
+  );
+  descriptor?.set?.call(element, value);
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+  element.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function submitForm(form: HTMLFormElement) {
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
