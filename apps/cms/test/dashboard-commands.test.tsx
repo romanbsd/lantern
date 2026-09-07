@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import type {
   ApplicationLearning,
   ApplicationMeasurement,
+  ApplicationSetup,
   DashboardSnapshot,
 } from "@lantern/db";
 import {
@@ -19,6 +20,7 @@ import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
 import { DashboardCommands } from "../src/components/DashboardCommands.js";
 import { OperatorLearning } from "../src/components/OperatorLearning.js";
 import { OperatorMeasurement } from "../src/components/OperatorMeasurement.js";
+import { OperatorSetup } from "../src/components/OperatorSetup.js";
 
 const refreshMock = vi.fn();
 
@@ -311,6 +313,44 @@ async function renderMeasurement(measurement: ApplicationMeasurement) {
   return { container, root };
 }
 
+function setupForAlpha(
+  overrides: Partial<ApplicationSetup> = {},
+): ApplicationSetup {
+  const application = snapshot.applications[0]!;
+  return {
+    id: application.id,
+    name: application.name,
+    slug: application.slug,
+    status: application.status,
+    onboardingState: application.onboardingState,
+    configuration: application.configuration,
+    controls: application.controls,
+    monthlyLimitMicros: application.monthlyLimitMicros,
+    readiness: { activation: application.readiness.activation },
+    integrationConnections: application.integrationConnections,
+    schedules: application.schedules,
+    ...overrides,
+  };
+}
+
+async function renderSetup(value: ApplicationSetup = setupForAlpha()) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  flushSync(() => {
+    root.render(<OperatorSetup setup={value} />);
+  });
+  await waitForNextTick();
+  return { container, root };
+}
+
+function confirmNamed(container: HTMLElement, name: string) {
+  const input = container.querySelector<HTMLInputElement>(
+    `input[name="${name}"]`,
+  )!;
+  input.click();
+}
+
 function changeSelect(element: HTMLSelectElement, value: string) {
   const descriptor = Object.getOwnPropertyDescriptor(
     HTMLSelectElement.prototype,
@@ -383,7 +423,7 @@ describe("DashboardCommands", () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
-    const { container } = await renderCommands();
+    const { container } = await renderSetup();
     const button = container.querySelector<HTMLButtonElement>(
       '[data-command="install-opportunity-review-app-1"]',
     );
@@ -402,7 +442,7 @@ describe("DashboardCommands", () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
-    const { container } = await renderCommands();
+    const { container } = await renderSetup();
     const form = container.querySelector<HTMLFormElement>(
       'form[aria-label="Apply customer voice privacy request"]',
     )!;
@@ -422,6 +462,7 @@ describe("DashboardCommands", () => {
       )!,
       "Customer requested deletion",
     );
+    confirmNamed(container, "confirm-privacy");
     await submitForm(form);
     await waitForCommandCall();
 
@@ -544,7 +585,7 @@ describe("DashboardCommands", () => {
         { status: 404 },
       ),
     );
-    const { container } = await renderCommands();
+    const { container } = await renderSetup();
     const form = container.querySelector<HTMLFormElement>(
       'form[aria-label="Apply customer voice privacy request"]',
     )!;
@@ -558,6 +599,7 @@ describe("DashboardCommands", () => {
       )!,
       "Customer requested suppression",
     );
+    confirmNamed(container, "confirm-privacy");
     await submitForm(form);
     await waitForCommandCall();
 
@@ -575,7 +617,7 @@ describe("DashboardCommands", () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
-    const { container } = await renderCommands();
+    const { container } = await renderSetup();
     const form = container.querySelector<HTMLFormElement>(
       'form[aria-label="Record competitor source claim"]',
     )!;
@@ -632,31 +674,24 @@ describe("DashboardCommands", () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
-    const scheduledSnapshot: DashboardSnapshot = {
-      ...snapshot,
-      applications: snapshot.applications.map((application, index) =>
-        index === 0
-          ? {
-              ...application,
-              schedules: [
-                {
-                  id: "71717171-7171-4717-8717-717171717171",
-                  name: "Daily research",
-                  capability: "marketing.research",
-                  cronExpression: "0 9 * * *",
-                  timezone: "UTC",
-                  enabled: true,
-                  version: 3,
-                  nextRunAt: "2026-09-05T09:00:00.000Z",
-                  lastRunId: null,
-                  skippedOccurrences: "0",
-                },
-              ],
-            }
-          : application,
-      ),
-    };
-    const { container } = await renderCommands(scheduledSnapshot);
+    const { container } = await renderSetup(
+      setupForAlpha({
+        schedules: [
+          {
+            id: "71717171-7171-4717-8717-717171717171",
+            name: "Daily research",
+            capability: "marketing.research",
+            cronExpression: "0 9 * * *",
+            timezone: "UTC",
+            enabled: true,
+            version: 3,
+            nextRunAt: "2026-09-05T09:00:00.000Z",
+            lastRunId: null,
+            skippedOccurrences: "0",
+          },
+        ],
+      }),
+    );
     const scheduleSection = container.querySelector<HTMLElement>(
       'section[aria-label="Application schedules"]',
     )!;
@@ -1510,7 +1545,7 @@ describe("DashboardCommands", () => {
       }),
     );
 
-    const { container } = await renderCommands();
+    const { container } = await renderSetup();
     const budgetInput = container.querySelector<HTMLInputElement>(
       'input[name="command-budget-app-1"]',
     )!;
@@ -1536,7 +1571,7 @@ describe("DashboardCommands", () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
-    const { container } = await renderCommands();
+    const { container } = await renderSetup();
     const profile = container.querySelector<HTMLTextAreaElement>(
       'textarea[name="command-configuration-app-1"]',
     )!;
@@ -1571,7 +1606,7 @@ describe("DashboardCommands", () => {
       }),
     );
 
-    const { container } = await renderCommands();
+    const { container } = await renderSetup();
     const modelCheckbox = container.querySelector<HTMLInputElement>(
       'input[name="command-control-model-app-1"]',
     )!;
@@ -1584,6 +1619,7 @@ describe("DashboardCommands", () => {
     await clickButton(modelCheckbox);
     await clickButton(externalCheckbox);
     await clickButton(publishingCheckbox);
+    confirmNamed(container, "confirm-controls");
     await submitForm(
       container.querySelector<HTMLFormElement>(
         'form[data-section="command-controls-app-1"]',
@@ -1609,7 +1645,7 @@ describe("DashboardCommands", () => {
     vi.mocked(submitLanternCommand).mockResolvedValue(
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
-    const { container } = await renderCommands();
+    const { container } = await renderSetup();
     const pause = container.querySelector<HTMLButtonElement>(
       'button[data-command="pause-app-1"]',
     )!;
@@ -1831,7 +1867,7 @@ describe("DashboardCommands", () => {
       }),
     );
 
-    const { container } = await renderCommands();
+    const { container } = await renderSetup();
     const budgetInput = container.querySelector<HTMLInputElement>(
       'input[name="command-budget-app-1"]',
     )!;

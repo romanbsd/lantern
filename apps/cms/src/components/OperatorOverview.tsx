@@ -88,7 +88,7 @@ function EmptyDraftCallout({ overview }: { overview: ApplicationOverview }) {
         </ul>
       ) : null}
       <Link
-        href="./setup"
+        href="./setup?section=profile"
         className="mt-5 inline-flex rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink"
       >
         Finish Setup

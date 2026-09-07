@@ -365,6 +365,22 @@ export type ApplicationMeasurement = {
   integrationConnections: DashboardApplication["integrationConnections"];
 };
 
+export type ApplicationSetup = {
+  id: string;
+  name: string;
+  slug: string;
+  status: DashboardApplication["status"];
+  onboardingState: DashboardApplication["onboardingState"];
+  configuration: DashboardApplication["configuration"];
+  controls: DashboardApplication["controls"];
+  monthlyLimitMicros: string;
+  readiness: {
+    activation: DashboardApplication["readiness"]["activation"];
+  };
+  integrationConnections: DashboardApplication["integrationConnections"];
+  schedules: DashboardApplication["schedules"];
+};
+
 type OverviewIdentityRow = {
   id: string;
   slug: string;
@@ -403,6 +419,32 @@ type MeasurementConnectionRow = {
   enabled: boolean;
   health_status: string;
   last_checked_at: Date | string | null;
+};
+
+type SetupIdentityRow = {
+  id: string;
+  slug: string;
+  name: string;
+  status: DashboardApplication["status"];
+  configuration: unknown;
+  monthly_limit_micros: string;
+  model_actions_enabled: boolean;
+  external_actions_enabled: boolean;
+  publishing_enabled: boolean;
+  company_id: string;
+};
+
+type SetupScheduleRow = {
+  id: string;
+  name: string;
+  capability: string | null;
+  cron_expression: string;
+  timezone: string;
+  enabled: boolean;
+  version: number;
+  next_run_at: Date | string;
+  last_run_id: string | null;
+  skipped_occurrences: string;
 };
 
 type ApplicationRow = {
@@ -1211,6 +1253,86 @@ export class PostgresDashboardStore {
       name: identity.name,
       collections: collectionRows.map(mapMeasurementCollection),
       integrationConnections: connectionRows.map(mapMeasurementConnection),
+    };
+  }
+
+  async applicationSetup(
+    rawApplicationId: string,
+  ): Promise<ApplicationSetup | null> {
+    const applicationId = rawApplicationId.trim();
+    if (!applicationId) throw new Error("applicationId is required");
+
+    const identityRows = await this.sql<SetupIdentityRow[]>`
+      SELECT app.id::text, app.slug, app.name, app.status,
+             configuration.configuration,
+             app.default_monthly_budget_micros::text AS monthly_limit_micros,
+             controls.model_actions_enabled,
+             controls.external_actions_enabled,
+             controls.publishing_enabled,
+             app.company_id::text
+        FROM applications app
+        JOIN application_controls controls ON controls.application_id = app.id
+        JOIN application_configurations configuration
+          ON configuration.application_id = app.id
+       WHERE app.id = ${applicationId}
+       LIMIT 1
+    `;
+    const identity = identityRows[0];
+    if (!identity) return null;
+
+    const [connectionRows, scheduleRows] = await Promise.all([
+      this.sql<MeasurementConnectionRow[]>`
+        SELECT connection.id::text, connection.scope, connection.provider,
+               connection.display_name, connection.account_identity,
+               connection.secret_ref, connection.enabled,
+               connection.health_status, connection.last_checked_at
+          FROM integration_connections connection
+         WHERE connection.company_id = ${identity.company_id}
+           AND (connection.application_id = ${applicationId}
+                OR connection.scope = 'portfolio')
+         ORDER BY connection.scope, connection.provider
+         LIMIT 100
+      `,
+      this.sql<SetupScheduleRow[]>`
+        SELECT schedule.id::text, schedule.name,
+               schedule.template ->> 'capability' AS capability,
+               schedule.cron_expression, schedule.timezone, schedule.enabled,
+               schedule.version, schedule.next_run_at,
+               schedule.last_run_id::text,
+               schedule.skipped_occurrences::text
+          FROM run_schedules schedule
+         WHERE schedule.application_id = ${applicationId}
+         ORDER BY schedule.name, schedule.id
+         LIMIT 100
+      `,
+    ]);
+
+    const configuration = ApplicationConfigurationSchema.parse(
+      identity.configuration,
+    );
+    const activation = evaluateApplicationReadiness(
+      configuration,
+      "activation",
+    );
+    return {
+      id: identity.id,
+      name: identity.name,
+      slug: identity.slug,
+      status: identity.status,
+      onboardingState: applicationOnboardingState(
+        identity.status,
+        activation.ready,
+      ),
+      configuration,
+      controls: {
+        modelActionsEnabled: identity.model_actions_enabled,
+        externalActionsEnabled: identity.external_actions_enabled,
+        publishingEnabled: identity.publishing_enabled,
+      },
+      monthlyLimitMicros: identity.monthly_limit_micros,
+      readiness: { activation },
+      integrationConnections: connectionRows.map(mapMeasurementConnection),
+      schedules: scheduleRows.map(mapSetupSchedule),
     };
   }
 
@@ -2227,6 +2349,23 @@ function mapMeasurementConnection(
     enabled: row.enabled,
     healthStatus: row.health_status,
     lastCheckedAt: isoTimestamp(row.last_checked_at),
+  };
+}
+
+function mapSetupSchedule(
+  row: SetupScheduleRow,
+): DashboardApplication["schedules"][number] {
+  return {
+    id: row.id,
+    name: row.name,
+    capability: row.capability ?? "",
+    cronExpression: row.cron_expression,
+    timezone: row.timezone,
+    enabled: row.enabled,
+    version: row.version,
+    nextRunAt: requiredIso(row.next_run_at),
+    lastRunId: row.last_run_id,
+    skippedOccurrences: row.skipped_occurrences,
   };
 }
 

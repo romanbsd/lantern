@@ -106,7 +106,7 @@ describe("deriveAttention", () => {
       `/applications/${applicationId}/listing`,
     );
     expect(items.find((item) => item.kind === "ready_to_activate")?.href).toBe(
-      `/applications/${applicationId}/setup`,
+      `/applications/${applicationId}/setup?section=profile`,
     );
     expect(items.find((item) => item.kind === "product_feedback")?.href).toBe(
       `/applications/${applicationId}/learning`,

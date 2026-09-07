@@ -1,0 +1,1242 @@
+"use client";
+
+import { useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import type { ApplicationSetup } from "@lantern/db";
+import {
+  ApplicationConfigurationSchema,
+  appleAnalyticsReadScope,
+  appleAppStoreConnectProvider,
+  customerVoiceFeedProvider,
+  customerVoiceFeedReadScope,
+  ga4Provider,
+  ga4ReadOnlyScope,
+  googlePlayCloudStorageProvider,
+  googlePlayCloudStorageReadScope,
+  googlePlayConsoleProvider,
+  googlePlayPublisherScope,
+  googlePlayReportingScope,
+  searchConsoleProvider,
+  searchConsoleReadOnlyScope,
+  type ApplicationId,
+  type CustomerVoicePrivacyRequest,
+  type IntegrationConnectionId,
+  type MarketClaimInput,
+  type MoneyMicros,
+  type PayloadOperatorCommand,
+  type RunScheduleId,
+} from "@lantern/contracts";
+import { submitLanternCommand } from "../lantern-command-endpoint";
+import { Card } from "../operator-ui/card";
+import { Confirm } from "../operator-ui/confirm";
+import { EmptyState } from "../operator-ui/empty-state";
+
+type FormStatus =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "success"; message: string }
+  | { kind: "error"; message: string };
+
+const fieldClass =
+  "w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 text-sm focus:border-lantern-moss focus:outline-none disabled:opacity-60";
+const primaryButtonClass =
+  "rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink disabled:cursor-not-allowed disabled:opacity-60";
+const secondaryButtonClass =
+  "rounded-md border border-lantern-ink/15 bg-white px-3.5 py-2 text-sm font-semibold hover:bg-lantern-moss/5 disabled:cursor-not-allowed disabled:opacity-60";
+const dangerButtonClass =
+  "rounded-md bg-red-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-60";
+
+export function OperatorSetup({
+  setup,
+  section,
+}: {
+  setup: ApplicationSetup;
+  section?: string;
+}) {
+  return (
+    <main className="space-y-4">
+      <SetupSection id="profile" title="Profile" open={section === "profile"}>
+        <ApplicationConfigurationForm setup={setup} />
+        <ApplicationLifecycleControls setup={setup} />
+        <MarketClaimControls applicationId={setup.id} />
+      </SetupSection>
+      <SetupSection
+        id="money"
+        title="Money & controls"
+        open={section === "money"}
+      >
+        <ApplicationBudgetForm
+          applicationId={setup.id}
+          initialMonthlyLimitMicros={setup.monthlyLimitMicros}
+        />
+        <ApplicationControlsForm
+          applicationId={setup.id}
+          initialControls={setup.controls}
+        />
+      </SetupSection>
+      <SetupSection
+        id="connections"
+        title="Connections"
+        open={section === "connections"}
+      >
+        <IntegrationConnectionControls setup={setup} />
+      </SetupSection>
+      <SetupSection
+        id="schedules"
+        title="Schedules"
+        open={section === "schedules"}
+      >
+        <ScheduleControls setup={setup} />
+        <MemoryProjectionControls applicationId={setup.id} />
+      </SetupSection>
+      <SetupSection
+        id="dangerous"
+        title="Dangerous"
+        open={section === "dangerous"}
+      >
+        <ArchiveControls setup={setup} />
+        <CustomerVoicePrivacyControls applicationId={setup.id} />
+      </SetupSection>
+    </main>
+  );
+}
+
+function SetupSection({
+  id,
+  title,
+  open,
+  children,
+}: {
+  id: string;
+  title: string;
+  open: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <details
+      className="rounded-2xl border border-lantern-ink/10 bg-white/75 p-5 shadow-sm"
+      {...(open ? { open: true } : {})}
+    >
+      <summary
+        id={`setup-${id}`}
+        className="cursor-pointer text-lg font-semibold tracking-tight"
+      >
+        {title}
+      </summary>
+      <div className="mt-4 space-y-6">{children}</div>
+    </details>
+  );
+}
+
+function ApplicationConfigurationForm({ setup }: { setup: ApplicationSetup }) {
+  const router = useRouter();
+  const [source, setSource] = useState(
+    JSON.stringify(setup.configuration, null, 2),
+  );
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (status.kind === "loading") return;
+    let configuration;
+    try {
+      configuration = ApplicationConfigurationSchema.parse(JSON.parse(source));
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Invalid application profile",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "application.configuration.update",
+        applicationId: asApplicationId(setup.id),
+        input: { configuration },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={onSubmit}
+      data-section={`command-configuration-${setup.id}`}
+    >
+      {formLabel(
+        "Application profile (JSON)",
+        `command-configuration-${setup.id}`,
+      )}
+      <textarea
+        id={`command-configuration-${setup.id}`}
+        name={`command-configuration-${setup.id}`}
+        value={source}
+        onChange={(event) => setSource(event.target.value)}
+        rows={12}
+        spellCheck={false}
+        disabled={status.kind === "loading"}
+        className={fieldClass}
+      />
+      <button
+        type="submit"
+        className={primaryButtonClass}
+        data-command={`update-configuration-${setup.id}`}
+        disabled={status.kind === "loading"}
+      >
+        Validate and save profile
+      </button>
+      <StatusMessage status={status} />
+    </form>
+  );
+}
+
+function ApplicationBudgetForm({
+  applicationId,
+  initialMonthlyLimitMicros,
+}: {
+  applicationId: string;
+  initialMonthlyLimitMicros: string;
+}) {
+  const router = useRouter();
+  const [monthlyLimitUsd, setMonthlyLimitUsd] = useState(
+    formatMicrosAsUsd(initialMonthlyLimitMicros),
+  );
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (status.kind === "loading") return;
+    const monthlyLimitMicros = parseUsdToMicros(monthlyLimitUsd);
+    if (monthlyLimitMicros === null) {
+      setStatus({
+        kind: "error",
+        message:
+          "Monthly ceiling must be a non-negative USD amount with at most six decimal places.",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "application.budget_limit.update",
+        applicationId: asApplicationId(applicationId),
+        input: { monthlyLimitMicros: asMoneyMicros(monthlyLimitMicros) },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={onSubmit}
+      data-section={`command-budget-${applicationId}`}
+    >
+      {formLabel(
+        "Monthly budget ceiling (USD)",
+        `command-budget-${applicationId}`,
+      )}
+      <input
+        id={`command-budget-${applicationId}`}
+        name={`command-budget-${applicationId}`}
+        value={monthlyLimitUsd}
+        onChange={(event) => setMonthlyLimitUsd(event.target.value)}
+        inputMode="decimal"
+        aria-label="Monthly budget ceiling (USD)"
+        disabled={status.kind === "loading"}
+        required
+        className={fieldClass}
+      />
+      <button
+        type="submit"
+        className={primaryButtonClass}
+        data-command={`update-budget-${applicationId}`}
+        disabled={status.kind === "loading"}
+      >
+        Update budget
+      </button>
+      <StatusMessage status={status} />
+    </form>
+  );
+}
+
+function ApplicationControlsForm({
+  applicationId,
+  initialControls,
+}: {
+  applicationId: string;
+  initialControls: ApplicationSetup["controls"];
+}) {
+  const router = useRouter();
+  const [modelActionsEnabled, setModelActionsEnabled] = useState(
+    initialControls.modelActionsEnabled,
+  );
+  const [externalActionsEnabled, setExternalActionsEnabled] = useState(
+    initialControls.externalActionsEnabled,
+  );
+  const [publishingEnabled, setPublishingEnabled] = useState(
+    initialControls.publishingEnabled,
+  );
+  const [confirmed, setConfirmed] = useState(false);
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const turningOff =
+    (initialControls.modelActionsEnabled && !modelActionsEnabled) ||
+    (initialControls.externalActionsEnabled && !externalActionsEnabled) ||
+    (initialControls.publishingEnabled && !publishingEnabled);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (status.kind === "loading") return;
+    const ok = await executeCommand(
+      {
+        type: "application.controls.update",
+        applicationId: asApplicationId(applicationId),
+        input: {
+          modelActionsEnabled,
+          externalActionsEnabled,
+          publishingEnabled,
+        },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={onSubmit}
+      data-section={`command-controls-${applicationId}`}
+    >
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-semibold">Execution controls</legend>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            name={`command-control-model-${applicationId}`}
+            checked={modelActionsEnabled}
+            onChange={(event) => setModelActionsEnabled(event.target.checked)}
+            disabled={status.kind === "loading"}
+          />
+          Model actions
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            name={`command-control-external-${applicationId}`}
+            checked={externalActionsEnabled}
+            onChange={(event) =>
+              setExternalActionsEnabled(event.target.checked)
+            }
+            disabled={status.kind === "loading"}
+          />
+          External actions
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            name={`command-control-publishing-${applicationId}`}
+            checked={publishingEnabled}
+            onChange={(event) => setPublishingEnabled(event.target.checked)}
+            disabled={status.kind === "loading"}
+          />
+          Publishing
+        </label>
+      </fieldset>
+      {turningOff ? (
+        <Confirm
+          name="confirm-controls"
+          label="I understand turning a control off stops in-flight work."
+          checked={confirmed}
+          onChange={setConfirmed}
+        />
+      ) : null}
+      <button
+        type="submit"
+        className={primaryButtonClass}
+        data-command={`update-controls-${applicationId}`}
+        disabled={status.kind === "loading" || (turningOff && !confirmed)}
+      >
+        Update controls
+      </button>
+      <StatusMessage status={status} />
+    </form>
+  );
+}
+
+function ApplicationLifecycleControls({ setup }: { setup: ApplicationSetup }) {
+  const router = useRouter();
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const readiness = setup.readiness.activation;
+
+  async function transition(action: "activate" | "pause") {
+    const ok = await executeCommand(
+      {
+        type: "application.lifecycle.transition",
+        applicationId: asApplicationId(setup.id),
+        input: { action },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <section className="space-y-3" aria-label={`Lifecycle for ${setup.name}`}>
+      <h3 className="font-semibold">Onboarding: {setup.onboardingState}</h3>
+      {readiness.ready ? (
+        <p role="status">Activation checklist complete.</p>
+      ) : (
+        <ul
+          aria-label="Activation checklist"
+          className="list-disc pl-5 text-sm"
+        >
+          {readiness.issues.map((issue) => (
+            <li key={`${issue.code}:${issue.path}`}>{issue.message}</li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {setup.status === "draft" || setup.status === "paused" ? (
+          <button
+            type="button"
+            className={primaryButtonClass}
+            data-command={`activate-${setup.id}`}
+            disabled={status.kind === "loading" || !readiness.ready}
+            onClick={() => void transition("activate")}
+          >
+            Activate
+          </button>
+        ) : null}
+        {setup.status === "active" ? (
+          <button
+            type="button"
+            className={secondaryButtonClass}
+            data-command={`pause-${setup.id}`}
+            disabled={status.kind === "loading"}
+            onClick={() => void transition("pause")}
+          >
+            Pause
+          </button>
+        ) : null}
+      </div>
+      <StatusMessage status={status} />
+    </section>
+  );
+}
+
+function ArchiveControls({ setup }: { setup: ApplicationSetup }) {
+  const router = useRouter();
+  const [confirmed, setConfirmed] = useState(false);
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  if (setup.status === "retired") return null;
+
+  async function archive() {
+    if (!confirmed) return;
+    const ok = await executeCommand(
+      {
+        type: "application.lifecycle.transition",
+        applicationId: asApplicationId(setup.id),
+        input: { action: "archive" },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <Card>
+      <h3 className="font-semibold">Archive application</h3>
+      <p className="mt-2 text-sm text-lantern-ink/70">
+        Archiving retires this application. This does not delete evidence.
+      </p>
+      <div className="mt-4 space-y-3">
+        <Confirm
+          name="confirm-archive"
+          label="I understand archiving retires this application."
+          checked={confirmed}
+          onChange={setConfirmed}
+        />
+        <button
+          type="button"
+          className={dangerButtonClass}
+          data-command={`archive-${setup.id}`}
+          disabled={status.kind === "loading" || !confirmed}
+          onClick={() => void archive()}
+        >
+          Archive
+        </button>
+        <StatusMessage status={status} />
+      </div>
+    </Card>
+  );
+}
+
+function MemoryProjectionControls({
+  applicationId,
+}: {
+  applicationId: string;
+}) {
+  const router = useRouter();
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  async function run(operation: "status" | "retry" | "rebuild") {
+    const ok = await executeCommand(
+      {
+        type: `memory.projection.${operation}`,
+        applicationId: asApplicationId(applicationId),
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+  return (
+    <section className="space-y-3" aria-label="Memory projection operations">
+      <h3 className="font-semibold">Memory projection</h3>
+      <div className="flex flex-wrap gap-2">
+        {(["status", "retry", "rebuild"] as const).map((operation) => (
+          <button
+            key={operation}
+            type="button"
+            className={secondaryButtonClass}
+            data-command={`memory-${operation}-${applicationId}`}
+            disabled={status.kind === "loading"}
+            onClick={() => void run(operation)}
+          >
+            {operation === "status"
+              ? "Check consistency"
+              : operation === "retry"
+                ? "Retry dead letters"
+                : "Rebuild index"}
+          </button>
+        ))}
+      </div>
+      <StatusMessage status={status} />
+    </section>
+  );
+}
+
+function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
+  const router = useRouter();
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const opportunityReview = setup.schedules.find(
+    (schedule) => schedule.capability === "marketing.opportunity_review",
+  );
+
+  async function installOpportunityReview() {
+    const ok = await executeCommand(
+      {
+        type: "opportunity_review_cadence.install",
+        applicationId: asApplicationId(setup.id),
+        input: { requestId: crypto.randomUUID() },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  async function setEnabled(
+    schedule: ApplicationSetup["schedules"][number],
+    enabled: boolean,
+  ) {
+    const ok = await executeCommand(
+      {
+        type: "schedule.update",
+        applicationId: asApplicationId(setup.id),
+        scheduleId: asRunScheduleId(schedule.id),
+        expectedVersion: schedule.version,
+        input: { enabled },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  async function runNow(scheduleId: string) {
+    const ok = await executeCommand(
+      {
+        type: "schedule.run_now",
+        applicationId: asApplicationId(setup.id),
+        scheduleId: asRunScheduleId(scheduleId),
+        input: { requestId: crypto.randomUUID() },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <section className="space-y-3" aria-label="Application schedules">
+      <h3 className="font-semibold">Schedules</h3>
+      {!opportunityReview ? (
+        <button
+          type="button"
+          className={primaryButtonClass}
+          data-command={`install-opportunity-review-${setup.id}`}
+          disabled={status.kind === "loading"}
+          onClick={() => void installOpportunityReview()}
+        >
+          Install weekly opportunity review
+        </button>
+      ) : null}
+      {setup.schedules.length === 0 ? (
+        <EmptyState>No schedules are configured.</EmptyState>
+      ) : (
+        setup.schedules.map((schedule) => (
+          <div
+            key={schedule.id}
+            className="flex flex-wrap items-center justify-between gap-2 text-sm"
+          >
+            <span>
+              {schedule.name} · {schedule.cronExpression} {schedule.timezone}
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className={secondaryButtonClass}
+                disabled={status.kind === "loading"}
+                onClick={() => void setEnabled(schedule, !schedule.enabled)}
+              >
+                {schedule.enabled ? "Pause" : "Resume"}
+              </button>
+              <button
+                type="button"
+                className={secondaryButtonClass}
+                disabled={status.kind === "loading" || !schedule.enabled}
+                onClick={() => void runNow(schedule.id)}
+              >
+                Run now
+              </button>
+            </div>
+          </div>
+        ))
+      )}
+      <StatusMessage status={status} />
+    </section>
+  );
+}
+
+function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
+  const router = useRouter();
+  const [provider, setProvider] = useState("google-pagespeed-insights");
+  const [displayName, setDisplayName] = useState("PageSpeed Insights");
+  const [accountIdentity, setAccountIdentity] = useState("default");
+  const [secretRef, setSecretRef] = useState("LANTERN_PAGESPEED_API_KEY");
+  const [portfolio, setPortfolio] = useState(false);
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const defaults = integrationProviderDefaults(provider.trim(), setup);
+    const ok = await executeCommand(
+      {
+        type: "integration_connection.create",
+        applicationId: asApplicationId(setup.id),
+        input: {
+          scope: defaults.applicationOnly
+            ? "application"
+            : portfolio
+              ? "portfolio"
+              : "application",
+          provider: provider.trim(),
+          displayName: displayName.trim(),
+          capabilities: defaults.capabilities,
+          secretRef: secretRef.trim() || null,
+          grantedScopes: defaults.grantedScopes,
+          accountIdentity: accountIdentity.trim(),
+          manifestRevision: "v1",
+        },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  async function setEnabled(connectionId: string, enabled: boolean) {
+    const ok = await executeCommand(
+      {
+        type: "integration_connection.enabled",
+        applicationId: asApplicationId(setup.id),
+        connectionId: asIntegrationConnectionId(connectionId),
+        input: { enabled },
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <section
+      className="space-y-4"
+      aria-label={`Integrations for ${setup.name}`}
+    >
+      <h3 className="font-semibold">Provider connections</h3>
+      {setup.integrationConnections.length === 0 ? (
+        <EmptyState>No connections configured.</EmptyState>
+      ) : (
+        setup.integrationConnections.map((connection) => (
+          <article key={connection.id} className="space-y-2">
+            <strong>{connection.displayName}</strong>
+            <p className="text-sm text-lantern-ink/70">
+              {connection.provider} · {connection.scope} ·{" "}
+              {connection.accountIdentity}
+            </p>
+            <p className="text-xs text-lantern-ink/50">
+              Secret source: {connection.secretRef ?? "none"}
+            </p>
+            <button
+              type="button"
+              className={secondaryButtonClass}
+              disabled={status.kind === "loading"}
+              onClick={() =>
+                void setEnabled(connection.id, !connection.enabled)
+              }
+            >
+              {connection.enabled ? "Disable" : "Enable"}
+            </button>
+          </article>
+        ))
+      )}
+      <form onSubmit={create} className="space-y-3">
+        {formLabel("Provider", `integration-provider-${setup.id}`)}
+        <input
+          id={`integration-provider-${setup.id}`}
+          value={provider}
+          list={`integration-provider-options-${setup.id}`}
+          onChange={(event) => {
+            const next = event.target.value;
+            setProvider(next);
+            const defaults = integrationProviderDefaults(next, setup);
+            setDisplayName(defaults.displayName);
+            setAccountIdentity(defaults.accountIdentity);
+            setSecretRef(defaults.secretRef);
+            if (defaults.applicationOnly) setPortfolio(false);
+          }}
+          required
+          className={fieldClass}
+        />
+        <datalist id={`integration-provider-options-${setup.id}`}>
+          <option value="google-pagespeed-insights" />
+          <option value={ga4Provider} />
+          <option value={searchConsoleProvider} />
+          <option value={appleAppStoreConnectProvider} />
+          <option value={googlePlayConsoleProvider} />
+          <option value={googlePlayCloudStorageProvider} />
+          <option value={customerVoiceFeedProvider} />
+        </datalist>
+        {formLabel("Display name", `integration-name-${setup.id}`)}
+        <input
+          id={`integration-name-${setup.id}`}
+          value={displayName}
+          onChange={(event) => setDisplayName(event.target.value)}
+          required
+          className={fieldClass}
+        />
+        {formLabel("Account identity", `integration-account-${setup.id}`)}
+        <input
+          id={`integration-account-${setup.id}`}
+          value={accountIdentity}
+          onChange={(event) => setAccountIdentity(event.target.value)}
+          required
+          className={fieldClass}
+        />
+        {formLabel(
+          "Secret environment reference",
+          `integration-secret-${setup.id}`,
+        )}
+        <input
+          id={`integration-secret-${setup.id}`}
+          value={secretRef}
+          onChange={(event) => setSecretRef(event.target.value)}
+          placeholder="PROVIDER_API_KEY"
+          className={fieldClass}
+        />
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={portfolio}
+            disabled={
+              integrationProviderDefaults(provider.trim(), setup)
+                .applicationOnly
+            }
+            onChange={(event) => setPortfolio(event.target.checked)}
+          />{" "}
+          Explicitly share across this company portfolio
+        </label>
+        <button
+          type="submit"
+          className={primaryButtonClass}
+          disabled={status.kind === "loading"}
+        >
+          Add connection
+        </button>
+      </form>
+      <StatusMessage status={status} />
+    </section>
+  );
+}
+
+function integrationProviderDefaults(
+  provider: string,
+  setup: ApplicationSetup,
+): {
+  displayName: string;
+  accountIdentity: string;
+  secretRef: string;
+  capabilities: string[];
+  grantedScopes: string[];
+  applicationOnly: boolean;
+} {
+  if (provider === ga4Provider)
+    return {
+      displayName: "Google Analytics 4",
+      accountIdentity: setup.configuration.analytics.ga4PropertyId
+        ? `properties/${setup.configuration.analytics.ga4PropertyId}`
+        : "properties/",
+      secretRef: "LANTERN_GA4_SERVICE_ACCOUNT_JSON",
+      capabilities: ["measurement.collect.ga4"],
+      grantedScopes: [ga4ReadOnlyScope],
+      applicationOnly: true,
+    };
+  if (provider === searchConsoleProvider)
+    return {
+      displayName: "Google Search Console",
+      accountIdentity:
+        setup.configuration.analytics.searchConsoleSiteUrl ??
+        (setup.configuration.hosts.primary
+          ? `https://${setup.configuration.hosts.primary}/`
+          : "sc-domain:"),
+      secretRef: "LANTERN_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON",
+      capabilities: ["measurement.collect.search_console"],
+      grantedScopes: [searchConsoleReadOnlyScope],
+      applicationOnly: true,
+    };
+  if (provider === appleAppStoreConnectProvider)
+    return {
+      displayName: "Apple App Store Connect",
+      accountIdentity: setup.configuration.stores.appleAppId
+        ? `apps/${setup.configuration.stores.appleAppId}/analyticsReportRequests/`
+        : "apps//analyticsReportRequests/",
+      secretRef: "LANTERN_APP_STORE_CONNECT_API_KEY_JSON",
+      capabilities: ["measurement.collect.store_reports"],
+      grantedScopes: [appleAnalyticsReadScope],
+      applicationOnly: true,
+    };
+  if (provider === googlePlayConsoleProvider)
+    return {
+      displayName: "Google Play Console",
+      accountIdentity: setup.configuration.stores.googlePlayPackage
+        ? `applications/${setup.configuration.stores.googlePlayPackage}`
+        : "applications/",
+      secretRef: "LANTERN_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON",
+      capabilities: [
+        "measurement.collect.store_reports",
+        "evidence.collect.customer_voice",
+      ],
+      grantedScopes: [googlePlayReportingScope, googlePlayPublisherScope],
+      applicationOnly: true,
+    };
+  if (provider === googlePlayCloudStorageProvider)
+    return {
+      displayName: "Google Play monthly exports",
+      accountIdentity: setup.configuration.stores.googlePlayPackage
+        ? `buckets/pubsite_prod_rev_/applications/${setup.configuration.stores.googlePlayPackage}`
+        : "buckets/pubsite_prod_rev_/applications/",
+      secretRef: "LANTERN_GOOGLE_PLAY_EXPORT_SERVICE_ACCOUNT_JSON",
+      capabilities: ["measurement.collect.store_reports"],
+      grantedScopes: [googlePlayCloudStorageReadScope],
+      applicationOnly: true,
+    };
+  if (provider === customerVoiceFeedProvider)
+    return {
+      displayName: "Customer voice feed",
+      accountIdentity: "https://feedback.example.com/lantern/v1/customer-voice",
+      secretRef: "LANTERN_CUSTOMER_VOICE_FEED_TOKEN",
+      capabilities: ["evidence.collect.customer_voice"],
+      grantedScopes: [customerVoiceFeedReadScope],
+      applicationOnly: true,
+    };
+  return {
+    displayName: "PageSpeed Insights",
+    accountIdentity: "default",
+    secretRef: "LANTERN_PAGESPEED_API_KEY",
+    capabilities: ["evidence.collect.pagespeed"],
+    grantedScopes: [],
+    applicationOnly: false,
+  };
+}
+
+function MarketClaimControls({ applicationId }: { applicationId: string }) {
+  const router = useRouter();
+  const [competitorName, setCompetitorName] = useState("");
+  const [productName, setProductName] = useState("");
+  const [claim, setClaim] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [sourceTitle, setSourceTitle] = useState("");
+  const [observedAt, setObservedAt] = useState("");
+  const [sourcePublishedAt, setSourcePublishedAt] = useState("");
+  const [confidence, setConfidence] = useState("0.7");
+  const [freshnessDays, setFreshnessDays] = useState("30");
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function record(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input: MarketClaimInput = {
+      competitorName,
+      productName: productName.trim() || null,
+      claim,
+      sourceUrl,
+      sourceTitle: sourceTitle.trim() || null,
+      observedAt: new Date(observedAt).toISOString(),
+      sourcePublishedAt: sourcePublishedAt
+        ? new Date(sourcePublishedAt).toISOString()
+        : null,
+      confidence: Number(confidence),
+      freshnessDays: Number(freshnessDays),
+    };
+    const ok = await executeCommand(
+      {
+        type: "market_claim.queue",
+        applicationId: asApplicationId(applicationId),
+        input,
+      },
+      setStatus,
+    );
+    if (ok) router.refresh();
+  }
+
+  return (
+    <form
+      onSubmit={record}
+      className="space-y-3"
+      aria-label="Record competitor source claim"
+    >
+      <strong>Record competitor source claim</strong>
+      <p className="text-sm text-lantern-ink/70">
+        This stores what a source claims as untrusted evidence, not as a
+        verified company fact. Submit a clean public URL without query
+        parameters.
+      </p>
+      {formLabel("Competitor", `market-claim-competitor-${applicationId}`)}
+      <input
+        id={`market-claim-competitor-${applicationId}`}
+        value={competitorName}
+        onChange={(event) => setCompetitorName(event.target.value)}
+        maxLength={200}
+        required
+        className={fieldClass}
+      />
+      {formLabel("Product (optional)", `market-claim-product-${applicationId}`)}
+      <input
+        id={`market-claim-product-${applicationId}`}
+        value={productName}
+        onChange={(event) => setProductName(event.target.value)}
+        maxLength={200}
+        className={fieldClass}
+      />
+      {formLabel("Exact source claim", `market-claim-text-${applicationId}`)}
+      <textarea
+        id={`market-claim-text-${applicationId}`}
+        value={claim}
+        onChange={(event) => setClaim(event.target.value)}
+        maxLength={3_000}
+        required
+        className={fieldClass}
+      />
+      {formLabel("Public source URL", `market-claim-url-${applicationId}`)}
+      <input
+        id={`market-claim-url-${applicationId}`}
+        type="url"
+        value={sourceUrl}
+        onChange={(event) => setSourceUrl(event.target.value)}
+        required
+        className={fieldClass}
+      />
+      {formLabel(
+        "Source title (optional)",
+        `market-claim-title-${applicationId}`,
+      )}
+      <input
+        id={`market-claim-title-${applicationId}`}
+        value={sourceTitle}
+        onChange={(event) => setSourceTitle(event.target.value)}
+        maxLength={500}
+        className={fieldClass}
+      />
+      {formLabel("Observed at", `market-claim-observed-${applicationId}`)}
+      <input
+        id={`market-claim-observed-${applicationId}`}
+        type="datetime-local"
+        value={observedAt}
+        onChange={(event) => setObservedAt(event.target.value)}
+        required
+        className={fieldClass}
+      />
+      {formLabel(
+        "Source published at (optional)",
+        `market-claim-published-${applicationId}`,
+      )}
+      <input
+        id={`market-claim-published-${applicationId}`}
+        type="datetime-local"
+        value={sourcePublishedAt}
+        onChange={(event) => setSourcePublishedAt(event.target.value)}
+        className={fieldClass}
+      />
+      {formLabel("Confidence", `market-claim-confidence-${applicationId}`)}
+      <input
+        id={`market-claim-confidence-${applicationId}`}
+        type="number"
+        min="0"
+        max="1"
+        step="0.01"
+        value={confidence}
+        onChange={(event) => setConfidence(event.target.value)}
+        required
+        className={fieldClass}
+      />
+      {formLabel("Freshness (days)", `market-claim-freshness-${applicationId}`)}
+      <input
+        id={`market-claim-freshness-${applicationId}`}
+        type="number"
+        min="1"
+        max="365"
+        value={freshnessDays}
+        onChange={(event) => setFreshnessDays(event.target.value)}
+        required
+        className={fieldClass}
+      />
+      <button
+        type="submit"
+        className={primaryButtonClass}
+        disabled={status.kind === "loading"}
+      >
+        Queue source claim
+      </button>
+      <StatusMessage status={status} />
+    </form>
+  );
+}
+
+function CustomerVoicePrivacyControls({
+  applicationId,
+}: {
+  applicationId: string;
+}) {
+  const router = useRouter();
+  const [evidenceId, setEvidenceId] = useState("");
+  const [action, setAction] = useState<"redact" | "delete">("redact");
+  const [reason, setReason] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function apply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!confirmed) return;
+    const input: CustomerVoicePrivacyRequest = {
+      requestId: crypto.randomUUID(),
+      evidenceId: evidenceId.trim(),
+      action,
+      reason: reason.trim(),
+    };
+    const ok = await executeCommand(
+      {
+        type: "customer_voice.privacy_request",
+        applicationId: asApplicationId(applicationId),
+        input,
+      },
+      setStatus,
+    );
+    if (ok) {
+      setEvidenceId("");
+      setReason("");
+      setConfirmed(false);
+      router.refresh();
+    }
+  }
+
+  return (
+    <form
+      onSubmit={apply}
+      className="space-y-3"
+      aria-label="Apply customer voice privacy request"
+    >
+      <strong>Customer voice privacy request</strong>
+      <p className="text-sm text-lantern-ink/70">
+        Replaces current evidence with a content-free tombstone and invalidates
+        linked memory. Source evidence remains in the immutable audit record.
+      </p>
+      {formLabel(
+        "Current evidence ID",
+        `customer-voice-evidence-${applicationId}`,
+      )}
+      <input
+        id={`customer-voice-evidence-${applicationId}`}
+        value={evidenceId}
+        onChange={(event) => setEvidenceId(event.target.value)}
+        placeholder="00000000-0000-4000-8000-000000000000"
+        required
+        className={fieldClass}
+      />
+      {formLabel("Action", `customer-voice-privacy-action-${applicationId}`)}
+      <select
+        id={`customer-voice-privacy-action-${applicationId}`}
+        value={action}
+        onChange={(event) =>
+          setAction(event.target.value as "redact" | "delete")
+        }
+        className={fieldClass}
+      >
+        <option value="redact">Redact from operational use</option>
+        <option value="delete">Honor source deletion</option>
+      </select>
+      {formLabel("Reason", `customer-voice-privacy-reason-${applicationId}`)}
+      <textarea
+        id={`customer-voice-privacy-reason-${applicationId}`}
+        value={reason}
+        onChange={(event) => setReason(event.target.value)}
+        maxLength={2000}
+        required
+        className={fieldClass}
+      />
+      <Confirm
+        name="confirm-privacy"
+        label="I understand this privacy request cannot restore operational content."
+        checked={confirmed}
+        onChange={setConfirmed}
+      />
+      <button
+        type="submit"
+        className={dangerButtonClass}
+        disabled={status.kind === "loading" || !confirmed}
+      >
+        Apply privacy request
+      </button>
+      <StatusMessage status={status} />
+    </form>
+  );
+}
+
+function StatusMessage({ status }: { status: FormStatus }) {
+  return (
+    <p role="status" aria-live="polite" className="text-sm text-lantern-ink/65">
+      {status.kind === "success" || status.kind === "error"
+        ? status.message
+        : ""}
+    </p>
+  );
+}
+
+function formLabel(label: string, controlName: string) {
+  return (
+    <label
+      htmlFor={controlName}
+      className="mb-1 block text-xs font-semibold uppercase tracking-[0.12em] text-lantern-ink/55"
+    >
+      {label}
+    </label>
+  );
+}
+
+function formatMicrosAsUsd(micros: string): string {
+  const value = BigInt(micros);
+  const dollars = value / 1_000_000n;
+  const fraction = (value % 1_000_000n)
+    .toString()
+    .padStart(6, "0")
+    .replace(/0+$/, "");
+  return fraction ? `${dollars.toString()}.${fraction}` : dollars.toString();
+}
+
+function parseUsdToMicros(usdText: string): string | null {
+  const value = usdText.trim();
+  if (!/^(?:\d+)(?:\.\d+)?$/.test(value)) return null;
+  if (value.startsWith("-")) return null;
+  const [dollarsText = "0", fractionalText = ""] = value.split(".");
+  const fractionalDigits = fractionalText ?? "";
+  if (fractionalDigits.length > 6) return null;
+  const dollars = BigInt(dollarsText);
+  const fractional = BigInt(fractionalDigits.padEnd(6, "0"));
+  return (dollars * 1_000_000n + fractional).toString();
+}
+
+function asMoneyMicros(value: string): MoneyMicros {
+  return value as MoneyMicros;
+}
+
+function asApplicationId(value: string): ApplicationId {
+  return value as ApplicationId;
+}
+
+function asIntegrationConnectionId(value: string): IntegrationConnectionId {
+  return value as IntegrationConnectionId;
+}
+
+function asRunScheduleId(value: string): RunScheduleId {
+  return value as RunScheduleId;
+}
+
+async function executeCommand(
+  command: PayloadOperatorCommand,
+  setStatus: (status: FormStatus) => void,
+): Promise<boolean> {
+  setStatus({ kind: "loading" });
+  let response: Response;
+  try {
+    response = await submitLanternCommand(command);
+  } catch (error) {
+    setStatus({
+      kind: "error",
+      message:
+        error instanceof Error
+          ? error.message
+          : "Failed to submit command. Try again.",
+    });
+    return false;
+  }
+
+  if (!response.ok) {
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    setStatus({
+      kind: "error",
+      message: messageFromResponseBody(response.status, body),
+    });
+    return false;
+  }
+  setStatus({ kind: "success", message: "Command submitted successfully." });
+  return true;
+}
+
+function messageFromResponseBody(status: number, body: unknown): string {
+  if (typeof body === "object" && body !== null) {
+    const record = body as Record<string, unknown>;
+    const readiness = record.readiness;
+    if (typeof readiness === "object" && readiness !== null) {
+      const issues = (readiness as { issues?: unknown }).issues;
+      if (Array.isArray(issues)) {
+        const details = issues
+          .map((issue) =>
+            typeof issue === "object" && issue !== null
+              ? String((issue as { message?: unknown }).message ?? "")
+              : "",
+          )
+          .filter(Boolean)
+          .join("; ");
+        if (details) return details;
+      }
+    }
+    if (typeof record.message === "string") return record.message;
+    if (typeof record.error === "string") return record.error;
+  }
+  return `Command failed with status ${status}`;
+}

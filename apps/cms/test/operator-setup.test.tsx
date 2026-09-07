@@ -1,0 +1,276 @@
+/// <reference lib="dom" />
+
+// @vitest-environment jsdom
+
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import type { ApplicationSetup } from "@lantern/db";
+import { ApplicationConfigurationSchema } from "@lantern/contracts";
+import { submitLanternCommand } from "../src/lantern-command-endpoint.js";
+import { OperatorSetup } from "../src/components/OperatorSetup.js";
+import SetupPage from "../src/app/(operator)/applications/[applicationId]/setup/page.js";
+
+const { applicationSetup, requireOperatorUser, notFound } = vi.hoisted(() => ({
+  applicationSetup: vi.fn(),
+  requireOperatorUser: vi.fn(),
+  notFound: vi.fn(() => {
+    throw new Error("NEXT_NOT_FOUND");
+  }),
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
+  notFound,
+}));
+vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
+vi.mock("../src/lantern-dashboard-store.js", () => ({
+  getLanternDashboardStore: () => ({ applicationSetup }),
+}));
+
+vi.mock("../src/lantern-command-endpoint.js", () => ({
+  submitLanternCommand: vi.fn(),
+}));
+
+const applicationId = "11111111-1111-4111-8111-111111111111";
+
+const setup: ApplicationSetup = {
+  id: applicationId,
+  name: "Spore",
+  slug: "spore",
+  status: "active",
+  onboardingState: "active",
+  configuration: ApplicationConfigurationSchema.parse({
+    productSummary: "A test application.",
+  }),
+  controls: {
+    modelActionsEnabled: true,
+    externalActionsEnabled: true,
+    publishingEnabled: true,
+  },
+  monthlyLimitMicros: "4500000000",
+  readiness: {
+    activation: { target: "activation", ready: true, issues: [] },
+  },
+  integrationConnections: [],
+  schedules: [],
+};
+
+function renderSetup(value: ApplicationSetup = setup, section?: string) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  flushSync(() => {
+    root.render(
+      <OperatorSetup
+        setup={value}
+        {...(section === undefined ? {} : { section })}
+      />,
+    );
+  });
+  return { container, root };
+}
+
+describe("OperatorSetup", () => {
+  beforeEach(() => {
+    applicationSetup.mockReset();
+    requireOperatorUser.mockReset();
+    notFound.mockClear();
+    vi.mocked(submitLanternCommand).mockReset();
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("keeps Archive disabled until the operator confirms", () => {
+    const { container } = renderSetup();
+    const archive = container.querySelector<HTMLButtonElement>(
+      `[data-command="archive-${applicationId}"]`,
+    )!;
+
+    expect(archive.disabled).toBe(true);
+    expect(container.textContent).toContain("Customer voice privacy request");
+    expect(container.textContent).toContain("Redact from operational use");
+    expect(container.textContent).toContain("Apply privacy request");
+
+    const confirm = container.querySelector<HTMLInputElement>(
+      'input[name="confirm-archive"]',
+    )!;
+    confirm.click();
+    flushSync(() => {});
+
+    expect(archive.disabled).toBe(false);
+  });
+
+  it("keeps privacy submit disabled until the operator confirms", () => {
+    const { container } = renderSetup();
+    const apply = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Apply privacy request",
+    ) as HTMLButtonElement;
+
+    expect(apply.disabled).toBe(true);
+    const confirm = container.querySelector<HTMLInputElement>(
+      'input[name="confirm-privacy"]',
+    )!;
+    confirm.click();
+    flushSync(() => {});
+    expect(apply.disabled).toBe(false);
+  });
+
+  it("opens only the requested setup section", () => {
+    const closed = renderToStaticMarkup(<OperatorSetup setup={setup} />);
+    expect(closed).not.toContain('open=""');
+
+    const opened = renderToStaticMarkup(
+      <OperatorSetup setup={setup} section="profile" />,
+    );
+    expect(opened).toContain('open=""');
+    expect(opened).toContain("Application profile");
+  });
+
+  it("authenticates and reads the page-scoped setup model", async () => {
+    applicationSetup.mockResolvedValue(setup);
+
+    const page = await SetupPage({
+      params: Promise.resolve({ applicationId }),
+      searchParams: Promise.resolve({}),
+    });
+    const html = renderToStaticMarkup(page);
+
+    expect(requireOperatorUser).toHaveBeenCalledWith(
+      `/applications/${applicationId}/setup`,
+    );
+    expect(applicationSetup).toHaveBeenCalledWith(applicationId);
+    expect(html).toContain("Archive");
+    expect(html).toContain("Customer voice privacy request");
+  });
+
+  it("returns a scoped 404 when the application does not exist", async () => {
+    applicationSetup.mockResolvedValue(null);
+
+    await expect(
+      SetupPage({
+        params: Promise.resolve({ applicationId }),
+        searchParams: Promise.resolve({}),
+      }),
+    ).rejects.toThrow("NEXT_NOT_FOUND");
+    expect(notFound).toHaveBeenCalled();
+  });
+
+  it("rejects invalid profile JSON and money before sending commands", () => {
+    const { container } = renderSetup();
+    const profile = container.querySelector<HTMLTextAreaElement>(
+      `textarea[name="command-configuration-${applicationId}"]`,
+    )!;
+    changeInput(profile, "{not json");
+    container
+      .querySelector<HTMLFormElement>(
+        `form[data-section="command-configuration-${applicationId}"]`,
+      )!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    flushSync(() => {});
+    expect(container.textContent).toContain("JSON");
+
+    const budget = container.querySelector<HTMLInputElement>(
+      `input[name="command-budget-${applicationId}"]`,
+    )!;
+    changeInput(budget, "1.0000001");
+    container
+      .querySelector<HTMLFormElement>(
+        `form[data-section="command-budget-${applicationId}"]`,
+      )!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    flushSync(() => {});
+    expect(container.textContent).toContain("six decimal places");
+    expect(vi.mocked(submitLanternCommand)).not.toHaveBeenCalled();
+  });
+
+  it("fills collector connection defaults and lists a disabled connection", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const { container } = renderSetup({
+      ...setup,
+      status: "draft",
+      onboardingState: "draft",
+      readiness: {
+        activation: {
+          target: "activation",
+          ready: false,
+          issues: [
+            {
+              code: "missing_host",
+              path: "publicHost",
+              message: "Public host is required.",
+            },
+          ],
+        },
+      },
+      integrationConnections: [
+        {
+          id: "e1111111-1111-4111-8111-111111111111",
+          scope: "application",
+          provider: "google-analytics-data",
+          displayName: "Spore GA4",
+          accountIdentity: "properties/1",
+          secretRef: null,
+          enabled: false,
+          healthStatus: "unchecked",
+          lastCheckedAt: null,
+        },
+      ],
+    });
+    expect(container.textContent).toContain("Public host is required.");
+    expect(
+      container.querySelector(`[data-command="activate-${applicationId}"]`),
+    ).toHaveProperty("disabled", true);
+    expect(container.textContent).toContain("Enable");
+
+    const provider = container.querySelector<HTMLInputElement>(
+      `#integration-provider-${applicationId}`,
+    )!;
+    for (const value of [
+      "google-analytics-data",
+      "google-search-console",
+      "apple-app-store-connect",
+      "google-play-console",
+      "google-play-cloud-storage",
+      "customer-voice-feed",
+      "google-pagespeed-insights",
+    ]) {
+      changeInput(provider, value);
+    }
+
+    container
+      .querySelector(`[data-command="memory-rebuild-${applicationId}"]`)!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await Promise.resolve();
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      type: "memory.projection.rebuild",
+    });
+  });
+
+  it("omits Archive for a retired application", () => {
+    const html = renderToStaticMarkup(
+      <OperatorSetup setup={{ ...setup, status: "retired" }} />,
+    );
+    expect(html).not.toContain("Archive");
+  });
+});
+
+function changeInput(
+  element: HTMLInputElement | HTMLTextAreaElement,
+  value: string,
+) {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    element instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype,
+    "value",
+  );
+  descriptor?.set?.call(element, value);
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+  element.dispatchEvent(new Event("change", { bubbles: true }));
+}
