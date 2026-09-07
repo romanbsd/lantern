@@ -325,6 +325,8 @@ async function main(): Promise<void> {
     config.googlePlayTimeoutMs,
     config.customerVoiceFeedTimeoutMs,
     config.customerVoiceFeedAllowedHosts,
+    config.chatwootTimeoutMs,
+    config.chatwootAllowedHosts,
     logger.child({ component: "customer-voice-collection" }),
   );
   registerMarketClaimCapability(runtime, database);

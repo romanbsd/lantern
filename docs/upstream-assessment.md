@@ -160,7 +160,7 @@ dependencies.
 | Postiz                              | M11 multi-network social execution after one-platform canary                 | Self-host; re-check license before default image; Ayrshare/Late.dev hosted fallbacks |
 | adport                              | M12 paid-media preview-first CLI/MCP                                         | Apache-2.0; start with live-exercised providers; plus official Meta/Google Ads MCPs  |
 | UnifAPI Agents                      | Researcher public-web/SEO/competitor `source_claim` sensors                  | Normalize to market claims; optional archives in object storage                      |
-| Chatwoot                            | Support / incident connector                                                 | Later adapter; not an embedded CRM                                                   |
+| Chatwoot                            | Support / incident connector                                                 | Read-only approved-theme adapter implemented; live verification pending; not a CRM   |
 | Product feedback (in-house)         | M05 / M16 feedback intake                                                    | **Do not integrate Fider**; Lantern-owned contracts + Payload + evidence             |
 | E2B or Daytona                      | M15 coding-agent isolate                                                     | Eve worktrees + isolate; do not invent a sandbox platform                            |
 | Semgrep / CodeQL / OSV              | M15 security gates                                                           | Deterministic required checks                                                        |

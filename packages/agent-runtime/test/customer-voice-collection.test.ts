@@ -14,6 +14,8 @@ import {
   createCustomerVoiceCollectionHandler,
 } from "../src/customer-voice-collection.js";
 import {
+  chatwootConversationsReadScope,
+  chatwootProvider,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
 } from "@lantern/contracts";
@@ -310,6 +312,78 @@ describe("customer voice collection", () => {
       expect(collectPage).not.toHaveBeenCalled();
     }
   });
+
+  it("persists Chatwoot support themes through the immutable evidence path", async () => {
+    const endpoint = "https://support.example.com/api/v1/accounts/42";
+    const persisted: CustomerVoiceItemState[] = [];
+    const collectPage = vi
+      .fn<CustomerVoiceSensor["collectPage"]>()
+      .mockResolvedValue({
+        ...page(
+          [activeItem("conversation:17", "Support themes: billing.")],
+          null,
+          "c",
+        ),
+        provider: chatwootProvider,
+        accountIdentity: endpoint,
+      });
+    const execute = handler(
+      memoryStore(persisted),
+      collectPage,
+      {
+        ...connection,
+        provider: chatwootProvider,
+        accountIdentity: endpoint,
+        secretRef: "CHATWOOT_API_TOKEN",
+        grantedScopes: [chatwootConversationsReadScope],
+      },
+      {
+        provider: chatwootProvider,
+        sourceKind: "support_summary",
+        termsReference: "https://support.example.com/privacy",
+      },
+    );
+
+    await expect(execute(chatwootContext(endpoint))).resolves.toMatchObject({
+      stream: `customer_voice.support_summary.${connectionId}`,
+      changedCount: 1,
+    });
+    expect(persisted[0]?.evidence.content).toMatchObject({
+      provider: chatwootProvider,
+      sourceKind: "support_summary",
+      text: "Support themes: billing.",
+      untrusted: true,
+    });
+  });
+
+  it("rejects Chatwoot without its narrow scope or API-token secret", async () => {
+    const endpoint = "https://support.example.com/api/v1/accounts/42";
+    for (const selectedConnection of [
+      {
+        ...connection,
+        provider: chatwootProvider,
+        accountIdentity: endpoint,
+        secretRef: null,
+        grantedScopes: [chatwootConversationsReadScope],
+      },
+      {
+        ...connection,
+        provider: chatwootProvider,
+        accountIdentity: endpoint,
+        secretRef: "CHATWOOT_API_TOKEN",
+        grantedScopes: [],
+      },
+    ]) {
+      const collectPage = vi.fn<CustomerVoiceSensor["collectPage"]>();
+      await expect(
+        handler(memoryStore([]), collectPage, selectedConnection, {
+          provider: chatwootProvider,
+          sourceKind: "support_summary",
+        })(chatwootContext(endpoint)),
+      ).rejects.toSatisfy(isNonRetryableAgentError);
+      expect(collectPage).not.toHaveBeenCalled();
+    }
+  });
 });
 
 function handler(
@@ -318,7 +392,7 @@ function handler(
   selectedConnection: IntegrationConnection | null = connection,
   options: {
     configuredPackage?: string;
-    provider?: "google-play-console" | "customer-voice-feed";
+    provider?: "google-play-console" | "customer-voice-feed" | "chatwoot";
     registerSensor?: boolean;
     sourceAuthority?: "official_api" | "first_party_export";
     sourceKind?: "app_review" | "feedback" | "support_summary";
@@ -380,6 +454,29 @@ function feedContext(endpoint: string) {
         provider: customerVoiceFeedProvider,
         expectedAccountIdentity: endpoint,
         sourceKind: "support_summary",
+        termsReference: "https://support.example.com/privacy",
+        pageSize: 100,
+        pageLimit: 5,
+        itemLimit: 500,
+        freshnessHours: 24,
+        sensitiveTerms: [],
+      },
+    },
+  };
+}
+
+function chatwootContext(endpoint: string) {
+  const base = context();
+  return {
+    ...base,
+    run: {
+      ...base.run,
+      input: {
+        connectionId,
+        provider: chatwootProvider,
+        expectedAccountIdentity: endpoint,
+        conversationStatus: "all",
+        themeLabels: ["billing", "app_crash"],
         termsReference: "https://support.example.com/privacy",
         pageSize: 100,
         pageLimit: 5,

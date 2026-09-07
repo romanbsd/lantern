@@ -1207,6 +1207,13 @@ provider objects never enter domain models. First products and rejects match the
 | `StoreListing`       | snapshots + write digests      | ASC API + Play MCP; Fastlane where required | AppAgent/ASO Connect runtimes |
 | `AsoIntelligence`    | `source_claim` observations    | AppTweak (DataForSEO fallback)              | ranks-as-facts                |
 
+The first `SupportThemes` implementation is a read-only Chatwoot adapter. It
+accepts an operator-approved label taxonomy and projects only matching labels,
+conversation status, priority, and timestamps into immutable customer-voice
+evidence. Message bodies, contacts, senders, attachments, and arbitrary
+provider labels stay outside Lantern and Mnemon. The adapter is implemented and
+fixture-tested; credentialed real-service verification remains pending.
+
 ### Experiment and observation rule
 
 GrowthBook (or an equivalent already paid for) owns allocation and statistical

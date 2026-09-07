@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  ChatwootSupportThemeSensor,
   CustomerVoiceFeedSensor,
   CustomerVoiceSensorError,
   GooglePlayReviewSensor,
@@ -20,6 +21,8 @@ import {
   CustomerVoiceCollectionInputSchema,
   CustomerVoiceEvidenceContentSchema,
   CustomerVoicePageSchema,
+  chatwootConversationsReadScope,
+  chatwootProvider,
   customerVoiceCollectionCapability,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
@@ -125,9 +128,9 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
         `No approved customer voice sensor is registered for ${input.provider}`,
       );
     const expectedAuthority =
-      input.provider === googlePlayConsoleProvider
-        ? "official_api"
-        : "first_party_export";
+      input.provider === customerVoiceFeedProvider
+        ? "first_party_export"
+        : "official_api";
     if (sensor.sourceAuthority !== expectedAuthority)
       throw new NonRetryableAgentError(
         `Customer voice sensor for ${input.provider} has an unapproved source authority`,
@@ -144,6 +147,13 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
     )
       throw new NonRetryableAgentError(
         "Customer voice feed kind does not match the request",
+      );
+    if (
+      input.provider === chatwootProvider &&
+      sensor.sourceKind !== "support_summary"
+    )
+      throw new NonRetryableAgentError(
+        "Chatwoot sensor kind does not match support themes",
       );
     const stream = `customer_voice.${sensor.sourceKind}.${connection.id}`;
     const previous = await dependencies.store.getCursor(
@@ -277,6 +287,8 @@ export function registerCustomerVoiceCollectionCapability(
   googlePlayTimeoutMs: number,
   feedTimeoutMs: number,
   feedAllowedHosts: readonly string[],
+  chatwootTimeoutMs: number,
+  chatwootAllowedHosts: readonly string[],
   logger: LanternLogger,
 ): void {
   const registry = new CustomerVoiceSensorRegistry();
@@ -343,6 +355,44 @@ export function registerCustomerVoiceCollectionCapability(
       feedTimeoutMs,
       fetch,
       logger.child({ component: "customer-voice-feed" }),
+    );
+  });
+  registry.register(chatwootProvider, (connection, input) => {
+    if (input.provider !== chatwootProvider)
+      throw new CustomerVoiceSensorError(
+        "Chatwoot received the wrong input contract",
+        false,
+      );
+    if (!connection.secretRef)
+      throw new CustomerVoiceSensorError(
+        "Chatwoot connection has no API-token secret reference",
+        false,
+      );
+    let token: string;
+    try {
+      token = resolveSecret(environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      if (error instanceof SecretResolutionError)
+        throw new CustomerVoiceSensorError(
+          "Chatwoot API token cannot be resolved",
+          false,
+          undefined,
+          { cause: error },
+        );
+      throw error;
+    }
+    return new ChatwootSupportThemeSensor(
+      connection.accountIdentity,
+      token,
+      input.conversationStatus,
+      input.themeLabels,
+      input.termsReference,
+      chatwootAllowedHosts,
+      chatwootTimeoutMs,
+      fetch,
+      logger.child({ component: "chatwoot-support-themes" }),
     );
   });
   runtime.register(
@@ -491,7 +541,7 @@ function assertUsableConnection(
       throw new NonRetryableAgentError(
         "Google Play package does not match the application product pack",
       );
-  } else {
+  } else if (input.provider === customerVoiceFeedProvider) {
     if (!connection.grantedScopes.includes(customerVoiceFeedReadScope))
       throw new NonRetryableAgentError(
         "Customer voice feed connection lacks its read scope",
@@ -499,6 +549,15 @@ function assertUsableConnection(
     if (!connection.secretRef)
       throw new NonRetryableAgentError(
         "Customer voice feed connection lacks its bearer-token secret reference",
+      );
+  } else {
+    if (!connection.grantedScopes.includes(chatwootConversationsReadScope))
+      throw new NonRetryableAgentError(
+        "Chatwoot connection lacks its conversations read scope",
+      );
+    if (!connection.secretRef)
+      throw new NonRetryableAgentError(
+        "Chatwoot connection lacks its API-token secret reference",
       );
   }
 }

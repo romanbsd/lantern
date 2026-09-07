@@ -7,6 +7,7 @@ export * from "./google-auth.js";
 export * from "./customer-voice.js";
 export * from "./customer-voice-feed.js";
 export * from "./customer-voice-smoke.js";
+export * from "./chatwoot-support-themes.js";
 export * from "./ga4.js";
 export * from "./manifest.js";
 export * from "./pagespeed.js";

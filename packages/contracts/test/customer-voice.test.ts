@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ChatwootAccountIdentitySchema,
   CustomerVoiceCollectionInputSchema,
   CustomerVoiceFeedUrlSchema,
   CustomerVoiceSensorItemSchema,
@@ -77,6 +78,43 @@ describe("customer voice contracts", () => {
     ]) {
       expect(CustomerVoiceFeedUrlSchema.safeParse(value).success).toBe(false);
     }
+  });
+
+  it("requires an exact Chatwoot account URL and explicit safe theme labels", () => {
+    expect(
+      CustomerVoiceCollectionInputSchema.parse({
+        connectionId: "55555555-5555-4555-8555-555555555555",
+        provider: "chatwoot",
+        expectedAccountIdentity:
+          "https://support.example.com/api/v1/accounts/42",
+        themeLabels: ["billing", "app_crash"],
+        termsReference: "https://support.example.com/privacy",
+      }),
+    ).toMatchObject({
+      conversationStatus: "all",
+      themeLabels: ["billing", "app_crash"],
+      pageSize: 100,
+    });
+    for (const value of [
+      "http://support.example.com/api/v1/accounts/42",
+      "https://support.example.com/api/v1/accounts/0",
+      "https://support.example.com/api/v1/accounts/42/conversations",
+      "https://support.example.com/api/v1/accounts/42?token=secret",
+    ]) {
+      expect(ChatwootAccountIdentitySchema.safeParse(value).success).toBe(
+        false,
+      );
+    }
+    expect(
+      CustomerVoiceCollectionInputSchema.safeParse({
+        connectionId: "55555555-5555-4555-8555-555555555555",
+        provider: "chatwoot",
+        expectedAccountIdentity:
+          "https://support.example.com/api/v1/accounts/42",
+        themeLabels: ["Customer Name"],
+        termsReference: "https://support.example.com/privacy",
+      }).success,
+    ).toBe(false);
   });
 
   it("requires bounded, idempotent operator privacy requests", () => {
