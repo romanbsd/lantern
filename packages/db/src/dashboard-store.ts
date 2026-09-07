@@ -46,6 +46,14 @@ import {
   type AttentionSources,
   type DeadLetteredProjection,
 } from "./operator-attention.js";
+import {
+  mapChartWindow,
+  resolveChartRange,
+  type ApplicationChartWindow,
+  type ChartCollector,
+  type MetricChartObservationSource,
+  type SpendChartSource,
+} from "./operator-charts.js";
 
 export type DashboardApplication = {
   id: string;
@@ -426,6 +434,26 @@ type PendingApprovalRow = {
   preview_diff: unknown;
 };
 
+type ChartApplicationRow = { timezone: string };
+type ChartObservationRow = {
+  series_id: string;
+  metric: string;
+  unit: string;
+  window_start: Date;
+  value: string;
+  identity_coverage: number | null;
+  attribution_confidence: number | null;
+  normalized_at: Date;
+};
+type ChartSpendRow = { occurred_at: Date; actual_cost_micros: string };
+type ChartCollectorRow = {
+  provider: string;
+  stream: string;
+  status: ChartCollector["status"];
+  last_success_at: Date | null;
+  fresh_until: Date | null;
+};
+
 type PayloadContentDraftRow = {
   id: string;
   application_id: string;
@@ -564,6 +592,105 @@ export class PostgresDashboardStore {
       LIMIT 100
     `;
     return rows.map(mapPendingApproval);
+  }
+
+  async applicationChartWindow(
+    rawApplicationId: string,
+    range: { days?: number } = {},
+  ): Promise<ApplicationChartWindow> {
+    const applicationId = rawApplicationId.trim();
+    if (!applicationId) throw new Error("applicationId is required");
+
+    const applications = await this.sql<ChartApplicationRow[]>`
+      SELECT timezone
+      FROM applications
+      WHERE id = ${applicationId}
+      LIMIT 1
+    `;
+    const application = applications[0];
+    if (!application) {
+      throw new Error(`Application ${applicationId} was not found`);
+    }
+
+    const rangeEnd = new Date();
+    const resolvedRange = resolveChartRange({
+      timezone: application.timezone,
+      ...(range.days === undefined ? {} : { rangeDays: range.days }),
+      rangeEnd,
+    });
+    const [observationRows, spendRows, collectorRows] = await Promise.all([
+      this.sql<ChartObservationRow[]>`
+        SELECT observation.series_id::text, series.metric, series.unit,
+          observation.window_start, observation.value::text,
+          observation.identity_coverage,
+          observation.attribution_confidence,
+          observation.normalized_at
+        FROM metric_observations observation
+        JOIN metric_series series
+          ON series.application_id = observation.application_id
+          AND series.id = observation.series_id
+        WHERE observation.application_id = ${applicationId}
+          AND observation.window_start >= ${resolvedRange.start}
+          AND observation.window_start < ${resolvedRange.end}
+        ORDER BY observation.normalized_at DESC, observation.id
+        LIMIT 5000
+      `,
+      this.sql<ChartSpendRow[]>`
+        SELECT occurred_at, actual_cost_micros::text
+        FROM budget_reservations
+        WHERE application_id = ${applicationId}
+          AND status = 'settled'
+          AND actual_cost_micros IS NOT NULL
+          AND occurred_at >= ${resolvedRange.start}
+          AND occurred_at < ${resolvedRange.end}
+        ORDER BY occurred_at, id
+        LIMIT 5000
+      `,
+      this.sql<ChartCollectorRow[]>`
+        SELECT provider, stream,
+          CASE
+            WHEN status = 'failed' THEN 'failed'
+            WHEN last_success_at IS NULL THEN 'never'
+            WHEN fresh_until <= now() THEN 'stale'
+            ELSE 'healthy'
+          END AS status,
+          last_success_at, fresh_until
+        FROM collection_cursors
+        WHERE application_id = ${applicationId}
+        ORDER BY provider, stream
+        LIMIT 100
+      `,
+    ]);
+
+    return mapChartWindow({
+      applicationId,
+      timezone: application.timezone,
+      ...(range.days === undefined ? {} : { rangeDays: range.days }),
+      rangeEnd,
+      observations: observationRows.map(
+        (row): MetricChartObservationSource => ({
+          seriesId: row.series_id,
+          metric: row.metric,
+          unit: row.unit,
+          windowStart: row.window_start.toISOString(),
+          value: row.value,
+          identityCoverage: row.identity_coverage,
+          attributionConfidence: row.attribution_confidence,
+          normalizedAt: row.normalized_at.toISOString(),
+        }),
+      ),
+      spend: spendRows.map((row): SpendChartSource => ({
+        occurredAt: row.occurred_at.toISOString(),
+        actualCostMicros: row.actual_cost_micros,
+      })),
+      collectors: collectorRows.map((row) => ({
+        provider: row.provider,
+        stream: row.stream,
+        status: row.status,
+        lastSuccessAt: row.last_success_at?.toISOString() ?? null,
+        freshUntil: row.fresh_until?.toISOString() ?? null,
+      })),
+    });
   }
 
   async portfolioHome(): Promise<PortfolioHome> {

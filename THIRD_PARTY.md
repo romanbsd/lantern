@@ -71,6 +71,15 @@ license notice, and validation. Full notes live in
 - Validation: adapter request/limit tests plus PostgreSQL artifact integration
   tests; a real Garage or hosted-S3 smoke test remains pending.
 
+### Recharts
+
+- Package: `recharts` version `3.10.1`, MIT.
+- Lantern file: `apps/cms/src/operator-ui/chart.tsx`.
+- Use: chart rendering behind one Lantern-owned wrapper; page and domain code
+  remain independent of Recharts.
+- Validation: wrapper tests require empty series to stay unmounted and verify
+  that only stored, populated series are rendered.
+
 ### Marketing role-pack concepts
 
 - Sources: the four exact submodule revisions in the table above.
