@@ -177,7 +177,7 @@ function formLabel(label: string, controlName: string) {
   );
 }
 
-function CreateApplicationControls() {
+export function CreateApplicationControls() {
   const router = useRouter();
   const [slug, setSlug] = useState("");
   const [name, setName] = useState("");
