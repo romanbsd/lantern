@@ -35,6 +35,13 @@ Run `pnpm smoke:artifact-s3` as documented in
 [`docs/artifact-s3-live-smoke.md`](docs/artifact-s3-live-smoke.md) before
 enabling the large-object path.
 
+Credentialed Google Play review and first-party feedback/support sensor checks
+use `pnpm smoke:customer-voice`; see
+[`docs/customer-voice-live-smoke.md`](docs/customer-voice-live-smoke.md). The
+report intentionally omits feedback content and credentials. A successful
+sensor smoke is real-service evidence for that adapter, not proof of the full
+scheduled ingestion path.
+
 The authenticated API exposes the read-side store lifecycle workspace at
 `/api/applications/:applicationId/store-listings`. Snapshot records are
 immutable and evidence-linked; proposals contain exact deterministic diffs and
