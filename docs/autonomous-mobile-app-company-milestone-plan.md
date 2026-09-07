@@ -4,8 +4,9 @@ Status: approved direction; implementation roadmap revised 2026-09-06
 
 Delivery: M01 through M07-S03 and the prerequisite M04-S05 are complete at the
 levels stated below. M08-S01a's provider-neutral read-side workspace is locally
-implemented without enabling store writes. M05-S02 still needs source-side
-feedback/support product adapters and live smoke tests. G2 production proofing
+implemented without enabling store writes. M05-S02 has a production-sensor live
+smoke utility, but still needs credentialed results and source-side
+feedback/support product adapters. G2 production proofing
 remains the immediate external gate; M08 provider adapters and all M08-S02
 writes follow it.
 Many delivered slices remain fixture-tested rather than real-service or
@@ -769,6 +770,13 @@ terms reference is retained as provenance. Unit and command/UI tests cover the
 happy path, project/provider/scope/secret mismatches, unsafe URLs, malformed or
 oversized responses, timeout and retry classification, and redaction before
 persistence. Real-service verification remains pending.
+
+A provider-neutral live smoke verifier and `pnpm smoke:customer-voice` now run
+the production Google Play review or first-party feed sensor with the same
+secret-reference and timeout conventions as the worker. It validates exact
+account/provider binding, shared response schema, page bounds, and HTTPS terms
+provenance while emitting only aggregate counts and hashes. Credentialed runs
+remain pending and the smoke does not claim scheduled ingestion persistence.
 
 `evidence.record.market_claim` now records manually or agent-researched public
 competitor statements without promoting them to facts. Its strict contract
@@ -1565,7 +1573,7 @@ production proven.
 | Live Payload publish + compensation           | fixture-tested                         | G2-S00, G2    |
 | Live GA4 or GSC collection into ledger        | GSC fixture-only; GA4 fixture-tested   | G2-S00, G2    |
 | ASC Analytics Reports live smoke              | fixture-tested                         | G3 honesty    |
-| Google Play Reporting / reviews live smoke    | fixture-tested                         | G3 honesty    |
+| Google Play Reporting / reviews live smoke    | executable smoke; live result pending  | G3 honesty    |
 | Play Cloud Storage export live smoke          | fixture-tested                         | G3 honesty    |
 | M04-S05 object-storage artifact tier          | implemented / local integration tests  | live proof    |
 | Paperclip/OpenSoul production fork deployment | adapter only; pin is inspection ref    | org workspace |
@@ -1628,10 +1636,10 @@ production proven.
    AppTweak `source_claim` intelligence, then begin M08-S02 approval-gated
    metadata writes. The provider-neutral M08-S01a workspace is already locally
    implemented; it does not unlock external writes.
-4. Continue M05-S02 leftovers in parallel where they do not block G2: Chatwoot
-   or an existing-app support/feed
-   adapters as needed, UnifAPI researcher sensors, and live Play/feed smoke
-   tests.
+4. Run the M05-S02 Google Play/feed smoke against credentialed providers;
+   continue remaining source adapters in parallel where they do not block G2:
+   Chatwoot or existing-app support/feed adapters as needed and UnifAPI
+   researcher sensors.
 5. Next major capability after G3 prerequisites: **M09** Dittofeed (or existing
    ESP), then **M10** GrowthBook + PostHog adapters (no in-house stats engine),
    then **M11** official canary + Postiz, then **M12** adport + official Ads
