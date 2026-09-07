@@ -329,6 +329,54 @@ describe("PostgresDashboardStore", () => {
     );
   });
 
+  it("rejects an empty applicationListing identifier", async () => {
+    const sql = (async () => []) as unknown as Sql;
+    const store = new PostgresDashboardStore(sql);
+
+    await expect(store.applicationListing("")).rejects.toThrow(
+      /applicationId is required/,
+    );
+  });
+
+  it("returns null when applicationListing cannot find the application", async () => {
+    const sql = ((strings: TemplateStringsArray) => {
+      if (strings.join("").includes("SELECT app.id::text, app.name")) {
+        return Promise.resolve([]);
+      }
+      throw new Error(`Unexpected query: ${strings.join("")}`);
+    }) as unknown as Sql;
+
+    await expect(
+      new PostgresDashboardStore(sql).applicationListing(
+        "11111111-1111-4111-8111-111111111111",
+      ),
+    ).resolves.toBeNull();
+  });
+
+  it("assembles page-scoped listing snapshots and proposals", async () => {
+    const { sql, queries } = listingSql();
+
+    const listing = await new PostgresDashboardStore(sql).applicationListing(
+      "11111111-1111-4111-8111-111111111111",
+    );
+
+    expect(listing).toEqual({
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Spore",
+      snapshots: [],
+      proposals: [],
+    });
+    expect(
+      queries.some((query) => query.includes("FROM store_listing_snapshots")),
+    ).toBe(true);
+    expect(
+      queries.some((query) => query.includes("FROM store_listing_proposals")),
+    ).toBe(true);
+    expect(
+      queries.some((query) => query.includes("JOIN application_controls")),
+    ).toBe(false);
+  });
+
   it("maps application health and derives portfolio totals without losing bigint precision", async () => {
     const calls: unknown[][] = [];
     const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -880,5 +928,33 @@ function campaignSql(): { sql: Sql; queries: string[] } {
     }
     throw new Error(`Unexpected campaign query: ${query}`);
   }) as unknown as Sql;
+  return { sql, queries };
+}
+
+function listingSql(): { sql: Sql; queries: string[] } {
+  const queries: string[] = [];
+  const sql = ((strings: TemplateStringsArray) => {
+    const query = strings.join("");
+    queries.push(query);
+    if (
+      query.includes("SELECT app.id::text, app.name") &&
+      !query.includes("application_controls")
+    ) {
+      return Promise.resolve([
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          name: "Spore",
+        },
+      ]);
+    }
+    if (
+      query.includes("FROM store_listing_snapshots") ||
+      query.includes("FROM store_listing_proposals")
+    ) {
+      return Promise.resolve([]);
+    }
+    throw new Error(`Unexpected listing query: ${query}`);
+  }) as unknown as Sql;
+  sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];
   return { sql, queries };
 }
