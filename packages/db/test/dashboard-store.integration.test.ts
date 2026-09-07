@@ -333,6 +333,9 @@ if (!databaseUrl) {
     const home = await store.portfolioHome();
     const cards = await store.applicationCards();
     const approvals = await store.pendingApprovals();
+    const charts = await store.applicationChartWindow(applicationId, {
+      days: 7,
+    });
 
     expect(home.strip).toEqual({
       attentionCount: 3,
@@ -372,6 +375,15 @@ if (!databaseUrl) {
         requestSha256: "c".repeat(64),
       }),
     ]);
+    expect(charts).toMatchObject({
+      applicationId,
+      metrics: [],
+      spend: {
+        id: "spend",
+        unit: "USD",
+        points: [expect.objectContaining({ value: 1.5 })],
+      },
+    });
   });
 
   it("routes primary and additional hosts from the active application profile", async () => {
