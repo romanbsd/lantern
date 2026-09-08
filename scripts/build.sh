@@ -32,6 +32,11 @@ for project in $typescript_projects; do
   ./node_modules/.bin/tsc -p "$project"
 done
 
+./node_modules/.bin/tsc -p vendor/app-market-mcp/tsconfig.json \
+  --typeRoots ./node_modules/@types \
+  --types node
+chmod 755 vendor/app-market-mcp/dist/index.js
+
 node "$repository_root/scripts/render-eve-fleet-seed.mjs"
 
 "$repository_root/scripts/eve-marketing-team.sh" build

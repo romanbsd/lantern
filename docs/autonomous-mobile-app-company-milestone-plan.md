@@ -1201,12 +1201,16 @@ while G2's owned-content loop remains only fixture-tested.
 
 ### M08-S01 — Store snapshot and ASO workspace
 
+Update (2026-09-09): **M08-S01e app-market-mcp market evidence is implemented,
+PostgreSQL-tested, and real-service tested. M08-S01f native rank history and
+recurring scans is the next planned slice.**
+
 Status: **in progress; M08-S01a provider-neutral snapshot/proposal foundation,
 M08-S01b Google Play MCP textual ingestion, M08-S01c official App Store Connect
 textual ingestion, and M08-S01d AppTweak keyword source-claim ingestion are
 implemented and PostgreSQL-backed; screenshot assets, live provider parity,
 and deterministic ASO opportunity derivation remain pending. M08-S01e
-app-market-mcp market evidence is the next planned slice**.
+app-market-mcp market evidence is now complete; see the dated update above**.
 
 The [ASO capability integration plan](aso-integration-plan.md) defines provider
 authority, normalized evidence kinds, recurring jobs, licensing boundaries, and

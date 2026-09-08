@@ -1146,6 +1146,87 @@ describe("Payload command boundary", () => {
     expect(state.createRun).toHaveBeenCalledTimes(1);
   });
 
+  it("queues only revision-pinned application-scoped public market evidence", async () => {
+    const state = stores();
+    const connection: IntegrationConnection = {
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "app-market-mcp",
+      displayName: "Public Apple market",
+      capabilities: ["aso.market.collect.app_market"],
+      grantedScopes: ["app_market.public.read"],
+      accountIdentity: "apple-public-market",
+      scope: "application",
+      applicationId,
+      secretRef: null,
+      manifestRevision:
+        "app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c",
+      enabled: true,
+      health: { status: "healthy", code: null, message: null, retryAt: null },
+    };
+    state.integrationConnections.get = async () => connection;
+    const { app, record } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      idempotencyKey: "market-map-2026-09-08",
+      country: "US",
+      freshnessDays: 7,
+      operation: { kind: "market_map", keyword: "mushroom growing" },
+    };
+
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "app_market_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: "growth-analyst",
+        capability: "aso.market.collect.app_market",
+        idempotencyKey: `app-market:${applicationId}:${input.idempotencyKey}`,
+        input,
+      }),
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "aso.app_market.collection.queued",
+        applicationId,
+        metadata: expect.objectContaining({
+          operation: "market_map",
+          adapterRevision:
+            "app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c",
+        }),
+      }),
+    );
+
+    state.integrationConnections.get = async () => ({
+      ...connection,
+      manifestRevision: "app-market-mcp@unreviewed",
+    });
+    const refused = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "app_market_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(refused.status).toBe(409);
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
   it("queues customer voice only for an exactly scoped Google Play connection", async () => {
     const state = stores();
     const accountIdentity = "applications/com.example.spore";

@@ -11,6 +11,7 @@ import {
   appTweakKeywordMetricsCapability,
   appTweakKeywordMetricsReadScope,
   appTweakProvider,
+  appMarketProvider,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
   ga4Provider,
@@ -86,6 +87,7 @@ export function OperatorSetup({
       >
         <IntegrationConnectionControls setup={setup} />
         <AppTweakKeywordMetricsControls setup={setup} />
+        <AppMarketControls setup={setup} />
       </SetupSection>
       <SetupSection
         id="schedules"
@@ -1046,6 +1048,127 @@ function AppTweakKeywordMetricsControls({
               {status.kind === "loading"
                 ? "Queueing…"
                 : "Collect keyword metrics"}
+            </button>
+            {status.kind === "success" || status.kind === "error" ? (
+              <p className="text-sm text-lantern-ink/70">{status.message}</p>
+            ) : null}
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
+function AppMarketControls({ setup }: { setup: ApplicationSetup }) {
+  const router = useRouter();
+  const connections = setup.integrationConnections.filter(
+    (connection) => connection.provider === appMarketProvider,
+  );
+  const [connectionId, setConnectionId] = useState(connections[0]?.id ?? "");
+  const [keyword, setKeyword] = useState("");
+  const [country, setCountry] = useState("US");
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const retryIdempotencyKey = useRef<string | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const connection = connections.find((item) => item.id === connectionId);
+    if (!connection) {
+      setStatus({ kind: "error", message: "Select an app-market connection." });
+      return;
+    }
+    const idempotencyKey = retryIdempotencyKey.current ?? crypto.randomUUID();
+    retryIdempotencyKey.current = idempotencyKey;
+    setStatus({ kind: "loading" });
+    try {
+      await submitLanternCommand({
+        type: "app_market_collection.queue",
+        applicationId: asApplicationId(setup.id),
+        input: {
+          connectionId: asIntegrationConnectionId(connection.id),
+          idempotencyKey: asIdempotencyKey(idempotencyKey),
+          country,
+          freshnessDays: 7,
+          operation: { kind: "market_map", keyword },
+        },
+      });
+      retryIdempotencyKey.current = null;
+      setStatus({ kind: "success", message: "Market map collection queued." });
+      router.refresh();
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to queue collection.",
+      });
+    }
+  }
+
+  return (
+    <section className="space-y-3 rounded-xl border border-lantern-ink/10 bg-lantern-paper/40 p-4">
+      <div>
+        <h3 className="font-display text-lg text-lantern-ink">
+          Public App Store market map
+        </h3>
+        <p className="text-sm text-lantern-ink/65">
+          Collect bounded public Apple market evidence through app-market-mcp.
+          Lantern stores the response as an immutable source claim.
+        </p>
+      </div>
+      {connections.length === 0 ? (
+        <EmptyState>
+          Create an application-scoped app-market-mcp connection first.
+        </EmptyState>
+      ) : (
+        <form
+          data-section={`app-market-${setup.id}`}
+          onSubmit={submit}
+          className="grid gap-3 md:grid-cols-2"
+        >
+          {formLabel("Connection", `app-market-connection-${setup.id}`)}
+          <select
+            id={`app-market-connection-${setup.id}`}
+            value={connectionId}
+            onChange={(event) => setConnectionId(event.target.value)}
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          >
+            {connections.map((connection) => (
+              <option key={connection.id} value={connection.id}>
+                {connection.displayName}
+              </option>
+            ))}
+          </select>
+          {formLabel("Market keyword", `app-market-keyword-${setup.id}`)}
+          <input
+            id={`app-market-keyword-${setup.id}`}
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            required
+            maxLength={120}
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          />
+          {formLabel("Storefront country", `app-market-country-${setup.id}`)}
+          <input
+            id={`app-market-country-${setup.id}`}
+            value={country}
+            onChange={(event) => setCountry(event.target.value.toUpperCase())}
+            required
+            minLength={2}
+            maxLength={2}
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          />
+          <div className="md:col-span-2 flex items-center gap-3">
+            <button
+              type="submit"
+              disabled={status.kind === "loading"}
+              className={primaryButtonClass}
+            >
+              {status.kind === "loading" ? "Queueing…" : "Collect market map"}
             </button>
             {status.kind === "success" || status.kind === "error" ? (
               <p className="text-sm text-lantern-ink/70">{status.message}</p>

@@ -26,85 +26,89 @@ const applicationId = "11111111-1111-4111-8111-111111111111";
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const connectionId = "55555555-5555-4555-8555-555555555555";
 
-describe.sequential("Google Play recorded collection integration", () => {
-  it("persists real aggregate quality output and advances its cursor", async () => {
-    const accessToken = await googlePlayVcrAccessToken();
-    const accountIdentity = googlePlayVcrAccountIdentity();
-    const packageName = accountIdentity.slice("applications/".length);
-    const connection = googlePlayConnection(accountIdentity);
-    const run = googlePlayRun(accountIdentity);
-    const store = memoryStore();
-    const collectors = new StoreReportCollectorRegistry();
-    collectors.register(
-      "google-play-console",
-      () =>
-        new GooglePlayCollector(
-          { getAccessToken: async () => accessToken },
-          30_000,
-          googlePlayVcrFetch,
-        ),
-    );
-    const handler = createStoreReportCollectionHandler({
-      connections: { get: async () => connection },
-      measurements: store,
-      collectors,
-      loadConfiguration: async () => ({
-        productSummary: "Recorded Spore Google Play fixture.",
-        platforms: ["android"],
-        packageIdentifiers: {
-          iosBundleId: null,
-          androidPackageName: packageName,
-        },
-        hosts: { primary: null, additional: [] },
-        stores: { appleAppId: null, googlePlayPackage: packageName },
-        analytics: {
-          ga4PropertyId: null,
-          searchConsoleSiteUrl: null,
-          firstPartyAnalyticsId: null,
-        },
-      }),
-      now: () => new Date("2026-09-03T06:00:00Z"),
-    });
+describe(
+  "Google Play recorded collection integration",
+  { concurrent: false },
+  () => {
+    it("persists real aggregate quality output and advances its cursor", async () => {
+      const accessToken = await googlePlayVcrAccessToken();
+      const accountIdentity = googlePlayVcrAccountIdentity();
+      const packageName = accountIdentity.slice("applications/".length);
+      const connection = googlePlayConnection(accountIdentity);
+      const run = googlePlayRun(accountIdentity);
+      const store = memoryStore();
+      const collectors = new StoreReportCollectorRegistry();
+      collectors.register(
+        "google-play-console",
+        () =>
+          new GooglePlayCollector(
+            { getAccessToken: async () => accessToken },
+            30_000,
+            googlePlayVcrFetch,
+          ),
+      );
+      const handler = createStoreReportCollectionHandler({
+        connections: { get: async () => connection },
+        measurements: store,
+        collectors,
+        loadConfiguration: async () => ({
+          productSummary: "Recorded Spore Google Play fixture.",
+          platforms: ["android"],
+          packageIdentifiers: {
+            iosBundleId: null,
+            androidPackageName: packageName,
+          },
+          hosts: { primary: null, additional: [] },
+          stores: { appleAppId: null, googlePlayPackage: packageName },
+          analytics: {
+            ga4PropertyId: null,
+            searchConsoleSiteUrl: null,
+            firstPartyAnalyticsId: null,
+          },
+        }),
+        now: () => new Date("2026-09-03T06:00:00Z"),
+      });
 
-    const output = await withGooglePlayVcr(() =>
-      handler({
-        run,
-        progress: async () => undefined,
-        isCancellationRequested: async () => false,
-      }),
-    );
+      const output = await withGooglePlayVcr(() =>
+        handler({
+          run,
+          progress: async () => undefined,
+          isCancellationRequested: async () => false,
+        }),
+      );
 
-    expect(store.ingestions).toHaveLength(1);
-    const ingestion = store.ingestions[0];
-    expect(ingestion?.artifact).toMatchObject({
-      provider: "google-play-console",
-      causationId: run.id,
-      sensitivity: "internal",
-    });
-    expect(ingestion?.artifact.contentSha256).toBe(
-      createHash("sha256")
-        .update(ingestion?.artifact.content ?? "")
-        .digest("hex"),
-    );
-    expect(ingestion?.cursor).toMatchObject({
-      provider: "google-play-console",
-      applicationId,
-      stream: `store.quality.${connectionId}`,
-      status: "healthy",
-      watermarkAt: "2026-09-01T00:00:00.000Z",
-    });
-    expect(output).toMatchObject({
-      provider: "google-play-console",
-      connectionId,
-      accountIdentity,
-      artifactId: ingestion?.artifact.id,
-      observationCount: ingestion?.observations.length,
-      noData: ingestion?.observations.length === 0,
-      windowStart: googlePlayVcrRequest.startDate,
-      windowEnd: googlePlayVcrRequest.endDate,
-    });
-  }, 45_000);
-});
+      expect(store.ingestions).toHaveLength(1);
+      const ingestion = store.ingestions[0];
+      expect(ingestion?.artifact).toMatchObject({
+        provider: "google-play-console",
+        causationId: run.id,
+        sensitivity: "internal",
+      });
+      expect(ingestion?.artifact.contentSha256).toBe(
+        createHash("sha256")
+          .update(ingestion?.artifact.content ?? "")
+          .digest("hex"),
+      );
+      expect(ingestion?.cursor).toMatchObject({
+        provider: "google-play-console",
+        applicationId,
+        stream: `store.quality.${connectionId}`,
+        status: "healthy",
+        watermarkAt: "2026-09-01T00:00:00.000Z",
+      });
+      expect(output).toMatchObject({
+        provider: "google-play-console",
+        connectionId,
+        accountIdentity,
+        artifactId: ingestion?.artifact.id,
+        observationCount: ingestion?.observations.length,
+        noData: ingestion?.observations.length === 0,
+        windowStart: googlePlayVcrRequest.startDate,
+        windowEnd: googlePlayVcrRequest.endDate,
+      });
+    }, 45_000);
+  },
+);
 
 function googlePlayConnection(accountIdentity: string): IntegrationConnection {
   return {

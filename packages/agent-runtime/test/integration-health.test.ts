@@ -12,9 +12,55 @@ import {
   createAppleStoreIntegrationHealthChecker,
   createGooglePlayIntegrationHealthChecker,
   createGooglePlayCloudStorageIntegrationHealthChecker,
+  createAppMarketIntegrationHealthChecker,
   IntegrationHealthCheckerRegistry,
   IntegrationHealthCheckError,
 } from "../src/integration-health.js";
+
+it("refuses unpinned or over-credentialed app-market health checks", async () => {
+  const checker = createAppMarketIntegrationHealthChecker({
+    command: "/opt/app-market-mcp/dist/index.js",
+    timeoutMs: 1_000,
+  });
+  const valid = {
+    ...connection,
+    provider: "app-market-mcp",
+    capabilities: ["aso.market.collect.app_market"],
+    grantedScopes: ["app_market.public.read"],
+    accountIdentity: "apple-public-market",
+    manifestRevision: "app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c",
+    secretRef: null,
+  } satisfies IntegrationConnection;
+
+  await expect(
+    checker({ ...valid, manifestRevision: "unreviewed" }, applicationId),
+  ).rejects.toMatchObject({ kind: "configuration" });
+  await expect(
+    checker({ ...valid, secretRef: "UNNEEDED_SECRET" }, applicationId),
+  ).rejects.toMatchObject({ kind: "configuration" });
+  await expect(
+    checker({ ...valid, grantedScopes: [] }, applicationId),
+  ).rejects.toMatchObject({ kind: "authorization_scope" });
+});
+
+it("reports a missing app-market executable as configuration failure", async () => {
+  const checker = createAppMarketIntegrationHealthChecker({ timeoutMs: 1_000 });
+  await expect(
+    checker(
+      {
+        ...connection,
+        provider: "app-market-mcp",
+        capabilities: ["aso.market.collect.app_market"],
+        grantedScopes: ["app_market.public.read"],
+        accountIdentity: "apple-public-market",
+        manifestRevision:
+          "app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c",
+        secretRef: null,
+      },
+      applicationId,
+    ),
+  ).rejects.toMatchObject({ kind: "configuration" });
+});
 
 const connectionId = "55555555-5555-4555-8555-555555555555";
 const applicationId = "11111111-1111-4111-8111-111111111111";

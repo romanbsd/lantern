@@ -9,7 +9,7 @@ import {
   withGooglePlayReviewsVcr,
 } from "./support/google-play-reviews-vcr.js";
 
-describe.sequential("Google Play reviews recorded contract", () => {
+describe("Google Play reviews recorded contract", { concurrent: false }, () => {
   it("replays the real bounded Android Publisher response without customer data", async () => {
     const accessToken = await googlePlayReviewsVcrAccessToken();
     const accountIdentity = googlePlayReviewsVcrAccountIdentity();

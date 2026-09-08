@@ -316,6 +316,69 @@ describe("OperatorSetup", () => {
     });
   });
 
+  it("queues a public market map and retains its idempotency key on retry", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockRejectedValueOnce(new Error("connection closed"))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+    const { container } = renderSetup({
+      ...setup,
+      integrationConnections: [
+        {
+          id: "e2222222-2222-4222-8222-222222222222",
+          scope: "application",
+          provider: "app-market-mcp",
+          displayName: "Public Apple market",
+          accountIdentity: "apple-public-market",
+          secretRef: null,
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-08T10:00:00.000Z",
+        },
+      ],
+    });
+    changeInput(
+      container.querySelector<HTMLInputElement>(
+        `#app-market-keyword-${applicationId}`,
+      )!,
+      "mushroom growing",
+    );
+    const form = container.querySelector<HTMLFormElement>(
+      `form[data-section="app-market-${applicationId}"]`,
+    )!;
+    form.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("connection closed"),
+    );
+    form.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Market map collection queued"),
+    );
+
+    const calls = vi.mocked(submitLanternCommand).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.[0]).toMatchObject({
+      type: "app_market_collection.queue",
+      applicationId,
+      input: {
+        connectionId: "e2222222-2222-4222-8222-222222222222",
+        country: "US",
+        operation: { kind: "market_map", keyword: "mushroom growing" },
+      },
+    });
+    expect(calls[1]?.[0]).toMatchObject({
+      input: {
+        idempotencyKey: (calls[0]?.[0] as { input: { idempotencyKey: string } })
+          .input.idempotencyKey,
+      },
+    });
+  });
+
   it("omits Archive for a retired application", () => {
     const html = renderToStaticMarkup(
       <OperatorSetup setup={{ ...setup, status: "retired" }} />,

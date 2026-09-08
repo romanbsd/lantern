@@ -8,7 +8,7 @@ import {
   withGa4Vcr,
 } from "./support/ga4-vcr.js";
 
-describe.sequential("GA4 recorded contract", () => {
+describe("GA4 recorded contract", { concurrent: false }, () => {
   it("normalizes a replay of a real Analytics Data API report", async () => {
     const accessToken = await ga4VcrAccessToken();
     const property = ga4VcrProperty();

@@ -34,47 +34,54 @@ const run: Run = {
   error: null,
 };
 
-describe.sequential("PageSpeed recorded evidence integration", () => {
-  it("persists normalized provider output as immutable scoped evidence", async () => {
-    const records: Evidence[] = [];
-    const handler = createPageSpeedEvidenceHandler({
-      collector: new PageSpeedCollector(pageSpeedVcrApiKey()),
-      evidenceStore: inMemoryStore(records),
-      loadTarget: async () => ({
+describe(
+  "PageSpeed recorded evidence integration",
+  { concurrent: false },
+  () => {
+    it("persists normalized provider output as immutable scoped evidence", async () => {
+      const records: Evidence[] = [];
+      const handler = createPageSpeedEvidenceHandler({
+        collector: new PageSpeedCollector(pageSpeedVcrApiKey()),
+        evidenceStore: inMemoryStore(records),
+        loadTarget: async () => ({
+          companyId: run.companyId,
+          status: "active",
+          publicHost: "example.com",
+        }),
+        now: () => new Date("2026-09-08T08:05:00Z"),
+      });
+
+      const output = await withPageSpeedVcr(() =>
+        handler({
+          run,
+          progress: async () => undefined,
+          isCancellationRequested: async () => false,
+        }),
+      );
+
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({
         companyId: run.companyId,
-        status: "active",
-        publicHost: "example.com",
-      }),
-      now: () => new Date("2026-09-08T08:05:00Z"),
-    });
-
-    const output = await withPageSpeedVcr(() =>
-      handler({
-        run,
-        progress: async () => undefined,
-        isCancellationRequested: async () => false,
-      }),
-    );
-
-    expect(records).toHaveLength(1);
-    expect(records[0]).toMatchObject({
-      companyId: run.companyId,
-      applicationId: run.applicationId,
-      source: "google-pagespeed-insights",
-      causationId: run.id,
-      createdBy: { kind: "service", id: "pagespeed-collector" },
-      content: {
-        provider: "google-pagespeed-insights",
-        url: "https://example.com/",
-        strategy: "mobile",
-      },
-    });
-    expect(records[0]?.contentSha256).toBe(
-      canonicalSha256(records[0]?.content),
-    );
-    expect(output).toMatchObject({ evidenceId: records[0]?.id, reused: false });
-  }, 45_000);
-});
+        applicationId: run.applicationId,
+        source: "google-pagespeed-insights",
+        causationId: run.id,
+        createdBy: { kind: "service", id: "pagespeed-collector" },
+        content: {
+          provider: "google-pagespeed-insights",
+          url: "https://example.com/",
+          strategy: "mobile",
+        },
+      });
+      expect(records[0]?.contentSha256).toBe(
+        canonicalSha256(records[0]?.content),
+      );
+      expect(output).toMatchObject({
+        evidenceId: records[0]?.id,
+        reused: false,
+      });
+    }, 45_000);
+  },
+);
 
 function inMemoryStore(records: Evidence[]): EvidenceCollectionStore {
   return {

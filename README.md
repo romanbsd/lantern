@@ -201,6 +201,23 @@ same binary into the worker image. Configure an application-scoped
 `applications/<android-package-name>`, the Android Publisher OAuth scope,
 `secretRef` pointing at worker-only service-account JSON, and manifest revision
 `mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779`.
+
+Public Apple market intelligence uses the pinned `vendor/app-market-mcp`
+submodule without credentials. Initialize submodules and run:
+
+```sh
+./scripts/build-app-market-mcp.sh
+./scripts/app-market-smoke.mjs
+```
+
+The build helper compiles the pinned source against Lantern's owned, overridden
+dependency graph and prints the local `LANTERN_APP_MARKET_MCP_COMMAND`; Docker
+installs the same executable at `/app/vendor/app-market-mcp/dist/index.js`. Configure
+an application-scoped `app-market-mcp` connection with account identity
+`apple-public-market`, capability `aso.market.collect.app_market`, scope
+`app_market.public.read`, no `secretRef`, and manifest revision
+`app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c`. The smoke test
+runs one harmless public market-map query and prints only a response digest.
 The worker permits only `edits_insert`, `edits_details_get`,
 `edits_listings_list`, and `edits_delete`: it creates an expiring read session,
 normalizes textual localizations, deletes the edit without validating or

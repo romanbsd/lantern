@@ -9,7 +9,7 @@ import {
   withSearchConsoleVcr,
 } from "./support/search-console-vcr.js";
 
-describe.sequential("Search Console recorded contract", () => {
+describe("Search Console recorded contract", { concurrent: false }, () => {
   it("verifies and normalizes a replay of the real Search Analytics API", async () => {
     const accessToken = await searchConsoleVcrAccessToken();
     const siteUrl = searchConsoleVcrSiteUrl();

@@ -69,7 +69,8 @@ FROM runtime-base AS worker
 ENV NODE_ENV=production \
   LANTERN_WORKER_HEALTH_HOST=0.0.0.0 \
   LANTERN_WORKER_HEALTH_PORT=3212 \
-  LANTERN_GOOGLE_PLAY_MCP_COMMAND=/usr/local/bin/google-play-mcp
+  LANTERN_GOOGLE_PLAY_MCP_COMMAND=/usr/local/bin/google-play-mcp \
+  LANTERN_APP_MARKET_MCP_COMMAND=/app/vendor/app-market-mcp/dist/index.js
 WORKDIR /app
 COPY --from=build --chown=node:node /workspace/node_modules ./node_modules
 COPY --from=build --chown=node:node /workspace/package.json ./package.json
@@ -78,6 +79,8 @@ COPY --from=build --chown=node:node /workspace/requirements ./requirements
 COPY --from=google-play-mcp-build --chmod=755 \
   /source/google-play-mcp/target/release/google-play-mcp \
   /usr/local/bin/google-play-mcp
+COPY --from=build --chown=node:node --chmod=755 \
+  /workspace/vendor/app-market-mcp/dist /app/vendor/app-market-mcp/dist
 RUN python3 -m venv /opt/growth-os \
     && /opt/growth-os/bin/pip install --no-cache-dir -r requirements/analytics.txt \
     && rm -rf requirements

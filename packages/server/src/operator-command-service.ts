@@ -49,6 +49,13 @@ import {
   appTweakKeywordMetricsCapability,
   appTweakKeywordMetricsReadScope,
   appTweakProvider,
+  type AppMarketCollectionInput,
+  AppMarketCollectionInputSchema,
+  appMarketAccountIdentity,
+  appMarketAdapterRevision,
+  appMarketCollectionCapability,
+  appMarketProvider,
+  appMarketReadScope,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
   chatwootConversationsReadScope,
@@ -343,6 +350,12 @@ export class OperatorCommandService {
         );
       case "apptweak_keyword_metrics_collection.queue":
         return this.queueAppTweakKeywordMetricsCollection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "app_market_collection.queue":
+        return this.queueAppMarketCollection(
           command.applicationId,
           command.input,
           actorId,
@@ -1694,6 +1707,73 @@ export class OperatorCommandService {
         device: input.device,
         country: input.country,
         maxCreditCost: input.maxCreditCost,
+      },
+    });
+    return run;
+  }
+
+  async queueAppMarketCollection(
+    rawApplicationId: string,
+    rawInput: AppMarketCollectionInput,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.runControl) {
+      throw new Error("App market collection unavailable");
+    }
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const input = AppMarketCollectionInputSchema.parse(rawInput);
+    const connection = await this.integrationStore().get(
+      applicationId,
+      input.connectionId,
+    );
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    }
+    if (
+      connection.provider !== appMarketProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !connection.enabled ||
+      connection.health.status !== "healthy" ||
+      connection.secretRef !== null ||
+      connection.accountIdentity !== appMarketAccountIdentity ||
+      connection.manifestRevision !== appMarketAdapterRevision ||
+      !connection.capabilities.includes(appMarketCollectionCapability) ||
+      !connection.grantedScopes.includes(appMarketReadScope)
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection cannot collect application-scoped public app-market evidence",
+      );
+    }
+
+    const run = await this.runControl.create({
+      companyId: connection.companyId,
+      applicationId,
+      role: "growth-analyst",
+      capability: appMarketCollectionCapability,
+      input,
+      recipient: "worker",
+      idempotencyKey: `app-market:${applicationId}:${input.idempotencyKey}`,
+      requestedBy: { kind: "human", id: actorId },
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.audit({
+      eventType: "aso.app_market.collection.queued",
+      message: "Public app-market evidence collection queued",
+      companyId: connection.companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        connectionId: connection.id,
+        operation: input.operation.kind,
+        country: input.country,
+        adapterRevision: appMarketAdapterRevision,
       },
     });
     return run;

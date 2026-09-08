@@ -7,7 +7,7 @@ import {
   withHttpEmbeddingVcr,
 } from "./support/http-embedding-vcr.js";
 
-describe.sequential("HTTP embedding recorded contract", () => {
+describe("HTTP embedding recorded contract", { concurrent: false }, () => {
   it("replays the configured remote llama.cpp-compatible provider", async () => {
     const provider = new LlamaCppEmbeddingProvider({
       endpoint: recordedEmbeddingEndpoint,
