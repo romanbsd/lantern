@@ -36,9 +36,17 @@ ASO Skills (https://github.com/Eronred/aso-skills) Use as a pinned source-pack s
 independent skills into Lantern manifests with source revision and
 content hashes.
 ───────────────────────────────────────────────────────────────────────── ──────────────────────────────────────────────────────────────────────────
-AppAgent (https://github.com/ngo275/app-agent) and ASO Connect Treat as behavioral references only because their AGPL runtimes would
-(https://github.com/szlaskidaniel/aso-connect) duplicate Lantern/OpenSoul and complicate distribution. Implement clean
-integrations against official store APIs.
+ASO Connect (https://github.com/szlaskidaniel/aso-connect) Use through a pinned adapter for narrowly granted App Store reads and
+writes. Lantern owns preview/diff, approval, audit, reconciliation, and history.
+───────────────────────────────────────────────────────────────────────── ──────────────────────────────────────────────────────────────────────────
+app-market-mcp (https://github.com/EYamanS/app-market-mcp) Preferred read-only public App Store market-intelligence MCP. Normalize
+snapshots into Lantern Evidence; do not rely on its local JSON watchlists.
+───────────────────────────────────────────────────────────────────────── ──────────────────────────────────────────────────────────────────────────
+ASO Copilot (https://github.com/Aero25x/ASO-Copilot) Borrow its MIT-licensed longitudinal ASO ideas or run it temporarily
+read-only. Its PostgreSQL database is never a second source of truth.
+───────────────────────────────────────────────────────────────────────── ──────────────────────────────────────────────────────────────────────────
+AppAgent (https://github.com/ngo275/app-agent) Exclude from the core deployment; its broad AGPL application duplicates
+Lantern's dashboard, persistence, AI orchestration, and release workflow.
 ───────────────────────────────────────────────────────────────────────── ──────────────────────────────────────────────────────────────────────────
 Instagram AI Agent (https://github.com/alsk1992/instagram-ai-agent) Exclude private-API authentication, evasion, and automated publishing.
 Reuse only safe, independently implemented content-quality ideas.

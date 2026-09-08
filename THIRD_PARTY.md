@@ -39,6 +39,10 @@ license notice, and validation. Full notes live in
 | DeepL / Google Cloud Translation                  | M07-S03 draft translation tool | Named; optional later                               |
 | Fastlane                                          | M08 Apple store boundary       | Named; pin at implementation                        |
 | AppTweak                                          | M08 ASO `source_claim`         | Official HTTPS API adapter; no upstream code copied |
+| ASO Connect                                       | M08 App Store operations       | Planned pinned MCP adapter; AGPL service boundary   |
+| app-market-mcp                                    | M08 public market intelligence | Preferred MIT read-only MCP adapter                 |
+| ASO Copilot                                       | M08 longitudinal ASO           | MIT reference or temporary non-authoritative tool   |
+| AppAgent                                          | M08 ASO/release                | Explicitly excluded from core deployment            |
 | AppFollow                                         | M11 review ops (optional)      | Named; not started                                  |
 | Dittofeed                                         | M09 lifecycle                  | Named; optional Compose profile                     |
 | GrowthBook                                        | M10 / M14 experiments          | Named; not started                                  |

@@ -1310,18 +1310,18 @@ reconciliation, and evidence. The product behind a port is a pinned adapter;
 provider objects never enter domain models. First products and rejects match the
 [milestone named-adapters table](autonomous-mobile-app-company-milestone-plan.md#named-first-adapters).
 
-| Port                 | Lantern owns                   | First product                               | Must not own                  |
-| -------------------- | ------------------------------ | ------------------------------------------- | ----------------------------- |
-| `ArtifactBlobStore`  | digests + authz                | Garage or hosted S3/B2/Wasabi               | policy / evidence SoT         |
-| `LifecycleJourney`   | approvals + aggregate outcomes | Dittofeed (or existing ESP)                 | recipient PII / device tokens |
-| `ExperimentStats`    | stop/continue/scale decisions  | GrowthBook                                  | runtime flag evaluation       |
-| `ProductObservation` | `MetricObservation`            | PostHog (or app analytics)                  | person-level prompts/memory   |
-| `SocialPublish`      | `ExternalAction`               | one official canary → Postiz                | campaign SoT                  |
-| `PaidMedia`          | caps + digests                 | adport + official Ads MCPs                  | spend ledger                  |
-| `ProductFeedback`    | evidence + privacy tombstones  | **in-house**                                | Fider                         |
-| `SupportThemes`      | redacted themes / severity     | Chatwoot (or existing tool)                 | raw threads in Mnemon         |
-| `StoreListing`       | snapshots + write digests      | ASC API + Play MCP; Fastlane where required | AppAgent/ASO Connect runtimes |
-| `AsoIntelligence`    | `source_claim` observations    | AppTweak (DataForSEO fallback)              | ranks-as-facts                |
+| Port                 | Lantern owns                   | First product                                              | Must not own                                   |
+| -------------------- | ------------------------------ | ---------------------------------------------------------- | ---------------------------------------------- |
+| `ArtifactBlobStore`  | digests + authz                | Garage or hosted S3/B2/Wasabi                              | policy / evidence SoT                          |
+| `LifecycleJourney`   | approvals + aggregate outcomes | Dittofeed (or existing ESP)                                | recipient PII / device tokens                  |
+| `ExperimentStats`    | stop/continue/scale decisions  | GrowthBook                                                 | runtime flag evaluation                        |
+| `ProductObservation` | `MetricObservation`            | PostHog (or app analytics)                                 | person-level prompts/memory                    |
+| `SocialPublish`      | `ExternalAction`               | one official canary → Postiz                               | campaign SoT                                   |
+| `PaidMedia`          | caps + digests                 | adport + official Ads MCPs                                 | spend ledger                                   |
+| `ProductFeedback`    | evidence + privacy tombstones  | **in-house**                                               | Fider                                          |
+| `SupportThemes`      | redacted themes / severity     | Chatwoot (or existing tool)                                | raw threads in Mnemon                          |
+| `StoreListing`       | snapshots + write digests      | ASC API + Play MCP; ASO Connect adapter where useful       | AppAgent runtime or provider-owned listing SoT |
+| `AsoIntelligence`    | `source_claim` observations    | app-market-mcp + AppTweak; temporary ASO Copilot reference | ranks-as-facts or external history SoT         |
 
 The first `SupportThemes` implementation is a read-only Chatwoot adapter. It
 accepts an operator-approved label taxonomy and projects only matching labels,

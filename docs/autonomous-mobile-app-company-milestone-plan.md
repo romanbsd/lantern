@@ -280,25 +280,25 @@ The product is a pinned adapter; provider objects never enter domain models.
 Alternatives are fallbacks when an application already runs them, not an
 invitation to rebuild the capability in-house.
 
-| Slice / capability            | First adapter (preferred)                                         | Acceptable fallbacks                                  | Do not build / reject                                                                  |
-| ----------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| M04-S05 large artifacts       | Garage (self-host) or hosted S3/B2/Wasabi via S3 API              | Existing `LANTERN_BACKUP_S3_URI` bucket               | Archived MinIO as a new dependency                                                     |
-| M07-S03 draft translation     | DeepL API (proposal tool only)                                    | Google Cloud Translation                              | Crowdin/Phrase/Lokalise/Tolgee as review SoT                                           |
-| M08 store writes              | Official ASC API + Google Play MCP; pinned Fastlane where needed  | —                                                     | AppAgent / ASO Connect runtimes (AGPL)                                                 |
-| M08 ASO intelligence          | AppTweak API/MCP as `source_claim`                                | DataForSEO App Store endpoints                        | Scrapers or private store APIs                                                         |
-| M08 / M11 review ops          | Official Play/ASC reviews; AppFollow for inbox/reply if needed    | —                                                     | Treating third-party ranks as facts                                                    |
-| M09 lifecycle journeys        | Dittofeed (MIT, optional Compose profile)                         | Customer.io / OneSignal / Braze if already used       | Novu for marketing journeys; recipient PII in Mnemon                                   |
-| M10 experiment statistics     | GrowthBook (flags + stats)                                        | Statsig / Eppo if already paid                        | In-house A/B statistics engine                                                         |
-| M10 / M14 product observation | PostHog                                                           | App's existing analytics                              | Dual SoT between PostHog and GrowthBook                                                |
-| M11 social multi-network      | Postiz (self-host; license review before default image)           | Ayrshare or Late.dev (hosted)                         | Per-network OAuth for 8 platforms first                                                |
-| M11 social canary             | One official platform API                                         | —                                                     | Private/login-evasion social agents                                                    |
-| M12 paid media                | adport (preview-first CLI/MCP) + official Meta/Google Ads MCPs    | Pipeboard only if already in use                      | Unified in-house ads API                                                               |
-| M05 / M16 product feedback    | In-house Lantern feedback intake (contracts + Payload + evidence) | Configured first-party feed if an app already has one | Fider integration (rejected: not worth the adapter cost; needs Lantern-shaped changes) |
-| M16 support / incidents       | Chatwoot (support)                                                | App's existing support tool via adapter               | Embedding a full support CRM in Lantern                                                |
-| M05 researcher public web     | UnifAPI Agents as `source_claim` sensors                          | Manual market-claim path already shipped              | Unverified scrape as fact                                                              |
-| M15 coding sandbox            | Eve worktrees + E2B or Daytona isolate                            | —                                                     | Unbounded host-network coding agents                                                   |
-| M15 security gates            | Semgrep / CodeQL / OSV                                            | Existing CI checks                                    | LLM-only security claims                                                               |
-| M16 subscription revenue      | RevenueCat or Adapty (read-only)                                  | Store proceeds already collected                      | Payments product inside Lantern                                                        |
+| Slice / capability            | First adapter (preferred)                                                       | Acceptable fallbacks                                  | Do not build / reject                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| M04-S05 large artifacts       | Garage (self-host) or hosted S3/B2/Wasabi via S3 API                            | Existing `LANTERN_BACKUP_S3_URI` bucket               | Archived MinIO as a new dependency                                                     |
+| M07-S03 draft translation     | DeepL API (proposal tool only)                                                  | Google Cloud Translation                              | Crowdin/Phrase/Lokalise/Tolgee as review SoT                                           |
+| M08 store writes              | Official ASC API + Google Play MCP; ASO Connect behind Lantern approval adapter | Pinned Fastlane where needed                          | AppAgent runtime or direct ungoverned MCP writes                                       |
+| M08 ASO intelligence          | app-market-mcp public observations + AppTweak `source_claim` metrics            | Temporary ASO Copilot; DataForSEO                     | External ASO history SoT, private APIs, or estimates promoted to facts                 |
+| M08 / M11 review ops          | Official Play/ASC reviews; AppFollow for inbox/reply if needed                  | —                                                     | Treating third-party ranks as facts                                                    |
+| M09 lifecycle journeys        | Dittofeed (MIT, optional Compose profile)                                       | Customer.io / OneSignal / Braze if already used       | Novu for marketing journeys; recipient PII in Mnemon                                   |
+| M10 experiment statistics     | GrowthBook (flags + stats)                                                      | Statsig / Eppo if already paid                        | In-house A/B statistics engine                                                         |
+| M10 / M14 product observation | PostHog                                                                         | App's existing analytics                              | Dual SoT between PostHog and GrowthBook                                                |
+| M11 social multi-network      | Postiz (self-host; license review before default image)                         | Ayrshare or Late.dev (hosted)                         | Per-network OAuth for 8 platforms first                                                |
+| M11 social canary             | One official platform API                                                       | —                                                     | Private/login-evasion social agents                                                    |
+| M12 paid media                | adport (preview-first CLI/MCP) + official Meta/Google Ads MCPs                  | Pipeboard only if already in use                      | Unified in-house ads API                                                               |
+| M05 / M16 product feedback    | In-house Lantern feedback intake (contracts + Payload + evidence)               | Configured first-party feed if an app already has one | Fider integration (rejected: not worth the adapter cost; needs Lantern-shaped changes) |
+| M16 support / incidents       | Chatwoot (support)                                                              | App's existing support tool via adapter               | Embedding a full support CRM in Lantern                                                |
+| M05 researcher public web     | UnifAPI Agents as `source_claim` sensors                                        | Manual market-claim path already shipped              | Unverified scrape as fact                                                              |
+| M15 coding sandbox            | Eve worktrees + E2B or Daytona isolate                                          | —                                                     | Unbounded host-network coding agents                                                   |
+| M15 security gates            | Semgrep / CodeQL / OSV                                                          | Existing CI checks                                    | LLM-only security claims                                                               |
+| M16 subscription revenue      | RevenueCat or Adapty (read-only)                                                | Store proceeds already collected                      | Payments product inside Lantern                                                        |
 
 Control plane: Paperclip is the product; the OpenSoul pin is the dated
 inspection/distribution snapshot for the signed task boundary.
@@ -1203,11 +1203,16 @@ and deterministic ASO opportunity derivation remain pending**.
 Build: version Apple/Google listings, localizations, screenshots, ratings,
 reviews, and competitor evidence; create evidence-linked keyword/conversion
 opportunities and exact listing diffs; Payload listing/readiness views.
-Competitor keyword volume, difficulty, and listing intelligence come from
-AppTweak (preferred; MCP available) or DataForSEO as `source_claim`
-observations—never as facts. Owned-app reviews stay on official Play/ASC APIs;
-AppFollow is optional for inbox/reply operations later. Do not run AppAgent or
-ASO Connect as runtimes. Screenshot composition uses Fastlane
+Public competitor sets, share of search, keyword matrices, screenshots, and
+rank movement come from app-market-mcp. AppTweak supplies complementary paid
+volume/difficulty metrics, with DataForSEO as a fallback. Every provider result
+is a `source_claim` observation—never a fact. Owned-app reviews stay on official Play/ASC APIs;
+AppFollow is optional for inbox/reply operations later. Use ASO Connect only
+behind separate Lantern read/write grants and the consequential-action approval
+workflow. Do not run
+AppAgent as a core component. ASO Copilot may be a temporary read-only history
+aid or an implementation reference, never an authoritative database.
+Screenshot composition uses Fastlane
 snapshot/frameit or a screenshot SaaS; store bytes in M04-S05.
 
 Exit: proposals cite current snapshots and refuse a listing revision changed
@@ -1688,7 +1693,8 @@ production proven.
 - rebuilding social, ads, or experiment-statistics engines that Postiz,
   adport, and GrowthBook already cover;
 - adopting Crowdin/Phrase/Lokalise/Tolgee as localization SoT, archived MinIO
-  as a new object-store dependency, or AppAgent/ASO Connect as store runtimes;
+  as a new object-store dependency, AppAgent as a core runtime, or any external
+  ASO database as Lantern's history/decision SoT;
 - Fider as a feedback product: integrate nothing; implement Lantern-owned
   product-feedback intake instead (adapter cost not justified; required UX and
   evidence shape differ).

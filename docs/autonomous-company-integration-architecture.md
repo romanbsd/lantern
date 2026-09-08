@@ -278,14 +278,49 @@ policy-guarded writes.
 
 Source: https://github.com/ynnickw/adport
 
-### AppAgent + ASO Connect --- store/release execution
+### ASO Connect + app-market-mcp --- store execution and market intelligence
 
-Use their App Store/ASO capabilities through adapters. AppAgent is
-broader and AGPL; ASO Connect is narrower and directly MCP-oriented.
-Keep the company model independent of both.
+Use two orthogonal MCP adapters instead of deploying another autonomous ASO
+application. ASO Connect supplies bounded App Store metadata validation,
+keyword/rank operations, and approval-gated App Store Connect writes.
+app-market-mcp supplies credential-free public-market observations such as
+competitor sets, share of search, keyword matrices, studio activity, charts,
+screenshots, and rank movement. Lantern remains the only owner of historical
+evidence, hypotheses, listing proposals, decisions, outcomes, and learning.
+Its current implementation is Apple-only, caps search-derived visibility at the
+top 200, and uses paced public endpoints; `unranked` must retain that bounded
+meaning. Google Play continues through Lantern's separately pinned Google Play
+MCP/native adapters rather than waiting for app-market-mcp's roadmap.
 
-Sources: - https://github.com/ngo275/app-agent -
-https://github.com/szlaskidaniel/aso-connect
+Neither ASO Connect's local history nor app-market-mcp's JSON watchlists are
+authoritative. Adapters import immutable, application-scoped snapshots with
+source revision, storefront, collection time, coverage limits, and provenance.
+ASO Connect mutations must still use Lantern's intent -> preview/diff ->
+approval -> request -> response -> resulting-state workflow.
+
+ASO Copilot is an MIT-licensed transitional reference for rank-history,
+competitor, health-score, and PostHog-overlay ideas. It may run temporarily
+while Lantern's own longitudinal ASO views are thin, but its PostgreSQL database
+must remain disposable and non-authoritative. AppAgent is not a Lantern core
+component: its broader AGPL SaaS-shaped runtime duplicates the control plane,
+dashboard, persistence, AI orchestration, and release workflow Lantern owns.
+
+Sources:
+
+- https://github.com/szlaskidaniel/aso-connect
+- https://github.com/EYamanS/app-market-mcp
+- https://github.com/Aero25x/ASO-Copilot
+- https://github.com/ngo275/app-agent
+
+```mermaid
+flowchart LR
+  market[app-market-mcp<br/>public market reads] -->|source claims| lantern[Lantern ASO application service]
+  apptweak[AppTweak<br/>optional paid metrics] -->|source claims| lantern
+  aso[ASO Connect<br/>focused MCP operations] -->|listing and rank snapshots| lantern
+  lantern -->|approved exact-digest mutation| aso
+  copilot[ASO Copilot<br/>temporary/reference only] -.->|advisory history and ideas| lantern
+  lantern --> postgres[(Lantern PostgreSQL<br/>evidence, decisions, outcomes, learning)]
+```
 
 ### BrandCrew --- creative process source
 
@@ -1201,8 +1236,13 @@ immutable audit record of preview + approved mutation.
 
 ### App Store adapter
 
-Initially combine ASO Connect capabilities and/or extracted AppAgent
-capabilities.
+Combine ASO Connect's focused App Store operations with app-market-mcp's public
+market observations. Keep separate adapter manifests and grants because the
+former can perform consequential writes while the latter is read-only market
+intelligence. AppTweak remains an optional paid `source_claim` sensor for
+metrics unavailable from public endpoints. Borrow selected longitudinal ideas
+from ASO Copilot until Lantern's native history is complete; do not make its
+database a source of truth. Do not deploy AppAgent as a core component.
 
 Normalize: - app/store IDs; - locales; - metadata versions; - keyword
 sets; - rankings; - submissions; - release status.
@@ -1762,6 +1802,15 @@ Agents can propose new skills/prompts/policies; a separate pipeline
 evaluates and promotes them. No uncontrolled recursive production
 rewriting.
 
+### Decision G --- Lantern owns the ASO loop; MCP tools stay orthogonal
+
+Use ASO Connect for narrowly granted App Store operations and app-market-mcp
+for public market intelligence. Lantern persists normalized evidence and owns
+history, proposals, approvals, experiments, attribution, outcomes, and
+learning. ASO Copilot is temporary/reference-only; AppAgent is excluded from
+the core deployment. This avoids a second autonomous product, database, and
+policy plane while retaining replaceable upstream capabilities.
+
 ---
 
 ## 25. Open questions / research items
@@ -1773,10 +1822,10 @@ These should be answered during implementation rather than guessed now:
 2.  **PostHog + GrowthBook overlap:** start with both only if
     GrowthBook's statistical/flag capabilities materially improve the
     desired experiment workflow.
-3.  **AppAgent licensing boundary:** because AppAgent is AGPL, decide
-    whether to run it as an isolated service, reimplement only
-    API-facing functionality, or rely more heavily on ASO Connect/native
-    App Store Connect APIs.
+3.  **ASO adapter hardening:** pin and review ASO Connect and app-market-mcp;
+    record tool schemas, public-source limits, rate behavior, and source
+    revisions; split read and write grants; prove post-write reconciliation.
+    AppAgent is explicitly not a core runtime.
 4.  **Postiz licensing/deployment:** review the current license and
     desired modification/deployment model before coupling internal code.
 5.  **Attribution:** define a pragmatic mobile attribution approach and
@@ -1924,8 +1973,9 @@ responsibilities.
 
 Use existing operational systems as tools: - PostHog for behavior; -
 GrowthBook for experiments; - UnifAPI for external intelligence; -
-Postiz for social execution; - adport for paid media; - ASO
-Connect/AppAgent capabilities for App Store operations; - GitHub/Codex
+Postiz for social execution; - adport for paid media; - ASO Connect for
+approval-gated App Store operations; - app-market-mcp for public App Store
+market intelligence; - GitHub/Codex
 for engineering; - Hindsight initially for memory.
 
 Use existing repositories such as nanopm, Marketing Agent OS, ASO Skills
@@ -1966,4 +2016,6 @@ the source of truth.
 - adport: https://github.com/ynnickw/adport
 - AppAgent: https://github.com/ngo275/app-agent
 - ASO Connect: https://github.com/szlaskidaniel/aso-connect
+- app-market-mcp: https://github.com/EYamanS/app-market-mcp
+- ASO Copilot: https://github.com/Aero25x/ASO-Copilot
 - BrandCrew: https://github.com/E-mmanuelM/brandcrew
