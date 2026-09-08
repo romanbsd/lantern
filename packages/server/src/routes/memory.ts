@@ -14,6 +14,7 @@ import {
   boundedRecalledMemory,
   type CompanyMemory,
 } from "@lantern/memory";
+import { requireActiveEveSession } from "./eve-session.js";
 
 export function createMemoryRouter(options: {
   lookupBinding(sessionId: string): Promise<EveRunBinding | null>;
@@ -149,19 +150,14 @@ async function requireEveMemorySession(
   binding: EveRunBinding;
   companyId: string;
 } | null> {
-  const sessionId = request.header("x-eve-session-id")?.trim() ?? "";
-  if (!sessionId) {
-    response.status(401).json({ error: "unauthorized" });
-    return null;
-  }
-  const binding = await options.lookupBinding(sessionId);
-  if (
-    binding?.status !== "active" ||
-    !binding.toolGrants.includes(input.grant)
-  ) {
-    response.status(403).json({ error: "forbidden" });
-    return null;
-  }
+  const active = await requireActiveEveSession(
+    request,
+    response,
+    options,
+    input.grant,
+  );
+  if (!active) return null;
+  const { sessionId, binding } = active;
   const companyId = await options.companyIdForApplication(
     binding.applicationId,
   );

@@ -1215,6 +1215,100 @@ export const eveRunBindings = pgTable(
   ],
 );
 
+export const billedToolCalls = pgTable(
+  "billed_tool_calls",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull().defaultRandom(),
+    runId: uuid("run_id").notNull(),
+    sessionId: text("session_id").notNull(),
+    callId: text("call_id").notNull(),
+    toolId: text("tool_id").notNull(),
+    connectionId: uuid("connection_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    estimatedCostMicros: bigint("estimated_cost_micros", {
+      mode: "bigint",
+    }).notNull(),
+    budgetReservationId: uuid("budget_reservation_id"),
+    state: text("state").notNull().default("preparing"),
+    outcomeSha256: text("outcome_sha256"),
+    outcome: jsonb("outcome"),
+    ambiguityReason: text("ambiguity_reason"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "billed_tool_calls_run_fk",
+      columns: [table.applicationId, table.runId],
+      foreignColumns: [agentRuns.applicationId, agentRuns.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "billed_tool_calls_connection_fk",
+      columns: [table.applicationId, table.connectionId],
+      foreignColumns: [
+        integrationConnections.applicationId,
+        integrationConnections.id,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "billed_tool_calls_budget_fk",
+      columns: [table.applicationId, table.budgetReservationId],
+      foreignColumns: [budgetReservations.applicationId, budgetReservations.id],
+    }).onDelete("restrict"),
+    unique("billed_tool_calls_invocation_unique").on(
+      table.applicationId,
+      table.sessionId,
+      table.callId,
+    ),
+    index("billed_tool_calls_recovery_idx")
+      .on(table.state, table.updatedAt)
+      .where(
+        sql`${table.state} IN ('preparing', 'authorized', 'executing', 'settling', 'ambiguous')`,
+      ),
+    check(
+      "billed_tool_calls_call_id",
+      sql`${table.callId} ~ '^[A-Za-z0-9][A-Za-z0-9._:-]*$' AND length(${table.callId}) <= 200`,
+    ),
+    check(
+      "billed_tool_calls_tool_id",
+      sql`${table.toolId} ~ '^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$' AND length(${table.toolId}) <= 200`,
+    ),
+    check(
+      "billed_tool_calls_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "billed_tool_calls_outcome_sha256",
+      sql`${table.outcomeSha256} IS NULL OR ${table.outcomeSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "billed_tool_calls_estimate_positive",
+      sql`${table.estimatedCostMicros} > 0`,
+    ),
+    check(
+      "billed_tool_calls_state",
+      sql`${table.state} IN ('preparing', 'authorized', 'executing', 'settling', 'succeeded', 'failed', 'released', 'ambiguous')`,
+    ),
+    check(
+      "billed_tool_calls_state_shape",
+      sql`(
+        (${table.state} = 'preparing' AND ${table.budgetReservationId} IS NULL AND ${table.outcomeSha256} IS NULL AND ${table.outcome} IS NULL AND ${table.ambiguityReason} IS NULL)
+        OR (${table.state} IN ('authorized', 'executing') AND ${table.budgetReservationId} IS NOT NULL AND ${table.outcomeSha256} IS NULL AND ${table.outcome} IS NULL AND ${table.ambiguityReason} IS NULL)
+        OR (${table.state} = 'ambiguous' AND ${table.budgetReservationId} IS NOT NULL AND ${table.outcomeSha256} IS NULL AND ${table.outcome} IS NULL AND ${table.ambiguityReason} IS NOT NULL)
+        OR (${table.state} IN ('settling', 'succeeded', 'failed', 'released') AND ${table.budgetReservationId} IS NOT NULL AND ${table.outcomeSha256} IS NOT NULL AND ${table.outcome} IS NOT NULL AND ${table.ambiguityReason} IS NULL)
+      )`,
+    ),
+  ],
+);
+
 export const runSchedules = pgTable(
   "run_schedules",
   {

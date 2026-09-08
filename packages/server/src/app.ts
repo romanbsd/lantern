@@ -4,6 +4,16 @@ import express, {
   type RequestHandler,
 } from "express";
 import {
+  BilledToolCallService,
+  type BilledToolPolicy,
+} from "@lantern/agent-runtime";
+import {
+  unifapiProvider,
+  unifapiPublicDataCapability,
+  unifapiPublicDataScope,
+  unifapiPublicDataTool,
+} from "@lantern/contracts";
+import {
   createAuditRecorder,
   normalizeError,
   createLogger,
@@ -11,6 +21,7 @@ import {
   type LanternLogger,
 } from "@lantern/observability";
 import {
+  PostgresBilledToolCallStore,
   PostgresBudgetStore,
   PostgresApplicationStore,
   PostgresAssetApprovalStore,
@@ -94,6 +105,7 @@ import { createContentDraftsRouter } from "./routes/content-drafts.js";
 import { createCreativeVariantsRouter } from "./routes/creative-variants.js";
 import { createStoreListingsRouter } from "./routes/store-listings.js";
 import { createMemoryRouter } from "./routes/memory.js";
+import { createBilledToolsRouter } from "./routes/billed-tools.js";
 import { PostgresCompanyMemory, type CompanyMemory } from "@lantern/memory";
 
 type SessionResolver = (
@@ -139,6 +151,8 @@ export function createApp(options: {
   eveFleetReconcilePaths?: EveFleetReconcilePaths;
   runwispSocketPath?: string;
   memory?: Pick<CompanyMemory, "recall" | "retain">;
+  billedToolCallService?: BilledToolCallService;
+  billedToolPolicies?: readonly BilledToolPolicy[];
 }): Express {
   const app = express();
   const logger =
@@ -330,6 +344,32 @@ export function createApp(options: {
       requireEvidence: (applicationId, evidenceIds) =>
         evidence.requireAll(applicationId, evidenceIds),
       retain: (record) => memory.retain(record),
+    }),
+  );
+  const billedToolCallService =
+    options.billedToolCallService ??
+    new BilledToolCallService(
+      new PostgresBilledToolCallStore(options.database.sql),
+      budgetStore,
+      integrationConnectionStore,
+      options.billedToolPolicies ?? [
+        {
+          toolId: unifapiPublicDataTool,
+          provider: unifapiProvider,
+          capability: unifapiPublicDataCapability,
+          grantedScope: unifapiPublicDataScope,
+          maxEstimatedCostMicros: "1000000",
+        },
+      ],
+      logger.child({ component: "billed-tool-calls" }),
+    );
+  app.use(
+    "/internal/billed-tools",
+    createBilledToolsRouter({
+      sessions: {
+        lookupBinding: (sessionId) => eveBindings.getBySessionId(sessionId),
+      },
+      service: billedToolCallService,
     }),
   );
 

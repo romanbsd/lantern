@@ -375,7 +375,53 @@ turn context and correlation headers, checks emitted tool requests against the
 grant set, and cancels a violating turn. Real tools remain Lantern-owned facades
 and must recheck application scope, policy, approval, and idempotency when they
 are added; event-stream checking is defense in depth, not the sole authorization
-boundary. The first production role workspace intentionally has no external
+boundary.
+
+### Billed agent-tool boundary
+
+Paid provider tools use an additional Lantern-owned state machine. The active
+Eve session header identifies the run but is not sufficient authority: the
+service also verifies the exact tool grant, connection grant, application-owned
+connection, provider capability and scope, enabled state, secret reference, and
+the configured per-call estimate ceiling. Only then does the authoritative
+per-application budget ledger reserve the estimate. The provider adapter must
+explicitly mark `dispatch` immediately before sending the request.
+
+```mermaid
+sequenceDiagram
+  participant E as Eve tool
+  participant L as Lantern billed-tool service
+  participant DB as PostgreSQL
+  participant P as Provider adapter
+
+  E->>L: authorize session, call, connection, estimate, request
+  L->>DB: verify grants and persist request digest
+  L->>DB: reserve application budget with stable key
+  L-->>E: execute or replay terminal result
+  E->>L: dispatch call
+  L->>DB: authorized to executing
+  E->>P: provider request
+  alt definitive response
+    P-->>E: result or failure plus actual cost
+    E->>L: complete with bounded outcome
+    L->>DB: persist outcome before ledger settlement
+    L->>DB: settle actual cost and mark terminal
+  else uncertain transport outcome
+    E->>L: ambiguous with reason code
+    L->>DB: retain reservation and block automatic replay
+  end
+```
+
+Recovery is asymmetric by design. A crash while `preparing` may retry the
+reservation with the same key. A crash in `settling` replays only ledger
+settlement because the provider outcome is already durable. `executing` or
+`ambiguous` means the provider may have received the call, so reconciliation or
+operator resolution is required. Request and outcome bodies never enter logs;
+logs carry scoped identifiers, state, reason codes, and cost only. The current
+implementation provides this accounting and authorization foundation; the
+UnifAPI HTTP/MCP adapter is not yet implemented.
+
+The first production role workspace intentionally has no external
 tools or MCP connections: Eve performs bounded reasoning over scoped evidence
 and memory supplied by Lantern, while proposed actions and delegations return
 to deterministic Lantern consumers.

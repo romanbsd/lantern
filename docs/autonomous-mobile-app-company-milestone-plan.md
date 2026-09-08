@@ -839,6 +839,17 @@ archives belong in the M04-S05 object-storage tier. Google Play does not emit
 reliable review-deletion tombstones, so absence is never treated as deletion.
 Apple ratings/reviews remain deferred to the official ASC contract in M08-S01.
 
+The billed-tool accounting prerequisite for the remaining researcher sensors is
+implemented. An Eve invocation is bound to one active run, exact tool grant, and
+exact application-scoped integration connection before Lantern reserves that
+application's budget. Lantern persists only the request digest, records the
+provider-dispatch boundary, stages a bounded result or failure before settling
+actual cost, and replays terminal results idempotently. A call whose provider
+effect is uncertain becomes `ambiguous`, retains its reservation, and cannot be
+automatically replayed. Contract, policy, recovery, HTTP-boundary, and real
+PostgreSQL state-transition tests are present. No UnifAPI request is made by
+this slice; the pinned provider adapter and credentialed proof remain next.
+
 ### M05-S03 — Opportunity ranking and planning cadence
 
 Status: **complete; deterministic ranking, weekly marketing-director cadence,
@@ -911,7 +922,7 @@ Exit: one fixture agent completes, waits for input, cancels, resumes after host
 restart, and cannot call an ungranted tool or cross application scope. The same
 fixture passes Eve evals and Lantern run/ledger integration tests.
 
-Delivered: exact `eve@0.52.1` artifact/integrity pin; a self-hostable Node Eve
+Delivered: exact `eve@0.52.2` artifact/integrity pin; a self-hostable Node Eve
 fixture with deterministic framework eval; a transport-neutral `EveHost` and
 public-client adapter; application-scoped durable run/session correlation;
 cursor-based restart continuation; structured output and usage/cost capture;
@@ -1649,8 +1660,9 @@ production proven.
    metadata writes. The provider-neutral M08-S01a workspace is already locally
    implemented; it does not unlock external writes.
 4. Run the M05-S02 Google Play/feed/Chatwoot smoke against credentialed
-   providers; continue the remaining UnifAPI researcher sensors only after
-   project spend accounting is enforced for billed tool calls.
+   providers; then implement the UnifAPI public-data adapter on the delivered
+   per-application billed-tool accounting boundary and capture credentialed
+   provider proof.
 5. Next major capability after G3 prerequisites: **M09** Dittofeed (or existing
    ESP), then **M10** GrowthBook + PostHog adapters (no in-house stats engine),
    then **M11** official canary + Postiz, then **M12** adport + official Ads

@@ -25,6 +25,7 @@ describe("loadConfig", () => {
       metricsPort: 9464,
       telemetryDisabled: false,
       auditRetentionDays: 180,
+      unifapiMaxCallMicros: "1000000",
       cmsCommandSecrets: [baseEnvironment.LANTERN_CMS_COMMAND_SECRET],
       cmsServiceId: "payload-cms",
       openSoulSigningSecrets: [baseEnvironment.LANTERN_OPENSOUL_SIGNING_SECRET],
@@ -109,6 +110,12 @@ describe("loadConfig", () => {
       loadConfig({
         ...baseEnvironment,
         LANTERN_OPENSOUL_SIGNING_SECRET: "short",
+      }),
+    ).toThrow();
+    expect(() =>
+      loadConfig({
+        ...baseEnvironment,
+        LANTERN_UNIFAPI_MAX_CALL_MICROS: "0",
       }),
     ).toThrow();
   });

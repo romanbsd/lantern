@@ -362,7 +362,7 @@ documented in [the OpenSoul adapter guide](docs/opensoul-organizational-adapter.
 New organizational agents will use the maintained lowercase
 [`eve`](https://github.com/vercel/eve) framework. Resolve the current release at
 implementation time and pin the reviewed artifact. The current foundation pins
-`eve` `0.52.1` exactly; its npm artifact is locked by integrity because the
+`eve` `0.52.2` exactly; its npm artifact is locked by integrity because the
 published package does not include a `gitHead`. It supports Lantern's Node 26
 runtime. Eve supplies agent instructions, skills, typed tools,
 MCP connections, schedules, subagents, durable sessions, and evals. Lantern
@@ -391,6 +391,15 @@ The worker routes each role through
 `LANTERN_EVE_AGENT_HOSTS_JSON_FILE` / `LANTERN_EVE_AGENT_HOSTS_JSON`,
 or the loopback port map when unset. Operator docs:
 [eve-fleet-operations.md](docs/eve-fleet-operations.md).
+
+Paid Eve tools enter through `/internal/billed-tools`: Lantern validates the
+active session's exact tool and connection grants, reserves the application's
+budget before provider dispatch, persists the bounded outcome before settling
+actual cost, and refuses automatic replay after an ambiguous dispatch. Configure
+the additional per-call guard with `LANTERN_UNIFAPI_MAX_CALL_MICROS` (default
+`1000000`); it does not replace the per-application spending cap. The accounting
+boundary is implemented, while the UnifAPI provider adapter remains a later
+slice.
 
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 
