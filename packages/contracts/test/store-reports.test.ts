@@ -115,16 +115,19 @@ describe("parseGooglePlayAccountIdentity", () => {
 });
 
 describe("parseGooglePlayCloudStorageAccountIdentity", () => {
-  it("returns the exact bucket and package binding", () => {
-    expect(
-      parseGooglePlayCloudStorageAccountIdentity(
-        "buckets/pubsite_prod_rev_0123456789/applications/com.example.spore",
-      ),
-    ).toEqual({
-      bucket: "pubsite_prod_rev_0123456789",
-      packageName: "com.example.spore",
-    });
-  });
+  it.each(["pubsite_prod_0123456789", "pubsite_prod_rev_0123456789"])(
+    "returns the exact %s bucket and package binding",
+    (bucket) => {
+      expect(
+        parseGooglePlayCloudStorageAccountIdentity(
+          `buckets/${bucket}/applications/com.example.spore`,
+        ),
+      ).toEqual({
+        bucket,
+        packageName: "com.example.spore",
+      });
+    },
+  );
 });
 
 describe("parseAppleAnalyticsAccountIdentity", () => {

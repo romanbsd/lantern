@@ -39,6 +39,7 @@ const ObjectSchema = z
     md5Hash: z.string().min(1).optional(),
     crc32c: z.string().min(1).optional(),
     etag: z.string().min(1).optional(),
+    contentEncoding: z.string().min(1).optional(),
   })
   .loose();
 const ListSchema = z
@@ -196,9 +197,9 @@ export class GooglePlayCloudStorageCollector {
         const size = boundedInteger(item.size, "object size");
         if (compressedBytes + size > request.compressedByteLimit)
           throw cardinality("compressed byte");
-        const bytes = await this.download(bucket, item, token);
-        compressedBytes += bytes.byteLength;
-        verifyObject(bytes, item);
+        const { bytes, transcoded } = await this.download(bucket, item, token);
+        compressedBytes += size;
+        verifyObject(bytes, item, transcoded);
         rawObjects.push({ ...item, contentBase64: bytes.toString("base64") });
         sourceUpdatedAt = latestIso(sourceUpdatedAt, item.updated);
 
@@ -292,7 +293,7 @@ export class GooglePlayCloudStorageCollector {
     url.searchParams.set("maxResults", String(maxResults));
     url.searchParams.set(
       "fields",
-      "items(name,generation,size,updated,md5Hash,crc32c,etag),nextPageToken",
+      "items(name,generation,size,updated,md5Hash,crc32c,etag,contentEncoding),nextPageToken",
     );
     if (pageToken) url.searchParams.set("pageToken", pageToken);
     const response = await this.request(url, token);
@@ -310,7 +311,7 @@ export class GooglePlayCloudStorageCollector {
     bucket: string,
     item: ListedObject,
     token: string,
-  ): Promise<Buffer> {
+  ): Promise<{ bytes: Buffer; transcoded: boolean }> {
     const object = encodeURIComponent(item.name);
     const url = new URL(
       `/download/storage/v1/b/${encodeURIComponent(bucket)}/o/${object}`,
@@ -320,13 +321,20 @@ export class GooglePlayCloudStorageCollector {
     url.searchParams.set("generation", item.generation);
     url.searchParams.set("ifGenerationMatch", item.generation);
     const response = await this.request(url, token, true);
+    const transcoded =
+      item.contentEncoding === "gzip" &&
+      response.headers.get("content-encoding") === null;
     const declared = response.headers.get("content-length");
     if (
       declared &&
+      !transcoded &&
       boundedInteger(declared, "content length") > Number(item.size)
     )
       throw integrity("Downloaded object is larger than its listed size");
-    return Buffer.from(await response.arrayBuffer());
+    return {
+      bytes: Buffer.from(await response.arrayBuffer()),
+      transcoded,
+    };
   }
 
   private async request(
@@ -337,7 +345,10 @@ export class GooglePlayCloudStorageCollector {
     let response: Response;
     try {
       response = await this.fetchImplementation(url, {
-        headers: { authorization: `Bearer ${token}` },
+        headers: {
+          authorization: `Bearer ${token}`,
+          "accept-encoding": "identity",
+        },
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
@@ -810,7 +821,15 @@ function addDecimals(left: string, right: string): string {
   return decimal(`${negative ? "-" : ""}${raw}`, "sum");
 }
 
-function verifyObject(bytes: Buffer, item: ListedObject): void {
+function verifyObject(
+  bytes: Buffer,
+  item: ListedObject,
+  transcoded: boolean,
+): void {
+  // GCS explicitly removes Content-Encoding and Content-Length when it
+  // decompressively transcodes a gzip-encoded object. Stored size/checksums
+  // describe the compressed representation and cannot validate these bytes.
+  if (transcoded) return;
   if (bytes.byteLength !== boundedInteger(item.size, "object size"))
     throw integrity("Downloaded object size does not match its listing");
   if (item.md5Hash) {

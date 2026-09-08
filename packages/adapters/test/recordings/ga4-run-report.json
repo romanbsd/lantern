@@ -1,0 +1,51 @@
+[
+  {
+    "scope": "https://analyticsdata.googleapis.com:443",
+    "method": "POST",
+    "path": "/v1beta/properties/123456789:runReport",
+    "body": {
+      "dateRanges": [
+        {
+          "startDate": "2026-08-01",
+          "endDate": "2026-08-31"
+        }
+      ],
+      "dimensions": [
+        {
+          "name": "date"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "activeUsers"
+        },
+        {
+          "name": "sessions"
+        }
+      ],
+      "orderBys": [
+        {
+          "dimension": {
+            "dimensionName": "date"
+          }
+        }
+      ],
+      "limit": 40,
+      "keepEmptyRows": false,
+      "returnPropertyQuota": true
+    },
+    "status": 200,
+    "response": [
+      "1f8b0800000000000013dd58df6fd330107eef5f1185d722f2635b1b5ed768e301544a8704684256726266891dce4e5134f57fc7495baf151ead23679a7889daf3e5f3f7dd9dcf761e469ee7e7b404262867d7407240e1bff5be29bbe73d744fe5c14809caeae74482df19d7ea793b6edf2e4122cd8ebe4a32495770235aa7f16e50365537b8fc324fbfbffbb04cafd2c5167f6c8611205aa6a761688ec87f1ba869dd9f4951c3a3c3be53e7b86ac7db39a220ba08a6c199af47d7db5fb79acf261e2743ee638d8ff89e1be63546abafb2f0c2a1b238b29076160fae6de2505b34b1d01607836b9bbad416bf2c6d89436d07813aa62d0a87d61699a2d73b6fa18db6c17b89317abdb5d9f492e16bf280cef3d6e4e07dd238c37fd24b22973b77786ea1cdb8fbb8d5665ad1bdb525363539bc3697e712abf566dc7ddc6a737a2eb1596fcf9037a7e712abfd6df83ee9f25cf2c2f266ecc47db559b592c1d316bb3c9684362569bc5c8d76fff445f592d74c2aff70b2bb5e1375ed26cab281f5b31a1158d65cf2bcc3bdf934dbde867da982f295b3ce9ccaeccdd5fbe5eb2ea21d39bf425e01cae663cdf70125bf57a19c03ce48a3aded44ea9e5d9790b7647484104a4219653f5a6b924c93643f3d8f58d7bc462bb0f82f2cf5ca46ab5cc02f9510299e000cccec82033401b8024c1139b6fce6c87f4226ffcdf424e08a4b459192a268967708e28e1739e43bcabd26880273504f22fd44ae621d5e5d0ff794e5ddb719468a46d24ccc54a1bdc29a2da0e228fdd17af407588d6c3521120000"
+    ],
+    "rawHeaders": {
+      "content-encoding": "gzip",
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "reqheaders": {
+      "accept": "application/json",
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  }
+]

@@ -58,6 +58,36 @@ describe("GooglePlayCloudStorageCollector", () => {
     });
   });
 
+  it("accepts documented GCS decompressive transcoding", async () => {
+    const body = utf16(
+      "Date,Package Name,Country,Daily User Installs\n2026-09-01,com.example.spore,US,3",
+    );
+    const name = "stats/installs/installs_com.example.spore_202609_country.csv";
+    const fetchImplementation = vi.fn<typeof fetch>(async (input) => {
+      if (!String(input).includes("/download/"))
+        return Response.json({
+          items: [
+            {
+              ...metadata(name, body),
+              size: "40",
+              md5Hash: "stored-compressed-md5",
+              contentEncoding: "gzip",
+            },
+          ],
+        });
+      return new Response(body);
+    });
+
+    const report = await collector(fetchImplementation).collect(
+      request("downloads"),
+    );
+
+    expect(report.points).toContainEqual(
+      point("2026-09-01", "store_daily_user_installs", "count", "3", "US"),
+    );
+    expect(report.rawBody).toContain('"contentEncoding":"gzip"');
+  });
+
   it.each([
     [
       "discovery",
@@ -583,6 +613,7 @@ function exportFetch(
     expect(new Headers(init?.headers).get("authorization")).toBe(
       "Bearer access-token",
     );
+    expect(new Headers(init?.headers).get("accept-encoding")).toBe("identity");
     const url = String(input);
     if (!url.includes("/download/") && url.includes("/storage/v1/"))
       return Response.json({

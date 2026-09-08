@@ -1,0 +1,17 @@
+[
+  {
+    "scope": "https://androidpublisher.googleapis.com:443",
+    "method": "GET",
+    "path": "/androidpublisher/v3/applications/com.example.spore/reviews?maxResults=25",
+    "body": "",
+    "status": 200,
+    "response": {},
+    "rawHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "reqheaders": {
+      "accept-encoding": "identity"
+    },
+    "responseIsBinary": false
+  }
+]

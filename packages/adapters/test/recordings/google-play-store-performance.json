@@ -1,0 +1,60 @@
+[
+  {
+    "scope": "https://storage.googleapis.com:443",
+    "method": "GET",
+    "path": "/storage/v1/b/pubsite_prod_0000000000000000000/o?prefix=stats%2Fstore_performance%2Fstore_performance_com.demo.spore_202608_country&maxResults=10&fields=items%28name%2Cgeneration%2Csize%2Cupdated%2Cmd5Hash%2Ccrc32c%2Cetag%2CcontentEncoding%29%2CnextPageToken",
+    "body": "",
+    "status": 200,
+    "response": {
+      "items": [
+        {
+          "name": "stats/store_performance/store_performance_com.demo.spore_202608_country.csv",
+          "generation": "1000000000000000",
+          "size": "179",
+          "md5Hash": "FShOVNsAxjMqak92syloww==",
+          "contentEncoding": "gzip",
+          "crc32c": "YLzdUg==",
+          "etag": "CNC1u9bs3pYDEAE=",
+          "updated": "2026-09-08T11:11:11.409Z"
+        }
+      ]
+    },
+    "rawHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "reqheaders": {
+      "accept-encoding": "identity"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://storage.googleapis.com:443",
+    "method": "GET",
+    "path": "/storage/v1/b/pubsite_prod_0000000000000000000/o?prefix=stats%2Fstore_performance%2Fstore_performance_com.demo.spore_202609_country&maxResults=10&fields=items%28name%2Cgeneration%2Csize%2Cupdated%2Cmd5Hash%2Ccrc32c%2Cetag%2CcontentEncoding%29%2CnextPageToken",
+    "body": "",
+    "status": 200,
+    "response": {},
+    "rawHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "reqheaders": {
+      "accept-encoding": "identity"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://storage.googleapis.com:443",
+    "method": "GET",
+    "path": "/download/storage/v1/b/pubsite_prod_0000000000000000000/o/stats%2Fstore_performance%2Fstore_performance_com.demo.spore_202608_country.csv?alt=media&generation=1000000000000000&ifGenerationMatch=1000000000000000",
+    "body": "",
+    "status": 200,
+    "response": "fffe44006100740065002c005000610063006b0061006700650020006e0061006d0065002c0043006f0075006e0074007200790020002f00200072006500670069006f006e002c00530074006f007200650020006c0069007300740069006e00670020006100630071007500690073006900740069006f006e0073002c00530074006f007200650020006c0069007300740069006e0067002000760069007300690074006f00720073002c00530074006f007200650020006c0069007300740069006e006700200063006f006e00760065007200730069006f006e00200072006100740065000a0032003000320036002d00300038002d00320033002c0063006f006d002e00640065006d006f002e00730070006f00720065002c004f0074006800650072002c0030002c0030002c0030002e0030000a0032003000320036002d00300038002d00330031002c0063006f006d002e00640065006d006f002e00730070006f00720065002c004f0074006800650072002c0030002c0030002c0030002e0030000a00",
+    "rawHeaders": {
+      "content-type": "text/csv; charset=utf-16le"
+    },
+    "reqheaders": {
+      "accept-encoding": "identity"
+    },
+    "responseIsBinary": true
+  }
+]

@@ -107,7 +107,9 @@ Lantern does not create one. Point `secretRef` at worker-only JSON containing
 discovery, or purchases reports. The worker verifies the exact app/request
 binding, checks segment size and MD5, retains the original gzip bytes, and
 normalizes rows by column name. `LANTERN_APP_STORE_CONNECT_TIMEOUT_MS` defaults
-to 30000. Live App Store Connect verification remains pending.
+to 30000. Live App Store Connect recording is deferred until Spore has an App
+Store record, an API key with Analytics Reports access, and an ongoing Analytics
+Report Request.
 
 Google Play collection uses an application-scoped `google-play-console`
 connection whose account identity is `applications/<android-package-name>` and
@@ -541,6 +543,130 @@ usually means the service-account email lacks Viewer access to the exact
 property; access changes may also take a few minutes to propagate. An empty
 August 2026 report can be valid for a new or inactive property and is distinct
 from an authentication failure.
+
+## Record the Google Play quality fixture
+
+The Google Play recorder can reuse the same service-account JSON that Spore's
+Fastlane `json_key_file` uses. It records aggregate Play Developer Reporting
+crash-rate and ANR responses only; it does not record customer review text.
+
+Configure the Fastlane credential and exact application identity in `.env`:
+
+```dotenv
+SPORE_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_FILE=/Users/roman/.fastlane/credentials/cogent-chess-402512-c6a9f124267e.json
+LANTERN_VCR_GOOGLE_PLAY_ACCOUNT=applications/org.gugl.spore
+```
+
+The service-account email must have access to `org.gugl.spore` in Google Play
+Console, and the Cloud project must have the Play Developer Reporting and
+Android Publisher APIs enabled. Record and replay the contract with:
+
+```sh
+pnpm record:google-play
+```
+
+The recorder replaces the real package name with a deterministic placeholder,
+retains only allowlisted headers, and refuses to write OAuth or service-account
+material. Empty metric responses remain explicit `no_data`; they are not
+normalized into zero crash or ANR rates.
+
+The same credential can record the Android Publisher reviews transport:
+
+```sh
+pnpm record:google-play-reviews
+```
+
+That cassette intentionally retains only the empty response shape. Its
+sanitizer discards all review text, author data, review IDs, and pagination
+tokens before writing, while the ordinary unit suite covers non-empty review
+normalization and privacy redaction.
+
+## Record Google Play monthly export fixture
+
+Google Play monthly statistics are a separate Cloud Storage integration. No
+Google Cloud project IAM role is required for the reporting bucket: add the
+service-account email in **Play Console → Users and permissions** and grant the
+account-level (Global) **View app information and download bulk reports
+(read-only)** permission. Add **View financial data** globally only when a
+connection must collect financial exports; Lantern's store-performance fixture
+does not need it.
+
+Find the bucket in **Play Console → Download reports → Statistics**, select the
+application, and click **Copy Cloud Storage URI** beside the report family. A
+URI such as `gs://pubsite_prod_1234567890/stats/store_performance/` becomes the
+application-scoped Lantern identity
+`buckets/pubsite_prod_1234567890/applications/com.example.app`. Both
+`pubsite_prod_<developer-id>` and the legacy/documented
+`pubsite_prod_rev_<developer-id>` bucket forms are accepted.
+
+The same service-account JSON used by Fastlane is sufficient when that account
+already has the global read-only Play Console permission. Configure the ignored
+`.env` file:
+
+```dotenv
+SPORE_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_FILE=/absolute/path/outside/lantern/play-service-account.json
+LANTERN_VCR_GOOGLE_PLAY_EXPORT_ACCOUNT=buckets/pubsite_prod_1234567890/applications/com.example.app
+```
+
+Record and immediately replay the production adapter contract with:
+
+```sh
+pnpm record:google-play-export
+```
+
+The recorder requests only aggregate store-performance statistics, replaces
+the bucket, package, object generation, and metric values with deterministic
+placeholders, retains only allowlisted headers, and refuses to persist OAuth or
+service-account material.
+
+## Record the Search Console provider fixture
+
+The Search Console recorder uses a Google service account with read-only access
+to one exact Search Console property. It does not need a Google Cloud IAM role:
+the API is enabled in the credential's Cloud project, while data access is
+granted in Search Console itself.
+
+1. In [Google Cloud](https://console.cloud.google.com/), select the project that
+   owns the service account and enable the
+   [Google Search Console API](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com).
+2. Create a dedicated service account under **IAM & Admin → Service Accounts**.
+   Do not assign Editor, Viewer, or another project role. Create a JSON key as
+   described in [Create and delete service-account keys](https://cloud.google.com/iam/docs/keys-create-delete),
+   store it outside the checkout, and restrict the file to the current user.
+3. In [Google Search Console](https://search.google.com/search-console), add an
+   application-scoped URL-prefix property such as
+   `https://spore.gugl.org/`. A parent Domain property such as
+   `sc-domain:gugl.org` also works technically, but exposes every subdomain and
+   is broader than Lantern needs. Existing DNS ownership can auto-verify the
+   URL-prefix property.
+4. Open the URL-prefix property, then **Settings → Users and permissions → Add
+   user**. Enter the JSON key's `client_email` and select **Restricted**. This is
+   sufficient for Lantern's `webmasters.readonly` report calls; Full and Owner
+   access are unnecessary. Google documents the flow in
+   [Managing owners, users, and permissions](https://support.google.com/webmasters/answer/7687615).
+5. Configure the exact property URL and key file in `.env`:
+
+   ```dotenv
+   SPORE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON_FILE=/absolute/path/outside/lantern/lantern-search-console-recorder.json
+   LANTERN_VCR_SEARCH_CONSOLE_SITE_URL=https://spore.gugl.org/
+   ```
+
+   The local recorder can intentionally reuse the already authorized
+   `SPORE_GA4_SERVICE_ACCOUNT_JSON_FILE`, but a Search Console-specific variable
+   keeps the production connection's `secretRef` explicit.
+
+6. Record and immediately replay the provider contract:
+
+   ```sh
+   pnpm record:search-console
+   ```
+
+The recorder performs exact-property verification and a bounded finalized
+Search Analytics query. It replaces the real property URL with a deterministic
+placeholder, retains only allowlisted headers, and refuses to write OAuth or
+service-account material. A newly created property may return a valid empty
+report while Search Console processes its first data; Lantern records that as
+`no_data`, not as zero traffic or proof of health.
 
 ## Development checks
 
