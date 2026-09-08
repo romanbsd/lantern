@@ -1,0 +1,48 @@
+[
+  {
+    "scope": "https://www.googleapis.com:443",
+    "method": "GET",
+    "path": "/webmasters/v3/sites/https%3A%2F%2Fspore.example%2F",
+    "body": "",
+    "status": 200,
+    "response": {
+      "siteUrl": "https://spore.example/",
+      "permissionLevel": "siteRestrictedUser"
+    },
+    "rawHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "reqheaders": {
+      "accept": "application/json",
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://www.googleapis.com:443",
+    "method": "POST",
+    "path": "/webmasters/v3/sites/https%3A%2F%2Fspore.example%2F/searchAnalytics/query",
+    "body": {
+      "startDate": "2026-09-01",
+      "endDate": "2026-09-07",
+      "dimensions": ["date"],
+      "type": "web",
+      "aggregationType": "auto",
+      "dataState": "final",
+      "rowLimit": 40,
+      "startRow": 0
+    },
+    "status": 200,
+    "response": {
+      "responseAggregationType": "byProperty"
+    },
+    "rawHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "reqheaders": {
+      "accept": "application/json",
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  }
+]

@@ -1,0 +1,118 @@
+[
+  {
+    "scope": "https://playdeveloperreporting.googleapis.com:443",
+    "method": "GET",
+    "path": "/v1beta1/apps:search?pageSize=1000",
+    "body": "",
+    "status": 200,
+    "response": {
+      "apps": [
+        {
+          "name": "apps/com.example.mycologist",
+          "packageName": "com.example.mycologist",
+          "displayName": "Mycologist"
+        },
+        {
+          "name": "apps/com.example.notes",
+          "packageName": "com.example.notes",
+          "displayName": "Notes"
+        },
+        {
+          "name": "apps/com.example.spellbook",
+          "packageName": "com.example.spellbook",
+          "displayName": "Spellbook"
+        },
+        {
+          "name": "apps/com.example.spore",
+          "packageName": "com.example.spore",
+          "displayName": "Spore"
+        }
+      ]
+    },
+    "rawHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "reqheaders": {
+      "accept": "application/json"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://playdeveloperreporting.googleapis.com:443",
+    "method": "POST",
+    "path": "/v1beta1/apps/com.example.spore/crashRateMetricSet:query",
+    "body": {
+      "timelineSpec": {
+        "aggregationPeriod": "DAILY",
+        "startTime": {
+          "year": 2026,
+          "month": 8,
+          "day": 1,
+          "timeZone": {
+            "id": "America/Los_Angeles"
+          }
+        },
+        "endTime": {
+          "year": 2026,
+          "month": 9,
+          "day": 1,
+          "timeZone": {
+            "id": "America/Los_Angeles"
+          }
+        }
+      },
+      "metrics": ["crashRate", "userPerceivedCrashRate", "distinctUsers"],
+      "pageSize": 100,
+      "userCohort": "OS_PUBLIC"
+    },
+    "status": 200,
+    "response": {},
+    "rawHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "reqheaders": {
+      "accept": "application/json",
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://playdeveloperreporting.googleapis.com:443",
+    "method": "POST",
+    "path": "/v1beta1/apps/com.example.spore/anrRateMetricSet:query",
+    "body": {
+      "timelineSpec": {
+        "aggregationPeriod": "DAILY",
+        "startTime": {
+          "year": 2026,
+          "month": 8,
+          "day": 1,
+          "timeZone": {
+            "id": "America/Los_Angeles"
+          }
+        },
+        "endTime": {
+          "year": 2026,
+          "month": 9,
+          "day": 1,
+          "timeZone": {
+            "id": "America/Los_Angeles"
+          }
+        }
+      },
+      "metrics": ["anrRate", "userPerceivedAnrRate", "distinctUsers"],
+      "pageSize": 100,
+      "userCohort": "OS_PUBLIC"
+    },
+    "status": 200,
+    "response": {},
+    "rawHeaders": {
+      "content-type": "application/json; charset=UTF-8"
+    },
+    "reqheaders": {
+      "accept": "application/json",
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  }
+]
