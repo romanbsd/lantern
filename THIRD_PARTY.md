@@ -50,8 +50,8 @@ license notice, and validation. Full notes live in
 | Postiz                                            | M11 social execution           | Named; license review before default image          |
 | adport                                            | M12 paid media                 | Named; not started                                  |
 | UnifAPI Agents                                    | M05 researcher sensors         | Named; not started                                  |
-| Chatwoot                                          | M16 support / incidents        | Named; later connector                              |
-| Product feedback                                  | M05 / M16                      | **In-house**; Fider integration rejected            |
+| Chatwoot                                          | M05 / M16 support              | Theme adapter built; broader native phases planned  |
+| Product feedback                                  | M05 / M16                      | **In-house**; Fider rejected; Chatwoot may feed it  |
 | E2B or Daytona                                    | M15 coding isolate             | Named; not started                                  |
 | Semgrep / CodeQL / OSV                            | M15 security gates             | Named; not started                                  |
 | RevenueCat or Adapty                              | M16 subscription revenue       | Named; read-only later                              |
