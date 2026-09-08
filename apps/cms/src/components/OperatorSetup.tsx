@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ApplicationSetup } from "@lantern/db";
@@ -8,6 +8,9 @@ import {
   ApplicationConfigurationSchema,
   appleAnalyticsReadScope,
   appleAppStoreConnectProvider,
+  appTweakKeywordMetricsCapability,
+  appTweakKeywordMetricsReadScope,
+  appTweakProvider,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
   ga4Provider,
@@ -22,6 +25,7 @@ import {
   type ApplicationId,
   type CustomerVoicePrivacyRequest,
   type IntegrationConnectionId,
+  type IdempotencyKey,
   type MarketClaimInput,
   type MoneyMicros,
   type PayloadOperatorCommand,
@@ -81,6 +85,7 @@ export function OperatorSetup({
         open={section === "connections"}
       >
         <IntegrationConnectionControls setup={setup} />
+        <AppTweakKeywordMetricsControls setup={setup} />
       </SetupSection>
       <SetupSection
         id="schedules"
@@ -725,6 +730,7 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
           <option value={ga4Provider} />
           <option value={searchConsoleProvider} />
           <option value={appleAppStoreConnectProvider} />
+          <option value={appTweakProvider} />
           <option value={googlePlayConsoleProvider} />
           <option value={googlePlayCloudStorageProvider} />
           <option value={customerVoiceFeedProvider} />
@@ -827,6 +833,15 @@ function integrationProviderDefaults(
       grantedScopes: [appleAnalyticsReadScope],
       applicationOnly: true,
     };
+  if (provider === appTweakProvider)
+    return {
+      displayName: "AppTweak ASO intelligence",
+      accountIdentity: "accounts/lantern",
+      secretRef: "LANTERN_APPTWEAK_API_KEY",
+      capabilities: [appTweakKeywordMetricsCapability],
+      grantedScopes: [appTweakKeywordMetricsReadScope],
+      applicationOnly: true,
+    };
   if (provider === googlePlayConsoleProvider)
     return {
       displayName: "Google Play Console",
@@ -869,6 +884,177 @@ function integrationProviderDefaults(
     grantedScopes: [],
     applicationOnly: false,
   };
+}
+
+function AppTweakKeywordMetricsControls({
+  setup,
+}: {
+  setup: ApplicationSetup;
+}) {
+  const router = useRouter();
+  const connections = setup.integrationConnections.filter(
+    (connection) => connection.provider === appTweakProvider,
+  );
+  const [connectionId, setConnectionId] = useState(connections[0]?.id ?? "");
+  const [keywords, setKeywords] = useState("");
+  const [country, setCountry] = useState("us");
+  const [language, setLanguage] = useState("en");
+  const [device, setDevice] = useState<"iphone" | "ipad" | "android">(
+    setup.configuration.stores.appleAppId ? "iphone" : "android",
+  );
+  const [maxCreditCost, setMaxCreditCost] = useState("401");
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const retryIdempotencyKey = useRef<string | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const connection = connections.find((item) => item.id === connectionId);
+    if (!connection) {
+      setStatus({ kind: "error", message: "Select an AppTweak connection." });
+      return;
+    }
+    const idempotencyKey = retryIdempotencyKey.current ?? crypto.randomUUID();
+    retryIdempotencyKey.current = idempotencyKey;
+    setStatus({ kind: "loading" });
+    try {
+      await submitLanternCommand({
+        type: "apptweak_keyword_metrics_collection.queue",
+        applicationId: asApplicationId(setup.id),
+        input: {
+          connectionId: asIntegrationConnectionId(connection.id),
+          idempotencyKey: asIdempotencyKey(idempotencyKey),
+          accountIdentity: connection.accountIdentity,
+          keywords: keywords
+            .split(",")
+            .map((keyword) => keyword.trim())
+            .filter(Boolean),
+          country,
+          language,
+          device,
+          maxCreditCost: Number(maxCreditCost),
+          freshnessDays: 14,
+        },
+      });
+      retryIdempotencyKey.current = null;
+      setStatus({ kind: "success", message: "ASO keyword collection queued." });
+      router.refresh();
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to queue collection.",
+      });
+    }
+  }
+
+  return (
+    <section className="space-y-3 rounded-xl border border-lantern-ink/10 bg-lantern-paper/40 p-4">
+      <div>
+        <h3 className="font-display text-lg text-lantern-ink">
+          ASO keyword intelligence
+        </h3>
+        <p className="text-sm text-lantern-ink/65">
+          AppTweak estimates are stored as expiring source claims, never as
+          facts.
+        </p>
+      </div>
+      {connections.length === 0 ? (
+        <EmptyState>
+          Create an application-scoped AppTweak connection first.
+        </EmptyState>
+      ) : (
+        <form
+          data-section={`apptweak-keywords-${setup.id}`}
+          onSubmit={submit}
+          className="grid gap-3 md:grid-cols-2"
+        >
+          {formLabel("Connection", `apptweak-connection-${setup.id}`)}
+          <select
+            id={`apptweak-connection-${setup.id}`}
+            value={connectionId}
+            onChange={(event) => setConnectionId(event.target.value)}
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          >
+            {connections.map((connection) => (
+              <option key={connection.id} value={connection.id}>
+                {connection.displayName}
+              </option>
+            ))}
+          </select>
+          {formLabel(
+            "Keywords (comma separated, max 10)",
+            `apptweak-keywords-${setup.id}`,
+          )}
+          <input
+            id={`apptweak-keywords-${setup.id}`}
+            value={keywords}
+            onChange={(event) => setKeywords(event.target.value)}
+            required
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          />
+          {formLabel("Country", `apptweak-country-${setup.id}`)}
+          <input
+            id={`apptweak-country-${setup.id}`}
+            value={country}
+            onChange={(event) => setCountry(event.target.value)}
+            required
+            className={fieldClass}
+          />
+          {formLabel("Language", `apptweak-language-${setup.id}`)}
+          <input
+            id={`apptweak-language-${setup.id}`}
+            value={language}
+            onChange={(event) => setLanguage(event.target.value)}
+            required
+            className={fieldClass}
+          />
+          {formLabel("Device", `apptweak-device-${setup.id}`)}
+          <select
+            id={`apptweak-device-${setup.id}`}
+            value={device}
+            onChange={(event) => setDevice(event.target.value as typeof device)}
+            className={fieldClass}
+          >
+            <option value="iphone">iPhone</option>
+            <option value="ipad">iPad</option>
+            <option value="android">Android</option>
+          </select>
+          {formLabel(
+            "Maximum provider credits",
+            `apptweak-credits-${setup.id}`,
+          )}
+          <input
+            id={`apptweak-credits-${setup.id}`}
+            type="number"
+            min="31"
+            max="10000"
+            value={maxCreditCost}
+            onChange={(event) => setMaxCreditCost(event.target.value)}
+            required
+            className={fieldClass}
+          />
+          <div className="md:col-span-2 flex items-center gap-3">
+            <button
+              type="submit"
+              disabled={status.kind === "loading"}
+              className={primaryButtonClass}
+            >
+              {status.kind === "loading"
+                ? "Queueing…"
+                : "Collect keyword metrics"}
+            </button>
+            {status.kind === "success" || status.kind === "error" ? (
+              <p className="text-sm text-lantern-ink/70">{status.message}</p>
+            ) : null}
+          </div>
+        </form>
+      )}
+    </section>
+  );
 }
 
 function MarketClaimControls({ applicationId }: { applicationId: string }) {
@@ -1175,6 +1361,10 @@ function asApplicationId(value: string): ApplicationId {
 
 function asIntegrationConnectionId(value: string): IntegrationConnectionId {
   return value as IntegrationConnectionId;
+}
+
+function asIdempotencyKey(value: string): IdempotencyKey {
+  return value as IdempotencyKey;
 }
 
 function asRunScheduleId(value: string): RunScheduleId {

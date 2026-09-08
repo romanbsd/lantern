@@ -48,6 +48,7 @@ describe("loadWorkerConfig", () => {
       ga4TimeoutMs: 30_000,
       searchConsoleTimeoutMs: 30_000,
       appStoreConnectTimeoutMs: 30_000,
+      appTweakTimeoutMs: 30_000,
       googlePlayTimeoutMs: 30_000,
       googlePlayMcpManifestRevision:
         "mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779",
@@ -95,6 +96,7 @@ describe("loadWorkerConfig", () => {
         LANTERN_GA4_TIMEOUT_MS: "20000",
         LANTERN_SEARCH_CONSOLE_TIMEOUT_MS: "25000",
         LANTERN_APP_STORE_CONNECT_TIMEOUT_MS: "27000",
+        LANTERN_APPTWEAK_TIMEOUT_MS: "28000",
         LANTERN_GOOGLE_PLAY_TIMEOUT_MS: "29000",
         LANTERN_GOOGLE_PLAY_MCP_COMMAND: "/opt/lantern/google-play-mcp",
         LANTERN_GOOGLE_PLAY_MCP_CONFIG_PATH: "/etc/lantern/google-play.toml",
@@ -139,6 +141,7 @@ describe("loadWorkerConfig", () => {
       ga4TimeoutMs: 20_000,
       searchConsoleTimeoutMs: 25_000,
       appStoreConnectTimeoutMs: 27_000,
+      appTweakTimeoutMs: 28_000,
       googlePlayTimeoutMs: 29_000,
       googlePlayMcpCommand: "/opt/lantern/google-play-mcp",
       googlePlayMcpConfigPath: "/etc/lantern/google-play.toml",

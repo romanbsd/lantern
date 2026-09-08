@@ -1195,9 +1195,10 @@ while G2's owned-content loop remains only fixture-tested.
 ### M08-S01 — Store snapshot and ASO workspace
 
 Status: **in progress; M08-S01a provider-neutral snapshot/proposal foundation,
-M08-S01b Google Play MCP textual ingestion, and M08-S01c official App Store
-Connect textual ingestion are implemented and PostgreSQL-tested; screenshot
-assets, live provider parity, and ASO intelligence remain pending**.
+M08-S01b Google Play MCP textual ingestion, M08-S01c official App Store Connect
+textual ingestion, and M08-S01d AppTweak keyword source-claim ingestion are
+implemented and PostgreSQL-backed; screenshot assets, live provider parity,
+and deterministic ASO opportunity derivation remain pending**.
 
 Build: version Apple/Google listings, localizations, screenshots, ratings,
 reviews, and competitor evidence; create evidence-linked keyword/conversion
@@ -1246,9 +1247,21 @@ selects the editable requested-platform version when available, rejects
 cross-origin pagination, merges app-level and version-level localized text,
 then atomically persists immutable evidence and a canonical snapshot.
 
-Screenshot bytes, AppTweak claim ingestion, and live provider parity remain
-explicit M08-S01 follow-up work. No store API publication mutation is part of
-M08-S01.
+Delivered in M08-S01d: an application-scoped AppTweak connection and zero-cost
+credential health check bind an exact account label, keyword-metrics capability,
+read grant, worker-only secret, and explicit per-request credit ceiling. The
+bounded official current-metrics adapter records volume, difficulty, Apple
+search popularity where supported, and result counts without converting null
+to zero. One immutable structured `source_claim` Evidence record and linked
+expiring Observations preserve provider-reported actual/maximum credits.
+Payload retains one idempotency key across ambiguous queue retries. This slice
+does not derive Opportunities or create listing proposals.
+
+Screenshot bytes, deterministic ASO opportunity derivation, a cumulative
+per-application provider-credit ledger, and live provider parity remain
+explicit M08-S01 follow-up work. Until the credit ledger exists, AppTweak
+collection remains operator-initiated and bounded per request rather than
+autonomously scheduled. No store API publication mutation is part of M08-S01.
 
 ### M08-S02 — Approval-gated metadata writes
 

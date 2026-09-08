@@ -63,6 +63,7 @@ import { registerStoreReportCollectionCapability } from "./store-report-collecti
 import { registerCustomerVoiceCollectionCapability } from "./customer-voice-collection.js";
 import { registerGooglePlayListingCollectionCapability } from "./google-play-listing-collection.js";
 import { registerAppleStoreListingCollectionCapability } from "./apple-store-listing-collection.js";
+import { registerAppTweakKeywordMetricsCapability } from "./apptweak-keyword-metrics.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
@@ -98,6 +99,7 @@ async function main(): Promise<void> {
   const environment = materializeSecretEnvironment(process.env, [
     { name: "DATABASE_URL" },
     { name: "LANTERN_PAGESPEED_API_KEY", required: false },
+    { name: "LANTERN_APPTWEAK_API_KEY", required: false },
     { name: "LANTERN_MNEMON_EMBED_API_KEY", required: false },
     { name: "PAYLOAD_API_KEY", required: false },
     { name: "AWS_ACCESS_KEY_ID", required: false },
@@ -360,6 +362,13 @@ async function main(): Promise<void> {
     config.appStoreConnectTimeoutMs,
     logger.child({ component: "apple-store-listing-collection" }),
   );
+  registerAppTweakKeywordMetricsCapability(
+    runtime,
+    database,
+    environment,
+    config.appTweakTimeoutMs,
+    logger.child({ component: "apptweak-keyword-metrics" }),
+  );
   registerMarketClaimCapability(runtime, database);
   registerIntegrationHealthCapabilities(
     runtime,
@@ -369,6 +378,7 @@ async function main(): Promise<void> {
     config.ga4TimeoutMs,
     config.searchConsoleTimeoutMs,
     config.appStoreConnectTimeoutMs,
+    config.appTweakTimeoutMs,
     config.googlePlayTimeoutMs,
     config.googlePlayExportTimeoutMs,
     logger.child({ component: "integration-health" }),

@@ -235,6 +235,7 @@ describe("OperatorSetup", () => {
       "google-analytics-data",
       "google-search-console",
       "apple-app-store-connect",
+      "apptweak",
       "google-play-console",
       "google-play-cloud-storage",
       "customer-voice-feed",
@@ -252,6 +253,69 @@ describe("OperatorSetup", () => {
     });
   });
 
+  it("retains the AppTweak idempotency key across an ambiguous retry", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockRejectedValueOnce(new Error("connection closed"))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+    const { container } = renderSetup({
+      ...setup,
+      integrationConnections: [
+        {
+          id: "e1111111-1111-4111-8111-111111111111",
+          scope: "application",
+          provider: "apptweak",
+          displayName: "Lantern AppTweak",
+          accountIdentity: "accounts/lantern",
+          secretRef: "LANTERN_APPTWEAK_API_KEY",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-08T10:00:00.000Z",
+        },
+      ],
+    });
+    changeInput(
+      container.querySelector<HTMLInputElement>(
+        `#apptweak-keywords-${applicationId}`,
+      )!,
+      "Microdosing, mushroom growing",
+    );
+    const form = container.querySelector<HTMLFormElement>(
+      `form[data-section="apptweak-keywords-${applicationId}"]`,
+    )!;
+    form.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("connection closed"),
+    );
+    form.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("ASO keyword collection queued"),
+    );
+
+    const calls = vi.mocked(submitLanternCommand).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.[0]).toMatchObject({
+      type: "apptweak_keyword_metrics_collection.queue",
+      applicationId,
+      input: {
+        accountIdentity: "accounts/lantern",
+        keywords: ["Microdosing", "mushroom growing"],
+        maxCreditCost: 401,
+      },
+    });
+    expect(calls[1]?.[0]).toMatchObject({
+      input: {
+        idempotencyKey: (calls[0]?.[0] as { input: { idempotencyKey: string } })
+          .input.idempotencyKey,
+      },
+    });
+  });
+
   it("omits Archive for a retired application", () => {
     const html = renderToStaticMarkup(
       <OperatorSetup setup={{ ...setup, status: "retired" }} />,
@@ -261,13 +325,15 @@ describe("OperatorSetup", () => {
 });
 
 function changeInput(
-  element: HTMLInputElement | HTMLTextAreaElement,
+  element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
   value: string,
 ) {
   const descriptor = Object.getOwnPropertyDescriptor(
     element instanceof HTMLTextAreaElement
       ? HTMLTextAreaElement.prototype
-      : HTMLInputElement.prototype,
+      : element instanceof HTMLSelectElement
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype,
     "value",
   );
   descriptor?.set?.call(element, value);

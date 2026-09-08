@@ -1064,6 +1064,88 @@ describe("Payload command boundary", () => {
     expect(state.createRun).toHaveBeenCalledTimes(1);
   });
 
+  it("queues exactly scoped AppTweak keyword metrics with a stable credit ceiling", async () => {
+    const state = stores();
+    const connection: IntegrationConnection = {
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "apptweak",
+      displayName: "Lantern AppTweak",
+      capabilities: ["aso.keyword_metrics.collect.apptweak"],
+      grantedScopes: ["apptweak.keyword_metrics.read"],
+      accountIdentity: "accounts/lantern",
+      scope: "application",
+      applicationId,
+      secretRef: "LANTERN_APPTWEAK_API_KEY",
+      enabled: true,
+      health: { status: "healthy", code: null, message: null, retryAt: null },
+    };
+    state.integrationConnections.get = async () => connection;
+    const { app, record } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      idempotencyKey: "apptweak-keywords-2026-09-08",
+      accountIdentity: "accounts/lantern",
+      keywords: ["microdosing", "mushroom growing"],
+      country: "us",
+      language: "en",
+      device: "iphone" as const,
+      maxCreditCost: 100,
+      freshnessDays: 14,
+    };
+
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "apptweak_keyword_metrics_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        role: "aso-release-manager",
+        capability: "aso.keyword_metrics.collect.apptweak",
+        idempotencyKey: `apptweak-keyword-metrics:${applicationId}:${input.idempotencyKey}`,
+        input: expect.objectContaining({ maxCreditCost: 100 }),
+      }),
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "aso.apptweak.keyword_metrics.queued",
+        metadata: expect.objectContaining({
+          keywordCount: 2,
+          maxCreditCost: 100,
+        }),
+      }),
+    );
+
+    state.integrationConnections.get = async () => ({
+      ...connection,
+      grantedScopes: [],
+    });
+    const refused = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "apptweak_keyword_metrics_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(refused.status).toBe(409);
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
   it("queues customer voice only for an exactly scoped Google Play connection", async () => {
     const state = stores();
     const accountIdentity = "applications/com.example.spore";
