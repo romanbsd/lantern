@@ -63,6 +63,13 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 
 ## Operator Google Play MCP
 
+The parallel Apple listing reader uses Apple's official App Store Connect API
+with the existing ES256 JWT credential provider. It reads only app, app-info
+localization, app-store-version, and version-localization resources; JSON
+pagination is byte/page/resource bounded and same-origin. It does not call
+screenshot or mutation endpoints. Production-credential parity remains
+pending.
+
 - Source: in-house `https://github.com/romanbsd/mcp_factory`, vendored as the
   `vendor/mcp-factory` submodule at
   `30a8a05a0d9b025da35152beee3ebfdc3d927779`; `google-play-mcp` package version

@@ -199,6 +199,13 @@ connection provider to `apple-app-store-connect`, capability to
 must exactly equal the product pack's `stores.appleAppId`. Keep different
 credential files and connections per application; portfolio scope is rejected.
 
+For Apple listing snapshots, reuse the credential file through a separate
+application-scoped connection: provider `apple-app-store-connect`, capability
+`store_listing.collect.apple`, grant `appstoreconnect.app_metadata.read`, and
+identity `apps/<apple-app-id>`. The ID must equal `stores.appleAppId`. This
+connection needs no Analytics Report Request and cannot mutate App Store
+Connect.
+
 For Google Play, invite a dedicated service account to each Play Console app
 with only the permissions needed for reporting and reviews, then store its JSON
 in an application-specific root-owned credential file:

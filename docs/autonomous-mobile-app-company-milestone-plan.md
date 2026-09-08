@@ -1194,10 +1194,10 @@ while G2's owned-content loop remains only fixture-tested.
 
 ### M08-S01 — Store snapshot and ASO workspace
 
-Status: **in progress; M08-S01a provider-neutral snapshot/proposal foundation
-and M08-S01b Google Play MCP textual listing ingestion are implemented and
-PostgreSQL-tested; Apple ingestion, screenshot assets, live MCP parity, and ASO
-intelligence remain pending**.
+Status: **in progress; M08-S01a provider-neutral snapshot/proposal foundation,
+M08-S01b Google Play MCP textual ingestion, and M08-S01c official App Store
+Connect textual ingestion are implemented and PostgreSQL-tested; screenshot
+assets, live provider parity, and ASO intelligence remain pending**.
 
 Build: version Apple/Google listings, localizations, screenshots, ratings,
 reviews, and competitor evidence; create evidence-linked keyword/conversion
@@ -1239,9 +1239,16 @@ M08-S01a includes no provider invocation. Delivered in M08-S01b:
 - bounded provider output becomes normalized textual localizations, immutable
   evidence, and a versioned snapshot in one PostgreSQL transaction.
 
-Screenshot bytes, AppTweak claim ingestion, Apple provider ingestion, and live
-native-versus-MCP parity remain explicit M08-S01 follow-up work. No store API
-publication mutation is part of M08-S01.
+Delivered in M08-S01c: a separate app-only App Store Connect connection and
+health check bind the exact product-pack app ID, metadata-read grant,
+application scope, and worker-only JWT credential. Bounded official pagination
+selects the editable requested-platform version when available, rejects
+cross-origin pagination, merges app-level and version-level localized text,
+then atomically persists immutable evidence and a canonical snapshot.
+
+Screenshot bytes, AppTweak claim ingestion, and live provider parity remain
+explicit M08-S01 follow-up work. No store API publication mutation is part of
+M08-S01.
 
 ### M08-S02 — Approval-gated metadata writes
 

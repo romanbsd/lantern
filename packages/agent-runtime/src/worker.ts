@@ -62,6 +62,7 @@ import { registerSearchConsoleCollectionCapability } from "./search-console-coll
 import { registerStoreReportCollectionCapability } from "./store-report-collection.js";
 import { registerCustomerVoiceCollectionCapability } from "./customer-voice-collection.js";
 import { registerGooglePlayListingCollectionCapability } from "./google-play-listing-collection.js";
+import { registerAppleStoreListingCollectionCapability } from "./apple-store-listing-collection.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
@@ -351,6 +352,13 @@ async function main(): Promise<void> {
       timeoutMs: config.googlePlayTimeoutMs,
     },
     logger.child({ component: "google-play-listing-collection" }),
+  );
+  registerAppleStoreListingCollectionCapability(
+    runtime,
+    database,
+    environment,
+    config.appStoreConnectTimeoutMs,
+    logger.child({ component: "apple-store-listing-collection" }),
   );
   registerMarketClaimCapability(runtime, database);
   registerIntegrationHealthCapabilities(

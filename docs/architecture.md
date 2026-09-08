@@ -1937,8 +1937,26 @@ check is an explicit seam for the future M08-S02 write transaction.
 Authenticated application routes and Payload expose this workspace. They can
 record normalized snapshots and proposals but contain no Apple/Google mutation
 client, method grant, approval mapping, or execution adapter. Official ASC and
-Google Play MCP ingestion, competitor `source_claim` sensors, and screenshot
-composition remain later M08-S01 work; external writes remain blocked on G2.
+Google Play MCP textual ingestion now enter through queued worker capabilities
+that validate application-bound connections before provider access and
+atomically persist evidence plus canonical snapshots. Competitor `source_claim`
+sensors, screenshots, and live-provider parity remain later M08-S01 work;
+external writes remain blocked on G2.
+
+```mermaid
+sequenceDiagram
+  participant P as Payload command relay
+  participant Q as PostgreSQL run queue
+  participant W as Lantern worker
+  participant A as App Store Connect API
+  participant D as PostgreSQL domain stores
+  P->>Q: queue store_listing.collect.apple
+  W->>Q: claim application-scoped run
+  W->>W: revalidate app ID, capability, grant, secretRef
+  W->>A: GET app, app info, version, localizations
+  A-->>W: bounded JSON API pages
+  W->>D: atomic immutable evidence plus versioned snapshot
+```
 
 ## Compromises
 
@@ -1966,10 +1984,11 @@ composition remain later M08-S01 work; external writes remain blocked on G2.
 - The M04-S05 object-storage path is implemented and locally tested, but still
   needs a real Garage/S3 smoke test and orphan-retention operations before it is
   production proven.
-- The M08-S01a store-listing workspace is implemented and PostgreSQL-tested,
-  but normalized snapshot ingestion is currently an authenticated adapter seam,
-  not a live ASC or Google Play MCP collection path. It must not be described as
-  live store synchronization, ASO intelligence, or approval-gated mutation.
+- The M08-S01a-c store-listing workspace and Apple/Google textual ingestion are
+  implemented and locally tested, but neither provider path has been exercised
+  with production credentials. They must not be described as live store
+  synchronization, ASO intelligence, screenshot synchronization, or
+  approval-gated mutation.
 - Eve session create has no caller idempotency key; stuck `creating` bindings
   need an explicit reconcile procedure before production Eve claims.
 - Business audit records written at HTTP orchestration boundaries are not yet

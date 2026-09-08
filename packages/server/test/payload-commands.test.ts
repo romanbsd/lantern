@@ -983,6 +983,87 @@ describe("Payload command boundary", () => {
     expect(state.createRun).toHaveBeenCalledTimes(1);
   });
 
+  it("queues only an exactly bound App Store listing collection", async () => {
+    const state = stores();
+    const accountIdentity = "apps/123456789";
+    const configuredApplication = {
+      ...operatorApplication(),
+      configuration: ApplicationConfigurationSchema.parse({
+        productSummary: "A configurable application.",
+        stores: { appleAppId: "123456789", googlePlayPackage: null },
+      }),
+    };
+    state.applications.list = async () => [configuredApplication];
+    const connection: IntegrationConnection = {
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "apple-app-store-connect",
+      displayName: "Spore App Store Connect",
+      capabilities: ["store_listing.collect.apple"],
+      grantedScopes: ["appstoreconnect.app_metadata.read"],
+      accountIdentity,
+      scope: "application" as const,
+      applicationId,
+      secretRef: "SPORE_ASC_API_KEY_JSON",
+      manifestRevision: "apple-store-listings-v1",
+      enabled: true,
+    };
+    state.integrationConnections.get = async () => connection;
+    const { app, record } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      expectedAccountIdentity: accountIdentity,
+      platform: "IOS" as const,
+    };
+
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "apple_store_listing_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        role: "aso-release-manager",
+        capability: "store_listing.collect.apple",
+        input,
+      }),
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "store_listing.apple.queued",
+        applicationId,
+      }),
+    );
+
+    state.integrationConnections.get = async () => ({
+      ...connection,
+      grantedScopes: [],
+    });
+    const refused = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "apple_store_listing_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+    expect(refused.status).toBe(409);
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
   it("queues customer voice only for an exactly scoped Google Play connection", async () => {
     const state = stores();
     const accountIdentity = "applications/com.example.spore";
