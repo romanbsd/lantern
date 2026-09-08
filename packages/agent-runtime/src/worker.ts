@@ -61,6 +61,7 @@ import { registerGa4CollectionCapability } from "./ga4-collection.js";
 import { registerSearchConsoleCollectionCapability } from "./search-console-collection.js";
 import { registerStoreReportCollectionCapability } from "./store-report-collection.js";
 import { registerCustomerVoiceCollectionCapability } from "./customer-voice-collection.js";
+import { registerGooglePlayListingCollectionCapability } from "./google-play-listing-collection.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
@@ -334,6 +335,22 @@ async function main(): Promise<void> {
     config.chatwootTimeoutMs,
     config.chatwootAllowedHosts,
     logger.child({ component: "customer-voice-collection" }),
+  );
+  registerGooglePlayListingCollectionCapability(
+    runtime,
+    database,
+    environment,
+    {
+      ...(config.googlePlayMcpCommand
+        ? { command: config.googlePlayMcpCommand }
+        : {}),
+      ...(config.googlePlayMcpConfigPath
+        ? { configPath: config.googlePlayMcpConfigPath }
+        : {}),
+      manifestRevision: config.googlePlayMcpManifestRevision,
+      timeoutMs: config.googlePlayTimeoutMs,
+    },
+    logger.child({ component: "google-play-listing-collection" }),
   );
   registerMarketClaimCapability(runtime, database);
   registerIntegrationHealthCapabilities(

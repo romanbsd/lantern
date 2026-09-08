@@ -885,6 +885,104 @@ describe("Payload command boundary", () => {
     expect(state.createRun).toHaveBeenCalledTimes(1);
   });
 
+  it("queues only an exactly bound Google Play MCP listing collection", async () => {
+    const state = stores();
+    const accountIdentity = "applications/com.example.spore";
+    const configuredApplication = {
+      ...operatorApplication(),
+      configuration: ApplicationConfigurationSchema.parse({
+        productSummary: "A configurable application.",
+        stores: {
+          appleAppId: null,
+          googlePlayPackage: "com.example.spore",
+        },
+      }),
+    };
+    state.applications.list = async () => [configuredApplication];
+    const connection: IntegrationConnection = {
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "google-play-mcp",
+      displayName: "Spore Google Play MCP",
+      capabilities: ["store_listing.collect.google_play"],
+      grantedScopes: ["https://www.googleapis.com/auth/androidpublisher"],
+      accountIdentity,
+      scope: "application" as const,
+      applicationId,
+      secretRef: "SPORE_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON",
+      manifestRevision:
+        "mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779",
+      enabled: true,
+    };
+    state.integrationConnections.get = async () => connection;
+    const { app, record } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      expectedAccountIdentity: accountIdentity,
+    };
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "google_play_listing_collection.queue",
+          applicationId,
+          input,
+        },
+      });
+
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        role: "aso-release-manager",
+        capability: "store_listing.collect.google_play",
+        input,
+      }),
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "store_listing.google_play.queued",
+        applicationId,
+      }),
+    );
+
+    const refusedConnections: IntegrationConnection[] = [
+      { ...connection, provider: "google-play-console" },
+      { ...connection, scope: "portfolio" },
+      {
+        ...connection,
+        applicationId: "99999999-9999-4999-8999-999999999999",
+      },
+      { ...connection, enabled: false },
+      { ...connection, capabilities: [] },
+      { ...connection, grantedScopes: [] },
+      {
+        ...connection,
+        accountIdentity: "applications/com.example.other",
+      },
+      { ...connection, secretRef: null },
+    ];
+    for (const refusedConnection of refusedConnections) {
+      state.integrationConnections.get = async () => refusedConnection;
+      const refused = await request(app)
+        .post("/internal/payload/commands")
+        .set("Authorization", `Bearer ${commandSecret}`)
+        .set("X-Lantern-Service-Id", serviceId)
+        .send({
+          actor: { id: "payload-user:7" },
+          command: {
+            type: "google_play_listing_collection.queue",
+            applicationId,
+            input,
+          },
+        });
+      expect(refused.status).toBe(409);
+    }
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
   it("queues customer voice only for an exactly scoped Google Play connection", async () => {
     const state = stores();
     const accountIdentity = "applications/com.example.spore";

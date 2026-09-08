@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Sql } from "postgres";
+import type { Evidence } from "@lantern/company-model";
 import {
   StoreListingProposalInputSchema,
   StoreListingProposalSchema,
@@ -17,6 +18,7 @@ import {
   storeListingRevisionSha256,
 } from "@lantern/core";
 import { canonicalSha256 } from "./canonical-json.js";
+import { recordEvidenceInTransaction } from "./evidence-store.js";
 
 export class StoreListingNotFoundError extends Error {
   override readonly name = "StoreListingNotFoundError";
@@ -38,6 +40,12 @@ export interface StoreListingStore {
   ): Promise<readonly StoreListingSnapshot[]>;
   recordSnapshot(
     applicationId: string,
+    input: StoreListingSnapshotInput,
+    actorId: string,
+  ): Promise<StoreListingSnapshot>;
+  recordCollectedSnapshot(
+    applicationId: string,
+    evidence: Evidence,
     input: StoreListingSnapshotInput,
     actorId: string,
   ): Promise<StoreListingSnapshot>;
@@ -140,8 +148,44 @@ export class PostgresStoreListingStore implements StoreListingStore {
 
   async recordSnapshot(
     applicationId: string,
+    input: StoreListingSnapshotInput,
+    actorId: string,
+  ): Promise<StoreListingSnapshot> {
+    return this.recordSnapshotInternal(applicationId, input, actorId);
+  }
+
+  async recordCollectedSnapshot(
+    applicationId: string,
+    evidence: Evidence,
+    input: StoreListingSnapshotInput,
+    actorId: string,
+  ): Promise<StoreListingSnapshot> {
+    if (
+      evidence.applicationId !== applicationId ||
+      input.evidenceIds.length !== 1 ||
+      input.evidenceIds[0] !== evidence.id
+    ) {
+      throw new StoreListingConflictError(
+        "Collected store listing evidence must match the application and snapshot",
+      );
+    }
+    return this.sql.begin(async (rawTransaction) => {
+      const transaction = rawTransaction as unknown as Sql;
+      await recordEvidenceInTransaction(transaction, evidence);
+      return this.recordSnapshotInternal(
+        applicationId,
+        input,
+        actorId,
+        transaction,
+      );
+    });
+  }
+
+  private async recordSnapshotInternal(
+    applicationId: string,
     rawInput: StoreListingSnapshotInput,
     actorId: string,
+    transaction?: Sql,
   ): Promise<StoreListingSnapshot> {
     const parsed = StoreListingSnapshotInputSchema.parse(rawInput);
     const input = {
@@ -150,8 +194,10 @@ export class PostgresStoreListingStore implements StoreListingStore {
     };
     const revisionSha256 = storeListingRevisionSha256(input);
     const requestSha256 = canonicalSha256(input);
-    return this.sql.begin(async (rawTransaction) => {
-      const tx = rawTransaction as unknown as Sql;
+    const execute = async (
+      rawTransaction: Sql,
+    ): Promise<StoreListingSnapshot> => {
+      const tx = rawTransaction;
       await lockApplication(tx, applicationId);
       const requestRows = await tx<
         Array<{ id: string; request_sha256: string }>
@@ -227,7 +273,12 @@ export class PostgresStoreListingStore implements StoreListingStore {
         input.evidenceIds,
       );
       return requireSnapshot(tx, applicationId, id);
-    });
+    };
+    return transaction
+      ? execute(transaction)
+      : this.sql.begin((rawTransaction) =>
+          execute(rawTransaction as unknown as Sql),
+        );
   }
 
   async listProposals(

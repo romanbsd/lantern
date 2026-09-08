@@ -2,7 +2,9 @@
 .github
 .codegraph
 .serena
-vendor
+vendor/*
+!vendor/mcp-factory
+!vendor/mcp-factory/**
 .pnpm-store
 **/node_modules
 **/dist

@@ -63,13 +63,25 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 
 ## Operator Google Play MCP
 
-- Source/revision/license: not yet recorded; the operator states that the MCP
-  exposes all public Google Play API methods.
-- Integration decision: preferred tool provider for future Google Play
-  snapshots, ASO, and writes through a pinned Lantern adapter manifest.
-- Required assessment before executable adoption: authentication, transport,
-  complete tool schemas, pagination, timeouts, rate limits, error taxonomy,
-  idempotency support, logging, license, and source revision.
+- Source: in-house `https://github.com/romanbsd/mcp_factory`, vendored as the
+  `vendor/mcp-factory` submodule at
+  `30a8a05a0d9b025da35152beee3ebfdc3d927779`; `google-play-mcp` package version
+  `0.1.0`. The repository has no license file because it is owned in-house; do
+  not redistribute it as third-party licensed code without an explicit license
+  decision.
+- Transport/authentication: local stdio child process using
+  `GOOGLE_APPLICATION_CREDENTIALS`. Lantern materializes the connection's
+  worker-only service-account JSON into a mode-0600 temporary file and removes
+  it with the child session. The official MCP TypeScript client `2.0.0` owns
+  framing, capability negotiation, timeouts, and process lifecycle.
+- Implemented read adapter: textual listing snapshots only. The exact method
+  allowlist is `edits_insert`, `edits_details_get`, `edits_listings_list`, and
+  `edits_delete`. Android Publisher requires an edit to read listing state;
+  Lantern never calls validate or commit and fails closed if edit deletion is
+  ambiguous. Results are size-bounded, schema-validated, normalized, and
+  persisted with immutable evidence in one PostgreSQL transaction.
+- Remaining assessment: live parity against the native collector, provider
+  quota/rate-limit behavior, and screenshot image download/checksum parity.
 - Authority boundary: grant an explicit method allowlist per application and
   capability. Treat MCP output as untrusted, normalize provider schemas, and
   require Lantern exact-digest approval plus resulting-state reconciliation for

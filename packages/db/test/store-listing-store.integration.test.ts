@@ -1,11 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
+import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   PostgresStoreListingStore,
   StoreListingConflictError,
 } from "../src/store-listing-store.js";
+import { canonicalSha256 } from "../src/canonical-json.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -257,6 +259,64 @@ if (!databaseUrl) {
     ).rejects.toThrow(/proposals rows are immutable/);
   });
 
+  it("atomically records collector evidence with its snapshot", async () => {
+    const store = new PostgresStoreListingStore(sql);
+    const collectedEvidenceId = "25252525-2525-4252-8252-252525252525";
+    const snapshot = await store.recordCollectedSnapshot(
+      applicationId,
+      listingEvidence(collectedEvidenceId),
+      {
+        ...snapshotInput("snapshot-request-collected", "mcp-revision", "MCP"),
+        evidenceIds: [collectedEvidenceId],
+      },
+      "google-play-mcp-collector",
+    );
+
+    expect(snapshot.evidenceIds).toEqual([collectedEvidenceId]);
+    const persisted = await sql<Array<{ count: number }>>`
+      SELECT count(*)::int AS count
+        FROM evidence_records
+       WHERE application_id = ${applicationId}
+         AND id = ${collectedEvidenceId}
+    `;
+    expect(persisted[0]?.count).toBe(1);
+  });
+
+  it("rolls back collector evidence when snapshot validation fails", async () => {
+    const store = new PostgresStoreListingStore(sql);
+    const rolledBackEvidenceId = "26262626-2626-4262-8262-262626262626";
+    const invalid = snapshotInput(
+      "snapshot-request-collected-invalid",
+      "mcp-invalid",
+      "MCP",
+    );
+    invalid.content.screenshots = [
+      {
+        locale: "en-US",
+        artifactId: "27272727-2727-4272-8272-272727272727",
+        deviceClass: "phone",
+        position: 0,
+        contentSha256: "f".repeat(64),
+      },
+    ];
+
+    await expect(
+      store.recordCollectedSnapshot(
+        applicationId,
+        listingEvidence(rolledBackEvidenceId),
+        { ...invalid, evidenceIds: [rolledBackEvidenceId] },
+        "google-play-mcp-collector",
+      ),
+    ).rejects.toThrow(/artifact/i);
+    const persisted = await sql<Array<{ count: number }>>`
+      SELECT count(*)::int AS count
+        FROM evidence_records
+       WHERE application_id = ${applicationId}
+         AND id = ${rolledBackEvidenceId}
+    `;
+    expect(persisted[0]?.count).toBe(0);
+  });
+
   function snapshotInput(
     requestId: string,
     sourceRevision: string,
@@ -293,5 +353,34 @@ if (!databaseUrl) {
       rating: { average: 4.5, count: 20 },
       reviews: [],
     };
+  }
+
+  function listingEvidence(id: string): Evidence {
+    const content = {
+      kind: "store_listing_snapshot",
+      platform: "google_play",
+      externalAppId: "com.example.spore",
+    };
+    return parseCompanyDefinition<Evidence>("Evidence", {
+      id,
+      type: "evidence",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: "2026-09-06T09:00:00.000Z",
+      createdBy: { kind: "service", id: "google-play-mcp-collector" },
+      traceId: "28282828-2828-4282-8282-282828282828",
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      source: "google-play-mcp:store-listing",
+      observedAt: "2026-09-06T09:00:00.000Z",
+      content,
+      contentSha256: canonicalSha256(content),
+      confidence: 1,
+      sensitivity: "internal",
+      artifactId: null,
+      expiresAt: null,
+    });
   }
 }

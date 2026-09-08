@@ -17,7 +17,13 @@ RUN PAYLOAD_DATABASE_URL=postgresql://build:build@127.0.0.1/build \
     LANTERN_DATABASE_URL=postgresql://build:build@127.0.0.1/build \
     PAYLOAD_SECRET=build-only-placeholder-value-32-characters \
     LANTERN_CMS_COMMAND_SECRET=build-only-command-value-32-characters \
-    ./scripts/build.sh
+  ./scripts/build.sh
+
+FROM rust:1.98-slim-trixie AS google-play-mcp-build
+WORKDIR /source
+COPY vendor/mcp-factory ./
+RUN cargo build --locked --release \
+  --manifest-path google-play-mcp/Cargo.toml
 
 # Runtime base for the worker image: Python 3.12 (matching the native venv for
 # bounded Growth OS child processes) plus Node.js 26 pinned to the version used
@@ -61,13 +67,17 @@ CMD ["node", "packages/server/dist/index.js"]
 
 FROM runtime-base AS worker
 ENV NODE_ENV=production \
-    LANTERN_WORKER_HEALTH_HOST=0.0.0.0 \
-    LANTERN_WORKER_HEALTH_PORT=3212
+  LANTERN_WORKER_HEALTH_HOST=0.0.0.0 \
+  LANTERN_WORKER_HEALTH_PORT=3212 \
+  LANTERN_GOOGLE_PLAY_MCP_COMMAND=/usr/local/bin/google-play-mcp
 WORKDIR /app
 COPY --from=build --chown=node:node /workspace/node_modules ./node_modules
 COPY --from=build --chown=node:node /workspace/package.json ./package.json
 COPY --from=build --chown=node:node /workspace/packages ./packages
 COPY --from=build --chown=node:node /workspace/requirements ./requirements
+COPY --from=google-play-mcp-build --chmod=755 \
+  /source/google-play-mcp/target/release/google-play-mcp \
+  /usr/local/bin/google-play-mcp
 RUN python3 -m venv /opt/growth-os \
     && /opt/growth-os/bin/pip install --no-cache-dir -r requirements/analytics.txt \
     && rm -rf requirements
