@@ -1125,10 +1125,38 @@ not-yet-published files produce no observations and never synthetic zeros.
 
 ### Google Play MCP boundary
 
-The operator has a Google Play MCP server that exposes the public API methods.
-It is the preferred future tool boundary for Google Play snapshots, ASO, and
-store mutations. Lantern does not copy its provider schemas into the company
+The in-house Google Play MCP exposes the public API methods over stdio. Lantern
+now uses it for textual listing snapshots; ASO enrichment and store mutations
+remain future work. Lantern does not copy provider schemas into the company
 model and does not equate server-wide method availability with authority.
+
+The implemented read path is asynchronous; the HTTP process only validates and
+queues the run. The worker process spawns the MCP child and owns provider I/O.
+
+```mermaid
+sequenceDiagram
+  participant O as Payload/operator
+  participant S as HTTP OperatorCommandService
+  participant Q as PostgreSQL run queue
+  participant W as Lantern worker
+  participant M as Google Play MCP child
+  participant G as Google Play API
+
+  O->>S: queue typed listing collection
+  S->>S: bind app, package, connection, scope, capability
+  S->>Q: durable aso-release-manager run
+  W->>Q: claim and revalidate run
+  W->>M: spawn pinned stdio binary
+  W->>M: insert edit, read details and listings
+  M->>G: Android Publisher requests
+  G-->>M: provider responses
+  M-->>W: untrusted bounded results
+  W->>M: delete edit, never validate or commit
+  W->>Q: atomic evidence and versioned snapshot
+```
+
+The following is the target authority flow once approval-gated writes are
+added; that write path is not implemented yet.
 
 ```mermaid
 sequenceDiagram
@@ -1155,9 +1183,12 @@ sequenceDiagram
   T-->>E: canonical references, never raw authority
 ```
 
-The MCP connection is pinned by adapter revision and exposes only the methods
-listed for the current Lantern capability. Read-only collection can migrate
-from the existing native Google Play adapter only after fixture parity and a
+The MCP connection is pinned by adapter revision. The implemented read adapter
+can invoke only `edits_insert`, `edits_details_get`, `edits_listings_list`, and
+`edits_delete`, irrespective of the server's larger tool surface. The temporary
+edit is never validated or committed, and ambiguous cleanup fails closed.
+Read-only collection can migrate from the existing native Google Play adapter
+only after fixture parity and a
 real-service comparison show equivalent identity, pagination, error, and raw-
 provenance behavior. Cloud Storage monthly exports stay on the separate native
 adapter unless the MCP demonstrates generation-pinned object access and the

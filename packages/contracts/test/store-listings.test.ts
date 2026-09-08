@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  GooglePlayListingCollectionInputSchema,
+  StoreListingContentSchema,
   StoreListingProposalInputSchema,
   StoreListingSnapshotInputSchema,
 } from "../src/store-listings.js";
@@ -25,6 +27,24 @@ const content = {
 };
 
 describe("store listing contracts", () => {
+  it("binds Google Play MCP collection to a connection and package identity", () => {
+    expect(
+      GooglePlayListingCollectionInputSchema.parse({
+        connectionId: "33333333-3333-4333-8333-333333333333",
+        expectedAccountIdentity: "applications/org.gugl.spore",
+      }),
+    ).toEqual({
+      connectionId: "33333333-3333-4333-8333-333333333333",
+      expectedAccountIdentity: "applications/org.gugl.spore",
+    });
+    expect(() =>
+      GooglePlayListingCollectionInputSchema.parse({
+        connectionId: "33333333-3333-4333-8333-333333333333",
+        expectedAccountIdentity: "applications/com/other",
+      }),
+    ).toThrow();
+  });
+
   it("accepts a bounded evidence-linked provider snapshot", () => {
     expect(
       StoreListingSnapshotInputSchema.parse({
@@ -68,5 +88,52 @@ describe("store listing contracts", () => {
         targetContent: content,
       }),
     ).toThrow();
+  });
+
+  it("rejects duplicate screenshot slots and provider review identifiers", () => {
+    const screenshot = {
+      locale: "en-US",
+      artifactId: "33333333-3333-4333-8333-333333333333",
+      deviceClass: "phone",
+      position: 0,
+      contentSha256: "b".repeat(64),
+    };
+    const review = {
+      providerReviewId: "review-1",
+      locale: "en-US",
+      rating: 5,
+      title: null,
+      body: "Useful app",
+      observedAt: "2026-09-06T10:00:00.000Z",
+    };
+
+    const result = StoreListingContentSchema.safeParse({
+      ...content,
+      screenshots: [screenshot, screenshot],
+      reviews: [review, review],
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.path[0])).toEqual(
+        expect.arrayContaining(["screenshots", "reviews"]),
+      );
+    }
+  });
+
+  it("rejects normalized listing payloads larger than the persistence bound", () => {
+    const localizations = Array.from({ length: 21 }, (_, index) => ({
+      ...content.localizations[0],
+      locale: `${String.fromCharCode(97 + Math.floor(index / 26))}${String.fromCharCode(97 + (index % 26))}-US`,
+      fullDescription: "x".repeat(10_000),
+    }));
+
+    expect(() =>
+      StoreListingContentSchema.parse({
+        ...content,
+        defaultLocale: localizations[0]?.locale,
+        localizations,
+      }),
+    ).toThrow(/must not exceed 200 KiB/);
   });
 });

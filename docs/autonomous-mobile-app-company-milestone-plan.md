@@ -1195,7 +1195,8 @@ while G2's owned-content loop remains only fixture-tested.
 ### M08-S01 — Store snapshot and ASO workspace
 
 Status: **in progress; M08-S01a provider-neutral snapshot/proposal foundation
-implemented and locally PostgreSQL-tested; official provider ingestion and ASO
+and M08-S01b Google Play MCP textual listing ingestion are implemented and
+PostgreSQL-tested; Apple ingestion, screenshot assets, live MCP parity, and ASO
 intelligence remain pending**.
 
 Build: version Apple/Google listings, localizations, screenshots, ratings,
@@ -1225,8 +1226,22 @@ Proposal creation locks the application, binds the latest snapshot revision,
 calculates a deterministic exact diff, rejects no-op or stale-base proposals,
 and derives `current` versus `stale` whenever read. Authenticated API routes and
 the Payload dashboard expose snapshots, exact diffs, citations, and readiness.
-No store API mutation, Google Play MCP invocation, AppTweak claim ingestion, or
-live provider collection is part of M08-S01a.
+M08-S01a includes no provider invocation. Delivered in M08-S01b:
+
+- the in-house Google Play MCP is pinned as a submodule and built into the
+  worker image, with a native build helper for Linux VPS deployment;
+- an application-scoped queued capability binds package identity, service
+  account secret reference, OAuth scope, and exact MCP manifest revision before
+  provider access;
+- the adapter permits only the four Android Publisher edit methods needed for a
+  temporary read session, never validates or commits the edit, and fails closed
+  on ambiguous cleanup;
+- bounded provider output becomes normalized textual localizations, immutable
+  evidence, and a versioned snapshot in one PostgreSQL transaction.
+
+Screenshot bytes, AppTweak claim ingestion, Apple provider ingestion, and live
+native-versus-MCP parity remain explicit M08-S01 follow-up work. No store API
+publication mutation is part of M08-S01.
 
 ### M08-S02 — Approval-gated metadata writes
 

@@ -208,6 +208,22 @@ SPORE_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_FILE=/etc/lantern/credentials/spore-googl
 LANTERN_GOOGLE_PLAY_TIMEOUT_MS=30000
 ```
 
+For listing snapshots, initialize and build the pinned in-house MCP runtime:
+
+```sh
+git submodule update --init vendor/mcp-factory
+LANTERN_TOOLS_DIR=/opt/lantern/tools ./scripts/build-google-play-mcp.sh
+```
+
+Set `LANTERN_GOOGLE_PLAY_MCP_COMMAND=/opt/lantern/tools/google-play-mcp` and
+`LANTERN_GOOGLE_PLAY_MCP_MANIFEST_REVISION=mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779`
+in the worker environment. Create a separate `google-play-mcp` integration
+connection with capability `store_listing.collect.google_play`, the same exact
+application account identity and service-account `secretRef`, and only the
+Android Publisher OAuth scope. Lantern writes that JSON to a mode-0600 temporary
+file for the stdio child and removes it when the session closes; do not set a
+global `GOOGLE_APPLICATION_CREDENTIALS` for the worker.
+
 Set `secretRef` to `SPORE_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, provider to
 `google-play-console`, capability to `measurement.collect.store_reports`, and
 account identity to `applications/<android-package-name>`. Grant both

@@ -32,6 +32,8 @@ import {
   SearchConsoleSiteUrlSchema,
   type StoreReportCollectionInput,
   StoreReportCollectionInputSchema,
+  type GooglePlayListingCollectionInput,
+  GooglePlayListingCollectionInputSchema,
   type CustomerVoiceCollectionInput,
   CustomerVoiceCollectionInputSchema,
   type CustomerVoicePrivacyRequest,
@@ -47,6 +49,9 @@ import {
   appleAnalyticsReadScope,
   appleAppStoreConnectProvider,
   googlePlayPublisherScope,
+  googlePlayListingCollectionCapability,
+  googlePlayMcpProvider,
+  parseGooglePlayAccountIdentity,
   googlePlayReportingScope,
   googlePlayCloudStorageProvider,
   googlePlayCloudStorageReadScope,
@@ -279,6 +284,12 @@ export class OperatorCommandService {
         );
       case "store_report_collection.queue":
         return this.queueStoreReportCollection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "google_play_listing_collection.queue":
+        return this.queueGooglePlayListingCollection(
           command.applicationId,
           command.input,
           actorId,
@@ -1253,6 +1264,74 @@ export class OperatorCommandService {
         provider: input.provider,
         accountIdentity: connection.accountIdentity,
         reportKind: input.reportKind,
+      },
+    });
+    return run;
+  }
+
+  async queueGooglePlayListingCollection(
+    applicationId: string,
+    rawInput: GooglePlayListingCollectionInput,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.runControl) {
+      throw new Error("Google Play listing collection is unavailable");
+    }
+    const input = GooglePlayListingCollectionInputSchema.parse(rawInput);
+    const [application, connection] = await Promise.all([
+      this.requireApplication(applicationId),
+      this.integrationStore().get(applicationId, input.connectionId),
+    ]);
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    }
+    const { packageName } = parseGooglePlayAccountIdentity(
+      input.expectedAccountIdentity,
+    );
+    if (
+      connection.provider !== googlePlayMcpProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !connection.enabled ||
+      !connection.capabilities.includes(
+        googlePlayListingCollectionCapability,
+      ) ||
+      !connection.grantedScopes.includes(googlePlayPublisherScope) ||
+      connection.accountIdentity !== input.expectedAccountIdentity ||
+      application.configuration.stores.googlePlayPackage !== packageName ||
+      !connection.secretRef
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection cannot collect the application-scoped Google Play listing",
+      );
+    }
+    const run = await this.runControl.create({
+      companyId: connection.companyId,
+      applicationId,
+      role: "aso-release-manager",
+      capability: googlePlayListingCollectionCapability,
+      input,
+      recipient: "worker",
+      idempotencyKey: `google-play-listing:${connection.id}:${randomUUID()}`,
+      requestedBy: { kind: "human", id: actorId },
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.audit({
+      eventType: "store_listing.google_play.queued",
+      message: "Google Play listing collection queued",
+      companyId: connection.companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        connectionId: connection.id,
+        accountIdentity: connection.accountIdentity,
+        manifestRevision: connection.manifestRevision,
       },
     });
     return run;

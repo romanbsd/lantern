@@ -4,11 +4,33 @@ import {
   ApplicationIdSchema,
   EvidenceIdSchema,
   IdempotencyKeySchema,
+  IntegrationConnectionIdSchema,
   OpportunityIdSchema,
   StoreListingProposalIdSchema,
   StoreListingSnapshotIdSchema,
 } from "./identifiers.js";
 import { ContentLocaleSchema } from "./publishing.js";
+import { GooglePlayAccountIdentitySchema } from "./store-reports.js";
+
+export const googlePlayMcpProvider = "google-play-mcp";
+export const googlePlayListingCollectionCapability =
+  "store_listing.collect.google_play";
+export const googlePlayMcpReadSessionMethods = Object.freeze([
+  "edits_insert",
+  "edits_details_get",
+  "edits_listings_list",
+  "edits_delete",
+] as const);
+
+export const GooglePlayListingCollectionInputSchema = z
+  .object({
+    connectionId: IntegrationConnectionIdSchema,
+    expectedAccountIdentity: GooglePlayAccountIdentitySchema,
+  })
+  .strict();
+export type GooglePlayListingCollectionInput = z.infer<
+  typeof GooglePlayListingCollectionInputSchema
+>;
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
 const NullableText = (maximum: number) =>

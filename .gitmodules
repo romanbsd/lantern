@@ -14,3 +14,7 @@
 [submodule "vendor/aso-skills"]
 	path = vendor/aso-skills
 	url = https://github.com/Eronred/aso-skills.git
+[submodule "vendor/mcp-factory"]
+	path = vendor/mcp-factory
+	url = https://github.com/romanbsd/mcp_factory.git
+	branch = master

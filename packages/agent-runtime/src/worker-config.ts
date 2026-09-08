@@ -153,6 +153,21 @@ const EnvironmentSchema = z
       .min(1_000)
       .max(120_000)
       .default(30_000),
+    LANTERN_GOOGLE_PLAY_MCP_COMMAND: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().trim().min(1).optional(),
+    ),
+    LANTERN_GOOGLE_PLAY_MCP_CONFIG_PATH: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().trim().min(1).optional(),
+    ),
+    LANTERN_GOOGLE_PLAY_MCP_MANIFEST_REVISION: z
+      .string()
+      .trim()
+      .min(1)
+      .default(
+        "mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779",
+      ),
     LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS: z.coerce
       .number()
       .int()
@@ -276,6 +291,9 @@ export type WorkerConfig = {
   searchConsoleTimeoutMs: number;
   appStoreConnectTimeoutMs: number;
   googlePlayTimeoutMs: number;
+  googlePlayMcpCommand?: string;
+  googlePlayMcpConfigPath?: string;
+  googlePlayMcpManifestRevision: string;
   googlePlayExportTimeoutMs: number;
   artifactS3Uri?: string;
   artifactS3Endpoint?: string;
@@ -338,6 +356,14 @@ export function loadWorkerConfig(
     searchConsoleTimeoutMs: value.LANTERN_SEARCH_CONSOLE_TIMEOUT_MS,
     appStoreConnectTimeoutMs: value.LANTERN_APP_STORE_CONNECT_TIMEOUT_MS,
     googlePlayTimeoutMs: value.LANTERN_GOOGLE_PLAY_TIMEOUT_MS,
+    ...(value.LANTERN_GOOGLE_PLAY_MCP_COMMAND
+      ? { googlePlayMcpCommand: value.LANTERN_GOOGLE_PLAY_MCP_COMMAND }
+      : {}),
+    ...(value.LANTERN_GOOGLE_PLAY_MCP_CONFIG_PATH
+      ? { googlePlayMcpConfigPath: value.LANTERN_GOOGLE_PLAY_MCP_CONFIG_PATH }
+      : {}),
+    googlePlayMcpManifestRevision:
+      value.LANTERN_GOOGLE_PLAY_MCP_MANIFEST_REVISION,
     googlePlayExportTimeoutMs: value.LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS,
     ...(value.LANTERN_ARTIFACT_S3_URI
       ? { artifactS3Uri: value.LANTERN_ARTIFACT_S3_URI }

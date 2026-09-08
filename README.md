@@ -189,14 +189,24 @@ missing files remain unknown, never zero. Set
 `LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS` to override the 30000 ms default. Live
 Google Play API and export verification remain pending.
 
-The operator also has a Google Play MCP server exposing the public API methods.
-It is the preferred future tool boundary for store snapshots, ASO, and writes,
-but it is not yet wired into Lantern. When added, Lantern will pin its adapter
-manifest, bind it to one application/account, and grant individual methods per
-capability. The existing native read collectors remain the parity oracle;
-Cloud Storage exports stay separate unless the MCP offers the same generation-
-pinned integrity guarantees. Public writes remain exact-digest external
-actions requiring policy, approval, audit, and resulting-state reconciliation.
+The in-house Google Play MCP is pinned as `vendor/mcp-factory` and supplies the
+read side of the Google Play listing workspace. Initialize submodules, run
+`./scripts/build-google-play-mcp.sh`, and set
+`LANTERN_GOOGLE_PLAY_MCP_COMMAND` to the printed binary path. Docker builds the
+same binary into the worker image. Configure an application-scoped
+`google-play-mcp` connection with capability
+`store_listing.collect.google_play`, account identity
+`applications/<android-package-name>`, the Android Publisher OAuth scope,
+`secretRef` pointing at worker-only service-account JSON, and manifest revision
+`mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779`.
+The worker permits only `edits_insert`, `edits_details_get`,
+`edits_listings_list`, and `edits_delete`: it creates an expiring read session,
+normalizes textual localizations, deletes the edit without validating or
+committing it, then atomically records evidence and the versioned snapshot.
+Screenshot bytes remain deferred to the S3-backed asset slice. Native reads
+remain the parity oracle, and Cloud Storage exports remain separate. Store
+writes are still unimplemented and must later use exact-digest external actions,
+approval, audit, and resulting-state reconciliation.
 
 After `pnpm build`, run the bounded read-only export smoke test without printing
 credentials or raw financial rows:
@@ -448,6 +458,71 @@ node scripts/opensoul-task.mjs submit /path/to/task.json
 ./scripts/mnemon.sh test-unit
 ./scripts/quality.sh
 ```
+
+## Record the GA4 provider fixture
+
+The GA4 recorder needs a dedicated Google service account with read-only access
+to one GA4 property. Keep its JSON key outside this repository; the preferred
+configuration points `.env` at that file rather than embedding the JSON.
+
+1. In [Google Cloud](https://console.cloud.google.com/), select or create the
+   project that will own the credential, then enable the
+   [Google Analytics Data API](https://console.cloud.google.com/apis/library/analyticsdata.googleapis.com).
+2. Open **IAM & Admin → Service Accounts**, create a dedicated account such as
+   `lantern-ga4-recorder`, and do not grant it unrelated project roles. Google
+   documents both the Console and `gcloud` flows in
+   [Create service accounts](https://cloud.google.com/iam/docs/service-accounts-create).
+3. Open the new account, select **Keys → Add key → Create new key → JSON**, and
+   download the key once. Move it to a credential directory outside this
+   checkout and restrict it to the current user, for example:
+
+   ```sh
+   chmod 600 /absolute/path/outside/lantern/lantern-ga4-recorder.json
+   ```
+
+   Google recommends avoiding long-lived service-account keys where possible.
+   Lantern's current GA4 recorder requires this JSON form; if organization
+   policy disables key creation, ask the Google Cloud administrator for an
+   approved dedicated key instead of weakening that policy. See
+   [Create and delete service-account keys](https://cloud.google.com/iam/docs/keys-create-delete).
+
+4. Copy `client_email` from the downloaded JSON. In Google Analytics, select
+   the target property, open **Admin → Property access management**, add that
+   service-account email, and assign only the **Viewer** role. Property-level
+   access is sufficient; account-wide access is unnecessary. Google documents
+   this flow in
+   [Add Analytics users](https://support.google.com/analytics/answer/9305788).
+5. In **Admin → Property settings**, copy the numeric **Property ID**. Do not
+   use a `G-...` measurement ID, data-stream ID, or obsolete `UA-...` tracking
+   ID. The Data API resource is `properties/<numeric-id>`; see
+   [Find the GA4 property ID](https://developers.google.com/analytics/devguides/reporting/data/v1/property-id).
+6. Add the following to the repository's ignored `.env`, substituting the
+   actual absolute key path and property ID:
+
+   ```dotenv
+   SPORE_GA4_SERVICE_ACCOUNT_JSON_FILE=/absolute/path/outside/lantern/lantern-ga4-recorder.json
+   LANTERN_VCR_GA4_PROPERTY=properties/123456789
+   ```
+
+   `SPORE_GA4_SERVICE_ACCOUNT_JSON` also accepts the complete JSON document,
+   but the `_FILE` form avoids putting multiline private-key material in an
+   environment variable. Never commit either credential form.
+
+7. Record and immediately replay the sanitized contract:
+
+   ```sh
+   pnpm record:ga4
+   ./node_modules/.bin/vitest run --config vitest.vcr.config.ts \
+     packages/adapters/test/ga4.vcr.test.ts
+   ```
+
+The recorder obtains the OAuth token before recording begins, removes the
+`Authorization` header, replaces the real property ID with a deterministic
+placeholder, and refuses to write recognizable credential material. A `403`
+usually means the service-account email lacks Viewer access to the exact
+property; access changes may also take a few minutes to propagate. An empty
+August 2026 report can be valid for a new or inactive property and is distinct
+from an authentication failure.
 
 ## Development checks
 
