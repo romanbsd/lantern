@@ -206,6 +206,20 @@ identity `apps/<apple-app-id>`. The ID must equal `stores.appleAppId`. This
 connection needs no Analytics Report Request and cannot mutate App Store
 Connect.
 
+For AppTweak ASO keyword intelligence, set the worker-only token and timeout:
+
+```sh
+LANTERN_APPTWEAK_API_KEY_FILE=/etc/lantern/credentials/apptweak-token
+LANTERN_APPTWEAK_TIMEOUT_MS=30000
+```
+
+Create a separate application-scoped connection for each Lantern application:
+provider `apptweak`, capability `aso.keyword_metrics.collect.apptweak`, grant
+`apptweak.keyword_metrics.read`, identity `accounts/<operator-label>`, and
+`secretRef` `LANTERN_APPTWEAK_API_KEY`. Health checks use AppTweak's zero-credit
+balance endpoint. Collection requires an explicit maximum credit cost and
+fails before provider access when the conservative estimate exceeds it.
+
 For Google Play, invite a dedicated service account to each Play Console app
 with only the permissions needed for reporting and reviews, then store its JSON
 in an application-specific root-owned credential file:

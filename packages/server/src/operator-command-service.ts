@@ -44,6 +44,11 @@ import {
   type MarketClaimInput,
   MarketClaimInputSchema,
   marketClaimCapability,
+  type AppTweakKeywordMetricsCollectionInput,
+  AppTweakKeywordMetricsCollectionInputSchema,
+  appTweakKeywordMetricsCapability,
+  appTweakKeywordMetricsReadScope,
+  appTweakProvider,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
   chatwootConversationsReadScope,
@@ -332,6 +337,12 @@ export class OperatorCommandService {
         );
       case "market_claim.queue":
         return this.queueMarketClaim(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "apptweak_keyword_metrics_collection.queue":
+        return this.queueAppTweakKeywordMetricsCollection(
           command.applicationId,
           command.input,
           actorId,
@@ -1618,6 +1629,71 @@ export class OperatorCommandService {
         competitorName: input.competitorName,
         sourceUrl: input.sourceUrl,
         requestHash,
+      },
+    });
+    return run;
+  }
+
+  async queueAppTweakKeywordMetricsCollection(
+    rawApplicationId: string,
+    rawInput: AppTweakKeywordMetricsCollectionInput,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.runControl)
+      throw new Error("AppTweak keyword metrics collection is unavailable");
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const input = AppTweakKeywordMetricsCollectionInputSchema.parse(rawInput);
+    const connection = await this.integrationStore().get(
+      applicationId,
+      input.connectionId,
+    );
+    if (!connection)
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    if (
+      connection.provider !== appTweakProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !connection.enabled ||
+      connection.health.status !== "healthy" ||
+      !connection.secretRef ||
+      connection.accountIdentity !== input.accountIdentity ||
+      !connection.capabilities.includes(appTweakKeywordMetricsCapability) ||
+      !connection.grantedScopes.includes(appTweakKeywordMetricsReadScope)
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection cannot collect application-scoped AppTweak keyword metrics",
+      );
+    }
+    const run = await this.runControl.create({
+      companyId: connection.companyId,
+      applicationId,
+      role: "aso-release-manager",
+      capability: appTweakKeywordMetricsCapability,
+      input,
+      recipient: "worker",
+      idempotencyKey: `apptweak-keyword-metrics:${applicationId}:${input.idempotencyKey}`,
+      requestedBy: { kind: "human", id: actorId },
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.audit({
+      eventType: "aso.apptweak.keyword_metrics.queued",
+      message: "AppTweak keyword metrics collection queued",
+      companyId: connection.companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        connectionId: connection.id,
+        accountIdentity: connection.accountIdentity,
+        keywordCount: input.keywords.length,
+        device: input.device,
+        country: input.country,
+        maxCreditCost: input.maxCreditCost,
       },
     });
     return run;

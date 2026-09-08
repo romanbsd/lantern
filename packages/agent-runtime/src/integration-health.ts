@@ -27,6 +27,8 @@ import {
   GooglePlayCloudStorageCollector,
   GooglePlayCloudStorageCollectorError,
   type GooglePlayCloudStorageAccessTokenProvider,
+  AppTweakKeywordMetricsClient,
+  AppTweakError,
 } from "@lantern/adapters";
 import type { IntegrationConnection } from "@lantern/company-model";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
@@ -52,6 +54,10 @@ import {
   googlePlayCloudStorageProvider,
   googlePlayCloudStorageReadScope,
   parseGooglePlayCloudStorageAccountIdentity,
+  AppTweakAccountIdentitySchema,
+  appTweakKeywordMetricsCapability,
+  appTweakKeywordMetricsReadScope,
+  appTweakProvider,
 } from "@lantern/contracts";
 import {
   PostgresIntegrationConnectionStore,
@@ -205,6 +211,7 @@ export function registerIntegrationHealthCapabilities(
   ga4TimeoutMs: number,
   searchConsoleTimeoutMs: number,
   appStoreConnectTimeoutMs: number,
+  appTweakTimeoutMs: number,
   googlePlayTimeoutMs: number,
   googlePlayExportTimeoutMs: number,
   logger: LanternLogger,
@@ -264,6 +271,14 @@ export function registerIntegrationHealthCapabilities(
     }),
   );
   registry.register(
+    appTweakProvider,
+    createAppTweakIntegrationHealthChecker({
+      environment,
+      appTweakTimeoutMs,
+      logger,
+    }),
+  );
+  registry.register(
     googlePlayConsoleProvider,
     createGooglePlayIntegrationHealthChecker({
       environment,
@@ -297,6 +312,66 @@ export function registerIntegrationHealthCapabilities(
     integrationHealthCapability,
     createIntegrationHealthHandler({ store, registry }),
   );
+}
+
+export function createAppTweakIntegrationHealthChecker(dependencies: {
+  environment: NodeJS.ProcessEnv;
+  appTweakTimeoutMs: number;
+  logger?: LanternLogger;
+  fetchImplementation?: typeof fetch;
+}): IntegrationHealthChecker {
+  return async (connection, applicationId) => {
+    if (
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      connection.provider !== appTweakProvider ||
+      !connection.secretRef ||
+      !AppTweakAccountIdentitySchema.safeParse(connection.accountIdentity)
+        .success ||
+      !connection.capabilities.includes(appTweakKeywordMetricsCapability)
+    ) {
+      throw new IntegrationHealthCheckError("configuration");
+    }
+    if (!connection.grantedScopes.includes(appTweakKeywordMetricsReadScope)) {
+      throw new IntegrationHealthCheckError("authorization_scope");
+    }
+
+    let apiKey: string;
+    try {
+      apiKey = resolveSecret(dependencies.environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      if (error instanceof SecretResolutionError) {
+        throw new IntegrationHealthCheckError("authentication", null, {
+          cause: error,
+        });
+      }
+      throw error;
+    }
+
+    try {
+      await new AppTweakKeywordMetricsClient(
+        apiKey,
+        dependencies.appTweakTimeoutMs,
+        dependencies.fetchImplementation ?? fetch,
+        dependencies.logger,
+      ).verify();
+    } catch (error) {
+      if (!(error instanceof AppTweakError)) throw error;
+      const kind =
+        error.kind === "authentication"
+          ? "authentication"
+          : error.kind === "authorization"
+            ? "authorization_scope"
+            : error.kind === "rate_limit"
+              ? "rate_limit"
+              : error.retryable
+                ? "outage"
+                : "configuration";
+      throw new IntegrationHealthCheckError(kind, null, { cause: error });
+    }
+  };
 }
 
 export function createGooglePlayCloudStorageIntegrationHealthChecker(dependencies: {

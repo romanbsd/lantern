@@ -1958,6 +1958,38 @@ sequenceDiagram
   W->>D: atomic immutable evidence plus versioned snapshot
 ```
 
+AppTweak is a separate advisory sensor, not another listing-state authority.
+Payload queues a bounded application-scoped request with a caller-generated
+idempotency key and explicit provider-credit ceiling. The worker revalidates the
+connection, uses a worker-only token, and calls the official direct API because
+this is a repeated deterministic collection path; the AppTweak MCP remains a
+zero-credit discovery surface for endpoint/schema research. Null metrics remain
+`no_data`. Normalized estimates become immutable `source_claim` Evidence and
+linked expiring Observations, never facts, Opportunities, or listing mutations.
+
+The current safety boundary is per request: deterministic code refuses a call
+whose conservative provider-credit estimate exceeds the operator-approved
+ceiling and rejects a response whose reported maximum exceeds it. Lantern does
+not yet maintain a cumulative AppTweak-credit ledger or application allowance,
+so this collector remains operator-initiated and must not be scheduled for
+autonomous use until that per-application accounting seam exists.
+
+```mermaid
+sequenceDiagram
+  participant P as Payload operator UI
+  participant Q as pg-boss
+  participant W as Lantern worker
+  participant T as AppTweak API
+  participant D as PostgreSQL domain stores
+  P->>Q: queue keyword metrics + stable idempotency key + credit ceiling
+  W->>Q: claim application-scoped run
+  W->>W: validate provider, account, health, capability, grant, ceiling
+  W->>T: GET current keyword metrics with worker-only token
+  T-->>W: bounded values, nulls, actual and maximum credits
+  W->>D: immutable source_claim Evidence
+  W->>D: idempotent evidence-linked Observations
+```
+
 ## Compromises
 
 - Payload remains the deployed operator UI and exact-digest approval authority
@@ -1984,7 +2016,8 @@ sequenceDiagram
 - The M04-S05 object-storage path is implemented and locally tested, but still
   needs a real Garage/S3 smoke test and orphan-retention operations before it is
   production proven.
-- The M08-S01a-c store-listing workspace and Apple/Google textual ingestion are
+- The M08-S01a-d store-listing workspace, Apple/Google textual ingestion, and
+  AppTweak keyword source-claim ingestion are
   implemented and locally tested, but neither provider path has been exercised
   with production credentials. They must not be described as live store
   synchronization, ASO intelligence, screenshot synchronization, or

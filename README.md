@@ -213,6 +213,19 @@ selected-version text. Store writes remain unimplemented and must later use
 exact-digest external actions, approval, audit, and resulting-state
 reconciliation.
 
+AppTweak keyword intelligence uses an application-scoped `apptweak`
+connection with capability `aso.keyword_metrics.collect.apptweak`, grant
+`apptweak.keyword_metrics.read`, identity `accounts/<operator-label>`, and a
+worker-only `LANTERN_APPTWEAK_API_KEY` secret reference. Payload requires an
+explicit per-request provider-credit ceiling before queueing. The worker calls
+only the official current keyword-metrics endpoint, preserves unavailable
+values as `no_data`, and stores the estimates as expiring, untrusted
+`source_claim` evidence with linked Observations. It never turns them directly
+into store facts or mutations. `LANTERN_APPTWEAK_TIMEOUT_MS` defaults to 30000.
+This first seam enforces a per-request credit ceiling; cumulative
+per-application credit accounting is still required before enabling scheduled
+autonomous collection.
+
 After `pnpm build`, run the bounded read-only export smoke test without printing
 credentials or raw financial rows:
 

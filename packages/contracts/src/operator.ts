@@ -16,6 +16,7 @@ import {
   AppleStoreListingCollectionInputSchema,
   GooglePlayListingCollectionInputSchema,
 } from "./store-listings.js";
+import { AppTweakKeywordMetricsCollectionInputSchema } from "./aso-intelligence.js";
 import {
   CustomerVoiceCollectionInputSchema,
   CustomerVoicePrivacyRequestSchema,
@@ -550,6 +551,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("market_claim.queue"),
       applicationId: ApplicationIdSchema,
       input: MarketClaimInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("apptweak_keyword_metrics_collection.queue"),
+      applicationId: ApplicationIdSchema,
+      input: AppTweakKeywordMetricsCollectionInputSchema,
     })
     .strict(),
   z

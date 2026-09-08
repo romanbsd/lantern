@@ -147,6 +147,12 @@ const EnvironmentSchema = z
       .min(1_000)
       .max(120_000)
       .default(30_000),
+    LANTERN_APPTWEAK_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(120_000)
+      .default(30_000),
     LANTERN_GOOGLE_PLAY_TIMEOUT_MS: z.coerce
       .number()
       .int()
@@ -290,6 +296,7 @@ export type WorkerConfig = {
   ga4TimeoutMs: number;
   searchConsoleTimeoutMs: number;
   appStoreConnectTimeoutMs: number;
+  appTweakTimeoutMs: number;
   googlePlayTimeoutMs: number;
   googlePlayMcpCommand?: string;
   googlePlayMcpConfigPath?: string;
@@ -355,6 +362,7 @@ export function loadWorkerConfig(
     ga4TimeoutMs: value.LANTERN_GA4_TIMEOUT_MS,
     searchConsoleTimeoutMs: value.LANTERN_SEARCH_CONSOLE_TIMEOUT_MS,
     appStoreConnectTimeoutMs: value.LANTERN_APP_STORE_CONNECT_TIMEOUT_MS,
+    appTweakTimeoutMs: value.LANTERN_APPTWEAK_TIMEOUT_MS,
     googlePlayTimeoutMs: value.LANTERN_GOOGLE_PLAY_TIMEOUT_MS,
     ...(value.LANTERN_GOOGLE_PLAY_MCP_COMMAND
       ? { googlePlayMcpCommand: value.LANTERN_GOOGLE_PLAY_MCP_COMMAND }
