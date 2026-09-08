@@ -1658,7 +1658,10 @@ agent; result/audit return correctly.
 
 1.  PostHog adapter.
 2.  UnifAPI adapter.
-3.  App review/support ingestion.
+3.  App review/support ingestion, including the staged native
+    [Chatwoot integration](lantern-chatwoot-integration-spec.md): passive
+    application-scoped evidence first, then read-only investigation,
+    human-assist actions, controlled AgentBot participation, and learning.
 4.  Evidence/DemandSignal normalization.
 5.  Adapt nanopm discovery/opportunity/strategy skills.
 6.  Create Product Research/CPO agents.

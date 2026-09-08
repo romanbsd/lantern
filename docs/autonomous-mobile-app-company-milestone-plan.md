@@ -790,6 +790,13 @@ immutable-version lifecycle are enforced. Fixture, worker-handler,
 command-boundary, and Payload tests are complete; live Chatwoot verification is
 pending.
 
+This is deliberately only a privacy-minimized theme sensor. It does not satisfy
+the broader [Chatwoot integration specification](lantern-chatwoot-integration-spec.md):
+there is no inbound webhook edge, case-level conversation capability, private
+note or handoff action, AgentBot participation, or support-to-product learning
+projector yet. Those capabilities are sequenced under M16-S01 after the passive
+sensor receives credentialed verification.
+
 `evidence.record.market_claim` now records manually or agent-researched public
 competitor statements without promoting them to facts. Its strict contract
 requires a clean credential-free HTTPS source URL, capture and optional
@@ -1571,6 +1578,9 @@ Goal: add remaining departments without isolated models or agent silos.
 
 ### M16-S01 — Support and incident intake
 
+Status: **planned; the M05-S02 read-only Chatwoot support-theme sensor is a
+tested precursor, not completion of this slice**.
+
 Build: in-house product-feedback intake is already the M05 path (no Fider).
 For support conversations, prefer Chatwoot or an existing support adapter
 rather than embedding a full CRM; redacted themes/incidents/severity/evidence;
@@ -1579,6 +1589,70 @@ deletion and retention policy.
 
 Exit: a support incident starts a cross-department response without raw
 conversation data in shared memory.
+
+The [Chatwoot integration specification](lantern-chatwoot-integration-spec.md)
+expands this milestone into five bounded slices. Chatwoot may replace Fider as a
+conversational feedback intake channel, but not as Lantern's canonical
+product-feedback or prioritization system. If public suggestion discovery and
+voting become validated requirements, evaluate that surface separately rather
+than treating labels or message counts as votes.
+
+**M16-S01a — Passive webhook evidence.** Add a thin native webhook adapter for
+explicitly subscribed account events. Reuse `IntegrationConnection` as the
+application-owned provider binding and add explicit account/inbox endpoint
+mapping when one connection serves multiple inboxes. Resolve scope before
+content processing, deduplicate provider event/message fingerprints, persist
+provenance, and enqueue normalized support events before acknowledging. Unknown
+or ambiguous inboxes go to quarantine and never broaden scope. No LLM runs in
+the request path. Raw payloads, customer identities, and attachment bytes use
+restricted short retention when operationally required; only redacted,
+policy-authorized content enters canonical evidence and none enters Mnemon.
+
+Exit: duplicate delivery creates one application-scoped event and evidence
+lineage; unknown inboxes, bad credentials, oversized bodies, and malformed
+events create no customer-voice evidence.
+
+**M16-S01b — Read-only support investigation.** Introduce the provider-neutral
+read side of `SupportProvider`: get/list/search conversations and retrieve the
+minimum customer context. Bind every reference to the resolved support endpoint
+and application before provider access. Correlate authorized cases with release,
+crash, analytics, incident, GitHub issue, product-document, and prior-resolution
+evidence through Lantern services rather than labels or fuzzy identity.
+
+Exit: an authorized agent can investigate one case without mutation or
+cross-application disclosure; every citation rehydrates through policy.
+
+**M16-S01c — Human-assist actions.** Add private-note, namespaced-label,
+assignment, status, and handoff operations through `OperatorCommandService` and
+the existing `ExternalAction` lifecycle. Lantern owns exact input digests,
+approval, idempotency, audit, and ambiguous-write reconciliation;
+`ChatwootSupportProvider` only performs the bounded REST operation. Labels and
+private notes remain projections. Customer-visible replies require approval.
+
+Exit: Chatwoot agents receive concise evidence-backed notes and handoffs, while
+retries cannot duplicate visible effects.
+
+**M16-S01d — Controlled AgentBot participation.** Enable AgentBot only for
+explicitly authorized inboxes; passive observation never implies reply
+authority. Permit autonomous replies only for versioned, evaluated low-risk
+classes such as established FAQs, known troubleshooting, and documented
+workarounds. Refunds, promises, destructive actions, sensitive complaints,
+suspected privacy/security incidents, ambiguity, anger, and repeated failure
+require approval or handoff. Reconcile uncertain writes before retry.
+
+Exit: tests prove low-risk resolution, mandatory handoff, immediate human
+takeover, kill-switch behavior, and no duplicate customer-visible message.
+
+**M16-S01e — Support-to-product learning.** Derive application-scoped bug,
+feature, pain, language, satisfaction, and release-regression signals from
+redacted source evidence. Preserve extractor identity, confidence, corrections,
+and source links; aggregate before Mnemon promotion. Connect validated signals
+to opportunities, hypotheses, decisions, releases, and outcomes without treating
+support volume as causal proof.
+
+Exit: a recurring support pattern starts an evidence-backed cross-department
+response and later shows whether the change improved the declared outcome,
+without raw conversation data in shared memory.
 
 ### M16-S02 — Finance and unit economics
 

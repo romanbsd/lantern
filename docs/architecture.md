@@ -1334,6 +1334,35 @@ evidence. Message bodies, contacts, senders, attachments, and arbitrary
 provider labels stay outside Lantern and Mnemon. The adapter is implemented and
 fixture-tested; credentialed real-service verification remains pending.
 
+The broader [Chatwoot integration specification](lantern-chatwoot-integration-spec.md)
+extends this seam in explicit authority stages: passive webhooks, scoped
+read-only investigation, human-assist mutations, controlled AgentBot replies,
+and product-learning projection. The webhook/API adapter stays native and thin;
+agents call Lantern's provider-neutral support tools rather than raw Chatwoot or
+a generic Chatwoot MCP server.
+
+```mermaid
+flowchart LR
+  customer[Customer] --> chatwoot[Chatwoot channels and human UI]
+  chatwoot -->|authenticated webhook| inbound[Native Chatwoot adapter]
+  inbound -->|scoped, deduplicated event| evidence[(Lantern evidence)]
+  evidence --> agents[Authorized Lantern agents]
+  agents --> policy[Policy + approval + ExternalAction]
+  policy -->|bounded SupportProvider call| chatwoot
+  chatwoot -->|authoritative resulting state| reconcile[Reconciliation]
+  reconcile --> outcome[Outcome and learning]
+```
+
+`IntegrationConnection` remains the credential and application ownership seam.
+A support-endpoint mapping may refine it by provider account and inbox; email,
+free text, labels, contact search, and fuzzy application names never establish
+scope. Chatwoot may be a `ProductFeedback` intake channel, but Lantern owns
+feedback deduplication, triage, opportunity ranking, and learning. Labels such
+as `feature-request` are routing projections, not votes. Raw payloads and
+attachments use restricted configurable retention and never enter general
+prompts or Mnemon. Customer-visible writes use collision-free idempotency and
+resulting-state reconciliation after ambiguous responses.
+
 ### Experiment and observation rule
 
 GrowthBook (or an equivalent already paid for) owns allocation and statistical
