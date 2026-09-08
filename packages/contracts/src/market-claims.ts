@@ -65,7 +65,7 @@ export const MarketClaimEvidenceContentSchema = z
     sourceUrl: MarketClaimSourceUrlSchema,
     sourceTitle: z.string().min(1).max(500).nullable(),
     sourcePublishedAt: IsoDateTimeSchema.nullable(),
-    captureMethod: z.literal("submitted_reference"),
+    captureMethod: z.enum(["submitted_reference", "unifapi_seo_serp"]),
     untrusted: z.literal(true),
   })
   .strict();

@@ -100,6 +100,22 @@ worker routes work. There is no per-role Eve systemd unit.
 | Turn stuck after restart    | See [eve-self-hosting-notes.md](eve-self-hosting-notes.md); do not auto-unlock Workflow jobs |
 | Missing secret              | `/etc/lantern/eve-workers/<key>.env`                                                         |
 
+### Researcher provider secret
+
+For UnifAPI market research, the enabled application's integration connection
+must reference an environment name present only in
+`/etc/lantern/eve-workers/researcher.env`, for example:
+
+```bash
+UNIFAPI_API_KEY=replace-with-provider-key
+```
+
+`UNIFAPI_API_KEY_FILE=/run/secrets/unifapi` is also supported. Restart the
+researcher after changing its secret file. The connection must be
+application-scoped and grant `market.research.public_data` plus
+`unifapi.public_data.read`; a key in the process environment alone grants no
+authority.
+
 ## Security rules
 
 - Never send RunWisp credentials or the socket path to browser bundles.

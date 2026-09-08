@@ -16,6 +16,7 @@ export type MarketingToolGrant =
   | "evidence.read"
   | "memory_recall"
   | "memory_remember"
+  | "unifapi.public_data"
   | "opportunity.read"
   | "measurement.read"
   | "product-pack.read"
@@ -166,7 +167,11 @@ export const marketingRolePacks = [
     modelClass: "default",
     instructions:
       "Analyze bounded inputs, distinguish facts from inference, and return evidence-backed findings without external side effects.",
-    toolGrants: [...commonReadGrants, "artifact.propose"],
+    toolGrants: [
+      ...commonReadGrants,
+      "unifapi.public_data",
+      "artifact.propose",
+    ],
     mcpMethodGrants: [],
     delegateRoleIds: [],
     maxDelegationDepth: 3,

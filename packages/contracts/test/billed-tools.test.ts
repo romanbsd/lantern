@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BilledToolAuthorizationSchema,
   BilledToolAuthorizeRequestSchema,
   BilledToolOutcomeSchema,
   EveToolCallIdSchema,
@@ -8,6 +9,32 @@ import {
 const connectionId = "11111111-1111-4111-8111-111111111111";
 
 describe("billed tool contracts", () => {
+  it("returns only the authorized environment secret reference, never a value", () => {
+    const authorization = BilledToolAuthorizationSchema.parse({
+      call: {
+        id: connectionId,
+        applicationId: connectionId,
+        runId: connectionId,
+        sessionId: "session-1",
+        callId: "call-1",
+        toolId: "unifapi.public_data",
+        connectionId,
+        estimatedCostMicros: "20000",
+        budgetReservationId: null,
+        state: "authorized",
+        requestSha256: "a".repeat(64),
+        outcome: null,
+        outcomeSha256: null,
+        ambiguityReason: null,
+        createdAt: "2026-09-08T08:00:00.000Z",
+        updatedAt: "2026-09-08T08:00:00.000Z",
+      },
+      disposition: "execute",
+      secretRef: "UNIFAPI_API_KEY",
+    });
+    expect(authorization.secretRef).toBe("UNIFAPI_API_KEY");
+  });
+
   it("accepts a bounded application tool authorization", () => {
     expect(
       BilledToolAuthorizeRequestSchema.parse({

@@ -398,8 +398,21 @@ budget before provider dispatch, persists the bounded outcome before settling
 actual cost, and refuses automatic replay after an ambiguous dispatch. Configure
 the additional per-call guard with `LANTERN_UNIFAPI_MAX_CALL_MICROS` (default
 `1000000`); it does not replace the per-application spending cap. The accounting
-boundary is implemented, while the UnifAPI provider adapter remains a later
-slice.
+boundary and first production provider are implemented. The researcher Eve
+process calls the pinned UnifAPI `POST /seo/serp` endpoint directly; Lantern
+authorizes and accounts for the call, then projects safe result rows into
+immutable `market_claim` / `source_claim` evidence. Lantern's HTTP process never
+receives the API-key value or makes the provider request.
+
+To enable the sensor, create an enabled application-scoped connection with
+provider `unifapi`, capability `market.research.public_data`, granted scope
+`unifapi.public_data.read`, and a secret reference such as `UNIFAPI_API_KEY`.
+Put that variable (or its `_FILE` form) in
+`/etc/lantern/eve-workers/researcher.env`, then restart the researcher through
+the Agents dashboard or `eve-fleet`. Compose accepts `UNIFAPI_API_KEY` and
+writes it only to the generated researcher secret file. Each call is limited to
+20 SERP rows; exact terminal retries reuse the persisted result and evidence
+IDs instead of redispatching. Credentialed UnifAPI proof remains pending.
 
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 

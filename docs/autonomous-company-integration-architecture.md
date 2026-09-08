@@ -1172,6 +1172,15 @@ Read-only. Store raw result as Evidence artifact, then create normalized
 signals. Include query parameters, observation timestamp, source
 platform and confidence.
 
+Current implementation: the researcher Eve role owns the external call through
+the Lantern-authorized `unifapi.public_data` tool. The first pinned operation is
+direct HTTP `POST /seo/serp`; its bounded terminal result is retained with the
+billed-tool record, and safe HTTPS rows are deterministically materialized as
+immutable `market_claim` / `source_claim` Evidence and linked Observations.
+Connection grants are resolved per application and frozen into the run binding;
+the API-key value stays in the researcher process. Full raw page archival and
+additional UnifAPI operations remain future adapter work.
+
 ### Postiz adapter
 
 Maps Company `Publication` to Postiz scheduling request. Store returned

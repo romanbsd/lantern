@@ -731,8 +731,8 @@ hard-coded core default.
 
 Status: **in progress; generic foundation, Google Play app reviews, configured
 first-party feedback/support feeds, read-only Chatwoot support themes, typed
-competitor source claims, and operator privacy suppression plus in-house
-product-feedback intake implemented**.
+competitor source claims, UnifAPI SERP sensing, operator privacy suppression,
+and in-house product-feedback intake implemented**.
 
 Build: generic paginated sensor port with official/terms constraints, cursors,
 quality, and provenance; ingest app reviews first, then configured feedback or
@@ -832,9 +832,10 @@ migration, and disposable-PostgreSQL tests cover strict identity rejection,
 PII/health redaction, audit minimization, replay conflicts, stale versions,
 project isolation, and deletion tombstones.
 
-Still pending in this slice: credentialed Google Play/feed/Chatwoot smoke tests.
-Researcher public-web sensing should use
-UnifAPI Agents normalized to `market_claim` / `source_claim`; optional page
+Still pending in this slice: credentialed Google Play/feed/Chatwoot/UnifAPI
+smoke tests and broader UnifAPI public-data operations. The first researcher
+sensor now normalizes UnifAPI SERP rows to `market_claim` / `source_claim`;
+optional page
 archives belong in the M04-S05 object-storage tier. Google Play does not emit
 reliable review-deletion tombstones, so absence is never treated as deletion.
 Apple ratings/reviews remain deferred to the official ASC contract in M08-S01.
@@ -847,8 +848,16 @@ provider-dispatch boundary, stages a bounded result or failure before settling
 actual cost, and replays terminal results idempotently. A call whose provider
 effect is uncertain becomes `ambiguous`, retains its reservation, and cannot be
 automatically replayed. Contract, policy, recovery, HTTP-boundary, and real
-PostgreSQL state-transition tests are present. No UnifAPI request is made by
-this slice; the pinned provider adapter and credentialed proof remain next.
+PostgreSQL state-transition tests are present. The researcher now receives only
+enabled application-scoped UnifAPI connection IDs in its durable run binding.
+Its Eve tool invokes version-pinned direct HTTP `POST /seo/serp` with bounded
+input/output, stable call id, timeout, no redirects, and explicit
+definitive-versus-ambiguous failure handling. Actual credits settle the
+application reservation. Successful terminal results replay without provider
+redispatch and deterministically project safe HTTPS rows into immutable source
+claims and Observations. The provider secret stays in the researcher process;
+Lantern HTTP receives only its authorized environment-reference name.
+Credentialed provider proof remains pending.
 
 ### M05-S03 — Opportunity ranking and planning cadence
 
@@ -1659,10 +1668,10 @@ production proven.
    AppTweak `source_claim` intelligence, then begin M08-S02 approval-gated
    metadata writes. The provider-neutral M08-S01a workspace is already locally
    implemented; it does not unlock external writes.
-4. Run the M05-S02 Google Play/feed/Chatwoot smoke against credentialed
-   providers; then implement the UnifAPI public-data adapter on the delivered
-   per-application billed-tool accounting boundary and capture credentialed
-   provider proof.
+4. Run the M05-S02 Google Play/feed/Chatwoot/UnifAPI smoke against credentialed
+   providers. The UnifAPI SERP adapter, per-application billed-tool path, and
+   immutable evidence projection are implemented; live proof and broader
+   public-data operations remain.
 5. Next major capability after G3 prerequisites: **M09** Dittofeed (or existing
    ESP), then **M10** GrowthBook + PostHog adapters (no in-house stats engine),
    then **M11** official canary + Postiz, then **M12** adport + official Ads

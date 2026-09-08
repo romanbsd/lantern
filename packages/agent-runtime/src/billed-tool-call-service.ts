@@ -108,7 +108,11 @@ export class BilledToolCallService {
       throw new BilledToolPolicyError(
         `Estimated cost exceeds the policy maximum for ${request.toolId}`,
       );
-    await this.requireConnection(session, request.connectionId, policy);
+    const connection = await this.requireConnection(
+      session,
+      request.connectionId,
+      policy,
+    );
     const requestSha256 = canonicalSha256({
       applicationId: session.binding.applicationId,
       runId: session.binding.runId,
@@ -167,6 +171,7 @@ export class BilledToolCallService {
     return BilledToolAuthorizationSchema.parse({
       call,
       disposition: call.state === "authorized" ? "execute" : "replay",
+      secretRef: connection.secretRef,
     });
   }
 
@@ -230,6 +235,20 @@ export class BilledToolCallService {
         `Billed tool call ${call.id} exceeded its reserved maximum; actual cost was retained`,
       );
     return finished;
+  }
+
+  async requireSuccessful(
+    session: BilledToolSession,
+    callId: string,
+  ): Promise<BilledToolCall> {
+    const call = await this.requireCall(session, callId);
+    this.requirePolicy(session, call.toolId);
+    if (call.state !== "succeeded" || call.outcome?.kind !== "success") {
+      throw new BilledToolPolicyError(
+        `Billed tool call ${call.id} has no successful terminal result`,
+      );
+    }
+    return call;
   }
 
   async markAmbiguous(

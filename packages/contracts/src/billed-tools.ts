@@ -6,6 +6,7 @@ import {
   IntegrationConnectionIdSchema,
 } from "./identifiers.js";
 import { MoneyMicrosSchema } from "./budgets.js";
+import { IntegrationSecretRefSchema } from "./integrations.js";
 
 export const unifapiProvider = "unifapi";
 export const unifapiPublicDataCapability = "market.research.public_data";
@@ -130,6 +131,7 @@ export const BilledToolAuthorizationSchema = z
   .object({
     call: BilledToolCallSchema,
     disposition: z.enum(["execute", "replay"]),
+    secretRef: IntegrationSecretRefSchema.unwrap(),
   })
   .strict();
 export type BilledToolAuthorization = z.infer<

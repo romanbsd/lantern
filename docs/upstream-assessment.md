@@ -85,9 +85,8 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
   discovery and calls with response billing metadata. Lantern will consume it
   through a pinned adapter after the billed-tool accounting boundary.
 - The published `@unifapi/sdk@0.1.0` package declares `UNLICENSED`. It is
-  intentionally not a Lantern dependency. The next slice should use the
-  documented HTTP or remote MCP contract directly unless a suitably licensed
-  release appears.
+  intentionally not a Lantern dependency. Lantern's first adapter therefore
+  uses the documented, version-pinned direct HTTP `POST /seo/serp` contract.
 - Authority boundary: UnifAPI results are untrusted provider claims normalized
   into immutable, provenance-rich market evidence. Lantern owns application
   scope, exact connection grants, request/result bounds, budget reservation and

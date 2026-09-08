@@ -12,6 +12,7 @@ import {
   EveInvocationPolicyError,
   type EveBudgetPort,
   type EveClientPort,
+  type EveConnectionGrantResolver,
   type EveRunBindingStore,
   type EveStreamEvent,
   type EveTurnStream,
@@ -248,6 +249,26 @@ describe("EveHost", () => {
         reservationId: "budget-1",
         actualCostMicros: "1250",
       },
+    ]);
+  });
+
+  it("freezes dynamically resolved application connections into the run binding", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    const resolver: EveConnectionGrantResolver = async (run, agent) => {
+      expect(run.applicationId).toBe(applicationId);
+      expect(agent.toolGrants).toEqual(["unifapi.public_data"]);
+      return ["33333333-3333-4333-8333-333333333333"];
+    };
+    await hostWithGrants(
+      client,
+      bindings,
+      ["unifapi.public_data"],
+      new FakeBudget(),
+      resolver,
+    ).invoke(invocation());
+    expect(bindings.binding?.connectionGrants).toEqual([
+      "33333333-3333-4333-8333-333333333333",
     ]);
   });
 
@@ -588,6 +609,7 @@ function hostWithGrants(
   bindings: EveRunBindingStore,
   toolGrants: readonly string[],
   budget: EveBudgetPort = new FakeBudget(),
+  resolveConnectionGrants?: EveConnectionGrantResolver,
 ) {
   return new EveHost(
     client,
@@ -613,6 +635,7 @@ function hostWithGrants(
     ]),
     budget,
     1,
+    resolveConnectionGrants,
   );
 }
 

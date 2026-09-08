@@ -33,6 +33,11 @@ export type EveAgentRegistration = {
   outputSchema?: SendTurnOptions["outputSchema"];
 };
 
+export type EveConnectionGrantResolver = (
+  run: Run,
+  agent: EveAgentRegistration,
+) => Promise<readonly string[]>;
+
 export type EveStreamEvent = {
   type: string;
   data?: Record<string, unknown>;
@@ -188,6 +193,7 @@ export class EveHost {
     private readonly registry: EveAgentRegistry,
     private readonly budget: EveBudgetPort,
     private readonly cancellationPollMs = 100,
+    private readonly resolveConnectionGrants?: EveConnectionGrantResolver,
   ) {}
 
   async invoke(input: {
@@ -196,7 +202,20 @@ export class EveHost {
     deadline?: Date;
     isCancellationRequested: () => Promise<boolean>;
   }): Promise<EveInvocationResult> {
-    const agent = this.registry.require(input.run.capability);
+    const baseAgent = this.registry.require(input.run.capability);
+    const existingBinding = await this.bindings.get(
+      input.run.applicationId,
+      input.run.id,
+    );
+    const agent = freezeRegistration({
+      ...baseAgent,
+      connectionGrants: existingBinding?.connectionGrants ?? [
+        ...baseAgent.connectionGrants,
+        ...(this.resolveConnectionGrants
+          ? await this.resolveConnectionGrants(input.run, baseAgent)
+          : []),
+      ],
+    });
     const requestSha256 = invocationDigest(input.run, agent);
     const reservation = await this.bindings.reserve({
       applicationId: input.run.applicationId,
@@ -283,7 +302,7 @@ export class EveHost {
     deadline?: Date;
     isCancellationRequested: () => Promise<boolean>;
   }): Promise<EveInvocationResult> {
-    const agent = this.registry.require(input.run.capability);
+    const baseAgent = this.registry.require(input.run.capability);
     const binding = await this.bindings.get(
       input.run.applicationId,
       input.run.id,
@@ -293,7 +312,11 @@ export class EveHost {
         `Run ${input.run.id} has no waiting Eve session in application ${input.run.applicationId}`,
       );
     }
-    assertBindingAgent(binding, agent);
+    assertBindingAgent(binding, baseAgent);
+    const agent = freezeRegistration({
+      ...baseAgent,
+      connectionGrants: binding.connectionGrants,
+    });
     if (
       (input.message === undefined) ===
       (input.inputResponses === undefined)

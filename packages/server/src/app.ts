@@ -6,6 +6,7 @@ import express, {
 import {
   BilledToolCallService,
   type BilledToolPolicy,
+  UnifapiSerpEvidenceProjector,
 } from "@lantern/agent-runtime";
 import {
   unifapiProvider,
@@ -39,6 +40,7 @@ import {
   PostgresProductFeedbackStore,
   PostgresEveRunBindingStore,
   PostgresEvidenceStore,
+  PostgresRunStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
@@ -106,6 +108,7 @@ import { createCreativeVariantsRouter } from "./routes/creative-variants.js";
 import { createStoreListingsRouter } from "./routes/store-listings.js";
 import { createMemoryRouter } from "./routes/memory.js";
 import { createBilledToolsRouter } from "./routes/billed-tools.js";
+import { createUnifapiRouter } from "./routes/unifapi.js";
 import { PostgresCompanyMemory, type CompanyMemory } from "@lantern/memory";
 
 type SessionResolver = (
@@ -153,6 +156,7 @@ export function createApp(options: {
   memory?: Pick<CompanyMemory, "recall" | "retain">;
   billedToolCallService?: BilledToolCallService;
   billedToolPolicies?: readonly BilledToolPolicy[];
+  unifapiEvidenceProjector?: Pick<UnifapiSerpEvidenceProjector, "project">;
 }): Express {
   const app = express();
   const logger =
@@ -370,6 +374,24 @@ export function createApp(options: {
         lookupBinding: (sessionId) => eveBindings.getBySessionId(sessionId),
       },
       service: billedToolCallService,
+    }),
+  );
+  const unifapiEvidenceProjector =
+    options.unifapiEvidenceProjector ??
+    new UnifapiSerpEvidenceProjector(
+      billedToolCallService,
+      new PostgresRunStore(options.database.sql),
+      evidence,
+      lifecycleStore,
+      logger.child({ component: "unifapi-evidence" }),
+    );
+  app.use(
+    "/internal/unifapi",
+    createUnifapiRouter({
+      sessions: {
+        lookupBinding: (sessionId) => eveBindings.getBySessionId(sessionId),
+      },
+      projector: unifapiEvidenceProjector,
     }),
   );
 
