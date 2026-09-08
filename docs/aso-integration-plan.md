@@ -1,0 +1,265 @@
+# ASO capability integration plan
+
+## Decision
+
+Lantern owns the ASO reasoning and learning loop. External projects supply
+replaceable knowledge, sensors, or actuators.
+
+| Component      | Lantern role                                             | Authority                                 | Adoption                                                             |
+| -------------- | -------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------- |
+| ASO Skills     | Strategy knowledge and operating procedures              | No runtime state or provider authority    | Import a reviewed subset from the pinned submodule                   |
+| app-market-mcp | Public Apple market-intelligence sensor                  | Read-only source claims                   | Adopt now through a pinned MCP adapter                               |
+| ASO Connect    | Apple listing/rank sensor and App Store Connect actuator | Read access plus narrowly approved writes | Adopt through separate read and write grants                         |
+| AppTweak       | Complementary paid keyword metrics                       | Read-only source claims                   | Keep the implemented bounded adapter                                 |
+| ASO Copilot    | Algorithm donor or temporary read-only aid               | Never authoritative                       | Mine selectively; retire any temporary deployment as Lantern matures |
+| AppAgent       | Product and implementation reference                     | None                                      | Do not deploy as a core Lantern component                            |
+
+The supplied research described ASO Connect as MIT in one table. Its current
+upstream repository declares AGPL-3.0. Lantern must therefore keep it behind a
+process/MCP boundary and must not copy its implementation without a separate
+licensing decision. app-market-mcp, ASO Copilot, and ASO Skills currently
+declare MIT; AppAgent declares AGPL-3.0.
+
+## Keep one ASO authority
+
+Lantern PostgreSQL remains authoritative for:
+
+- application store identities;
+- immutable provider evidence and normalized observations;
+- historical keyword, competitor, studio, chart, and listing snapshots;
+- opportunities, hypotheses, decisions, experiments, and approvals;
+- exact listing proposals and resulting-state reconciliation;
+- attributable outcomes, learnings, and subsequent decisions.
+
+External history is disposable. Do not depend on app-market-mcp JSON
+watchlists, ASO Connect SQLite state, or an ASO Copilot PostgreSQL database.
+Normalize their outputs into application-scoped Lantern contracts before
+production code consumes them.
+
+```mermaid
+flowchart LR
+    skills[ASO Skills<br/>how to reason] --> agents[Research and ASO agents]
+    market[app-market-mcp<br/>public Apple market] --> normalize[Lantern normalization]
+    paid[AppTweak<br/>paid keyword metrics] --> normalize
+    connect[ASO Connect<br/>Apple reads and writes] --> normalize
+    normalize --> evidence[(Evidence and observations<br/>Lantern PostgreSQL)]
+    evidence --> agents
+    agents --> decision[Opportunity -> Hypothesis -> Decision]
+    decision --> approval[Exact-diff approval]
+    approval -->|approved mutation only| connect
+    connect --> reconcile[Resulting-state snapshot]
+    reconcile --> outcome[Store metrics + PostHog + experiments]
+    outcome --> learning[Outcome -> Learning -> next decision]
+    learning --> agents
+```
+
+## Treat provider output honestly
+
+app-market-mcp currently uses Apple's public Search/Lookup and Marketing Tools
+RSS endpoints. Its market primitives are useful but bounded:
+
+- it is Apple-only today; Google Play is a roadmap item;
+- search-derived ranks cover at most the first 200 results;
+- storefront is part of every observation's identity;
+- paced public endpoints make multi-keyword matrices relatively slow;
+- `not_observed` means absent from the bounded result set, not absent globally;
+- screenshot results are URL provenance, not retained artifact bytes;
+- market concentration and studio summaries are derived source claims.
+
+Google Play continues through Lantern's pinned Google Play MCP and native
+comparison adapters. Review text is privacy-sensitive input and must be
+redacted or transformed before durable evidence or memory retention.
+
+## Normalize market evidence
+
+Add strict, versioned content contracts instead of promoting raw MCP responses
+into the domain.
+
+| Evidence kind               | Required normalized content                                                                                                         | Main consumers                             |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `app_store_market_map`      | Storefront, query/category, result limit, apps, studios, concentration, free/paid mix, median age, observed time, source revision   | Product Research, Market/Growth Analyst    |
+| `app_store_keyword_matrix`  | Storefront, keywords, focal and competitor store IDs, observed rank or `not_observed`, result limit, observed time, source revision | Market/Growth Analyst, ASO Release Manager |
+| `app_store_studio_activity` | Storefront, studio identity, portfolio snapshot, releases/updates, observation window, source revision                              | Product Research                           |
+| `app_store_rank_snapshot`   | Storefront, keyword, store ID, rank or `not_observed`, coverage limit, listing revision, observed time                              | ASO measurement and outcome attribution    |
+| `app_store_public_profile`  | Store identity, public metadata, ratings, screenshot URLs, version/source metadata, observed time                                   | Research and listing comparison            |
+
+Every record includes immutable provenance, collection parameters,
+adapter/upstream revision, and explicit application scope. Corrections create
+new evidence. Provider-local watchlist IDs never become canonical identifiers.
+
+Example keyword-matrix evidence:
+
+```json
+{
+  "kind": "app_store_keyword_matrix",
+  "schemaVersion": "1.0.0",
+  "epistemicStatus": "source_claim",
+  "applicationId": "018f0cc7-87c9-7e4a-b68d-169e0ae1bf13",
+  "storefront": "US",
+  "coverageLimit": 200,
+  "keywords": ["mushroom growing", "grow mushrooms"],
+  "apps": ["6449703684", "1234567890"],
+  "cells": [
+    {
+      "keyword": "mushroom growing",
+      "storeId": "6449703684",
+      "rank": 14,
+      "status": "observed"
+    }
+  ],
+  "observedAt": "2026-09-08T00:00:00Z"
+}
+```
+
+## Run recurring market jobs
+
+Use application-scoped Lantern run templates, not hidden cron state inside an
+MCP tool.
+
+| Run template                    | Suggested cadence                         | Output                                      |
+| ------------------------------- | ----------------------------------------- | ------------------------------------------- |
+| `weekly_market_scan`            | Weekly                                    | Market-map and concentration evidence       |
+| `competitor_set_refresh`        | Monthly or after material change          | Proposed competitor-set revision            |
+| `keyword_landscape_scan`        | Weekly                                    | Keyword matrix and share-of-search evidence |
+| `studio_activity_scan`          | Weekly                                    | Publisher portfolio and release evidence    |
+| `market_concentration_scan`     | Monthly                                   | Category/query concentration trend          |
+| `pre_release_keyword_snapshot`  | Before an approved listing/release change | Declared baseline checkpoint                |
+| `post_release_keyword_snapshot` | At declared post-change intervals         | Comparable outcome checkpoints              |
+
+Schedules, last success, coverage, failures, and retry state live in Lantern
+PostgreSQL. Jobs call bounded MCP tools through workers. Retry only idempotent
+reads; persist an explicit failed observation when collection is exhausted.
+
+## Use ASO Connect as the actuator
+
+Lantern decides what should change. ASO Connect determines how to read,
+validate, and safely apply an approved Apple mutation.
+
+Split capabilities into separate grants:
+
+- `store_listing.read.apple_aso_connect` for current metadata, localizations,
+  ranks, charts, and validation inputs;
+- `store_listing.validate.apple_aso_connect` for constraint checks and previews
+  without external mutation;
+- `store_listing.write.apple_aso_connect` for exact approved metadata changes;
+- later release/submission methods get distinct higher-risk grants.
+
+Do not expose a broad autonomous optimization command in production. The write
+path preserves this chain:
+
+```text
+decision and evidence
+-> proposed listing revision
+-> deterministic validation
+-> exact method/input digest
+-> human or policy approval
+-> one idempotent external request
+-> raw response artifact
+-> authoritative App Store Connect reread
+-> resulting-state snapshot
+-> experiment checkpoints and outcome
+```
+
+ASO Connect's history, monitoring, and hysteresis are useful behavior
+references. Lantern implements churn prevention deterministically over its own
+evidence: minimum observation window, checkpoint count, materiality threshold,
+cooldown, explicit failure condition, and audited override.
+
+## Import ASO Skills safely
+
+ASO Skills is already pinned under `vendor/aso-skills`. Do not install its full
+catalog into every agent. Import a reviewed subset into Lantern's skill registry
+with source commit, content hash, license, owning role, required tools, data
+sensitivity, provider assumptions, output schema, and evaluation score.
+
+Initial candidates are keyword and competitor research, metadata optimization,
+localization, screenshot briefs, Android ASO, review management, seasonality,
+market monitoring, and store-listing experiments. Replace Appeeky-specific or
+other provider-specific assumptions with Lantern capability contracts. Skills
+may propose; deterministic policy authorizes and executes.
+
+## Implementation slices
+
+Each slice is independently reviewable and leaves one production-shaped seam.
+
+### M08-S01e — app-market-mcp market evidence
+
+Pin the latest reviewed upstream revision and license. Add a bounded stdio MCP
+adapter with an explicit tool allowlist, response/time/result bounds, safe error
+taxonomy, structured logging, and source revision. Add contracts and worker
+handlers for public profile, market map, keyword matrix, share of search, and
+studio activity. Persist immutable application-scoped evidence and linked
+observations; ignore provider-local watchlist persistence. Add Payload controls
+and real-PostgreSQL idempotency/isolation tests. Exercise one harmless public
+query before calling the slice real-service tested.
+
+### M08-S01f — native rank history and recurring scans
+
+Add canonical rank checkpoints or typed evidence projections, the seven durable
+run templates above, batched dashboard reads, and operator-visible freshness.
+Compute movement from Lantern snapshots, including `not_observed` semantics and
+storefront separation. Test restart recovery, idempotency, stale snapshots,
+top-200 ambiguity, and cross-application refusal.
+
+### M08-S01g — evidence-derived ASO opportunities
+
+Derive candidate opportunities from market maps, keyword matrices, studio
+activity, AppTweak metrics, reviews, and current listing snapshots. Record
+falsifiable predictions, target metrics, failure conditions, confidence, and
+attribution limitations before proposing changes. Deterministic code validates
+evidence citations, freshness, scope, cooldowns, and duplicate suppression.
+
+### M08-S02a — ASO Connect read and validation adapter
+
+Pin a reviewed ASO Connect revision. Add an application/store/worker-scoped MCP
+transport, explicit read/validation allowlist, and metadata/localization/rank/
+chart normalization. Add parity tests against Lantern's official App Store
+Connect collector. Import no SQLite state. Exercise credential-free tools first,
+then a credentialed read without mutation.
+
+### M08-S02b — approval-gated Apple metadata writes
+
+Expose only reviewed ASO Connect write methods. Convert an approved Lantern
+listing proposal into an exact-digest external action, fail closed on ambiguous
+responses, and reconcile by rereading App Store Connect. Test changed-revision
+refusal, replay, partial-locale failure, uncertain transport, kill switch, and
+unauthorized-method rejection before a canary write.
+
+### M08-S03 — review intelligence and cross-store parity
+
+Use official owned-app Apple and Google review APIs where available. Selectively
+port MIT ASO Copilot ideas for Google Play public ranking, review themes,
+keyword gaps, health scoring, storefront scans, and retry behavior. Do not put
+raw review text into Mnemon. Correlate aggregate ASO checkpoints with existing
+PostHog and store metrics without claiming causation from temporal coincidence.
+
+### M08-S04 — ASO skills and policy evaluation
+
+Promote the first reviewed ASO Skills subset through Lantern's skill registry.
+Add versioned fixtures and evaluations for evidence citation, provider
+independence, prompt-injection refusal, platform-policy compliance,
+localization quality, and no-action decisions. Implement deterministic
+hysteresis/cooldown policy and measure whether subsequent decisions improve.
+
+## Acceptance boundary
+
+The ASO stack is not complete merely because MCP calls succeed. It is complete
+when Lantern can answer, for each application:
+
+> What market evidence changed, what did we believe, which exact listing change
+> did we approve, what happened at declared checkpoints, what uncertainty
+> remains, what did we learn, and did the next decision improve?
+
+Proof requires provider-revision pinning, application isolation, immutable
+evidence, restart-safe scheduling, exact-digest approvals, resulting-state
+reconciliation, attribution-aware outcomes, and negative/refusal tests.
+
+## Sources
+
+- [app-market-mcp](https://github.com/EYamanS/app-market-mcp)
+- [ASO Connect](https://github.com/szlaskidaniel/aso-connect)
+- [ASO Copilot](https://github.com/Aero25x/ASO-Copilot)
+- [AppAgent](https://github.com/ngo275/app-agent)
+- [ASO Skills](https://github.com/Eronred/aso-skills)
+- [Autonomous-company integration architecture](autonomous-company-integration-architecture.md)
+- [Autonomous mobile-app company milestone plan](autonomous-mobile-app-company-milestone-plan.md)
