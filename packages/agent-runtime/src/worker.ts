@@ -12,6 +12,7 @@ import {
   PostgresOperationalAlertStore,
   PostgresScheduleStore,
   PostgresEveRunBindingStore,
+  PostgresIntegrationConnectionStore,
   type DatabaseClient,
 } from "@lantern/db";
 import {
@@ -54,6 +55,7 @@ import {
   EveHost,
   EveHttpClientPort,
 } from "./eve-host.js";
+import { createMarketingConnectionGrantResolver } from "./marketing-connection-grants.js";
 import { registerEvidenceCollectionCapabilities } from "./evidence-collection.js";
 import { registerGa4CollectionCapability } from "./ga4-collection.js";
 import { registerSearchConsoleCollectionCapability } from "./search-console-collection.js";
@@ -261,6 +263,10 @@ async function main(): Promise<void> {
     new PostgresEveRunBindingStore(database.sql),
     new EveAgentRegistry(createMarketingEveRegistrations(marketingConfig)),
     createPostgresEveBudgetPort(database.sql),
+    100,
+    createMarketingConnectionGrantResolver(
+      new PostgresIntegrationConnectionStore(database.sql),
+    ),
   );
   logger.info(
     {

@@ -44,6 +44,9 @@ while IFS= read -r role || [ -n "$role" ]; do
   rm -rf "$agents_root/$role/.eve"
   ln -sfn "$workflow_root/$role" "$agents_root/$role/.eve"
   printf 'OPENAI_API_KEY=%s\n' "$OPENAI_API_KEY" >"$secrets_dir/$role.env"
+  if [ "$role" = "researcher" ] && [ -n "${UNIFAPI_API_KEY:-}" ]; then
+    printf 'UNIFAPI_API_KEY=%s\n' "$UNIFAPI_API_KEY" >>"$secrets_dir/$role.env"
+  fi
 done <"$roles_file"
 
 # Named volumes often arrive root-owned; RunWisp/Eve run as node.

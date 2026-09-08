@@ -418,13 +418,52 @@ settlement because the provider outcome is already durable. `executing` or
 `ambiguous` means the provider may have received the call, so reconciliation or
 operator resolution is required. Request and outcome bodies never enter logs;
 logs carry scoped identifiers, state, reason codes, and cost only. The current
-implementation provides this accounting and authorization foundation; the
-UnifAPI HTTP/MCP adapter is not yet implemented.
+implementation provides this accounting and authorization foundation.
+The first concrete provider is the version-pinned UnifAPI direct HTTP
+`POST /seo/serp` adapter. Direct HTTP was chosen over the published SDK because
+its package is currently `UNLICENSED`; the bounded product path also needs
+explicit request, response, cost, retry, and ambiguity semantics.
 
-The first production role workspace intentionally has no external
-tools or MCP connections: Eve performs bounded reasoning over scoped evidence
-and memory supplied by Lantern, while proposed actions and delegations return
-to deterministic Lantern consumers.
+The process boundary is deliberate. The researcher Eve process performs the
+external HTTPS request. Lantern's HTTP process performs session policy,
+budget/call transitions, and post-success evidence projection only; it returns
+an authorized environment-variable name and never receives the secret value.
+The Eve process resolves that name from its role-specific secret file, reports
+the bounded response and billed credits, and gets back canonical evidence IDs.
+On terminal replay it reprojects the persisted outcome idempotently without
+calling UnifAPI. Each safe HTTPS result becomes an immutable `market_claim`
+with epistemic status `source_claim` and a linked Observation. Unsafe result
+URLs are counted and skipped rather than promoted.
+
+```mermaid
+sequenceDiagram
+  participant R as Researcher Eve process
+  participant L as Lantern internal HTTP
+  participant D as PostgreSQL
+  participant U as UnifAPI
+  participant E as Evidence lifecycle
+
+  R->>L: authorize(session, call, connection, bounded SERP request)
+  L->>D: verify per-app grants and reserve per-app budget
+  L-->>R: execute and secretRef name
+  R->>L: dispatch(call)
+  L->>D: mark provider boundary crossed
+  R->>R: resolve secretRef from researcher secret environment
+  R->>U: POST /seo/serp with stable idempotency key
+  U-->>R: bounded result, request id, billed credits
+  R->>L: complete(result, actual cost)
+  L->>D: persist outcome then settle budget
+  R->>L: project successful call
+  L->>E: append deterministic source claims and observations
+  L-->>R: evidence and observation IDs
+```
+
+The production role workspace has no unconstrained external tools or MCP
+connections. The researcher has one Lantern-owned `unifapi.public_data` tool;
+its connection IDs are resolved from current application configuration and
+frozen into the durable run binding. Other roles remain bounded to scoped
+evidence and memory supplied by Lantern, while proposed actions and delegations
+return to deterministic Lantern consumers.
 
 Each role imports the direct `@ai-sdk/openai` provider and reads
 `OPENAI_API_KEY` from its own process environment. A configurable explicit

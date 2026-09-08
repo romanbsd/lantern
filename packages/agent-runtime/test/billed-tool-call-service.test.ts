@@ -292,6 +292,7 @@ describe("BilledToolCallService", () => {
 
     const authorization = await service.authorize(activeSession, request());
     expect(authorization.disposition).toBe("execute");
+    expect(authorization.secretRef).toBe("UNIFAPI_API_KEY");
     expect(authorization.call.state).toBe("authorized");
     expect(budget.reservations).toEqual([
       expect.objectContaining({

@@ -14,7 +14,11 @@ const allowedFrameworkTools = new Set([
   "task_update",
   "task_cancel",
 ]);
-const lanternEveTools = new Set(["memory_recall", "memory_remember"]);
+const lanternEveTools = new Map([
+  ["memory_recall", "memory_recall"],
+  ["memory_remember", "memory_remember"],
+  ["unifapi.public_data", "unifapi_public_data"],
+]);
 
 for (const roleId of marketingRoleIds) {
   const manifestPath = join(
@@ -51,7 +55,10 @@ for (const roleId of marketingRoleIds) {
   const rolePack = marketingRolePackRegistry.requireRole(roleId);
   const expectedTools = new Set([
     ...allowedFrameworkTools,
-    ...rolePack.toolGrants.filter((grant) => lanternEveTools.has(grant)),
+    ...rolePack.toolGrants.flatMap((grant) => {
+      const tool = lanternEveTools.get(grant);
+      return tool ? [tool] : [];
+    }),
   ]);
   const activeTools = new Set(
     (manifest.tools ?? []).map((tool) => String(tool.name)),

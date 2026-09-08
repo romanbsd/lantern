@@ -30,6 +30,9 @@ describe("marketing role packs", () => {
       expect(pack.sources.length).toBeGreaterThan(0);
       expect(pack.mcpMethodGrants).toEqual([]);
       expect(pack.toolGrants).not.toContain("external-action.execute");
+      expect(pack.toolGrants.includes("unifapi.public_data")).toBe(
+        pack.id === "researcher",
+      );
       expect(Object.isFrozen(pack.delegateRoleIds)).toBe(true);
       if (pack.id === "quality-compliance-editor") {
         expect(pack.toolGrants).not.toContain("memory_recall");
