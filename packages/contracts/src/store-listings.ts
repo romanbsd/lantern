@@ -10,7 +10,30 @@ import {
   StoreListingSnapshotIdSchema,
 } from "./identifiers.js";
 import { ContentLocaleSchema } from "./publishing.js";
-import { GooglePlayAccountIdentitySchema } from "./store-reports.js";
+import {
+  AppleAppAccountIdentitySchema,
+  GooglePlayAccountIdentitySchema,
+} from "./store-reports.js";
+
+export const appleStoreListingCollectionCapability =
+  "store_listing.collect.apple";
+export const appleAppMetadataReadScope = "appstoreconnect.app_metadata.read";
+export const AppleStoreListingPlatformSchema = z.enum([
+  "IOS",
+  "MAC_OS",
+  "TV_OS",
+  "VISION_OS",
+]);
+export const AppleStoreListingCollectionInputSchema = z
+  .object({
+    connectionId: IntegrationConnectionIdSchema,
+    expectedAccountIdentity: AppleAppAccountIdentitySchema,
+    platform: AppleStoreListingPlatformSchema.default("IOS"),
+  })
+  .strict();
+export type AppleStoreListingCollectionInput = z.infer<
+  typeof AppleStoreListingCollectionInputSchema
+>;
 
 export const googlePlayMcpProvider = "google-play-mcp";
 export const googlePlayListingCollectionCapability =

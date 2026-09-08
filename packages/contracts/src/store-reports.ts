@@ -33,6 +33,9 @@ export const StoreAccountIdentitySchema = z.string().trim().min(1).max(500);
 export const AppleAnalyticsAccountIdentitySchema = z
   .string()
   .regex(/^apps\/[1-9][0-9]*\/analyticsReportRequests\/[A-Za-z0-9-]{8,100}$/);
+export const AppleAppAccountIdentitySchema = z
+  .string()
+  .regex(/^apps\/[1-9][0-9]*$/);
 
 export const GooglePlayAccountIdentitySchema = z
   .string()
@@ -41,7 +44,7 @@ export const GooglePlayAccountIdentitySchema = z
 export const GooglePlayCloudStorageAccountIdentitySchema = z
   .string()
   .regex(
-    /^buckets\/(pubsite_prod_rev_[0-9]+)\/applications\/([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+)$/,
+    /^buckets\/(pubsite_prod_(?:rev_)?[0-9]+)\/applications\/([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+)$/,
   );
 
 export const StoreReportCollectionInputSchema = z
@@ -168,6 +171,11 @@ export function parseAppleAnalyticsAccountIdentity(value: string): {
   if (!appId || !reportRequestId)
     throw new Error("Invalid Apple account identity");
   return { appId, reportRequestId };
+}
+
+export function parseAppleAppAccountIdentity(value: string): { appId: string } {
+  const parsed = AppleAppAccountIdentitySchema.parse(value);
+  return { appId: parsed.slice("apps/".length) };
 }
 
 export function parseGooglePlayAccountIdentity(value: string): {

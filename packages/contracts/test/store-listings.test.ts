@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  AppleStoreListingCollectionInputSchema,
   GooglePlayListingCollectionInputSchema,
   StoreListingContentSchema,
   StoreListingProposalInputSchema,
@@ -27,6 +28,21 @@ const content = {
 };
 
 describe("store listing contracts", () => {
+  it("binds Apple collection to an ASC app identity and defaults to iOS", () => {
+    expect(
+      AppleStoreListingCollectionInputSchema.parse({
+        connectionId: "33333333-3333-4333-8333-333333333333",
+        expectedAccountIdentity: "apps/123456789",
+      }),
+    ).toMatchObject({ platform: "IOS" });
+    expect(() =>
+      AppleStoreListingCollectionInputSchema.parse({
+        connectionId: "33333333-3333-4333-8333-333333333333",
+        expectedAccountIdentity:
+          "apps/123456789/analyticsReportRequests/report-1234",
+      }),
+    ).toThrow();
+  });
   it("binds Google Play MCP collection to a connection and package identity", () => {
     expect(
       GooglePlayListingCollectionInputSchema.parse({

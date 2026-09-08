@@ -15,6 +15,8 @@ import {
   PageSpeedCollectorError,
   AppleAppStoreConnectCollector,
   AppleStoreCollectorError,
+  AppleStoreListingCollector,
+  AppleStoreListingError,
   createAppleTokenProvider,
   type AppleTokenProvider,
   createGooglePlayServiceAccountTokenProvider,
@@ -34,9 +36,13 @@ import {
   SearchConsoleSiteUrlSchema,
   type ApplicationConfiguration,
   AppleAnalyticsAccountIdentitySchema,
+  AppleAppAccountIdentitySchema,
   appleAppStoreConnectProvider,
   appleAnalyticsReadScope,
+  appleAppMetadataReadScope,
+  appleStoreListingCollectionCapability,
   parseAppleAnalyticsAccountIdentity,
+  parseAppleAppAccountIdentity,
   GooglePlayAccountIdentitySchema,
   googlePlayConsoleProvider,
   googlePlayPublisherScope,
@@ -440,23 +446,35 @@ export function createAppleStoreIntegrationHealthChecker(dependencies: {
   tokenProviderFor?: (credentials: string) => AppleTokenProvider;
 }): IntegrationHealthChecker {
   return async (connection, applicationId) => {
+    const analyticsIdentity = AppleAnalyticsAccountIdentitySchema.safeParse(
+      connection.accountIdentity,
+    ).success;
+    const listingIdentity = AppleAppAccountIdentitySchema.safeParse(
+      connection.accountIdentity,
+    ).success;
+    const authorizedPurpose =
+      (analyticsIdentity &&
+        connection.capabilities.includes("measurement.collect.store_reports") &&
+        connection.grantedScopes.includes(appleAnalyticsReadScope)) ||
+      (listingIdentity &&
+        connection.capabilities.includes(
+          appleStoreListingCollectionCapability,
+        ) &&
+        connection.grantedScopes.includes(appleAppMetadataReadScope));
     if (
       connection.scope !== "application" ||
       connection.applicationId !== applicationId ||
       connection.provider !== appleAppStoreConnectProvider ||
       !connection.secretRef ||
-      !AppleAnalyticsAccountIdentitySchema.safeParse(connection.accountIdentity)
-        .success ||
-      !connection.capabilities.includes("measurement.collect.store_reports") ||
-      !connection.grantedScopes.includes(appleAnalyticsReadScope)
+      !authorizedPurpose
     )
       throw new IntegrationHealthCheckError("configuration");
     const configuration = ApplicationConfigurationSchema.parse(
       await dependencies.loadConfiguration(applicationId),
     );
-    const identity = parseAppleAnalyticsAccountIdentity(
-      connection.accountIdentity,
-    );
+    const identity = analyticsIdentity
+      ? parseAppleAnalyticsAccountIdentity(connection.accountIdentity)
+      : parseAppleAppAccountIdentity(connection.accountIdentity);
     if (configuration.stores.appleAppId !== identity.appId)
       throw new IntegrationHealthCheckError("configuration");
     let secret: string;
@@ -473,12 +491,20 @@ export function createAppleStoreIntegrationHealthChecker(dependencies: {
       const tokenProvider = dependencies.tokenProviderFor
         ? dependencies.tokenProviderFor(secret)
         : createAppleTokenProvider(secret);
-      await new AppleAppStoreConnectCollector(
-        tokenProvider,
-        dependencies.appStoreConnectTimeoutMs,
-        dependencies.fetchImplementation ?? fetch,
-        dependencies.logger?.child({ component: "apple-app-store-connect" }),
-      ).verifyAccount(connection.accountIdentity);
+      if (analyticsIdentity)
+        await new AppleAppStoreConnectCollector(
+          tokenProvider,
+          dependencies.appStoreConnectTimeoutMs,
+          dependencies.fetchImplementation ?? fetch,
+          dependencies.logger?.child({ component: "apple-app-store-connect" }),
+        ).verifyAccount(connection.accountIdentity);
+      else
+        await new AppleStoreListingCollector(
+          tokenProvider,
+          dependencies.appStoreConnectTimeoutMs,
+          dependencies.fetchImplementation ?? fetch,
+          dependencies.logger?.child({ component: "apple-store-listing" }),
+        ).verifyAccount(identity.appId);
     } catch (error) {
       if (error instanceof AppleStoreCollectorError) {
         const kind =
@@ -490,6 +516,13 @@ export function createAppleStoreIntegrationHealthChecker(dependencies: {
         throw new IntegrationHealthCheckError(kind, error.retryAt, {
           cause: error,
         });
+      }
+      if (error instanceof AppleStoreListingError) {
+        const kind =
+          error.kind === "account_mismatch" || error.kind === "contract"
+            ? "configuration"
+            : error.kind;
+        throw new IntegrationHealthCheckError(kind, null, { cause: error });
       }
       throw new IntegrationHealthCheckError("outage", null, { cause: error });
     }

@@ -34,6 +34,8 @@ import {
   StoreReportCollectionInputSchema,
   type GooglePlayListingCollectionInput,
   GooglePlayListingCollectionInputSchema,
+  type AppleStoreListingCollectionInput,
+  AppleStoreListingCollectionInputSchema,
   type CustomerVoiceCollectionInput,
   CustomerVoiceCollectionInputSchema,
   type CustomerVoicePrivacyRequest,
@@ -47,11 +49,14 @@ import {
   chatwootConversationsReadScope,
   chatwootProvider,
   appleAnalyticsReadScope,
+  appleAppMetadataReadScope,
   appleAppStoreConnectProvider,
+  appleStoreListingCollectionCapability,
   googlePlayPublisherScope,
   googlePlayListingCollectionCapability,
   googlePlayMcpProvider,
   parseGooglePlayAccountIdentity,
+  parseAppleAppAccountIdentity,
   googlePlayReportingScope,
   googlePlayCloudStorageProvider,
   googlePlayCloudStorageReadScope,
@@ -290,6 +295,12 @@ export class OperatorCommandService {
         );
       case "google_play_listing_collection.queue":
         return this.queueGooglePlayListingCollection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "apple_store_listing_collection.queue":
+        return this.queueAppleStoreListingCollection(
           command.applicationId,
           command.input,
           actorId,
@@ -1332,6 +1343,71 @@ export class OperatorCommandService {
         connectionId: connection.id,
         accountIdentity: connection.accountIdentity,
         manifestRevision: connection.manifestRevision,
+      },
+    });
+    return run;
+  }
+
+  async queueAppleStoreListingCollection(
+    applicationId: string,
+    rawInput: AppleStoreListingCollectionInput,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.runControl)
+      throw new Error("App Store listing collection is unavailable");
+    const input = AppleStoreListingCollectionInputSchema.parse(rawInput);
+    const [application, connection] = await Promise.all([
+      this.requireApplication(applicationId),
+      this.integrationStore().get(applicationId, input.connectionId),
+    ]);
+    if (!connection)
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    const { appId } = parseAppleAppAccountIdentity(
+      input.expectedAccountIdentity,
+    );
+    if (
+      connection.provider !== appleAppStoreConnectProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !connection.enabled ||
+      !connection.capabilities.includes(
+        appleStoreListingCollectionCapability,
+      ) ||
+      !connection.grantedScopes.includes(appleAppMetadataReadScope) ||
+      connection.accountIdentity !== input.expectedAccountIdentity ||
+      application.configuration.stores.appleAppId !== appId ||
+      !connection.secretRef
+    )
+      throw new IntegrationConnectionStateError(
+        "Connection cannot collect application-scoped App Store listing",
+      );
+    const run = await this.runControl.create({
+      applicationId,
+      companyId: connection.companyId,
+      role: "aso-release-manager",
+      capability: appleStoreListingCollectionCapability,
+      input,
+      recipient: "worker",
+      idempotencyKey: `apple-store-listing:${connection.id}:${randomUUID()}`,
+      requestedBy: { kind: "human", id: actorId },
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.audit({
+      eventType: "store_listing.apple.queued",
+      message: "App Store Connect listing collection queued",
+      companyId: connection.companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        connectionId: connection.id,
+        accountIdentity: connection.accountIdentity,
+        platform: input.platform,
       },
     });
     return run;

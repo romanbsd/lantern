@@ -204,9 +204,14 @@ The worker permits only `edits_insert`, `edits_details_get`,
 normalizes textual localizations, deletes the edit without validating or
 committing it, then atomically records evidence and the versioned snapshot.
 Screenshot bytes remain deferred to the S3-backed asset slice. Native reads
-remain the parity oracle, and Cloud Storage exports remain separate. Store
-writes are still unimplemented and must later use exact-digest external actions,
-approval, audit, and resulting-state reconciliation.
+remain the parity oracle, and Cloud Storage exports remain separate. Apple
+textual snapshots reuse the official JWT boundary through a separate
+application-scoped `apple-app-store-connect` connection with capability
+`store_listing.collect.apple`, grant `appstoreconnect.app_metadata.read`, and
+identity `apps/<apple-app-id>`. The worker merges localized app-level and
+selected-version text. Store writes remain unimplemented and must later use
+exact-digest external actions, approval, audit, and resulting-state
+reconciliation.
 
 After `pnpm build`, run the bounded read-only export smoke test without printing
 credentials or raw financial rows:

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { IntegrationConnection, Run } from "@lantern/company-model";
 import type {
   IntegrationConnectionStore,
@@ -318,6 +318,50 @@ describe("integration health capability", () => {
     ).catch((caught: unknown) => caught);
     expect((mismatch as IntegrationHealthCheckError).kind).toBe(
       "configuration",
+    );
+  });
+
+  it("verifies an app-only App Store listing connection", async () => {
+    const fetchImplementation = vi.fn(async () =>
+      Response.json({
+        data: {
+          id: "1234567890",
+          type: "apps",
+          attributes: { primaryLocale: "en-US" },
+        },
+      }),
+    );
+    const checker = createAppleStoreIntegrationHealthChecker({
+      environment: { FAKE_PROVIDER_KEY: "apple-key-json" },
+      appStoreConnectTimeoutMs: 100,
+      loadConfiguration: async () => ({
+        ...searchConsoleConfiguration("spore.example"),
+        platforms: ["ios"],
+        stores: { appleAppId: "1234567890", googlePlayPackage: null },
+      }),
+      tokenProviderFor: () => ({ getToken: async () => "signed-token" }),
+      fetchImplementation,
+    });
+    const listingConnection = {
+      ...appleConnection(),
+      accountIdentity: "apps/1234567890",
+      capabilities: ["store_listing.collect.apple"],
+      grantedScopes: ["appstoreconnect.app_metadata.read"],
+    };
+
+    await expect(
+      checker(listingConnection, applicationId),
+    ).resolves.toBeUndefined();
+    expect(fetchImplementation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        href: expect.stringContaining("/v1/apps/1234567890?"),
+      }),
+      expect.objectContaining({
+        method: "GET",
+        headers: expect.objectContaining({
+          authorization: "Bearer signed-token",
+        }),
+      }),
     );
   });
 

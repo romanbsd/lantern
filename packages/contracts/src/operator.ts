@@ -12,7 +12,10 @@ import { ApprovalSchema } from "./publishing.js";
 import { Ga4CollectionInputSchema } from "./ga4.js";
 import { SearchConsoleCollectionInputSchema } from "./search-console.js";
 import { StoreReportCollectionInputSchema } from "./store-reports.js";
-import { GooglePlayListingCollectionInputSchema } from "./store-listings.js";
+import {
+  AppleStoreListingCollectionInputSchema,
+  GooglePlayListingCollectionInputSchema,
+} from "./store-listings.js";
 import {
   CustomerVoiceCollectionInputSchema,
   CustomerVoicePrivacyRequestSchema,
@@ -504,6 +507,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("google_play_listing_collection.queue"),
       applicationId: ApplicationIdSchema,
       input: GooglePlayListingCollectionInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("apple_store_listing_collection.queue"),
+      applicationId: ApplicationIdSchema,
+      input: AppleStoreListingCollectionInputSchema,
     })
     .strict(),
   z
