@@ -1198,7 +1198,12 @@ Status: **in progress; M08-S01a provider-neutral snapshot/proposal foundation,
 M08-S01b Google Play MCP textual ingestion, M08-S01c official App Store Connect
 textual ingestion, and M08-S01d AppTweak keyword source-claim ingestion are
 implemented and PostgreSQL-backed; screenshot assets, live provider parity,
-and deterministic ASO opportunity derivation remain pending**.
+and deterministic ASO opportunity derivation remain pending. M08-S01e
+app-market-mcp market evidence is the next planned slice**.
+
+The [ASO capability integration plan](aso-integration-plan.md) defines provider
+authority, normalized evidence kinds, recurring jobs, licensing boundaries, and
+the M08-S01e through M08-S04 implementation sequence.
 
 Build: version Apple/Google listings, localizations, screenshots, ratings,
 reviews, and competitor evidence; create evidence-linked keyword/conversion

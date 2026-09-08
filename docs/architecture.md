@@ -1323,6 +1323,10 @@ provider objects never enter domain models. First products and rejects match the
 | `StoreListing`       | snapshots + write digests      | ASC API + Play MCP; ASO Connect adapter where useful       | AppAgent runtime or provider-owned listing SoT |
 | `AsoIntelligence`    | `source_claim` observations    | app-market-mcp + AppTweak; temporary ASO Copilot reference | ranks-as-facts or external history SoT         |
 
+The [ASO capability integration plan](aso-integration-plan.md) defines the
+provider authority, normalized evidence, recurring jobs, license boundaries,
+and implementation sequence for this capability.
+
 The first `SupportThemes` implementation is a read-only Chatwoot adapter. It
 accepts an operator-approved label taxonomy and projects only matching labels,
 conversation status, priority, and timestamps into immutable customer-voice

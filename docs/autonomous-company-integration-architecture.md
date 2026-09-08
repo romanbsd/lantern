@@ -312,6 +312,10 @@ Sources:
 - https://github.com/Aero25x/ASO-Copilot
 - https://github.com/ngo275/app-agent
 
+See the [ASO capability integration plan](aso-integration-plan.md) for the
+normalized evidence contracts, capability grants, recurring jobs, licensing
+boundaries, and context-sized delivery slices.
+
 ```mermaid
 flowchart LR
   market[app-market-mcp<br/>public market reads] -->|source claims| lantern[Lantern ASO application service]
