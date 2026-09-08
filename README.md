@@ -412,7 +412,20 @@ Put that variable (or its `_FILE` form) in
 the Agents dashboard or `eve-fleet`. Compose accepts `UNIFAPI_API_KEY` and
 writes it only to the generated researcher secret file. Each call is limited to
 20 SERP rows; exact terminal retries reuse the persisted result and evidence
-IDs instead of redispatching. Credentialed UnifAPI proof remains pending.
+IDs instead of redispatching.
+
+The checked-in Nock Back recording proves the live UnifAPI response contract
+without requiring credentials or network access in ordinary tests. Replay is
+strictly offline. To deliberately refresh it from the ignored `.env` file:
+
+```sh
+pnpm record:unifapi
+```
+
+The recorder retains only request matching fields and response content
+metadata; it fails closed if the API key or authorization material would be
+written. The adapter contract test and billed-tool integration test both replay
+the same sanitized session. Broader UnifAPI operations remain pending.
 
 For the runtime design, extension seams, tradeoffs, and future work, see [the architecture guide](docs/architecture.md) and [the reconciled autonomous-company plan](docs/reconciled-autonomous-company-plan.md). For native Ubuntu deployment, production hardening, backups, and raw Compose commands, see [the VPS deployment guide](docs/VPS_DEPLOYMENT.md). The original MVP scope and acceptance status are in [the implementation plan](docs/IMPLEMENTATION_PLAN.md).
 
