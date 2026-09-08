@@ -832,9 +832,11 @@ migration, and disposable-PostgreSQL tests cover strict identity rejection,
 PII/health redaction, audit minimization, replay conflicts, stale versions,
 project isolation, and deletion tombstones.
 
-Still pending in this slice: credentialed Google Play/feed/Chatwoot/UnifAPI
-smoke tests and broader UnifAPI public-data operations. The first researcher
-sensor now normalizes UnifAPI SERP rows to `market_claim` / `source_claim`;
+Still pending in this slice: credentialed Google Play/feed/Chatwoot smoke tests
+and broader UnifAPI public-data operations. The first researcher sensor now
+normalizes UnifAPI SERP rows to `market_claim` / `source_claim`; its live
+provider contract is captured as a sanitized, offline Nock Back recording and
+replayed through both adapter and billed-tool integration tests.
 optional page
 archives belong in the M04-S05 object-storage tier. Google Play does not emit
 reliable review-deletion tombstones, so absence is never treated as deletion.

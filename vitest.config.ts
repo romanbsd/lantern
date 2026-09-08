@@ -7,7 +7,7 @@ export default defineConfig({
       "apps/*/test/**/*.test.ts",
       "apps/*/test/**/*.test.tsx",
     ],
-    exclude: ["packages/ui/test/**"],
+    exclude: ["packages/ui/test/**", "**/*.vcr.test.ts"],
     coverage: {
       provider: "v8",
       reporter: ["text", "json-summary", "lcov"],
