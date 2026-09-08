@@ -64,6 +64,7 @@ import { registerCustomerVoiceCollectionCapability } from "./customer-voice-coll
 import { registerGooglePlayListingCollectionCapability } from "./google-play-listing-collection.js";
 import { registerAppleStoreListingCollectionCapability } from "./apple-store-listing-collection.js";
 import { registerAppTweakKeywordMetricsCapability } from "./apptweak-keyword-metrics.js";
+import { registerAppMarketCollectionCapability } from "./app-market-collection.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
@@ -369,6 +370,17 @@ async function main(): Promise<void> {
     config.appTweakTimeoutMs,
     logger.child({ component: "apptweak-keyword-metrics" }),
   );
+  registerAppMarketCollectionCapability(
+    runtime,
+    database,
+    {
+      ...(config.appMarketMcpCommand
+        ? { command: config.appMarketMcpCommand }
+        : {}),
+      timeoutMs: config.appMarketMcpTimeoutMs,
+    },
+    logger.child({ component: "app-market-collection" }),
+  );
   registerMarketClaimCapability(runtime, database);
   registerIntegrationHealthCapabilities(
     runtime,
@@ -379,6 +391,8 @@ async function main(): Promise<void> {
     config.searchConsoleTimeoutMs,
     config.appStoreConnectTimeoutMs,
     config.appTweakTimeoutMs,
+    config.appMarketMcpCommand,
+    config.appMarketMcpTimeoutMs,
     config.googlePlayTimeoutMs,
     config.googlePlayExportTimeoutMs,
     logger.child({ component: "integration-health" }),

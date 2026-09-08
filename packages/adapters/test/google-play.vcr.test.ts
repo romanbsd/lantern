@@ -9,7 +9,7 @@ import {
   withGooglePlayVcr,
 } from "./support/google-play-vcr.js";
 
-describe.sequential("Google Play recorded quality contract", () => {
+describe("Google Play recorded quality contract", { concurrent: false }, () => {
   it("normalizes replayed real Developer Reporting responses", async () => {
     const accessToken = await googlePlayVcrAccessToken();
     const accountIdentity = googlePlayVcrAccountIdentity();

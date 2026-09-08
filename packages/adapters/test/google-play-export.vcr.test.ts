@@ -8,7 +8,7 @@ import {
   withGooglePlayExportVcr,
 } from "./support/google-play-export-vcr.js";
 
-describe.sequential("Google Play export recorded contract", () => {
+describe("Google Play export recorded contract", { concurrent: false }, () => {
   it("normalizes replayed real Cloud Storage store-performance exports", async () => {
     const accessToken = await googlePlayExportVcrAccessToken();
     const accountIdentity = googlePlayExportVcrAccountIdentity();

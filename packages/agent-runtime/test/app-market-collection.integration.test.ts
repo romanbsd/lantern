@@ -1,0 +1,191 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+
+import type { IntegrationConnection, Run } from "@lantern/company-model";
+import { PostgresEvidenceStore, PostgresLifecycleStore } from "@lantern/db";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { createAppMarketCollectionHandler } from "../src/app-market-collection.js";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+if (!databaseUrl) {
+  describe.skip("app-market-mcp PostgreSQL integration", () => {
+    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+  });
+} else {
+  const schema = `lantern_app_market_${randomBytes(6).toString("hex")}`;
+  const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const applicationId = "85858585-8585-4585-8585-858585858585";
+  const otherApplicationId = "86868686-8686-4686-8686-868686868686";
+  const runId = "87878787-8787-4787-8787-878787878787";
+  const connectionId = "88888888-8888-4888-8888-888888888888";
+  let sql: ReturnType<typeof postgres>;
+
+  beforeAll(async () => {
+    sql = postgres(databaseUrl, { max: 1, prepare: false });
+    await sql.unsafe(`CREATE SCHEMA ${quote(schema)}`);
+    await sql.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    await sql.unsafe("SELECT pg_advisory_lock(724651987)");
+    try {
+      const directory = new URL("../../db/migrations/", import.meta.url);
+      const source = readdirSync(directory)
+        .filter((name) => /^\d+.*\.sql$/.test(name))
+        .sort()
+        .map((name) => readFileSync(new URL(name, directory), "utf8"))
+        .join("\n");
+      await sql.unsafe(source);
+    } finally {
+      await sql.unsafe("SELECT pg_advisory_unlock(724651987)");
+    }
+    await sql`INSERT INTO applications
+      (id, company_id, slug, name, status, default_monthly_budget_micros)
+      VALUES
+      (${applicationId}, ${companyId}, 'app-market-spore', 'App Market Spore', 'active', 1000000),
+      (${otherApplicationId}, ${companyId}, 'app-market-other', 'App Market Other', 'active', 1000000)`;
+    await sql`INSERT INTO agent_runs (
+      id, company_id, application_id, role, capability, status, input,
+      idempotency_key, trace_id, requested_by_kind, requested_by_id, started_at
+    ) VALUES (
+      ${runId}, ${companyId}, ${applicationId}, 'growth-analyst',
+      'aso.market.collect.app_market', 'running', '{}',
+      'app-market-integration', ${runId}, 'human', 'operator-1', now()
+    )`;
+  });
+
+  afterAll(async () => {
+    await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
+    await sql.end({ timeout: 5 });
+  });
+
+  it("persists and idempotently replays scoped market evidence and observation", async () => {
+    const evidenceStore = new PostgresEvidenceStore(sql);
+    const lifecycleStore = new PostgresLifecycleStore(sql);
+    const connection: IntegrationConnection = {
+      id: connectionId,
+      type: "integration_connection",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: "2026-09-09T00:00:00.000Z",
+      createdBy: { kind: "human", id: "operator-1" },
+      traceId: runId,
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      scope: "application",
+      provider: "app-market-mcp",
+      displayName: "Public Apple market",
+      capabilities: ["aso.market.collect.app_market"],
+      secretRef: null,
+      grantedScopes: ["app_market.public.read"],
+      accountIdentity: "apple-public-market",
+      manifestRevision:
+        "app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c",
+      enabled: true,
+      health: { status: "healthy", code: null, message: null, retryAt: null },
+      lastCheckedAt: "2026-09-09T00:00:00.000Z",
+      updatedAt: "2026-09-09T00:00:00.000Z",
+    };
+    const handler = createAppMarketCollectionHandler({
+      connections: { get: async () => connection },
+      evidence: evidenceStore,
+      lifecycle: lifecycleStore,
+      collect: async () => ({
+        provider: "app-market-mcp",
+        adapterRevision:
+          "app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c",
+        observedAt: "2026-09-09T00:01:00.000Z",
+        country: "US",
+        kind: "app_store_market_map",
+        coverageLimit: 200,
+        query: { keyword: "mushroom growing" },
+        data: {
+          keyword: "mushroom growing",
+          totalResults: 2,
+          topApps: [
+            { appId: "123", name: "Grow Mushrooms", rank: 1 },
+            { appId: "456", name: "Mycologist", rank: 2 },
+          ],
+        },
+      }),
+      now: () => new Date("2026-09-09T00:02:00.000Z"),
+    });
+    const run = {
+      id: runId,
+      type: "run",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: "2026-09-09T00:00:00.000Z",
+      createdBy: { kind: "human", id: "operator-1" },
+      traceId: runId,
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      role: "growth-analyst",
+      capability: "aso.market.collect.app_market",
+      status: "running",
+      input: {
+        connectionId,
+        idempotencyKey: "app-market-integration",
+        country: "US",
+        freshnessDays: 7,
+        operation: { kind: "market_map", keyword: "mushroom growing" },
+      },
+      parentRunId: null,
+      startedAt: "2026-09-09T00:00:30.000Z",
+      completedAt: null,
+      output: null,
+      error: null,
+    } satisfies Run;
+    const execute = () =>
+      handler({
+        run,
+        progress: async () => undefined,
+        isCancellationRequested: async () => false,
+      });
+
+    await expect(execute()).resolves.toMatchObject({
+      evidenceId: expect.any(String),
+      observationIds: [expect.any(String)],
+    });
+    await expect(execute()).resolves.toMatchObject({
+      evidenceId: expect.any(String),
+      observationIds: [expect.any(String)],
+    });
+
+    const counts = await sql<
+      Array<{
+        evidence: string;
+        observations: string;
+        links: string;
+        other: string;
+      }>
+    >`
+      SELECT
+        (SELECT count(*)::text FROM evidence_records WHERE application_id = ${applicationId}) AS evidence,
+        (SELECT count(*)::text FROM observations WHERE application_id = ${applicationId}) AS observations,
+        (SELECT count(*)::text FROM observation_evidence WHERE application_id = ${applicationId}) AS links,
+        (SELECT count(*)::text FROM evidence_records WHERE application_id = ${otherApplicationId}) AS other
+    `;
+    expect(counts[0]).toEqual({
+      evidence: "1",
+      observations: "1",
+      links: "1",
+      other: "0",
+    });
+    const [evidence] = await evidenceStore.list(applicationId);
+    expect(evidence).toMatchObject({
+      source: "aso:app_market:app_store_market_map",
+      expiresAt: "2026-09-16T00:01:00.000Z",
+      content: {
+        epistemicStatus: "source_claim",
+        provider: "app-market-mcp",
+        untrusted: true,
+      },
+    });
+  });
+}

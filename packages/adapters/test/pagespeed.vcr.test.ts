@@ -8,7 +8,7 @@ import {
   withPageSpeedVcr,
 } from "./support/pagespeed-vcr.js";
 
-describe.sequential("PageSpeed recorded contract", () => {
+describe("PageSpeed recorded contract", { concurrent: false }, () => {
   it("normalizes a replay of a real mobile performance response", async () => {
     const result = await withPageSpeedVcr(() =>
       new PageSpeedCollector(pageSpeedVcrApiKey()).collect(

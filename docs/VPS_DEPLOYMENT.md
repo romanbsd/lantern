@@ -238,6 +238,21 @@ LANTERN_TOOLS_DIR=/opt/lantern/tools ./scripts/build-google-play-mcp.sh
 
 Set `LANTERN_GOOGLE_PLAY_MCP_COMMAND=/opt/lantern/tools/google-play-mcp` and
 `LANTERN_GOOGLE_PLAY_MCP_MANIFEST_REVISION=mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779`
+
+Build the credential-free public Apple market sensor from its pinned submodule:
+
+```sh
+git submodule update --init vendor/app-market-mcp
+./scripts/build-app-market-mcp.sh
+```
+
+Set `LANTERN_APP_MARKET_MCP_COMMAND` to the printed absolute `dist/index.js`
+path and optionally set `LANTERN_APP_MARKET_MCP_TIMEOUT_MS` (default 120000).
+Docker already uses `/app/vendor/app-market-mcp/dist/index.js`. The integration
+connection must be application-scoped, have no secret, and use identity
+`apple-public-market`, capability `aso.market.collect.app_market`, scope
+`app_market.public.read`, and revision
+`app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c`.
 in the worker environment. Create a separate `google-play-mcp` integration
 connection with capability `store_listing.collect.google_play`, the same exact
 application account identity and service-account `secretRef`, and only the

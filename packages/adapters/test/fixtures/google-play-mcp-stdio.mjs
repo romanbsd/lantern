@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global process */
 
 import { statSync } from "node:fs";
 import { createInterface } from "node:readline";

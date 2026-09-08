@@ -18,3 +18,6 @@
 	path = vendor/mcp-factory
 	url = https://github.com/romanbsd/mcp_factory.git
 	branch = master
+[submodule "vendor/app-market-mcp"]
+	path = vendor/app-market-mcp
+	url = https://github.com/EYamanS/app-market-mcp.git

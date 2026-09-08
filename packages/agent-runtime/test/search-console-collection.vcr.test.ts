@@ -25,76 +25,80 @@ const applicationId = "11111111-1111-4111-8111-111111111111";
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const connectionId = "55555555-5555-4555-8555-555555555555";
 
-describe.sequential("Search Console recorded collection integration", () => {
-  it("persists a real no-data report and advances the scoped cursor", async () => {
-    const accessToken = await searchConsoleVcrAccessToken();
-    const siteUrl = searchConsoleVcrSiteUrl();
-    const store = memoryStore();
-    const run = searchConsoleRun(siteUrl);
-    const handler = createSearchConsoleCollectionHandler({
-      connections: { get: async () => searchConsoleConnection(siteUrl) },
-      measurements: store,
-      loadConfiguration: async () => ({
-        productSummary: "Recorded Spore Search Console fixture.",
-        analytics: {
-          ga4PropertyId: null,
-          searchConsoleSiteUrl: siteUrl,
-          firstPartyAnalyticsId: null,
-        },
-        platforms: ["web"],
-        hosts: { primary: new URL(siteUrl).hostname, additional: [] },
-      }),
-      collectorFor: () =>
-        new SearchConsoleApiCollector(
-          { getAccessToken: async () => accessToken },
-          30_000,
-          searchConsoleVcrFetch,
-        ),
-      now: () => new Date("2026-09-11T06:00:00Z"),
-    });
+describe(
+  "Search Console recorded collection integration",
+  { concurrent: false },
+  () => {
+    it("persists a real no-data report and advances the scoped cursor", async () => {
+      const accessToken = await searchConsoleVcrAccessToken();
+      const siteUrl = searchConsoleVcrSiteUrl();
+      const store = memoryStore();
+      const run = searchConsoleRun(siteUrl);
+      const handler = createSearchConsoleCollectionHandler({
+        connections: { get: async () => searchConsoleConnection(siteUrl) },
+        measurements: store,
+        loadConfiguration: async () => ({
+          productSummary: "Recorded Spore Search Console fixture.",
+          analytics: {
+            ga4PropertyId: null,
+            searchConsoleSiteUrl: siteUrl,
+            firstPartyAnalyticsId: null,
+          },
+          platforms: ["web"],
+          hosts: { primary: new URL(siteUrl).hostname, additional: [] },
+        }),
+        collectorFor: () =>
+          new SearchConsoleApiCollector(
+            { getAccessToken: async () => accessToken },
+            30_000,
+            searchConsoleVcrFetch,
+          ),
+        now: () => new Date("2026-09-11T06:00:00Z"),
+      });
 
-    const output = await withSearchConsoleVcr(() =>
-      handler({
-        run,
-        progress: async () => undefined,
-        isCancellationRequested: async () => false,
-      }),
-    );
+      const output = await withSearchConsoleVcr(() =>
+        handler({
+          run,
+          progress: async () => undefined,
+          isCancellationRequested: async () => false,
+        }),
+      );
 
-    expect(store.ingestions).toHaveLength(1);
-    const ingestion = store.ingestions[0];
-    expect(ingestion?.artifact).toMatchObject({
-      provider: "google-search-console",
-      causationId: run.id,
-      sensitivity: "internal",
-    });
-    expect(ingestion?.artifact.contentSha256).toBe(
-      createHash("sha256")
-        .update(ingestion?.artifact.content ?? "")
-        .digest("hex"),
-    );
-    expect(ingestion?.series).toEqual([]);
-    expect(ingestion?.observations).toEqual([]);
-    expect(ingestion?.cursor).toMatchObject({
-      provider: "google-search-console",
-      applicationId,
-      stream: `queries.${connectionId}`,
-      status: "healthy",
-      watermarkAt: "2026-09-08T00:00:00.000Z",
-    });
-    expect(output).toMatchObject({
-      provider: "google-search-console",
-      connectionId,
-      siteUrl,
-      artifactId: ingestion?.artifact.id,
-      observationCount: 0,
-      noData: true,
-      rowLimitReached: false,
-      windowStart: searchConsoleVcrRequest.startDate,
-      windowEnd: searchConsoleVcrRequest.endDate,
-    });
-  }, 45_000);
-});
+      expect(store.ingestions).toHaveLength(1);
+      const ingestion = store.ingestions[0];
+      expect(ingestion?.artifact).toMatchObject({
+        provider: "google-search-console",
+        causationId: run.id,
+        sensitivity: "internal",
+      });
+      expect(ingestion?.artifact.contentSha256).toBe(
+        createHash("sha256")
+          .update(ingestion?.artifact.content ?? "")
+          .digest("hex"),
+      );
+      expect(ingestion?.series).toEqual([]);
+      expect(ingestion?.observations).toEqual([]);
+      expect(ingestion?.cursor).toMatchObject({
+        provider: "google-search-console",
+        applicationId,
+        stream: `queries.${connectionId}`,
+        status: "healthy",
+        watermarkAt: "2026-09-08T00:00:00.000Z",
+      });
+      expect(output).toMatchObject({
+        provider: "google-search-console",
+        connectionId,
+        siteUrl,
+        artifactId: ingestion?.artifact.id,
+        observationCount: 0,
+        noData: true,
+        rowLimitReached: false,
+        windowStart: searchConsoleVcrRequest.startDate,
+        windowEnd: searchConsoleVcrRequest.endDate,
+      });
+    }, 45_000);
+  },
+);
 
 function searchConsoleConnection(siteUrl: string): IntegrationConnection {
   return {

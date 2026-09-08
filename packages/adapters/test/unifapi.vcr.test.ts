@@ -8,7 +8,7 @@ import {
   withUnifapiVcr,
 } from "./support/unifapi-vcr.js";
 
-describe.sequential("UnifAPI recorded contract", () => {
+describe("UnifAPI recorded contract", { concurrent: false }, () => {
   it("normalizes a replay of the real SEO SERP response", async () => {
     const result = await withUnifapiVcr(() =>
       new UnifapiSeoSerpClient(unifapiVcrApiKey()).search(

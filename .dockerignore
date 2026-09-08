@@ -5,6 +5,8 @@
 vendor/*
 !vendor/mcp-factory
 !vendor/mcp-factory/**
+!vendor/app-market-mcp
+!vendor/app-market-mcp/**
 .pnpm-store
 **/node_modules
 **/dist

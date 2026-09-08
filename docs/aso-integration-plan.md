@@ -184,6 +184,34 @@ Each slice is independently reviewable and leaves one production-shaped seam.
 
 ### M08-S01e — app-market-mcp market evidence
 
+Status: **implemented, PostgreSQL-tested, and real-service tested** on
+2026-09-09. The reviewed MIT upstream is pinned as a submodule at
+`1ba0b15b2177228d0c86d1a330653316f2b1b50c`. The production adapter allows only
+`app_profile`, `market_map`, `keyword_matrix`, `share_of_search`, and
+`studio_releases`, and does not import provider-local watchlist state.
+
+Contracts and the worker normalize all five operations into immutable,
+application-scoped `source_claim` evidence plus a linked observation. Health
+checks and operator commands require a credential-free, healthy connection
+with the exact reviewed revision, capability, read scope, and application
+identity. Payload exposes the first market-map control; the typed command also
+supports the remaining operations for API and future schedule callers.
+
+Verification covers adapter/contract/worker refusals, ambiguous-retry UI
+idempotency, operator revision refusal, a real PostgreSQL replay/isolation test,
+and a harmless US `habit tracker` market-map query through the production stdio
+path. The smoke utility prints only a payload digest.
+
+The upstream lock currently resolves stale transitive packages beneath the MCP
+SDK. Lantern therefore builds the pinned upstream source against its own root
+dependency graph. Exact, range-compatible patched versions of
+`@hono/node-server`, `hono`, `fast-uri`, `ip-address`, and `qs` are enforced by
+pnpm workspace overrides. This keeps third-party submodule history pristine and
+avoids a second production dependency tree. Remove the overrides only after a
+reviewed upstream lock contains the fixes.
+
+Original acceptance statement:
+
 Pin the latest reviewed upstream revision and license. Add a bounded stdio MCP
 adapter with an explicit tool allowlist, response/time/result bounds, safe error
 taxonomy, structured logging, and source revision. Add contracts and worker

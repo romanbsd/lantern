@@ -29,6 +29,8 @@ import {
   type GooglePlayCloudStorageAccessTokenProvider,
   AppTweakKeywordMetricsClient,
   AppTweakError,
+  AppMarketMcpError,
+  withStdioAppMarketMcp,
 } from "@lantern/adapters";
 import type { IntegrationConnection } from "@lantern/company-model";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
@@ -58,6 +60,11 @@ import {
   appTweakKeywordMetricsCapability,
   appTweakKeywordMetricsReadScope,
   appTweakProvider,
+  appMarketAccountIdentity,
+  appMarketAdapterRevision,
+  appMarketCollectionCapability,
+  appMarketProvider,
+  appMarketReadScope,
 } from "@lantern/contracts";
 import {
   PostgresIntegrationConnectionStore,
@@ -212,6 +219,8 @@ export function registerIntegrationHealthCapabilities(
   searchConsoleTimeoutMs: number,
   appStoreConnectTimeoutMs: number,
   appTweakTimeoutMs: number,
+  appMarketMcpCommand: string | undefined,
+  appMarketMcpTimeoutMs: number,
   googlePlayTimeoutMs: number,
   googlePlayExportTimeoutMs: number,
   logger: LanternLogger,
@@ -279,6 +288,14 @@ export function registerIntegrationHealthCapabilities(
     }),
   );
   registry.register(
+    appMarketProvider,
+    createAppMarketIntegrationHealthChecker({
+      ...(appMarketMcpCommand ? { command: appMarketMcpCommand } : {}),
+      timeoutMs: appMarketMcpTimeoutMs,
+      logger,
+    }),
+  );
+  registry.register(
     googlePlayConsoleProvider,
     createGooglePlayIntegrationHealthChecker({
       environment,
@@ -312,6 +329,47 @@ export function registerIntegrationHealthCapabilities(
     integrationHealthCapability,
     createIntegrationHealthHandler({ store, registry }),
   );
+}
+
+export function createAppMarketIntegrationHealthChecker(dependencies: {
+  command?: string;
+  timeoutMs: number;
+  logger?: LanternLogger;
+}): IntegrationHealthChecker {
+  return async (connection, applicationId) => {
+    if (
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      connection.provider !== appMarketProvider ||
+      connection.secretRef !== null ||
+      connection.accountIdentity !== appMarketAccountIdentity ||
+      connection.manifestRevision !== appMarketAdapterRevision ||
+      !connection.capabilities.includes(appMarketCollectionCapability)
+    ) {
+      throw new IntegrationHealthCheckError("configuration");
+    }
+    if (!connection.grantedScopes.includes(appMarketReadScope)) {
+      throw new IntegrationHealthCheckError("authorization_scope");
+    }
+    if (!dependencies.command) {
+      throw new IntegrationHealthCheckError("configuration");
+    }
+
+    try {
+      await withStdioAppMarketMcp(
+        {
+          command: dependencies.command,
+          timeoutMs: dependencies.timeoutMs,
+          ...(dependencies.logger ? { logger: dependencies.logger } : {}),
+        },
+        async (client) => client.verify(),
+      );
+    } catch (error) {
+      if (!(error instanceof AppMarketMcpError)) throw error;
+      const kind = error.retryable ? "outage" : "configuration";
+      throw new IntegrationHealthCheckError(kind, null, { cause: error });
+    }
+  };
 }
 
 export function createAppTweakIntegrationHealthChecker(dependencies: {
