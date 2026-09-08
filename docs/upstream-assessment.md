@@ -39,10 +39,10 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 ## Eve
 
 - Source: `https://github.com/vercel/eve`
-- Published package reviewed on 2026-09-05: `eve@0.52.1`; Node `>=24`;
+- Published package reviewed on 2026-09-08: `eve@0.52.2`; Node `>=24`;
   Apache-2.0. The package is exact-pinned and its tarball integrity is retained
   in `pnpm-lock.yaml`. npm does not expose `gitHead` and upstream has no matching
-  `0.52.1` tag, so the package artifact plus integrity—not an invented commit—is
+  `0.52.2` tag, so the package artifact plus integrity—not an invented commit—is
   the reproducible source identity for this slice.
 - Runtime: filesystem-first TypeScript agent framework with instructions,
   skills, typed tools, MCP connections, channels, schedules, subagents, durable
@@ -77,6 +77,21 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 - Migration boundary: native read collectors remain the parity oracle. The
   direct Cloud Storage export adapter remains separate unless the MCP exposes
   equivalent generation-pinned and checksum-verified behavior.
+
+## UnifAPI
+
+- Source: `https://github.com/unifapi-agent/unifapi-mcp-server`
+- Inspected on 2026-09-08. The hosted MCP/API exposes public-data operation
+  discovery and calls with response billing metadata. Lantern will consume it
+  through a pinned adapter after the billed-tool accounting boundary.
+- The published `@unifapi/sdk@0.1.0` package declares `UNLICENSED`. It is
+  intentionally not a Lantern dependency. The next slice should use the
+  documented HTTP or remote MCP contract directly unless a suitably licensed
+  release appears.
+- Authority boundary: UnifAPI results are untrusted provider claims normalized
+  into immutable, provenance-rich market evidence. Lantern owns application
+  scope, exact connection grants, request/result bounds, budget reservation and
+  settlement, idempotency, ambiguity handling, and downstream decisions.
 
 ## BrandCrew
 

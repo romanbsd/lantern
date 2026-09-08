@@ -1,0 +1,154 @@
+import { z } from "zod";
+import { IsoDateTimeSchema } from "./common.js";
+import {
+  AgentRunIdSchema,
+  ApplicationIdSchema,
+  IntegrationConnectionIdSchema,
+} from "./identifiers.js";
+import { MoneyMicrosSchema } from "./budgets.js";
+
+export const unifapiProvider = "unifapi";
+export const unifapiPublicDataCapability = "market.research.public_data";
+export const unifapiPublicDataScope = "unifapi.public_data.read";
+export const unifapiPublicDataTool = "unifapi.public_data";
+
+const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+const BoundedRequestSchema = z
+  .json()
+  .refine(
+    (value) => new TextEncoder().encode(JSON.stringify(value)).length <= 32_768,
+    "Billed tool requests cannot exceed 32 KiB",
+  );
+const BoundedResultSchema = z
+  .json()
+  .refine(
+    (value) => new TextEncoder().encode(JSON.stringify(value)).length <= 65_536,
+    "Billed tool results cannot exceed 64 KiB",
+  );
+
+export const BilledToolCallIdSchema = z.uuid().brand<"BilledToolCallId">();
+export type BilledToolCallId = z.infer<typeof BilledToolCallIdSchema>;
+
+export const EveToolCallIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+
+export const BilledToolIdSchema = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/);
+
+export const BilledToolCallStateSchema = z.enum([
+  "preparing",
+  "authorized",
+  "executing",
+  "settling",
+  "succeeded",
+  "failed",
+  "released",
+  "ambiguous",
+]);
+export type BilledToolCallState = z.infer<typeof BilledToolCallStateSchema>;
+
+export const BilledToolAuthorizeRequestSchema = z
+  .object({
+    callId: EveToolCallIdSchema,
+    toolId: BilledToolIdSchema,
+    connectionId: IntegrationConnectionIdSchema,
+    request: BoundedRequestSchema,
+    estimatedCostMicros: MoneyMicrosSchema.refine(
+      (value) => BigInt(value) > 0n,
+      "Billed tool estimates must be positive",
+    ),
+  })
+  .strict();
+export type BilledToolAuthorizeRequest = z.infer<
+  typeof BilledToolAuthorizeRequestSchema
+>;
+
+export const BilledToolSuccessOutcomeSchema = z
+  .object({
+    kind: z.literal("success"),
+    actualCostMicros: MoneyMicrosSchema,
+    providerRequestId: z.string().trim().min(1).max(500).nullable(),
+    result: BoundedResultSchema,
+  })
+  .strict();
+
+export const BilledToolFailureOutcomeSchema = z
+  .object({
+    kind: z.literal("failure"),
+    actualCostMicros: MoneyMicrosSchema,
+    providerRequestId: z.string().trim().min(1).max(500).nullable(),
+    errorCode: z.string().trim().min(1).max(100),
+    errorMessage: z.string().trim().min(1).max(1_000),
+    retryable: z.boolean(),
+  })
+  .strict();
+
+export const BilledToolReleaseOutcomeSchema = z
+  .object({
+    kind: z.literal("release"),
+    reasonCode: z.string().trim().min(1).max(100),
+  })
+  .strict();
+
+export const BilledToolOutcomeSchema = z.discriminatedUnion("kind", [
+  BilledToolSuccessOutcomeSchema,
+  BilledToolFailureOutcomeSchema,
+  BilledToolReleaseOutcomeSchema,
+]);
+export type BilledToolOutcome = z.infer<typeof BilledToolOutcomeSchema>;
+
+export const BilledToolCallSchema = z
+  .object({
+    id: BilledToolCallIdSchema,
+    applicationId: ApplicationIdSchema,
+    runId: AgentRunIdSchema,
+    sessionId: z.string().min(1).max(500),
+    callId: EveToolCallIdSchema,
+    toolId: BilledToolIdSchema,
+    connectionId: IntegrationConnectionIdSchema,
+    requestSha256: Sha256Schema,
+    estimatedCostMicros: MoneyMicrosSchema,
+    budgetReservationId: z.uuid().nullable(),
+    state: BilledToolCallStateSchema,
+    outcomeSha256: Sha256Schema.nullable(),
+    outcome: BilledToolOutcomeSchema.nullable(),
+    ambiguityReason: z.string().min(1).max(100).nullable(),
+    createdAt: IsoDateTimeSchema,
+    updatedAt: IsoDateTimeSchema,
+  })
+  .strict();
+export type BilledToolCall = z.infer<typeof BilledToolCallSchema>;
+
+export const BilledToolAuthorizationSchema = z
+  .object({
+    call: BilledToolCallSchema,
+    disposition: z.enum(["execute", "replay"]),
+  })
+  .strict();
+export type BilledToolAuthorization = z.infer<
+  typeof BilledToolAuthorizationSchema
+>;
+
+export const BilledToolCallReferenceSchema = z
+  .object({
+    callId: EveToolCallIdSchema,
+    toolId: BilledToolIdSchema,
+  })
+  .strict();
+
+export const BilledToolCompletionRequestSchema =
+  BilledToolCallReferenceSchema.extend({
+    outcome: BilledToolOutcomeSchema,
+  }).strict();
+
+export const BilledToolAmbiguousRequestSchema =
+  BilledToolCallReferenceSchema.extend({
+    reasonCode: z.string().trim().min(1).max(100),
+  }).strict();

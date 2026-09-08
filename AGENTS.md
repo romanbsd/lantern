@@ -105,6 +105,8 @@ not required unless requested.
 - Preserve completed provider output and settled cost even if cancellation
   arrives in flight. Fall back to the pre-call token estimate when usage is
   absent; use run-stable provider correlation and collision-free progress IDs.
+- For billed tools, reserve before dispatch, persist the provider outcome before
+  settling, and never automatically replay an executing or ambiguous call.
 - Never swallow errors. Log important actions with identifiers and attribution,
   not secrets or sensitive content.
 - Add behavior-rich tests for authorization, isolation, accounting, lifecycle,

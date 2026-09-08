@@ -40,9 +40,17 @@ import {
   StoreListingNotFoundError,
   ProductFeedbackNotFoundError,
   ProductFeedbackConflictError,
+  BilledToolCallConflictError,
+  BilledToolCallNotFoundError,
+  BilledToolCallStateError,
 } from "@lantern/db";
 import { ZodError } from "zod";
-import { RunIdempotencyConflictError } from "@lantern/agent-runtime";
+import {
+  BilledToolAmbiguousError,
+  BilledToolCostOverrunError,
+  BilledToolPolicyError,
+  RunIdempotencyConflictError,
+} from "@lantern/agent-runtime";
 import {
   PayloadDraftAssetNotFoundError,
   PayloadDraftStateError,
@@ -128,7 +136,8 @@ export function classifyHttpError(
     error instanceof PayloadDraftAssetNotFoundError ||
     error instanceof CreativeVariantNotFoundError ||
     error instanceof StoreListingNotFoundError ||
-    error instanceof ProductFeedbackNotFoundError
+    error instanceof ProductFeedbackNotFoundError ||
+    error instanceof BilledToolCallNotFoundError
   ) {
     return knownError(
       error,
@@ -162,7 +171,12 @@ export function classifyHttpError(
     error instanceof PayloadPublicationStateError ||
     error instanceof CreativeVariantConflictError ||
     error instanceof StoreListingConflictError ||
-    error instanceof ProductFeedbackConflictError
+    error instanceof ProductFeedbackConflictError ||
+    error instanceof BilledToolCallConflictError ||
+    error instanceof BilledToolCallStateError ||
+    error instanceof BilledToolAmbiguousError ||
+    error instanceof BilledToolCostOverrunError ||
+    error instanceof BilledToolPolicyError
   ) {
     return knownError(
       error,

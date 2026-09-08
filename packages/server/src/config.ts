@@ -32,6 +32,10 @@ const EnvironmentSchema = z
       .min(1)
       .max(3650)
       .default(180),
+    LANTERN_UNIFAPI_MAX_CALL_MICROS: z
+      .string()
+      .regex(/^[1-9][0-9]*$/)
+      .default("1000000"),
     LANTERN_CMS_COMMAND_SECRET: z.string().min(32),
     LANTERN_CMS_COMMAND_PREVIOUS_SECRET: z.string().min(32).optional(),
     LANTERN_CMS_SERVICE_ID: z
@@ -63,6 +67,7 @@ export type ServerConfig = {
   otlpTraceEndpoint?: string;
   telemetryDisabled: boolean;
   auditRetentionDays: number;
+  unifapiMaxCallMicros: string;
   cmsCommandSecrets: readonly string[];
   cmsServiceId: string;
   openSoulSigningSecrets: readonly string[];
@@ -120,6 +125,7 @@ export function loadConfig(
       : {}),
     telemetryDisabled: value.OTEL_SDK_DISABLED === "true",
     auditRetentionDays: value.LANTERN_AUDIT_RETENTION_DAYS,
+    unifapiMaxCallMicros: value.LANTERN_UNIFAPI_MAX_CALL_MICROS,
     cmsCommandSecrets: [
       value.LANTERN_CMS_COMMAND_SECRET,
       ...(value.LANTERN_CMS_COMMAND_PREVIOUS_SECRET

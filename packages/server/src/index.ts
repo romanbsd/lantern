@@ -4,6 +4,12 @@ import {
   PgBossAgentTransport,
 } from "@lantern/agent-runtime";
 import {
+  unifapiProvider,
+  unifapiPublicDataCapability,
+  unifapiPublicDataScope,
+  unifapiPublicDataTool,
+} from "@lantern/contracts";
+import {
   createDatabaseClient,
   PostgresAuditStore,
   PostgresOpenSoulTaskStore,
@@ -133,6 +139,15 @@ async function main(): Promise<void> {
         logger.child({ component: "memory-recall" }),
       ),
       payloadPublicUrl: config.payloadPublicUrl,
+      billedToolPolicies: [
+        {
+          toolId: unifapiPublicDataTool,
+          provider: unifapiProvider,
+          capability: unifapiPublicDataCapability,
+          grantedScope: unifapiPublicDataScope,
+          maxEstimatedCostMicros: config.unifapiMaxCallMicros,
+        },
+      ],
     });
     const server = createServer(app);
     await listenHttpServer(server, config.port, config.host);
