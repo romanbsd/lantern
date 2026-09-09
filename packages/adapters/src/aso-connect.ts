@@ -23,7 +23,10 @@ import type {
 import type { LanternLogger } from "@lantern/observability";
 import { normalizeError } from "@lantern/observability";
 import { z } from "zod";
-import { parseAppleApiCredentials } from "./apple-app-store-connect.js";
+import {
+  createAppleTokenProvider,
+  parseAppleApiCredentials,
+} from "./apple-app-store-connect.js";
 
 export const MAX_ASO_CONNECT_RESULT_BYTES = 512 * 1_024;
 export const asoConnectAllowedToolNames = [
@@ -114,6 +117,26 @@ const MutationResponseSchema = z
   .object({ id: z.string().min(1), locale: z.string().min(2) })
   .loose();
 
+const ExactAppInfoCreateArgumentsSchema = z
+  .object({
+    appInfoId: z.string().min(1),
+    locale: z.string().min(2),
+    name: z.string().min(1),
+    subtitle: z.string().optional(),
+  })
+  .strict();
+
+const ExactVersionCreateArgumentsSchema = z
+  .object({
+    versionId: z.string().min(1),
+    locale: z.string().min(2),
+    keywords: z.string(),
+    description: z.string().optional(),
+    whatsNew: z.string().optional(),
+    promotionalText: z.string().optional(),
+  })
+  .strict();
+
 export class AsoConnectError extends Error {
   override readonly name = "AsoConnectError";
 
@@ -142,11 +165,29 @@ export type AsoConnectInvoker = {
   ) => Promise<unknown>;
 };
 
+export type AsoConnectExactLocaleCreator = {
+  createAppInfoLocalization(input: {
+    appInfoId: string;
+    locale: string;
+    name: string;
+    subtitle?: string;
+  }): Promise<unknown>;
+  createVersionLocalization(input: {
+    versionId: string;
+    locale: string;
+    keywords: string;
+    description?: string;
+    whatsNew?: string;
+    promotionalText?: string;
+  }): Promise<unknown>;
+};
+
 export class AsoConnectClient {
   constructor(
     private readonly invoker: AsoConnectInvoker,
     private readonly logger?: LanternLogger,
     private readonly now: () => Date = () => new Date(),
+    private readonly exactLocaleCreator?: AsoConnectExactLocaleCreator,
   ) {}
 
   async verify(): Promise<void> {
@@ -295,15 +336,25 @@ export class AsoConnectClient {
       const raw = await this.getWritableMetadata(bundleId, localization.locale);
       plans.push(...publicationPlans(raw, localization, bundleId));
     }
+    if (
+      plans.some((plan) => plan.operation === "created") &&
+      !this.exactLocaleCreator
+    ) {
+      throw new AsoConnectError(
+        "ASO Connect exact locale creator is not configured",
+        "configuration",
+        false,
+      );
+    }
 
     let mutationDispatched = false;
     try {
       for (const plan of plans) {
-        if (!plan.tool) continue;
+        if (!hasMutation(plan)) continue;
         mutationDispatched = true;
         parseProviderResult(
           MutationResponseSchema,
-          await this.callAllowed(plan.tool, plan.arguments),
+          await this.executePublicationPlan(plan),
         );
       }
 
@@ -363,6 +414,39 @@ export class AsoConnectClient {
     }
   }
 
+  private async executePublicationPlan(
+    plan: MutationPublicationPlan,
+  ): Promise<unknown> {
+    const creator = this.exactLocaleCreator;
+    if (plan.tool === "exact_create_app_info_localization") {
+      if (!creator) return missingExactLocaleCreator();
+      const input = ExactAppInfoCreateArgumentsSchema.parse(plan.arguments);
+      return creator.createAppInfoLocalization({
+        appInfoId: input.appInfoId,
+        locale: input.locale,
+        name: input.name,
+        ...(input.subtitle === undefined ? {} : { subtitle: input.subtitle }),
+      });
+    }
+    if (plan.tool === "exact_create_version_localization") {
+      if (!creator) return missingExactLocaleCreator();
+      const input = ExactVersionCreateArgumentsSchema.parse(plan.arguments);
+      return creator.createVersionLocalization({
+        versionId: input.versionId,
+        locale: input.locale,
+        keywords: input.keywords,
+        ...(input.description === undefined
+          ? {}
+          : { description: input.description }),
+        ...(input.whatsNew === undefined ? {} : { whatsNew: input.whatsNew }),
+        ...(input.promotionalText === undefined
+          ? {}
+          : { promotionalText: input.promotionalText }),
+      });
+    }
+    return this.callAllowed(plan.tool, plan.arguments);
+  }
+
   private async getWritableMetadata(
     bundleId: string,
     locale: string,
@@ -417,6 +501,167 @@ export type StdioAsoConnectOptions = {
   nodeCommand?: string;
   logger?: LanternLogger;
 };
+
+const AppleCreateLocalizationResponseSchema = z
+  .object({
+    data: z
+      .object({
+        id: z.string().min(1),
+        attributes: z.object({ locale: z.string().min(2) }).loose(),
+      })
+      .loose(),
+  })
+  .loose();
+
+export function createExactAppleLocaleCreator(
+  secretJson: string,
+  timeoutMs: number,
+  fetchImplementation: typeof fetch = fetch,
+): AsoConnectExactLocaleCreator {
+  const tokenProvider = createAppleTokenProvider(secretJson);
+
+  const create = async (
+    path: "/v1/appInfoLocalizations" | "/v1/appStoreVersionLocalizations",
+    body: Readonly<Record<string, unknown>>,
+  ): Promise<unknown> => {
+    let response: Response;
+    try {
+      response = await fetchImplementation(
+        `https://api.appstoreconnect.apple.com${path}`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${await tokenProvider.getToken()}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+          redirect: "error",
+          signal: AbortSignal.timeout(timeoutMs),
+        },
+      );
+    } catch (error) {
+      throw normalizeAsoConnectError(error);
+    }
+    if (!response.ok) {
+      throw new AsoConnectError(
+        `App Store Connect locale creation failed with HTTP ${String(response.status)}`,
+        response.status === 429 || response.status >= 500
+          ? "unavailable"
+          : "provider",
+        response.status === 429 || response.status >= 500,
+      );
+    }
+    const serialized = await readBoundedAppleResponse(response);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(serialized) as unknown;
+    } catch (error) {
+      throw new AsoConnectError(
+        "App Store Connect locale creation returned invalid JSON",
+        "contract",
+        false,
+        { cause: error },
+      );
+    }
+    const parsed = AppleCreateLocalizationResponseSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new AsoConnectError(
+        "App Store Connect locale creation returned an invalid result",
+        "contract",
+        false,
+        { cause: parsed.error },
+      );
+    }
+    return {
+      id: parsed.data.data.id,
+      locale: parsed.data.data.attributes.locale,
+    };
+  };
+
+  return {
+    createAppInfoLocalization: async ({ appInfoId, locale, name, subtitle }) =>
+      create("/v1/appInfoLocalizations", {
+        data: {
+          type: "appInfoLocalizations",
+          attributes: {
+            locale,
+            name,
+            ...(subtitle === undefined ? {} : { subtitle }),
+          },
+          relationships: {
+            appInfo: { data: { type: "appInfos", id: appInfoId } },
+          },
+        },
+      }),
+    createVersionLocalization: async ({
+      versionId,
+      locale,
+      keywords,
+      description,
+      whatsNew,
+      promotionalText,
+    }) =>
+      create("/v1/appStoreVersionLocalizations", {
+        data: {
+          type: "appStoreVersionLocalizations",
+          attributes: {
+            locale,
+            keywords,
+            ...(description === undefined ? {} : { description }),
+            ...(whatsNew === undefined ? {} : { whatsNew }),
+            ...(promotionalText === undefined ? {} : { promotionalText }),
+          },
+          relationships: {
+            appStoreVersion: {
+              data: { type: "appStoreVersions", id: versionId },
+            },
+          },
+        },
+      }),
+  };
+}
+
+async function readBoundedAppleResponse(response: Response): Promise<string> {
+  const declaredLength = Number(response.headers.get("content-length"));
+  if (
+    Number.isFinite(declaredLength) &&
+    declaredLength > MAX_ASO_CONNECT_RESULT_BYTES
+  ) {
+    throw new AsoConnectError(
+      "App Store Connect locale creation response exceeds byte limit",
+      "contract",
+      false,
+    );
+  }
+  if (!response.body) return "";
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  let next = await reader.read();
+  while (!next.done) {
+    totalBytes += next.value.byteLength;
+    if (totalBytes > MAX_ASO_CONNECT_RESULT_BYTES) {
+      await reader.cancel();
+      throw new AsoConnectError(
+        "App Store Connect locale creation response exceeds byte limit",
+        "contract",
+        false,
+      );
+    }
+    chunks.push(next.value);
+    next = await reader.read();
+  }
+  return Buffer.concat(chunks, totalBytes).toString("utf8");
+}
+
+function missingExactLocaleCreator(): never {
+  throw new AsoConnectError(
+    "ASO Connect exact locale creator is not configured",
+    "configuration",
+    false,
+  );
+}
 
 export async function withStdioAsoConnect<T>(
   options: StdioAsoConnectOptions,
@@ -483,7 +728,14 @@ export async function withStdioAsoConnect<T>(
           )) as CallToolResult,
         ),
     };
-    const adapter = new AsoConnectClient(invoker, options.logger);
+    const adapter = new AsoConnectClient(
+      invoker,
+      options.logger,
+      () => new Date(),
+      options.secretJson
+        ? createExactAppleLocaleCreator(options.secretJson, options.timeoutMs)
+        : undefined,
+    );
     await adapter.verify();
     return await execute(adapter);
   } catch (error) {
@@ -565,14 +817,24 @@ type PublishedField =
 type PublicationPlan = {
   locale: string;
   target: "app_info" | "version";
-  operation: "updated" | "unchanged";
+  operation: "created" | "updated" | "unchanged";
   changedFields: PublishedField[];
   tool:
     | "asc_update_version_localization"
     | "asc_update_app_info_localization"
+    | "exact_create_app_info_localization"
+    | "exact_create_version_localization"
     | null;
   arguments: Readonly<Record<string, unknown>>;
 };
+
+type MutationPublicationPlan = PublicationPlan & {
+  tool: Exclude<PublicationPlan["tool"], null>;
+};
+
+function hasMutation(plan: PublicationPlan): plan is MutationPublicationPlan {
+  return plan.tool !== null;
+}
 
 const supportedPublicationFields = new Set([
   "name",
@@ -625,12 +887,9 @@ function publicationPlans(
     "name",
     "subtitle",
   ]);
-  if (
-    appInfoFields.length > 0 &&
-    (!raw.localeStatus.appInfoLocaleExists || !raw.localizationIds.appInfo)
-  ) {
+  if (!raw.localeStatus.appInfoLocaleExists && !raw.localizationIds.appInfoId) {
     throw new AsoConnectError(
-      `ASO Connect cannot update missing app-info locale ${target.locale}`,
+      `ASO Connect cannot create app-info locale ${target.locale} without an app-info parent`,
       "configuration",
       false,
     );
@@ -654,57 +913,138 @@ function publicationPlans(
     promotionalText: target.promotionalText,
   };
   const versionFields = changedVersionFields(desiredVersion, actualVersion);
-  if (
-    versionFields.length > 0 &&
-    (!raw.editableVersion ||
-      !raw.localeStatus.editableLocaleExists ||
-      !raw.localizationIds.editableVersion)
-  ) {
+  if (!raw.localeStatus.editableLocaleExists && !raw.editableVersion) {
     throw new AsoConnectError(
-      `ASO Connect cannot update ${target.locale} without an editable version localization`,
+      `ASO Connect cannot create ${target.locale} without an editable version localization parent`,
       "configuration",
       false,
     );
   }
 
-  const appInfoArguments: Record<string, unknown> = {
-    localizationId: raw.localizationIds.appInfo,
-    bundleId,
-    source: "lantern",
-  };
-  for (const field of appInfoFields) {
-    appInfoArguments[field] = target[field];
+  if (
+    raw.localeStatus.appInfoLocaleExists &&
+    appInfoFields.length > 0 &&
+    !raw.localizationIds.appInfo
+  ) {
+    throw new AsoConnectError(
+      `ASO Connect cannot update app-info locale ${target.locale} without its localization ID`,
+      "contract",
+      false,
+    );
+  }
+  if (
+    raw.localeStatus.editableLocaleExists &&
+    versionFields.length > 0 &&
+    !raw.localizationIds.editableVersion
+  ) {
+    throw new AsoConnectError(
+      `ASO Connect cannot update ${target.locale} without its editable localization ID`,
+      "contract",
+      false,
+    );
   }
 
-  const versionArguments: Record<string, unknown> = {
-    localizationId: raw.localizationIds.editableVersion,
-    bundleId,
-    source: "lantern",
-  };
-  for (const field of versionFields) {
-    const providerField = field === "releaseNotes" ? "whatsNew" : field;
-    versionArguments[providerField] = desiredVersion[field];
+  const createAppInfo = !raw.localeStatus.appInfoLocaleExists;
+  const createVersion = !raw.localeStatus.editableLocaleExists;
+
+  const appInfoArguments: Record<string, unknown> = createAppInfo
+    ? {
+        appInfoId: raw.localizationIds.appInfoId,
+        locale: target.locale,
+        name: target.name,
+        ...(target.subtitle === null ? {} : { subtitle: target.subtitle }),
+      }
+    : {
+        localizationId: raw.localizationIds.appInfo,
+        bundleId,
+        source: "lantern",
+      };
+  if (!createAppInfo) {
+    for (const field of appInfoFields) {
+      appInfoArguments[field] = target[field];
+    }
+  }
+
+  const creationVersionFields = explicitVersionFields(target);
+  const versionArguments: Record<string, unknown> = createVersion
+    ? {
+        versionId: raw.editableVersion?.id,
+        locale: target.locale,
+        keywords: target.keywords.join(","),
+        ...(target.fullDescription === null
+          ? {}
+          : { description: target.fullDescription }),
+        ...(target.releaseNotes === null
+          ? {}
+          : { whatsNew: target.releaseNotes }),
+        ...(target.promotionalText === null
+          ? {}
+          : { promotionalText: target.promotionalText }),
+      }
+    : {
+        localizationId: raw.localizationIds.editableVersion,
+        bundleId,
+        source: "lantern",
+      };
+  if (!createVersion) {
+    for (const field of versionFields) {
+      const providerField = field === "releaseNotes" ? "whatsNew" : field;
+      versionArguments[providerField] = desiredVersion[field];
+    }
   }
 
   return [
     {
       locale: target.locale,
       target: "app_info",
-      operation: appInfoFields.length > 0 ? "updated" : "unchanged",
-      changedFields: appInfoFields,
-      tool:
-        appInfoFields.length > 0 ? "asc_update_app_info_localization" : null,
+      operation: createAppInfo
+        ? "created"
+        : appInfoFields.length > 0
+          ? "updated"
+          : "unchanged",
+      changedFields: createAppInfo
+        ? explicitAppInfoFields(target)
+        : appInfoFields,
+      tool: createAppInfo
+        ? "exact_create_app_info_localization"
+        : appInfoFields.length > 0
+          ? "asc_update_app_info_localization"
+          : null,
       arguments: appInfoArguments,
     },
     {
       locale: target.locale,
       target: "version",
-      operation: versionFields.length > 0 ? "updated" : "unchanged",
-      changedFields: versionFields,
-      tool: versionFields.length > 0 ? "asc_update_version_localization" : null,
+      operation: createVersion
+        ? "created"
+        : versionFields.length > 0
+          ? "updated"
+          : "unchanged",
+      changedFields: createVersion ? creationVersionFields : versionFields,
+      tool: createVersion
+        ? "exact_create_version_localization"
+        : versionFields.length > 0
+          ? "asc_update_version_localization"
+          : null,
       arguments: versionArguments,
     },
   ];
+}
+
+function explicitAppInfoFields(
+  desired: StoreListingLocalization,
+): ("name" | "subtitle")[] {
+  return desired.subtitle === null ? ["name"] : ["name", "subtitle"];
+}
+
+function explicitVersionFields(
+  desired: StoreListingLocalization,
+): Exclude<PublishedField, "name" | "subtitle">[] {
+  const fields: Exclude<PublishedField, "name" | "subtitle">[] = ["keywords"];
+  if (desired.fullDescription !== null) fields.push("description");
+  if (desired.releaseNotes !== null) fields.push("releaseNotes");
+  if (desired.promotionalText !== null) fields.push("promotionalText");
+  return fields;
 }
 
 function changedNullableFields(

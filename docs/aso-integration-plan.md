@@ -325,7 +325,7 @@ unsupported diffs before any mutation. ASO Connect's SQLite history remains
 non-authoritative. The capability is fixture-tested and packaged-tool verified;
 no production App Store mutation was made during development.
 
-Next: M08-S02d explicit Apple locale creation.
+M08-S02d explicit Apple locale creation is delivered below.
 
 ### M08-S02a — ASO Connect read and validation adapter
 
@@ -375,14 +375,22 @@ Google Play mutation was made during development.
 
 ### M08-S02d — explicit Apple locale creation
 
-Status: **planned**.
+Status: **implemented and fixture-tested; production App Store Connect mutation
+proof pending**.
 
-Extend the ASO Connect adapter with an exact create-localization operation whose
-request contains every field Lantern intends to write. Do not use the current
+Delivered: missing app-info and editable-version locales are preflighted with
+all other targets, then created by a Lantern-owned client through Apple's
+official API using only canonical fields explicit in the approved proposal.
+The unsafe upstream primary-locale support/marketing URL fallback is never
+invoked. Exact readback and post-dispatch reconciliation remain part of the
+existing approval-bound publication transaction.
+
+The ASO Connect adapter now has an exact create-localization operation whose
+request contains every field Lantern intends to write. It does not use the
 upstream fallback that silently copies primary-locale support or marketing URL
-values absent from the approved proposal. Preview creation separately, verify
-the created locale by exact readback, and preserve partial-locale reconciliation.
-Keep screenshots and binary release orchestration in their dedicated slices.
+values absent from the approved proposal. It verifies each created locale by
+exact readback and preserves partial-locale reconciliation. Screenshots and
+binary release orchestration remain in their dedicated slices.
 
 ### M08-S03 — review intelligence and cross-store parity
 

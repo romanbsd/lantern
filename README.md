@@ -246,9 +246,10 @@ For approval-gated publishing, also grant capability
 current proposal and diff in the external-action ledger; the approvals inbox
 binds approval to its SHA-256 digest. The worker preflights every locale before
 the first write, skips fields already at the approved value, and records
-readback evidence plus a new canonical listing snapshot. New locale creation,
-metadata clearing, screenshots, and submission for review remain disabled
-until their exact provider behavior has a separate bounded adapter.
+readback evidence plus a new canonical listing snapshot. Missing locales use
+the exact official-API writer described below. Metadata clearing, screenshots,
+and submission for review remain disabled until their exact provider behavior
+has a separate bounded adapter.
 
 The pinned upstream revision still locks `better-sqlite3` 12.9.0, whose engine
 range stops at Node 25. Lantern's build helper replaces only that native package
@@ -534,6 +535,16 @@ node scripts/opensoul-task.mjs submit /path/to/task.json
 ./scripts/mnemon.sh test-unit
 ./scripts/quality.sh
 ```
+
+### Apple locale creation safety
+
+Approval-gated Apple publication preflights every target locale. Existing
+localizations use reviewed ASO Connect update tools; missing app-info and
+editable-version localizations use Lantern's narrow official App Store Connect
+API writer and contain only fields explicit in the approved proposal. Lantern
+never invokes ASO Connect's create helper, which can copy unapproved
+primary-locale support and marketing URLs. Exact readback is required, and any
+partial or uncertain creation enters reconciliation.
 
 ## Record the GA4 provider fixture
 

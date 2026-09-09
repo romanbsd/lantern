@@ -1294,6 +1294,14 @@ autonomously scheduled. No store API publication mutation is part of M08-S01.
 
 ### M08-S02 — Approval-gated metadata writes
 
+Update (2026-09-09): **M08-S02d explicit Apple locale creation is implemented
+and fixture-tested; production mutation proof remains pending.** Missing
+app-info and editable-version locales use a Lantern-owned official App Store
+Connect API writer that sends only canonical fields explicit in the approved
+proposal. It does not invoke ASO Connect's primary-locale URL fallback. All
+locales are preflighted before dispatch; exact readback and partial-operation
+reconciliation reuse the existing approval-bound publication transaction.
+
 Build: official Apple adapter and the operator Google Play MCP adapter, with
 pinned Fastlane only where it is the maintained official boundary for metadata,
 screenshots, and IPA upload; stage/validate text and images; exact

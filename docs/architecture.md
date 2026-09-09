@@ -1469,6 +1469,15 @@ Other provider writes remain disabled until their adapters enforce this flow:
 
 ### Approval-gated App Store metadata publication
 
+Missing Apple localizations use a Lantern-owned exact writer against Apple's
+official App Store Connect API. The existing approval transaction preflights
+every locale before dispatch, then creates app-info and editable-version
+resources from only explicit proposal fields. ASO Connect remains the validator,
+reader, and existing-localization updater; its create helper is deliberately not
+used because it can copy primary-locale support and marketing URLs that Lantern
+did not preview or approve. Created content is verified through exact readback,
+and any partial or uncertain creation moves the action to reconciliation.
+
 ASO Connect is an isolated actuator, not a decision maker or state authority.
 The listing proposal, preview diff, request digest, approval, action status,
 evidence, and resulting snapshot remain in Lantern PostgreSQL. The worker
