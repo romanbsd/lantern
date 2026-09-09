@@ -1935,6 +1935,36 @@ produce the same evidence contract without changing the release domain. Store
 submission and phased-rollout actions remain absent until they can require
 `verified` state and preserve approval/reconciliation history.
 
+Submission readiness is shared deterministic policy, not a Payload guess. The
+campaign projection hydrates application configuration and controls, campaign
+deliverables, and immutable artifact state from PostgreSQL.
+`evaluateReleaseCampaignReadiness` returns two related gates:
+
+- `submission.ready` binds the exact artifact revision and SHA-256 to an active
+  application and campaign, enabled external-action/publishing controls, the
+  configured store/package identity, and approved or distributed store work;
+- `promotion.ready` additionally requires every planned channel deliverable to
+  be approved/distributed and scheduled.
+
+Structured issue codes and deliverable IDs let Payload explain blockers without
+reimplementing policy. This is deliberately a read model: it does not upload a
+binary, create an approval, or imply store acceptance. Provider-specific slices
+will evaluate the same gate before staging an exact-digest action and again before
+worker dispatch.
+
+```mermaid
+flowchart LR
+  App[(Application config + controls)] --> Gate[Release readiness policy]
+  Campaign[(Campaign + deliverables)] --> Gate
+  Artifact[(Artifact revision + SHA-256)] --> Gate
+  Gate --> Submission{Submission ready?}
+  Gate --> Promotion{Promotion ready?}
+  Submission -->|no| Block[Structured blockers in Payload]
+  Promotion -->|no| Block
+  Submission -. future provider slice .-> Approval[Exact-digest external action]
+  Approval -. approved .-> Store[Store binary submission]
+```
+
 Reusable templates are immutable definitions, not campaigns with a visibility
 flag. `public_campaign_templates` is company-scoped and physically cannot store
 an application identifier or default values. Its blueprint is a bounded AST of

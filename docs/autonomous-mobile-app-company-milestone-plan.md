@@ -1339,8 +1339,8 @@ Lantern intent. Screenshots and binary release orchestration remain separate.
 
 ### M08-S03 — Release artifact orchestration
 
-Status: **M08-S03a implemented and PostgreSQL-tested; submission and rollout
-orchestration remain pending**. Lantern now registers externally built IPA/AAB
+Status: **M08-S03b implemented and PostgreSQL-tested; provider submission and
+rollout execution remain pending**. Lantern now registers externally built IPA/AAB
 artifacts against exactly one application and release campaign with platform,
 version, build, HTTPS URL, checksum, byte size, CI run, source commit, workflow,
 and ref provenance. Registration is idempotent and remains `unverified` until a
@@ -1349,8 +1349,15 @@ artifact-attestation and test-result evidence. Lantern derives the observed
 checksum, size, URL, commit, and all-passing test gate from those records;
 mismatch becomes a final `rejected` artifact rather than an exception that can
 be retried into readiness. Payload shows the artifacts beside their campaign.
-This slice does not build/download binaries, submit releases, or claim a CI
-attestation is independent byte-storage verification.
+The M08-S03b readiness seam binds each exact artifact revision and checksum to
+the active campaign and configured store target. Submission readiness fails
+closed on disabled controls, inactive scope, unverified artifacts,
+missing/mismatched store identity, and unready store work. Promotion readiness
+separately reports unapproved or unscheduled store, web, lifecycle, and social
+deliverables. Payload shows those blockers beside each artifact. This slice does
+not build/download binaries, submit releases, or claim CI attestation is
+independent byte-storage verification. It deliberately creates no approvable
+action until the corresponding provider executor and reconciliation path exist.
 
 Build: register platform/version/build/checksum/URL/CI provenance/test evidence;
 validate without building binaries in Lantern; coordinate release notes, store

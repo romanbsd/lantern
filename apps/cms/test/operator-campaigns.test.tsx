@@ -3,7 +3,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApplicationCampaigns } from "@lantern/db";
-import { CampaignSchema, ReleaseArtifactSchema } from "@lantern/contracts";
+import {
+  CampaignSchema,
+  ReleaseArtifactSchema,
+  ReleaseCampaignReadinessSchema,
+} from "@lantern/contracts";
 import { OperatorCampaigns } from "../src/components/OperatorCampaigns.js";
 import CampaignsPage from "../src/app/(operator)/applications/[applicationId]/campaigns/page.js";
 
@@ -99,6 +103,7 @@ const emptyCampaigns: ApplicationCampaigns = {
   campaigns: [],
   templates: { publicTemplates: [], applicationTemplates: [] },
   releaseArtifacts: [],
+  releaseReadiness: [],
 };
 
 const populatedCampaigns: ApplicationCampaigns = {
@@ -140,6 +145,51 @@ const populatedCampaigns: ApplicationCampaigns = {
       updatedAt: "2026-09-09T00:01:00.000Z",
     }),
   ],
+  releaseReadiness: [
+    ReleaseCampaignReadinessSchema.parse({
+      applicationId,
+      campaignId: blockedCampaign.id,
+      artifactId: "78888888-8888-4888-8888-888888888888",
+      artifactRevision: 2,
+      artifactSha256: "b".repeat(64),
+      platform: "google_play",
+      target: {
+        externalAppId: "com.example.spore",
+        packageIdentifier: "com.example.spore",
+      },
+      submission: {
+        ready: false,
+        issues: [
+          {
+            code: "store_deliverable_not_ready",
+            message: "Store deliverable Store listing is blocked",
+            deliverableId: "75555555-5555-4555-8555-555555555555",
+          },
+        ],
+      },
+      promotion: {
+        ready: false,
+        issues: [
+          {
+            code: "promotion_deliverable_not_ready",
+            message: "store deliverable Store listing is blocked",
+            deliverableId: "75555555-5555-4555-8555-555555555555",
+          },
+          {
+            code: "promotion_deliverable_unscheduled",
+            message: "store deliverable Store listing is not scheduled",
+            deliverableId: "75555555-5555-4555-8555-555555555555",
+          },
+        ],
+      },
+      channels: [
+        { channel: "web", total: 0, ready: 0, blocked: 0 },
+        { channel: "store", total: 1, ready: 0, blocked: 1 },
+        { channel: "lifecycle", total: 0, ready: 0, blocked: 0 },
+        { channel: "social", total: 0, ready: 0, blocked: 0 },
+      ],
+    }),
+  ],
 };
 
 describe("OperatorCampaigns", () => {
@@ -161,6 +211,8 @@ describe("OperatorCampaigns", () => {
     expect(html).toContain("The asset failed review or approval");
     expect(html).toContain("2.4.0");
     expect(html).toContain("verified");
+    expect(html).toContain("Submission: blocked");
+    expect(html).toContain("Store deliverable Store listing is blocked");
     expect(html).not.toContain(JSON.stringify(blockedCampaign.brief));
     expect(html).not.toContain(secretDeliverableBrief);
     expect(html).not.toContain(secretMessage);
@@ -175,6 +227,48 @@ describe("OperatorCampaigns", () => {
 
     expect(html).toContain("No campaign plans are available.");
     expect(html).toContain("No release artifacts are registered.");
+  });
+
+  it("distinguishes submission readiness from incomplete promotion work", () => {
+    const current = populatedCampaigns.releaseReadiness[0]!;
+    const html = renderToStaticMarkup(
+      <OperatorCampaigns
+        workspace={{
+          ...populatedCampaigns,
+          releaseReadiness: [
+            {
+              ...current,
+              submission: { ready: true, issues: [] },
+              promotion: {
+                ready: false,
+                issues: [
+                  {
+                    code: "promotion_deliverable_unscheduled",
+                    message: "social deliverable Launch post is not scheduled",
+                    deliverableId: current.submission.issues[0]!.deliverableId,
+                  },
+                ],
+              },
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(html).toContain("Submission: ready");
+    expect(html).toContain("Promotion: blocked");
+    expect(html).toContain("social deliverable Launch post is not scheduled");
+    expect(html).toContain("submittable");
+  });
+
+  it("fails visibly when an artifact lacks a readiness projection", () => {
+    const html = renderToStaticMarkup(
+      <OperatorCampaigns
+        workspace={{ ...populatedCampaigns, releaseReadiness: [] }}
+      />,
+    );
+
+    expect(html).toContain("Release readiness projection unavailable");
   });
 
   it("authenticates and reads applicationCampaigns for the production page", async () => {

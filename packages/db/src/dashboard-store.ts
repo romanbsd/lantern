@@ -11,11 +11,13 @@ import {
   type StoreListingSnapshot,
   type ProductFeedback,
   type ReleaseArtifact,
+  type ReleaseCampaignReadiness,
   appMarketCollectionCapability,
 } from "@lantern/contracts";
 import {
   applicationOnboardingState,
   evaluateApplicationReadiness,
+  evaluateReleaseCampaignReadiness,
   type ApplicationOnboardingState,
   type ApplicationReadiness,
 } from "@lantern/core";
@@ -259,6 +261,7 @@ export type ApplicationCampaigns = {
   campaigns: readonly Campaign[];
   templates: CampaignTemplateSnapshot;
   releaseArtifacts: readonly ReleaseArtifact[];
+  releaseReadiness: readonly ReleaseCampaignReadiness[];
 };
 
 export type ApplicationListing = {
@@ -933,11 +936,26 @@ export class PostgresDashboardStore {
     const applicationId = rawApplicationId.trim();
     if (!applicationId) throw new Error("applicationId is required");
 
-    const identityRows = await this.sql<Array<{ id: string; name: string }>>`
-      SELECT app.id::text, app.name
-        FROM applications app
-       WHERE app.id = ${applicationId}
-       LIMIT 1
+    const identityRows = await this.sql<
+      Array<{
+        id: string;
+        name: string;
+        status: "draft" | "active" | "paused" | "retired";
+        configuration: unknown;
+        external_actions_enabled: boolean;
+        publishing_enabled: boolean;
+      }>
+    >`
+      SELECT app.id::text, app.name, app.status,
+             configuration.configuration,
+             controls.external_actions_enabled,
+             controls.publishing_enabled
+      FROM applications app
+      JOIN application_controls controls ON controls.application_id = app.id
+      JOIN application_configurations configuration
+        ON configuration.application_id = app.id
+      WHERE app.id = ${applicationId}
+      LIMIT 1
     `;
     const identity = identityRows[0];
     if (!identity) return null;
@@ -950,6 +968,35 @@ export class PostgresDashboardStore {
       releaseArtifactStore.list(applicationId),
     ]);
 
+    const configuration = ApplicationConfigurationSchema.parse(
+      identity.configuration,
+    );
+    const campaignById = new Map(
+      snapshot.campaigns.map((campaign) => [campaign.id, campaign]),
+    );
+    const releaseReadiness = releaseArtifacts.map((artifact) => {
+      const campaign = campaignById.get(artifact.campaignId);
+      if (!campaign) {
+        throw new Error(
+          `Release artifact ${artifact.id} references a missing campaign`,
+        );
+      }
+      return evaluateReleaseCampaignReadiness({
+        application: {
+          id: identity.id,
+          status: identity.status,
+          controls: {
+            externalActionsEnabled: identity.external_actions_enabled,
+            publishingEnabled: identity.publishing_enabled,
+          },
+          stores: configuration.stores,
+          packageIdentifiers: configuration.packageIdentifiers,
+        },
+        campaign,
+        artifact,
+      });
+    });
+
     return {
       id: identity.id,
       name: identity.name,
@@ -959,6 +1006,7 @@ export class PostgresDashboardStore {
         applicationTemplates: [],
       },
       releaseArtifacts,
+      releaseReadiness,
     };
   }
 
