@@ -271,6 +271,43 @@ describe("lifecycle routes", () => {
     });
   });
 
+  it("keeps deterministic opportunity derivation metadata server-owned", async () => {
+    const createOpportunity = vi.fn<LifecycleStore["createOpportunity"]>();
+    const lifecycle = {
+      snapshot: vi.fn(),
+      createObservation: vi.fn(),
+      createOpportunity,
+      createHypothesis: vi.fn(),
+      createExperiment: vi.fn(),
+      transitionExperiment: vi.fn(),
+    } as LifecycleStore;
+    const response = await request(app({ lifecycle }))
+      .post(`/api/applications/${applicationId}/lifecycle/opportunities`)
+      .set("Origin", trustedOrigin)
+      .send({
+        observedAt: "2026-09-01T01:00:00.000Z",
+        observationIds: ["11111111-1111-4111-8111-111111111111"],
+        audience: "new users",
+        topic: "Onboarding friction",
+        whyNow: "Signup drop is visible across campaigns.",
+        productConnection: "Checkout flow",
+        suggestedHypothesis: "Improve first-purchase nudge timing.",
+        estimatedHalfLifeDays: 35,
+        confidence: 0.73,
+        risk: "low",
+        derivation: {
+          method: "deterministic",
+          ruleId: "operator.supplied",
+          ruleVersion: "1.0.0",
+          deduplicationKey: "operator-controlled",
+          cooldownUntil: "2026-09-29T01:00:00.000Z",
+        },
+      });
+
+    expect(response.status).toBe(400);
+    expect(createOpportunity).not.toHaveBeenCalled();
+  });
+
   it("passes operator attribution and requestId through experiment transitions", async () => {
     const requestId = "11111111-1111-4111-8111-111111111131";
     const transitionExperiment = vi

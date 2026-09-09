@@ -51,6 +51,16 @@ if (!databaseUrl) {
       VALUES
       (${applicationId}, ${companyId}, 'app-market-spore', 'App Market Spore', 'active', 1000000),
       (${otherApplicationId}, ${companyId}, 'app-market-other', 'App Market Other', 'active', 1000000)`;
+    await sql`INSERT INTO application_configurations (application_id, configuration)
+      VALUES
+      (${applicationId}, ${sql.json({
+        productSummary: "A mushroom cultivation application.",
+        stores: { appleAppId: "456", googlePlayPackage: null },
+      })}),
+      (${otherApplicationId}, ${sql.json({
+        productSummary: "Another application.",
+        stores: { appleAppId: "999", googlePlayPackage: null },
+      })})`;
     await sql`INSERT INTO agent_runs (
       id, company_id, application_id, role, capability, status, input,
       idempotency_key, trace_id, requested_by_kind, requested_by_id, started_at
@@ -126,6 +136,13 @@ if (!databaseUrl) {
       evidence: evidenceStore,
       lifecycle: lifecycleStore,
       rankHistory,
+      loadConfiguration: async (requestedApplicationId) => {
+        const rows = await sql<Array<{ configuration: unknown }>>`
+          SELECT configuration FROM application_configurations
+          WHERE application_id = ${requestedApplicationId}
+        `;
+        return rows[0]?.configuration;
+      },
       collect: async () => ({
         provider: "app-market-mcp",
         adapterRevision:
@@ -140,7 +157,7 @@ if (!databaseUrl) {
           totalResults: 2,
           topApps: [
             { appId: "123", name: "Grow Mushrooms", rank: 1 },
-            { appId: "456", name: "Mycologist", rank: 2 },
+            { appId: "456", name: "Mycologist", rank: 14 },
           ],
         },
       }),
@@ -196,6 +213,7 @@ if (!databaseUrl) {
         observations: string;
         links: string;
         ranks: string;
+        opportunities: string;
         other: string;
       }>
     >`
@@ -203,20 +221,22 @@ if (!databaseUrl) {
         (SELECT count(*)::text FROM evidence_records WHERE application_id = ${applicationId}) AS evidence,
         (SELECT count(*)::text FROM observations WHERE application_id = ${applicationId}) AS observations,
         (SELECT count(*)::text FROM observation_evidence WHERE application_id = ${applicationId}) AS links,
-        (SELECT count(*)::text FROM app_market_rank_checkpoints WHERE application_id = ${applicationId}) AS ranks,
-        (SELECT count(*)::text FROM evidence_records WHERE application_id = ${otherApplicationId}) AS other
+          (SELECT count(*)::text FROM app_market_rank_checkpoints WHERE application_id = ${applicationId}) AS ranks,
+          (SELECT count(*)::text FROM opportunities WHERE application_id = ${applicationId}) AS opportunities,
+          (SELECT count(*)::text FROM evidence_records WHERE application_id = ${otherApplicationId}) AS other
     `;
     expect(counts[0]).toEqual({
       evidence: "1",
       observations: "1",
       links: "1",
       ranks: "2",
+      opportunities: "1",
       other: "0",
     });
     await expect(
       rankHistory.history(applicationId, "US", "mushroom growing", "456"),
     ).resolves.toEqual([
-      expect.objectContaining({ status: "observed", rank: 2 }),
+      expect.objectContaining({ status: "observed", rank: 14 }),
     ]);
     await expect(
       rankHistory.history(applicationId, "GB", "mushroom growing", "456"),
@@ -224,6 +244,16 @@ if (!databaseUrl) {
     await expect(
       rankHistory.history(otherApplicationId, "US", "mushroom growing", "456"),
     ).resolves.toEqual([]);
+    const lifecycle = await lifecycleStore.snapshot(applicationId);
+    expect(lifecycle.opportunities).toEqual([
+      expect.objectContaining({
+        topic: "Improve visibility for “mushroom growing”",
+        observationIds: [lifecycle.observations[0]?.id],
+        derivation: expect.objectContaining({
+          ruleId: "aso.keyword_visibility_gap",
+        }),
+      }),
+    ]);
     await sql`
       UPDATE agent_runs
          SET status = 'completed', completed_at = '2026-09-09T00:02:00Z'
@@ -255,5 +285,36 @@ if (!databaseUrl) {
         untrusted: true,
       },
     });
+    const firstOpportunity = lifecycle.opportunities[0];
+    if (!firstOpportunity?.derivation)
+      throw new Error("Expected deterministic opportunity derivation");
+    await expect(
+      lifecycleStore.ensureOpportunityCandidate({
+        ...firstOpportunity,
+        id: "90909090-9090-4090-8090-909090909090",
+        observedAt: "2026-09-20T00:01:00.000Z",
+      }),
+    ).resolves.toEqual({ opportunity: firstOpportunity, created: false });
+    await expect(
+      lifecycleStore.ensureOpportunityCandidate({
+        ...firstOpportunity,
+        id: "91919191-9191-4191-8191-919191919191",
+        observedAt: "2026-10-08T00:01:00.000Z",
+        derivation: {
+          ...firstOpportunity.derivation,
+          cooldownUntil: "2026-11-05T00:01:00.000Z",
+        },
+      }),
+    ).resolves.toMatchObject({ created: true });
+    await expect(lifecycleStore.snapshot(applicationId)).resolves.toMatchObject(
+      {
+        opportunities: [
+          expect.objectContaining({
+            id: "91919191-9191-4191-8191-919191919191",
+          }),
+          expect.objectContaining({ id: firstOpportunity.id }),
+        ],
+      },
+    );
   });
 }

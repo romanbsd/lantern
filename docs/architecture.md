@@ -602,6 +602,17 @@ policy version, weights, dimensions, observation IDs, evidence IDs, and
 evaluator identity so it is reproducible and cannot silently follow a later
 policy change.
 
+Public Apple market collection also has one deterministic opportunity
+projector. It resolves the application's configured Apple app ID, preserves
+bounded absence as `not_observed`, and emits a keyword-visibility candidate
+only when the app is outside the top 10 while an observed competitor is inside
+it. The candidate remains a normal canonical opportunity linked to immutable
+evidence through its observation. Its typed rule revision and derivation key
+are serialized under an application advisory lock; a 28-day cooldown suppresses
+duplicate scans without creating a second ASO recommendation store. Provider
+claims never directly authorize listing changes, and operator assessment still
+drives the existing deterministic ranking policy.
+
 ```mermaid
 flowchart LR
   evidence[(Immutable evidence)] --> observation[Observation confidence]

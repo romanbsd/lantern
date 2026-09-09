@@ -9,7 +9,9 @@ import {
   AppMarketCollectionInputSchema,
   AppMarketEvidenceContentSchema,
   AppMarketRankCheckpointSchema,
+  ApplicationConfigurationSchema,
   ObservationSchema,
+  OpportunitySchema,
   appMarketAccountIdentity,
   appMarketAdapterRevision,
   appMarketCollectionCapability,
@@ -18,6 +20,7 @@ import {
   type AppMarketRankCheckpoint,
   type AppMarketResult,
   type Observation,
+  type Opportunity,
 } from "@lantern/contracts";
 import {
   PostgresEvidenceStore,
@@ -29,6 +32,7 @@ import {
   type IntegrationConnectionStore,
   type LifecycleSnapshot,
   type AppMarketRankStore,
+  type EnsuredOpportunity,
 } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
 import { deterministicUuid } from "./deterministic-id.js";
@@ -40,6 +44,10 @@ import type {
 
 const SOURCE_URL = "https://itunes.apple.com/";
 const CONFIDENCE = 0.65;
+const VISIBILITY_THRESHOLD = 10;
+const OPPORTUNITY_COOLDOWN_DAYS = 28;
+const KEYWORD_VISIBILITY_RULE = "aso.keyword_visibility_gap";
+const KEYWORD_VISIBILITY_RULE_VERSION = "1.0.0";
 type CollectionInput = ReturnType<typeof AppMarketCollectionInputSchema.parse>;
 
 export type AppMarketEvidenceStore = {
@@ -48,6 +56,9 @@ export type AppMarketEvidenceStore = {
 export type AppMarketLifecycleStore = {
   snapshot(applicationId: string): Promise<LifecycleSnapshot>;
   createObservation(observation: Observation): Promise<Observation>;
+  ensureOpportunityCandidate(
+    opportunity: Opportunity,
+  ): Promise<EnsuredOpportunity>;
 };
 
 export function createAppMarketCollectionHandler(dependencies: {
@@ -55,6 +66,7 @@ export function createAppMarketCollectionHandler(dependencies: {
   evidence: AppMarketEvidenceStore;
   lifecycle: AppMarketLifecycleStore;
   rankHistory: Pick<AppMarketRankStore, "record">;
+  loadConfiguration(applicationId: string): Promise<unknown>;
   collect(
     connection: IntegrationConnection,
     input: CollectionInput,
@@ -64,13 +76,27 @@ export function createAppMarketCollectionHandler(dependencies: {
   const now = dependencies.now ?? (() => new Date());
   return async ({ run, progress }) => {
     const input = AppMarketCollectionInputSchema.parse(run.input);
-    const connection = await dependencies.connections.get(
-      run.applicationId,
-      input.connectionId,
-    );
+    const [connection, rawConfiguration] = await Promise.all([
+      dependencies.connections.get(run.applicationId, input.connectionId),
+      dependencies.loadConfiguration(run.applicationId),
+    ]);
     if (!connection)
       throw new NonRetryableAgentError("Integration connection not found");
     assertAuthorizedConnection(run, connection);
+    const parsedConfiguration =
+      ApplicationConfigurationSchema.safeParse(rawConfiguration);
+    if (!parsedConfiguration.success) {
+      throw new NonRetryableAgentError(
+        "Application configuration is missing or invalid for market analysis",
+      );
+    }
+    const configuration = parsedConfiguration.data;
+    const appleAppId = configuration.stores.appleAppId;
+    if (!appleAppId) {
+      throw new NonRetryableAgentError(
+        "Application Apple App Store ID is required for scoped market analysis",
+      );
+    }
 
     await progress({
       stage: "app_market_collection_started",
@@ -133,16 +159,16 @@ export function createAppMarketCollectionHandler(dependencies: {
       expiresAt,
     });
     await dependencies.evidence.record(evidence);
-    await dependencies.rankHistory.record(
-      deriveRankCheckpoints({
-        result,
-        evidenceId,
-        companyId: run.companyId,
-        applicationId: run.applicationId,
-        runId: run.id,
-        createdAt: createdAt.toISOString(),
-      }),
-    );
+    const rankCheckpoints = deriveRankCheckpoints({
+      result,
+      evidenceId,
+      companyId: run.companyId,
+      applicationId: run.applicationId,
+      runId: run.id,
+      createdAt: createdAt.toISOString(),
+      subjectAppleAppId: appleAppId,
+    });
+    await dependencies.rankHistory.record(rankCheckpoints);
 
     const observation = ObservationSchema.parse({
       id: deterministicUuid(`app-market-observation:${evidenceId}`),
@@ -167,18 +193,36 @@ export function createAppMarketCollectionHandler(dependencies: {
       );
     }
     if (!existing) await dependencies.lifecycle.createObservation(observation);
+    const opportunityResults = await Promise.all(
+      deriveAppMarketOpportunities({
+        result,
+        observation,
+        rankCheckpoints,
+        subjectAppleAppId: appleAppId,
+      }).map((opportunity) =>
+        dependencies.lifecycle.ensureOpportunityCandidate(opportunity),
+      ),
+    );
+    const opportunityIds = opportunityResults.map(
+      ({ opportunity }) => opportunity.id,
+    );
 
     await progress({
       stage: "app_market_collection_recorded",
       evidenceId,
       observationId: observation.id,
       evidenceKind: result.kind,
+      opportunityIds,
+      createdOpportunityCount: opportunityResults.filter(
+        ({ created }) => created,
+      ).length,
     });
     return {
       evidenceId,
       observationIds: [observation.id],
       expiresAt,
       evidenceKind: result.kind,
+      opportunityIds,
     } satisfies JsonValue;
   };
 }
@@ -197,6 +241,14 @@ export function registerAppMarketCollectionCapability(
       evidence: new PostgresEvidenceStore(database.sql),
       lifecycle: new PostgresLifecycleStore(database.sql),
       rankHistory: new PostgresAppMarketRankStore(database.sql),
+      loadConfiguration: async (applicationId) => {
+        const rows = await database.sql<Array<{ configuration: unknown }>>`
+          SELECT configuration
+          FROM application_configurations
+          WHERE application_id = ${applicationId}
+        `;
+        return rows[0]?.configuration;
+      },
       collect: async (_connection, input) => {
         if (!options.command)
           throw new AppMarketMcpError(
@@ -228,6 +280,7 @@ export function deriveRankCheckpoints(input: {
   applicationId: string;
   runId: string;
   createdAt: string;
+  subjectAppleAppId?: string;
 }): AppMarketRankCheckpoint[] {
   const { result } = input;
   const ranked: Array<{
@@ -288,6 +341,46 @@ export function deriveRankCheckpoints(input: {
       }
     }
   }
+  const keywords = new Set(ranked.map((item) => item.keyword));
+  if (
+    (result.kind === "app_store_market_map" ||
+      result.kind === "app_store_share_of_search") &&
+    typeof result.data.keyword === "string" &&
+    result.data.keyword.trim()
+  ) {
+    keywords.add(result.data.keyword);
+  }
+  if (
+    result.kind === "app_store_keyword_matrix" &&
+    Array.isArray(result.data.rows)
+  ) {
+    for (const rawRow of result.data.rows) {
+      if (!rawRow || typeof rawRow !== "object") continue;
+      const keyword = (rawRow as Record<string, unknown>).keyword;
+      if (typeof keyword === "string") keywords.add(keyword);
+    }
+  }
+  if (
+    input.subjectAppleAppId &&
+    result.kind !== "app_store_public_profile" &&
+    result.kind !== "app_store_studio_activity"
+  ) {
+    for (const keyword of keywords) {
+      if (
+        !ranked.some(
+          (item) =>
+            item.keyword === keyword &&
+            item.appleAppId === input.subjectAppleAppId,
+        )
+      ) {
+        ranked.push({
+          keyword,
+          appleAppId: input.subjectAppleAppId,
+          rank: null,
+        });
+      }
+    }
+  }
   return ranked.map((item) =>
     AppMarketRankCheckpointSchema.parse({
       id: deterministicUuid(
@@ -307,6 +400,84 @@ export function deriveRankCheckpoints(input: {
       createdAt: input.createdAt,
     }),
   );
+}
+
+export function deriveAppMarketOpportunities(input: {
+  result: AppMarketResult;
+  observation: Observation;
+  rankCheckpoints: readonly AppMarketRankCheckpoint[];
+  subjectAppleAppId: string;
+}): Opportunity[] {
+  const byKeyword = new Map<string, AppMarketRankCheckpoint[]>();
+  for (const checkpoint of input.rankCheckpoints) {
+    const group = byKeyword.get(checkpoint.keyword) ?? [];
+    group.push(checkpoint);
+    byKeyword.set(checkpoint.keyword, group);
+  }
+  const observedAt = new Date(input.result.observedAt);
+  const cooldownUntil = new Date(
+    observedAt.getTime() + OPPORTUNITY_COOLDOWN_DAYS * 86_400_000,
+  ).toISOString();
+  const opportunities: Opportunity[] = [];
+  for (const [keyword, checkpoints] of [...byKeyword].sort(([left], [right]) =>
+    left.localeCompare(right),
+  )) {
+    const subject = checkpoints.find(
+      (checkpoint) => checkpoint.appleAppId === input.subjectAppleAppId,
+    );
+    const competitorRanks = checkpoints
+      .filter(
+        (checkpoint) =>
+          checkpoint.appleAppId !== input.subjectAppleAppId &&
+          checkpoint.status === "observed",
+      )
+      .map((checkpoint) => checkpoint.rank)
+      .filter((rank): rank is number => rank !== null);
+    const bestCompetitorRank = Math.min(...competitorRanks);
+    if (
+      !subject ||
+      bestCompetitorRank > VISIBILITY_THRESHOLD ||
+      (subject.status === "observed" &&
+        subject.rank !== null &&
+        subject.rank <= VISIBILITY_THRESHOLD)
+    ) {
+      continue;
+    }
+    const deduplicationKey = [
+      KEYWORD_VISIBILITY_RULE,
+      input.result.country,
+      input.subjectAppleAppId,
+      keyword.toLocaleLowerCase("en-US"),
+    ].join(":");
+    const currentRank =
+      subject.status === "observed" ? String(subject.rank) : "not observed";
+    opportunities.push(
+      OpportunitySchema.parse({
+        id: deterministicUuid(
+          `app-market-opportunity:${input.observation.id}:${deduplicationKey}`,
+        ),
+        applicationId: input.observation.applicationId,
+        observedAt: input.result.observedAt,
+        observationIds: [input.observation.id],
+        audience: `Apple App Store searchers in ${input.result.country}`,
+        topic: `Improve visibility for “${keyword}”`,
+        whyNow: `The configured app ranked ${currentRank} for “${keyword}” while a competitor ranked #${String(bestCompetitorRank)}; the source covers the top ${String(input.result.coverageLimit)} results. This correlation does not attribute rank to a listing change.`,
+        productConnection: `Apple App Store listing ${input.subjectAppleAppId} in ${input.result.country}`,
+        suggestedHypothesis: `If listing relevance for “${keyword}” improves, the configured app will reach the top ${String(VISIBILITY_THRESHOLD)} within ${String(OPPORTUNITY_COOLDOWN_DAYS)} days; falsify this if two post-change checkpoints show no improvement or the app remains unobserved.`,
+        estimatedHalfLifeDays: OPPORTUNITY_COOLDOWN_DAYS,
+        confidence: CONFIDENCE,
+        risk: "low",
+        derivation: {
+          method: "deterministic",
+          ruleId: KEYWORD_VISIBILITY_RULE,
+          ruleVersion: KEYWORD_VISIBILITY_RULE_VERSION,
+          deduplicationKey,
+          cooldownUntil,
+        },
+      }),
+    );
+  }
+  return opportunities;
 }
 
 function assertAuthorizedConnection(

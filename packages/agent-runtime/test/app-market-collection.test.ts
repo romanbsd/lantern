@@ -9,13 +9,16 @@ import {
   appMarketAdapterRevision,
   appMarketCollectionCapability,
   appMarketReadScope,
+  ObservationSchema,
   type AppMarketResult,
   type Observation,
+  type Opportunity,
 } from "@lantern/contracts";
 import { canonicalSha256, type LifecycleSnapshot } from "@lantern/db";
 import { describe, expect, it, vi } from "vitest";
 import {
   createAppMarketCollectionHandler,
+  deriveAppMarketOpportunities,
   deriveRankCheckpoints,
   type AppMarketEvidenceStore,
   type AppMarketLifecycleStore,
@@ -94,12 +97,22 @@ const result: AppMarketResult = {
   },
 };
 
-function snapshot(observations: Observation[]): LifecycleSnapshot {
-  return { observations, opportunities: [], hypotheses: [], experiments: [] };
+function snapshot(
+  observations: Observation[],
+  opportunities: Opportunity[],
+): LifecycleSnapshot {
+  return { observations, opportunities, hypotheses: [], experiments: [] };
 }
-function harness(patch: Partial<IntegrationConnection> = {}) {
+function harness(
+  patch: Partial<IntegrationConnection> = {},
+  configuration: unknown = {
+    productSummary: "A mushroom cultivation application.",
+    stores: { appleAppId: "123", googlePlayPackage: null },
+  },
+) {
   const evidence: Evidence[] = [];
   const observations: Observation[] = [];
+  const opportunities: Opportunity[] = [];
   const rankCheckpoints: unknown[] = [];
   const record = vi.fn<AppMarketEvidenceStore["record"]>(async (value) => {
     const old = evidence.find((item) => item.id === value.id);
@@ -113,10 +126,25 @@ function harness(patch: Partial<IntegrationConnection> = {}) {
       return value;
     },
   );
+  const ensureOpportunityCandidate = vi.fn<
+    AppMarketLifecycleStore["ensureOpportunityCandidate"]
+  >(async (value) => {
+    const existing = opportunities.find(
+      (item) =>
+        item.derivation?.deduplicationKey ===
+          value.derivation?.deduplicationKey &&
+        Date.parse(value.observedAt) <
+          Date.parse(item.derivation?.cooldownUntil ?? ""),
+    );
+    if (existing) return { opportunity: existing, created: false };
+    opportunities.push(value);
+    return { opportunity: value, created: true };
+  });
   const collect = vi.fn(async () => result);
   return {
     evidence,
     observations,
+    opportunities,
     rankCheckpoints,
     record,
     createObservation,
@@ -125,8 +153,9 @@ function harness(patch: Partial<IntegrationConnection> = {}) {
       connections: { get: async () => ({ ...connection, ...patch }) },
       evidence: { record },
       lifecycle: {
-        snapshot: async () => snapshot(observations),
+        snapshot: async () => snapshot(observations, opportunities),
         createObservation,
+        ensureOpportunityCandidate,
       },
       rankHistory: {
         record: async (values) => {
@@ -140,6 +169,7 @@ function harness(patch: Partial<IntegrationConnection> = {}) {
           }
         },
       },
+      loadConfiguration: async () => configuration,
       collect,
       now: () => new Date("2026-09-08T10:02:00Z"),
     }),
@@ -186,11 +216,24 @@ describe("app-market collection capability", () => {
     expect(output).toMatchObject({
       evidenceId: state.evidence[0]?.id,
       observationIds: [state.observations[0]?.id],
+      opportunityIds: [state.opportunities[0]?.id],
     });
     expect(progress).toHaveLength(2);
     await execute(state.handler);
     expect(state.evidence).toHaveLength(1);
     expect(state.observations).toHaveLength(1);
+    expect(state.opportunities).toEqual([
+      expect.objectContaining({
+        applicationId,
+        observationIds: [state.observations[0]?.id],
+        topic: "Improve visibility for “mushroom growing”",
+        suggestedHypothesis: expect.stringContaining("top 10 within 28 days"),
+        derivation: expect.objectContaining({
+          method: "deterministic",
+          ruleId: "aso.keyword_visibility_gap",
+        }),
+      }),
+    ]);
     expect(state.rankCheckpoints).toEqual([
       expect.objectContaining({
         storefront: "US",
@@ -198,6 +241,14 @@ describe("app-market collection capability", () => {
         appleAppId: "456",
         status: "observed",
         rank: 1,
+        coverageLimit: 200,
+      }),
+      expect.objectContaining({
+        storefront: "US",
+        keyword: "mushroom growing",
+        appleAppId: "123",
+        status: "not_observed",
+        rank: null,
         coverageLimit: 200,
       }),
     ]);
@@ -226,6 +277,53 @@ describe("app-market collection capability", () => {
     );
     expect(state.collect).not.toHaveBeenCalled();
     expect(state.record).not.toHaveBeenCalled();
+  });
+
+  it("refuses market analysis without an authoritative Apple app ID", async () => {
+    const state = harness({}, { productSummary: "An unconfigured app." });
+    await expect(execute(state.handler)).rejects.toSatisfy(
+      isNonRetryableAgentError,
+    );
+    expect(state.collect).not.toHaveBeenCalled();
+    expect(state.record).not.toHaveBeenCalled();
+  });
+
+  it("does not invent an opportunity when the subject is already visible", () => {
+    const observation = ObservationSchema.parse({
+      id: "33333333-3333-4333-8333-333333333333",
+      applicationId,
+      observedAt: result.observedAt,
+      sourceType: "web",
+      statement: "A bounded rank observation.",
+      evidenceIds: ["44444444-4444-4444-8444-444444444444"],
+      confidence: 0.65,
+    });
+    const rankCheckpoints = deriveRankCheckpoints({
+      result: {
+        ...result,
+        data: {
+          ...result.data,
+          topApps: [
+            { rank: 1, appId: "123", name: "Mycologist" },
+            { rank: 2, appId: "456", name: "Grow App" },
+          ],
+        },
+      },
+      evidenceId: observation.evidenceIds[0],
+      companyId,
+      applicationId,
+      runId: run.id,
+      createdAt: result.observedAt,
+      subjectAppleAppId: "123",
+    });
+    expect(
+      deriveAppMarketOpportunities({
+        result,
+        observation,
+        rankCheckpoints,
+        subjectAppleAppId: "123",
+      }),
+    ).toEqual([]);
   });
 
   it("projects matrix nulls as not_observed instead of a synthetic rank", () => {

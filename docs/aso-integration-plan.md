@@ -253,15 +253,38 @@ The release-checkpoint templates are deliberately disabled at installation;
 the operator must configure/enable them at the declared release boundary. No
 synthetic annual scan is treated as a release event.
 
-Next: M08-S01g evidence-derived ASO opportunities.
-
 ### M08-S01g — evidence-derived ASO opportunities
+
+Status (2026-09-09): **implemented and PostgreSQL-tested for public Apple
+keyword visibility gaps.**
 
 Derive candidate opportunities from market maps, keyword matrices, studio
 activity, AppTweak metrics, reviews, and current listing snapshots. Record
 falsifiable predictions, target metrics, failure conditions, confidence, and
 attribution limitations before proposing changes. Deterministic code validates
 evidence citations, freshness, scope, cooldowns, and duplicate suppression.
+
+Delivered in the first M08-S01g rule: app-market collection resolves the
+application's authoritative configured Apple app ID before provider access,
+records explicit `not_observed` rank checkpoints when that app is absent from a
+bounded result, and compares it only with observed competitors. A deterministic
+rule creates a canonical low-risk opportunity when the app is outside the top
+10 while a competitor is inside it. The opportunity links through its
+observation to immutable evidence and includes a 28-day, falsifiable top-10
+prediction with explicit failure conditions and coverage limitations.
+
+The lifecycle store serializes candidate creation per application. A typed
+derivation key, rule revision, and cooldown prevent repeated scans and
+concurrent workers from creating duplicate candidates; after cooldown, new
+evidence may create a new opportunity. Payload sees these records through the
+existing opportunity-planning projection. No provider-local recommendation or
+history store is authoritative.
+
+AppTweak, review, current-listing conversion, market-concentration, and studio
+activity rules remain future extensions of the same deterministic seam; source
+claims alone do not trigger speculative opportunities.
+
+Next: M08-S02a ASO Connect read validation adapter.
 
 ### M08-S02a — ASO Connect read and validation adapter
 
