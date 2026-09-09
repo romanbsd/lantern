@@ -80,6 +80,23 @@ export const AppMarketCollectionInputSchema = z
 export type AppMarketCollectionInput = z.infer<
   typeof AppMarketCollectionInputSchema
 >;
+
+export const AppMarketScanPlanInputSchema = z
+  .object({
+    requestId: z.string().min(16).max(200),
+    connectionId: IntegrationConnectionIdSchema,
+    country: CountrySchema.default("US"),
+    marketKeyword: KeywordSchema,
+    keywords: z.array(KeywordSchema).min(1).max(10).transform(unique),
+    appIds: z.array(AppleIdSchema).min(1).max(10).transform(unique),
+    studioId: AppleIdSchema,
+    freshnessDays: z.number().int().min(1).max(90).default(14),
+  })
+  .strict();
+
+export type AppMarketScanPlanInput = z.infer<
+  typeof AppMarketScanPlanInputSchema
+>;
 export type AppMarketOperation = z.infer<typeof AppMarketOperationSchema>;
 
 export const AppMarketResultSchema = z

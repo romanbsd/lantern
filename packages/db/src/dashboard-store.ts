@@ -10,6 +10,7 @@ import {
   type StoreListingProposal,
   type StoreListingSnapshot,
   type ProductFeedback,
+  appMarketCollectionCapability,
 } from "@lantern/contracts";
 import {
   applicationOnboardingState,
@@ -262,6 +263,29 @@ export type ApplicationListing = {
   name: string;
   snapshots: readonly StoreListingSnapshot[];
   proposals: readonly StoreListingProposal[];
+  marketScans: readonly AppMarketScanStatus[];
+};
+
+export type AppMarketScanStatus = {
+  scheduleId: string;
+  name: string;
+  operation: string;
+  enabled: boolean;
+  nextRunAt: string;
+  state: "never" | "running" | "healthy" | "stale" | "failed" | "paused";
+  latestRunStatus: string | null;
+  attemptCount: number;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  observedAt: string | null;
+  freshUntil: string | null;
+  evidenceCount: number;
+  rankCheckpointCount: number;
+  observedRankCount: number;
+  notObservedRankCount: number;
+  coverageLimit: number | null;
+  errorCode: string | null;
+  errorMessage: string | null;
 };
 
 export type ApplicationMeasurement = {
@@ -351,6 +375,27 @@ type SetupScheduleRow = {
   next_run_at: Date | string;
   last_run_id: string | null;
   skipped_occurrences: string;
+};
+
+type AppMarketScanRow = {
+  schedule_id: string;
+  name: string;
+  operation: string | null;
+  enabled: boolean;
+  next_run_at: Date | string;
+  latest_run_status: string | null;
+  attempt_count: number | null;
+  last_attempt_at: Date | string | null;
+  last_success_at: Date | string | null;
+  observed_at: Date | string | null;
+  fresh_until: Date | string | null;
+  evidence_count: number;
+  rank_checkpoint_count: number;
+  observed_rank_count: number;
+  not_observed_rank_count: number;
+  coverage_limit: number | null;
+  error_code: string | null;
+  error_message: string | null;
 };
 
 type PortfolioApplicationRow = {
@@ -927,9 +972,71 @@ export class PostgresDashboardStore {
     if (!identity) return null;
 
     const listingStore = new PostgresStoreListingStore(this.sql);
-    const [snapshots, proposals] = await Promise.all([
+    const [snapshots, proposals, marketScanRows] = await Promise.all([
       listingStore.listSnapshots(applicationId),
       listingStore.listProposals(applicationId),
+      this.sql<AppMarketScanRow[]>`
+        SELECT schedule.id::text AS schedule_id,
+               schedule.name,
+               schedule.template -> 'input' -> 'operation' ->> 'kind' AS operation,
+               schedule.enabled,
+               schedule.next_run_at,
+               latest.status::text AS latest_run_status,
+               latest.attempt_count,
+               COALESCE(latest.started_at, latest.created_at) AS last_attempt_at,
+               successful.completed_at AS last_success_at,
+               evidence.observed_at,
+               evidence.fresh_until,
+               COALESCE(evidence.evidence_count, 0)::int AS evidence_count,
+               COALESCE(ranks.rank_checkpoint_count, 0)::int AS rank_checkpoint_count,
+               COALESCE(ranks.observed_rank_count, 0)::int AS observed_rank_count,
+               COALESCE(ranks.not_observed_rank_count, 0)::int AS not_observed_rank_count,
+               ranks.coverage_limit,
+               latest.error ->> 'code' AS error_code,
+               latest.error ->> 'message' AS error_message
+          FROM run_schedules schedule
+          LEFT JOIN LATERAL (
+            SELECT run.status, run.attempt_count, run.created_at, run.started_at, run.error
+              FROM agent_runs run
+             WHERE run.application_id = schedule.application_id
+               AND run.capability = ${appMarketCollectionCapability}
+               AND run.idempotency_key LIKE 'schedule:' || schedule.id::text || ':%'
+             ORDER BY run.created_at DESC, run.id DESC
+             LIMIT 1
+          ) latest ON true
+          LEFT JOIN LATERAL (
+            SELECT run.id, run.completed_at
+              FROM agent_runs run
+             WHERE run.application_id = schedule.application_id
+               AND run.capability = ${appMarketCollectionCapability}
+               AND run.status = 'completed'
+               AND run.idempotency_key LIKE 'schedule:' || schedule.id::text || ':%'
+             ORDER BY run.completed_at DESC, run.id DESC
+             LIMIT 1
+          ) successful ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*)::int AS evidence_count,
+                   max(record.observed_at) AS observed_at,
+                   max(record.expires_at) AS fresh_until
+              FROM evidence_records record
+             WHERE record.application_id = schedule.application_id
+               AND record.causation_id = successful.id
+               AND record.source LIKE 'aso:app_market:%'
+          ) evidence ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*)::int AS rank_checkpoint_count,
+                   count(*) FILTER (WHERE checkpoint.status = 'observed')::int AS observed_rank_count,
+                   count(*) FILTER (WHERE checkpoint.status = 'not_observed')::int AS not_observed_rank_count,
+                   max(checkpoint.coverage_limit)::int AS coverage_limit
+              FROM app_market_rank_checkpoints checkpoint
+             WHERE checkpoint.application_id = schedule.application_id
+               AND checkpoint.run_id = successful.id
+          ) ranks ON true
+         WHERE schedule.application_id = ${applicationId}
+           AND schedule.template ->> 'capability' = ${appMarketCollectionCapability}
+         ORDER BY schedule.name, schedule.id
+         LIMIT 100
+      `,
     ]);
 
     return {
@@ -937,6 +1044,7 @@ export class PostgresDashboardStore {
       name: identity.name,
       snapshots,
       proposals,
+      marketScans: marketScanRows.map(mapAppMarketScan),
     };
   }
 
@@ -1505,6 +1613,47 @@ function mapSetupSchedule(
     nextRunAt: requiredIso(row.next_run_at),
     lastRunId: row.last_run_id,
     skippedOccurrences: row.skipped_occurrences,
+  };
+}
+
+function mapAppMarketScan(row: AppMarketScanRow): AppMarketScanStatus {
+  const lastSuccessAt = isoTimestamp(row.last_success_at);
+  const freshUntil = isoTimestamp(row.fresh_until);
+  let state: AppMarketScanStatus["state"];
+  if (!row.enabled) state = "paused";
+  else if (
+    ["queued", "running", "waiting"].includes(row.latest_run_status ?? "")
+  )
+    state = "running";
+  else if (
+    ["failed", "cancelled", "dead_letter"].includes(row.latest_run_status ?? "")
+  )
+    state = "failed";
+  else if (!lastSuccessAt) state = "never";
+  else if (row.evidence_count === 0) state = "failed";
+  else if (freshUntil && Date.parse(freshUntil) <= Date.now()) state = "stale";
+  else state = "healthy";
+
+  return {
+    scheduleId: row.schedule_id,
+    name: row.name,
+    operation: row.operation ?? "unknown",
+    enabled: row.enabled,
+    nextRunAt: requiredIso(row.next_run_at),
+    state,
+    latestRunStatus: row.latest_run_status,
+    attemptCount: row.attempt_count ?? 0,
+    lastAttemptAt: isoTimestamp(row.last_attempt_at),
+    lastSuccessAt,
+    observedAt: isoTimestamp(row.observed_at),
+    freshUntil,
+    evidenceCount: row.evidence_count,
+    rankCheckpointCount: row.rank_checkpoint_count,
+    observedRankCount: row.observed_rank_count,
+    notObservedRankCount: row.not_observed_rank_count,
+    coverageLimit: row.coverage_limit,
+    errorCode: row.error_code,
+    errorMessage: row.error_message,
   };
 }
 

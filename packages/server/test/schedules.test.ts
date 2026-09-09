@@ -1,14 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
-import type { Run } from "@lantern/company-model";
+import type { IntegrationConnection, Run } from "@lantern/company-model";
 import {
   ApplicationConfigurationSchema,
   OperatorApplicationSchema,
+  appMarketAccountIdentity,
+  appMarketAdapterRevision,
+  appMarketCollectionCapability,
+  appMarketProvider,
+  appMarketReadScope,
   type RunSchedule,
 } from "@lantern/contracts";
 import type {
   ApplicationStore,
   DatabaseClient,
+  IntegrationConnectionStore,
   RunScheduleStore,
 } from "@lantern/db";
 import type { RunControl } from "../src/routes/runs.js";
@@ -25,10 +31,11 @@ const operator = {
 };
 
 function harness() {
-  let stored: RunSchedule | null = null;
+  const stored: RunSchedule[] = [];
   let simulateConcurrentCreate = false;
+  let appMarketConnectionAvailable = true;
   const createSchedule = vi.fn<RunScheduleStore["create"]>(async (schedule) => {
-    stored = schedule;
+    stored.push(schedule);
     if (simulateConcurrentCreate) {
       throw Object.assign(new Error("duplicate schedule"), { code: "23505" });
     }
@@ -36,29 +43,35 @@ function harness() {
   });
   const updateSchedule = vi.fn<RunScheduleStore["update"]>(
     async (schedule, expectedVersion) => {
-      if (stored?.version !== expectedVersion) throw new Error("conflict");
-      stored = { ...schedule, version: expectedVersion + 1 };
-      return stored;
+      const index = stored.findIndex((item) => item.id === schedule.id);
+      if (index < 0 || stored[index]?.version !== expectedVersion)
+        throw new Error("conflict");
+      const updated = { ...schedule, version: expectedVersion + 1 };
+      stored[index] = updated;
+      return updated;
     },
   );
   const schedules: RunScheduleStore = {
     applicationCompanyId: async (id) =>
       id === applicationId ? companyId : null,
     create: createSchedule,
-    get: vi.fn(async (appId, scheduleId) =>
-      stored?.applicationId === appId && stored.id === scheduleId
-        ? stored
-        : null,
+    get: vi.fn(
+      async (appId, scheduleId) =>
+        stored.find(
+          (item) => item.applicationId === appId && item.id === scheduleId,
+        ) ?? null,
     ),
     list: vi.fn(async (appId) =>
-      stored?.applicationId === appId ? [stored] : [],
+      stored.filter((item) => item.applicationId === appId),
     ),
     update: updateSchedule,
     claimDue: async () => [],
     markEnqueued: async () => {},
     releaseClaim: async () => {},
     recordManualRun: vi.fn(async (_appId, _scheduleId, runId) => {
-      if (stored) stored = { ...stored, lastRunId: runId };
+      const index = stored.findIndex((item) => item.id === _scheduleId);
+      if (index >= 0 && stored[index])
+        stored[index] = { ...stored[index], lastRunId: runId };
     }),
   };
   const application = OperatorApplicationSchema.parse({
@@ -82,6 +95,33 @@ function harness() {
   const applications = {
     list: async () => [application],
   } as unknown as ApplicationStore;
+  const appMarketConnection: IntegrationConnection = {
+    id: "e2222222-2222-4222-8222-222222222222",
+    type: "integration_connection",
+    schemaVersion: "1.0.0",
+    companyId,
+    applicationId,
+    scope: "application",
+    provider: appMarketProvider,
+    displayName: "Public Apple market",
+    accountIdentity: appMarketAccountIdentity,
+    secretRef: null,
+    grantedScopes: [appMarketReadScope],
+    capabilities: [appMarketCollectionCapability],
+    manifestRevision: appMarketAdapterRevision,
+    enabled: true,
+    health: { status: "healthy", code: null, message: null, retryAt: null },
+    createdAt: "2026-09-04T00:00:00.000Z",
+    updatedAt: "2026-09-04T00:00:00.000Z",
+  };
+  const integrationConnections = {
+    get: async (appId: string, connectionId: string) =>
+      appMarketConnectionAvailable &&
+      appId === applicationId &&
+      connectionId === appMarketConnection.id
+        ? appMarketConnection
+        : null,
+  } as unknown as IntegrationConnectionStore;
   const sql = (async () => []) as unknown as DatabaseClient["sql"];
   const database = { sql, db: {} as never, close: async () => {} };
   const createRun = vi.fn(
@@ -117,7 +157,7 @@ function harness() {
     {} as never,
     async () => undefined,
     undefined,
-    undefined,
+    integrationConnections,
     runControl,
     schedules,
   );
@@ -126,8 +166,12 @@ function harness() {
     commands,
     createRun,
     createSchedule,
+    stored,
     simulateConcurrentCreate: () => {
       simulateConcurrentCreate = true;
+    },
+    removeAppMarketConnection: () => {
+      appMarketConnectionAvailable = false;
     },
   };
 }
@@ -175,6 +219,125 @@ describe("schedule routes", () => {
       template: { capability: "marketing.opportunity_review" },
     });
     expect(createSchedule).toHaveBeenCalledTimes(1);
+  });
+
+  it("installs the application-scoped market scan plan idempotently", async () => {
+    const { commands, createSchedule } = harness();
+    const command = {
+      type: "app_market_scan_plan.install" as const,
+      applicationId,
+      input: {
+        requestId: "install-market-scans-0001",
+        connectionId: "e2222222-2222-4222-8222-222222222222",
+        country: "US",
+        marketKeyword: "mushroom growing",
+        keywords: ["mushroom growing", "grow mushrooms"],
+        appIds: ["123", "456"],
+        studioId: "789",
+        freshnessDays: 14,
+      },
+    };
+
+    const first = await commands.execute(command, "operator-1");
+    const replay = await commands.execute(command, "operator-1");
+
+    expect(first).toHaveLength(7);
+    expect(replay).toEqual(first);
+    expect(createSchedule).toHaveBeenCalledTimes(7);
+    expect(first).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "Weekly keyword landscape scan",
+          enabled: true,
+          template: expect.objectContaining({
+            capability: appMarketCollectionCapability,
+          }),
+        }),
+        expect.objectContaining({
+          name: "Pre-release keyword snapshot",
+          enabled: false,
+        }),
+      ]),
+    );
+  });
+
+  it("refuses a market scan plan before mutation when its connection is unavailable", async () => {
+    const { commands, createSchedule, removeAppMarketConnection } = harness();
+    removeAppMarketConnection();
+    await expect(
+      commands.execute(
+        {
+          type: "app_market_scan_plan.install",
+          applicationId,
+          input: {
+            requestId: "install-market-scans-0002",
+            connectionId: "e2222222-2222-4222-8222-222222222222",
+            country: "US",
+            marketKeyword: "mushroom growing",
+            keywords: ["mushroom growing"],
+            appIds: ["123"],
+            studioId: "789",
+            freshnessDays: 14,
+          },
+        },
+        "operator-1",
+      ),
+    ).rejects.toThrow("Integration connection not found");
+    expect(createSchedule).not.toHaveBeenCalled();
+  });
+
+  it("preflights conflicting installed templates before adding schedules", async () => {
+    const { commands, createSchedule, stored } = harness();
+    const command = {
+      type: "app_market_scan_plan.install" as const,
+      applicationId,
+      input: {
+        requestId: "install-market-scans-0003",
+        connectionId: "e2222222-2222-4222-8222-222222222222",
+        country: "US",
+        marketKeyword: "mushroom growing",
+        keywords: ["mushroom growing"],
+        appIds: ["123"],
+        studioId: "789",
+        freshnessDays: 14,
+      },
+    };
+    await commands.execute(command, "operator-1");
+    const first = stored[0]!;
+    stored[0] = {
+      ...first,
+      template: { ...first.template, input: { unexpected: true } },
+    };
+
+    await expect(commands.execute(command, "operator-1")).rejects.toThrow(
+      "already exists with different configuration",
+    );
+    expect(createSchedule).toHaveBeenCalledTimes(7);
+  });
+
+  it("converges when another installer wins each schedule create race", async () => {
+    const { commands, createSchedule, simulateConcurrentCreate } = harness();
+    simulateConcurrentCreate();
+    await expect(
+      commands.execute(
+        {
+          type: "app_market_scan_plan.install",
+          applicationId,
+          input: {
+            requestId: "install-market-scans-0004",
+            connectionId: "e2222222-2222-4222-8222-222222222222",
+            country: "US",
+            marketKeyword: "mushroom growing",
+            keywords: ["mushroom growing"],
+            appIds: ["123"],
+            studioId: "789",
+            freshnessDays: 14,
+          },
+        },
+        "operator-1",
+      ),
+    ).resolves.toHaveLength(7);
+    expect(createSchedule).toHaveBeenCalledTimes(7);
   });
 
   it("creates, pauses, resumes, and manually runs a project-scoped schedule", async () => {

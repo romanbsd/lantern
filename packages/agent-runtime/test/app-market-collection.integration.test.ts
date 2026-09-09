@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import type { IntegrationConnection, Run } from "@lantern/company-model";
 import {
   PostgresAppMarketRankStore,
+  PostgresDashboardStore,
   PostgresEvidenceStore,
   PostgresLifecycleStore,
 } from "@lantern/db";
@@ -25,6 +26,7 @@ if (!databaseUrl) {
   const applicationId = "85858585-8585-4585-8585-858585858585";
   const otherApplicationId = "86868686-8686-4686-8686-868686868686";
   const runId = "87878787-8787-4787-8787-878787878787";
+  const scheduleId = "89898989-8989-4989-8989-898989898989";
   const connectionId = "88888888-8888-4888-8888-888888888888";
   let sql: ReturnType<typeof postgres>;
 
@@ -55,8 +57,33 @@ if (!databaseUrl) {
     ) VALUES (
       ${runId}, ${companyId}, ${applicationId}, 'growth-analyst',
       'aso.market.collect.app_market', 'running', '{}',
-      'app-market-integration', ${runId}, 'human', 'operator-1', now()
-    )`;
+          ${`schedule:${scheduleId}:2026-09-09T00:00:00.000Z`},
+          ${runId}, 'human', 'operator-1', now()
+        )`;
+    await sql`
+      INSERT INTO run_schedules (
+        id, company_id, application_id, name, cron_expression, timezone,
+        template, next_scheduled_at, next_run_at, last_run_id, created_by
+      ) VALUES (
+        ${scheduleId}, ${companyId}, ${applicationId},
+        'Weekly market scan', '0 8 * * 1', 'UTC',
+        ${sql.json({
+          role: "growth-analyst",
+          capability: "aso.market.collect.app_market",
+          recipient: "worker",
+          input: {
+            connectionId,
+            idempotencyKey: "scheduled-weekly-market-scan",
+            country: "US",
+            freshnessDays: 7,
+            operation: { kind: "market_map", keyword: "mushroom growing" },
+          },
+          schemaRef: "urn:lantern:test",
+          schemaHash: "a".repeat(64),
+        })},
+        '2026-09-16T08:00:00Z', '2026-09-16T08:00:00Z', ${runId}, 'operator-1'
+      )
+    `;
   });
 
   afterAll(async () => {
@@ -197,6 +224,27 @@ if (!databaseUrl) {
     await expect(
       rankHistory.history(otherApplicationId, "US", "mushroom growing", "456"),
     ).resolves.toEqual([]);
+    await sql`
+      UPDATE agent_runs
+         SET status = 'completed', completed_at = '2026-09-09T00:02:00Z'
+       WHERE application_id = ${applicationId} AND id = ${runId}
+    `;
+    const listing = await new PostgresDashboardStore(sql).applicationListing(
+      applicationId,
+    );
+    expect(listing?.marketScans).toEqual([
+      expect.objectContaining({
+        scheduleId,
+        name: "Weekly market scan",
+        operation: "market_map",
+        state: "healthy",
+        evidenceCount: 1,
+        rankCheckpointCount: 2,
+        observedRankCount: 2,
+        notObservedRankCount: 0,
+        coverageLimit: 200,
+      }),
+    ]);
     const [evidence] = await evidenceStore.list(applicationId);
     expect(evidence).toMatchObject({
       source: "aso:app_market:app_store_market_map",

@@ -365,6 +365,21 @@ describe("PostgresDashboardStore", () => {
       name: "Spore",
       snapshots: [],
       proposals: [],
+      marketScans: expect.any(Array),
+    });
+    expect(listing?.marketScans.map((scan) => scan.state)).toEqual([
+      "healthy",
+      "failed",
+      "paused",
+      "running",
+      "stale",
+      "never",
+      "failed",
+    ]);
+    expect(listing?.marketScans[1]).toMatchObject({
+      name: "Failed scan",
+      errorCode: "UPSTREAM_TIMEOUT",
+      errorMessage: "Timed out",
     });
     expect(
       queries.some((query) => query.includes("FROM store_listing_snapshots")),
@@ -757,6 +772,72 @@ function listingSql(): { sql: Sql; queries: string[] } {
       query.includes("FROM store_listing_proposals")
     ) {
       return Promise.resolve([]);
+    }
+    if (query.includes("FROM run_schedules schedule")) {
+      const base = {
+        operation: "market_map",
+        enabled: true,
+        next_run_at: new Date("2099-01-01T08:00:00Z"),
+        latest_run_status: "completed",
+        attempt_count: 1,
+        last_attempt_at: new Date("2026-09-09T08:00:00Z"),
+        last_success_at: new Date("2026-09-09T08:01:00Z"),
+        observed_at: new Date("2026-09-09T08:00:30Z"),
+        fresh_until: new Date("2099-01-01T00:00:00Z"),
+        evidence_count: 1,
+        rank_checkpoint_count: 10,
+        observed_rank_count: 8,
+        not_observed_rank_count: 2,
+        coverage_limit: 200,
+        error_code: null,
+        error_message: null,
+      };
+      return Promise.resolve([
+        { ...base, schedule_id: "scan-1", name: "Healthy scan" },
+        {
+          ...base,
+          schedule_id: "scan-2",
+          name: "Failed scan",
+          latest_run_status: "failed",
+          error_code: "UPSTREAM_TIMEOUT",
+          error_message: "Timed out",
+        },
+        { ...base, schedule_id: "scan-3", name: "Paused scan", enabled: false },
+        {
+          ...base,
+          schedule_id: "scan-4",
+          name: "Running scan",
+          latest_run_status: "running",
+          last_success_at: null,
+        },
+        {
+          ...base,
+          schedule_id: "scan-5",
+          name: "Stale scan",
+          fresh_until: new Date("2020-01-01T00:00:00Z"),
+        },
+        {
+          ...base,
+          schedule_id: "scan-6",
+          name: "Never scan",
+          latest_run_status: null,
+          last_attempt_at: null,
+          last_success_at: null,
+          observed_at: null,
+          fresh_until: null,
+          evidence_count: 0,
+          rank_checkpoint_count: 0,
+          observed_rank_count: 0,
+          not_observed_rank_count: 0,
+          coverage_limit: null,
+        },
+        {
+          ...base,
+          schedule_id: "scan-7",
+          name: "Missing evidence scan",
+          evidence_count: 0,
+        },
+      ]);
     }
     throw new Error(`Unexpected listing query: ${query}`);
   }) as unknown as Sql;

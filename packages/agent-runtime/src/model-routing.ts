@@ -1,3 +1,5 @@
+import { appMarketCollectionCapability } from "@lantern/contracts";
+
 export const marketingCapabilities = [
   "marketing.research",
   "marketing.strategy",
@@ -24,6 +26,7 @@ export const evidenceCollectionCapabilities = [
   "measurement.collect.ga4",
   "measurement.collect.search_console",
   "measurement.collect.store_reports",
+  appMarketCollectionCapability,
 ] as const;
 
 export const integrationCapabilities = ["integration.health.check"] as const;

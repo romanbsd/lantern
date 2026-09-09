@@ -17,7 +17,10 @@ import {
   GooglePlayListingCollectionInputSchema,
 } from "./store-listings.js";
 import { AppTweakKeywordMetricsCollectionInputSchema } from "./aso-intelligence.js";
-import { AppMarketCollectionInputSchema } from "./app-market.js";
+import {
+  AppMarketCollectionInputSchema,
+  AppMarketScanPlanInputSchema,
+} from "./app-market.js";
 import {
   CustomerVoiceCollectionInputSchema,
   CustomerVoicePrivacyRequestSchema,
@@ -566,6 +569,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("app_market_collection.queue"),
       applicationId: ApplicationIdSchema,
       input: AppMarketCollectionInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("app_market_scan_plan.install"),
+      applicationId: ApplicationIdSchema,
+      input: AppMarketScanPlanInputSchema,
     })
     .strict(),
   z
