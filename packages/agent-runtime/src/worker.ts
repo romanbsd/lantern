@@ -66,6 +66,7 @@ import { registerAppleStoreListingCollectionCapability } from "./apple-store-lis
 import { registerAppTweakKeywordMetricsCapability } from "./apptweak-keyword-metrics.js";
 import { registerAppMarketCollectionCapability } from "./app-market-collection.js";
 import { registerAsoConnectInspectionCapability } from "./aso-connect-inspection.js";
+import { registerAsoConnectPublicationActionAdapter } from "./aso-connect-publication-actions.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
@@ -212,6 +213,21 @@ async function main(): Promise<void> {
             )
           : undefined,
       ),
+    );
+  }
+  if (config.asoConnectCommand) {
+    registerAsoConnectPublicationActionAdapter(
+      actionRegistry,
+      database,
+      environment,
+      {
+        command: config.asoConnectCommand,
+        ...(config.asoConnectNodeCommand
+          ? { nodeCommand: config.asoConnectNodeCommand }
+          : {}),
+        timeoutMs: config.asoConnectTimeoutMs,
+      },
+      logger.child({ component: "aso-connect-publication" }),
     );
   }
   const actionRuntime = new ExternalActionRuntime(

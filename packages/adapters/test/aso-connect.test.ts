@@ -39,10 +39,10 @@ const proposal: StoreListingProposal = {
   targetContentSha256: "b".repeat(64),
   diff: [
     {
-      op: "replace",
-      path: "/localizations/0/subtitle",
-      before: "Journal",
-      after: "Mindful microdosing",
+      type: "CHANGE",
+      path: ["localizations", 0, "subtitle"],
+      oldValue: "Journal",
+      value: "Mindful microdosing",
     },
   ],
   evidenceIds: ["44444444-4444-4444-8444-444444444444"],
@@ -58,6 +58,51 @@ function invoker(callTool: AsoConnectInvoker["callTool"]): AsoConnectInvoker {
       asoConnectAllowedToolNames.map((name) => ({ name })),
     ),
     callTool: vi.fn(callTool),
+  };
+}
+
+function writableMetadata(subtitle = "Journal") {
+  return {
+    app: {
+      id: "app-123",
+      bundleId: "com.example.spore",
+      primaryLocale: "en-US",
+    },
+    liveVersion: { id: "live-version" },
+    editableVersion: { id: "editable-version" },
+    requestedLocale: "en-US",
+    localeStatus: {
+      versionLocaleExists: true,
+      editableLocaleExists: true,
+      appInfoLocaleExists: true,
+      existingVersionLocales: ["en-US"],
+      existingEditableLocales: ["en-US"],
+      existingAppInfoLocales: ["en-US"],
+    },
+    current: {
+      name: "Spore",
+      subtitle,
+      keywords: "microdose,journal",
+      description: "Private reflection and intentional routines.",
+      whatsNew: null,
+      promotionalText: null,
+      supportUrl: null,
+      marketingUrl: null,
+    },
+    editable: {
+      keywords: "microdose,journal",
+      description: "Private reflection and intentional routines.",
+      whatsNew: null,
+      promotionalText: null,
+      supportUrl: null,
+      marketingUrl: null,
+    },
+    localizationIds: {
+      appInfo: "app-info-locale",
+      appInfoId: "app-info",
+      liveVersion: "live-locale",
+      editableVersion: "editable-locale",
+    },
   };
 }
 
@@ -221,9 +266,7 @@ describe("AsoConnectClient", () => {
         },
       ],
     });
-    expect(
-      result.kind === "current_metadata" ? result.current : null,
-    ).toMatchObject({
+    expect(result.current).toMatchObject({
       name: officialCanonical.localizations[0]?.name,
       subtitle: officialCanonical.localizations[0]?.subtitle,
       keywords: officialCanonical.localizations[0]?.keywords,
@@ -469,5 +512,251 @@ describe("AsoConnectClient", () => {
         ],
       }),
     ).toThrow("byte limit");
+  });
+
+  it("preflights all fields, updates only drift, and verifies resulting state", async () => {
+    let metadataReads = 0;
+    const transport = invoker(async (name) => {
+      if (name === "validate_metadata") {
+        return {
+          valid: true,
+          errors: [],
+          warnings: [],
+          charCounts: {
+            title: "5/30",
+            subtitle: "19/30",
+            keywords: "17/100",
+            keywordsRemaining: 83,
+          },
+          keywordCount: 2,
+        };
+      }
+      if (name === "asc_get_current_metadata") {
+        metadataReads += 1;
+        return writableMetadata(
+          metadataReads === 1 ? "Journal" : "Mindful microdosing",
+        );
+      }
+      if (name === "asc_update_app_info_localization") {
+        return {
+          id: "app-info-locale",
+          locale: "en-US",
+          subtitle: "Mindful microdosing",
+        };
+      }
+      throw new Error(`Unexpected tool ${name}`);
+    });
+
+    await expect(
+      new AsoConnectClient(
+        transport,
+        undefined,
+        () => new Date("2026-09-09T12:00:00Z"),
+      ).publishProposal(proposal, "com.example.spore"),
+    ).resolves.toMatchObject({
+      kind: "metadata_publication",
+      proposalId: proposal.id,
+      operations: [
+        {
+          locale: "en-US",
+          target: "app_info",
+          operation: "updated",
+          changedFields: ["subtitle"],
+        },
+        {
+          locale: "en-US",
+          target: "version",
+          operation: "unchanged",
+          changedFields: [],
+        },
+      ],
+    });
+    expect(transport.callTool).toHaveBeenCalledWith(
+      "asc_update_app_info_localization",
+      {
+        localizationId: "app-info-locale",
+        bundleId: "com.example.spore",
+        source: "lantern",
+        subtitle: "Mindful microdosing",
+      },
+    );
+  });
+
+  it("replays as a no-op when the approved state already exists", async () => {
+    const transport = invoker(async (name) => {
+      if (name === "validate_metadata") {
+        return {
+          valid: true,
+          errors: [],
+          warnings: [],
+          charCounts: {
+            title: "5/30",
+            subtitle: "19/30",
+            keywords: "17/100",
+            keywordsRemaining: 83,
+          },
+          keywordCount: 2,
+        };
+      }
+      if (name === "asc_get_current_metadata") {
+        return writableMetadata("Mindful microdosing");
+      }
+      throw new Error(`Mutation must not be replayed: ${name}`);
+    });
+
+    const result = await new AsoConnectClient(transport).publishProposal(
+      proposal,
+      "com.example.spore",
+    );
+    expect(
+      result.operations.every(({ operation }) => operation === "unchanged"),
+    ).toBe(true);
+    expect(transport.callTool).not.toHaveBeenCalledWith(
+      "asc_update_app_info_localization",
+      expect.anything(),
+    );
+  });
+
+  it("refuses unsupported or unstaged locale mutations before writing", async () => {
+    const unsupported = {
+      ...proposal,
+      diff: [
+        {
+          type: "CHANGE" as const,
+          path: ["screenshots", 0, "assetId"],
+          oldValue: "old",
+          value: "new",
+        },
+      ],
+    };
+    const neverCalled = invoker(async () => {
+      throw new Error("not called");
+    });
+    await expect(
+      new AsoConnectClient(neverCalled).publishProposal(
+        unsupported,
+        "com.example.spore",
+      ),
+    ).rejects.toMatchObject({ kind: "configuration", retryable: false });
+    expect(neverCalled.callTool).not.toHaveBeenCalled();
+
+    const versionChange = {
+      ...proposal,
+      targetContent: {
+        ...proposal.targetContent,
+        localizations: [
+          {
+            ...proposal.targetContent.localizations[0]!,
+            keywords: ["new-keyword"],
+          },
+        ],
+      },
+      diff: [
+        {
+          type: "CHANGE" as const,
+          path: ["localizations", 0, "keywords"],
+          oldValue: ["microdose", "journal"],
+          value: ["new-keyword"],
+        },
+      ],
+    };
+    const noEditable = invoker(async (name) => {
+      if (name === "validate_metadata") {
+        return {
+          valid: true,
+          errors: [],
+          warnings: [],
+          charCounts: {
+            title: "5/30",
+            subtitle: "19/30",
+            keywords: "11/100",
+            keywordsRemaining: 89,
+          },
+          keywordCount: 1,
+        };
+      }
+      const raw = writableMetadata("Mindful microdosing");
+      return {
+        ...raw,
+        editableVersion: null,
+        editable: null,
+        localeStatus: {
+          ...raw.localeStatus,
+          editableLocaleExists: false,
+          existingEditableLocales: [],
+        },
+        localizationIds: { ...raw.localizationIds, editableVersion: null },
+      };
+    });
+    await expect(
+      new AsoConnectClient(noEditable).publishProposal(
+        versionChange,
+        "com.example.spore",
+      ),
+    ).rejects.toThrow("without an editable version localization");
+    expect(noEditable.callTool).not.toHaveBeenCalledWith(
+      "asc_update_version_localization",
+      expect.anything(),
+    );
+  });
+
+  it("requires reconciliation when a dispatched mutation or readback is uncertain", async () => {
+    const transport = invoker(async (name) => {
+      if (name === "validate_metadata") {
+        return {
+          valid: true,
+          errors: [],
+          warnings: [],
+          charCounts: {
+            title: "5/30",
+            subtitle: "19/30",
+            keywords: "17/100",
+            keywordsRemaining: 83,
+          },
+          keywordCount: 2,
+        };
+      }
+      if (name === "asc_get_current_metadata") return writableMetadata();
+      throw new Error("connection closed after dispatch");
+    });
+    await expect(
+      new AsoConnectClient(transport).publishProposal(
+        proposal,
+        "com.example.spore",
+      ),
+    ).rejects.toMatchObject({
+      kind: "reconciliation_required",
+      retryable: false,
+    });
+
+    let reads = 0;
+    const staleReadback = invoker(async (name) => {
+      if (name === "validate_metadata") {
+        return {
+          valid: true,
+          errors: [],
+          warnings: [],
+          charCounts: {
+            title: "5/30",
+            subtitle: "19/30",
+            keywords: "17/100",
+            keywordsRemaining: 83,
+          },
+          keywordCount: 2,
+        };
+      }
+      if (name === "asc_get_current_metadata") {
+        reads += 1;
+        return writableMetadata();
+      }
+      return { id: "app-info-locale", locale: "en-US" };
+    });
+    await expect(
+      new AsoConnectClient(staleReadback).publishProposal(
+        proposal,
+        "com.example.spore",
+      ),
+    ).rejects.toMatchObject({ kind: "reconciliation_required" });
+    expect(reads).toBe(2);
   });
 });

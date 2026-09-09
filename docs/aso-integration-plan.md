@@ -306,7 +306,26 @@ current-metadata read remains an operational proof, not a prerequisite for the
 read-only seam. Running the upstream concrete `test/repos.test.js` file passes
 all 33 upstream tests.
 
-Next: M08-S02b approval-gated Apple metadata writes.
+M08-S02b completed 2026-09-09 for existing Apple text localizations. Payload
+stages the exact current proposal as a risk-class-2 external action, displays
+its deterministic field diff, and approves or rejects the request SHA-256
+already enforced by the shared external-action ledger. The worker rehydrates
+the current proposal, application controls, store identity, connection grants,
+and worker-only credential immediately before execution. It validates every
+locale before dispatch, invokes only `asc_update_app_info_localization` and
+`asc_update_version_localization`, skips fields already equal to the approved
+value, then reads every locale back and atomically persists immutable evidence
+and a new Lantern-owned listing snapshot. A failure after dispatch or an
+unconfirmed readback becomes `reconciling`; it is never blindly retried.
+
+The deliberately narrow first write boundary refuses stale proposals, changed
+digests, disabled publishing, cross-application connections, missing editable
+version localizations, new locales, field clearing, screenshots, and other
+unsupported diffs before any mutation. ASO Connect's SQLite history remains
+non-authoritative. The capability is fixture-tested and packaged-tool verified;
+no production App Store mutation was made during development.
+
+Next: M08-S02c bounded locale creation and Google Play metadata write parity.
 
 ### M08-S02a — ASO Connect read and validation adapter
 
@@ -321,11 +340,22 @@ then a credentialed read without mutation.
 
 ### M08-S02b — approval-gated Apple metadata writes
 
+Status: **implemented and fixture-tested for existing text localizations;
+production mutation proof pending**.
+
 Expose only reviewed ASO Connect write methods. Convert an approved Lantern
 listing proposal into an exact-digest external action, fail closed on ambiguous
 responses, and reconcile by rereading App Store Connect. Test changed-revision
 refusal, replay, partial-locale failure, uncertain transport, kill switch, and
 unauthorized-method rejection before a canary write.
+
+### M08-S02c — locale creation and Google Play metadata parity
+
+Add explicit create-localization previews without inheriting ASO Connect's
+provider-local fallback values. Add the matching official Google Play MCP
+metadata-write path, per-method grants, exact edit identity, and partial-locale
+resume tests. Keep screenshots and binary release orchestration in their
+dedicated slices.
 
 ### M08-S03 — review intelligence and cross-store parity
 

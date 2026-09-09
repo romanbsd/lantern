@@ -52,7 +52,7 @@ export function createAsoConnectInspectionHandler(dependencies: {
     bundleId: string;
     locale?: string;
     proposal?: StoreListingProposal;
-  }): Promise<AsoConnectResult>;
+  }): Promise<Exclude<AsoConnectResult, { kind: "metadata_publication" }>>;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());

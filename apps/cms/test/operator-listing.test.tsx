@@ -10,20 +10,23 @@ import {
 import { OperatorListing } from "../src/components/OperatorListing.js";
 import ListingPage from "../src/app/(operator)/applications/[applicationId]/listing/page.js";
 
-const { applicationListing, requireOperatorUser, notFound } = vi.hoisted(
-  () => ({
+const { applicationListing, applicationSetup, requireOperatorUser, notFound } =
+  vi.hoisted(() => ({
     applicationListing: vi.fn(),
+    applicationSetup: vi.fn(),
     requireOperatorUser: vi.fn(),
     notFound: vi.fn(() => {
       throw new Error("NEXT_NOT_FOUND");
     }),
-  }),
-);
+  }));
 
-vi.mock("next/navigation", () => ({ notFound }));
+vi.mock("next/navigation", () => ({
+  notFound,
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
-  getLanternDashboardStore: () => ({ applicationListing }),
+  getLanternDashboardStore: () => ({ applicationListing, applicationSetup }),
 }));
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
@@ -108,6 +111,7 @@ const emptyListing: ApplicationListing = {
 describe("OperatorListing", () => {
   beforeEach(() => {
     applicationListing.mockReset();
+    applicationSetup.mockReset();
     requireOperatorUser.mockReset();
     notFound.mockClear();
   });
@@ -149,6 +153,36 @@ describe("OperatorListing", () => {
     expect(html).toContain("current");
     expect(html).not.toContain(">stale<");
     expect(html).not.toContain("Submit to store");
+  });
+
+  it("offers approval staging only for a current Apple proposal with a publisher connection", () => {
+    const appleProposal = StoreListingProposalSchema.parse({
+      ...proposal("current"),
+      platform: "apple_app_store",
+      externalAppId: "123456789",
+    });
+    const html = renderToStaticMarkup(
+      <OperatorListing
+        listing={{
+          ...emptyListing,
+          proposals: [appleProposal],
+        }}
+        publicationConnectionId="16161616-1616-4616-8616-161616161616"
+      />,
+    );
+    expect(html).toContain("Stage for approval");
+    expect(html).toContain('data-action="stage-aso-publication"');
+
+    const staleHtml = renderToStaticMarkup(
+      <OperatorListing
+        listing={{
+          ...emptyListing,
+          proposals: [{ ...appleProposal, status: "stale" }],
+        }}
+        publicationConnectionId="16161616-1616-4616-8616-161616161616"
+      />,
+    );
+    expect(staleHtml).not.toContain("Stage for approval");
   });
 
   it("uses the empty listing copy", () => {
@@ -286,6 +320,7 @@ describe("OperatorListing", () => {
 
   it("authenticates and reads applicationListing for the production page", async () => {
     applicationListing.mockResolvedValue(emptyListing);
+    applicationSetup.mockResolvedValue({ integrationConnections: [] });
 
     const page = await ListingPage({
       params: Promise.resolve({ applicationId }),
@@ -296,6 +331,7 @@ describe("OperatorListing", () => {
       `/applications/${applicationId}/listing`,
     );
     expect(applicationListing).toHaveBeenCalledWith(applicationId);
+    expect(applicationSetup).toHaveBeenCalledWith(applicationId);
     expect(html).toContain(
       "No store listing snapshots or proposals are available.",
     );
@@ -303,6 +339,7 @@ describe("OperatorListing", () => {
 
   it("returns a scoped 404 when the application does not exist", async () => {
     applicationListing.mockResolvedValue(null);
+    applicationSetup.mockResolvedValue({ integrationConnections: [] });
 
     await expect(
       ListingPage({ params: Promise.resolve({ applicationId }) }),

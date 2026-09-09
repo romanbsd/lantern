@@ -4,7 +4,9 @@ import {
   asoConnectAdapterRevision,
   asoConnectCapability,
   asoConnectMetadataReadScope,
+  asoConnectMetadataWriteScope,
   asoConnectProvider,
+  asoConnectPublicationCapability,
   asoConnectValidationScope,
 } from "@lantern/contracts";
 import { describe, expect, it } from "vitest";
@@ -98,6 +100,42 @@ describe("ASO Connect health policy", () => {
           grantedScopes: [
             asoConnectValidationScope,
             asoConnectMetadataReadScope,
+          ],
+        },
+        applicationId,
+      ),
+    ).rejects.toMatchObject({ kind: "configuration" });
+  });
+
+  it("requires read, validation, write, and credentials for publication", async () => {
+    const checker = createAsoConnectIntegrationHealthChecker({
+      environment: {},
+      command: "/not/invoked",
+      timeoutMs: 1_000,
+    });
+    await expect(
+      checker(
+        {
+          ...connection,
+          capabilities: [asoConnectPublicationCapability],
+          grantedScopes: [
+            asoConnectValidationScope,
+            asoConnectMetadataReadScope,
+          ],
+        },
+        applicationId,
+      ),
+    ).rejects.toMatchObject({ kind: "authorization_scope" });
+    await expect(
+      checker(
+        {
+          ...connection,
+          capabilities: [asoConnectPublicationCapability],
+          secretRef: "MISSING_ASC_SECRET",
+          grantedScopes: [
+            asoConnectValidationScope,
+            asoConnectMetadataReadScope,
+            asoConnectMetadataWriteScope,
           ],
         },
         applicationId,

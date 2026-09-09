@@ -1467,6 +1467,50 @@ reconciliation states. The existing Payload publication path already claims an
 approved asset transactionally and executes once through an idempotency key.
 Other provider writes remain disabled until their adapters enforce this flow:
 
+### Approval-gated App Store metadata publication
+
+ASO Connect is an isolated actuator, not a decision maker or state authority.
+The listing proposal, preview diff, request digest, approval, action status,
+evidence, and resulting snapshot remain in Lantern PostgreSQL. The worker
+receives credentials only after the exact request has been approved. It
+rehydrates authoritative state immediately before execution so an approval
+cannot authorize a stale proposal or survive a kill switch, connection-grant,
+bundle-ID, or store-ID change.
+
+```mermaid
+sequenceDiagram
+  actor O as Payload operator
+  participant API as OperatorCommandService
+  participant DB as Lantern PostgreSQL
+  participant W as External-action worker
+  participant ASO as ASO Connect MCP
+  participant ASC as App Store Connect
+
+  O->>API: Stage current proposal + stable request ID
+  API->>DB: Persist exact request, diff, digest, pending approval
+  O->>DB: Approve exact request digest
+  W->>DB: Claim approved action under lease
+  W->>DB: Rehydrate proposal, controls, connection and grants
+  W->>ASO: Validate and read every requested locale
+  ASO->>ASC: Read current/editable metadata
+  loop Only fields not already at approved value
+    W->>ASO: Bounded localization PATCH
+    ASO->>ASC: Official API mutation
+  end
+  W->>ASO: Read every locale back
+  ASO->>ASC: Authoritative resulting-state read
+  W->>DB: Atomically persist evidence + canonical snapshot
+  W->>DB: Complete external action with provider reference
+```
+
+All locales are preflighted before the first write. The initial mutation seam
+supports existing app-info and editable-version text localizations only. This
+avoids ASO Connect's create-localization fallback behavior silently copying
+provider-local values into a supposedly exact Lantern proposal. A failure
+after any mutation dispatch, or a readback mismatch, is an unknown outcome and
+moves the action to `reconciling`; retries may skip confirmed fields, but no
+generic retry may assume the mutation failed.
+
 ### Payload draft projection and reconciliation
 
 Payload-authored content is a provider projection, not Lantern's control-plane

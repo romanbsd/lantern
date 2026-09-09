@@ -9,8 +9,15 @@ import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
 import { FieldDiff } from "../operator-ui/field-diff";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
+import { StoreListingPublicationButton } from "./StoreListingPublicationButton";
 
-export function OperatorListing({ listing }: { listing: ApplicationListing }) {
+export function OperatorListing({
+  listing,
+  publicationConnectionId = null,
+}: {
+  listing: ApplicationListing;
+  publicationConnectionId?: string | null;
+}) {
   const platforms = listingPlatforms(listing);
   const empty =
     listing.snapshots.length === 0 && listing.proposals.length === 0;
@@ -30,6 +37,7 @@ export function OperatorListing({ listing }: { listing: ApplicationListing }) {
             key={platform}
             listing={listing}
             platform={platform}
+            publicationConnectionId={publicationConnectionId}
           />
         ))
       )}
@@ -153,9 +161,11 @@ function formatTime(value: string | null): string {
 function PlatformListing({
   listing,
   platform,
+  publicationConnectionId,
 }: {
   listing: ApplicationListing;
   platform: StorePlatform;
+  publicationConnectionId: string | null;
 }) {
   const snapshot = listing.snapshots.find((item) => item.platform === platform);
   const proposals = listing.proposals.filter(
@@ -209,6 +219,7 @@ function PlatformListing({
           key={item.id}
           applicationId={listing.id}
           proposal={item}
+          publicationConnectionId={publicationConnectionId}
         />
       ))}
     </section>
@@ -218,9 +229,11 @@ function PlatformListing({
 function ProposalCard({
   applicationId,
   proposal,
+  publicationConnectionId,
 }: {
   applicationId: string;
   proposal: StoreListingProposal;
+  publicationConnectionId: string | null;
 }) {
   const tone: StatusTone = proposal.status === "stale" ? "warning" : "success";
   return (
@@ -236,6 +249,15 @@ function ProposalCard({
           evidenceIds={proposal.evidenceIds}
           opportunityIds={proposal.opportunityIds}
         />
+        {proposal.platform === "apple_app_store" &&
+        proposal.status === "current" &&
+        publicationConnectionId ? (
+          <StoreListingPublicationButton
+            applicationId={applicationId}
+            proposalId={proposal.id}
+            connectionId={publicationConnectionId}
+          />
+        ) : null}
       </article>
     </Card>
   );

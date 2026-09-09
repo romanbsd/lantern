@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AsoConnectInspectionInputSchema,
+  AsoConnectPublicationProposalInputSchema,
   PayloadOperatorCommandSchema,
   asoConnectAccountIdentity,
 } from "../src/index.js";
@@ -40,6 +41,24 @@ describe("ASO Connect contracts", () => {
         },
       }),
     ).toMatchObject({ type: "aso_connect_inspection.queue" });
+    expect(
+      PayloadOperatorCommandSchema.parse({
+        type: "aso_connect_publication.propose",
+        applicationId: "33333333-3333-4333-8333-333333333333",
+        input: {
+          connectionId: "11111111-1111-4111-8111-111111111111",
+          proposalId: "22222222-2222-4222-8222-222222222222",
+          requestId: "aso-connect-publication-1234",
+        },
+      }),
+    ).toMatchObject({ type: "aso_connect_publication.propose" });
+    expect(
+      AsoConnectPublicationProposalInputSchema.parse({
+        connectionId: "11111111-1111-4111-8111-111111111111",
+        proposalId: "22222222-2222-4222-8222-222222222222",
+        requestId: "aso-connect-publication-1234",
+      }).requestId,
+    ).toBe("aso-connect-publication-1234");
   });
 
   it("uses a scoped bundle identity and rejects unversioned input", () => {
