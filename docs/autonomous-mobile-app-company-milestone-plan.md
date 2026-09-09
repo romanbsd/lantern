@@ -1302,6 +1302,18 @@ data and normalize it at the adapter boundary.
 Exit: replay finds the existing edit and partial success never resubmits a
 successful locale. Split providers if needed by the slice envelope.
 
+Delivered in M08-S02a/M08-S02b: the pinned ASO Connect process first supplied
+credential-free validation and scoped current-metadata reads, then an
+application-scoped Apple text publication action. Payload stages the immutable
+current listing proposal and exact diff behind risk-class-2 digest approval.
+The worker rechecks current proposal, content digest, active controls, bundle
+and store IDs, pinned revision, read/write grants, health, and worker-only
+credential; preflights all existing locales; applies only drift; reads back the
+result; and atomically stores publication evidence plus a new canonical
+snapshot. Unsupported/new locales, field clearing, screenshots, and ambiguous
+post-dispatch outcomes fail closed, with the latter entering reconciliation.
+Production App Store mutation proof and Google Play write parity remain open.
+
 ### M08-S03 — Release artifact orchestration
 
 Build: register platform/version/build/checksum/URL/CI provenance/test evidence;

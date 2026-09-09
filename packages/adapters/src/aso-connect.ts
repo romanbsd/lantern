@@ -9,11 +9,17 @@ import {
 } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
   AsoConnectCurrentMetadataResultSchema,
+  AsoConnectPublicationResultSchema,
   AsoConnectValidationResultSchema,
   asoConnectAdapterRevision,
-  type AsoConnectResult,
+  type AsoConnectCurrentMetadataResult,
+  type AsoConnectPublicationResult,
+  type AsoConnectValidationResult,
 } from "@lantern/contracts";
-import type { StoreListingProposal } from "@lantern/contracts";
+import type {
+  StoreListingLocalization,
+  StoreListingProposal,
+} from "@lantern/contracts";
 import type { LanternLogger } from "@lantern/observability";
 import { normalizeError } from "@lantern/observability";
 import { z } from "zod";
@@ -23,6 +29,8 @@ export const MAX_ASO_CONNECT_RESULT_BYTES = 512 * 1_024;
 export const asoConnectAllowedToolNames = [
   "validate_metadata",
   "asc_get_current_metadata",
+  "asc_update_version_localization",
+  "asc_update_app_info_localization",
 ] as const;
 
 const ValidationResponseSchema = z
@@ -76,6 +84,36 @@ const CurrentMetadataResponseSchema = z
   })
   .loose();
 
+const WritableMetadataResponseSchema = CurrentMetadataResponseSchema.extend({
+  app: z
+    .object({
+      id: z.string().min(1),
+      bundleId: z.string(),
+      primaryLocale: z.string().nullish(),
+    })
+    .loose(),
+  liveVersion: z
+    .object({ id: z.string().min(1) })
+    .loose()
+    .nullable(),
+  editableVersion: z
+    .object({ id: z.string().min(1) })
+    .loose()
+    .nullable(),
+  localizationIds: z
+    .object({
+      appInfo: z.string().min(1).nullable(),
+      appInfoId: z.string().min(1).nullable(),
+      liveVersion: z.string().min(1).nullable(),
+      editableVersion: z.string().min(1).nullable(),
+    })
+    .loose(),
+}).loose();
+
+const MutationResponseSchema = z
+  .object({ id: z.string().min(1), locale: z.string().min(2) })
+  .loose();
+
 export class AsoConnectError extends Error {
   override readonly name = "AsoConnectError";
 
@@ -87,7 +125,8 @@ export class AsoConnectError extends Error {
       | "provider"
       | "timeout"
       | "unavailable"
-      | "cleanup_failed",
+      | "cleanup_failed"
+      | "reconciliation_required",
     readonly retryable: boolean,
     options?: ErrorOptions,
   ) {
@@ -128,7 +167,7 @@ export class AsoConnectClient {
 
   async validateProposal(
     proposal: StoreListingProposal,
-  ): Promise<AsoConnectResult> {
+  ): Promise<AsoConnectValidationResult> {
     const startedAt = Date.now();
     const localizations = [];
     for (const localization of proposal.targetContent.localizations) {
@@ -178,7 +217,7 @@ export class AsoConnectClient {
   async getCurrentMetadata(
     bundleId: string,
     locale: string,
-  ): Promise<AsoConnectResult> {
+  ): Promise<AsoConnectCurrentMetadataResult> {
     const startedAt = Date.now();
     const raw = parseProviderResult(
       CurrentMetadataResponseSchema,
@@ -234,6 +273,112 @@ export class AsoConnectClient {
       "ASO Connect metadata read completed",
     );
     return result;
+  }
+
+  async publishProposal(
+    proposal: StoreListingProposal,
+    bundleId: string,
+  ): Promise<AsoConnectPublicationResult> {
+    const startedAt = Date.now();
+    assertSupportedPublicationProposal(proposal);
+    const validation = await this.validateProposal(proposal);
+    if (!validation.valid) {
+      throw new AsoConnectError(
+        "ASO Connect rejected the listing proposal",
+        "provider",
+        false,
+      );
+    }
+
+    const plans: PublicationPlan[] = [];
+    for (const localization of proposal.targetContent.localizations) {
+      const raw = await this.getWritableMetadata(bundleId, localization.locale);
+      plans.push(...publicationPlans(raw, localization, bundleId));
+    }
+
+    let mutationDispatched = false;
+    try {
+      for (const plan of plans) {
+        if (!plan.tool) continue;
+        mutationDispatched = true;
+        parseProviderResult(
+          MutationResponseSchema,
+          await this.callAllowed(plan.tool, plan.arguments),
+        );
+      }
+
+      const resultingMetadata: AsoConnectCurrentMetadataResult[] = [];
+      for (const localization of proposal.targetContent.localizations) {
+        const metadata = await this.getCurrentMetadata(
+          bundleId,
+          localization.locale,
+        );
+        assertPublishedLocalization(
+          localization,
+          metadata,
+          plans.filter((plan) => plan.locale === localization.locale),
+        );
+        resultingMetadata.push(metadata);
+      }
+
+      const result = AsoConnectPublicationResultSchema.parse({
+        provider: "aso-connect",
+        adapterRevision: asoConnectAdapterRevision,
+        observedAt: this.now().toISOString(),
+        kind: "metadata_publication",
+        proposalId: proposal.id,
+        proposalContentSha256: proposal.targetContentSha256,
+        bundleId,
+        operations: plans.map(
+          ({ locale, target, operation, changedFields }) => ({
+            locale,
+            target,
+            operation,
+            changedFields,
+          }),
+        ),
+        resultingMetadata,
+      });
+      this.logger?.info(
+        {
+          eventType: "adapter.aso_connect.publication_completed",
+          proposalId: proposal.id,
+          localizationCount: proposal.targetContent.localizations.length,
+          changedOperationCount: plans.filter(
+            ({ operation }) => operation !== "unchanged",
+          ).length,
+          durationMs: Date.now() - startedAt,
+        },
+        "ASO Connect metadata publication completed",
+      );
+      return result;
+    } catch (error) {
+      if (!mutationDispatched) throw error;
+      throw new AsoConnectError(
+        "ASO Connect publication requires resulting-state reconciliation",
+        "reconciliation_required",
+        false,
+        { cause: error },
+      );
+    }
+  }
+
+  private async getWritableMetadata(
+    bundleId: string,
+    locale: string,
+  ): Promise<WritableMetadataResponse> {
+    const raw = parseProviderResult(
+      WritableMetadataResponseSchema,
+      await this.callAllowed("asc_get_current_metadata", { bundleId, locale }),
+    );
+    if (raw.app.bundleId !== bundleId || raw.requestedLocale !== locale) {
+      throw new AsoConnectError(
+        "ASO Connect returned metadata outside requested scope",
+        "contract",
+        false,
+      );
+    }
+    return raw;
   }
 
   private async callAllowed(
@@ -407,6 +552,252 @@ export function extractAsoConnectToolResult(result: CallToolResult): unknown {
       { cause: error },
     );
   }
+}
+
+type WritableMetadataResponse = z.infer<typeof WritableMetadataResponseSchema>;
+type PublishedField =
+  | "name"
+  | "subtitle"
+  | "keywords"
+  | "description"
+  | "releaseNotes"
+  | "promotionalText";
+type PublicationPlan = {
+  locale: string;
+  target: "app_info" | "version";
+  operation: "updated" | "unchanged";
+  changedFields: PublishedField[];
+  tool:
+    | "asc_update_version_localization"
+    | "asc_update_app_info_localization"
+    | null;
+  arguments: Readonly<Record<string, unknown>>;
+};
+
+const supportedPublicationFields = new Set([
+  "name",
+  "subtitle",
+  "keywords",
+  "fullDescription",
+  "releaseNotes",
+  "promotionalText",
+]);
+
+function assertSupportedPublicationProposal(
+  proposal: StoreListingProposal,
+): void {
+  if (
+    proposal.platform !== "apple_app_store" ||
+    proposal.status !== "current"
+  ) {
+    throw new AsoConnectError(
+      "ASO Connect publication requires a current Apple proposal",
+      "configuration",
+      false,
+    );
+  }
+  for (const entry of proposal.diff) {
+    const parts = entry.path.map(String);
+    if (
+      parts[0] !== "localizations" ||
+      (parts.length > 2 && !supportedPublicationFields.has(parts.at(-1) ?? ""))
+    ) {
+      throw new AsoConnectError(
+        "ASO Connect text publication does not support this proposal diff",
+        "configuration",
+        false,
+      );
+    }
+  }
+}
+
+function publicationPlans(
+  raw: WritableMetadataResponse,
+  target: StoreListingLocalization,
+  bundleId: string,
+): PublicationPlan[] {
+  const current = normalizeCurrent(
+    raw.current,
+    raw.localeStatus.versionLocaleExists,
+    raw.localeStatus.appInfoLocaleExists,
+  );
+  const appInfoFields = changedNullableFields(target, current, [
+    "name",
+    "subtitle",
+  ]);
+  if (
+    appInfoFields.length > 0 &&
+    (!raw.localeStatus.appInfoLocaleExists || !raw.localizationIds.appInfo)
+  ) {
+    throw new AsoConnectError(
+      `ASO Connect cannot update missing app-info locale ${target.locale}`,
+      "configuration",
+      false,
+    );
+  }
+
+  const actualVersion =
+    raw.localeStatus.editableLocaleExists && raw.editable
+      ? normalizeEditable(raw.editable)
+      : {
+          keywords: current.keywords,
+          description: current.description,
+          releaseNotes: current.releaseNotes,
+          promotionalText: current.promotionalText,
+          supportUrl: current.supportUrl,
+          marketingUrl: current.marketingUrl,
+        };
+  const desiredVersion = {
+    keywords: target.keywords,
+    description: target.fullDescription,
+    releaseNotes: target.releaseNotes,
+    promotionalText: target.promotionalText,
+  };
+  const versionFields = changedVersionFields(desiredVersion, actualVersion);
+  if (
+    versionFields.length > 0 &&
+    (!raw.editableVersion ||
+      !raw.localeStatus.editableLocaleExists ||
+      !raw.localizationIds.editableVersion)
+  ) {
+    throw new AsoConnectError(
+      `ASO Connect cannot update ${target.locale} without an editable version localization`,
+      "configuration",
+      false,
+    );
+  }
+
+  const appInfoArguments: Record<string, unknown> = {
+    localizationId: raw.localizationIds.appInfo,
+    bundleId,
+    source: "lantern",
+  };
+  for (const field of appInfoFields) {
+    appInfoArguments[field] = target[field];
+  }
+
+  const versionArguments: Record<string, unknown> = {
+    localizationId: raw.localizationIds.editableVersion,
+    bundleId,
+    source: "lantern",
+  };
+  for (const field of versionFields) {
+    const providerField = field === "releaseNotes" ? "whatsNew" : field;
+    versionArguments[providerField] = desiredVersion[field];
+  }
+
+  return [
+    {
+      locale: target.locale,
+      target: "app_info",
+      operation: appInfoFields.length > 0 ? "updated" : "unchanged",
+      changedFields: appInfoFields,
+      tool:
+        appInfoFields.length > 0 ? "asc_update_app_info_localization" : null,
+      arguments: appInfoArguments,
+    },
+    {
+      locale: target.locale,
+      target: "version",
+      operation: versionFields.length > 0 ? "updated" : "unchanged",
+      changedFields: versionFields,
+      tool: versionFields.length > 0 ? "asc_update_version_localization" : null,
+      arguments: versionArguments,
+    },
+  ];
+}
+
+function changedNullableFields(
+  desired: StoreListingLocalization,
+  actual: ReturnType<typeof normalizeCurrent>,
+  fields: readonly ("name" | "subtitle")[],
+): ("name" | "subtitle")[] {
+  const changed: ("name" | "subtitle")[] = [];
+  for (const field of fields) {
+    if (desired[field] === actual[field]) continue;
+    if (desired[field] === null) unsupportedClear(field);
+    changed.push(field);
+  }
+  return changed;
+}
+
+type VersionMetadata = {
+  keywords: string[];
+  description: string | null;
+  releaseNotes: string | null;
+  promotionalText: string | null;
+};
+
+function changedVersionFields(
+  desired: VersionMetadata,
+  actual: VersionMetadata,
+): Exclude<PublishedField, "name" | "subtitle">[] {
+  const fields = [
+    "keywords",
+    "description",
+    "releaseNotes",
+    "promotionalText",
+  ] as const;
+  const changed: Exclude<PublishedField, "name" | "subtitle">[] = [];
+  for (const field of fields) {
+    const equal =
+      field === "keywords"
+        ? desired.keywords.join(",") === actual.keywords.join(",")
+        : desired[field] === actual[field];
+    if (equal) continue;
+    if (field !== "keywords" && desired[field] === null) {
+      unsupportedClear(field);
+    }
+    changed.push(field);
+  }
+  return changed;
+}
+
+function unsupportedClear(field: string): never {
+  throw new AsoConnectError(
+    `ASO Connect publication cannot clear ${field}`,
+    "configuration",
+    false,
+  );
+}
+
+function assertPublishedLocalization(
+  desired: StoreListingLocalization,
+  metadata: AsoConnectCurrentMetadataResult,
+  plans: readonly PublicationPlan[],
+): void {
+  const current = metadata.current;
+  const version = metadata.editable ?? current;
+  for (const plan of plans) {
+    if (plan.operation === "unchanged") continue;
+    for (const field of plan.changedFields) {
+      const actual =
+        field === "name" || field === "subtitle"
+          ? current?.[field]
+          : version?.[field];
+      const expected = desiredPublishedValue(desired, field);
+      const equal =
+        field === "keywords"
+          ? Array.isArray(actual) &&
+            actual.join(",") === desired.keywords.join(",")
+          : actual === expected;
+      if (!equal) {
+        throw new AsoConnectError(
+          `ASO Connect readback did not confirm ${desired.locale} ${field}`,
+          "reconciliation_required",
+          false,
+        );
+      }
+    }
+  }
+}
+
+function desiredPublishedValue(
+  desired: StoreListingLocalization,
+  field: PublishedField,
+): string | string[] | null {
+  if (field === "description") return desired.fullDescription;
+  return desired[field];
 }
 
 function countPrefix(value: string): number {

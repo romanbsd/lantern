@@ -71,7 +71,9 @@ import {
   AsoConnectAccountIdentitySchema,
   asoConnectCapability,
   asoConnectMetadataReadScope,
+  asoConnectMetadataWriteScope,
   asoConnectProvider,
+  asoConnectPublicationCapability,
   asoConnectValidationScope,
 } from "@lantern/contracts";
 import {
@@ -408,11 +410,20 @@ export function createAsoConnectIntegrationHealthChecker(dependencies: {
       !AsoConnectAccountIdentitySchema.safeParse(connection.accountIdentity)
         .success ||
       connection.manifestRevision !== asoConnectAdapterRevision ||
-      !connection.capabilities.includes(asoConnectCapability)
+      (!connection.capabilities.includes(asoConnectCapability) &&
+        !connection.capabilities.includes(asoConnectPublicationCapability))
     ) {
       throw new IntegrationHealthCheckError("configuration");
     }
     if (!connection.grantedScopes.includes(asoConnectValidationScope)) {
+      throw new IntegrationHealthCheckError("authorization_scope");
+    }
+    if (
+      connection.capabilities.includes(asoConnectPublicationCapability) &&
+      (!connection.grantedScopes.includes(asoConnectMetadataReadScope) ||
+        !connection.grantedScopes.includes(asoConnectMetadataWriteScope) ||
+        !connection.secretRef)
+    ) {
       throw new IntegrationHealthCheckError("authorization_scope");
     }
     const needsCredentials = connection.grantedScopes.includes(

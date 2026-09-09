@@ -19,7 +19,10 @@ import {
   asoConnectAccountIdentity,
   asoConnectAdapterRevision,
   asoConnectCapability,
+  asoConnectMetadataReadScope,
+  asoConnectMetadataWriteScope,
   asoConnectProvider,
+  asoConnectPublicationCapability,
   asoConnectValidationScope,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
@@ -869,15 +872,19 @@ function integrationProviderDefaults(
     };
   if (provider === asoConnectProvider)
     return {
-      displayName: "ASO Connect validation",
+      displayName: "ASO Connect App Store publishing",
       accountIdentity: setup.configuration.packageIdentifiers.iosBundleId
         ? asoConnectAccountIdentity(
             setup.configuration.packageIdentifiers.iosBundleId,
           )
         : "bundleIds/",
-      secretRef: "",
-      capabilities: [asoConnectCapability],
-      grantedScopes: [asoConnectValidationScope],
+      secretRef: "LANTERN_APP_STORE_CONNECT_API_KEY_JSON",
+      capabilities: [asoConnectCapability, asoConnectPublicationCapability],
+      grantedScopes: [
+        asoConnectValidationScope,
+        asoConnectMetadataReadScope,
+        asoConnectMetadataWriteScope,
+      ],
       applicationOnly: true,
       manifestRevision: asoConnectAdapterRevision,
     };

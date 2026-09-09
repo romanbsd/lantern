@@ -5,6 +5,7 @@ import {
   ApplicationIdSchema,
   MoneyMicrosSchema,
   ProductFeedbackSchema,
+  type StoreListingProposal,
   type OperatorApplication,
 } from "@lantern/contracts";
 import type {
@@ -15,7 +16,12 @@ import type {
   OpportunityPlanningStore,
   ProductFeedbackStore,
 } from "@lantern/db";
-import type { IntegrationConnection, Run } from "@lantern/company-model";
+import { canonicalSha256 } from "@lantern/db";
+import type {
+  ExternalAction,
+  IntegrationConnection,
+  Run,
+} from "@lantern/company-model";
 import type { AuditStore } from "@lantern/observability";
 import { createApp } from "../src/app.js";
 import type {
@@ -110,7 +116,11 @@ function stores() {
     list: async () => [],
     resolve: resolveAssetApproval,
   };
+  const proposeExternalAction = vi.fn(
+    async (action: ExternalAction): Promise<ExternalAction> => action,
+  );
   const externalActions: ExternalActionCommandStore = {
+    propose: proposeExternalAction,
     list: async () => [],
     pendingApprovals: async () => [],
     resolve: vi.fn(
@@ -169,6 +179,48 @@ function stores() {
     capability: "integration.health.check",
   } as Run;
   const createRun = vi.fn(async () => queuedRun);
+  const listingTargetContent: StoreListingProposal["targetContent"] = {
+    defaultLocale: "en-US",
+    localizations: [
+      {
+        locale: "en-US",
+        name: "Spore",
+        subtitle: "Mindful microdosing",
+        shortDescription: null,
+        fullDescription: "Private reflection.",
+        promotionalText: null,
+        keywords: ["microdose", "journal"],
+        releaseNotes: null,
+      },
+    ],
+    screenshots: [],
+    rating: null,
+    reviews: [],
+  };
+  const listingProposal: StoreListingProposal = {
+    id: "44444444-4444-4444-8444-444444444444",
+    applicationId,
+    platform: "apple_app_store",
+    externalAppId: "123456789",
+    baseSnapshotId: "45454545-4545-4454-8454-454545454545",
+    baseRevisionSha256: "a".repeat(64),
+    targetContent: listingTargetContent,
+    targetContentSha256: canonicalSha256(listingTargetContent),
+    diff: [
+      {
+        type: "CHANGE",
+        path: ["localizations", 0, "subtitle"],
+        oldValue: "Journal",
+        value: "Mindful microdosing",
+      },
+    ],
+    evidenceIds: ["46464646-4646-4464-8464-464646464646"],
+    opportunityIds: [],
+    status: "current",
+    createdBy: "operator",
+    createdAt: "2026-09-09T12:00:00Z",
+  };
+  const requireCurrentProposal = vi.fn(async () => listingProposal);
   const requestPrivacyAction: CustomerVoicePrivacyCommands["requestPrivacyAction"] =
     vi.fn(
       async (
@@ -294,6 +346,7 @@ function stores() {
     applications,
     assetApprovals,
     externalActions,
+    proposeExternalAction,
     create,
     updateControls,
     updateBudgetLimit,
@@ -304,6 +357,8 @@ function stores() {
     updateIntegrationConnection,
     setIntegrationConnectionEnabled,
     createRun,
+    listingProposal,
+    requireCurrentProposal,
     requestPrivacyAction,
     opportunityPlanning,
     configurePolicy,
@@ -342,6 +397,9 @@ function application(options: {
       },
       opportunityPlanningStore: options.stores.opportunityPlanning,
       productFeedbackStore: options.stores.productFeedback,
+      storeListingStore: {
+        requireCurrentProposal: options.stores.requireCurrentProposal,
+      } as never,
       sessionResolver: async () => null,
       trustedOrigins: ["https://trusted.example"],
       audit,
@@ -1292,6 +1350,104 @@ describe("Payload command boundary", () => {
       });
     expect(refused.status).toBe(409);
     expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("stages the exact current Apple proposal behind a digest-bound approval", async () => {
+    const state = stores();
+    state.applications.list = async () => [
+      {
+        ...operatorApplication(),
+        status: "active",
+        controls: {
+          modelActionsEnabled: true,
+          externalActionsEnabled: true,
+          publishingEnabled: true,
+        },
+      },
+    ];
+    const connection: IntegrationConnection = {
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "aso-connect",
+      displayName: "Spore ASO Connect",
+      capabilities: [
+        "aso.listing.inspect.aso_connect",
+        "aso.listing.publish.aso_connect",
+      ],
+      grantedScopes: [
+        "aso_connect.metadata.validate",
+        "appstoreconnect.app_metadata.read",
+        "appstoreconnect.app_metadata.write",
+      ],
+      accountIdentity: "bundleIds/com.example.spore",
+      scope: "application",
+      applicationId,
+      secretRef: "LANTERN_APP_STORE_CONNECT_API_KEY_JSON",
+      manifestRevision: "aso-connect@7ecb8d977694e71e9cbd548415e78cf89307a946",
+      enabled: true,
+      health: { status: "healthy", code: null, message: null, retryAt: null },
+    };
+    state.integrationConnections.get = async () => connection;
+    const { app, record } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      proposalId: state.listingProposal.id,
+      requestId: "aso-connect-publication-2026-09-09",
+    };
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "aso_connect_publication.propose",
+          applicationId,
+          input,
+        },
+      });
+
+    expect(response.status).toBe(200);
+    expect(state.proposeExternalAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        capability: "aso.listing.publish.aso_connect",
+        riskClass: 2,
+        status: "pending_approval",
+        approvalId: expect.any(String),
+        idempotencyKey: `aso-connect-publication:${connection.id}:${input.requestId}`,
+        request: expect.objectContaining({
+          connectionId: integrationConnectionId,
+          bundleId: "com.example.spore",
+          proposal: state.listingProposal,
+          previewDiff: state.listingProposal.diff,
+        }),
+      }),
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "aso_connect.publication_proposed",
+        metadata: expect.objectContaining({
+          proposalId: state.listingProposal.id,
+          requestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+        }),
+      }),
+    );
+
+    state.applications.list = async () => [operatorApplication()];
+    const refused = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "aso_connect_publication.propose",
+          applicationId,
+          input: { ...input, requestId: "disabled-publication-request" },
+        },
+      });
+    expect(refused.status).toBe(409);
+    expect(state.proposeExternalAction).toHaveBeenCalledTimes(1);
   });
 
   it("queues customer voice only for an exactly scoped Google Play connection", async () => {

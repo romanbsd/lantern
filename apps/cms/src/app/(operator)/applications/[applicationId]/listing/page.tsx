@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { OperatorListing } from "../../../../../components/OperatorListing";
 import { requireOperatorUser } from "../../../../../operator-auth";
 import { getLanternDashboardStore } from "../../../../../lantern-dashboard-store";
+import { asoConnectProvider } from "@lantern/contracts";
 
 export default async function ListingPage({
   params,
@@ -10,8 +11,23 @@ export default async function ListingPage({
 }) {
   const { applicationId } = await params;
   await requireOperatorUser(`/applications/${applicationId}/listing`);
-  const listing =
-    await getLanternDashboardStore().applicationListing(applicationId);
-  if (!listing) notFound();
-  return <OperatorListing listing={listing} />;
+  const dashboard = getLanternDashboardStore();
+  const [listing, setup] = await Promise.all([
+    dashboard.applicationListing(applicationId),
+    dashboard.applicationSetup(applicationId),
+  ]);
+  if (!listing || !setup) notFound();
+  const publicationConnection = setup.integrationConnections.find(
+    (connection) =>
+      connection.provider === asoConnectProvider &&
+      connection.enabled &&
+      connection.healthStatus === "healthy" &&
+      connection.secretRef !== null,
+  );
+  return (
+    <OperatorListing
+      listing={listing}
+      publicationConnectionId={publicationConnection?.id ?? null}
+    />
+  );
 }

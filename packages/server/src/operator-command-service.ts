@@ -1,6 +1,7 @@
 import {
   CompanySchemaId,
   companySchemaDocument,
+  parseCompanyDefinition,
   type ExternalAction,
   type IntegrationConnection,
   type Run,
@@ -60,10 +61,15 @@ import {
   appMarketReadScope,
   type AsoConnectInspectionInput,
   AsoConnectInspectionInputSchema,
+  type AsoConnectPublicationProposalInput,
+  AsoConnectPublicationActionRequestSchema,
+  AsoConnectPublicationProposalInputSchema,
   asoConnectAccountIdentity,
   asoConnectAdapterRevision,
   asoConnectCapability,
   asoConnectMetadataReadScope,
+  asoConnectMetadataWriteScope,
+  asoConnectPublicationCapability,
   asoConnectProvider,
   asoConnectValidationScope,
   customerVoiceFeedProvider,
@@ -145,6 +151,8 @@ import {
   type OpportunityPlanningStore,
   type CampaignStore,
   type ProductFeedbackStore,
+  canonicalSha256,
+  type StoreListingStore,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
@@ -172,6 +180,10 @@ import {
 } from "./app-market-scan-plan.js";
 
 export interface ExternalActionCommandStore {
+  propose(
+    action: ExternalAction,
+    notBefore?: string | null,
+  ): Promise<ExternalAction>;
   list(applicationId: string): Promise<readonly ExternalAction[]>;
   pendingApprovals(
     applicationId: string,
@@ -221,6 +233,10 @@ export class OperatorCommandService {
     >,
     private readonly eveFleet?: EveFleetService,
     private readonly productFeedback?: ProductFeedbackStore,
+    private readonly storeListings?: Pick<
+      StoreListingStore,
+      "requireCurrentProposal"
+    >,
   ) {}
 
   async execute(
@@ -376,6 +392,12 @@ export class OperatorCommandService {
         );
       case "aso_connect_inspection.queue":
         return this.queueAsoConnectInspection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "aso_connect_publication.propose":
+        return this.proposeAsoConnectPublication(
           command.applicationId,
           command.input,
           actorId,
@@ -1916,6 +1938,119 @@ export class OperatorCommandService {
       },
     });
     return run;
+  }
+
+  async proposeAsoConnectPublication(
+    rawApplicationId: string,
+    rawInput: AsoConnectPublicationProposalInput,
+    actorId: string,
+  ): Promise<ExternalAction> {
+    if (!this.storeListings) {
+      throw new Error("Store listing publication is unavailable");
+    }
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const input = AsoConnectPublicationProposalInputSchema.parse(rawInput);
+    const [application, connection, proposal, companyId] = await Promise.all([
+      this.requireApplication(applicationId),
+      this.integrationStore().get(applicationId, input.connectionId),
+      this.storeListings.requireCurrentProposal(
+        applicationId,
+        input.proposalId,
+      ),
+      this.applications.companyId(applicationId),
+    ]);
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    }
+    const bundleId = application.configuration.packageIdentifiers.iosBundleId;
+    const appleAppId = application.configuration.stores.appleAppId;
+    if (
+      application.status !== "active" ||
+      !application.controls.externalActionsEnabled ||
+      !application.controls.publishingEnabled ||
+      !bundleId ||
+      !appleAppId ||
+      proposal.platform !== "apple_app_store" ||
+      proposal.applicationId !== applicationId ||
+      proposal.externalAppId !== appleAppId ||
+      canonicalSha256(proposal.targetContent) !==
+        proposal.targetContentSha256 ||
+      connection.provider !== asoConnectProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !companyId ||
+      connection.companyId !== companyId ||
+      !connection.enabled ||
+      connection.health.status !== "healthy" ||
+      !connection.secretRef ||
+      connection.accountIdentity !== asoConnectAccountIdentity(bundleId) ||
+      connection.manifestRevision !== asoConnectAdapterRevision ||
+      !connection.capabilities.includes(asoConnectPublicationCapability) ||
+      !connection.grantedScopes.includes(asoConnectValidationScope) ||
+      !connection.grantedScopes.includes(asoConnectMetadataReadScope) ||
+      !connection.grantedScopes.includes(asoConnectMetadataWriteScope)
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection cannot publish application-scoped App Store metadata",
+      );
+    }
+
+    const request = AsoConnectPublicationActionRequestSchema.parse({
+      connectionId: connection.id,
+      bundleId,
+      proposal,
+      previewDiff: proposal.diff,
+    });
+    const requestSha256 = canonicalSha256(request);
+    const now = new Date().toISOString();
+    const action = parseCompanyDefinition<ExternalAction>("ExternalAction", {
+      id: randomUUID(),
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId: connection.companyId,
+      applicationId,
+      createdAt: now,
+      createdBy: { kind: "human", id: actorId },
+      traceId: randomUUID(),
+      causationId: proposal.id,
+      correlationId: proposal.id,
+      provenance: [
+        {
+          kind: "human",
+          source: "payload-dashboard",
+          observedAt: now,
+          contentSha256: requestSha256,
+        },
+      ],
+      runId: null,
+      capability: asoConnectPublicationCapability,
+      riskClass: 2,
+      status: "pending_approval",
+      request,
+      requestSha256,
+      idempotencyKey: `aso-connect-publication:${connection.id}:${input.requestId}`,
+      approvalId: randomUUID(),
+      providerReference: null,
+    });
+    const stored = await this.externalActions.propose(action);
+    await this.audit({
+      eventType: "aso_connect.publication_proposed",
+      message: "ASO Connect metadata publication proposed",
+      companyId: connection.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        actionId: stored.id,
+        approvalId: stored.approvalId,
+        connectionId: connection.id,
+        proposalId: proposal.id,
+        proposalContentSha256: proposal.targetContentSha256,
+        requestSha256: stored.requestSha256,
+      },
+    });
+    return stored;
   }
 
   private async requireAuthorizedAppMarketConnection(

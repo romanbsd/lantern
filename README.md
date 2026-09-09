@@ -220,14 +220,24 @@ an application-scoped `app-market-mcp` connection with account identity
 runs one harmless public market-map query and prints only a response digest.
 
 ASO Connect is pinned as the separate AGPL-3.0 `vendor/aso-connect` subprocess.
-Lantern exposes only `validate_metadata` and `asc_get_current_metadata`; the
-upstream mutation tools and SQLite history are not Lantern authorities. Create
+Lantern exposes only reviewed read/validation and existing-localization update
+tools; upstream SQLite history is not a Lantern authority. Read-only setups use
 an application-scoped `aso-connect` connection with account identity
 `bundleIds/<ios bundle id>`, capability `aso.listing.inspect.aso_connect`,
 validation scope `aso_connect.metadata.validate`, and manifest revision
 `aso-connect@7ecb8d977694e71e9cbd548415e78cf89307a946`. Validation needs no
 secret. Add `appstoreconnect.app_metadata.read` and a worker-only API-key JSON
 secret reference only when current-metadata reads are needed.
+
+For approval-gated publishing, also grant capability
+`aso.listing.publish.aso_connect` and scope
+`appstoreconnect.app_metadata.write`. The listing dashboard stages the exact
+current proposal and diff in the external-action ledger; the approvals inbox
+binds approval to its SHA-256 digest. The worker preflights every locale before
+the first write, skips fields already at the approved value, and records
+readback evidence plus a new canonical listing snapshot. New locale creation,
+metadata clearing, screenshots, and submission for review remain disabled
+until their exact provider behavior has a separate bounded adapter.
 
 The pinned upstream revision still locks `better-sqlite3` 12.9.0, whose engine
 range stops at Node 25. Lantern's build helper replaces only that native package
