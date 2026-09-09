@@ -36,6 +36,11 @@ const integrationConnectionId = "e1111111-1111-4111-8111-111111111111";
 const opportunityId = "f1111111-1111-4111-8111-111111111111";
 const configuration = ApplicationConfigurationSchema.parse({
   productSummary: "A configurable application.",
+  packageIdentifiers: {
+    iosBundleId: "com.example.spore",
+    androidPackageName: null,
+  },
+  stores: { appleAppId: "123456789", googlePlayPackage: null },
 });
 
 function operatorApplication(): OperatorApplication {
@@ -1222,6 +1227,68 @@ describe("Payload command boundary", () => {
           applicationId,
           input,
         },
+      });
+    expect(refused.status).toBe(409);
+    expect(state.createRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("queues ASO Connect validation with a stable operator idempotency key", async () => {
+    const state = stores();
+    state.applications.list = async () => [operatorApplication()];
+    const connection: IntegrationConnection = {
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "aso-connect",
+      displayName: "Spore ASO Connect",
+      capabilities: ["aso.listing.inspect.aso_connect"],
+      grantedScopes: ["aso_connect.metadata.validate"],
+      accountIdentity: "bundleIds/com.example.spore",
+      scope: "application",
+      applicationId,
+      secretRef: null,
+      manifestRevision: "aso-connect@7ecb8d977694e71e9cbd548415e78cf89307a946",
+      enabled: true,
+      health: { status: "healthy", code: null, message: null, retryAt: null },
+    };
+    state.integrationConnections.get = async () => connection;
+    const { app } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      idempotencyKey: "aso-connect-validation-2026-09-09",
+      operation: {
+        kind: "validate_proposal",
+        proposalId: "44444444-4444-4444-8444-444444444444",
+      },
+    };
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: { type: "aso_connect_inspection.queue", applicationId, input },
+      });
+
+    expect(response.status).toBe(200);
+    expect(state.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: "aso-release-manager",
+        capability: "aso.listing.inspect.aso_connect",
+        idempotencyKey: `aso-connect:${applicationId}:${input.idempotencyKey}`,
+        input: expect.objectContaining(input),
+      }),
+    );
+
+    state.integrationConnections.get = async () => ({
+      ...connection,
+      manifestRevision: "main",
+    });
+    const refused = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: { type: "aso_connect_inspection.queue", applicationId, input },
       });
     expect(refused.status).toBe(409);
     expect(state.createRun).toHaveBeenCalledTimes(1);

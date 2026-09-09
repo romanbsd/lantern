@@ -31,6 +31,8 @@ import {
   AppTweakError,
   AppMarketMcpError,
   withStdioAppMarketMcp,
+  AsoConnectError,
+  withStdioAsoConnect,
 } from "@lantern/adapters";
 import type { IntegrationConnection } from "@lantern/company-model";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
@@ -65,6 +67,12 @@ import {
   appMarketCollectionCapability,
   appMarketProvider,
   appMarketReadScope,
+  asoConnectAdapterRevision,
+  AsoConnectAccountIdentitySchema,
+  asoConnectCapability,
+  asoConnectMetadataReadScope,
+  asoConnectProvider,
+  asoConnectValidationScope,
 } from "@lantern/contracts";
 import {
   PostgresIntegrationConnectionStore,
@@ -221,6 +229,9 @@ export function registerIntegrationHealthCapabilities(
   appTweakTimeoutMs: number,
   appMarketMcpCommand: string | undefined,
   appMarketMcpTimeoutMs: number,
+  asoConnectCommand: string | undefined,
+  asoConnectNodeCommand: string | undefined,
+  asoConnectTimeoutMs: number,
   googlePlayTimeoutMs: number,
   googlePlayExportTimeoutMs: number,
   logger: LanternLogger,
@@ -292,6 +303,16 @@ export function registerIntegrationHealthCapabilities(
     createAppMarketIntegrationHealthChecker({
       ...(appMarketMcpCommand ? { command: appMarketMcpCommand } : {}),
       timeoutMs: appMarketMcpTimeoutMs,
+      logger,
+    }),
+  );
+  registry.register(
+    asoConnectProvider,
+    createAsoConnectIntegrationHealthChecker({
+      environment,
+      ...(asoConnectCommand ? { command: asoConnectCommand } : {}),
+      ...(asoConnectNodeCommand ? { nodeCommand: asoConnectNodeCommand } : {}),
+      timeoutMs: asoConnectTimeoutMs,
       logger,
     }),
   );
@@ -368,6 +389,76 @@ export function createAppMarketIntegrationHealthChecker(dependencies: {
       if (!(error instanceof AppMarketMcpError)) throw error;
       const kind = error.retryable ? "outage" : "configuration";
       throw new IntegrationHealthCheckError(kind, null, { cause: error });
+    }
+  };
+}
+
+export function createAsoConnectIntegrationHealthChecker(dependencies: {
+  environment: NodeJS.ProcessEnv;
+  command?: string;
+  nodeCommand?: string;
+  timeoutMs: number;
+  logger?: LanternLogger;
+}): IntegrationHealthChecker {
+  return async (connection, applicationId) => {
+    if (
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      connection.provider !== asoConnectProvider ||
+      !AsoConnectAccountIdentitySchema.safeParse(connection.accountIdentity)
+        .success ||
+      connection.manifestRevision !== asoConnectAdapterRevision ||
+      !connection.capabilities.includes(asoConnectCapability)
+    ) {
+      throw new IntegrationHealthCheckError("configuration");
+    }
+    if (!connection.grantedScopes.includes(asoConnectValidationScope)) {
+      throw new IntegrationHealthCheckError("authorization_scope");
+    }
+    const needsCredentials = connection.grantedScopes.includes(
+      asoConnectMetadataReadScope,
+    );
+    if (
+      needsCredentials !== Boolean(connection.secretRef) ||
+      !dependencies.command
+    ) {
+      throw new IntegrationHealthCheckError("configuration");
+    }
+    let secretJson: string | undefined;
+    if (connection.secretRef) {
+      try {
+        secretJson = resolveSecret(dependencies.environment, {
+          name: connection.secretRef,
+        }).reveal();
+      } catch (error) {
+        if (error instanceof SecretResolutionError) {
+          throw new IntegrationHealthCheckError("configuration", null, {
+            cause: error,
+          });
+        }
+        throw error;
+      }
+    }
+    try {
+      await withStdioAsoConnect(
+        {
+          command: dependencies.command,
+          timeoutMs: dependencies.timeoutMs,
+          ...(secretJson ? { secretJson } : {}),
+          ...(dependencies.nodeCommand
+            ? { nodeCommand: dependencies.nodeCommand }
+            : {}),
+          ...(dependencies.logger ? { logger: dependencies.logger } : {}),
+        },
+        async (client) => client.verify(),
+      );
+    } catch (error) {
+      if (!(error instanceof AsoConnectError)) throw error;
+      throw new IntegrationHealthCheckError(
+        error.retryable ? "outage" : "configuration",
+        null,
+        { cause: error },
+      );
     }
   };
 }

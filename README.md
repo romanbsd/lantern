@@ -218,6 +218,24 @@ an application-scoped `app-market-mcp` connection with account identity
 `app_market.public.read`, no `secretRef`, and manifest revision
 `app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c`. The smoke test
 runs one harmless public market-map query and prints only a response digest.
+
+ASO Connect is pinned as the separate AGPL-3.0 `vendor/aso-connect` subprocess.
+Lantern exposes only `validate_metadata` and `asc_get_current_metadata`; the
+upstream mutation tools and SQLite history are not Lantern authorities. Create
+an application-scoped `aso-connect` connection with account identity
+`bundleIds/<ios bundle id>`, capability `aso.listing.inspect.aso_connect`,
+validation scope `aso_connect.metadata.validate`, and manifest revision
+`aso-connect@7ecb8d977694e71e9cbd548415e78cf89307a946`. Validation needs no
+secret. Add `appstoreconnect.app_metadata.read` and a worker-only API-key JSON
+secret reference only when current-metadata reads are needed.
+
+The pinned upstream revision still locks `better-sqlite3` 12.9.0, whose engine
+range stops at Node 25. Lantern's build helper replaces only that native package
+with pinned `better-sqlite3` 13.0.3, which supports Node 22 and newer. The
+adapter therefore runs on Lantern's normal Node 26 runtime in Docker and native
+Linux; no second Node installation is required.
+Run `./scripts/aso-connect-smoke.mjs` to exercise the credential-free validation
+tool. The script prints only the normalized result kind, validity, and digest.
 The worker permits only `edits_insert`, `edits_details_get`,
 `edits_listings_list`, and `edits_delete`: it creates an expiring read session,
 normalizes textual localizations, deletes the edit without validating or

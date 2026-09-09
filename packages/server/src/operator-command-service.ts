@@ -58,6 +58,14 @@ import {
   appMarketCollectionCapability,
   appMarketProvider,
   appMarketReadScope,
+  type AsoConnectInspectionInput,
+  AsoConnectInspectionInputSchema,
+  asoConnectAccountIdentity,
+  asoConnectAdapterRevision,
+  asoConnectCapability,
+  asoConnectMetadataReadScope,
+  asoConnectProvider,
+  asoConnectValidationScope,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
   chatwootConversationsReadScope,
@@ -362,6 +370,12 @@ export class OperatorCommandService {
         );
       case "app_market_collection.queue":
         return this.queueAppMarketCollection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "aso_connect_inspection.queue":
+        return this.queueAsoConnectInspection(
           command.applicationId,
           command.input,
           actorId,
@@ -1831,6 +1845,74 @@ export class OperatorCommandService {
         operation: input.operation.kind,
         country: input.country,
         adapterRevision: appMarketAdapterRevision,
+      },
+    });
+    return run;
+  }
+
+  async queueAsoConnectInspection(
+    rawApplicationId: string,
+    rawInput: AsoConnectInspectionInput,
+    actorId: string,
+  ): Promise<Run> {
+    if (!this.runControl) throw new Error("ASO Connect inspection unavailable");
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const input = AsoConnectInspectionInputSchema.parse(rawInput);
+    const [application, connection] = await Promise.all([
+      this.requireApplication(applicationId),
+      this.integrationStore().get(applicationId, input.connectionId),
+    ]);
+    if (!connection)
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    const bundleId = application.configuration.packageIdentifiers.iosBundleId;
+    const requiredScope =
+      input.operation.kind === "validate_proposal"
+        ? asoConnectValidationScope
+        : asoConnectMetadataReadScope;
+    if (
+      !bundleId ||
+      connection.provider !== asoConnectProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !connection.enabled ||
+      connection.accountIdentity !== asoConnectAccountIdentity(bundleId) ||
+      connection.manifestRevision !== asoConnectAdapterRevision ||
+      !connection.capabilities.includes(asoConnectCapability) ||
+      !connection.grantedScopes.includes(requiredScope) ||
+      (input.operation.kind === "current_metadata" && !connection.secretRef)
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection cannot perform application-scoped ASO Connect inspection",
+      );
+    }
+    const run = await this.runControl.create({
+      applicationId,
+      companyId: connection.companyId,
+      role: "aso-release-manager",
+      capability: asoConnectCapability,
+      input,
+      recipient: "worker",
+      idempotencyKey: `aso-connect:${applicationId}:${input.idempotencyKey}`,
+      requestedBy: { kind: "human", id: actorId },
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+      parentRunId: null,
+      deadline: null,
+    });
+    await this.audit({
+      eventType: "aso_connect.inspection_queued",
+      message: "ASO Connect inspection queued",
+      companyId: connection.companyId,
+      applicationId,
+      runId: run.id,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        connectionId: connection.id,
+        operation: input.operation.kind,
+        accountIdentity: connection.accountIdentity,
+        manifestRevision: connection.manifestRevision,
       },
     });
     return run;
