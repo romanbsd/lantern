@@ -1450,6 +1450,147 @@ describe("Payload command boundary", () => {
     expect(state.proposeExternalAction).toHaveBeenCalledTimes(1);
   });
 
+  it("stages the exact current Google Play proposal behind digest-bound approval", async () => {
+    const state = stores();
+    const packageName = "com.example.spore";
+    const targetContent: StoreListingProposal["targetContent"] = {
+      ...state.listingProposal.targetContent,
+      localizations: [
+        {
+          locale: "en-US",
+          name: "Spore",
+          subtitle: null,
+          shortDescription: "A private microdosing journal",
+          fullDescription: "Private reflection.",
+          promotionalText: null,
+          keywords: [],
+          releaseNotes: null,
+        },
+      ],
+    };
+    const googleProposal: StoreListingProposal = {
+      ...state.listingProposal,
+      platform: "google_play",
+      externalAppId: packageName,
+      targetContent,
+      targetContentSha256: canonicalSha256(targetContent),
+      diff: [
+        {
+          type: "CHANGE",
+          path: ["localizations", 0, "shortDescription"],
+          oldValue: "A journal",
+          value: "A private microdosing journal",
+        },
+      ],
+    };
+    state.requireCurrentProposal.mockResolvedValue(googleProposal);
+    state.applications.list = async () => [
+      {
+        ...operatorApplication(),
+        status: "active",
+        controls: {
+          modelActionsEnabled: true,
+          externalActionsEnabled: true,
+          publishingEnabled: true,
+        },
+        configuration: ApplicationConfigurationSchema.parse({
+          productSummary: "A configurable application.",
+          packageIdentifiers: {
+            iosBundleId: null,
+            androidPackageName: packageName,
+          },
+          stores: { appleAppId: null, googlePlayPackage: packageName },
+        }),
+      },
+    ];
+    const connection: IntegrationConnection = {
+      ...(await state.integrationConnections.list(applicationId))[0]!,
+      provider: "google-play-mcp",
+      displayName: "Spore Google Play MCP",
+      capabilities: [
+        "store_listing.collect.google_play_mcp",
+        "store_listing.publish.google_play",
+      ],
+      grantedScopes: [
+        "https://www.googleapis.com/auth/androidpublisher",
+        "googleplay.edits.listings.write",
+        "googleplay.edits.commit",
+      ],
+      accountIdentity: `applications/${packageName}`,
+      scope: "application",
+      applicationId,
+      secretRef: "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON",
+      manifestRevision:
+        "mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779",
+      enabled: true,
+      health: { status: "healthy", code: null, message: null, retryAt: null },
+    };
+    state.integrationConnections.get = async () => connection;
+    const { app, record } = application({ stores: state });
+    const input = {
+      connectionId: integrationConnectionId,
+      proposalId: googleProposal.id,
+      requestId: "google-play-publication-2026-09-09",
+    };
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "google_play_publication.propose",
+          applicationId,
+          input,
+        },
+      });
+    expect(response.status).toBe(200);
+    expect(state.proposeExternalAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        capability: "store_listing.publish.google_play",
+        riskClass: 2,
+        status: "pending_approval",
+        approvalId: expect.any(String),
+        idempotencyKey: `google-play-publication:${connection.id}:${input.requestId}`,
+        request: expect.objectContaining({
+          connectionId: integrationConnectionId,
+          packageName,
+          proposal: googleProposal,
+          previewDiff: googleProposal.diff,
+        }),
+      }),
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "google_play.publication_proposed",
+        metadata: expect.objectContaining({
+          proposalId: googleProposal.id,
+          requestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+        }),
+      }),
+    );
+
+    state.integrationConnections.get = async () => ({
+      ...connection,
+      manifestRevision: "main",
+    });
+    const refused = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "google_play_publication.propose",
+          applicationId,
+          input: { ...input, requestId: "unpinned-google-play-publication" },
+        },
+      });
+    expect(refused.status).toBe(409);
+    expect(state.proposeExternalAction).toHaveBeenCalledTimes(1);
+  });
+
   it("queues customer voice only for an exactly scoped Google Play connection", async () => {
     const state = stores();
     const accountIdentity = "applications/com.example.spore";

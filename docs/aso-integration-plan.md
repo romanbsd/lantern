@@ -325,7 +325,7 @@ unsupported diffs before any mutation. ASO Connect's SQLite history remains
 non-authoritative. The capability is fixture-tested and packaged-tool verified;
 no production App Store mutation was made during development.
 
-Next: M08-S02c bounded locale creation and Google Play metadata write parity.
+Next: M08-S02d explicit Apple locale creation.
 
 ### M08-S02a — ASO Connect read and validation adapter
 
@@ -349,13 +349,40 @@ responses, and reconcile by rereading App Store Connect. Test changed-revision
 refusal, replay, partial-locale failure, uncertain transport, kill switch, and
 unauthorized-method rejection before a canary write.
 
-### M08-S02c — locale creation and Google Play metadata parity
+### M08-S02c — approval-gated Google Play metadata publication
 
-Add explicit create-localization previews without inheriting ASO Connect's
-provider-local fallback values. Add the matching official Google Play MCP
-metadata-write path, per-method grants, exact edit identity, and partial-locale
-resume tests. Keep screenshots and binary release orchestration in their
-dedicated slices.
+Status: **implemented and fixture-tested; production mutation proof pending**.
+
+Google Play MCP now has a bounded edit transaction that patches existing text
+locales, creates missing locales, validates before commit, commits with
+`changesNotSentForReview: true`, verifies exact resulting text through a fresh
+edit, and deletes partial edits before a definitive retry. Commit or readback
+uncertainty moves the action to reconciliation and is never blindly retried.
+
+Payload stages only the exact current Google Play proposal as a digest-bound,
+risk-class-2 external action. The server and worker independently recheck
+application controls, package identity, provider revision, healthy credentialed
+connection, publication capability, publisher grant, listing-write grant, and
+commit grant. The worker resolves credentials only at dispatch, persists
+immutable publication evidence, and records a new Lantern-owned canonical
+listing snapshot after readback.
+
+The adapter rejects screenshots, default-locale changes, rating/review changes,
+Apple-only fields, incomplete MCP tool surfaces, stale proposals, or identity
+drift before mutation. Provider transaction, runtime authority, health policy,
+operator command, and dashboard routing have behavior tests. No production
+Google Play mutation was made during development.
+
+### M08-S02d — explicit Apple locale creation
+
+Status: **planned**.
+
+Extend the ASO Connect adapter with an exact create-localization operation whose
+request contains every field Lantern intends to write. Do not use the current
+upstream fallback that silently copies primary-locale support or marketing URL
+values absent from the approved proposal. Preview creation separately, verify
+the created locale by exact readback, and preserve partial-locale reconciliation.
+Keep screenshots and binary release orchestration in their dedicated slices.
 
 ### M08-S03 — review intelligence and cross-store parity
 

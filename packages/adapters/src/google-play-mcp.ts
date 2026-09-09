@@ -12,16 +12,21 @@ import {
   getDefaultEnvironment,
 } from "@modelcontextprotocol/client/stdio";
 import {
+  GooglePlayPublicationResultSchema,
   StoreListingContentSchema,
+  googlePlayMcpAdapterRevision,
+  googlePlayMcpPublicationMethods,
   googlePlayMcpReadSessionMethods,
+  type GooglePlayPublicationResult,
   type StoreListingContent,
+  type StoreListingLocalization,
+  type StoreListingProposal,
 } from "@lantern/contracts";
 import type { LanternLogger } from "@lantern/observability";
 import { normalizeError } from "@lantern/observability";
 import { z } from "zod";
 
-export const googlePlayMcpAdapterRevision =
-  "mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779";
+export { googlePlayMcpAdapterRevision };
 export const MAX_GOOGLE_PLAY_MCP_RESULT_BYTES = 512 * 1_024;
 
 const InsertResultSchema = z
@@ -67,7 +72,8 @@ export class GooglePlayMcpError extends Error {
       | "provider"
       | "timeout"
       | "unavailable"
-      | "cleanup_failed",
+      | "cleanup_failed"
+      | "reconciliation_required",
     readonly retryable: boolean,
     options?: ErrorOptions,
   ) {
@@ -166,13 +172,131 @@ export class GooglePlayMcpListingCollector {
     return operation.value;
   }
 
-  private async assertRequiredMethods(): Promise<void> {
+  async publishProposal(
+    proposal: StoreListingProposal,
+    packageName: string,
+  ): Promise<GooglePlayPublicationResult> {
+    assertGooglePlayProposal(proposal);
+    await this.assertRequiredMethods(googlePlayMcpPublicationMethods);
+    const editId = await this.insertEdit(packageName);
+    let commitDispatched = false;
+    try {
+      const before = ListingsResultSchema.parse(
+        await this.invoker.callTool("edits_listings_list", {
+          packageName,
+          editId,
+        }),
+      ).listings;
+      const operations = publicationOperations(before, proposal);
+      for (const operation of operations) {
+        if (operation.operation === "unchanged") continue;
+        const localization = proposal.targetContent.localizations.find(
+          (candidate) => candidate.locale === operation.locale,
+        );
+        if (!localization)
+          throw new GooglePlayMcpError(
+            "Google Play publication plan lost its localization",
+            "contract",
+            false,
+          );
+        const existing = before.find(
+          (candidate) => candidate.language === operation.locale,
+        );
+        await this.invoker.callTool(
+          existing ? "edits_listings_patch" : "edits_listings_update",
+          {
+            packageName,
+            editId,
+            language: operation.locale,
+            body: existing
+              ? changedListingBody(localization, operation.changedFields)
+              : completeListingBody(localization),
+          },
+        );
+      }
+
+      if (
+        operations.every((operation) => operation.operation === "unchanged")
+      ) {
+        await this.deleteEdit(packageName, editId);
+        return publicationResult(
+          proposal,
+          packageName,
+          null,
+          false,
+          operations,
+          before,
+        );
+      }
+
+      await this.invoker.callTool("edits_validate", { packageName, editId });
+      const staged = ListingsResultSchema.parse(
+        await this.invoker.callTool("edits_listings_list", {
+          packageName,
+          editId,
+        }),
+      ).listings;
+      assertPublishedListings(staged, proposal);
+      commitDispatched = true;
+      await this.invoker.callTool("edits_commit", {
+        packageName,
+        editId,
+        changesInReviewBehavior: "ERROR_IF_IN_REVIEW",
+        changesNotSentForReview: true,
+      });
+
+      const readbackEditId = await this.insertEdit(packageName);
+      try {
+        const resulting = ListingsResultSchema.parse(
+          await this.invoker.callTool("edits_listings_list", {
+            packageName,
+            editId: readbackEditId,
+          }),
+        ).listings;
+        assertPublishedListings(resulting, proposal);
+        await this.deleteEdit(packageName, readbackEditId);
+        return publicationResult(
+          proposal,
+          packageName,
+          editId,
+          true,
+          operations,
+          resulting,
+        );
+      } catch (error) {
+        throw reconciliation(error);
+      }
+    } catch (error) {
+      if (commitDispatched) throw reconciliation(error);
+      try {
+        await this.deleteEdit(packageName, editId);
+      } catch (cleanupError) {
+        throw reconciliation(cleanupError);
+      }
+      throw normalizeMcpError(error);
+    }
+  }
+
+  private async insertEdit(packageName: string): Promise<string> {
+    return InsertResultSchema.parse(
+      await this.invoker.callTool("edits_insert", {
+        packageName,
+        body: {},
+      }),
+    ).id;
+  }
+
+  private async deleteEdit(packageName: string, editId: string): Promise<void> {
+    await this.invoker.callTool("edits_delete", { packageName, editId });
+  }
+
+  private async assertRequiredMethods(
+    requiredMethods: readonly string[] = googlePlayMcpReadSessionMethods,
+  ): Promise<void> {
     const available = new Set(
       (await this.invoker.listTools()).map((tool) => tool.name),
     );
-    const missing = googlePlayMcpReadSessionMethods.filter(
-      (method) => !available.has(method),
-    );
+    const missing = requiredMethods.filter((method) => !available.has(method));
     if (missing.length > 0) {
       throw new GooglePlayMcpError(
         `Google Play MCP is missing required methods: ${missing.join(", ")}`,
@@ -351,6 +475,168 @@ function normalizeListing(
     rating: null,
     reviews: [],
   });
+}
+
+type PublishedField = "title" | "shortDescription" | "fullDescription";
+type PublicationOperation = {
+  locale: string;
+  operation: "created" | "updated" | "unchanged";
+  changedFields: PublishedField[];
+};
+
+function assertGooglePlayProposal(proposal: StoreListingProposal): void {
+  if (proposal.platform !== "google_play" || proposal.status !== "current")
+    throw new GooglePlayMcpError(
+      "Google Play publication requires a current Google Play proposal",
+      "contract",
+      false,
+    );
+  const unsupported = proposal.diff.some(
+    (entry) => !isSupportedGooglePlayDiff(entry),
+  );
+  if (unsupported)
+    throw new GooglePlayMcpError(
+      "Google Play proposal contains unsupported metadata changes",
+      "contract",
+      false,
+    );
+}
+
+function isSupportedGooglePlayDiff(
+  entry: StoreListingProposal["diff"][number],
+): boolean {
+  const [root, index, field, ...remainder] = entry.path;
+  if (root !== "localizations" || typeof index !== "number") return false;
+  if (remainder.length > 0) return false;
+  // A whole localization may only be added. Removing or replacing it would
+  // require a listing-delete operation, which this bounded actuator excludes.
+  if (field === undefined) return entry.type === "CREATE";
+  return ["name", "shortDescription", "fullDescription"].includes(
+    String(field),
+  );
+}
+
+function publicationOperations(
+  before: readonly z.infer<typeof ListingSchema>[],
+  proposal: StoreListingProposal,
+): PublicationOperation[] {
+  return proposal.targetContent.localizations.map((localization) => {
+    const existing = before.find(
+      (listing) => listing.language === localization.locale,
+    );
+    if (!existing)
+      return {
+        locale: localization.locale,
+        operation: "created" as const,
+        changedFields: [
+          "title",
+          "shortDescription",
+          "fullDescription",
+        ] as PublishedField[],
+      };
+    const changedFields: PublishedField[] = [];
+    if (existing.title !== localization.name) changedFields.push("title");
+    if ((existing.shortDescription ?? null) !== localization.shortDescription)
+      changedFields.push("shortDescription");
+    if ((existing.fullDescription ?? null) !== localization.fullDescription)
+      changedFields.push("fullDescription");
+    return {
+      locale: localization.locale,
+      operation: changedFields.length > 0 ? "updated" : "unchanged",
+      changedFields,
+    };
+  });
+}
+
+function completeListingBody(localization: StoreListingLocalization) {
+  return {
+    language: localization.locale,
+    title: localization.name,
+    shortDescription: localization.shortDescription ?? "",
+    fullDescription: localization.fullDescription ?? "",
+  };
+}
+
+function changedListingBody(
+  localization: StoreListingLocalization,
+  fields: readonly PublishedField[],
+): Record<string, string> {
+  const body: Record<string, string> = {};
+  if (fields.includes("title")) body.title = localization.name;
+  if (fields.includes("shortDescription"))
+    body.shortDescription = localization.shortDescription ?? "";
+  if (fields.includes("fullDescription"))
+    body.fullDescription = localization.fullDescription ?? "";
+  return body;
+}
+
+function assertPublishedListings(
+  listings: readonly z.infer<typeof ListingSchema>[],
+  proposal: StoreListingProposal,
+): void {
+  for (const expected of proposal.targetContent.localizations) {
+    const actual = listings.find(
+      (listing) => listing.language === expected.locale,
+    );
+    if (!actual)
+      throw new GooglePlayMcpError(
+        `Google Play readback did not match locale ${expected.locale}`,
+        "reconciliation_required",
+        false,
+      );
+    if (
+      actual.title !== expected.name ||
+      (actual.shortDescription ?? null) !== expected.shortDescription ||
+      (actual.fullDescription ?? null) !== expected.fullDescription
+    )
+      throw new GooglePlayMcpError(
+        `Google Play readback did not match locale ${expected.locale}`,
+        "reconciliation_required",
+        false,
+      );
+  }
+}
+
+function publicationResult(
+  proposal: StoreListingProposal,
+  packageName: string,
+  editId: string | null,
+  committed: boolean,
+  operations: readonly PublicationOperation[],
+  listings: readonly z.infer<typeof ListingSchema>[],
+): GooglePlayPublicationResult {
+  return GooglePlayPublicationResultSchema.parse({
+    provider: "google-play-mcp",
+    observedAt: new Date().toISOString(),
+    kind: "metadata_publication",
+    proposalId: proposal.id,
+    proposalContentSha256: proposal.targetContentSha256,
+    packageName,
+    editId,
+    committed,
+    operations,
+    resultingListings: listings.map((listing) => ({
+      language: listing.language,
+      title: listing.title,
+      shortDescription: listing.shortDescription ?? null,
+      fullDescription: listing.fullDescription ?? null,
+      video: listing.video ?? null,
+    })),
+  });
+}
+
+function reconciliation(error: unknown): GooglePlayMcpError {
+  if (
+    error instanceof GooglePlayMcpError &&
+    error.kind === "reconciliation_required"
+  )
+    return error;
+  return new GooglePlayMcpError(
+    "Google Play publication outcome requires reconciliation",
+    "reconciliation_required",
+    false,
+    { cause: error },
+  );
 }
 
 function normalizeMcpError(error: unknown): GooglePlayMcpError {

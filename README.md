@@ -202,6 +202,17 @@ same binary into the worker image. Configure an application-scoped
 `secretRef` pointing at worker-only service-account JSON, and manifest revision
 `mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779`.
 
+The same connection can enable approval-gated text publication with capability
+`store_listing.publish.google_play` and both
+`googleplay.edits.listings.write` and `googleplay.edits.commit` grants. Payload
+stages the current proposal's exact diff for approval; the worker revalidates
+scope, controls, revision, credentials, and package identity before opening one
+Google Play edit. It patches or creates locales, validates, commits with changes
+held from review submission, performs a fresh-edit readback, then stores
+immutable evidence and a new canonical listing snapshot. Commit/readback
+uncertainty enters reconciliation and is not retried automatically. This action
+does not upload screenshots, submit a release, or send changes for review.
+
 Public Apple market intelligence uses the pinned `vendor/app-market-mcp`
 submodule without credentials. Initialize submodules and run:
 

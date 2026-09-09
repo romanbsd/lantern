@@ -82,7 +82,14 @@ import {
   appleStoreListingCollectionCapability,
   googlePlayPublisherScope,
   googlePlayListingCollectionCapability,
+  googlePlayMcpAdapterRevision,
   googlePlayMcpProvider,
+  type GooglePlayPublicationProposalInput,
+  GooglePlayPublicationActionRequestSchema,
+  GooglePlayPublicationProposalInputSchema,
+  googlePlayEditCommitScope,
+  googlePlayListingPublicationCapability,
+  googlePlayListingWriteScope,
   parseGooglePlayAccountIdentity,
   parseAppleAppAccountIdentity,
   googlePlayReportingScope,
@@ -398,6 +405,12 @@ export class OperatorCommandService {
         );
       case "aso_connect_publication.propose":
         return this.proposeAsoConnectPublication(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "google_play_publication.propose":
+        return this.proposeGooglePlayPublication(
           command.applicationId,
           command.input,
           actorId,
@@ -2053,6 +2066,118 @@ export class OperatorCommandService {
     return stored;
   }
 
+  async proposeGooglePlayPublication(
+    rawApplicationId: string,
+    rawInput: GooglePlayPublicationProposalInput,
+    actorId: string,
+  ): Promise<ExternalAction> {
+    if (!this.storeListings)
+      throw new Error("Store listing publication is unavailable");
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const input = GooglePlayPublicationProposalInputSchema.parse(rawInput);
+    const [application, connection, proposal, companyId] = await Promise.all([
+      this.requireApplication(applicationId),
+      this.integrationStore().get(applicationId, input.connectionId),
+      this.storeListings.requireCurrentProposal(
+        applicationId,
+        input.proposalId,
+      ),
+      this.applications.companyId(applicationId),
+    ]);
+    if (!connection)
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    const packageName =
+      application.configuration.packageIdentifiers.androidPackageName;
+    const connectedPackage = safeGooglePlayPackage(connection.accountIdentity);
+    if (
+      application.status !== "active" ||
+      !application.controls.externalActionsEnabled ||
+      !application.controls.publishingEnabled ||
+      !packageName ||
+      application.configuration.stores.googlePlayPackage !== packageName ||
+      proposal.platform !== "google_play" ||
+      proposal.applicationId !== applicationId ||
+      proposal.externalAppId !== packageName ||
+      canonicalSha256(proposal.targetContent) !==
+        proposal.targetContentSha256 ||
+      connection.provider !== googlePlayMcpProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !companyId ||
+      connection.companyId !== companyId ||
+      !connection.enabled ||
+      connection.health.status !== "healthy" ||
+      !connection.secretRef ||
+      connection.manifestRevision !== googlePlayMcpAdapterRevision ||
+      connectedPackage !== packageName ||
+      !connection.capabilities.includes(
+        googlePlayListingPublicationCapability,
+      ) ||
+      !connection.grantedScopes.includes(googlePlayPublisherScope) ||
+      !connection.grantedScopes.includes(googlePlayListingWriteScope) ||
+      !connection.grantedScopes.includes(googlePlayEditCommitScope)
+    )
+      throw new IntegrationConnectionStateError(
+        "Connection cannot publish application-scoped Google Play metadata",
+      );
+    const request = GooglePlayPublicationActionRequestSchema.parse({
+      connectionId: connection.id,
+      packageName,
+      proposal,
+      previewDiff: proposal.diff,
+    });
+    const requestSha256 = canonicalSha256(request);
+    const now = new Date().toISOString();
+    const action = parseCompanyDefinition<ExternalAction>("ExternalAction", {
+      id: randomUUID(),
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId: connection.companyId,
+      applicationId,
+      createdAt: now,
+      createdBy: { kind: "human", id: actorId },
+      traceId: randomUUID(),
+      causationId: proposal.id,
+      correlationId: proposal.id,
+      provenance: [
+        {
+          kind: "human",
+          source: "payload-dashboard",
+          observedAt: now,
+          contentSha256: requestSha256,
+        },
+      ],
+      runId: null,
+      capability: googlePlayListingPublicationCapability,
+      riskClass: 2,
+      status: "pending_approval",
+      request,
+      requestSha256,
+      idempotencyKey: `google-play-publication:${connection.id}:${input.requestId}`,
+      approvalId: randomUUID(),
+      providerReference: null,
+    });
+    const stored = await this.externalActions.propose(action);
+    await this.audit({
+      eventType: "google_play.publication_proposed",
+      message: "Google Play metadata publication proposed",
+      companyId: connection.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        actionId: stored.id,
+        approvalId: stored.approvalId,
+        connectionId: connection.id,
+        proposalId: proposal.id,
+        proposalContentSha256: proposal.targetContentSha256,
+        requestSha256: stored.requestSha256,
+      },
+    });
+    return stored;
+  }
+
   private async requireAuthorizedAppMarketConnection(
     applicationId: string,
     connectionId: string,
@@ -2462,6 +2587,14 @@ export class OperatorCommandService {
 
 function missingApplication(applicationId: string): ApplicationNotFoundError {
   return new ApplicationNotFoundError(`Application ${applicationId} not found`);
+}
+
+function safeGooglePlayPackage(accountIdentity: string): string | null {
+  try {
+    return parseGooglePlayAccountIdentity(accountIdentity).packageName;
+  } catch {
+    return null;
+  }
 }
 
 function assertKnownCapability(capability: string): void {

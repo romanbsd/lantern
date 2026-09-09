@@ -67,6 +67,7 @@ import { registerAppTweakKeywordMetricsCapability } from "./apptweak-keyword-met
 import { registerAppMarketCollectionCapability } from "./app-market-collection.js";
 import { registerAsoConnectInspectionCapability } from "./aso-connect-inspection.js";
 import { registerAsoConnectPublicationActionAdapter } from "./aso-connect-publication-actions.js";
+import { registerGooglePlayPublicationActionAdapter } from "./google-play-publication-actions.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
@@ -228,6 +229,21 @@ async function main(): Promise<void> {
         timeoutMs: config.asoConnectTimeoutMs,
       },
       logger.child({ component: "aso-connect-publication" }),
+    );
+  }
+  if (config.googlePlayMcpCommand) {
+    registerGooglePlayPublicationActionAdapter(
+      actionRegistry,
+      database,
+      environment,
+      {
+        command: config.googlePlayMcpCommand,
+        ...(config.googlePlayMcpConfigPath
+          ? { configPath: config.googlePlayMcpConfigPath }
+          : {}),
+        timeoutMs: config.googlePlayTimeoutMs,
+      },
+      logger.child({ component: "google-play-publication" }),
     );
   }
   const actionRuntime = new ExternalActionRuntime(
@@ -428,6 +444,8 @@ async function main(): Promise<void> {
     config.asoConnectCommand,
     config.asoConnectNodeCommand,
     config.asoConnectTimeoutMs,
+    config.googlePlayMcpCommand,
+    config.googlePlayMcpConfigPath,
     config.googlePlayTimeoutMs,
     config.googlePlayExportTimeoutMs,
     logger.child({ component: "integration-health" }),

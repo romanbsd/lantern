@@ -33,6 +33,8 @@ import {
   withStdioAppMarketMcp,
   AsoConnectError,
   withStdioAsoConnect,
+  GooglePlayMcpError,
+  withStdioGooglePlayMcp,
 } from "@lantern/adapters";
 import type { IntegrationConnection } from "@lantern/company-model";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
@@ -75,6 +77,12 @@ import {
   asoConnectProvider,
   asoConnectPublicationCapability,
   asoConnectValidationScope,
+  googlePlayMcpAdapterRevision,
+  googlePlayMcpProvider,
+  googlePlayListingCollectionCapability,
+  googlePlayListingPublicationCapability,
+  googlePlayListingWriteScope,
+  googlePlayEditCommitScope,
 } from "@lantern/contracts";
 import {
   PostgresIntegrationConnectionStore,
@@ -234,6 +242,8 @@ export function registerIntegrationHealthCapabilities(
   asoConnectCommand: string | undefined,
   asoConnectNodeCommand: string | undefined,
   asoConnectTimeoutMs: number,
+  googlePlayMcpCommand: string | undefined,
+  googlePlayMcpConfigPath: string | undefined,
   googlePlayTimeoutMs: number,
   googlePlayExportTimeoutMs: number,
   logger: LanternLogger,
@@ -316,6 +326,25 @@ export function registerIntegrationHealthCapabilities(
       ...(asoConnectNodeCommand ? { nodeCommand: asoConnectNodeCommand } : {}),
       timeoutMs: asoConnectTimeoutMs,
       logger,
+    }),
+  );
+  registry.register(
+    googlePlayMcpProvider,
+    createGooglePlayMcpIntegrationHealthChecker({
+      environment,
+      ...(googlePlayMcpCommand ? { command: googlePlayMcpCommand } : {}),
+      ...(googlePlayMcpConfigPath
+        ? { configPath: googlePlayMcpConfigPath }
+        : {}),
+      timeoutMs: googlePlayTimeoutMs,
+      logger,
+      loadConfiguration: async (applicationId) => {
+        const rows = await database.sql<Array<{ configuration: unknown }>>`
+          SELECT configuration FROM application_configurations
+           WHERE application_id = ${applicationId}
+        `;
+        return rows[0]?.configuration;
+      },
     }),
   );
   registry.register(
@@ -597,6 +626,88 @@ export function createGooglePlayCloudStorageIntegrationHealthChecker(dependencie
         throw new IntegrationHealthCheckError(kind, error.retryAt, {
           cause: error,
         });
+      }
+      throw new IntegrationHealthCheckError("outage", null, { cause: error });
+    }
+  };
+}
+
+export function createGooglePlayMcpIntegrationHealthChecker(dependencies: {
+  environment: NodeJS.ProcessEnv;
+  command?: string;
+  configPath?: string;
+  timeoutMs: number;
+  loadConfiguration(applicationId: string): Promise<unknown>;
+  logger?: LanternLogger;
+}): IntegrationHealthChecker {
+  return async (connection, applicationId) => {
+    const publishing = connection.capabilities.includes(
+      googlePlayListingPublicationCapability,
+    );
+    if (
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      connection.provider !== googlePlayMcpProvider ||
+      !connection.secretRef ||
+      !GooglePlayAccountIdentitySchema.safeParse(connection.accountIdentity)
+        .success ||
+      connection.manifestRevision !== googlePlayMcpAdapterRevision ||
+      (!connection.capabilities.includes(
+        googlePlayListingCollectionCapability,
+      ) &&
+        !publishing) ||
+      !connection.grantedScopes.includes(googlePlayPublisherScope)
+    )
+      throw new IntegrationHealthCheckError("configuration");
+    if (
+      publishing &&
+      (!connection.grantedScopes.includes(googlePlayListingWriteScope) ||
+        !connection.grantedScopes.includes(googlePlayEditCommitScope))
+    )
+      throw new IntegrationHealthCheckError("authorization_scope");
+    if (!dependencies.command)
+      throw new IntegrationHealthCheckError("configuration");
+    const configuration = ApplicationConfigurationSchema.parse(
+      await dependencies.loadConfiguration(applicationId),
+    );
+    const { packageName } = parseGooglePlayAccountIdentity(
+      connection.accountIdentity,
+    );
+    if (
+      configuration.stores.googlePlayPackage !== packageName ||
+      configuration.packageIdentifiers.androidPackageName !== packageName
+    )
+      throw new IntegrationHealthCheckError("configuration");
+    let serviceAccountJson: string;
+    try {
+      serviceAccountJson = resolveSecret(dependencies.environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      throw new IntegrationHealthCheckError("configuration", null, {
+        cause: error,
+      });
+    }
+    try {
+      await withStdioGooglePlayMcp(
+        {
+          command: dependencies.command,
+          serviceAccountJson,
+          timeoutMs: dependencies.timeoutMs,
+          ...(dependencies.configPath
+            ? { configPath: dependencies.configPath }
+            : {}),
+          ...(dependencies.logger ? { logger: dependencies.logger } : {}),
+        },
+        (client) => client.collect(packageName),
+      );
+    } catch (error) {
+      if (error instanceof GooglePlayMcpError) {
+        const kind =
+          error.kind === "configuration" || error.kind === "contract"
+            ? "configuration"
+            : "outage";
+        throw new IntegrationHealthCheckError(kind, null, { cause: error });
       }
       throw new IntegrationHealthCheckError("outage", null, { cause: error });
     }

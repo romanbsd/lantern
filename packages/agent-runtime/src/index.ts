@@ -12,6 +12,7 @@ export * from "./store-report-collection.js";
 export * from "./execution-error.js";
 export * from "./billed-tool-call-service.js";
 export * from "./external-action-runtime.js";
+export * from "./google-play-publication-actions.js";
 export * from "./integration-health.js";
 export * from "./company-event-projector.js";
 export * from "./content-review-critique.js";

@@ -1568,6 +1568,54 @@ archived drafts remain auditable but are excluded from public content queries.
 Media fields reference already-uploaded Payload media IDs and require alt text;
 binary upload remains an authenticated Payload operator operation.
 
+### Approval-gated Google Play metadata publication
+
+The in-house Google Play MCP is also an actuator, never a second decision or
+history system. The operator stages the exact current `google_play` proposal;
+Lantern binds its normalized diff and proposal content digest to a risk-class-2
+approval. The server and worker independently require one active application,
+matching configured package identifiers, a healthy revision-pinned connection,
+worker credentials, the publication capability, Android Publisher access, and
+separate listing-write and edit-commit grants.
+
+One provider edit is the unit of mutation. Existing locales are patched and
+missing locales are created only when every target field is explicit in the
+approved proposal. The adapter validates the staged edit, rereads it before
+commit, commits with changes held from review submission, then opens a fresh
+read edit to verify the resulting text. A definitive pre-commit failure deletes
+the edit and may retry. Once commit dispatch begins, an uncertain response or
+readback never retries blindly; the external action enters `reconciling`.
+
+```mermaid
+sequenceDiagram
+    actor O as Payload operator
+    participant API as OperatorCommandService
+    participant DB as Lantern PostgreSQL
+    participant W as External-action worker
+    participant MCP as Google Play MCP
+    participant GP as Google Play API
+
+    O->>API: Stage current proposal and stable request ID
+    API->>DB: Persist exact request, diff, digest, pending approval
+    O->>DB: Approve exact request digest
+    W->>DB: Claim and rehydrate proposal, controls, grants
+    W->>MCP: Insert edit and read existing listings
+    loop Each changed or new locale
+        MCP->>GP: Patch or update exact approved text
+    end
+    MCP->>GP: Validate edit
+    MCP->>GP: Commit without review submission
+    MCP->>GP: Fresh-edit authoritative readback
+    W->>DB: Persist immutable evidence and canonical snapshot
+    alt Commit or readback uncertain
+        W->>DB: Mark action reconciling
+    end
+```
+
+Screenshot assets, release binaries, rollout controls, and review submission
+are deliberately outside this action. This prevents a text-listing approval
+from authorizing a broader release mutation.
+
 ### Approval-gated Payload publication
 
 Publishing is a second capability layered on the draft projection. The server

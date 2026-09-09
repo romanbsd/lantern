@@ -1209,7 +1209,9 @@ Apple keyword visibility opportunities are implemented and PostgreSQL-tested.
 M08-S02a ASO Connect read validation is implemented and fixture-tested, with
 credential-free subprocess validation exercised. Production-credential read
 proof remains pending. M08-S02b approval-gated Apple metadata writes is the
-next planned slice.**
+next planned slice in that checkpoint. M08-S02c approval-gated Google Play
+metadata publication is now implemented and fixture-tested. M08-S02d explicit
+Apple locale creation is the next planned store-write slice.**
 
 Status: **in progress; M08-S01a provider-neutral snapshot/proposal foundation,
 M08-S01b Google Play MCP textual ingestion, M08-S01c official App Store Connect
@@ -1312,7 +1314,20 @@ credential; preflights all existing locales; applies only drift; reads back the
 result; and atomically stores publication evidence plus a new canonical
 snapshot. Unsupported/new locales, field clearing, screenshots, and ambiguous
 post-dispatch outcomes fail closed, with the latter entering reconciliation.
-Production App Store mutation proof and Google Play write parity remain open.
+M08-S02c adds the in-house, pinned Google Play MCP as a bounded actuator for
+approved text listings. Payload creates a risk-class-2,
+proposal-and-diff-digest-bound action; the worker rechecks the current proposal,
+application controls, package identity, exact capabilities/scopes, health, and
+credentials. One Google Play edit patches existing locales or creates missing
+ones, validates, commits without sending changes for review, and verifies exact
+readback in a fresh edit. Definitive pre-commit failures clean up and may retry;
+post-commit uncertainty enters reconciliation. Successful readback creates
+immutable evidence and a new canonical snapshot in Lantern PostgreSQL.
+
+Production Apple/Google mutation proof remains open. Explicit Apple locale
+creation is M08-S02d because the current ASO Connect helper may inherit
+provider-local primary-locale URL fields that were not present in approved
+Lantern intent. Screenshots and binary release orchestration remain separate.
 
 ### M08-S03 — Release artifact orchestration
 
