@@ -16,6 +16,7 @@ import { canonicalSha256, type LifecycleSnapshot } from "@lantern/db";
 import { describe, expect, it, vi } from "vitest";
 import {
   createAppMarketCollectionHandler,
+  deriveRankCheckpoints,
   type AppMarketEvidenceStore,
   type AppMarketLifecycleStore,
 } from "../src/app-market-collection.js";
@@ -87,6 +88,7 @@ const result: AppMarketResult = {
   coverageLimit: 200,
   query: { kind: "market_map", keyword: "mushroom growing" },
   data: {
+    keyword: "mushroom growing",
     resultCount: 73,
     topApps: [{ rank: 1, appId: "456", name: "Grow App" }],
   },
@@ -98,6 +100,7 @@ function snapshot(observations: Observation[]): LifecycleSnapshot {
 function harness(patch: Partial<IntegrationConnection> = {}) {
   const evidence: Evidence[] = [];
   const observations: Observation[] = [];
+  const rankCheckpoints: unknown[] = [];
   const record = vi.fn<AppMarketEvidenceStore["record"]>(async (value) => {
     const old = evidence.find((item) => item.id === value.id);
     if (old) return old;
@@ -114,6 +117,7 @@ function harness(patch: Partial<IntegrationConnection> = {}) {
   return {
     evidence,
     observations,
+    rankCheckpoints,
     record,
     createObservation,
     collect,
@@ -123,6 +127,18 @@ function harness(patch: Partial<IntegrationConnection> = {}) {
       lifecycle: {
         snapshot: async () => snapshot(observations),
         createObservation,
+      },
+      rankHistory: {
+        record: async (values) => {
+          for (const value of values) {
+            if (
+              !rankCheckpoints.some(
+                (item) => (item as { id: string }).id === value.id,
+              )
+            )
+              rankCheckpoints.push(value);
+          }
+        },
       },
       collect,
       now: () => new Date("2026-09-08T10:02:00Z"),
@@ -175,6 +191,16 @@ describe("app-market collection capability", () => {
     await execute(state.handler);
     expect(state.evidence).toHaveLength(1);
     expect(state.observations).toHaveLength(1);
+    expect(state.rankCheckpoints).toEqual([
+      expect.objectContaining({
+        storefront: "US",
+        keyword: "mushroom growing",
+        appleAppId: "456",
+        status: "observed",
+        rank: 1,
+        coverageLimit: 200,
+      }),
+    ]);
   });
 
   it.each([
@@ -183,6 +209,10 @@ describe("app-market collection capability", () => {
       { applicationId: "99999999-9999-4999-8999-999999999999" },
     ],
     ["secret-bearing", { secretRef: "SHOULD_NOT_EXIST" }],
+    ["wrong provider", { provider: "other-provider" }],
+    ["wrong account", { accountIdentity: "other-account" }],
+    ["missing capability", { capabilities: [] }],
+    ["disabled", { enabled: false }],
     ["wrong revision", { manifestRevision: "latest" }],
     ["missing scope", { grantedScopes: [] }],
     [
@@ -196,5 +226,143 @@ describe("app-market collection capability", () => {
     );
     expect(state.collect).not.toHaveBeenCalled();
     expect(state.record).not.toHaveBeenCalled();
+  });
+
+  it("projects matrix nulls as not_observed instead of a synthetic rank", () => {
+    const checkpoints = deriveRankCheckpoints({
+      result: {
+        ...result,
+        kind: "app_store_keyword_matrix",
+        query: {
+          kind: "keyword_matrix",
+          keywords: ["mushroom growing"],
+          appIds: ["123", "456"],
+        },
+        data: {
+          rows: [
+            {
+              keyword: "mushroom growing",
+              ranks: { "123": 14, "456": null },
+            },
+          ],
+        },
+      },
+      evidenceId: "33333333-3333-4333-8333-333333333333",
+      companyId,
+      applicationId,
+      runId: run.id,
+      createdAt: "2026-09-08T10:02:00.000Z",
+    });
+    expect(
+      checkpoints.map(({ appleAppId, status, rank }) => ({
+        appleAppId,
+        status,
+        rank,
+      })),
+    ).toEqual([
+      { appleAppId: "123", status: "observed", rank: 14 },
+      { appleAppId: "456", status: "not_observed", rank: null },
+    ]);
+  });
+
+  it("does not project non-ranking operations or malformed provider rows", () => {
+    const common = {
+      evidenceId: "33333333-3333-4333-8333-333333333333",
+      companyId,
+      applicationId,
+      runId: run.id,
+      createdAt: "2026-09-08T10:02:00.000Z",
+    };
+    expect(
+      deriveRankCheckpoints({
+        ...common,
+        result: { ...result, kind: "app_store_public_profile", data: {} },
+      }),
+    ).toEqual([]);
+    expect(
+      deriveRankCheckpoints({
+        ...common,
+        result: {
+          ...result,
+          kind: "app_store_keyword_matrix",
+          data: {
+            rows: [
+              null,
+              { keyword: 42, ranks: {} },
+              {
+                keyword: "mushroom growing",
+                ranks: { invalid: 1, "123": 0, "456": 201 },
+              },
+            ],
+          },
+        },
+      }),
+    ).toEqual([]);
+  });
+
+  it("projects valid share-of-search rows and ignores malformed leaderboard entries", () => {
+    const checkpoints = deriveRankCheckpoints({
+      result: {
+        ...result,
+        kind: "app_store_share_of_search",
+        data: {
+          keyword: "microdosing",
+          leaderboard: [
+            null,
+            { appId: 42, rank: 1 },
+            { appId: "invalid", rank: 1 },
+            { appId: "123", rank: null },
+            { appId: "456", rank: 8 },
+          ],
+        },
+      },
+      evidenceId: "33333333-3333-4333-8333-333333333333",
+      companyId,
+      applicationId,
+      runId: run.id,
+      createdAt: "2026-09-08T10:02:00.000Z",
+    });
+    expect(checkpoints).toEqual([
+      expect.objectContaining({
+        keyword: "microdosing",
+        appleAppId: "456",
+        rank: 8,
+      }),
+    ]);
+  });
+
+  it("requires a valid keyword and bounded leaderboard before projection", () => {
+    const common = {
+      ...result,
+      kind: "app_store_market_map" as const,
+    };
+    const input = {
+      evidenceId: "33333333-3333-4333-8333-333333333333",
+      companyId,
+      applicationId,
+      runId: run.id,
+      createdAt: "2026-09-08T10:02:00.000Z",
+    };
+    expect(
+      deriveRankCheckpoints({
+        ...input,
+        result: { ...common, data: { keyword: 42, topApps: [] } },
+      }),
+    ).toEqual([]);
+    expect(
+      deriveRankCheckpoints({
+        ...input,
+        result: {
+          ...common,
+          data: {
+            keyword: "mushroom growing",
+            topApps: [
+              { appId: "123", rank: 0 },
+              { appId: "456", rank: 201 },
+            ],
+          },
+        },
+      }),
+    ).toEqual([]);
   });
 });

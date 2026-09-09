@@ -2,7 +2,11 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 
 import type { IntegrationConnection, Run } from "@lantern/company-model";
-import { PostgresEvidenceStore, PostgresLifecycleStore } from "@lantern/db";
+import {
+  PostgresAppMarketRankStore,
+  PostgresEvidenceStore,
+  PostgresLifecycleStore,
+} from "@lantern/db";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -63,6 +67,7 @@ if (!databaseUrl) {
   it("persists and idempotently replays scoped market evidence and observation", async () => {
     const evidenceStore = new PostgresEvidenceStore(sql);
     const lifecycleStore = new PostgresLifecycleStore(sql);
+    const rankHistory = new PostgresAppMarketRankStore(sql);
     const connection: IntegrationConnection = {
       id: connectionId,
       type: "integration_connection",
@@ -93,6 +98,7 @@ if (!databaseUrl) {
       connections: { get: async () => connection },
       evidence: evidenceStore,
       lifecycle: lifecycleStore,
+      rankHistory,
       collect: async () => ({
         provider: "app-market-mcp",
         adapterRevision:
@@ -162,6 +168,7 @@ if (!databaseUrl) {
         evidence: string;
         observations: string;
         links: string;
+        ranks: string;
         other: string;
       }>
     >`
@@ -169,14 +176,27 @@ if (!databaseUrl) {
         (SELECT count(*)::text FROM evidence_records WHERE application_id = ${applicationId}) AS evidence,
         (SELECT count(*)::text FROM observations WHERE application_id = ${applicationId}) AS observations,
         (SELECT count(*)::text FROM observation_evidence WHERE application_id = ${applicationId}) AS links,
+        (SELECT count(*)::text FROM app_market_rank_checkpoints WHERE application_id = ${applicationId}) AS ranks,
         (SELECT count(*)::text FROM evidence_records WHERE application_id = ${otherApplicationId}) AS other
     `;
     expect(counts[0]).toEqual({
       evidence: "1",
       observations: "1",
       links: "1",
+      ranks: "2",
       other: "0",
     });
+    await expect(
+      rankHistory.history(applicationId, "US", "mushroom growing", "456"),
+    ).resolves.toEqual([
+      expect.objectContaining({ status: "observed", rank: 2 }),
+    ]);
+    await expect(
+      rankHistory.history(applicationId, "GB", "mushroom growing", "456"),
+    ).resolves.toEqual([]);
+    await expect(
+      rankHistory.history(otherApplicationId, "US", "mushroom growing", "456"),
+    ).resolves.toEqual([]);
     const [evidence] = await evidenceStore.list(applicationId);
     expect(evidence).toMatchObject({
       source: "aso:app_market:app_store_market_map",

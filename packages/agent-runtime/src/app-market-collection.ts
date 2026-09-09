@@ -8,23 +8,27 @@ import {
 import {
   AppMarketCollectionInputSchema,
   AppMarketEvidenceContentSchema,
+  AppMarketRankCheckpointSchema,
   ObservationSchema,
   appMarketAccountIdentity,
   appMarketAdapterRevision,
   appMarketCollectionCapability,
   appMarketProvider,
   appMarketReadScope,
+  type AppMarketRankCheckpoint,
   type AppMarketResult,
   type Observation,
 } from "@lantern/contracts";
 import {
   PostgresEvidenceStore,
+  PostgresAppMarketRankStore,
   PostgresIntegrationConnectionStore,
   PostgresLifecycleStore,
   canonicalSha256,
   type DatabaseClient,
   type IntegrationConnectionStore,
   type LifecycleSnapshot,
+  type AppMarketRankStore,
 } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
 import { deterministicUuid } from "./deterministic-id.js";
@@ -50,6 +54,7 @@ export function createAppMarketCollectionHandler(dependencies: {
   connections: Pick<IntegrationConnectionStore, "get">;
   evidence: AppMarketEvidenceStore;
   lifecycle: AppMarketLifecycleStore;
+  rankHistory: Pick<AppMarketRankStore, "record">;
   collect(
     connection: IntegrationConnection,
     input: CollectionInput,
@@ -128,6 +133,16 @@ export function createAppMarketCollectionHandler(dependencies: {
       expiresAt,
     });
     await dependencies.evidence.record(evidence);
+    await dependencies.rankHistory.record(
+      deriveRankCheckpoints({
+        result,
+        evidenceId,
+        companyId: run.companyId,
+        applicationId: run.applicationId,
+        runId: run.id,
+        createdAt: createdAt.toISOString(),
+      }),
+    );
 
     const observation = ObservationSchema.parse({
       id: deterministicUuid(`app-market-observation:${evidenceId}`),
@@ -181,6 +196,7 @@ export function registerAppMarketCollectionCapability(
       connections,
       evidence: new PostgresEvidenceStore(database.sql),
       lifecycle: new PostgresLifecycleStore(database.sql),
+      rankHistory: new PostgresAppMarketRankStore(database.sql),
       collect: async (_connection, input) => {
         if (!options.command)
           throw new AppMarketMcpError(
@@ -201,6 +217,94 @@ export function registerAppMarketCollectionCapability(
           },
         );
       },
+    }),
+  );
+}
+
+export function deriveRankCheckpoints(input: {
+  result: AppMarketResult;
+  evidenceId: string;
+  companyId: string;
+  applicationId: string;
+  runId: string;
+  createdAt: string;
+}): AppMarketRankCheckpoint[] {
+  const { result } = input;
+  const ranked: Array<{
+    keyword: string;
+    appleAppId: string;
+    rank: number | null;
+  }> = [];
+  if (result.kind === "app_store_keyword_matrix") {
+    const rows = Array.isArray(result.data.rows) ? result.data.rows : [];
+    for (const rawRow of rows) {
+      if (!rawRow || typeof rawRow !== "object") continue;
+      const row = rawRow as Record<string, unknown>;
+      if (
+        typeof row.keyword !== "string" ||
+        !row.ranks ||
+        typeof row.ranks !== "object"
+      )
+        continue;
+      for (const [appleAppId, rank] of Object.entries(row.ranks)) {
+        if (!/^\d{1,20}$/.test(appleAppId)) continue;
+        if (
+          rank !== null &&
+          (!Number.isInteger(rank) ||
+            Number(rank) < 1 ||
+            Number(rank) > result.coverageLimit)
+        )
+          continue;
+        ranked.push({
+          keyword: row.keyword,
+          appleAppId,
+          rank: rank as number | null,
+        });
+      }
+    }
+  } else if (
+    result.kind === "app_store_market_map" ||
+    result.kind === "app_store_share_of_search"
+  ) {
+    const keyword =
+      typeof result.data.keyword === "string" ? result.data.keyword : null;
+    const source =
+      result.kind === "app_store_market_map"
+        ? result.data.topApps
+        : result.data.leaderboard;
+    if (keyword && Array.isArray(source)) {
+      for (const rawApp of source) {
+        if (!rawApp || typeof rawApp !== "object") continue;
+        const app = rawApp as Record<string, unknown>;
+        if (typeof app.appId !== "string" || !/^\d{1,20}$/.test(app.appId))
+          continue;
+        if (
+          !Number.isInteger(app.rank) ||
+          Number(app.rank) < 1 ||
+          Number(app.rank) > result.coverageLimit
+        )
+          continue;
+        ranked.push({ keyword, appleAppId: app.appId, rank: Number(app.rank) });
+      }
+    }
+  }
+  return ranked.map((item) =>
+    AppMarketRankCheckpointSchema.parse({
+      id: deterministicUuid(
+        `app-market-rank:${input.evidenceId}:${item.keyword}:${item.appleAppId}`,
+      ),
+      companyId: input.companyId,
+      applicationId: input.applicationId,
+      evidenceId: input.evidenceId,
+      runId: input.runId,
+      storefront: result.country,
+      keyword: item.keyword,
+      appleAppId: item.appleAppId,
+      status: item.rank === null ? "not_observed" : "observed",
+      rank: item.rank,
+      coverageLimit: result.coverageLimit,
+      observedAt: result.observedAt,
+      createdAt: input.createdAt,
     }),
   );
 }
