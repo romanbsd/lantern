@@ -318,13 +318,14 @@ describe("PostgresDashboardStore", () => {
       campaigns: [],
       templates: { publicTemplates: [], applicationTemplates: [] },
       releaseArtifacts: [],
+      releaseReadiness: [],
     });
     expect(queries.some((query) => query.includes("FROM campaigns"))).toBe(
       true,
     );
     expect(
       queries.some((query) => query.includes("JOIN application_controls")),
-    ).toBe(false);
+    ).toBe(true);
     expect(queries.some((query) => query.includes("FROM asset_reviews"))).toBe(
       false,
     );
@@ -716,14 +717,15 @@ function campaignSql(): { sql: Sql; queries: string[] } {
   const sql = ((strings: TemplateStringsArray) => {
     const query = strings.join("");
     queries.push(query);
-    if (
-      query.includes("SELECT app.id::text, app.name") &&
-      !query.includes("application_controls")
-    ) {
+    if (query.includes("SELECT app.id::text, app.name")) {
       return Promise.resolve([
         {
           id: "11111111-1111-4111-8111-111111111111",
           name: "Spore",
+          status: "active",
+          configuration: { productSummary: "A wellness application." },
+          external_actions_enabled: true,
+          publishing_enabled: true,
         },
       ]);
     }

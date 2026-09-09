@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PostgresDashboardStore } from "../src/dashboard-store.js";
 import {
   PostgresReleaseArtifactStore,
   ReleaseArtifactConflictError,
@@ -21,6 +22,9 @@ if (!databaseUrl) {
   const applicationId = "81111111-1111-4111-8111-111111111111";
   const otherApplicationId = "82222222-2222-4222-8222-222222222222";
   const campaignId = "91111111-1111-4111-8111-111111111111";
+  const opportunityId = "92222222-2222-4222-8222-222222222222";
+  const hypothesisId = "93333333-3333-4333-8333-333333333333";
+  const deliverableId = "94444444-4444-4444-8444-444444444444";
   const artifactEvidenceId = "a1111111-1111-4111-8111-111111111111";
   const testEvidenceId = "a2222222-2222-4222-8222-222222222222";
   const foreignEvidenceId = "a3333333-3333-4333-8333-333333333333";
@@ -47,16 +51,80 @@ if (!databaseUrl) {
         (${otherApplicationId}, ${companyId}, 'other-release-app', 'Other App', 'active', 1000000)
     `;
     await setup`
-      INSERT INTO campaigns
-        (application_id, id, name, brief, created_by)
+      INSERT INTO application_controls
+        (application_id, external_actions_enabled, publishing_enabled)
       VALUES
-        (${applicationId}, ${campaignId}, '2.4 launch', ${setup.json({
+        (${applicationId}, true, true),
+        (${otherApplicationId}, false, false)
+    `;
+    await setup`
+      INSERT INTO application_configurations (application_id, configuration)
+      VALUES
+        (${applicationId}, ${setup.json({
+          productSummary: "Release integration fixture",
+          packageIdentifiers: {
+            iosBundleId: null,
+            androidPackageName: "com.example.release",
+          },
+          stores: {
+            appleAppId: null,
+            googlePlayPackage: "com.example.release",
+          },
+        })}),
+        (${otherApplicationId}, ${setup.json({
+          productSummary: "Other release fixture",
+        })})
+    `;
+    await setup`
+      INSERT INTO campaigns
+        (application_id, id, name, status, brief, created_by)
+      VALUES
+        (${applicationId}, ${campaignId}, '2.4 launch', 'active', ${setup.json({
           objective: "Ship safely",
           audience: "Growers",
           message: "Reliable release",
           offer: null,
           constraints: [],
         })}, 'operator-1')
+    `;
+    await setup`
+      INSERT INTO opportunities (application_id, id, observed_at, specification)
+      VALUES (${applicationId}, ${opportunityId}, now(), '{}')
+    `;
+    await setup`
+      INSERT INTO hypotheses (application_id, id, specification)
+      VALUES (${applicationId}, ${hypothesisId}, '{}')
+    `;
+    await setup`
+      INSERT INTO campaign_opportunities
+        (application_id, campaign_id, opportunity_id)
+      VALUES (${applicationId}, ${campaignId}, ${opportunityId})
+    `;
+    await setup`
+      INSERT INTO campaign_hypotheses
+        (application_id, campaign_id, hypothesis_id)
+      VALUES (${applicationId}, ${campaignId}, ${hypothesisId})
+    `;
+    await setup`
+      INSERT INTO campaign_deliverables
+        (application_id, id, campaign_id, name, channel, format, brief, risk,
+         distribution, target_metric)
+      VALUES
+        (${applicationId}, ${deliverableId}, ${campaignId}, 'Store listing',
+         'store', 'listing', 'Approved store copy', 'medium',
+         ${setup.json({
+           destination: "google-play:production",
+           locale: "en-US",
+           scheduledAt: null,
+           notes: "",
+         })},
+         ${setup.json({
+           metricKey: "store_conversion",
+           direction: "increase",
+           baseline: 0.2,
+           target: 0.23,
+           unit: "ratio",
+         })})
     `;
     for (const [appId, evidenceId, marker] of [
       [applicationId, artifactEvidenceId, "artifact"],
@@ -148,6 +216,26 @@ if (!databaseUrl) {
     );
     expect(verified).toMatchObject({ status: "verified", revision: 2 });
     expect(verified.verification?.testEvidenceIds).toEqual([testEvidenceId]);
+    const dashboard = await new PostgresDashboardStore(
+      sql,
+    ).applicationCampaigns(applicationId);
+    expect(dashboard?.releaseReadiness).toEqual([
+      expect.objectContaining({
+        artifactId: first.id,
+        artifactRevision: 2,
+        artifactSha256: "a".repeat(64),
+        target: {
+          externalAppId: "com.example.release",
+          packageIdentifier: "com.example.release",
+        },
+        submission: {
+          ready: false,
+          issues: [
+            expect.objectContaining({ code: "store_deliverable_not_ready" }),
+          ],
+        },
+      }),
+    ]);
     await expect(store.list(otherApplicationId)).resolves.toEqual([]);
   });
 

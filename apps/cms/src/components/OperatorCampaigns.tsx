@@ -3,6 +3,7 @@ import type {
   Campaign,
   CampaignDeliverable,
   ReleaseArtifact,
+  ReleaseCampaignReadiness,
 } from "@lantern/contracts";
 import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
@@ -62,7 +63,10 @@ export function OperatorCampaigns({
           </ul>
         )}
       </section>
-      <ReleaseArtifactsSection artifacts={workspace.releaseArtifacts} />
+      <ReleaseArtifactsSection
+        artifacts={workspace.releaseArtifacts}
+        readiness={workspace.releaseReadiness}
+      />
       <TemplatesSection workspace={workspace} />
     </main>
   );
@@ -70,9 +74,14 @@ export function OperatorCampaigns({
 
 function ReleaseArtifactsSection({
   artifacts,
+  readiness,
 }: {
   artifacts: readonly ReleaseArtifact[];
+  readiness: readonly ReleaseCampaignReadiness[];
 }) {
+  const readinessByArtifact = new Map(
+    readiness.map((item) => [item.artifactId, item]),
+  );
   return (
     <section className="space-y-4" aria-labelledby="release-artifacts-heading">
       <h2
@@ -86,26 +95,77 @@ function ReleaseArtifactsSection({
       ) : (
         <Card>
           <ul className="divide-y divide-lantern-ink/10">
-            {artifacts.map((artifact) => (
-              <li
-                key={artifact.id}
-                className="flex flex-col justify-between gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center"
-              >
-                <div>
-                  <p className="font-medium">
-                    {artifact.platform} · {artifact.version} ({artifact.build})
-                  </p>
-                  <p className="mt-1 font-mono text-xs text-lantern-ink/60">
-                    {artifact.sha256.slice(0, 12)}… · {artifact.ci.provider} ·{" "}
-                    {artifact.ci.workflow}
-                  </p>
-                </div>
-                <StatusPill
-                  label={artifact.status}
-                  tone={artifactTone[artifact.status]}
-                />
-              </li>
-            ))}
+            {artifacts.map((artifact) => {
+              const release = readinessByArtifact.get(artifact.id);
+              return (
+                <li
+                  key={artifact.id}
+                  className="flex flex-col justify-between gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start"
+                >
+                  <div>
+                    <p className="font-medium">
+                      {artifact.platform} · {artifact.version} ({artifact.build}
+                      )
+                    </p>
+                    <p className="mt-1 font-mono text-xs text-lantern-ink/60">
+                      {artifact.sha256.slice(0, 12)}… · {artifact.ci.provider} ·{" "}
+                      {artifact.ci.workflow}
+                    </p>
+                    {release ? (
+                      <div className="mt-2 space-y-1 text-sm text-lantern-ink/70">
+                        <p>
+                          Submission:{" "}
+                          {release.submission.ready ? "ready" : "blocked"}
+                          {" · "}Promotion:{" "}
+                          {release.promotion.ready ? "ready" : "blocked"}
+                        </p>
+                        {release.submission.issues.length > 0 ? (
+                          <ul className="list-disc pl-5">
+                            {release.submission.issues.map((issue) => (
+                              <li
+                                key={`${issue.code}:${issue.deliverableId ?? "release"}`}
+                              >
+                                {issue.message}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                        {release.submission.ready &&
+                        release.promotion.issues.length > 0 ? (
+                          <ul className="list-disc pl-5">
+                            {release.promotion.issues.map((issue) => (
+                              <li
+                                key={`${issue.code}:${issue.deliverableId ?? "release"}`}
+                              >
+                                {issue.message}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-sm text-red-700">
+                        Release readiness projection unavailable
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <StatusPill
+                      label={artifact.status}
+                      tone={artifactTone[artifact.status]}
+                    />
+                    {release ? (
+                      <StatusPill
+                        label={
+                          release.submission.ready ? "submittable" : "blocked"
+                        }
+                        tone={release.submission.ready ? "success" : "error"}
+                      />
+                    ) : null}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </Card>
       )}
