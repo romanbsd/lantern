@@ -43,6 +43,8 @@ import {
   BilledToolCallConflictError,
   BilledToolCallNotFoundError,
   BilledToolCallStateError,
+  ReleaseArtifactConflictError,
+  ReleaseArtifactNotFoundError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 import {
@@ -137,7 +139,8 @@ export function classifyHttpError(
     error instanceof CreativeVariantNotFoundError ||
     error instanceof StoreListingNotFoundError ||
     error instanceof ProductFeedbackNotFoundError ||
-    error instanceof BilledToolCallNotFoundError
+    error instanceof BilledToolCallNotFoundError ||
+    error instanceof ReleaseArtifactNotFoundError
   ) {
     return knownError(
       error,
@@ -176,7 +179,8 @@ export function classifyHttpError(
     error instanceof BilledToolCallStateError ||
     error instanceof BilledToolAmbiguousError ||
     error instanceof BilledToolCostOverrunError ||
-    error instanceof BilledToolPolicyError
+    error instanceof BilledToolPolicyError ||
+    error instanceof ReleaseArtifactConflictError
   ) {
     return knownError(
       error,

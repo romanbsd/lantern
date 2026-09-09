@@ -38,6 +38,7 @@ import {
   PostgresEveFleetStore,
   PostgresStoreListingStore,
   PostgresProductFeedbackStore,
+  PostgresReleaseArtifactStore,
   PostgresEveRunBindingStore,
   PostgresEvidenceStore,
   PostgresRunStore,
@@ -54,6 +55,7 @@ import {
   type EveFleetStore,
   type StoreListingStore,
   type ProductFeedbackStore,
+  type ReleaseArtifactStore,
 } from "@lantern/db";
 import {
   PayloadDraftService,
@@ -106,6 +108,7 @@ import { createCampaignsRouter } from "./routes/campaigns.js";
 import { createContentDraftsRouter } from "./routes/content-drafts.js";
 import { createCreativeVariantsRouter } from "./routes/creative-variants.js";
 import { createStoreListingsRouter } from "./routes/store-listings.js";
+import { createReleaseArtifactsRouter } from "./routes/release-artifacts.js";
 import { createMemoryRouter } from "./routes/memory.js";
 import { createBilledToolsRouter } from "./routes/billed-tools.js";
 import { createUnifapiRouter } from "./routes/unifapi.js";
@@ -149,6 +152,7 @@ export function createApp(options: {
   creativeVariantStore?: CreativeVariantStore;
   storeListingStore?: StoreListingStore;
   productFeedbackStore?: ProductFeedbackStore;
+  releaseArtifactStore?: ReleaseArtifactStore;
   trustedOrigins: readonly string[];
   eveFleetStore?: EveFleetStore;
   eveFleetReconcilePaths?: EveFleetReconcilePaths;
@@ -216,6 +220,9 @@ export function createApp(options: {
   const productFeedbackStore =
     options.productFeedbackStore ??
     new PostgresProductFeedbackStore(options.database.sql);
+  const releaseArtifactStore =
+    options.releaseArtifactStore ??
+    new PostgresReleaseArtifactStore(options.database.sql);
   const openSoulTaskService =
     options.openSoulTaskService ??
     (options.runControl
@@ -454,6 +461,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/store-listings",
     createStoreListingsRouter(storeListingStore, recordAudit),
+  );
+  app.use(
+    "/api/applications/:applicationId/release-artifacts",
+    createReleaseArtifactsRouter(releaseArtifactStore, recordAudit),
   );
   app.use(
     "/api/applications/:applicationId/external-actions",

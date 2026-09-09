@@ -1891,6 +1891,50 @@ distributed. Each accepted mutation emits both the domain company event and
 the operator audit record. Payload reads the same projection but is not an
 approval authority.
 
+### Release artifacts are campaign-scoped attestations
+
+Lantern does not build mobile binaries. CI registers a release artifact through
+the application API with its platform, version/build, HTTPS location, SHA-256,
+byte size, source commit, workflow, run, repository, and ref. The artifact must
+belong to an existing campaign in the same application, which keeps store,
+content, lifecycle, and social promotion anchored to one release intent.
+
+Registration creates only an `unverified` record. A separate idempotent,
+optimistic-concurrency verification operation resolves immutable evidence in
+the same application and validates two typed contracts: one artifact
+attestation and one or more test results. The attested URL, checksum, byte size,
+and commit must match registration; every test must pass against that commit.
+The resulting state is final: exact agreement becomes `verified`; any mismatch
+becomes `rejected`. Foreign, missing, or malformed evidence fails closed. This
+is a deterministic policy boundary, not an LLM judgment.
+
+```mermaid
+stateDiagram-v2
+  [*] --> unverified: CI registers provenance
+  unverified --> verified: attestation matches and all tests pass
+  unverified --> rejected: bytes, URL, commit, or test result mismatches
+  verified --> [*]
+  rejected --> [*]
+```
+
+```mermaid
+flowchart LR
+  CI[External CI build] -->|register metadata| A[(release_artifacts)]
+  AE[(Artifact attestation Evidence)] --> V[Deterministic verifier]
+  TE[(Test-result Evidence)] --> V
+  A --> V
+  C[Application campaign] --> A
+  V -->|exact agreement| Ready[Verified artifact]
+  V -->|mismatch| Reject[Rejected artifact]
+  Ready -. future approval gate .-> Submit[Store submission]
+```
+
+The current proof is a typed CI attestation stored as immutable evidence. A
+future artifact-byte verifier can download from the approved object store and
+produce the same evidence contract without changing the release domain. Store
+submission and phased-rollout actions remain absent until they can require
+`verified` state and preserve approval/reconciliation history.
+
 Reusable templates are immutable definitions, not campaigns with a visibility
 flag. `public_campaign_templates` is company-scoped and physically cannot store
 an application identifier or default values. Its blueprint is a bounded AST of

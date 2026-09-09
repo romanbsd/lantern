@@ -1,5 +1,9 @@
 import type { ApplicationCampaigns } from "@lantern/db";
-import type { Campaign, CampaignDeliverable } from "@lantern/contracts";
+import type {
+  Campaign,
+  CampaignDeliverable,
+  ReleaseArtifact,
+} from "@lantern/contracts";
 import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
@@ -24,6 +28,12 @@ const campaignTone: Record<Campaign["status"], StatusTone> = {
   paused: "warning",
   completed: "info",
   cancelled: "error",
+};
+
+const artifactTone: Record<ReleaseArtifact["status"], StatusTone> = {
+  unverified: "warning",
+  verified: "success",
+  rejected: "error",
 };
 
 export function OperatorCampaigns({
@@ -52,8 +62,54 @@ export function OperatorCampaigns({
           </ul>
         )}
       </section>
+      <ReleaseArtifactsSection artifacts={workspace.releaseArtifacts} />
       <TemplatesSection workspace={workspace} />
     </main>
+  );
+}
+
+function ReleaseArtifactsSection({
+  artifacts,
+}: {
+  artifacts: readonly ReleaseArtifact[];
+}) {
+  return (
+    <section className="space-y-4" aria-labelledby="release-artifacts-heading">
+      <h2
+        id="release-artifacts-heading"
+        className="text-xl font-semibold tracking-tight"
+      >
+        Release artifacts
+      </h2>
+      {artifacts.length === 0 ? (
+        <EmptyState>No release artifacts are registered.</EmptyState>
+      ) : (
+        <Card>
+          <ul className="divide-y divide-lantern-ink/10">
+            {artifacts.map((artifact) => (
+              <li
+                key={artifact.id}
+                className="flex flex-col justify-between gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center"
+              >
+                <div>
+                  <p className="font-medium">
+                    {artifact.platform} · {artifact.version} ({artifact.build})
+                  </p>
+                  <p className="mt-1 font-mono text-xs text-lantern-ink/60">
+                    {artifact.sha256.slice(0, 12)}… · {artifact.ci.provider} ·{" "}
+                    {artifact.ci.workflow}
+                  </p>
+                </div>
+                <StatusPill
+                  label={artifact.status}
+                  tone={artifactTone[artifact.status]}
+                />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </section>
   );
 }
 

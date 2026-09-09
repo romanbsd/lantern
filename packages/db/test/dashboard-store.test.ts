@@ -317,6 +317,7 @@ describe("PostgresDashboardStore", () => {
       name: "Spore",
       campaigns: [],
       templates: { publicTemplates: [], applicationTemplates: [] },
+      releaseArtifacts: [],
     });
     expect(queries.some((query) => query.includes("FROM campaigns"))).toBe(
       true,
@@ -744,6 +745,9 @@ function campaignSql(): { sql: Sql; queries: string[] } {
       query.includes("FROM public_campaign_templates") ||
       query.includes("FROM application_campaign_templates")
     ) {
+      return Promise.resolve([]);
+    }
+    if (query.includes("FROM release_artifacts")) {
       return Promise.resolve([]);
     }
     throw new Error(`Unexpected campaign query: ${query}`);

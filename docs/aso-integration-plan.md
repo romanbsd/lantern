@@ -392,7 +392,10 @@ values absent from the approved proposal. It verifies each created locale by
 exact readback and preserves partial-locale reconciliation. Screenshots and
 binary release orchestration remain in their dedicated slices.
 
-### M08-S03 — review intelligence and cross-store parity
+### ASO-R03 — review intelligence and cross-store parity
+
+This is an ASO follow-up sequence, not the company milestone M08-S03. The
+company roadmap reserves M08-S03 for release artifact orchestration.
 
 Use official owned-app Apple and Google review APIs where available. Selectively
 port MIT ASO Copilot ideas for Google Play public ranking, review themes,

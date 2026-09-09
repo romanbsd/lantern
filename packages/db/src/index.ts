@@ -24,6 +24,7 @@ export * from "./opportunity-planning-store.js";
 export * from "./operator-attention.js";
 export * from "./operator-charts.js";
 export * from "./product-feedback-store.js";
+export * from "./release-artifact-store.js";
 export * from "./application-store.js";
 export * from "./asset-approval-store.js";
 export * from "./asset-review-store.js";
