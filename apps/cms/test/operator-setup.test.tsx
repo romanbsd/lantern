@@ -379,6 +379,84 @@ describe("OperatorSetup", () => {
     });
   });
 
+  it("installs a seven-template market scan plan with a stable retry request", async () => {
+    vi.mocked(submitLanternCommand)
+      .mockRejectedValueOnce(new Error("connection closed"))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+    const { container } = renderSetup({
+      ...setup,
+      integrationConnections: [
+        {
+          id: "e2222222-2222-4222-8222-222222222222",
+          scope: "application",
+          provider: "app-market-mcp",
+          displayName: "Public Apple market",
+          accountIdentity: "apple-public-market",
+          secretRef: null,
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-08T10:00:00.000Z",
+        },
+      ],
+    });
+    changeInput(
+      container.querySelector(`#app-market-plan-market-${applicationId}`)!,
+      "mushroom growing",
+    );
+    changeInput(
+      container.querySelector(`#app-market-plan-keywords-${applicationId}`)!,
+      "mushroom growing, grow mushrooms",
+    );
+    changeInput(
+      container.querySelector(`#app-market-plan-apps-${applicationId}`)!,
+      "123, 456",
+    );
+    changeInput(
+      container.querySelector(`#app-market-plan-studio-${applicationId}`)!,
+      "789",
+    );
+    const form = container.querySelector<HTMLFormElement>(
+      `form[data-section="app-market-scan-plan-${applicationId}"]`,
+    )!;
+    form.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("connection closed"),
+    );
+    form.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain(
+        "Seven market scan templates installed",
+      ),
+    );
+
+    const calls = vi.mocked(submitLanternCommand).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.[0]).toMatchObject({
+      type: "app_market_scan_plan.install",
+      applicationId,
+      input: {
+        connectionId: "e2222222-2222-4222-8222-222222222222",
+        country: "US",
+        marketKeyword: "mushroom growing",
+        keywords: ["mushroom growing", "grow mushrooms"],
+        appIds: ["123", "456"],
+        studioId: "789",
+      },
+    });
+    expect(calls[1]?.[0]).toMatchObject({
+      input: {
+        requestId: (calls[0]?.[0] as { input: { requestId: string } }).input
+          .requestId,
+      },
+    });
+  });
+
   it("omits Archive for a retired application", () => {
     const html = renderToStaticMarkup(
       <OperatorSetup setup={{ ...setup, status: "retired" }} />,

@@ -102,6 +102,7 @@ const emptyListing: ApplicationListing = {
   name: "Spore",
   snapshots: [],
   proposals: [],
+  marketScans: [],
 };
 
 describe("OperatorListing", () => {
@@ -158,6 +159,129 @@ describe("OperatorListing", () => {
     expect(html).toContain(
       "No store listing snapshots or proposals are available.",
     );
+  });
+
+  it("shows market scan freshness coverage and failures", () => {
+    const html = renderToStaticMarkup(
+      <OperatorListing
+        listing={{
+          ...emptyListing,
+          marketScans: [
+            {
+              scheduleId: "scan-1",
+              name: "Weekly keyword landscape scan",
+              operation: "keyword_matrix",
+              enabled: true,
+              nextRunAt: "2026-09-14T09:00:00.000Z",
+              state: "failed",
+              latestRunStatus: "failed",
+              attemptCount: 3,
+              lastAttemptAt: "2026-09-09T09:00:00.000Z",
+              lastSuccessAt: "2026-09-02T09:00:00.000Z",
+              observedAt: "2026-09-02T09:00:00.000Z",
+              freshUntil: "2026-09-08T09:00:00.000Z",
+              evidenceCount: 1,
+              rankCheckpointCount: 10,
+              observedRankCount: 8,
+              notObservedRankCount: 2,
+              coverageLimit: 200,
+              errorCode: "UPSTREAM_TIMEOUT",
+              errorMessage: "Timed out",
+            },
+            {
+              scheduleId: "scan-2",
+              name: "Weekly market scan",
+              operation: "market_map",
+              enabled: true,
+              nextRunAt: "2026-09-14T08:00:00.000Z",
+              state: "healthy",
+              latestRunStatus: "completed",
+              attemptCount: 1,
+              lastAttemptAt: "2026-09-09T08:00:00.000Z",
+              lastSuccessAt: "2026-09-09T08:01:00.000Z",
+              observedAt: "2026-09-09T08:00:30.000Z",
+              freshUntil: "2026-09-16T08:00:30.000Z",
+              evidenceCount: 1,
+              rankCheckpointCount: 0,
+              observedRankCount: 0,
+              notObservedRankCount: 0,
+              coverageLimit: null,
+              errorCode: null,
+              errorMessage: null,
+            },
+            {
+              scheduleId: "scan-3",
+              name: "Stale market scan",
+              operation: "market_map",
+              enabled: true,
+              nextRunAt: "2026-09-14T08:00:00.000Z",
+              state: "stale",
+              latestRunStatus: "completed",
+              attemptCount: 1,
+              lastAttemptAt: null,
+              lastSuccessAt: null,
+              observedAt: null,
+              freshUntil: null,
+              evidenceCount: 0,
+              rankCheckpointCount: 0,
+              observedRankCount: 0,
+              notObservedRankCount: 0,
+              coverageLimit: null,
+              errorCode: null,
+              errorMessage: null,
+            },
+            {
+              scheduleId: "scan-4",
+              name: "Running market scan",
+              operation: "market_map",
+              enabled: true,
+              nextRunAt: "2026-09-14T08:00:00.000Z",
+              state: "running",
+              latestRunStatus: "running",
+              attemptCount: 2,
+              lastAttemptAt: null,
+              lastSuccessAt: null,
+              observedAt: null,
+              freshUntil: null,
+              evidenceCount: 0,
+              rankCheckpointCount: 0,
+              observedRankCount: 0,
+              notObservedRankCount: 0,
+              coverageLimit: null,
+              errorCode: null,
+              errorMessage: null,
+            },
+            {
+              scheduleId: "scan-5",
+              name: "Pre-release keyword snapshot",
+              operation: "keyword_matrix",
+              enabled: false,
+              nextRunAt: "2027-01-01T00:00:00.000Z",
+              state: "paused",
+              latestRunStatus: null,
+              attemptCount: 0,
+              lastAttemptAt: null,
+              lastSuccessAt: null,
+              observedAt: null,
+              freshUntil: null,
+              evidenceCount: 0,
+              rankCheckpointCount: 0,
+              observedRankCount: 0,
+              notObservedRankCount: 0,
+              coverageLimit: null,
+              errorCode: null,
+              errorMessage: null,
+            },
+          ],
+        }}
+      />,
+    );
+    expect(html).toContain("App Store market intelligence");
+    expect(html).toContain("Weekly keyword landscape scan");
+    expect(html).toContain("8/10 observed · top 200");
+    expect(html).toContain("UPSTREAM_TIMEOUT: Timed out");
+    expect(html).toContain("not applicable");
+    expect(html).toContain("disabled template");
   });
 
   it("authenticates and reads applicationListing for the production page", async () => {

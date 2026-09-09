@@ -223,8 +223,7 @@ query before calling the slice real-service tested.
 
 ### M08-S01f — native rank history and recurring scans
 
-Status (2026-09-09): **rank checkpoint foundation implemented and
-PostgreSQL-tested; recurring templates and dashboard freshness remain.**
+Status (2026-09-09): **implemented and PostgreSQL-tested.**
 
 Add canonical rank checkpoints or typed evidence projections, the seven durable
 run templates above, batched dashboard reads, and operator-visible freshness.
@@ -240,9 +239,21 @@ application/storefront/keyword/app scoped. A missing matrix rank is stored as
 newly observed, and not observed. Real PostgreSQL tests cover replay and
 cross-application isolation.
 
-Next M08-S01f2: install the seven application-configured run templates through
-the existing schedule authority, then expose batched last-success, freshness,
-coverage, and failure state in Payload.
+Delivered in M08-S01f2: one application-scoped operator command validates the
+pinned public-market connection and idempotently installs five recurring scans
+plus disabled pre/post-release keyword-checkpoint templates through the existing
+schedule authority. Existing schedules are preflighted before mutation, so a
+same-name configuration conflict fails before a partial install. Payload's
+listing dashboard reads every market schedule, latest attempt and retry count,
+last successful evidence, freshness, failure, and rank coverage in one SQL
+query. The real-PostgreSQL test follows a scheduled run through immutable
+evidence and rank projection into that operator read model.
+
+The release-checkpoint templates are deliberately disabled at installation;
+the operator must configure/enable them at the declared release boundary. No
+synthetic annual scan is treated as a release event.
+
+Next: M08-S01g evidence-derived ASO opportunities.
 
 ### M08-S01g — evidence-derived ASO opportunities
 

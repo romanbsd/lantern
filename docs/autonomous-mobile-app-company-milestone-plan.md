@@ -1202,9 +1202,10 @@ while G2's owned-content loop remains only fixture-tested.
 ### M08-S01 — Store snapshot and ASO workspace
 
 Update (2026-09-09): **M08-S01e app-market-mcp market evidence is implemented,
-PostgreSQL-tested, and real-service tested. M08-S01f1 canonical rank history is
-implemented and PostgreSQL-tested. M08-S01f2 recurring templates and batched
-dashboard freshness are the next planned slice.**
+PostgreSQL-tested, and real-service tested. M08-S01f native rank history,
+application-configured recurring templates, and batched Payload freshness are
+implemented and PostgreSQL-tested. M08-S01g evidence-derived ASO opportunities
+is the next planned slice.**
 
 Status: **in progress; M08-S01a provider-neutral snapshot/proposal foundation,
 M08-S01b Google Play MCP textual ingestion, M08-S01c official App Store Connect

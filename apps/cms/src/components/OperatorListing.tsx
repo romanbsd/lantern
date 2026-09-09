@@ -17,6 +17,9 @@ export function OperatorListing({ listing }: { listing: ApplicationListing }) {
 
   return (
     <main className="space-y-8">
+      {listing.marketScans.length > 0 ? (
+        <MarketScanHealth scans={listing.marketScans} />
+      ) : null}
       {empty ? (
         <EmptyState>
           No store listing snapshots or proposals are available.
@@ -32,6 +35,119 @@ export function OperatorListing({ listing }: { listing: ApplicationListing }) {
       )}
     </main>
   );
+}
+
+function MarketScanHealth({
+  scans,
+}: {
+  scans: ApplicationListing["marketScans"];
+}) {
+  return (
+    <section className="space-y-4" aria-labelledby="market-scan-health-heading">
+      <div>
+        <h2
+          id="market-scan-health-heading"
+          className="text-xl font-semibold tracking-tight"
+        >
+          App Store market intelligence
+        </h2>
+        <p className="text-sm text-lantern-ink/65">
+          Lantern-owned schedule, evidence freshness, and rank coverage.
+        </p>
+      </div>
+      <div className="grid gap-3 lg:grid-cols-2">
+        {scans.map((scan) => (
+          <Card key={scan.scheduleId}>
+            <article className="space-y-3">
+              <header className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-semibold">{scan.name}</h3>
+                  <p className="text-xs text-lantern-ink/55">
+                    {scan.operation}
+                  </p>
+                </div>
+                <StatusPill label={scan.state} tone={scanTone(scan.state)} />
+              </header>
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                <Metric
+                  label="Last attempt"
+                  value={formatTime(scan.lastAttemptAt)}
+                />
+                <Metric
+                  label="Last success"
+                  value={formatTime(scan.lastSuccessAt)}
+                />
+                <Metric
+                  label="Observed at"
+                  value={formatTime(scan.observedAt)}
+                />
+                <Metric
+                  label="Fresh until"
+                  value={formatTime(scan.freshUntil)}
+                />
+                <Metric
+                  label="Next run"
+                  value={
+                    scan.enabled
+                      ? formatTime(scan.nextRunAt)
+                      : "disabled template"
+                  }
+                />
+                <Metric
+                  label="Run state"
+                  value={`${scan.latestRunStatus ?? "never"} · ${scan.attemptCount} attempts`}
+                />
+                <Metric label="Evidence" value={String(scan.evidenceCount)} />
+                <Metric
+                  label="Rank coverage"
+                  value={
+                    scan.coverageLimit === null
+                      ? "not applicable"
+                      : `${scan.observedRankCount}/${scan.rankCheckpointCount} observed · top ${scan.coverageLimit}`
+                  }
+                />
+              </dl>
+              {scan.errorCode || scan.errorMessage ? (
+                <p className="text-sm text-orange-800">
+                  {[scan.errorCode, scan.errorMessage]
+                    .filter(Boolean)
+                    .join(": ")}
+                </p>
+              ) : null}
+            </article>
+          </Card>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-lantern-ink/55">{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
+function scanTone(
+  state: ApplicationListing["marketScans"][number]["state"],
+): StatusTone {
+  if (state === "healthy") return "success";
+  if (state === "failed") return "error";
+  if (state === "stale") return "warning";
+  if (state === "running") return "info";
+  return "neutral";
+}
+
+function formatTime(value: string | null): string {
+  if (!value) return "never";
+  return new Intl.DateTimeFormat("en", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
+  }).format(new Date(value));
 }
 
 function PlatformListing({

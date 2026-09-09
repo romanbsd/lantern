@@ -95,6 +95,7 @@ export function OperatorSetup({
         open={section === "schedules"}
       >
         <ScheduleControls setup={setup} />
+        <AppMarketScanPlanControls setup={setup} />
         <MemoryProjectionControls applicationId={setup.id} />
       </SetupSection>
       <SetupSection
@@ -1180,6 +1181,176 @@ function AppMarketControls({ setup }: { setup: ApplicationSetup }) {
   );
 }
 
+function AppMarketScanPlanControls({ setup }: { setup: ApplicationSetup }) {
+  const router = useRouter();
+  const connections = setup.integrationConnections.filter(
+    (connection) => connection.provider === appMarketProvider,
+  );
+  const [connectionId, setConnectionId] = useState(connections[0]?.id ?? "");
+  const [marketKeyword, setMarketKeyword] = useState("");
+  const [keywords, setKeywords] = useState("");
+  const [appIds, setAppIds] = useState(
+    setup.configuration.stores.appleAppId ?? "",
+  );
+  const [studioId, setStudioId] = useState("");
+  const [country, setCountry] = useState("US");
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const requestId = useRef<string | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!connections.some((connection) => connection.id === connectionId)) {
+      setStatus({ kind: "error", message: "Select an app-market connection." });
+      return;
+    }
+    const stableRequestId = requestId.current ?? crypto.randomUUID();
+    requestId.current = stableRequestId;
+    setStatus({ kind: "loading" });
+    try {
+      await submitLanternCommand({
+        type: "app_market_scan_plan.install",
+        applicationId: asApplicationId(setup.id),
+        input: {
+          requestId: stableRequestId,
+          connectionId: asIntegrationConnectionId(connectionId),
+          country,
+          marketKeyword,
+          keywords: commaSeparated(keywords),
+          appIds: commaSeparated(appIds),
+          studioId,
+          freshnessDays: 14,
+        },
+      });
+      requestId.current = null;
+      setStatus({
+        kind: "success",
+        message: "Seven market scan templates installed.",
+      });
+      router.refresh();
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to install scan plan.",
+      });
+    }
+  }
+
+  return (
+    <section className="space-y-3 rounded-xl border border-lantern-ink/10 bg-lantern-paper/40 p-4">
+      <div>
+        <h3 className="font-display text-lg text-lantern-ink">
+          App Store market scan plan
+        </h3>
+        <p className="text-sm text-lantern-ink/65">
+          Install five recurring scans and two disabled release-checkpoint
+          templates. Cadence remains editable below.
+        </p>
+      </div>
+      {connections.length === 0 ? (
+        <EmptyState>
+          Create an application-scoped app-market-mcp connection first.
+        </EmptyState>
+      ) : (
+        <form
+          data-section={`app-market-scan-plan-${setup.id}`}
+          onSubmit={submit}
+          className="grid gap-3 md:grid-cols-2"
+        >
+          {formLabel("Connection", `app-market-plan-connection-${setup.id}`)}
+          <select
+            id={`app-market-plan-connection-${setup.id}`}
+            value={connectionId}
+            onChange={(event) => setConnectionId(event.target.value)}
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          >
+            {connections.map((connection) => (
+              <option key={connection.id} value={connection.id}>
+                {connection.displayName}
+              </option>
+            ))}
+          </select>
+          {formLabel("Market keyword", `app-market-plan-market-${setup.id}`)}
+          <input
+            id={`app-market-plan-market-${setup.id}`}
+            value={marketKeyword}
+            onChange={(event) => setMarketKeyword(event.target.value)}
+            required
+            maxLength={100}
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          />
+          {formLabel(
+            "Tracked keywords (comma-separated)",
+            `app-market-plan-keywords-${setup.id}`,
+          )}
+          <input
+            id={`app-market-plan-keywords-${setup.id}`}
+            value={keywords}
+            onChange={(event) => setKeywords(event.target.value)}
+            required
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          />
+          {formLabel(
+            "Apple app IDs (comma-separated)",
+            `app-market-plan-apps-${setup.id}`,
+          )}
+          <input
+            id={`app-market-plan-apps-${setup.id}`}
+            value={appIds}
+            onChange={(event) => setAppIds(event.target.value)}
+            required
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          />
+          {formLabel("Studio Apple ID", `app-market-plan-studio-${setup.id}`)}
+          <input
+            id={`app-market-plan-studio-${setup.id}`}
+            value={studioId}
+            onChange={(event) => setStudioId(event.target.value)}
+            required
+            pattern="[0-9]{1,20}"
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          />
+          {formLabel(
+            "Storefront country",
+            `app-market-plan-country-${setup.id}`,
+          )}
+          <input
+            id={`app-market-plan-country-${setup.id}`}
+            value={country}
+            onChange={(event) => setCountry(event.target.value.toUpperCase())}
+            required
+            minLength={2}
+            maxLength={2}
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          />
+          <div className="md:col-span-2 flex items-center gap-3">
+            <button
+              type="submit"
+              disabled={status.kind === "loading"}
+              className={primaryButtonClass}
+            >
+              {status.kind === "loading"
+                ? "Installing…"
+                : "Install market scan plan"}
+            </button>
+            {status.kind === "success" || status.kind === "error" ? (
+              <p className="text-sm text-lantern-ink/70">{status.message}</p>
+            ) : null}
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
 function MarketClaimControls({ applicationId }: { applicationId: string }) {
   const router = useRouter();
   const [competitorName, setCompetitorName] = useState("");
@@ -1472,6 +1643,13 @@ function parseUsdToMicros(usdText: string): string | null {
   const dollars = BigInt(dollarsText);
   const fractional = BigInt(fractionalDigits.padEnd(6, "0"));
   return (dollars * 1_000_000n + fractional).toString();
+}
+
+function commaSeparated(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 function asMoneyMicros(value: string): MoneyMicros {

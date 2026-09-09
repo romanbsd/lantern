@@ -51,6 +51,8 @@ import {
   appTweakProvider,
   type AppMarketCollectionInput,
   AppMarketCollectionInputSchema,
+  type AppMarketScanPlanInput,
+  AppMarketScanPlanInputSchema,
   appMarketAccountIdentity,
   appMarketAdapterRevision,
   appMarketCollectionCapability,
@@ -144,7 +146,7 @@ import {
   marketingRolePackRegistry,
   schemaHash,
 } from "@lantern/agent-runtime";
-import { validateScheduleInput } from "@lantern/core";
+import { canonicalJson, validateScheduleInput } from "@lantern/core";
 import {
   contentEvidenceCitations,
   evaluateContentReview,
@@ -156,6 +158,10 @@ import type {
   PayloadPublicationService,
 } from "@lantern/publishing";
 import type { EveFleetService } from "./eve-fleet-service.js";
+import {
+  appMarketScanScheduleNames,
+  buildAppMarketScanSchedules,
+} from "./app-market-scan-plan.js";
 
 export interface ExternalActionCommandStore {
   list(applicationId: string): Promise<readonly ExternalAction[]>;
@@ -356,6 +362,12 @@ export class OperatorCommandService {
         );
       case "app_market_collection.queue":
         return this.queueAppMarketCollection(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "app_market_scan_plan.install":
+        return this.installAppMarketScanPlan(
           command.applicationId,
           command.input,
           actorId,
@@ -882,6 +894,72 @@ export class OperatorCommandService {
       metadata: { requestId, scheduleId: schedule.id },
     });
     return schedule;
+  }
+
+  async installAppMarketScanPlan(
+    rawApplicationId: string,
+    rawInput: AppMarketScanPlanInput,
+    actorId: string,
+  ): Promise<readonly RunSchedule[]> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const application = await this.requireApplication(applicationId);
+    const input = AppMarketScanPlanInputSchema.parse(rawInput);
+    const connection = await this.requireAuthorizedAppMarketConnection(
+      applicationId,
+      input.connectionId,
+    );
+    const definitions = buildAppMarketScanSchedules({
+      input,
+      timezone: application.timezone,
+      schemaRef: CompanySchemaId,
+      schemaHash: schemaHash(companySchemaDocument()),
+    });
+    const installed: RunSchedule[] = [];
+    const existingSchedules = await this.scheduleStore().list(applicationId);
+
+    for (const definition of definitions) {
+      const existing = existingSchedules.find(
+        (schedule) => schedule.name === definition.name,
+      );
+      if (existing) assertSameAppMarketSchedule(existing, definition);
+    }
+
+    for (const definition of definitions) {
+      const existing = existingSchedules.find(
+        (schedule) => schedule.name === definition.name,
+      );
+      if (existing) {
+        installed.push(existing);
+        continue;
+      }
+      try {
+        installed.push(
+          await this.createSchedule(applicationId, definition, actorId),
+        );
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+        const concurrentlyCreated = (
+          await this.scheduleStore().list(applicationId)
+        ).find((schedule) => schedule.name === definition.name);
+        if (!concurrentlyCreated) throw error;
+        assertSameAppMarketSchedule(concurrentlyCreated, definition);
+        installed.push(concurrentlyCreated);
+      }
+    }
+
+    await this.audit({
+      eventType: "aso.app_market.scan_plan.installed",
+      message: "App-market recurring scan plan installed",
+      companyId: connection.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        requestId: input.requestId,
+        connectionId: input.connectionId,
+        scheduleIds: installed.map((schedule) => schedule.id),
+      },
+    });
+    return installed;
   }
 
   async updateSchedule(
@@ -1722,31 +1800,10 @@ export class OperatorCommandService {
     }
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
     const input = AppMarketCollectionInputSchema.parse(rawInput);
-    const connection = await this.integrationStore().get(
+    const connection = await this.requireAuthorizedAppMarketConnection(
       applicationId,
       input.connectionId,
     );
-    if (!connection) {
-      throw new IntegrationConnectionNotFoundError(
-        "Integration connection not found",
-      );
-    }
-    if (
-      connection.provider !== appMarketProvider ||
-      connection.scope !== "application" ||
-      connection.applicationId !== applicationId ||
-      !connection.enabled ||
-      connection.health.status !== "healthy" ||
-      connection.secretRef !== null ||
-      connection.accountIdentity !== appMarketAccountIdentity ||
-      connection.manifestRevision !== appMarketAdapterRevision ||
-      !connection.capabilities.includes(appMarketCollectionCapability) ||
-      !connection.grantedScopes.includes(appMarketReadScope)
-    ) {
-      throw new IntegrationConnectionStateError(
-        "Connection cannot collect application-scoped public app-market evidence",
-      );
-    }
 
     const run = await this.runControl.create({
       companyId: connection.companyId,
@@ -1777,6 +1834,38 @@ export class OperatorCommandService {
       },
     });
     return run;
+  }
+
+  private async requireAuthorizedAppMarketConnection(
+    applicationId: string,
+    connectionId: string,
+  ): Promise<IntegrationConnection> {
+    const connection = await this.integrationStore().get(
+      applicationId,
+      connectionId,
+    );
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    }
+    if (
+      connection.provider !== appMarketProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !connection.enabled ||
+      connection.health.status !== "healthy" ||
+      connection.secretRef !== null ||
+      connection.accountIdentity !== appMarketAccountIdentity ||
+      connection.manifestRevision !== appMarketAdapterRevision ||
+      !connection.capabilities.includes(appMarketCollectionCapability) ||
+      !connection.grantedScopes.includes(appMarketReadScope)
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection cannot collect application-scoped public app-market evidence",
+      );
+    }
+    return connection;
   }
 
   private integrationStore(): IntegrationConnectionStore {
@@ -2160,6 +2249,22 @@ function missingApplication(applicationId: string): ApplicationNotFoundError {
 
 function assertKnownCapability(capability: string): void {
   z.enum(knownCapabilities).parse(capability);
+}
+
+function assertSameAppMarketSchedule(
+  existing: RunSchedule,
+  expected: RunScheduleInput,
+): void {
+  if (
+    !appMarketScanScheduleNames.includes(
+      existing.name as (typeof appMarketScanScheduleNames)[number],
+    ) ||
+    canonicalJson(existing.template) !== canonicalJson(expected.template)
+  ) {
+    throw new RunScheduleStateError(
+      `Schedule ${existing.name} already exists with different configuration`,
+    );
+  }
 }
 
 function isUniqueViolation(error: unknown): boolean {
