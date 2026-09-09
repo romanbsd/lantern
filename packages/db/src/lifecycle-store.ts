@@ -48,6 +48,11 @@ export type AgentLifecycleMaterializationReport = {
   memoryCitationIds: readonly string[];
 };
 
+export type EnsuredOpportunity = {
+  opportunity: Opportunity;
+  created: boolean;
+};
+
 export type ExperimentTransition =
   | { toStatus: Exclude<ExperimentStatus, "won" | "lost" | "inconclusive"> }
   | ExperimentOutcome;
@@ -171,28 +176,42 @@ export class PostgresLifecycleStore implements LifecycleStore {
     const value = OpportunitySchema.parse(raw);
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
-      await requireIds(
-        tx,
-        "observations",
-        value.applicationId,
-        value.observationIds,
-        "observations",
-      );
-      await insertSpecification(tx, "opportunities", value, value.observedAt);
-      for (const observationId of unique(value.observationIds)) {
-        await tx`
-          INSERT INTO opportunity_observations
-            (application_id, opportunity_id, observation_id)
-          VALUES (${value.applicationId}, ${value.id}, ${observationId})
-        `;
-      }
-      await appendLifecycleEvent(
-        tx,
-        value.applicationId,
-        "opportunity",
-        value.id,
-      );
+      await insertOpportunity(tx, value);
       return value;
+    });
+  }
+
+  async ensureOpportunityCandidate(
+    raw: Opportunity,
+  ): Promise<EnsuredOpportunity> {
+    const value = OpportunitySchema.parse(raw);
+    if (!value.derivation) {
+      throw new LifecycleConflictError(
+        "Ensured opportunity candidates require deterministic derivation metadata",
+      );
+    }
+    const derivation = value.derivation;
+    return this.sql.begin(async (rawTransaction) => {
+      const tx = rawTransaction as unknown as Sql;
+      await lockLifecycleApplication(tx, value.applicationId);
+      const rows = await tx<SpecificationRow[]>`
+        SELECT specification
+        FROM opportunities
+        WHERE application_id = ${value.applicationId}
+          AND specification #>> '{derivation,deduplicationKey}' = ${derivation.deduplicationKey}
+        ORDER BY observed_at DESC, id DESC
+      `;
+      const existing = rows
+        .map((row) => OpportunitySchema.parse(row.specification))
+        .find(
+          (candidate) =>
+            candidate.derivation !== undefined &&
+            Date.parse(value.observedAt) <
+              Date.parse(candidate.derivation.cooldownUntil),
+        );
+      if (existing) return { opportunity: existing, created: false };
+      await insertOpportunity(tx, value);
+      return { opportunity: value, created: true };
     });
   }
 
@@ -558,6 +577,34 @@ async function insertSpecification(
     await tx`INSERT INTO hypotheses (application_id, id, specification, created_at)
              VALUES (${value.applicationId}, ${value.id}, ${tx.json(value)}, ${occurredAt})`;
   }
+}
+
+async function insertOpportunity(tx: Sql, value: Opportunity): Promise<void> {
+  await requireIds(
+    tx,
+    "observations",
+    value.applicationId,
+    value.observationIds,
+    "observations",
+  );
+  await insertSpecification(tx, "opportunities", value, value.observedAt);
+  for (const observationId of unique(value.observationIds)) {
+    await tx`
+      INSERT INTO opportunity_observations
+        (application_id, opportunity_id, observation_id)
+      VALUES (${value.applicationId}, ${value.id}, ${observationId})
+    `;
+  }
+  await appendLifecycleEvent(tx, value.applicationId, "opportunity", value.id);
+}
+
+async function lockLifecycleApplication(
+  tx: Sql,
+  applicationId: string,
+): Promise<void> {
+  await tx`
+    SELECT pg_advisory_xact_lock(hashtextextended(${applicationId}, 0))
+  `;
 }
 
 async function requireIds(

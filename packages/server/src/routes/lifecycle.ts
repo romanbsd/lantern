@@ -22,6 +22,7 @@ const ObservationInput = ObservationSchema.omit({
 const OpportunityInput = OpportunitySchema.omit({
   id: true,
   applicationId: true,
+  derivation: true,
 });
 const HypothesisInput = HypothesisSchema.omit({
   id: true,

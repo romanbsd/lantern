@@ -35,6 +35,17 @@ export const ObservationSchema = z
   .strict();
 export type Observation = z.infer<typeof ObservationSchema>;
 
+export const OpportunityDerivationSchema = z
+  .object({
+    method: z.literal("deterministic"),
+    ruleId: z.string().trim().min(1).max(200),
+    ruleVersion: z.string().trim().min(1).max(100),
+    deduplicationKey: z.string().trim().min(1).max(500),
+    cooldownUntil: IsoDateTimeSchema,
+  })
+  .strict();
+export type OpportunityDerivation = z.infer<typeof OpportunityDerivationSchema>;
+
 export const OpportunitySchema = z
   .object({
     id: OpportunityIdSchema,
@@ -49,6 +60,7 @@ export const OpportunitySchema = z
     estimatedHalfLifeDays: z.number().int().positive().max(3_650),
     confidence: ConfidenceSchema,
     risk: RiskLevelSchema,
+    derivation: OpportunityDerivationSchema.optional(),
   })
   .strict();
 export type Opportunity = z.infer<typeof OpportunitySchema>;
