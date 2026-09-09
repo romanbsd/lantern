@@ -1206,7 +1206,10 @@ PostgreSQL-tested, and real-service tested. M08-S01f native rank history,
 application-configured recurring templates, and batched Payload freshness are
 implemented and PostgreSQL-tested. M08-S01g deterministic, evidence-derived
 Apple keyword visibility opportunities are implemented and PostgreSQL-tested.
-M08-S02a ASO Connect read validation is the next planned slice.**
+M08-S02a ASO Connect read validation is implemented and fixture-tested, with
+credential-free subprocess validation exercised. Production-credential read
+proof remains pending. M08-S02b approval-gated Apple metadata writes is the
+next planned slice.**
 
 Status: **in progress; M08-S01a provider-neutral snapshot/proposal foundation,
 M08-S01b Google Play MCP textual ingestion, M08-S01c official App Store Connect

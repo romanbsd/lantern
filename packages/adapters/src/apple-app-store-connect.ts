@@ -74,13 +74,13 @@ const CredentialsSchema = z
   })
   .strict();
 
-export function createAppleTokenProvider(
+export type AppleApiCredentials = z.infer<typeof CredentialsSchema>;
+
+export function parseAppleApiCredentials(
   secretJson: string,
-  now: () => Date = () => new Date(),
-): AppleTokenProvider {
-  let credentials: z.infer<typeof CredentialsSchema>;
+): AppleApiCredentials {
   try {
-    credentials = CredentialsSchema.parse(JSON.parse(secretJson));
+    return CredentialsSchema.parse(JSON.parse(secretJson));
   } catch (error) {
     throw new AppleStoreCollectorError(
       "App Store Connect API credentials are invalid",
@@ -91,6 +91,13 @@ export function createAppleTokenProvider(
       { cause: error },
     );
   }
+}
+
+export function createAppleTokenProvider(
+  secretJson: string,
+  now: () => Date = () => new Date(),
+): AppleTokenProvider {
+  const credentials = parseAppleApiCredentials(secretJson);
   const privateKey = credentials.privateKey.replaceAll("\\n", "\n");
   let importedKey: ReturnType<typeof importPKCS8> | undefined;
   return {

@@ -1,4 +1,5 @@
 .git
+**/.git
 .github
 .codegraph
 .serena
@@ -7,6 +8,8 @@ vendor/*
 !vendor/mcp-factory/**
 !vendor/app-market-mcp
 !vendor/app-market-mcp/**
+!vendor/aso-connect
+!vendor/aso-connect/**
 .pnpm-store
 **/node_modules
 **/dist

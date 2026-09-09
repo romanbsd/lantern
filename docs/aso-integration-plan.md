@@ -284,9 +284,34 @@ AppTweak, review, current-listing conversion, market-concentration, and studio
 activity rules remain future extensions of the same deterministic seam; source
 claims alone do not trigger speculative opportunities.
 
-Next: M08-S02a ASO Connect read validation adapter.
+M08-S02a completed 2026-09-09. ASO Connect is pinned at
+`7ecb8d977694e71e9cbd548415e78cf89307a946` as an AGPL-isolated submodule and
+stdio process. The application-scoped operator/worker path permits only
+`validate_metadata` and `asc_get_current_metadata`, rechecks current proposal
+and configured bundle/store identity before invocation, normalizes exact-locale
+results, and stores immutable internal evidence. Validation and App Store
+metadata reads have separate grants; only the latter may resolve credentials.
+Provider fallback locale content is discarded when the requested locale is
+absent. Tests assert canonical field parity with Lantern's official collector.
+
+No ASO Connect SQLite record is imported. Its rank/chart/history tools are not
+exposed because Lantern already owns PostgreSQL rank checkpoints and public
+market sensing; adopting provider-local history would create a second
+authority. The pinned upstream revision locks `better-sqlite3` 12.9.0, whose
+declared engine range excludes Node 26. Lantern replaces only that install
+artifact with pinned `better-sqlite3` 13.0.3, allowing the isolated adapter to
+share Lantern's Node 26 runtime without modifying the submodule.
+Credential-free validation is subprocess-exercised; a production-credential
+current-metadata read remains an operational proof, not a prerequisite for the
+read-only seam. Running the upstream concrete `test/repos.test.js` file passes
+all 33 upstream tests.
+
+Next: M08-S02b approval-gated Apple metadata writes.
 
 ### M08-S02a — ASO Connect read and validation adapter
+
+Status: **implemented and fixture-tested; credential-free subprocess exercised,
+production App Store Connect credential parity pending**.
 
 Pin a reviewed ASO Connect revision. Add an application/store/worker-scoped MCP
 transport, explicit read/validation allowlist, and metadata/localization/rank/

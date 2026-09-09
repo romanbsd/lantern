@@ -21,6 +21,7 @@ import {
   AppMarketCollectionInputSchema,
   AppMarketScanPlanInputSchema,
 } from "./app-market.js";
+import { AsoConnectInspectionInputSchema } from "./aso-connect.js";
 import {
   CustomerVoiceCollectionInputSchema,
   CustomerVoicePrivacyRequestSchema,
@@ -569,6 +570,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("app_market_collection.queue"),
       applicationId: ApplicationIdSchema,
       input: AppMarketCollectionInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("aso_connect_inspection.queue"),
+      applicationId: ApplicationIdSchema,
+      input: AsoConnectInspectionInputSchema,
     })
     .strict(),
   z

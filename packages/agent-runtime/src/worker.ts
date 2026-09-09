@@ -65,6 +65,7 @@ import { registerGooglePlayListingCollectionCapability } from "./google-play-lis
 import { registerAppleStoreListingCollectionCapability } from "./apple-store-listing-collection.js";
 import { registerAppTweakKeywordMetricsCapability } from "./apptweak-keyword-metrics.js";
 import { registerAppMarketCollectionCapability } from "./app-market-collection.js";
+import { registerAsoConnectInspectionCapability } from "./aso-connect-inspection.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
@@ -381,6 +382,21 @@ async function main(): Promise<void> {
     },
     logger.child({ component: "app-market-collection" }),
   );
+  registerAsoConnectInspectionCapability(
+    runtime,
+    database,
+    environment,
+    {
+      ...(config.asoConnectCommand
+        ? { command: config.asoConnectCommand }
+        : {}),
+      ...(config.asoConnectNodeCommand
+        ? { nodeCommand: config.asoConnectNodeCommand }
+        : {}),
+      timeoutMs: config.asoConnectTimeoutMs,
+    },
+    logger.child({ component: "aso-connect-inspection" }),
+  );
   registerMarketClaimCapability(runtime, database);
   registerIntegrationHealthCapabilities(
     runtime,
@@ -393,6 +409,9 @@ async function main(): Promise<void> {
     config.appTweakTimeoutMs,
     config.appMarketMcpCommand,
     config.appMarketMcpTimeoutMs,
+    config.asoConnectCommand,
+    config.asoConnectNodeCommand,
+    config.asoConnectTimeoutMs,
     config.googlePlayTimeoutMs,
     config.googlePlayExportTimeoutMs,
     logger.child({ component: "integration-health" }),

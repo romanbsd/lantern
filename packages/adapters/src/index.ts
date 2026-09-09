@@ -3,6 +3,7 @@ export * from "./store-reports.js";
 export * from "./apple-app-store-connect.js";
 export * from "./apple-store-listing.js";
 export * from "./app-market-mcp.js";
+export * from "./aso-connect.js";
 export * from "./apptweak.js";
 export * from "./google-play.js";
 export * from "./google-play-mcp.js";

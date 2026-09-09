@@ -1,5 +1,14 @@
 # syntax=docker/dockerfile:1
 
+FROM node:26-trixie-slim AS aso-connect-build
+WORKDIR /source/aso-connect
+COPY vendor/aso-connect/package.json vendor/aso-connect/package-lock.json ./
+RUN npm config set allow-scripts better-sqlite3 --location=project \
+    && npm config set strict-allow-scripts true --location=project \
+    && npm ci --omit=dev --ignore-scripts \
+    && npm install --no-save --package-lock=false --omit=dev better-sqlite3@13.0.3
+COPY vendor/aso-connect ./
+
 FROM node:26-trixie-slim AS build
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /workspace
@@ -70,7 +79,8 @@ ENV NODE_ENV=production \
   LANTERN_WORKER_HEALTH_HOST=0.0.0.0 \
   LANTERN_WORKER_HEALTH_PORT=3212 \
   LANTERN_GOOGLE_PLAY_MCP_COMMAND=/usr/local/bin/google-play-mcp \
-  LANTERN_APP_MARKET_MCP_COMMAND=/app/vendor/app-market-mcp/dist/index.js
+    LANTERN_APP_MARKET_MCP_COMMAND=/app/vendor/app-market-mcp/dist/index.js \
+    LANTERN_ASO_CONNECT_COMMAND=/app/scripts/run-aso-connect-mcp.sh
 WORKDIR /app
 COPY --from=build --chown=node:node /workspace/node_modules ./node_modules
 COPY --from=build --chown=node:node /workspace/package.json ./package.json
@@ -80,7 +90,10 @@ COPY --from=google-play-mcp-build --chmod=755 \
   /source/google-play-mcp/target/release/google-play-mcp \
   /usr/local/bin/google-play-mcp
 COPY --from=build --chown=node:node --chmod=755 \
-  /workspace/vendor/app-market-mcp/dist /app/vendor/app-market-mcp/dist
+    /workspace/vendor/app-market-mcp/dist /app/vendor/app-market-mcp/dist
+COPY --from=aso-connect-build --chown=node:node /source/aso-connect /app/vendor/aso-connect
+COPY --from=build --chown=node:node --chmod=755 \
+    /workspace/scripts/run-aso-connect-mcp.sh /app/scripts/run-aso-connect-mcp.sh
 RUN python3 -m venv /opt/growth-os \
     && /opt/growth-os/bin/pip install --no-cache-dir -r requirements/analytics.txt \
     && rm -rf requirements

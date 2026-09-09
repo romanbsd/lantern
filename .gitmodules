@@ -21,3 +21,6 @@
 [submodule "vendor/app-market-mcp"]
 	path = vendor/app-market-mcp
 	url = https://github.com/EYamanS/app-market-mcp.git
+[submodule "vendor/aso-connect"]
+	path = vendor/aso-connect
+	url = https://github.com/szlaskidaniel/aso-connect.git

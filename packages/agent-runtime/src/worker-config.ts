@@ -163,6 +163,20 @@ const EnvironmentSchema = z
       .min(1_000)
       .max(300_000)
       .default(120_000),
+    LANTERN_ASO_CONNECT_COMMAND: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().trim().min(1).optional(),
+    ),
+    LANTERN_ASO_CONNECT_NODE_COMMAND: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().trim().min(1).optional(),
+    ),
+    LANTERN_ASO_CONNECT_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(300_000)
+      .default(120_000),
     LANTERN_GOOGLE_PLAY_TIMEOUT_MS: z.coerce
       .number()
       .int()
@@ -309,6 +323,9 @@ export type WorkerConfig = {
   appTweakTimeoutMs: number;
   appMarketMcpCommand?: string;
   appMarketMcpTimeoutMs: number;
+  asoConnectCommand?: string;
+  asoConnectNodeCommand?: string;
+  asoConnectTimeoutMs: number;
   googlePlayTimeoutMs: number;
   googlePlayMcpCommand?: string;
   googlePlayMcpConfigPath?: string;
@@ -379,6 +396,13 @@ export function loadWorkerConfig(
       ? { appMarketMcpCommand: value.LANTERN_APP_MARKET_MCP_COMMAND }
       : {}),
     appMarketMcpTimeoutMs: value.LANTERN_APP_MARKET_MCP_TIMEOUT_MS,
+    ...(value.LANTERN_ASO_CONNECT_COMMAND
+      ? { asoConnectCommand: value.LANTERN_ASO_CONNECT_COMMAND }
+      : {}),
+    ...(value.LANTERN_ASO_CONNECT_NODE_COMMAND
+      ? { asoConnectNodeCommand: value.LANTERN_ASO_CONNECT_NODE_COMMAND }
+      : {}),
+    asoConnectTimeoutMs: value.LANTERN_ASO_CONNECT_TIMEOUT_MS,
     googlePlayTimeoutMs: value.LANTERN_GOOGLE_PLAY_TIMEOUT_MS,
     ...(value.LANTERN_GOOGLE_PLAY_MCP_COMMAND
       ? { googlePlayMcpCommand: value.LANTERN_GOOGLE_PLAY_MCP_COMMAND }

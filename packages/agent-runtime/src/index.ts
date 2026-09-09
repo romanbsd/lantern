@@ -1,4 +1,5 @@
 export * from "./deterministic-id.js";
+export * from "./aso-connect-inspection.js";
 export * from "./agent-result-processor.js";
 export * from "./coordinator.js";
 export * from "./customer-voice-collection.js";

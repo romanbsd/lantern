@@ -12,6 +12,15 @@ import {
   appTweakKeywordMetricsReadScope,
   appTweakProvider,
   appMarketProvider,
+  appMarketAccountIdentity,
+  appMarketAdapterRevision,
+  appMarketCollectionCapability,
+  appMarketReadScope,
+  asoConnectAccountIdentity,
+  asoConnectAdapterRevision,
+  asoConnectCapability,
+  asoConnectProvider,
+  asoConnectValidationScope,
   customerVoiceFeedProvider,
   customerVoiceFeedReadScope,
   ga4Provider,
@@ -657,7 +666,7 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
           secretRef: secretRef.trim() || null,
           grantedScopes: defaults.grantedScopes,
           accountIdentity: accountIdentity.trim(),
-          manifestRevision: "v1",
+          manifestRevision: defaults.manifestRevision ?? "v1",
         },
       },
       setStatus,
@@ -734,6 +743,8 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
           <option value={searchConsoleProvider} />
           <option value={appleAppStoreConnectProvider} />
           <option value={appTweakProvider} />
+          <option value={appMarketProvider} />
+          <option value={asoConnectProvider} />
           <option value={googlePlayConsoleProvider} />
           <option value={googlePlayCloudStorageProvider} />
           <option value={customerVoiceFeedProvider} />
@@ -800,6 +811,7 @@ function integrationProviderDefaults(
   capabilities: string[];
   grantedScopes: string[];
   applicationOnly: boolean;
+  manifestRevision?: string;
 } {
   if (provider === ga4Provider)
     return {
@@ -844,6 +856,30 @@ function integrationProviderDefaults(
       capabilities: [appTweakKeywordMetricsCapability],
       grantedScopes: [appTweakKeywordMetricsReadScope],
       applicationOnly: true,
+    };
+  if (provider === appMarketProvider)
+    return {
+      displayName: "Public Apple market",
+      accountIdentity: appMarketAccountIdentity,
+      secretRef: "",
+      capabilities: [appMarketCollectionCapability],
+      grantedScopes: [appMarketReadScope],
+      applicationOnly: true,
+      manifestRevision: appMarketAdapterRevision,
+    };
+  if (provider === asoConnectProvider)
+    return {
+      displayName: "ASO Connect validation",
+      accountIdentity: setup.configuration.packageIdentifiers.iosBundleId
+        ? asoConnectAccountIdentity(
+            setup.configuration.packageIdentifiers.iosBundleId,
+          )
+        : "bundleIds/",
+      secretRef: "",
+      capabilities: [asoConnectCapability],
+      grantedScopes: [asoConnectValidationScope],
+      applicationOnly: true,
+      manifestRevision: asoConnectAdapterRevision,
     };
   if (provider === googlePlayConsoleProvider)
     return {
