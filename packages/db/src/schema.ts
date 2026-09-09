@@ -3356,3 +3356,61 @@ export const eveFleetAgents = pgTable(
     index("eve_fleet_agents_enabled_idx").on(table.enabled),
   ],
 );
+
+export const appMarketRankCheckpoints = pgTable(
+  "app_market_rank_checkpoints",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    companyId: uuid("company_id").notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+    runId: uuid("run_id").notNull(),
+    storefront: text("storefront").notNull(),
+    keyword: text("keyword").notNull(),
+    appleAppId: text("apple_app_id").notNull(),
+    status: text("status").notNull(),
+    rank: integer("rank"),
+    coverageLimit: integer("coverage_limit").notNull(),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.applicationId, table.evidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.applicationId, table.runId],
+      foreignColumns: [agentRuns.applicationId, agentRuns.id],
+    }).onDelete("restrict"),
+    unique("app_market_rank_evidence_item_unique").on(
+      table.applicationId,
+      table.evidenceId,
+      table.keyword,
+      table.appleAppId,
+    ),
+    check(
+      "app_market_rank_shape_check",
+      sql`(${table.status} = 'observed' AND ${table.rank} BETWEEN 1 AND ${table.coverageLimit}) OR (${table.status} = 'not_observed' AND ${table.rank} IS NULL)`,
+    ),
+    index("app_market_rank_history_idx").on(
+      table.applicationId,
+      table.storefront,
+      table.keyword,
+      table.appleAppId,
+      table.observedAt,
+      table.id,
+    ),
+    index("app_market_rank_freshness_idx").on(
+      table.applicationId,
+      table.observedAt,
+    ),
+  ],
+);

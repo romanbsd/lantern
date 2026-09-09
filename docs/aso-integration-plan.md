@@ -223,11 +223,26 @@ query before calling the slice real-service tested.
 
 ### M08-S01f — native rank history and recurring scans
 
+Status (2026-09-09): **rank checkpoint foundation implemented and
+PostgreSQL-tested; recurring templates and dashboard freshness remain.**
+
 Add canonical rank checkpoints or typed evidence projections, the seven durable
 run templates above, batched dashboard reads, and operator-visible freshness.
 Compute movement from Lantern snapshots, including `not_observed` semantics and
 storefront separation. Test restart recovery, idempotency, stale snapshots,
 top-200 ambiguity, and cross-application refusal.
+
+Delivered in M08-S01f1: app-market keyword matrices, market maps, and
+share-of-search results project into `app_market_rank_checkpoints` linked to the
+immutable evidence and originating run. The projection is replay-idempotent and
+application/storefront/keyword/app scoped. A missing matrix rank is stored as
+`not_observed` with the provider coverage limit; it is never converted to rank 201. Deterministic movement distinguishes baseline, gained, lost, unchanged,
+newly observed, and not observed. Real PostgreSQL tests cover replay and
+cross-application isolation.
+
+Next M08-S01f2: install the seven application-configured run templates through
+the existing schedule authority, then expose batched last-success, freshness,
+coverage, and failure state in Payload.
 
 ### M08-S01g — evidence-derived ASO opportunities
 
