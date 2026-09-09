@@ -10,6 +10,7 @@ import {
   type StoreListingProposal,
   type StoreListingSnapshot,
   type ProductFeedback,
+  type ReleaseArtifact,
   appMarketCollectionCapability,
 } from "@lantern/contracts";
 import {
@@ -23,6 +24,7 @@ import { PostgresOpportunityPlanningStore } from "./opportunity-planning-store.j
 import { PostgresCampaignStore } from "./campaign-store.js";
 import { PostgresStoreListingStore } from "./store-listing-store.js";
 import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
+import { PostgresReleaseArtifactStore } from "./release-artifact-store.js";
 import {
   deriveAttention,
   type AttentionApplication,
@@ -256,6 +258,7 @@ export type ApplicationCampaigns = {
   name: string;
   campaigns: readonly Campaign[];
   templates: CampaignTemplateSnapshot;
+  releaseArtifacts: readonly ReleaseArtifact[];
 };
 
 export type ApplicationListing = {
@@ -940,9 +943,11 @@ export class PostgresDashboardStore {
     if (!identity) return null;
 
     const campaignStore = new PostgresCampaignStore(this.sql);
-    const [snapshot, templateMap] = await Promise.all([
+    const releaseArtifactStore = new PostgresReleaseArtifactStore(this.sql);
+    const [snapshot, templateMap, releaseArtifacts] = await Promise.all([
       campaignStore.snapshot(applicationId),
       campaignStore.templateSnapshots([applicationId]),
+      releaseArtifactStore.list(applicationId),
     ]);
 
     return {
@@ -953,6 +958,7 @@ export class PostgresDashboardStore {
         publicTemplates: [],
         applicationTemplates: [],
       },
+      releaseArtifacts,
     };
   }
 

@@ -33,6 +33,7 @@ import type {
   ProductFeedbackCategory,
   ProductFeedbackPriority,
   ProductFeedbackStatus,
+  ReleaseCiProvenance,
   StoreListingContent,
 } from "@lantern/contracts";
 
@@ -3412,5 +3413,103 @@ export const appMarketRankCheckpoints = pgTable(
       table.applicationId,
       table.observedAt,
     ),
+  ],
+);
+
+export const releaseArtifacts = pgTable(
+  "release_artifacts",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    platform: text("platform")
+      .notNull()
+      .$type<"apple_app_store" | "google_play">(),
+    kind: text("kind").notNull().$type<"ipa" | "aab">(),
+    versionName: text("version_name").notNull(),
+    buildNumber: text("build_number").notNull(),
+    downloadUrl: text("download_url").notNull(),
+    sha256: text("sha256").notNull(),
+    byteSize: bigint("byte_size", { mode: "number" }).notNull(),
+    ciProvenance: jsonb("ci_provenance").notNull().$type<ReleaseCiProvenance>(),
+    status: text("status")
+      .notNull()
+      .default("unverified")
+      .$type<"unverified" | "verified" | "rejected">(),
+    revision: integer("revision").notNull().default(1),
+    artifactEvidenceId: uuid("artifact_evidence_id"),
+    testEvidenceIds: uuid("test_evidence_ids").array().notNull().default([]),
+    observedSha256: text("observed_sha256"),
+    observedByteSize: bigint("observed_byte_size", { mode: "number" }),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    verifiedBy: text("verified_by"),
+    requestId: text("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "release_artifacts_campaign_fk",
+      columns: [table.applicationId, table.campaignId],
+      foreignColumns: [campaigns.applicationId, campaigns.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "release_artifacts_artifact_evidence_fk",
+      columns: [table.applicationId, table.artifactEvidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+    unique("release_artifacts_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    unique("release_artifacts_version_build_unique").on(
+      table.applicationId,
+      table.platform,
+      table.versionName,
+      table.buildNumber,
+    ),
+    index("release_artifacts_campaign_idx").on(
+      table.applicationId,
+      table.campaignId,
+      table.createdAt,
+      table.id,
+    ),
+    index("release_artifacts_status_idx").on(
+      table.applicationId,
+      table.status,
+      table.createdAt,
+      table.id,
+    ),
+  ],
+);
+
+export const releaseArtifactMutations = pgTable(
+  "release_artifact_mutations",
+  {
+    applicationId: uuid("application_id").notNull(),
+    artifactId: uuid("artifact_id").notNull(),
+    requestId: text("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    operation: text("operation").notNull().$type<"verify">(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.requestId] }),
+    foreignKey({
+      name: "release_artifact_mutations_artifact_fk",
+      columns: [table.applicationId, table.artifactId],
+      foreignColumns: [releaseArtifacts.applicationId, releaseArtifacts.id],
+    }).onDelete("cascade"),
   ],
 );

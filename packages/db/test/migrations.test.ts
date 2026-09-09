@@ -46,6 +46,17 @@ function migrationSql() {
 }
 
 describe("applyMigrations", () => {
+  it("defines campaign-scoped release artifacts and evidence-backed verification", async () => {
+    const source = await readFile(
+      new URL("../migrations/0035_release_artifacts.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE release_artifacts");
+    expect(source).toContain("release_artifacts_campaign_fk");
+    expect(source).toContain("release_artifacts_artifact_evidence_fk");
+    expect(source).toContain("release_artifacts_verification_shape");
+    expect(source).toContain("CREATE TABLE release_artifact_mutations");
+  });
   it("defines project-scoped campaigns and exact deliverable provenance", async () => {
     const source = await readFile(
       new URL("../migrations/0024_campaign_planning.sql", import.meta.url),

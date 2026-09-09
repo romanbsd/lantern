@@ -3,7 +3,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApplicationCampaigns } from "@lantern/db";
-import { CampaignSchema } from "@lantern/contracts";
+import { CampaignSchema, ReleaseArtifactSchema } from "@lantern/contracts";
 import { OperatorCampaigns } from "../src/components/OperatorCampaigns.js";
 import CampaignsPage from "../src/app/(operator)/applications/[applicationId]/campaigns/page.js";
 
@@ -98,11 +98,48 @@ const emptyCampaigns: ApplicationCampaigns = {
   name: "Spore",
   campaigns: [],
   templates: { publicTemplates: [], applicationTemplates: [] },
+  releaseArtifacts: [],
 };
 
 const populatedCampaigns: ApplicationCampaigns = {
   ...emptyCampaigns,
   campaigns: [blockedCampaign],
+  releaseArtifacts: [
+    ReleaseArtifactSchema.parse({
+      id: "78888888-8888-4888-8888-888888888888",
+      applicationId,
+      campaignId: blockedCampaign.id,
+      platform: "google_play",
+      kind: "aab",
+      version: "2.4.0",
+      build: "240",
+      downloadUrl: "https://ci.example/artifacts/app.aab",
+      sha256: "b".repeat(64),
+      byteSize: 1024,
+      ci: {
+        provider: "github-actions",
+        repository: "roman/spore",
+        workflow: "release",
+        runId: "123",
+        runUrl: "https://github.com/roman/spore/actions/runs/123",
+        commitSha: "abcdef1234567",
+        ref: "refs/tags/v2.4.0",
+      },
+      status: "verified",
+      revision: 2,
+      verification: {
+        artifactEvidenceId: "79999999-9999-4999-8999-999999999999",
+        testEvidenceIds: ["70000000-0000-4000-8000-000000000001"],
+        observedSha256: "b".repeat(64),
+        observedByteSize: 1024,
+        verifiedAt: "2026-09-09T00:00:00.000Z",
+        verifiedBy: "operator-1",
+      },
+      createdBy: "operator-1",
+      createdAt: "2026-09-09T00:00:00.000Z",
+      updatedAt: "2026-09-09T00:01:00.000Z",
+    }),
+  ],
 };
 
 describe("OperatorCampaigns", () => {
@@ -122,6 +159,8 @@ describe("OperatorCampaigns", () => {
     expect(html).toContain("Store listing");
     expect(html).toContain("blocked");
     expect(html).toContain("The asset failed review or approval");
+    expect(html).toContain("2.4.0");
+    expect(html).toContain("verified");
     expect(html).not.toContain(JSON.stringify(blockedCampaign.brief));
     expect(html).not.toContain(secretDeliverableBrief);
     expect(html).not.toContain(secretMessage);
@@ -135,6 +174,7 @@ describe("OperatorCampaigns", () => {
     );
 
     expect(html).toContain("No campaign plans are available.");
+    expect(html).toContain("No release artifacts are registered.");
   });
 
   it("authenticates and reads applicationCampaigns for the production page", async () => {
