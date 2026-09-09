@@ -21,10 +21,12 @@ export function StoreListingPublicationButton({
   applicationId,
   proposalId,
   connectionId,
+  platform,
 }: {
   applicationId: string;
   proposalId: string;
   connectionId: string;
+  platform: "apple_app_store" | "google_play";
 }) {
   const router = useRouter();
   const [requestId] = useState(() =>
@@ -36,7 +38,10 @@ export function StoreListingPublicationButton({
     if (status.kind === "loading" || status.kind === "success") return;
     setStatus({ kind: "loading" });
     const command: PayloadOperatorCommand = {
-      type: "aso_connect_publication.propose",
+      type:
+        platform === "apple_app_store"
+          ? "aso_connect_publication.propose"
+          : "google_play_publication.propose",
       applicationId: ApplicationIdSchema.parse(applicationId),
       input: {
         connectionId: IntegrationConnectionIdSchema.parse(connectionId),
@@ -77,7 +82,7 @@ export function StoreListingPublicationButton({
         type="button"
         onClick={() => void stage()}
         disabled={status.kind === "loading" || status.kind === "success"}
-        data-action="stage-aso-publication"
+        data-action={`stage-${platform}-publication`}
         className="rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white hover:bg-lantern-ink disabled:cursor-not-allowed disabled:opacity-60"
       >
         {status.kind === "loading" ? "Staging…" : "Stage for approval"}

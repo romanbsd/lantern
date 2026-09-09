@@ -31,6 +31,12 @@ import {
   googlePlayCloudStorageProvider,
   googlePlayCloudStorageReadScope,
   googlePlayConsoleProvider,
+  googlePlayMcpProvider,
+  googlePlayMcpAdapterRevision,
+  googlePlayListingCollectionCapability,
+  googlePlayListingPublicationCapability,
+  googlePlayListingWriteScope,
+  googlePlayEditCommitScope,
   googlePlayPublisherScope,
   googlePlayReportingScope,
   searchConsoleProvider,
@@ -901,6 +907,25 @@ function integrationProviderDefaults(
       ],
       grantedScopes: [googlePlayReportingScope, googlePlayPublisherScope],
       applicationOnly: true,
+    };
+  if (provider === googlePlayMcpProvider)
+    return {
+      displayName: "Google Play listing publishing",
+      accountIdentity: setup.configuration.stores.googlePlayPackage
+        ? `applications/${setup.configuration.stores.googlePlayPackage}`
+        : "applications/",
+      secretRef: "LANTERN_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON",
+      capabilities: [
+        googlePlayListingCollectionCapability,
+        googlePlayListingPublicationCapability,
+      ],
+      grantedScopes: [
+        googlePlayPublisherScope,
+        googlePlayListingWriteScope,
+        googlePlayEditCommitScope,
+      ],
+      applicationOnly: true,
+      manifestRevision: googlePlayMcpAdapterRevision,
     };
   if (provider === googlePlayCloudStorageProvider)
     return {

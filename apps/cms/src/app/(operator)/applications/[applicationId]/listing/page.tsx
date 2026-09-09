@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { OperatorListing } from "../../../../../components/OperatorListing";
 import { requireOperatorUser } from "../../../../../operator-auth";
 import { getLanternDashboardStore } from "../../../../../lantern-dashboard-store";
-import { asoConnectProvider } from "@lantern/contracts";
+import { asoConnectProvider, googlePlayMcpProvider } from "@lantern/contracts";
 
 export default async function ListingPage({
   params,
@@ -24,10 +24,20 @@ export default async function ListingPage({
       connection.healthStatus === "healthy" &&
       connection.secretRef !== null,
   );
+  const googlePlayPublicationConnection = setup.integrationConnections.find(
+    (connection) =>
+      connection.provider === googlePlayMcpProvider &&
+      connection.enabled &&
+      connection.healthStatus === "healthy" &&
+      connection.secretRef !== null,
+  );
   return (
     <OperatorListing
       listing={listing}
       publicationConnectionId={publicationConnection?.id ?? null}
+      googlePlayPublicationConnectionId={
+        googlePlayPublicationConnection?.id ?? null
+      }
     />
   );
 }

@@ -14,9 +14,11 @@ import { StoreListingPublicationButton } from "./StoreListingPublicationButton";
 export function OperatorListing({
   listing,
   publicationConnectionId = null,
+  googlePlayPublicationConnectionId = null,
 }: {
   listing: ApplicationListing;
   publicationConnectionId?: string | null;
+  googlePlayPublicationConnectionId?: string | null;
 }) {
   const platforms = listingPlatforms(listing);
   const empty =
@@ -38,6 +40,9 @@ export function OperatorListing({
             listing={listing}
             platform={platform}
             publicationConnectionId={publicationConnectionId}
+            googlePlayPublicationConnectionId={
+              googlePlayPublicationConnectionId
+            }
           />
         ))
       )}
@@ -162,10 +167,12 @@ function PlatformListing({
   listing,
   platform,
   publicationConnectionId,
+  googlePlayPublicationConnectionId,
 }: {
   listing: ApplicationListing;
   platform: StorePlatform;
   publicationConnectionId: string | null;
+  googlePlayPublicationConnectionId: string | null;
 }) {
   const snapshot = listing.snapshots.find((item) => item.platform === platform);
   const proposals = listing.proposals.filter(
@@ -220,6 +227,7 @@ function PlatformListing({
           applicationId={listing.id}
           proposal={item}
           publicationConnectionId={publicationConnectionId}
+          googlePlayPublicationConnectionId={googlePlayPublicationConnectionId}
         />
       ))}
     </section>
@@ -230,10 +238,12 @@ function ProposalCard({
   applicationId,
   proposal,
   publicationConnectionId,
+  googlePlayPublicationConnectionId,
 }: {
   applicationId: string;
   proposal: StoreListingProposal;
   publicationConnectionId: string | null;
+  googlePlayPublicationConnectionId: string | null;
 }) {
   const tone: StatusTone = proposal.status === "stale" ? "warning" : "success";
   return (
@@ -249,13 +259,19 @@ function ProposalCard({
           evidenceIds={proposal.evidenceIds}
           opportunityIds={proposal.opportunityIds}
         />
-        {proposal.platform === "apple_app_store" &&
-        proposal.status === "current" &&
-        publicationConnectionId ? (
+        {proposal.status === "current" &&
+        (proposal.platform === "apple_app_store"
+          ? publicationConnectionId
+          : googlePlayPublicationConnectionId) ? (
           <StoreListingPublicationButton
             applicationId={applicationId}
             proposalId={proposal.id}
-            connectionId={publicationConnectionId}
+            connectionId={
+              (proposal.platform === "apple_app_store"
+                ? publicationConnectionId
+                : googlePlayPublicationConnectionId)!
+            }
+            platform={proposal.platform}
           />
         ) : null}
       </article>

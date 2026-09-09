@@ -171,7 +171,7 @@ describe("OperatorListing", () => {
       />,
     );
     expect(html).toContain("Stage for approval");
-    expect(html).toContain('data-action="stage-aso-publication"');
+    expect(html).toContain('data-action="stage-apple_app_store-publication"');
 
     const staleHtml = renderToStaticMarkup(
       <OperatorListing
