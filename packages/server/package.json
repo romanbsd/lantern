@@ -15,6 +15,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@lantern/adapters": "workspace:*",
     "@lantern/agent-runtime": "workspace:*",
     "@lantern/company-model": "workspace:*",
     "@lantern/config": "workspace:*",
