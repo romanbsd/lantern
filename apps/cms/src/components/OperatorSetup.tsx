@@ -41,6 +41,7 @@ import {
   googlePlayTrackWriteScope,
   googlePlayReleaseSubmissionCapability,
   googlePlayOpenTestingPromotionCapability,
+  googlePlayReleaseLifecycleCollectionCapability,
   googlePlayPublisherScope,
   googlePlayReportingScope,
   searchConsoleProvider,
@@ -924,6 +925,7 @@ function integrationProviderDefaults(
         googlePlayListingPublicationCapability,
         googlePlayReleaseSubmissionCapability,
         googlePlayOpenTestingPromotionCapability,
+        googlePlayReleaseLifecycleCollectionCapability,
       ],
       grantedScopes: [
         googlePlayPublisherScope,

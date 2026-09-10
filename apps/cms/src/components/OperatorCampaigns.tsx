@@ -10,8 +10,11 @@ import { EmptyState } from "../operator-ui/empty-state";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
 import { GooglePlayReleaseSubmissionButton } from "./GooglePlayReleaseSubmissionButton";
 import { GooglePlayOpenTestingPromotionForm } from "./GooglePlayOpenTestingPromotionForm";
+import { GooglePlayReleaseLifecycleForm } from "./GooglePlayReleaseLifecycleForm";
 import {
+  GooglePlayOpenTestingActionRequestSchema,
   GooglePlayReleaseSubmissionActionRequestSchema,
+  googlePlayOpenTestingPromotionCapability,
   googlePlayReleaseSubmissionCapability,
 } from "@lantern/contracts";
 
@@ -75,6 +78,7 @@ export function OperatorCampaigns({
         artifacts={workspace.releaseArtifacts}
         readiness={workspace.releaseReadiness}
         releaseActions={workspace.releaseActions}
+        releaseLifecycle={workspace.releaseLifecycle}
         configuration={workspace.configuration}
         applicationId={workspace.id}
         googlePlayConnectionId={googlePlayConnectionId}
@@ -88,6 +92,7 @@ function ReleaseArtifactsSection({
   artifacts,
   readiness,
   releaseActions,
+  releaseLifecycle,
   configuration,
   applicationId,
   googlePlayConnectionId,
@@ -95,6 +100,7 @@ function ReleaseArtifactsSection({
   artifacts: readonly ReleaseArtifact[];
   readiness: readonly ReleaseCampaignReadiness[];
   releaseActions: ApplicationCampaigns["releaseActions"];
+  releaseLifecycle: ApplicationCampaigns["releaseLifecycle"];
   configuration: ApplicationCampaigns["configuration"];
   applicationId: string;
   googlePlayConnectionId: string | null;
@@ -118,6 +124,25 @@ function ReleaseArtifactsSection({
         : [];
     }),
   );
+  const successfulPromotionByArtifact = new Map(
+    releaseActions.flatMap((action) => {
+      if (
+        action.capability !== googlePlayOpenTestingPromotionCapability ||
+        action.status !== "succeeded"
+      ) {
+        return [];
+      }
+      const request = GooglePlayOpenTestingActionRequestSchema.safeParse(
+        action.request,
+      );
+      return request.success
+        ? [[request.data.artifact.id, action] as const]
+        : [];
+    }),
+  );
+  const lifecycleByPromotion = new Map(
+    releaseLifecycle.map((item) => [item.content.promotionActionId, item]),
+  );
   return (
     <section className="space-y-4" aria-labelledby="release-artifacts-heading">
       <h2
@@ -133,6 +158,10 @@ function ReleaseArtifactsSection({
           <ul className="divide-y divide-lantern-ink/10">
             {artifacts.map((artifact) => {
               const release = readinessByArtifact.get(artifact.id);
+              const promotion = successfulPromotionByArtifact.get(artifact.id);
+              const lifecycle = promotion
+                ? lifecycleByPromotion.get(promotion.id)
+                : undefined;
               return (
                 <li
                   key={artifact.id}
@@ -193,6 +222,7 @@ function ReleaseArtifactsSection({
                         artifact.platform === "google_play" &&
                         googlePlayConnectionId &&
                         successfulSubmissionByArtifact.has(artifact.id) &&
+                        !promotion &&
                         configuration.stores.googlePlayOpenTestingTrack ? (
                           <GooglePlayOpenTestingPromotionForm
                             applicationId={applicationId}
@@ -203,6 +233,22 @@ function ReleaseArtifactsSection({
                             track={
                               configuration.stores.googlePlayOpenTestingTrack
                             }
+                          />
+                        ) : null}
+                        {googlePlayConnectionId && promotion ? (
+                          <GooglePlayReleaseLifecycleForm
+                            applicationId={applicationId}
+                            connectionId={googlePlayConnectionId}
+                            promotionActionId={promotion.id}
+                            promotionRequestSha256={promotion.requestSha256}
+                            {...(lifecycle
+                              ? {
+                                  lifecycleState:
+                                    lifecycle.content.lifecycleState,
+                                  testerVisible:
+                                    lifecycle.content.testerVisible,
+                                }
+                              : {})}
                           />
                         ) : null}
                       </div>

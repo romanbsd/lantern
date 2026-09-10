@@ -13,15 +13,20 @@ import {
 } from "@modelcontextprotocol/client/stdio";
 import {
   GooglePlayOpenTestingResultSchema,
+  GooglePlayReleaseLifecycleObservationSchema,
   GooglePlayReleaseSubmissionResultSchema,
   GooglePlayPublicationResultSchema,
   StoreListingContentSchema,
   googlePlayMcpAdapterRevision,
   googlePlayMcpOpenTestingMethods,
+  googlePlayMcpReleaseLifecycleMethods,
   googlePlayMcpPublicationMethods,
   googlePlayMcpReleaseSubmissionMethods,
   googlePlayMcpReadSessionMethods,
   type GooglePlayOpenTestingResult,
+  type GooglePlayProviderReleaseLifecycle,
+  type GooglePlayReleaseLifecycleObservation,
+  type GooglePlayReleaseLifecycleState,
   type GooglePlayReleaseNote,
   type GooglePlayReleaseSubmissionResult,
   type GooglePlayPublicationResult,
@@ -62,6 +67,35 @@ const BundleSchema = z
   .loose();
 const BundlesResultSchema = z
   .object({ bundles: BundleSchema.array().default([]) })
+  .loose();
+
+const ReleaseLifecycleResultSchema = z
+  .object({
+    releases: z
+      .array(
+        z
+          .object({
+            releaseName: z.string().trim().min(1).max(200).optional(),
+            releaseLifecycleState: z.enum([
+              "RELEASE_LIFECYCLE_STATE_UNSPECIFIED",
+              "RELEASE_LIFECYCLE_STATE_DRAFT",
+              "RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW",
+              "RELEASE_LIFECYCLE_STATE_IN_REVIEW",
+              "RELEASE_LIFECYCLE_STATE_APPROVED_NOT_PUBLISHED",
+              "RELEASE_LIFECYCLE_STATE_NOT_APPROVED",
+              "RELEASE_LIFECYCLE_STATE_PUBLISHED",
+            ]),
+            activeArtifacts: z
+              .array(
+                z.object({ versionCode: z.number().int().positive() }).loose(),
+              )
+              .default([]),
+          })
+          .loose(),
+      )
+      .max(20)
+      .default([]),
+  })
   .loose();
 const TrackResultSchema = z
   .object({
@@ -526,6 +560,56 @@ export class GooglePlayMcpListingCollector {
     }
   }
 
+  async observeReleaseLifecycle(input: {
+    packageName: string;
+    track: string;
+    versionCode: number;
+  }): Promise<GooglePlayReleaseLifecycleObservation> {
+    let raw: unknown;
+    let result: z.infer<typeof ReleaseLifecycleResultSchema>;
+    try {
+      await this.assertRequiredMethods(googlePlayMcpReleaseLifecycleMethods);
+      raw = await this.invoker.callTool("applications_tracks_releases_list", {
+        parent: `applications/${input.packageName}/tracks/${input.track}`,
+      });
+      result = ReleaseLifecycleResultSchema.parse(raw);
+    } catch (error) {
+      throw normalizeMcpError(error);
+    }
+    const matches = result.releases.filter((release) =>
+      release.activeArtifacts.some(
+        (artifact) => artifact.versionCode === input.versionCode,
+      ),
+    );
+    if (matches.length > 1) {
+      throw new GooglePlayMcpError(
+        "Google Play returned more than one lifecycle release for the approved version",
+        "contract",
+        false,
+      );
+    }
+    const release = matches[0];
+    const lifecycleState = release
+      ? normalizeReleaseLifecycle(release.releaseLifecycleState)
+      : "absent";
+    return GooglePlayReleaseLifecycleObservationSchema.parse({
+      provider: "google-play-mcp",
+      observedAt: new Date().toISOString(),
+      packageName: input.packageName,
+      track: input.track,
+      versionCode: input.versionCode,
+      releaseName: release?.releaseName ?? null,
+      providerLifecycleState: release?.releaseLifecycleState ?? null,
+      lifecycleState,
+      dataState: release ? "observed" : "no_data",
+      testerVisible: lifecycleState === "published",
+      terminal: lifecycleState === "published" || lifecycleState === "rejected",
+      matchingReleaseCount: matches.length,
+      trackReleaseCount: result.releases.length,
+      providerResultSha256: sha256Json(raw),
+    });
+  }
+
   private async assertOpenTestingPromotion(input: {
     packageName: string;
     versionCode: number;
@@ -659,6 +743,31 @@ function assertExactPromotedRelease(
       false,
     );
   }
+}
+
+function normalizeReleaseLifecycle(
+  state: GooglePlayProviderReleaseLifecycle,
+): GooglePlayReleaseLifecycleState {
+  switch (state) {
+    case "RELEASE_LIFECYCLE_STATE_DRAFT":
+      return "draft";
+    case "RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW":
+      return "not_sent_for_review";
+    case "RELEASE_LIFECYCLE_STATE_IN_REVIEW":
+      return "in_review";
+    case "RELEASE_LIFECYCLE_STATE_APPROVED_NOT_PUBLISHED":
+      return "approved_not_published";
+    case "RELEASE_LIFECYCLE_STATE_NOT_APPROVED":
+      return "rejected";
+    case "RELEASE_LIFECYCLE_STATE_PUBLISHED":
+      return "published";
+    case "RELEASE_LIFECYCLE_STATE_UNSPECIFIED":
+      return "unknown";
+  }
+}
+
+function sha256Json(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
 function openTestingResult(

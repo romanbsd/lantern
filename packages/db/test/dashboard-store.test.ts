@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Sql } from "postgres";
-import { ApplicationConfigurationSchema } from "@lantern/contracts";
+import {
+  ApplicationConfigurationSchema,
+  GooglePlayReleaseLifecycleEvidenceContentSchema,
+} from "@lantern/contracts";
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
 
 describe("PostgresDashboardStore", () => {
@@ -324,6 +327,7 @@ describe("PostgresDashboardStore", () => {
       releaseArtifacts: [],
       releaseReadiness: [],
       releaseActions: [],
+      releaseLifecycle: [],
     });
     expect(queries.some((query) => query.includes("FROM campaigns"))).toBe(
       true,
@@ -334,6 +338,62 @@ describe("PostgresDashboardStore", () => {
     expect(queries.some((query) => query.includes("FROM asset_reviews"))).toBe(
       false,
     );
+  });
+
+  it("selects the newest valid lifecycle evidence per promotion", async () => {
+    const promotionActionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const content = (lifecycleState: "in_review" | "published") =>
+      GooglePlayReleaseLifecycleEvidenceContentSchema.parse({
+        provider: "google-play-mcp",
+        observedAt:
+          lifecycleState === "published"
+            ? "2026-09-10T12:05:00.000Z"
+            : "2026-09-10T12:00:00.000Z",
+        packageName: "com.example.spore",
+        track: "beta",
+        versionCode: 240,
+        releaseName: "Spore 2.4.0",
+        providerLifecycleState:
+          lifecycleState === "published"
+            ? "RELEASE_LIFECYCLE_STATE_PUBLISHED"
+            : "RELEASE_LIFECYCLE_STATE_IN_REVIEW",
+        lifecycleState,
+        dataState: "observed",
+        testerVisible: lifecycleState === "published",
+        terminal: lifecycleState === "published",
+        matchingReleaseCount: 1,
+        trackReleaseCount: 1,
+        providerResultSha256: "a".repeat(64),
+        schemaVersion: "1.0.0",
+        epistemicStatus: "source_claim",
+        captureMethod: "google_play_mcp",
+        untrusted: true,
+        promotionActionId,
+        promotionRequestSha256: "b".repeat(64),
+        artifactId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        supersedesEvidenceId: null,
+        currentAtCapture: true,
+      });
+    const { sql } = campaignSql([
+      {
+        evidence_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        content: content("published"),
+      },
+      {
+        evidence_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        content: content("in_review"),
+      },
+      { evidence_id: "invalid", content: { untrusted: true } },
+    ]);
+    const workspace = await new PostgresDashboardStore(
+      sql,
+    ).applicationCampaigns("11111111-1111-4111-8111-111111111111");
+    expect(workspace?.releaseLifecycle).toEqual([
+      {
+        evidenceId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        content: content("published"),
+      },
+    ]);
   });
 
   it("rejects an empty applicationListing identifier", async () => {
@@ -717,7 +777,10 @@ function learningSql(
   return { sql, queries };
 }
 
-function campaignSql(): { sql: Sql; queries: string[] } {
+function campaignSql(lifecycleRows: readonly unknown[] = []): {
+  sql: Sql;
+  queries: string[];
+} {
   const queries: string[] = [];
   const sql = ((strings: TemplateStringsArray) => {
     const query = strings.join("");
@@ -759,6 +822,12 @@ function campaignSql(): { sql: Sql; queries: string[] } {
     }
     if (query.includes("FROM external_actions")) {
       return Promise.resolve([]);
+    }
+    if (
+      query.includes("FROM evidence_records") &&
+      query.includes("google-play-mcp:release-lifecycle")
+    ) {
+      return Promise.resolve(lifecycleRows);
     }
     throw new Error(`Unexpected campaign query: ${query}`);
   }) as unknown as Sql;

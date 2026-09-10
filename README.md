@@ -220,6 +220,14 @@ in-review conflict behavior. A successful edit commit is recorded as
 `IN_REVIEW`; Lantern does not claim that testers can see the release until a
 later provider observation proves it.
 
+Grant `release.lifecycle.collect.google_play` on the same connection to observe
+that transition. Payload exposes **Observe lifecycle** after a reconciled
+promotion and queues a bounded call to the official
+`applications_tracks_releases_list` method for the exact package, track, and
+version. Only `PUBLISHED` is tester-visible; missing or delayed results remain
+explicit `no_data`. Existing durable application schedules can poll the same
+capability without introducing another control plane.
+
 The same connection can enable approval-gated text publication with capability
 `store_listing.publish.google_play` and both
 `googleplay.edits.listings.write` and `googleplay.edits.commit` grants. Payload

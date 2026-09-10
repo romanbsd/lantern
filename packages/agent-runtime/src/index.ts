@@ -15,6 +15,7 @@ export * from "./external-action-runtime.js";
 export * from "./google-play-publication-actions.js";
 export * from "./google-play-release-submission-actions.js";
 export * from "./google-play-open-testing-actions.js";
+export * from "./google-play-release-lifecycle.js";
 export * from "./release-artifact-materializer.js";
 export * from "./integration-health.js";
 export * from "./company-event-projector.js";

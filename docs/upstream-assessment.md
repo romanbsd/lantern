@@ -96,15 +96,17 @@ pending.
   it with the child session. The official MCP TypeScript client `2.0.0` owns
   framing, capability negotiation, timeouts, and process lifecycle.
 - Implemented Lantern adapters: bounded textual listing snapshots,
-  approval-gated metadata publication, and approval-gated verified-AAB upload
-  into a draft internal-track release. Each capability has an exact method
-  allowlist. Read-only collection deletes its temporary edit and fails closed
+  approval-gated metadata publication, approval-gated verified-AAB upload into
+  a draft internal-track release, and exact-version open-testing lifecycle
+  observation through `applications_tracks_releases_list`. Each capability has
+  an exact method allowlist. Read-only collection deletes its temporary edit and fails closed
   if deletion is ambiguous. Write paths preserve exact approved intent,
   re-check scope and controls at execution time, distinguish pre-commit retry
   from post-commit uncertainty, reconcile resulting provider state, and record
   immutable evidence.
 - Remaining assessment: live parity against the native collector, provider
-  quota/rate-limit behavior, and screenshot image download/checksum parity.
+  quota/rate-limit behavior, rejection-detail availability beyond the lifecycle
+  list response, and screenshot image download/checksum parity.
 - The repo-owned `google-play-open-testing-release` skill is the reviewed
   operational procedure for implemented approval-gated open testing. It does not
   expand the current adapter's authority: production execution must still pass
