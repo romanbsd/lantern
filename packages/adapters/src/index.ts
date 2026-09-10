@@ -12,6 +12,7 @@ export * from "./google-auth.js";
 export * from "./customer-voice.js";
 export * from "./customer-voice-feed.js";
 export * from "./customer-voice-smoke.js";
+export * from "./delivery-gate-reports.js";
 export * from "./chatwoot-support-themes.js";
 export * from "./chatwoot-webhooks.js";
 export * from "./ga4.js";
