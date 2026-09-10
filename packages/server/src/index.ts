@@ -139,6 +139,7 @@ async function main(): Promise<void> {
         logger.child({ component: "memory-recall" }),
       ),
       payloadPublicUrl: config.payloadPublicUrl,
+      webhookPublicBaseUrl: config.publicUrl,
       billedToolPolicies: [
         {
           toolId: unifapiPublicDataTool,

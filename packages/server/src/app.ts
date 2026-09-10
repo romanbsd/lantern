@@ -34,6 +34,7 @@ import {
   PostgresOpportunityPlanningStore,
   PostgresScheduleStore,
   PostgresCustomerVoiceStore,
+  PostgresSupportEventStore,
   PostgresCampaignStore,
   PostgresEveFleetStore,
   PostgresStoreListingStore,
@@ -49,6 +50,7 @@ import {
   type AssetReviewStore,
   type LifecycleStore,
   type IntegrationConnectionStore,
+  type SupportEventStore,
   type OpenSoulTaskStore,
   type OpportunityPlanningStore,
   type RunScheduleStore,
@@ -67,6 +69,7 @@ import {
   PostgresCreativeVariantStore,
   type CreativeVariantStore,
 } from "@lantern/publishing";
+import { resolveSecret } from "@lantern/config";
 import {
   defaultEveFleetReconcilePaths,
   RunWispUnixClient,
@@ -102,6 +105,7 @@ import { EveFleetService } from "./eve-fleet-service.js";
 import { createLifecycleRouter } from "./routes/lifecycle.js";
 import { createLifecycleEngagementRouter } from "./routes/lifecycle-engagement.js";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
+import { createChatwootWebhookRouter } from "./routes/chatwoot-webhooks.js";
 import { createOpenSoulTasksRouter } from "./routes/opensoul-tasks.js";
 import { OpenSoulTaskService } from "./opensoul-task-service.js";
 import { createSchedulesRouter } from "./routes/schedules.js";
@@ -138,6 +142,8 @@ export function createApp(options: {
   opportunityPlanningStore?: OpportunityPlanningStore;
   campaignStore?: CampaignStore;
   integrationConnectionStore?: IntegrationConnectionStore;
+  supportEventStore?: SupportEventStore;
+  webhookPublicBaseUrl?: string;
   budgetStore?: BudgetReservationStore;
   runControl?: RunControl;
   logger?: LanternLogger;
@@ -199,6 +205,9 @@ export function createApp(options: {
   const integrationConnectionStore =
     options.integrationConnectionStore ??
     new PostgresIntegrationConnectionStore(options.database.sql);
+  const supportEventStore =
+    options.supportEventStore ??
+    new PostgresSupportEventStore(options.database.sql);
   const openSoulTaskStore =
     options.openSoulTaskStore ??
     new PostgresOpenSoulTaskStore(options.database.sql);
@@ -259,6 +268,19 @@ export function createApp(options: {
   // before express.json() consumes the body.
   if (auth) app.all("/api/auth/*authPath", createAuthHandler(auth));
 
+  app.use(
+    "/webhooks/chatwoot",
+    createChatwootWebhookRouter({
+      store: supportEventStore,
+      logger: logger.child({ component: "chatwoot-webhooks" }),
+      resolveSecret: (secretRef) =>
+        resolveSecret(process.env, {
+          name: secretRef,
+          required: false,
+        })?.reveal(),
+    }),
+  );
+
   app.use(express.json({ limit: "256kb" }));
 
   app.get("/healthz", async (_request, response) => {
@@ -314,6 +336,7 @@ export function createApp(options: {
     socialExportStore,
     evidence,
     evidence,
+    supportEventStore,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -428,7 +451,12 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/integration-connections",
-    createIntegrationConnectionsRouter(integrationConnectionStore, commands),
+    createIntegrationConnectionsRouter(
+      integrationConnectionStore,
+      commands,
+      supportEventStore,
+      options.webhookPublicBaseUrl ?? "http://127.0.0.1:3210",
+    ),
   );
   app.use(
     "/api/applications/:applicationId/schedules",

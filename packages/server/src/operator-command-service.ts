@@ -26,6 +26,8 @@ import {
   type PayloadOperatorCommand,
   type IntegrationConnectionInput,
   type IntegrationConnectionPatch,
+  type IntegrationConnectionEndpointInput,
+  type IntegrationConnectionEndpointView,
   type Ga4CollectionInput,
   ga4Provider,
   ga4ReadOnlyScope,
@@ -180,6 +182,7 @@ import {
   AssetReviewConflictError,
   type AssetReviewStore,
   type IntegrationConnectionStore,
+  type SupportEventStore,
   RunScheduleNotFoundError,
   RunScheduleStateError,
   type RunScheduleStore,
@@ -298,6 +301,7 @@ export class OperatorCommandService {
       PostgresEvidenceStore,
       "record" | "get"
     >,
+    private readonly supportEvents?: SupportEventStore,
   ) {}
 
   async execute(
@@ -1309,6 +1313,70 @@ export class OperatorCommandService {
       metadata: { connectionId, provider: connection.provider },
     });
     return run;
+  }
+
+  async listIntegrationConnectionEndpoints(
+    applicationId: string,
+    connectionId: string,
+  ): Promise<readonly IntegrationConnectionEndpointView[]> {
+    return this.supportEventStore().listEndpoints(applicationId, connectionId);
+  }
+
+  async createIntegrationConnectionEndpoint(
+    applicationId: string,
+    connectionId: string,
+    input: IntegrationConnectionEndpointInput,
+    actorId: string,
+  ): Promise<IntegrationConnectionEndpointView> {
+    const endpoint = await this.supportEventStore().createEndpoint(
+      applicationId,
+      connectionId,
+      input,
+      actorId,
+    );
+    await this.audit({
+      eventType: "integration.endpoint.created",
+      message: `Integration endpoint ${endpoint.endpointKind} was created`,
+      companyId: endpoint.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        connectionId,
+        endpointId: endpoint.id,
+        provider: endpoint.provider,
+        endpointKind: endpoint.endpointKind,
+        externalAccountId: endpoint.externalAccountId,
+        externalEndpointId: endpoint.externalEndpointId,
+        authenticationScheme: endpoint.authenticationScheme,
+      },
+    });
+    return endpoint;
+  }
+
+  async setIntegrationConnectionEndpointEnabled(
+    applicationId: string,
+    connectionId: string,
+    endpointId: string,
+    enabled: boolean,
+    actorId: string,
+  ): Promise<IntegrationConnectionEndpointView> {
+    const endpoint = await this.supportEventStore().setEndpointEnabled(
+      applicationId,
+      connectionId,
+      endpointId,
+      enabled,
+    );
+    await this.audit({
+      eventType: enabled
+        ? "integration.endpoint.enabled"
+        : "integration.endpoint.disabled",
+      message: `Integration endpoint ${endpoint.endpointKind} was ${enabled ? "enabled" : "disabled"}`,
+      companyId: endpoint.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: { connectionId, endpointId },
+    });
+    return endpoint;
   }
 
   async queueGa4Collection(
@@ -2708,6 +2776,12 @@ export class OperatorCommandService {
     if (!this.integrationConnections)
       throw new Error("Integration connections are unavailable");
     return this.integrationConnections;
+  }
+
+  private supportEventStore(): SupportEventStore {
+    if (!this.supportEvents)
+      throw new Error("Support event ingestion is unavailable");
+    return this.supportEvents;
   }
 
   private async memoryCommand(
