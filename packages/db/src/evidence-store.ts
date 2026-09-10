@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Evidence } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
 import type { Sql } from "postgres";
@@ -37,6 +38,35 @@ export class EvidenceContentTooLargeError extends Error {
 
 export class EvidenceDigestMismatchError extends Error {
   override readonly name = "EvidenceDigestMismatchError";
+}
+
+export class EvidenceIdempotencyConflictError extends Error {
+  override readonly name = "EvidenceIdempotencyConflictError";
+}
+
+/**
+ * Derives a stable evidence ID from (applicationId, idempotencyKey) so repeated calls with an
+ * unchanged idempotency key collide on the same row via the existing (application_id, id)
+ * primary key, without an `idempotency_key` column migration.
+ */
+export function deriveIdempotentEvidenceId(
+  applicationId: string,
+  idempotencyKey: string,
+): string {
+  const digest = createHash("sha256")
+    .update(`${applicationId}:${idempotencyKey}`)
+    .digest();
+  const bytes = digest.subarray(0, 16);
+  bytes.writeUInt8((bytes.readUInt8(6) & 0x0f) | 0x50, 6);
+  bytes.writeUInt8((bytes.readUInt8(8) & 0x3f) | 0x80, 8);
+  const hex = bytes.toString("hex");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
 }
 
 export class PostgresEvidenceStore {
@@ -194,7 +224,7 @@ export async function recordEvidenceInTransaction(
   `;
   const stored = rows[0];
   if (!stored) {
-    throw new Error(
+    throw new EvidenceIdempotencyConflictError(
       `Evidence ${evidence.id} already exists with different content`,
     );
   }

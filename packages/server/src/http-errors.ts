@@ -49,6 +49,7 @@ import {
   SocialConstraintPackNotFoundError,
   SocialExportNotFoundError,
   SocialExportValidationError,
+  EvidenceIdempotencyConflictError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 import {
@@ -187,7 +188,8 @@ export function classifyHttpError(
     error instanceof BilledToolPolicyError ||
     error instanceof ReleaseArtifactConflictError ||
     error instanceof SocialExportConflictError ||
-    error instanceof SocialConstraintPackNotFoundError
+    error instanceof SocialConstraintPackNotFoundError ||
+    error instanceof EvidenceIdempotencyConflictError
   ) {
     return knownError(
       error,

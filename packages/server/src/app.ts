@@ -100,6 +100,7 @@ import { createPayloadCommandsRouter } from "./routes/payload-commands.js";
 import { createPayloadAgentsRouter } from "./routes/payload-agents.js";
 import { EveFleetService } from "./eve-fleet-service.js";
 import { createLifecycleRouter } from "./routes/lifecycle.js";
+import { createLifecycleEngagementRouter } from "./routes/lifecycle-engagement.js";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
 import { createOpenSoulTasksRouter } from "./routes/opensoul-tasks.js";
 import { OpenSoulTaskService } from "./opensoul-task-service.js";
@@ -289,6 +290,7 @@ export function createApp(options: {
     paths: options.eveFleetReconcilePaths ?? defaultEveFleetReconcilePaths(),
     audit: recordAudit,
   });
+  const evidence = new PostgresEvidenceStore(options.database.sql);
   const commands = new OperatorCommandService(
     applicationStore,
     assetApprovalStore,
@@ -309,6 +311,7 @@ export function createApp(options: {
     storeListingStore,
     releaseArtifactStore,
     socialExportStore,
+    evidence,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -350,7 +353,6 @@ export function createApp(options: {
   }
 
   const eveBindings = new PostgresEveRunBindingStore(options.database.sql);
-  const evidence = new PostgresEvidenceStore(options.database.sql);
   const memory =
     options.memory ?? new PostgresCompanyMemory(options.database.sql);
   const companyIdForApplication = async (applicationId: string) => {
@@ -449,6 +451,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/lifecycle",
     createLifecycleRouter(lifecycleStore, recordAudit),
+  );
+  app.use(
+    "/api/applications/:applicationId/lifecycle",
+    createLifecycleEngagementRouter(commands),
   );
   app.use(
     "/api/applications/:applicationId/opportunity-planning",
