@@ -70,6 +70,7 @@ import { registerAsoConnectPublicationActionAdapter } from "./aso-connect-public
 import { registerGooglePlayPublicationActionAdapter } from "./google-play-publication-actions.js";
 import { registerGooglePlayReleaseSubmissionActionAdapter } from "./google-play-release-submission-actions.js";
 import { registerGooglePlayOpenTestingActionAdapter } from "./google-play-open-testing-actions.js";
+import { registerGooglePlayReleaseLifecycleCapability } from "./google-play-release-lifecycle.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
@@ -417,6 +418,22 @@ async function main(): Promise<void> {
     },
     logger.child({ component: "google-play-listing-collection" }),
   );
+  if (config.googlePlayMcpCommand) {
+    registerGooglePlayReleaseLifecycleCapability(
+      runtime,
+      database,
+      environment,
+      {
+        command: config.googlePlayMcpCommand,
+        ...(config.googlePlayMcpConfigPath
+          ? { configPath: config.googlePlayMcpConfigPath }
+          : {}),
+        manifestRevision: config.googlePlayMcpManifestRevision,
+        timeoutMs: config.googlePlayTimeoutMs,
+      },
+      logger.child({ component: "google-play-release-lifecycle" }),
+    );
+  }
   registerAppleStoreListingCollectionCapability(
     runtime,
     database,

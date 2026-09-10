@@ -14,7 +14,9 @@ import {
   type ReleaseCampaignReadiness,
   appMarketCollectionCapability,
   googlePlayOpenTestingPromotionCapability,
+  GooglePlayReleaseLifecycleEvidenceContentSchema,
   googlePlayReleaseSubmissionCapability,
+  type GooglePlayReleaseLifecycleEvidenceContent,
 } from "@lantern/contracts";
 import type { ExternalAction } from "@lantern/company-model";
 import {
@@ -268,6 +270,10 @@ export type ApplicationCampaigns = {
   releaseArtifacts: readonly ReleaseArtifact[];
   releaseReadiness: readonly ReleaseCampaignReadiness[];
   releaseActions: readonly ExternalAction[];
+  releaseLifecycle: readonly {
+    evidenceId: string;
+    content: GooglePlayReleaseLifecycleEvidenceContent;
+  }[];
 };
 
 export type ApplicationListing = {
@@ -969,13 +975,26 @@ export class PostgresDashboardStore {
     const campaignStore = new PostgresCampaignStore(this.sql);
     const releaseArtifactStore = new PostgresReleaseArtifactStore(this.sql);
     const externalActionStore = new PostgresExternalActionStore(this.sql);
-    const [snapshot, templateMap, releaseArtifacts, externalActions] =
-      await Promise.all([
-        campaignStore.snapshot(applicationId),
-        campaignStore.templateSnapshots([applicationId]),
-        releaseArtifactStore.list(applicationId),
-        externalActionStore.list(applicationId),
-      ]);
+    const [
+      snapshot,
+      templateMap,
+      releaseArtifacts,
+      externalActions,
+      lifecycleRows,
+    ] = await Promise.all([
+      campaignStore.snapshot(applicationId),
+      campaignStore.templateSnapshots([applicationId]),
+      releaseArtifactStore.list(applicationId),
+      externalActionStore.list(applicationId),
+      this.sql<Array<{ evidence_id: string; content: unknown }>>`
+          SELECT id::text AS evidence_id, content
+            FROM evidence_records
+           WHERE application_id = ${applicationId}
+             AND source = 'google-play-mcp:release-lifecycle'
+           ORDER BY observed_at DESC, id DESC
+           LIMIT 250
+        `,
+    ]);
 
     const configuration = ApplicationConfigurationSchema.parse(
       identity.configuration,
@@ -1005,6 +1024,27 @@ export class PostgresDashboardStore {
         artifact,
       });
     });
+    const releaseLifecycle = new Map<
+      string,
+      {
+        evidenceId: string;
+        content: GooglePlayReleaseLifecycleEvidenceContent;
+      }
+    >();
+    for (const row of lifecycleRows) {
+      const parsed = GooglePlayReleaseLifecycleEvidenceContentSchema.safeParse(
+        row.content,
+      );
+      if (
+        parsed.success &&
+        !releaseLifecycle.has(parsed.data.promotionActionId)
+      ) {
+        releaseLifecycle.set(parsed.data.promotionActionId, {
+          evidenceId: row.evidence_id,
+          content: parsed.data,
+        });
+      }
+    }
 
     return {
       id: identity.id,
@@ -1023,6 +1063,7 @@ export class PostgresDashboardStore {
           googlePlayOpenTestingPromotionCapability,
         ].includes(action.capability),
       ),
+      releaseLifecycle: [...releaseLifecycle.values()],
     };
   }
 

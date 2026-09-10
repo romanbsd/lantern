@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ApplicationConfigurationSchema,
   CreateApplicationRequestSchema,
+  GooglePlayReleaseLifecycleEvidenceContentSchema,
 } from "@lantern/contracts";
 import { PostgresApplicationStore } from "../src/application-store.js";
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
@@ -106,9 +107,9 @@ if (!databaseUrl) {
       idempotency_key, request_sha256, status, trace_id
     ) VALUES
       (${applicationId}, '66666666-6666-4666-8666-666666666666', ${companyId}, ${runId},
-       'analytics.read', 1, '{}', 'pending-action', ${"c".repeat(64)}, 'pending_approval', ${runId}),
+      'analytics.read', 1, '{}', 'dashboard-pending-action', ${"c".repeat(64)}, 'pending_approval', ${runId}),
       (${applicationId}, '77777777-7777-4777-8777-777777777777', ${companyId}, ${runId},
-       'publisher.write', 2, '{}', 'failed-action', ${"d".repeat(64)}, 'failed', ${runId})`;
+      'publisher.write', 2, '{}', 'dashboard-failed-action', ${"d".repeat(64)}, 'failed', ${runId})`;
     await sql`INSERT INTO external_action_approvals (
       application_id, id, external_action_id, request_sha256
     ) VALUES (${applicationId}, '88888888-8888-4888-8888-888888888888',
@@ -339,6 +340,60 @@ if (!databaseUrl) {
     await expect(
       store.applicationSlugForHost("unknown.example.org"),
     ).resolves.toBeNull();
+  });
+
+  it("hydrates current Google Play lifecycle evidence through the production query", async () => {
+    const promotionActionId = "42424242-4242-4242-8242-424242424242";
+    const content = GooglePlayReleaseLifecycleEvidenceContentSchema.parse({
+      provider: "google-play-mcp",
+      observedAt: "2026-09-10T12:05:00.000Z",
+      packageName: "com.example.dashboard-spore",
+      track: "beta",
+      versionCode: 240,
+      releaseName: "Spore 2.4.0",
+      providerLifecycleState: "RELEASE_LIFECYCLE_STATE_PUBLISHED",
+      lifecycleState: "published",
+      dataState: "observed",
+      testerVisible: true,
+      terminal: true,
+      matchingReleaseCount: 1,
+      trackReleaseCount: 1,
+      providerResultSha256: "1".repeat(64),
+      schemaVersion: "1.0.0",
+      epistemicStatus: "source_claim",
+      captureMethod: "google_play_mcp",
+      untrusted: true,
+      promotionActionId,
+      promotionRequestSha256: "2".repeat(64),
+      artifactId: "43434343-4343-4343-8343-434343434343",
+      supersedesEvidenceId: null,
+      currentAtCapture: true,
+    });
+    await sql`INSERT INTO evidence_records (
+      application_id, id, company_id, source, observed_at, content,
+      content_sha256, confidence, sensitivity, trace_id,
+      created_by_kind, created_by_id
+    ) VALUES (
+      ${applicationId}, '44444444-4444-4444-8444-444444444445', ${companyId},
+      'google-play-mcp:release-lifecycle', ${content.observedAt},
+      ${sql.json(content)}, ${"3".repeat(64)}, 1, 'internal', ${runId},
+      'service', 'google-play-release-lifecycle'
+    )`;
+
+    await expect(
+      new PostgresDashboardStore(sql).applicationCampaigns(applicationId),
+    ).resolves.toMatchObject({
+      releaseLifecycle: [
+        {
+          evidenceId: "44444444-4444-4444-8444-444444444445",
+          content: {
+            promotionActionId,
+            lifecycleState: "published",
+            testerVisible: true,
+          },
+        },
+      ],
+    });
   });
 
   it("onboards and activates a third application without source configuration", async () => {

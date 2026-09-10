@@ -1418,7 +1418,8 @@ mismatch.
 
 ### M08-S03f — Google Play release lifecycle observation
 
-Status: **planned**.
+Status: **implemented and locally tested; production-credential proof and
+provider rejection-detail enrichment pending**.
 
 Poll the official provider state after a reconciled open-testing submission and
 record additive evidence for transitions such as `IN_REVIEW`, available to
@@ -1427,9 +1428,26 @@ action, artifact, campaign, track, and version code. Empty or delayed provider
 results remain unknown rather than healthy. Payload shows the last observation,
 freshness, rejection reason, and whether the release is actually tester-visible.
 
+Implemented: `release.lifecycle.collect.google_play` invokes only the official
+`applications_tracks_releases_list` method for the exact package and configured
+open-testing track. Each run is bound to the succeeded promotion action and its
+canonical request digest. The worker revalidates the application, connection,
+provider identity, manifest revision, scopes, package, action, version code, and
+provider reference before reading Google Play. Missing versions are explicit
+lower-confidence `no_data`; only `PUBLISHED` is tester-visible.
+
+Every poll creates immutable application-scoped evidence linked to the exact
+promotion and artifact. Newer observations add `supersedesEvidenceId`; stale or
+out-of-order observations remain auditable with `currentAtCapture=false` and
+cannot supersede newer evidence. Payload selects the newest valid observation
+per promotion and the capability can also use existing durable schedules. The
+official list response exposes rejection state but not a rejection explanation,
+so Lantern records `rejected` without inventing a reason.
+
 Exit: Lantern can prove availability independently of the write response and
-tests cover delayed publication, rejection, stale observations, and
-supersession.
+tests cover delayed publication, rejection, stale observations, supersession,
+idempotency, and provider failure classification. Live production proof remains
+required before calling the capability production proven.
 
 Build: register platform/version/build/checksum/URL/CI provenance/test evidence;
 validate without building binaries in Lantern; coordinate release notes, store

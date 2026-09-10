@@ -6,6 +6,9 @@ import type { ApplicationCampaigns } from "@lantern/db";
 import {
   ApplicationConfigurationSchema,
   CampaignSchema,
+  GooglePlayOpenTestingActionRequestSchema,
+  GooglePlayReleaseSubmissionActionRequestSchema,
+  GooglePlayReleaseLifecycleEvidenceContentSchema,
   ReleaseArtifactSchema,
   ReleaseCampaignReadinessSchema,
 } from "@lantern/contracts";
@@ -116,6 +119,7 @@ const emptyCampaigns: ApplicationCampaigns = {
   releaseArtifacts: [],
   releaseReadiness: [],
   releaseActions: [],
+  releaseLifecycle: [],
 };
 
 const populatedCampaigns: ApplicationCampaigns = {
@@ -249,6 +253,13 @@ describe("OperatorCampaigns", () => {
       <OperatorCampaigns
         workspace={{
           ...populatedCampaigns,
+          configuration: ApplicationConfigurationSchema.parse({
+            ...populatedCampaigns.configuration,
+            stores: {
+              ...populatedCampaigns.configuration.stores,
+              googlePlayOpenTestingTrack: "beta",
+            },
+          }),
           releaseReadiness: [
             {
               ...current,
@@ -259,7 +270,7 @@ describe("OperatorCampaigns", () => {
                   {
                     code: "promotion_deliverable_unscheduled",
                     message: "social deliverable Launch post is not scheduled",
-                    deliverableId: current.submission.issues[0]!.deliverableId,
+                    deliverableId: null,
                   },
                 ],
               },
@@ -282,6 +293,13 @@ describe("OperatorCampaigns", () => {
         googlePlayConnectionId="33333333-3333-4333-8333-333333333333"
         workspace={{
           ...populatedCampaigns,
+          configuration: ApplicationConfigurationSchema.parse({
+            ...populatedCampaigns.configuration,
+            stores: {
+              ...populatedCampaigns.configuration.stores,
+              googlePlayOpenTestingTrack: "beta",
+            },
+          }),
           releaseReadiness: [
             { ...current, submission: { ready: true, issues: [] } },
           ],
@@ -292,6 +310,223 @@ describe("OperatorCampaigns", () => {
     expect(html).toContain(
       'data-action="stage-google-play-release-submission"',
     );
+  });
+
+  it("replaces staging controls with exact promotion lifecycle observation", () => {
+    const artifact = populatedCampaigns.releaseArtifacts[0]!;
+    const current = populatedCampaigns.releaseReadiness[0]!;
+    const campaign = populatedCampaigns.campaigns[0]!;
+    const connectionId = "33333333-3333-4333-8333-333333333333";
+    const promotionActionId = "34343434-3434-4434-8434-343434343434";
+    const promotionRequest = GooglePlayOpenTestingActionRequestSchema.parse({
+      connectionId,
+      packageName: "com.example.spore",
+      campaign,
+      campaignSha256: "c".repeat(64),
+      artifact,
+      artifactSha256: "d".repeat(64),
+      readiness: { ...current, submission: { ready: true, issues: [] } },
+      readinessSha256: "e".repeat(64),
+      sourceSubmission: {
+        actionId: "35353535-3535-4535-8535-353535353535",
+        requestSha256: "f".repeat(64),
+        providerReference: "com.example.spore:internal:240",
+        track: "internal",
+        versionCode: 240,
+      },
+      track: "beta",
+      releaseName: "Spore 2.4.0",
+      releaseStatus: "completed",
+      releaseNotes: [{ language: "en-US", text: "Reliability improvements" }],
+      changesInReviewBehavior: "ERROR_IF_IN_REVIEW",
+    });
+    const submissionRequest =
+      GooglePlayReleaseSubmissionActionRequestSchema.parse({
+        connectionId,
+        packageName: "com.example.spore",
+        campaign,
+        campaignSha256: "c".repeat(64),
+        artifact,
+        artifactSha256: "d".repeat(64),
+        readiness: { ...current, submission: { ready: true, issues: [] } },
+        readinessSha256: "e".repeat(64),
+        track: "internal",
+        releaseName: "Spore 2.4.0",
+        releaseStatus: "draft",
+      });
+    const submission = {
+      id: promotionRequest.sourceSubmission.actionId,
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId: "36363636-3636-4636-8636-363636363636",
+      applicationId,
+      createdAt: "2026-09-10T11:55:00.000Z",
+      createdBy: { kind: "human", id: "operator" },
+      traceId: "40404040-4040-4040-8040-404040404040",
+      causationId: campaign.id,
+      correlationId: campaign.id,
+      provenance: [],
+      runId: null,
+      capability: "release.submit.google_play",
+      riskClass: 3,
+      status: "succeeded",
+      request: submissionRequest,
+      requestSha256: promotionRequest.sourceSubmission.requestSha256,
+      idempotencyKey: "submission-fixture",
+      approvalId: "41414141-4141-4141-8141-414141414141",
+      providerReference: promotionRequest.sourceSubmission.providerReference,
+    } as const;
+    const promotion = {
+      id: promotionActionId,
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId: "36363636-3636-4636-8636-363636363636",
+      applicationId,
+      createdAt: "2026-09-10T12:00:00.000Z",
+      createdBy: { kind: "human", id: "operator" },
+      traceId: "37373737-3737-4737-8737-373737373737",
+      causationId: promotionRequest.sourceSubmission.actionId,
+      correlationId: campaign.id,
+      provenance: [],
+      runId: null,
+      capability: "release.promote.google_play.open_testing",
+      riskClass: 3,
+      status: "succeeded",
+      request: promotionRequest,
+      requestSha256: "a".repeat(64),
+      idempotencyKey: "promotion-fixture",
+      approvalId: "38383838-3838-4838-8838-383838383838",
+      providerReference: "com.example.spore:beta:240:in_review",
+    } as const;
+    const lifecycle = GooglePlayReleaseLifecycleEvidenceContentSchema.parse({
+      provider: "google-play-mcp",
+      observedAt: "2026-09-10T12:05:00.000Z",
+      packageName: "com.example.spore",
+      track: "beta",
+      versionCode: 240,
+      releaseName: "Spore 2.4.0",
+      providerLifecycleState: "RELEASE_LIFECYCLE_STATE_IN_REVIEW",
+      lifecycleState: "in_review",
+      dataState: "observed",
+      testerVisible: false,
+      terminal: false,
+      matchingReleaseCount: 1,
+      trackReleaseCount: 1,
+      providerResultSha256: "b".repeat(64),
+      schemaVersion: "1.0.0",
+      epistemicStatus: "source_claim",
+      captureMethod: "google_play_mcp",
+      untrusted: true,
+      promotionActionId,
+      promotionRequestSha256: promotion.requestSha256,
+      artifactId: artifact.id,
+      supersedesEvidenceId: null,
+      currentAtCapture: true,
+    });
+    const html = renderToStaticMarkup(
+      <OperatorCampaigns
+        googlePlayConnectionId={connectionId}
+        workspace={{
+          ...populatedCampaigns,
+          releaseReadiness: [
+            {
+              ...current,
+              submission: { ready: true, issues: [] },
+              promotion: { ready: true, issues: [] },
+            },
+          ],
+          releaseActions: [
+            { ...submission, request: {} },
+            { ...promotion, request: {} },
+            submission,
+            promotion,
+          ],
+          releaseLifecycle: [
+            {
+              evidenceId: "39393939-3939-4939-8939-393939393939",
+              content: lifecycle,
+            },
+          ],
+        }}
+      />,
+    );
+    expect(html).toContain("Google Play lifecycle: in_review");
+    expect(html).toContain("does not yet prove tester availability");
+    expect(html).toContain(
+      'data-action="observe-google-play-release-lifecycle"',
+    );
+    expect(html).not.toContain("Stage draft internal release");
+
+    const withoutObservation = renderToStaticMarkup(
+      <OperatorCampaigns
+        googlePlayConnectionId={connectionId}
+        workspace={{
+          ...populatedCampaigns,
+          releaseReadiness: [
+            {
+              ...current,
+              submission: { ready: true, issues: [] },
+              promotion: { ready: true, issues: [] },
+            },
+          ],
+          releaseActions: [submission, promotion],
+          releaseLifecycle: [],
+        }}
+      />,
+    );
+    expect(withoutObservation).toContain("Google Play lifecycle: not observed");
+
+    const promotionReady = renderToStaticMarkup(
+      <OperatorCampaigns
+        googlePlayConnectionId={connectionId}
+        workspace={{
+          ...populatedCampaigns,
+          configuration: ApplicationConfigurationSchema.parse({
+            ...populatedCampaigns.configuration,
+            stores: {
+              ...populatedCampaigns.configuration.stores,
+              googlePlayOpenTestingTrack: "beta",
+            },
+          }),
+          releaseReadiness: [
+            {
+              ...current,
+              submission: { ready: true, issues: [] },
+              promotion: { ready: true, issues: [] },
+            },
+          ],
+          releaseActions: [submission],
+          releaseLifecycle: [],
+        }}
+      />,
+    );
+    expect(promotionReady).toContain(
+      'data-action="propose-google-play-open-testing"',
+    );
+
+    const fallbackIssue = renderToStaticMarkup(
+      <OperatorCampaigns
+        workspace={{
+          ...populatedCampaigns,
+          releaseReadiness: [
+            {
+              ...current,
+              submission: {
+                ready: false,
+                issues: [
+                  {
+                    code: "store_deliverable_not_ready",
+                    message: "Release remains blocked",
+                    deliverableId: null,
+                  },
+                ],
+              },
+            },
+          ],
+        }}
+      />,
+    );
+    expect(fallbackIssue).toContain("Release remains blocked");
   });
 
   it("fails visibly when an artifact lacks a readiness projection", () => {

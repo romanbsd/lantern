@@ -13,6 +13,7 @@ import {
   googlePlayMcpProvider,
   googlePlayPublisherScope,
   googlePlayOpenTestingPromotionCapability,
+  googlePlayReleaseLifecycleCollectionCapability,
   googlePlayReleaseSubmissionCapability,
   googlePlayTrackWriteScope,
   type OperatorApplication,
@@ -196,6 +197,7 @@ const connection: IntegrationConnection = {
 function service(
   allowedArtifact = artifact,
   existingActions: readonly ExternalAction[] = [],
+  runControl?: ConstructorParameters<typeof OperatorCommandService>[6],
 ) {
   const propose = vi.fn(async (action: ExternalAction) => action);
   const externalActions = {
@@ -224,7 +226,7 @@ function service(
       vi.fn(async () => undefined),
       undefined,
       connections,
-      undefined,
+      runControl,
       undefined,
       undefined,
       undefined,
@@ -345,6 +347,30 @@ describe("Google Play open-testing promotion command", () => {
     };
   }
 
+  async function succeededPromotion(
+    requestId: string,
+  ): Promise<ExternalAction> {
+    const source = await succeededSubmission();
+    const staged = await service(artifact, [
+      source,
+    ]).commands.proposeGooglePlayOpenTesting(
+      applicationId,
+      {
+        connectionId,
+        campaignId,
+        artifactId,
+        releaseNotes: [{ language: "en-US", text: "Release notes" }],
+        requestId,
+      },
+      "operator",
+    );
+    return {
+      ...staged,
+      status: "succeeded",
+      providerReference: `${packageName}:beta:240:in_review`,
+    };
+  }
+
   it("binds source submission, notes, track, and review policy to approval", async () => {
     const source = await succeededSubmission();
     const test = service(artifact, [source]);
@@ -421,5 +447,212 @@ describe("Google Play open-testing promotion command", () => {
     expect(promoted.request).toMatchObject({
       changesInReviewBehavior: "CANCEL_IN_REVIEW_AND_SUBMIT",
     });
+  });
+
+  it("queues lifecycle observation only for an exact succeeded promotion", async () => {
+    const source = await succeededSubmission();
+    const staged = await service(artifact, [
+      source,
+    ]).commands.proposeGooglePlayOpenTesting(
+      applicationId,
+      {
+        connectionId,
+        campaignId,
+        artifactId,
+        releaseNotes: [{ language: "en-US", text: "Release notes" }],
+        requestId: "open-testing-for-lifecycle",
+      },
+      "operator",
+    );
+    const promotion = {
+      ...staged,
+      status: "succeeded" as const,
+      providerReference: `${packageName}:beta:240:in_review`,
+    };
+    const create = vi.fn(async (request: Record<string, unknown>) => ({
+      id: "abababab-abab-4bab-8bab-abababababab",
+      ...request,
+    }));
+    const runControl = {
+      create,
+      get: vi.fn(),
+      cancel: vi.fn(),
+    } as unknown as ConstructorParameters<typeof OperatorCommandService>[6];
+    const test = service(artifact, [source, promotion], runControl);
+
+    await expect(
+      test.commands.observeGooglePlayReleaseLifecycle(
+        applicationId,
+        {
+          connectionId,
+          promotionActionId: promotion.id,
+          promotionRequestSha256: promotion.requestSha256,
+          requestId: "observe-lifecycle-240",
+        },
+        "operator",
+      ),
+    ).resolves.toMatchObject({
+      id: "abababab-abab-4bab-8bab-abababababab",
+      capability: googlePlayReleaseLifecycleCollectionCapability,
+    });
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyId,
+        applicationId,
+        role: "aso-release-manager",
+        recipient: "worker",
+        capability: googlePlayReleaseLifecycleCollectionCapability,
+        idempotencyKey: "google-play-lifecycle:observe-lifecycle-240",
+        input: {
+          connectionId,
+          promotionActionId: promotion.id,
+          promotionRequestSha256: promotion.requestSha256,
+        },
+      }),
+    );
+  });
+
+  it("refuses lifecycle observation after the promotion digest changes", async () => {
+    const source = await succeededSubmission();
+    const staged = await service(artifact, [
+      source,
+    ]).commands.proposeGooglePlayOpenTesting(
+      applicationId,
+      {
+        connectionId,
+        campaignId,
+        artifactId,
+        releaseNotes: [{ language: "en-US", text: "Release notes" }],
+        requestId: "open-testing-stale-lifecycle",
+      },
+      "operator",
+    );
+    const promotion = {
+      ...staged,
+      id: "cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd",
+      status: "succeeded" as const,
+      requestSha256: "0".repeat(64),
+      providerReference: `${packageName}:beta:240:in_review`,
+    };
+    const create = vi.fn();
+    const runControl = {
+      create,
+      get: vi.fn(),
+      cancel: vi.fn(),
+    } as unknown as ConstructorParameters<typeof OperatorCommandService>[6];
+    const test = service(artifact, [source, promotion], runControl);
+    await expect(
+      test.commands.observeGooglePlayReleaseLifecycle(
+        applicationId,
+        {
+          connectionId,
+          promotionActionId: promotion.id,
+          promotionRequestSha256: promotion.requestSha256,
+          requestId: "observe-stale-lifecycle",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(/exact reconciled/i);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("refuses lifecycle observation when run control is unavailable", async () => {
+    const promotion = await succeededPromotion("promotion-no-run-control");
+    const test = service(artifact, [promotion]);
+    await expect(
+      test.commands.observeGooglePlayReleaseLifecycle(
+        applicationId,
+        {
+          connectionId,
+          promotionActionId: promotion.id,
+          promotionRequestSha256: promotion.requestSha256,
+          requestId: "observe-no-run-control",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(/run control.*unavailable/i);
+  });
+
+  it("refuses lifecycle observation when the source promotion disappeared", async () => {
+    const create = vi.fn();
+    const runControl = {
+      create,
+      get: vi.fn(),
+      cancel: vi.fn(),
+    } as unknown as ConstructorParameters<typeof OperatorCommandService>[6];
+    const test = service(artifact, [], runControl);
+    await expect(
+      test.commands.observeGooglePlayReleaseLifecycle(
+        applicationId,
+        {
+          connectionId,
+          promotionActionId: "edededed-eded-4ded-8ded-edededededed",
+          promotionRequestSha256: "a".repeat(64),
+          requestId: "observe-missing-promotion",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(/exact reconciled/i);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["non-succeeded status", { status: "failed" as const }],
+    ["wrong capability", { capability: "store.measure.collect.google_play" }],
+    ["malformed request", { request: {} as ExternalAction["request"] }],
+  ])(
+    "refuses lifecycle observation for a source with %s",
+    async (reason, override) => {
+      const promotion = {
+        ...(await succeededPromotion(
+          `promotion-invalid-${reason.replaceAll(" ", "-")}`,
+        )),
+        ...override,
+      };
+      const create = vi.fn();
+      const runControl = {
+        create,
+        get: vi.fn(),
+        cancel: vi.fn(),
+      } as unknown as ConstructorParameters<typeof OperatorCommandService>[6];
+      const test = service(artifact, [promotion], runControl);
+      await expect(
+        test.commands.observeGooglePlayReleaseLifecycle(
+          applicationId,
+          {
+            connectionId,
+            promotionActionId: promotion.id,
+            promotionRequestSha256: promotion.requestSha256,
+            requestId: `observe-invalid-${reason.replaceAll(" ", "-")}`,
+          },
+          "operator",
+        ),
+      ).rejects.toThrow(/exact reconciled/i);
+      expect(create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses lifecycle observation when the requested connection differs", async () => {
+    const promotion = await succeededPromotion("promotion-connection-mismatch");
+    const create = vi.fn();
+    const runControl = {
+      create,
+      get: vi.fn(),
+      cancel: vi.fn(),
+    } as unknown as ConstructorParameters<typeof OperatorCommandService>[6];
+    const test = service(artifact, [promotion], runControl);
+    await expect(
+      test.commands.observeGooglePlayReleaseLifecycle(
+        applicationId,
+        {
+          connectionId: "fefefefe-fefe-4efe-8efe-fefefefefefe",
+          promotionActionId: promotion.id,
+          promotionRequestSha256: promotion.requestSha256,
+          requestId: "observe-connection-mismatch",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(/exact reconciled/i);
+    expect(create).not.toHaveBeenCalled();
   });
 });

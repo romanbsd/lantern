@@ -276,6 +276,14 @@ in-review changes is explicit approved intent. Treat the resulting `IN_REVIEW`
 evidence as submission confirmation, not proof that the release is available to
 testers.
 
+Grant `release.lifecycle.collect.google_play` on the same connection for
+post-submission observation. It reuses the worker, PostgreSQL, service-account
+secret reference, MCP command, package identity, Android Publisher scope, and
+pinned manifest revision; no new daemon or credential is required. Manual
+Payload observations and durable schedules enqueue the same scoped capability.
+Only `PUBLISHED` is tester-visible. An absent matching version is
+lower-confidence `no_data` and should be polled again, not reported as success.
+
 Set `secretRef` to `SPORE_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, provider to
 `google-play-console`, capability to `measurement.collect.store_reports`, and
 account identity to `applications/<android-package-name>`. Grant both

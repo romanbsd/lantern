@@ -29,6 +29,7 @@ import {
   GooglePlayOpenTestingProposalInputSchema,
   GooglePlayOpenTestingTrackSchema,
 } from "./google-play-open-testing.js";
+import { GooglePlayReleaseLifecycleObservationRequestSchema } from "./google-play-release-lifecycle.js";
 import {
   CustomerVoiceCollectionInputSchema,
   CustomerVoicePrivacyRequestSchema,
@@ -639,6 +640,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("google_play_open_testing.propose"),
       applicationId: ApplicationIdSchema,
       input: GooglePlayOpenTestingProposalInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("google_play_release_lifecycle.observe"),
+      applicationId: ApplicationIdSchema,
+      input: GooglePlayReleaseLifecycleObservationRequestSchema,
     })
     .strict(),
   z

@@ -2049,9 +2049,52 @@ sequenceDiagram
 ```
 
 `IN_REVIEW` proves that the approved edit was submitted, not that testers can
-already install the release. A later lifecycle-observation slice will persist
-tester-visible, rejected, and superseded transitions independently of the write
-response.
+already install the release.
+
+### Google Play release lifecycle observation
+
+The lifecycle observer is a separate read-only worker capability, not a tail of
+the promotion write. Payload queues a run bound to the exact succeeded
+open-testing action and request digest. The worker rehydrates that action and
+the current application-scoped Google Play connection, then invokes
+`applications_tracks_releases_list` for the exact package and track.
+
+```mermaid
+sequenceDiagram
+  participant O as Operator or schedule
+  participant L as Lantern command service
+  participant Q as Durable run queue
+  participant W as ASO release worker
+  participant M as Google Play MCP
+  participant G as Google Play API
+  participant E as Evidence store
+
+  O->>L: Observe exact promotion action and digest
+  L->>L: Require active app and succeeded promotion
+  L->>Q: Enqueue lifecycle collection
+  Q->>W: Deliver scoped run
+  W->>W: Revalidate app, connection, scope, identity, manifest, action
+  W->>M: List track releases for exact package and track
+  M->>G: Official read-only API request
+  G-->>M: Release lifecycle states
+  M-->>W: Untrusted provider result
+  W->>W: Match exact version and normalize state
+  W->>E: Append observation and optional supersession link
+  E-->>L: Newest valid observation per promotion
+  L-->>O: State, freshness, and tester visibility
+```
+
+`PUBLISHED` is the only state Lantern interprets as tester-visible.
+`IN_REVIEW` and `APPROVED_NOT_PUBLISHED` remain non-visible. A matching
+`NOT_APPROVED` release is terminal and rejected. A missing matching version is
+`no_data`, never a healthy zero or implicit publication. Delayed observations
+remain in the immutable audit trail with `currentAtCapture=false` and cannot
+supersede newer evidence. The dashboard derives current state from ordered,
+validated evidence instead of maintaining a second mutable release-status row.
+
+The official list response gives rejection state but not a rejection reason.
+Lantern does not synthesize one; a future provider-detail adapter can enrich the
+observation additively without changing the promotion authority boundary.
 
 Reusable templates are immutable definitions, not campaigns with a visibility
 flag. `public_campaign_templates` is company-scoped and physically cannot store
