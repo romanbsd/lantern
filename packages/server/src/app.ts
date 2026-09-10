@@ -112,6 +112,7 @@ import { createContentDraftsRouter } from "./routes/content-drafts.js";
 import { createCreativeVariantsRouter } from "./routes/creative-variants.js";
 import { createStoreListingsRouter } from "./routes/store-listings.js";
 import { createReleaseArtifactsRouter } from "./routes/release-artifacts.js";
+import { createDeliveryGatesRouter } from "./routes/delivery-gates.js";
 import {
   createCampaignSocialExportsRouter,
   createSocialExportPackagesRouter,
@@ -312,6 +313,7 @@ export function createApp(options: {
     releaseArtifactStore,
     socialExportStore,
     evidence,
+    evidence,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -491,6 +493,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/release-artifacts",
     createReleaseArtifactsRouter(releaseArtifactStore, recordAudit),
+  );
+  app.use(
+    "/api/applications/:applicationId/delivery-gate-evaluations",
+    createDeliveryGatesRouter(commands),
   );
   app.use(
     "/api/applications/:applicationId/external-actions",
