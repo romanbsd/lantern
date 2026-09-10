@@ -1,0 +1,22 @@
+{
+  "event": "message_created",
+  "id": 90210,
+  "account_id": 42,
+  "inbox_id": 7,
+  "conversation": {
+    "id": 555,
+    "inbox_id": 7,
+    "status": "open",
+    "priority": "high",
+    "created_at": 1786454300,
+    "updated_at": 1786454400,
+    "labels": ["Billing", "VIP Customer"]
+  },
+  "message_type": "incoming",
+  "private": false,
+  "content": "Hello, reach me at jane.doe@example.com or +1 (555) 123-4567. Tracking link https://example.com/t?token=abc123secretvalue. Thanks!",
+  "content_type": "text",
+  "created_at": 1786454300,
+  "updated_at": 1786454400,
+  "attachments": []
+}
