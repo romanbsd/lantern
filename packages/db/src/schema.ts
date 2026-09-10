@@ -3636,6 +3636,18 @@ export const socialExportPackageRevisions = pgTable(
       sql`${table.constraintPackRevision} > 0`,
     ),
     check(
+      "social_export_package_revisions_constraint_key",
+      sql`length(${table.constraintPackKey}) BETWEEN 1 AND 80`,
+    ),
+    check(
+      "social_export_package_revisions_account_ref",
+      sql`${table.accountRef} IS NULL OR length(${table.accountRef}) BETWEEN 3 AND 80`,
+    ),
+    check(
+      "social_export_package_revisions_locale",
+      sql`length(${table.locale}) BETWEEN 2 AND 35`,
+    ),
+    check(
       "social_export_package_revisions_platform",
       sql`length(${table.constraintPackPlatform}) BETWEEN 1 AND 40`,
     ),
@@ -3693,8 +3705,16 @@ export const socialManualPublications = pgTable(
       sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
     ),
     check(
+      "social_manual_publications_revision_positive",
+      sql`${table.revision} > 0`,
+    ),
+    check(
       "social_manual_publications_remote_url",
-      sql`${table.remoteUrl} LIKE 'https://%'`,
+      sql`${table.remoteUrl} LIKE 'https://%' AND length(${table.remoteUrl}) <= 2048`,
+    ),
+    check(
+      "social_manual_publications_remote_post_id",
+      sql`${table.remotePostId} IS NULL OR length(${table.remotePostId}) BETWEEN 1 AND 200`,
     ),
     foreignKey({
       name: "social_manual_publications_revision_fk",

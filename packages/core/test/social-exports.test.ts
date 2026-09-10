@@ -15,6 +15,7 @@ import {
 import {
   SOCIAL_CONSTRAINT_PACKS,
   buildSocialCanonicalDestinationUrl,
+  compareSocialExportIssues,
   renderSocialExportMarkdown,
   resolveSocialDestination,
   socialCodePointLength,
@@ -252,13 +253,7 @@ describe("golden fixtures", () => {
     expect(issueCodes).toContain("destination_url_embedded_utm");
     expect(issueCodes).toContain("source_evidence_not_found");
     const sorted = [...validation.issues];
-    sorted.sort((left, right) => {
-      if (left.code !== right.code) return left.code < right.code ? -1 : 1;
-      const leftPath = JSON.stringify(left.path);
-      const rightPath = JSON.stringify(right.path);
-      if (leftPath !== rightPath) return leftPath < rightPath ? -1 : 1;
-      return left.message < right.message ? -1 : 1;
-    });
+    sorted.sort((left, right) => compareSocialExportIssues(left, right));
     expect(validation.issues).toEqual(sorted);
   });
 });
@@ -912,6 +907,212 @@ describe("digest, JSON export, and Markdown rendering", () => {
     );
     expect(markdown).toContain("- [x] brand_voice_reviewed — completed");
     expect(markdown).toContain("No source evidence referenced.");
+    expect(renderSocialExportMarkdown(stored)).toBe(markdown);
+  });
+});
+
+describe("review hardening", () => {
+  it("requires an approved review status even with passing review counts", () => {
+    const cases = [
+      { ...mediaContext, approvalStatus: "pending" as const },
+      { ...mediaContext, approvalStatus: null },
+      { ...mediaContext, approvalStatus: "rejected" as const },
+    ];
+    for (const approval of cases) {
+      const input = fixture("generic_post");
+      const validation = validateSocialExportPackage(
+        {
+          ...input,
+          context: { ...input.context, media: [approval] },
+        },
+        packFor("generic_post"),
+      );
+      expect(codes(validation.issues)).toContain("media_asset_not_approved");
+      expect(validation.valid).toBe(false);
+    }
+  });
+
+  it("rejects non-draft/active campaigns from producing export packages", () => {
+    for (const status of ["paused", "completed", "cancelled"] as const) {
+      const input = fixture("generic_post");
+      const validation = validateSocialExportPackage(
+        {
+          ...input,
+          context: {
+            ...input.context,
+            campaign: { ...input.context.campaign, status },
+          },
+        },
+        packFor("generic_post"),
+      );
+      expect(codes(validation.issues)).toContain(
+        "campaign_status_not_exportable",
+      );
+    }
+  });
+
+  it("flags scheduling that conflicts with the deliverable calendar", () => {
+    const input = fixture("generic_post");
+    const validation = validateSocialExportPackage(
+      {
+        ...input,
+        scheduledAt: "2026-09-11T12:00:00.000Z",
+        context: {
+          ...input.context,
+          deliverable: {
+            ...input.context.deliverable,
+            scheduledAt: "2026-09-12T12:00:00.000Z",
+          },
+        },
+      },
+      packFor("generic_post"),
+    );
+    expect(codes(validation.issues)).toContain(
+      "schedule_conflicts_with_calendar",
+    );
+    const matching = validateSocialExportPackage(
+      {
+        ...input,
+        scheduledAt: "2026-09-12T12:00:00.000Z",
+        context: {
+          ...input.context,
+          deliverable: {
+            ...input.context.deliverable,
+            scheduledAt: "2026-09-12T12:00:00.000Z",
+          },
+        },
+      },
+      packFor("generic_post"),
+    );
+    expect(codes(matching.issues)).not.toContain(
+      "schedule_conflicts_with_calendar",
+    );
+  });
+
+  it("forbids a destination field on copy-placed packs and secret-like UTM values", () => {
+    const destination = {
+      url: "https://spore.example/grow",
+      utm: {
+        source: "calm",
+        medium: "post",
+        campaign: "first-grow",
+        content: null,
+        term: null,
+      },
+    };
+    const notAllowed = validateSocialExportPackage(
+      { ...fixture("x_post"), destination },
+      packFor("x_post"),
+    );
+    expect(codes(notAllowed.issues)).toContain("destination_not_allowed");
+
+    const secretUtm = validateSocialExportPackage(
+      {
+        ...fixture("linkedin_post"),
+        destination: {
+          url: "https://spore.example/grow",
+          utm: {
+            source: "ghp_0123456789abcdefghijklmnopqrstuvwxyz",
+            medium: "post",
+            campaign: "first-grow",
+            content: "AKIA0123456789ABCD",
+            term: null,
+          },
+        },
+      },
+      packFor("linkedin_post"),
+    );
+    const utmCodes = codes(secretUtm.issues);
+    expect(utmCodes).toContain("destination_utm_secret_shaped");
+    expect(
+      secretUtm.issues.some(
+        (issue) =>
+          issue.code === "destination_utm_secret_shaped" &&
+          issue.path.join(".") === "destination.utm.source",
+      ),
+    ).toBe(true);
+    expect(
+      secretUtm.issues.some(
+        (issue) =>
+          issue.code === "destination_utm_secret_shaped" &&
+          issue.path.join(".") === "destination.utm.content",
+      ),
+    ).toBe(true);
+  });
+
+  it("reports thread_not_allowed for zero-thread packs regardless of item count", () => {
+    const manyThreads = validateSocialExportPackage(
+      {
+        ...fixture("instagram_feed"),
+        thread: [
+          { key: "one", text: "First" },
+          { key: "two", text: "Second" },
+        ],
+      },
+      packFor("instagram_feed"),
+    );
+    expect(codes(manyThreads.issues)).toContain("thread_not_allowed");
+    expect(codes(manyThreads.issues)).not.toContain("thread_too_many");
+  });
+
+  it("matches locales case-insensitively but never by prefix", () => {
+    const caseInsensitive = validateSocialExportPackage(
+      { ...fixture("generic_post"), locale: "en-us" },
+      packFor("generic_post"),
+    );
+    expect(caseInsensitive.valid).toBe(true);
+
+    const prefix = validateSocialExportPackage(
+      { ...fixture("generic_post"), locale: "en" },
+      packFor("generic_post"),
+    );
+    expect(codes(prefix.issues)).toContain("locale_not_supported");
+  });
+
+  it("hardens markdown against backtick fences and cell metacharacters", () => {
+    const pack = packFor("generic_post");
+    const stored: SocialExportPackageRevision = {
+      packageId: "88888888-8888-4888-8888-888888888888",
+      applicationId,
+      revision: 1,
+      sha256: "b".repeat(64),
+      campaignId,
+      campaignRevision: 1,
+      deliverableId,
+      deliverableRevision: 1,
+      constraintPack: {
+        key: pack.key,
+        revision: pack.revision,
+        platform: pack.platform,
+        placement: pack.placement,
+      },
+      accountRef: null,
+      locale: "en-US",
+      copy: "Verbatim copy with ``` inside",
+      thread: [{ key: "next", text: "Thread with ``` inside" }],
+      media: [
+        {
+          ...mediaReference,
+          altText:
+            "Click *here* [link](https://e.example) <b>x</b> | pipe \\ slash",
+        },
+      ],
+      destination: null,
+      scheduledAt: null,
+      checklist: [],
+      sourceEvidenceIds: [],
+      createdBy: "operator-1",
+      createdAt: "2026-09-09T10:00:00.000Z",
+    };
+    const markdown = renderSocialExportMarkdown(stored);
+    expect(markdown).toContain("````text");
+    expect(markdown).toContain("Verbatim copy with ``` inside");
+    expect(markdown).toContain(
+      "Click \\*here\\* \\[link\\]\\(https://e.example\\)",
+    );
+    expect(markdown).toContain("\\<b\\>x\\</b\\>");
+    expect(markdown).toContain("\\| pipe");
+    expect(markdown).not.toContain("| Click *here*");
     expect(renderSocialExportMarkdown(stored)).toBe(markdown);
   });
 });

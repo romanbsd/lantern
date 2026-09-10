@@ -5,6 +5,7 @@ import {
   CampaignIdSchema,
   SocialExportPackageRequestSchema,
   SocialExportPackageRevisionSchema,
+  SocialExportPackageSchema,
   SocialManualPublicationRequestSchema,
 } from "@lantern/contracts";
 import { socialExportBundle, renderSocialExportMarkdown } from "@lantern/core";
@@ -13,6 +14,7 @@ import { operatorFrom } from "../http.js";
 import type { OperatorCommandService } from "../operator-command-service.js";
 
 const RevisionSchema = SocialExportPackageRevisionSchema.shape.revision;
+const PackageIdSchema = SocialExportPackageSchema.shape.id;
 
 /**
  * Campaign-scoped create/list routes. The POST body carries its own
@@ -86,7 +88,7 @@ export function createSocialExportPackagesRouter(
     const applicationId = ApplicationIdSchema.parse(
       request.params.applicationId,
     );
-    const packageId = request.params.packageId;
+    const packageId = PackageIdSchema.parse(request.params.packageId);
     const revision = RevisionSchema.parse(Number(request.params.revision));
     response.json(await store.getRevision(applicationId, packageId, revision));
   });
@@ -101,7 +103,7 @@ export function createSocialExportPackagesRouter(
       const applicationId = ApplicationIdSchema.parse(
         request.params.applicationId,
       );
-      const packageId = request.params.packageId;
+      const packageId = PackageIdSchema.parse(request.params.packageId);
       const revision = RevisionSchema.parse(Number(request.params.revision));
       const stored = await store.getRevision(
         applicationId,
@@ -125,7 +127,7 @@ export function createSocialExportPackagesRouter(
     const applicationId = ApplicationIdSchema.parse(
       request.params.applicationId,
     );
-    const packageId = request.params.packageId;
+    const packageId = PackageIdSchema.parse(request.params.packageId);
     const revision = RevisionSchema.parse(Number(request.params.revision));
     const stored = await store.getRevision(applicationId, packageId, revision);
     response.set("Content-Type", "text/markdown; charset=utf-8");
@@ -146,7 +148,7 @@ export function createSocialExportPackagesRouter(
       const applicationId = ApplicationIdSchema.parse(
         request.params.applicationId,
       );
-      const packageId = request.params.packageId;
+      const packageId = PackageIdSchema.parse(request.params.packageId);
       const revision = RevisionSchema.parse(Number(request.params.revision));
       const input = SocialManualPublicationRequestSchema.parse(request.body);
       const publication = await commands.archiveSocialPublication(

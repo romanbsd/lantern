@@ -217,6 +217,45 @@ describe("social export routes", () => {
     expect(store.getRevision).not.toHaveBeenCalled();
   });
 
+  it("rejects a malformed package id on package-scoped routes", async () => {
+    const { app, store } = harness();
+
+    const getResponse = await request(app).get(
+      `/api/applications/${applicationId}/social-exports/not-a-uuid/revisions/1`,
+    );
+    expect(getResponse.status).toBe(400);
+    expect(getResponse.body.error).toBe("invalid_request");
+    expect(store.getRevision).not.toHaveBeenCalled();
+
+    store.getRevision.mockClear();
+    const jsonResponse = await request(app).get(
+      `/api/applications/${applicationId}/social-exports/not-a-uuid/revisions/1/export.json`,
+    );
+    expect(jsonResponse.status).toBe(400);
+    expect(store.getRevision).not.toHaveBeenCalled();
+
+    store.getRevision.mockClear();
+    const mdResponse = await request(app).get(
+      `/api/applications/${applicationId}/social-exports/not-a-uuid/revisions/1/export.md`,
+    );
+    expect(mdResponse.status).toBe(400);
+    expect(store.getRevision).not.toHaveBeenCalled();
+
+    store.archiveManualPublication.mockClear();
+    const archiveResponse = await request(app)
+      .post(
+        `/api/applications/${applicationId}/social-exports/not-a-uuid/revisions/1/manual-publications`,
+      )
+      .set("Origin", "https://trusted.example")
+      .send({
+        requestId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        packageSha256: sha256,
+        remoteUrl: "https://x.com/spore/status/4242",
+      });
+    expect(archiveResponse.status).toBe(400);
+    expect(store.archiveManualPublication).not.toHaveBeenCalled();
+  });
+
   it("serves a deterministic JSON bundle for a revision", async () => {
     const { app } = harness();
 

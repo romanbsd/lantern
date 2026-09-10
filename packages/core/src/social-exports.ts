@@ -239,7 +239,7 @@ const SecretValuePatterns = [
   /^AKIA[0-9A-Z]{12,}$/,
 ];
 
-function isSecretLike(value: string): boolean {
+export function isSecretLike(value: string): boolean {
   return SecretValuePatterns.some((pattern) => pattern.test(value));
 }
 
@@ -472,18 +472,54 @@ function mediaIssues(
   return issues;
 }
 
+function comparePathValue(
+  left: string | number,
+  right: string | number,
+): number {
+  if (typeof left === "number" && typeof right === "number") {
+    return left - right;
+  }
+  if (typeof left === "string" && typeof right === "string") {
+    return left < right ? -1 : left > right ? 1 : 0;
+  }
+  // Numbers sort before strings so ["checklist", 2] precedes
+  // ["checklist", "claims_substantiated"] deterministically.
+  return typeof left === "number" ? -1 : 1;
+}
+
+function comparePath(
+  left: readonly (string | number)[],
+  right: readonly (string | number)[],
+): number {
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const leftValue = left[index];
+    const rightValue = right[index];
+    if (leftValue === undefined || rightValue === undefined) break;
+    const compared = comparePathValue(leftValue, rightValue);
+    if (compared !== 0) return compared;
+  }
+  return left.length - right.length;
+}
+
+/** Deterministic issue ordering for the public validation result. */
+export function compareSocialExportIssues(
+  left: SocialExportIssue,
+  right: SocialExportIssue,
+): number {
+  if (left.code !== right.code) return left.code < right.code ? -1 : 1;
+  const leftPath = JSON.stringify(left.path);
+  const rightPath = JSON.stringify(right.path);
+  if (leftPath !== rightPath) return comparePath(left.path, right.path);
+  return left.message < right.message
+    ? -1
+    : left.message > right.message
+      ? 1
+      : 0;
+}
+
 function sortIssues(issues: readonly SocialExportIssue[]): SocialExportIssue[] {
-  return [...issues].sort((left, right) => {
-    if (left.code !== right.code) return left.code < right.code ? -1 : 1;
-    const leftPath = JSON.stringify(left.path);
-    const rightPath = JSON.stringify(right.path);
-    if (leftPath !== rightPath) return leftPath < rightPath ? -1 : 1;
-    return left.message < right.message
-      ? -1
-      : left.message > right.message
-        ? 1
-        : 0;
-  });
+  return [...issues].sort(compareSocialExportIssues);
 }
 
 function localeSupported(
@@ -491,10 +527,7 @@ function localeSupported(
   supported: readonly string[],
 ): boolean {
   const normalized = locale.toLowerCase();
-  return supported.some((tag) => {
-    const candidate = tag.toLowerCase();
-    return normalized === candidate || normalized.startsWith(`${candidate}-`);
-  });
+  return supported.some((tag) => tag.toLowerCase() === normalized);
 }
 
 /**
@@ -554,6 +587,18 @@ export function validateSocialExportPackage(
       ),
     );
   }
+  if (
+    context.campaign.status !== "draft" &&
+    context.campaign.status !== "active"
+  ) {
+    issues.push(
+      issue(
+        "campaign_status_not_exportable",
+        ["campaignId"],
+        `Campaign status ${context.campaign.status} cannot produce an export package`,
+      ),
+    );
+  }
 
   const copyLength = socialCodePointLength(input.copy);
   if (input.copy.trim() === "") {
@@ -603,7 +648,9 @@ export function validateSocialExportPackage(
   if (input.thread.length > constraintPack.maxThreadItems) {
     issues.push(
       issue(
-        input.thread.length === 1 ? "thread_not_allowed" : "thread_too_many",
+        constraintPack.maxThreadItems === 0
+          ? "thread_not_allowed"
+          : "thread_too_many",
         ["thread"],
         `Thread has ${String(input.thread.length)} items; the limit is ${String(constraintPack.maxThreadItems)}`,
       ),
@@ -665,7 +712,7 @@ export function validateSocialExportPackage(
       );
     }
     const approved =
-      resolved.approvalStatus !== "rejected" &&
+      resolved.approvalStatus === "approved" &&
       resolved.passingReviewers >= resolved.requiredReviewers &&
       (!resolved.modelReviewRequired || resolved.passingModelReview);
     if (!approved) {
@@ -680,7 +727,10 @@ export function validateSocialExportPackage(
   }
 
   if (input.destination === null) {
-    if (constraintPack.destinationRequired) {
+    if (
+      constraintPack.destinationRequired ||
+      constraintPack.linkPlacement === "field"
+    ) {
       issues.push(
         issue(
           "destination_required",
@@ -690,7 +740,33 @@ export function validateSocialExportPackage(
       );
     }
   } else {
+    if (constraintPack.linkPlacement === "copy") {
+      issues.push(
+        issue(
+          "destination_not_allowed",
+          ["destination"],
+          `${constraintPack.key}@${String(constraintPack.revision)} places links in the copy, not a destination field`,
+        ),
+      );
+    }
     issues.push(...destinationIssues(input.destination, ["destination"]));
+    for (const [fieldName, value] of [
+      ["source", input.destination.utm.source],
+      ["medium", input.destination.utm.medium],
+      ["campaign", input.destination.utm.campaign],
+      ["content", input.destination.utm.content],
+      ["term", input.destination.utm.term],
+    ] as const) {
+      if (value !== null && isSecretLike(value)) {
+        issues.push(
+          issue(
+            "destination_utm_secret_shaped",
+            ["destination", "utm", fieldName],
+            `UTM ${fieldName} must not look like a token or credential`,
+          ),
+        );
+      }
+    }
   }
 
   if (constraintPack.accountRefRequired && input.accountRef === null) {
@@ -762,6 +838,18 @@ export function validateSocialExportPackage(
   if (input.scheduledAt !== null) {
     const scheduled = Date.parse(input.scheduledAt);
     const { startsAt, endsAt } = context.campaign;
+    if (
+      context.deliverable.scheduledAt !== null &&
+      input.scheduledAt !== context.deliverable.scheduledAt
+    ) {
+      issues.push(
+        issue(
+          "schedule_conflicts_with_calendar",
+          ["scheduledAt"],
+          "Scheduled time must match the deliverable calendar schedule",
+        ),
+      );
+    }
     if (
       (startsAt !== null && scheduled < Date.parse(startsAt)) ||
       (endsAt !== null && scheduled > Date.parse(endsAt))
@@ -873,10 +961,31 @@ export function socialExportBundle(
   });
 }
 
+/**
+ * Fence longer than any backtick run in the content (min three) so quoted
+ * operator copy can never terminate its own code block early.
+ */
+function markdownFence(content: string): string {
+  let longestRun = 0;
+  let run = 0;
+  for (const char of content) {
+    if (char === "`") {
+      run += 1;
+      if (run > longestRun) {
+        longestRun = run;
+      }
+    } else {
+      run = 0;
+    }
+  }
+  const fenceLength = longestRun + 1 < 3 ? 3 : longestRun + 1;
+  return "`".repeat(fenceLength);
+}
+
 function markdownCell(value: string): string {
   return value
     .replace(/\r\n|\r|\n/g, " ")
-    .replace(/\|/g, "\\|")
+    .replace(/([\\*_[\]()<>|])/g, "\\$1")
     .trim();
 }
 
@@ -911,9 +1020,10 @@ export function renderSocialExportMarkdown(
 
   lines.push("## Copy");
   lines.push("");
-  lines.push("```text");
+  const copyFence = markdownFence(revision.copy);
+  lines.push(`${copyFence}text`);
   lines.push(revision.copy);
-  lines.push("```");
+  lines.push(copyFence);
   lines.push("");
 
   lines.push("## Thread");
@@ -924,9 +1034,10 @@ export function renderSocialExportMarkdown(
     for (const [index, item] of revision.thread.entries()) {
       lines.push(`### ${String(index + 1)}. ${item.key}`);
       lines.push("");
-      lines.push("```text");
+      const itemFence = markdownFence(item.text);
+      lines.push(`${itemFence}text`);
       lines.push(item.text);
-      lines.push("```");
+      lines.push(itemFence);
       lines.push("");
     }
   }
