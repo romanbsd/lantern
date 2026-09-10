@@ -45,6 +45,7 @@ import {
   BilledToolCallStateError,
   ReleaseArtifactConflictError,
   ReleaseArtifactNotFoundError,
+  EvidenceIdempotencyConflictError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 import {
@@ -180,7 +181,8 @@ export function classifyHttpError(
     error instanceof BilledToolAmbiguousError ||
     error instanceof BilledToolCostOverrunError ||
     error instanceof BilledToolPolicyError ||
-    error instanceof ReleaseArtifactConflictError
+    error instanceof ReleaseArtifactConflictError ||
+    error instanceof EvidenceIdempotencyConflictError
   ) {
     return knownError(
       error,

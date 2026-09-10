@@ -2,6 +2,7 @@ import {
   CompanySchemaId,
   companySchemaDocument,
   parseCompanyDefinition,
+  type Evidence,
   type ExternalAction,
   type IntegrationConnection,
   type Run,
@@ -139,6 +140,11 @@ import {
   ProductFeedbackTriageInputSchema,
   type ProductFeedbackSubmissionInput,
   type ProductFeedbackTriageInput,
+  LifecycleAudienceDryRunRequestSchema,
+  type LifecycleAudienceDryRunRequest,
+  type LifecycleAudienceDryRunResult,
+  type LifecycleDryRunIssue,
+  lifecycleEngagementCapability,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -160,6 +166,8 @@ import {
   type ProductFeedbackStore,
   canonicalSha256,
   type StoreListingStore,
+  deriveIdempotentEvidenceId,
+  type PostgresEvidenceStore,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
@@ -169,7 +177,13 @@ import {
   marketingRolePackRegistry,
   schemaHash,
 } from "@lantern/agent-runtime";
-import { canonicalJson, validateScheduleInput } from "@lantern/core";
+import {
+  buildLifecycleAudienceDryRunEvidenceContent,
+  canonicalJson,
+  evaluateLifecycleDryRun,
+  finalizeLifecycleDryRunDecision,
+  validateScheduleInput,
+} from "@lantern/core";
 import {
   contentEvidenceCitations,
   evaluateContentReview,
@@ -243,6 +257,10 @@ export class OperatorCommandService {
     private readonly storeListings?: Pick<
       StoreListingStore,
       "requireCurrentProposal"
+    >,
+    private readonly lifecycleEngagementEvidence?: Pick<
+      PostgresEvidenceStore,
+      "record"
     >,
   ) {}
 
@@ -2582,6 +2600,141 @@ export class OperatorCommandService {
       },
     });
     return run;
+  }
+
+  async evaluateLifecycleAudienceDryRun(
+    rawApplicationId: string,
+    rawRequest: LifecycleAudienceDryRunRequest,
+    actorId: string,
+  ): Promise<LifecycleAudienceDryRunResult> {
+    if (!this.lifecycleEngagementEvidence) {
+      throw new Error("Lifecycle engagement evidence store is not configured");
+    }
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    await this.requireApplication(applicationId);
+    const request = LifecycleAudienceDryRunRequestSchema.parse(rawRequest);
+    const companyId = await this.applications.companyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+
+    const connection = await this.integrationStore().get(
+      applicationId,
+      request.journey.connectionId,
+    );
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        `Integration connection ${request.journey.connectionId} was not found for application ${applicationId}`,
+      );
+    }
+
+    const evaluatedAt = new Date().toISOString();
+    const baseDecision = evaluateLifecycleDryRun(
+      request.journey,
+      request.dryRun,
+      evaluatedAt,
+    );
+    const issues: LifecycleDryRunIssue[] = [...baseDecision.issues];
+    if (!connection.enabled) {
+      issues.push({
+        code: "connection.disabled",
+        path: "journey.connectionId",
+        message: "Integration connection is disabled",
+      });
+    }
+    if (!connection.capabilities.includes(lifecycleEngagementCapability)) {
+      issues.push({
+        code: "connection.capability_missing",
+        path: "journey.connectionId",
+        message:
+          "Integration connection lacks the lifecycle engagement capability",
+      });
+    }
+    const decision = finalizeLifecycleDryRunDecision(request.dryRun, issues);
+
+    const connectionUsable =
+      connection.enabled &&
+      connection.capabilities.includes(lifecycleEngagementCapability);
+    if (!connectionUsable) {
+      await this.audit({
+        eventType: "lifecycle.audience_dry_run.blocked",
+        message: "Lifecycle audience dry run blocked by connection state",
+        companyId,
+        applicationId,
+        actor: { kind: "human", id: actorId },
+        metadata: {
+          journeyKey: request.journey.journeyKey,
+          revision: request.journey.revision,
+          connectionId: request.journey.connectionId,
+          idempotencyKey: request.idempotencyKey,
+          selected: decision.selected,
+          excluded: decision.excluded,
+          ready: decision.ready,
+        },
+      });
+      return { evidenceId: null, decision };
+    }
+
+    const content = buildLifecycleAudienceDryRunEvidenceContent({
+      journey: request.journey,
+      dryRun: request.dryRun,
+      decision,
+    });
+    const contentSha256 = canonicalSha256(content);
+    const evidenceId = deriveIdempotentEvidenceId(
+      applicationId,
+      request.idempotencyKey,
+    );
+    const now = new Date().toISOString();
+    const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+      id: evidenceId,
+      type: "evidence",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: now,
+      createdBy: { kind: "human", id: actorId },
+      traceId: request.traceId ?? randomUUID(),
+      causationId: request.causationId ?? null,
+      correlationId: request.correlationId ?? null,
+      provenance: [
+        {
+          kind: "human",
+          source: "operator-api",
+          observedAt: now,
+          contentSha256,
+          revision: String(request.journey.revision),
+        },
+      ],
+      source: "lifecycle:audience_dry_run",
+      observedAt: now,
+      content,
+      contentSha256,
+      confidence: 1,
+      sensitivity: "internal",
+      artifactId: null,
+      expiresAt: null,
+    });
+
+    const stored = await this.lifecycleEngagementEvidence.record(evidence);
+
+    await this.audit({
+      eventType: "lifecycle.audience_dry_run.recorded",
+      message: "Lifecycle audience dry run recorded",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        journeyKey: request.journey.journeyKey,
+        revision: request.journey.revision,
+        connectionId: request.journey.connectionId,
+        evidenceId: stored.id,
+        idempotencyKey: request.idempotencyKey,
+        selected: decision.selected,
+        excluded: decision.excluded,
+        ready: decision.ready,
+      },
+    });
+
+    return { evidenceId: stored.id, decision };
   }
 }
 
