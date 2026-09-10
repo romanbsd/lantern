@@ -29,5 +29,6 @@ export * from "./schedules.js";
 export * from "./social-exports.js";
 export * from "./store-reports.js";
 export * from "./store-listings.js";
+export * from "./support-events.js";
 export * from "./google-play-publication.js";
 export * from "./google-play-release-submission.js";

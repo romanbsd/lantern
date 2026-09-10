@@ -562,6 +562,9 @@ importers:
 
   packages/server:
     dependencies:
+      '@lantern/adapters':
+        specifier: workspace:*
+        version: link:../adapters
       '@lantern/agent-runtime':
         specifier: workspace:*
         version: link:../agent-runtime

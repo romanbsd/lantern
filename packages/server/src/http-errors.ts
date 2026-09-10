@@ -49,6 +49,9 @@ import {
   SocialConstraintPackNotFoundError,
   SocialExportNotFoundError,
   SocialExportValidationError,
+  SupportEventEndpointConflictError,
+  SupportEventEndpointNotFoundError,
+  SupportEventEndpointStateError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 import {
@@ -91,6 +94,7 @@ export function classifyHttpError(
     error instanceof ApplicationConflictError ||
     error instanceof ApplicationHostConflictError ||
     error instanceof IntegrationConnectionConflictError ||
+    error instanceof SupportEventEndpointConflictError ||
     error instanceof OpenSoulBindingConflictError
   ) {
     return knownError(
@@ -133,6 +137,7 @@ export function classifyHttpError(
     error instanceof ExternalActionNotFoundError ||
     error instanceof LifecycleNotFoundError ||
     error instanceof IntegrationConnectionNotFoundError ||
+    error instanceof SupportEventEndpointNotFoundError ||
     error instanceof OpenSoulTaskNotFoundError ||
     error instanceof RunScheduleNotFoundError ||
     error instanceof CustomerVoiceItemNotFoundError ||
@@ -166,6 +171,7 @@ export function classifyHttpError(
     error instanceof InvalidExperimentTransitionError ||
     error instanceof InvalidApplicationLifecycleTransitionError ||
     error instanceof IntegrationConnectionStateError ||
+    error instanceof SupportEventEndpointStateError ||
     error instanceof OpenSoulApplicationNotActiveError ||
     error instanceof RunScheduleConflictError ||
     error instanceof RunScheduleStateError ||
