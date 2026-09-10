@@ -14,6 +14,7 @@
     "apps/eve-marketing-team/**/*.ts",
     "packages/**/*.ts",
     "packages/**/*.tsx",
-    "packages/**/*.mjs"
+    "packages/**/*.mjs",
+    "scripts/**/*.ts"
   ]
 }

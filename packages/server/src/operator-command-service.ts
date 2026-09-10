@@ -162,6 +162,12 @@ import {
   type LifecycleAudienceDryRunResult,
   type LifecycleDryRunIssue,
   lifecycleEngagementCapability,
+  DeliveryGateEvaluationRequestSchema,
+  DeliveryGateEvidenceContentSchema,
+  EvidenceIdSchema,
+  type DeliveryGateBaseline,
+  type DeliveryGateEvaluationRequest,
+  type DeliveryGateEvaluationResult,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -199,8 +205,10 @@ import {
   schemaHash,
 } from "@lantern/agent-runtime";
 import {
+  buildDeliveryGateEvidenceContent,
   buildLifecycleAudienceDryRunEvidenceContent,
   canonicalJson,
+  evaluateDeliveryGate,
   evaluateLifecycleDryRun,
   evaluateReleaseCampaignReadiness,
   finalizeLifecycleDryRunDecision,
@@ -283,6 +291,10 @@ export class OperatorCommandService {
     private readonly releaseArtifacts?: Pick<ReleaseArtifactStore, "get">,
     private readonly socialExports?: SocialExportStore,
     private readonly lifecycleEngagementEvidence?: Pick<
+      PostgresEvidenceStore,
+      "record" | "get"
+    >,
+    private readonly deliveryGateEvidence?: Pick<
       PostgresEvidenceStore,
       "record" | "get"
     >,
@@ -3309,6 +3321,182 @@ export class OperatorCommandService {
     });
 
     return { evidenceId: stored.id, decision };
+  }
+
+  async evaluateDeliveryGateReport(
+    rawApplicationId: string,
+    rawRequest: DeliveryGateEvaluationRequest,
+    actorId: string,
+  ): Promise<DeliveryGateEvaluationResult> {
+    if (!this.deliveryGateEvidence) {
+      throw new Error("Delivery gate evidence store is not configured");
+    }
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    await this.requireApplication(applicationId);
+    const { report, policy } =
+      DeliveryGateEvaluationRequestSchema.parse(rawRequest);
+    const companyId = await this.applications.companyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+
+    const evidenceId = deriveIdempotentEvidenceId(
+      applicationId,
+      report.requestId,
+    );
+    const existing = await this.deliveryGateEvidence.get(
+      applicationId,
+      evidenceId,
+    );
+    if (existing) {
+      const existingContent = DeliveryGateEvidenceContentSchema.parse(
+        existing.content,
+      );
+      const requestDigest = canonicalSha256({ report, policy });
+      const existingDigest = canonicalSha256({
+        report: existingContent.report,
+        policy: existingContent.policy,
+      });
+      if (requestDigest !== existingDigest) {
+        throw new EvidenceIdempotencyConflictError(
+          `Delivery gate evaluation ${evidenceId} already exists with different content`,
+        );
+      }
+      return {
+        evidenceId: EvidenceIdSchema.parse(existing.id),
+        decision: existingContent.decision,
+      };
+    }
+
+    const baseline = await this.hydrateDeliveryGateBaseline(
+      applicationId,
+      policy.baselineEvidenceId,
+    );
+
+    const evaluatedAt = new Date().toISOString();
+    const decision = evaluateDeliveryGate(
+      report,
+      policy,
+      baseline,
+      evaluatedAt,
+    );
+
+    const content = buildDeliveryGateEvidenceContent({
+      applicationId,
+      requestId: report.requestId,
+      report,
+      policy,
+      baseline,
+      decision,
+    });
+    const contentSha256 = canonicalSha256(content);
+    const now = new Date().toISOString();
+    const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+      id: evidenceId,
+      type: "evidence",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: now,
+      createdBy: { kind: "human", id: actorId },
+      traceId: randomUUID(),
+      causationId: null,
+      correlationId: null,
+      provenance: [
+        {
+          kind: "human",
+          source: "operator-api",
+          observedAt: now,
+          contentSha256,
+          revision: String(policy.revision),
+        },
+      ],
+      source: "engineering:delivery_gate",
+      observedAt: now,
+      content,
+      contentSha256,
+      confidence: 1,
+      sensitivity: "internal",
+      artifactId: null,
+      expiresAt: null,
+    });
+
+    const stored = await this.deliveryGateEvidence.record(evidence);
+
+    await this.audit({
+      eventType: "engineering.delivery_gate.recorded",
+      message: "Delivery gate evaluation recorded",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        requestId: report.requestId,
+        commitSha: report.commitSha,
+        policyKey: policy.policyKey,
+        policyRevision: policy.revision,
+        evidenceId: stored.id,
+        status: decision.status,
+      },
+    });
+
+    return { evidenceId: EvidenceIdSchema.parse(stored.id), decision };
+  }
+
+  async getDeliveryGateEvaluation(
+    rawApplicationId: string,
+    rawEvidenceId: string,
+  ): Promise<DeliveryGateEvaluationResult | null> {
+    if (!this.deliveryGateEvidence) {
+      throw new Error("Delivery gate evidence store is not configured");
+    }
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    await this.requireApplication(applicationId);
+    const evidenceId = EvidenceIdSchema.parse(rawEvidenceId);
+    const evidence = await this.deliveryGateEvidence.get(
+      applicationId,
+      evidenceId,
+    );
+    if (evidence?.source !== "engineering:delivery_gate") {
+      return null;
+    }
+    const content = DeliveryGateEvidenceContentSchema.safeParse(
+      evidence.content,
+    );
+    if (!content.success) return null;
+    return {
+      evidenceId: EvidenceIdSchema.parse(evidence.id),
+      decision: content.data.decision,
+    };
+  }
+
+  private async hydrateDeliveryGateBaseline(
+    applicationId: string,
+    baselineEvidenceId: string | null,
+  ): Promise<DeliveryGateBaseline | null> {
+    if (baselineEvidenceId === null) return null;
+    if (!this.deliveryGateEvidence) return null;
+    const baselineEvidence = await this.deliveryGateEvidence.get(
+      applicationId,
+      baselineEvidenceId,
+    );
+    if (baselineEvidence?.source !== "engineering:delivery_gate") {
+      return null;
+    }
+    const parsed = DeliveryGateEvidenceContentSchema.safeParse(
+      baselineEvidence.content,
+    );
+    if (!parsed.success) return null;
+    const findingFingerprints = parsed.data.report.sources
+      .filter(
+        (source) =>
+          source.kind === "static_analysis" || source.kind === "dependencies",
+      )
+      .flatMap((source) =>
+        source.findings.map((finding) => finding.fingerprint),
+      );
+    return {
+      evidenceId: EvidenceIdSchema.parse(baselineEvidence.id),
+      contentSha256: baselineEvidence.contentSha256,
+      findingFingerprints,
+    };
   }
 }
 
