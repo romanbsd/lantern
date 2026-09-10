@@ -50,6 +50,7 @@ import {
   SocialExportNotFoundError,
   SocialExportValidationError,
   EvidenceIdempotencyConflictError,
+  EvidenceContentTooLargeError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 import {
@@ -67,7 +68,7 @@ import {
 } from "@lantern/publishing";
 
 export type HttpErrorClassification = {
-  status: 400 | 404 | 409;
+  status: 400 | 404 | 409 | 413;
   eventType:
     | "http.request.invalid"
     | "http.request.conflict"
@@ -197,6 +198,14 @@ export function classifyHttpError(
       "http.request.policy_rejected",
       "HTTP request was rejected by policy",
     );
+  }
+  if (error instanceof EvidenceContentTooLargeError) {
+    return {
+      status: 413,
+      eventType: "http.request.invalid",
+      logMessage: "Evidence content exceeded the maximum stored size",
+      body: { error: error.name, message: error.message },
+    };
   }
   if (error instanceof SocialExportValidationError) {
     return {
