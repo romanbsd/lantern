@@ -892,4 +892,157 @@ if (!databaseUrl) {
     expect(second.revision).toBeGreaterThan(first.revision);
     expect(second.sha256).not.toBe(first.sha256);
   });
+
+  it("ties approvals to the exact reviewed content revision", async () => {
+    const staleRevisionId = "5e5e5e5e-5e5e-4e5e-8e5e-5e5e5e5e5e5e";
+    const staleChecksum = "e".repeat(64);
+    // A second revision of the approved asset with different content that has
+    // its own passing review: the resolved asset-level approval does not cover
+    // this content, so the package must still be refused.
+    await sql`
+      INSERT INTO asset_revisions
+        (application_id, id, asset_id, revision, content_sha256, snapshot,
+         author_id)
+      VALUES
+        (${applicationId}, ${staleRevisionId}, ${assetId}, 2, ${staleChecksum},
+         '{}', 'author-1')
+    `;
+    await sql`
+      INSERT INTO asset_reviews (
+        application_id, request_id, request_sha256, asset_id,
+        asset_revision_id, policy_revision_sha256, locale, asset_risk,
+        verdict, issues, review_kind, run_id, response_id, model,
+        role_revision, critique, reviewer_id, previous_review_id
+      ) VALUES (
+        ${applicationId}, '5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f5f',
+        ${canonicalSha256("stale-review")}, ${assetId}, ${staleRevisionId},
+        ${policyRevision}, 'en-US', 'low', 'passed', '[]',
+        'deterministic', null, null, null, null, null, 'reviewer-2', null
+      )
+    `;
+    await expect(
+      store.create(
+        applicationId,
+        packageRequest({
+          media: [
+            {
+              key: "cover",
+              assetId,
+              assetRevisionId: staleRevisionId,
+              role: "primary",
+              kind: "image",
+              mimeType: "image/jpeg",
+              checksumSha256: staleChecksum,
+              width: 1080,
+              height: 1080,
+              durationSeconds: null,
+              altText: "Stale content revision",
+            },
+          ],
+        }),
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(SocialExportValidationError);
+  });
+
+  it("does not let an approval resolved before a content change authorize it", async () => {
+    const changedRevisionId = "6e6e6e6e-6e6e-4e6e-8e6e-6e6e6e6e6e6e";
+    const changedChecksum = "f".repeat(64);
+    await sql`
+      INSERT INTO asset_revisions
+        (application_id, id, asset_id, revision, content_sha256, snapshot,
+         author_id)
+      VALUES
+        (${applicationId}, ${changedRevisionId}, ${assetId}, 3,
+         ${changedChecksum}, '{}', 'author-1')
+    `;
+    await sql`
+      INSERT INTO asset_reviews (
+        application_id, request_id, request_sha256, asset_id,
+        asset_revision_id, policy_revision_sha256, locale, asset_risk,
+        verdict, issues, review_kind, run_id, response_id, model,
+        role_revision, critique, reviewer_id, previous_review_id
+      ) VALUES (
+        ${applicationId}, '6f6f6f6f-6f6f-4f6f-8f6f-6f6f6f6f6f6f',
+        ${canonicalSha256("changed-review")}, ${assetId}, ${changedRevisionId},
+        ${policyRevision}, 'en-US', 'low', 'passed', '[]',
+        'deterministic', null, null, null, null, null, 'reviewer-2', null
+      )
+    `;
+    // Formalize the content change on the approved asset: the new revision
+    // matches the asset's current digest and has a passing review, but the
+    // existing approval was resolved before this revision existed.
+    await sql`UPDATE assets SET content_sha256 = ${changedChecksum}
+               WHERE application_id = ${applicationId} AND id = ${assetId}`;
+    try {
+      await expect(
+        store.create(
+          applicationId,
+          packageRequest({
+            media: [
+              {
+                key: "cover",
+                assetId,
+                assetRevisionId: changedRevisionId,
+                role: "primary",
+                kind: "image",
+                mimeType: "image/jpeg",
+                checksumSha256: changedChecksum,
+                width: 1080,
+                height: 1080,
+                durationSeconds: null,
+                altText: "Changed content revision",
+              },
+            ],
+          }),
+          "operator-1",
+        ),
+      ).rejects.toBeInstanceOf(SocialExportValidationError);
+    } finally {
+      await sql`UPDATE assets SET content_sha256 = ${checksum}
+                 WHERE application_id = ${applicationId} AND id = ${assetId}`;
+    }
+  });
+
+  it("normalizes line endings before the request and package digests", async () => {
+    const requestId = randomUUID();
+    const crlfRequest = packageRequest({
+      requestId,
+      copy: "Line one\r\nLine two",
+      checklist: [
+        { key: "copy_within_limit", state: "completed", reason: null },
+        {
+          key: "thread_order_reviewed",
+          state: "completed",
+          reason: "Because\r\nreasons",
+        },
+      ],
+    });
+    const lfRequest = packageRequest({
+      requestId,
+      copy: "Line one\nLine two",
+      checklist: [
+        { key: "copy_within_limit", state: "completed", reason: null },
+        {
+          key: "thread_order_reviewed",
+          state: "completed",
+          reason: "Because\nreasons",
+        },
+      ],
+    });
+    const crlfRevision = await store.create(
+      applicationId,
+      crlfRequest,
+      "operator-1",
+    );
+    // Identical content with LF-only endings is the same logical request: it
+    // must return the stored revision instead of raising a conflict, proving
+    // the request digest sees the two payloads as equal.
+    const lfRevision = await store.create(
+      applicationId,
+      lfRequest,
+      "operator-1",
+    );
+    expect(lfRevision).toEqual(crlfRevision);
+  });
 }

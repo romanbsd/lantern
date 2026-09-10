@@ -835,21 +835,25 @@ export function validateSocialExportPackage(
     }
   }
 
+  const scheduledInstant =
+    input.scheduledAt === null ? null : Date.parse(input.scheduledAt);
+  const calendarInstant =
+    context.deliverable.scheduledAt === null
+      ? null
+      : Date.parse(context.deliverable.scheduledAt);
+  if (scheduledInstant !== calendarInstant) {
+    issues.push(
+      issue(
+        "schedule_conflicts_with_calendar",
+        ["scheduledAt"],
+        "Scheduled time must match the deliverable calendar schedule",
+      ),
+    );
+  }
+
   if (input.scheduledAt !== null) {
     const scheduled = Date.parse(input.scheduledAt);
     const { startsAt, endsAt } = context.campaign;
-    if (
-      context.deliverable.scheduledAt !== null &&
-      input.scheduledAt !== context.deliverable.scheduledAt
-    ) {
-      issues.push(
-        issue(
-          "schedule_conflicts_with_calendar",
-          ["scheduledAt"],
-          "Scheduled time must match the deliverable calendar schedule",
-        ),
-      );
-    }
     if (
       (startsAt !== null && scheduled < Date.parse(startsAt)) ||
       (endsAt !== null && scheduled > Date.parse(endsAt))
@@ -986,6 +990,7 @@ function markdownCell(value: string): string {
   return value
     .replace(/\r\n|\r|\n/g, " ")
     .replace(/([\\*_[\]()<>|])/g, "\\$1")
+    .replace(/`/g, "\\`")
     .trim();
 }
 
@@ -1060,7 +1065,7 @@ export function renderSocialExportMarkdown(
           ? `${String(item.width)}x${String(item.height)}`
           : "not recorded";
       lines.push(
-        `| ${String(index + 1)} | ${markdownCell(item.key)} | ${item.kind} | ${item.role} | ${item.mimeType} | \`${item.checksumSha256}\` | ${dimensions} | ${item.durationSeconds === null ? "not recorded" : `${String(item.durationSeconds)}s`} | ${item.altText === null ? "not provided" : markdownCell(item.altText)} |`,
+        `| ${String(index + 1)} | ${item.key} | ${item.kind} | ${item.role} | ${item.mimeType} | \`${item.checksumSha256}\` | ${dimensions} | ${item.durationSeconds === null ? "not recorded" : `${String(item.durationSeconds)}s`} | ${item.altText === null ? "not provided" : markdownCell(item.altText)} |`,
       );
     }
   }
@@ -1071,15 +1076,25 @@ export function renderSocialExportMarkdown(
   if (revision.destination === null) {
     lines.push("No destination field.");
   } else {
-    lines.push(`- Canonical URL: ${revision.destination.canonicalUrl}`);
-    lines.push(`- Source URL: ${revision.destination.url}`);
-    lines.push(`- UTM source: ${revision.destination.utm.source}`);
-    lines.push(`- UTM medium: ${revision.destination.utm.medium}`);
-    lines.push(`- UTM campaign: ${revision.destination.utm.campaign}`);
     lines.push(
-      `- UTM content: ${revision.destination.utm.content ?? "not set"}`,
+      `- Canonical URL: ${markdownCell(revision.destination.canonicalUrl)}`,
     );
-    lines.push(`- UTM term: ${revision.destination.utm.term ?? "not set"}`);
+    lines.push(`- Source URL: ${markdownCell(revision.destination.url)}`);
+    lines.push(
+      `- UTM source: ${markdownCell(revision.destination.utm.source)}`,
+    );
+    lines.push(
+      `- UTM medium: ${markdownCell(revision.destination.utm.medium)}`,
+    );
+    lines.push(
+      `- UTM campaign: ${markdownCell(revision.destination.utm.campaign)}`,
+    );
+    lines.push(
+      `- UTM content: ${markdownCell(revision.destination.utm.content ?? "not set")}`,
+    );
+    lines.push(
+      `- UTM term: ${markdownCell(revision.destination.utm.term ?? "not set")}`,
+    );
   }
   lines.push("");
 

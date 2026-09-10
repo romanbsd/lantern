@@ -486,8 +486,12 @@ export class PostgresSocialExportStore implements SocialExportStore {
         JOIN assets a
           ON a.application_id = ar.application_id AND a.id = ar.asset_id
         LEFT JOIN LATERAL (
+          -- Approvals carry no content digest, so an approval only covers a
+          -- revision when it was resolved after that revision was created.
           SELECT status FROM approvals
            WHERE application_id = ar.application_id AND asset_id = ar.asset_id
+             AND a.content_sha256 = ar.content_sha256
+             AND resolved_at >= ar.created_at
            ORDER BY requested_at DESC, id DESC LIMIT 1
         ) approval ON true
         LEFT JOIN LATERAL (
@@ -703,14 +707,30 @@ function parseConfiguration(value: unknown): ApplicationConfiguration {
  * computed, so identical content with different line endings packages once.
  */
 function normalizeLineEndings(request: SocialExportPackageRequest): void {
-  request.copy = request.copy.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const toLf = (value: string): string =>
+    value.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  request.copy = toLf(request.copy);
   for (const item of request.thread) {
-    item.text = item.text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    item.text = toLf(item.text);
   }
   for (const item of request.media) {
     if (item.altText !== null) {
-      item.altText = item.altText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      item.altText = toLf(item.altText);
     }
+  }
+  for (const entry of request.checklist) {
+    if (entry.reason !== null) {
+      entry.reason = toLf(entry.reason);
+    }
+  }
+  if (request.destination !== null) {
+    request.destination.url = toLf(request.destination.url);
+    const utm = request.destination.utm;
+    utm.source = toLf(utm.source);
+    utm.medium = toLf(utm.medium);
+    utm.campaign = toLf(utm.campaign);
+    if (utm.content !== null) utm.content = toLf(utm.content);
+    if (utm.term !== null) utm.term = toLf(utm.term);
   }
 }
 
