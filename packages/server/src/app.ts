@@ -39,6 +39,7 @@ import {
   PostgresStoreListingStore,
   PostgresProductFeedbackStore,
   PostgresReleaseArtifactStore,
+  PostgresSocialExportStore,
   PostgresEveRunBindingStore,
   PostgresEvidenceStore,
   PostgresRunStore,
@@ -56,6 +57,7 @@ import {
   type StoreListingStore,
   type ProductFeedbackStore,
   type ReleaseArtifactStore,
+  type SocialExportStore,
 } from "@lantern/db";
 import {
   PayloadDraftService,
@@ -109,6 +111,10 @@ import { createContentDraftsRouter } from "./routes/content-drafts.js";
 import { createCreativeVariantsRouter } from "./routes/creative-variants.js";
 import { createStoreListingsRouter } from "./routes/store-listings.js";
 import { createReleaseArtifactsRouter } from "./routes/release-artifacts.js";
+import {
+  createCampaignSocialExportsRouter,
+  createSocialExportPackagesRouter,
+} from "./routes/social-exports.js";
 import { createMemoryRouter } from "./routes/memory.js";
 import { createBilledToolsRouter } from "./routes/billed-tools.js";
 import { createUnifapiRouter } from "./routes/unifapi.js";
@@ -153,6 +159,7 @@ export function createApp(options: {
   storeListingStore?: StoreListingStore;
   productFeedbackStore?: ProductFeedbackStore;
   releaseArtifactStore?: ReleaseArtifactStore;
+  socialExportStore?: SocialExportStore;
   trustedOrigins: readonly string[];
   eveFleetStore?: EveFleetStore;
   eveFleetReconcilePaths?: EveFleetReconcilePaths;
@@ -223,6 +230,9 @@ export function createApp(options: {
   const releaseArtifactStore =
     options.releaseArtifactStore ??
     new PostgresReleaseArtifactStore(options.database.sql);
+  const socialExportStore =
+    options.socialExportStore ??
+    new PostgresSocialExportStore(options.database.sql);
   const openSoulTaskService =
     options.openSoulTaskService ??
     (options.runControl
@@ -298,6 +308,7 @@ export function createApp(options: {
     productFeedbackStore,
     storeListingStore,
     releaseArtifactStore,
+    socialExportStore,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -446,6 +457,14 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/campaigns",
     createCampaignsRouter(campaignStore, commands),
+  );
+  app.use(
+    "/api/applications/:applicationId/campaigns/:campaignId/social-exports",
+    createCampaignSocialExportsRouter(commands),
+  );
+  app.use(
+    "/api/applications/:applicationId/social-exports",
+    createSocialExportPackagesRouter(socialExportStore, commands),
   );
   app.use(
     "/api/applications/:applicationId/content-drafts",

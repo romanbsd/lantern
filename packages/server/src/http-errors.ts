@@ -45,6 +45,10 @@ import {
   BilledToolCallStateError,
   ReleaseArtifactConflictError,
   ReleaseArtifactNotFoundError,
+  SocialExportConflictError,
+  SocialConstraintPackNotFoundError,
+  SocialExportNotFoundError,
+  SocialExportValidationError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 import {
@@ -140,7 +144,8 @@ export function classifyHttpError(
     error instanceof StoreListingNotFoundError ||
     error instanceof ProductFeedbackNotFoundError ||
     error instanceof BilledToolCallNotFoundError ||
-    error instanceof ReleaseArtifactNotFoundError
+    error instanceof ReleaseArtifactNotFoundError ||
+    error instanceof SocialExportNotFoundError
   ) {
     return knownError(
       error,
@@ -180,7 +185,9 @@ export function classifyHttpError(
     error instanceof BilledToolAmbiguousError ||
     error instanceof BilledToolCostOverrunError ||
     error instanceof BilledToolPolicyError ||
-    error instanceof ReleaseArtifactConflictError
+    error instanceof ReleaseArtifactConflictError ||
+    error instanceof SocialExportConflictError ||
+    error instanceof SocialConstraintPackNotFoundError
   ) {
     return knownError(
       error,
@@ -188,6 +195,19 @@ export function classifyHttpError(
       "http.request.policy_rejected",
       "HTTP request was rejected by policy",
     );
+  }
+  if (error instanceof SocialExportValidationError) {
+    return {
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      logMessage:
+        "Social export package was rejected by deterministic validation",
+      body: {
+        error: error.name,
+        message: error.message,
+        issues: error.issues,
+      },
+    };
   }
   return null;
 }

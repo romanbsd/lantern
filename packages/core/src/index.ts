@@ -9,6 +9,7 @@ export * from "./product-feedback.js";
 export * from "./release-readiness.js";
 export * from "./pattern-promotion.js";
 export * from "./scheduling.js";
+export * from "./social-exports.js";
 export * from "./store-listings.js";
 export * from "./application-scope.js";
 export * from "./application-readiness.js";
