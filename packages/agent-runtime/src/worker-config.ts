@@ -196,7 +196,7 @@ const EnvironmentSchema = z
       .trim()
       .min(1)
       .default(
-        "mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779",
+        "mcp-factory-google-play@3d5c0e582df6854fdd2d8f7babe342fffbbc0a18",
       ),
     LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS: z.coerce
       .number()

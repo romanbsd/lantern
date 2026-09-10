@@ -200,7 +200,15 @@ same binary into the worker image. Configure an application-scoped
 `store_listing.collect.google_play`, account identity
 `applications/<android-package-name>`, the Android Publisher OAuth scope,
 `secretRef` pointing at worker-only service-account JSON, and manifest revision
-`mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779`.
+`mcp-factory-google-play@3d5c0e582df6854fdd2d8f7babe342fffbbc0a18`.
+
+That revision also generates Google's streaming media methods, including
+`edits_bundles_upload`. They fail closed unless the MCP child receives an
+isolated `MCP_FACTORY_MEDIA_ROOT`, and accept only relative files that pass
+canonical-path, size, and MIME checks. Lantern does not expose release upload
+approval yet: artifact materialization, independent checksum verification,
+track policy, and outcome reconciliation are the next release-orchestration
+slice.
 
 The same connection can enable approval-gated text publication with capability
 `store_listing.publish.google_play` and both
