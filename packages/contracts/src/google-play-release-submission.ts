@@ -74,6 +74,14 @@ export const GooglePlayReleaseSubmissionActionRequestSchema = z
         message: "Google Play submission requires an AAB artifact",
       });
     }
+    const versionCode = Number(value.artifact.build);
+    if (!Number.isSafeInteger(versionCode) || versionCode <= 0) {
+      context.addIssue({
+        code: "custom",
+        path: ["artifact", "build"],
+        message: "Google Play AAB build must be a positive version code",
+      });
+    }
     if (
       value.campaign.id !== value.artifact.campaignId ||
       value.campaign.applicationId !== value.artifact.applicationId

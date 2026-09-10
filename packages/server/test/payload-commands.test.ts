@@ -973,7 +973,7 @@ describe("Payload command boundary", () => {
       applicationId,
       secretRef: "SPORE_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON",
       manifestRevision:
-        "mcp-factory-google-play@3d5c0e582df6854fdd2d8f7babe342fffbbc0a18",
+        "mcp-factory-google-play@d26c72c69d22f404665e39bfff0296b30d9463db",
       enabled: true,
     };
     state.integrationConnections.get = async () => connection;
@@ -1521,7 +1521,7 @@ describe("Payload command boundary", () => {
       applicationId,
       secretRef: "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON",
       manifestRevision:
-        "mcp-factory-google-play@3d5c0e582df6854fdd2d8f7babe342fffbbc0a18",
+        "mcp-factory-google-play@d26c72c69d22f404665e39bfff0296b30d9463db",
       enabled: true,
       health: { status: "healthy", code: null, message: null, retryAt: null },
     };

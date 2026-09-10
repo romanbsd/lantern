@@ -69,6 +69,7 @@ import { registerAsoConnectInspectionCapability } from "./aso-connect-inspection
 import { registerAsoConnectPublicationActionAdapter } from "./aso-connect-publication-actions.js";
 import { registerGooglePlayPublicationActionAdapter } from "./google-play-publication-actions.js";
 import { registerGooglePlayReleaseSubmissionActionAdapter } from "./google-play-release-submission-actions.js";
+import { registerGooglePlayOpenTestingActionAdapter } from "./google-play-open-testing-actions.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
@@ -257,6 +258,19 @@ async function main(): Promise<void> {
           : {}),
         timeoutMs: config.googlePlayTimeoutMs,
         logger: logger.child({ component: "google-play-release-submission" }),
+      },
+    );
+    registerGooglePlayOpenTestingActionAdapter(
+      actionRegistry,
+      database,
+      environment,
+      {
+        command: config.googlePlayMcpCommand,
+        ...(config.googlePlayMcpConfigPath
+          ? { configPath: config.googlePlayMcpConfigPath }
+          : {}),
+        timeoutMs: config.googlePlayTimeoutMs,
+        logger: logger.child({ component: "google-play-open-testing" }),
       },
     );
   }

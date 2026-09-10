@@ -97,6 +97,10 @@ import {
   googlePlayBundleUploadScope,
   googlePlayReleaseSubmissionCapability,
   googlePlayTrackWriteScope,
+  type GooglePlayOpenTestingProposalInput,
+  GooglePlayOpenTestingActionRequestSchema,
+  GooglePlayOpenTestingProposalInputSchema,
+  googlePlayOpenTestingPromotionCapability,
   parseGooglePlayAccountIdentity,
   parseAppleAppAccountIdentity,
   googlePlayReportingScope,
@@ -438,6 +442,12 @@ export class OperatorCommandService {
         );
       case "google_play_release_submission.propose":
         return this.proposeGooglePlayReleaseSubmission(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "google_play_open_testing.propose":
+        return this.proposeGooglePlayOpenTesting(
           command.applicationId,
           command.input,
           actorId,
@@ -2386,6 +2396,247 @@ export class OperatorCommandService {
         artifactRevision: artifact.revision,
         artifactSha256: artifact.sha256,
         track: request.track,
+        requestSha256: stored.requestSha256,
+      },
+    });
+    return stored;
+  }
+
+  async proposeGooglePlayOpenTesting(
+    rawApplicationId: string,
+    rawInput: GooglePlayOpenTestingProposalInput,
+    actorId: string,
+  ): Promise<ExternalAction> {
+    if (!this.releaseArtifacts) {
+      throw new Error("Release artifact promotion is unavailable");
+    }
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const input = GooglePlayOpenTestingProposalInputSchema.parse(rawInput);
+    const [
+      application,
+      connection,
+      artifact,
+      campaignSnapshot,
+      companyId,
+      existingActions,
+    ] = await Promise.all([
+      this.requireApplication(applicationId),
+      this.integrationStore().get(applicationId, input.connectionId),
+      this.releaseArtifacts.get(applicationId, input.artifactId),
+      this.campaignStore().snapshot(applicationId),
+      this.applications.companyId(applicationId),
+      this.externalActions.list(applicationId),
+    ]);
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    }
+    if (!artifact) {
+      throw new ReleaseArtifactNotFoundError("Release artifact was not found");
+    }
+    const campaign = campaignSnapshot.campaigns.find(
+      (candidate) => candidate.id === input.campaignId,
+    );
+    if (!campaign) {
+      throw new ReleaseArtifactNotFoundError("Release campaign was not found");
+    }
+    const sourceSubmission = existingActions.find((candidate) => {
+      if (
+        candidate.capability !== googlePlayReleaseSubmissionCapability ||
+        candidate.status !== "succeeded" ||
+        !candidate.providerReference
+      ) {
+        return false;
+      }
+      const sourceRequest =
+        GooglePlayReleaseSubmissionActionRequestSchema.safeParse(
+          candidate.request,
+        );
+      return (
+        sourceRequest.success &&
+        sourceRequest.data.artifact.id === artifact.id &&
+        sourceRequest.data.artifactSha256 === canonicalSha256(artifact) &&
+        sourceRequest.data.connectionId === connection.id
+      );
+    });
+    if (!sourceSubmission?.providerReference) {
+      throw new IntegrationConnectionStateError(
+        "A reconciled Google Play draft submission is required before promotion",
+      );
+    }
+    const sourceRequest = GooglePlayReleaseSubmissionActionRequestSchema.parse(
+      sourceSubmission.request,
+    );
+    const providerPrefix = `${sourceRequest.packageName}:${sourceRequest.track}:`;
+    const rawVersionCode = sourceSubmission.providerReference.startsWith(
+      providerPrefix,
+    )
+      ? sourceSubmission.providerReference.slice(providerPrefix.length)
+      : "";
+    const versionCode = Number(rawVersionCode);
+    if (
+      !Number.isSafeInteger(versionCode) ||
+      versionCode <= 0 ||
+      String(versionCode) !== rawVersionCode ||
+      Number(artifact.build) !== versionCode
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Source submission version code does not match the approved artifact",
+      );
+    }
+
+    const packageName =
+      application.configuration.packageIdentifiers.androidPackageName;
+    const track =
+      application.configuration.stores.googlePlayOpenTestingTrack ?? null;
+    const connectedPackage = safeGooglePlayPackage(connection.accountIdentity);
+    const readiness = evaluateReleaseCampaignReadiness({
+      application: {
+        id: application.id,
+        status: application.status,
+        controls: application.controls,
+        stores: application.configuration.stores,
+        packageIdentifiers: application.configuration.packageIdentifiers,
+      },
+      campaign,
+      artifact,
+    });
+    if (
+      !readiness.submission.ready ||
+      artifact.platform !== "google_play" ||
+      artifact.kind !== "aab" ||
+      !packageName ||
+      !track ||
+      application.configuration.stores.googlePlayPackage !== packageName ||
+      connection.provider !== googlePlayMcpProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !companyId ||
+      connection.companyId !== companyId ||
+      !connection.enabled ||
+      connection.health.status !== "healthy" ||
+      !connection.secretRef ||
+      connection.manifestRevision !== googlePlayMcpAdapterRevision ||
+      connectedPackage !== packageName ||
+      !connection.capabilities.includes(
+        googlePlayOpenTestingPromotionCapability,
+      ) ||
+      !connection.grantedScopes.includes(googlePlayPublisherScope) ||
+      !connection.grantedScopes.includes(googlePlayTrackWriteScope) ||
+      !connection.grantedScopes.includes(googlePlayEditCommitScope)
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection cannot promote this application-scoped Google Play release",
+      );
+    }
+
+    const request = GooglePlayOpenTestingActionRequestSchema.parse({
+      connectionId: connection.id,
+      packageName,
+      campaign,
+      campaignSha256: canonicalSha256(campaign),
+      artifact,
+      artifactSha256: canonicalSha256(artifact),
+      readiness,
+      readinessSha256: canonicalSha256(readiness),
+      sourceSubmission: {
+        actionId: sourceSubmission.id,
+        requestSha256: sourceSubmission.requestSha256,
+        providerReference: sourceSubmission.providerReference,
+        track: sourceRequest.track,
+        versionCode,
+      },
+      track,
+      releaseName:
+        input.releaseName ?? `${artifact.version} (${artifact.build})`,
+      releaseStatus: "completed",
+      releaseNotes: input.releaseNotes,
+      changesInReviewBehavior: input.allowInReviewReplacement
+        ? "CANCEL_IN_REVIEW_AND_SUBMIT"
+        : "ERROR_IF_IN_REVIEW",
+    });
+    const requestSha256 = canonicalSha256(request);
+    const idempotencyKey = `google-play-open-testing:${connection.id}:${input.requestId}`;
+    const duplicate = existingActions.find((candidate) => {
+      if (
+        candidate.capability !== googlePlayOpenTestingPromotionCapability ||
+        ![
+          "pending_approval",
+          "approved",
+          "executing",
+          "succeeded",
+          "reconciling",
+        ].includes(candidate.status)
+      ) {
+        return false;
+      }
+      const candidateRequest =
+        GooglePlayOpenTestingActionRequestSchema.safeParse(candidate.request);
+      return (
+        candidateRequest.success &&
+        candidateRequest.data.artifact.id === artifact.id
+      );
+    });
+    if (duplicate) {
+      if (
+        duplicate.idempotencyKey === idempotencyKey &&
+        duplicate.requestSha256 === requestSha256
+      ) {
+        return duplicate;
+      }
+      throw new IntegrationConnectionStateError(
+        "This release artifact already has an active or completed open-testing promotion",
+      );
+    }
+
+    const observedAt = new Date().toISOString();
+    const action = parseCompanyDefinition<ExternalAction>("ExternalAction", {
+      id: randomUUID(),
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId: connection.companyId,
+      applicationId,
+      createdAt: observedAt,
+      createdBy: { kind: "human", id: actorId },
+      traceId: randomUUID(),
+      causationId: sourceSubmission.id,
+      correlationId: campaign.id,
+      provenance: [
+        {
+          kind: "human",
+          source: "payload-dashboard",
+          observedAt,
+          contentSha256: requestSha256,
+        },
+      ],
+      runId: null,
+      capability: googlePlayOpenTestingPromotionCapability,
+      riskClass: 3,
+      status: "pending_approval",
+      request,
+      requestSha256,
+      idempotencyKey,
+      approvalId: randomUUID(),
+      providerReference: null,
+    });
+    const stored = await this.externalActions.propose(action);
+    await this.audit({
+      eventType: "google_play.open_testing_proposed",
+      message: "Google Play open-testing promotion proposed",
+      companyId: connection.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        actionId: stored.id,
+        approvalId: stored.approvalId,
+        connectionId: connection.id,
+        campaignId: campaign.id,
+        artifactId: artifact.id,
+        sourceSubmissionActionId: sourceSubmission.id,
+        versionCode,
+        track,
+        changesInReviewBehavior: request.changesInReviewBehavior,
         requestSha256: stored.requestSha256,
       },
     });

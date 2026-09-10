@@ -4,6 +4,9 @@ node_modules
 pnpm-lock.yaml
 .next
 .serena
+.claude
+.worktrees
+var
 vendor
 docs/LANTERN_AUTONOMOUS_GROWTH_LAB_SPEC.md
 .env.example

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApplicationCampaigns } from "@lantern/db";
 import {
+  ApplicationConfigurationSchema,
   CampaignSchema,
   ReleaseArtifactSchema,
   ReleaseCampaignReadinessSchema,
@@ -107,10 +108,14 @@ const blockedCampaign = CampaignSchema.parse({
 const emptyCampaigns: ApplicationCampaigns = {
   id: applicationId,
   name: "Spore",
+  configuration: ApplicationConfigurationSchema.parse({
+    productSummary: "Private journal",
+  }),
   campaigns: [],
   templates: { publicTemplates: [], applicationTemplates: [] },
   releaseArtifacts: [],
   releaseReadiness: [],
+  releaseActions: [],
 };
 
 const populatedCampaigns: ApplicationCampaigns = {

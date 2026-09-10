@@ -31,3 +31,4 @@ export * from "./store-reports.js";
 export * from "./store-listings.js";
 export * from "./google-play-publication.js";
 export * from "./google-play-release-submission.js";
+export * from "./google-play-open-testing.js";

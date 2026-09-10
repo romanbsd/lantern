@@ -200,15 +200,25 @@ same binary into the worker image. Configure an application-scoped
 `store_listing.collect.google_play`, account identity
 `applications/<android-package-name>`, the Android Publisher OAuth scope,
 `secretRef` pointing at worker-only service-account JSON, and manifest revision
-`mcp-factory-google-play@3d5c0e582df6854fdd2d8f7babe342fffbbc0a18`.
+`mcp-factory-google-play@d26c72c69d22f404665e39bfff0296b30d9463db`.
 
 That revision also generates Google's streaming media methods, including
 `edits_bundles_upload`. They fail closed unless the MCP child receives an
 isolated `MCP_FACTORY_MEDIA_ROOT`, and accept only relative files that pass
-canonical-path, size, and MIME checks. Lantern does not expose release upload
-approval yet: artifact materialization, independent checksum verification,
-track policy, and outcome reconciliation are the next release-orchestration
-slice.
+canonical-path, size, and MIME checks. Lantern's approval-gated release path
+materializes an exact verified AAB, independently rechecks its checksum and
+size, uploads it into a draft internal-track release, commits without submitting
+for review, and reconciles the resulting bundle/track state.
+
+For gated open testing, configure
+`stores.googlePlayOpenTestingTrack` (normally `beta`) and grant the same
+connection capability `release.promote.google_play.open_testing` plus
+`googleplay.edits.tracks.write` and `googleplay.edits.commit`. After a successful
+reconciled draft submission, Payload can propose a separate risk-class-3 action
+whose approval binds the exact version code, track, localized release notes, and
+in-review conflict behavior. A successful edit commit is recorded as
+`IN_REVIEW`; Lantern does not claim that testers can see the release until a
+later provider observation proves it.
 
 The same connection can enable approval-gated text publication with capability
 `store_listing.publish.google_play` and both

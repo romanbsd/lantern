@@ -353,6 +353,7 @@ export function registerGooglePlayReleaseSubmissionActionAdapter(
                 artifactId: request.artifact.id,
                 artifactSha256: materialized.sha256,
                 artifactByteSize: materialized.byteSize,
+                expectedVersionCode: Number(request.artifact.build),
               },
               "Release artifact independently verified for submission",
             );
@@ -375,6 +376,7 @@ export function registerGooglePlayReleaseSubmissionActionAdapter(
                   artifactId: request.artifact.id,
                   artifactSha256: materialized.sha256,
                   artifactByteSize: materialized.byteSize,
+                  expectedVersionCode: Number(request.artifact.build),
                   track: request.track,
                   releaseName: request.releaseName,
                 }),

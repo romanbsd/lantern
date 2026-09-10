@@ -1387,6 +1387,50 @@ enters reconciliation instead of uploading again. Successful readback becomes
 immutable application-scoped evidence linked to the artifact. This slice does
 not perform a production rollout.
 
+### M08-S03e — Approval-gated Google Play open testing
+
+Status: **implemented and locally tested; production-credential proof and
+tester-visible lifecycle monitoring pending**.
+
+Promote an already verified, reconciled AAB to a configured Google Play
+open-testing track. The reviewed procedure lives in the repo-owned
+`skills/google-play-open-testing-release/SKILL.md`, but deterministic Lantern
+code owns the production transaction.
+
+Add a version-code collision preflight over all existing bundles. Bind
+localized, user-facing release notes and the exact target track/status to a new
+risk-class-3 approval digest. Re-read the track before validation. Commit with
+`changesInReviewBehavior=ERROR_IF_IN_REVIEW` unless a separate approval
+explicitly authorizes replacing changes already in review. Verify the committed
+lifecycle through a fresh provider read.
+
+The already implemented source-submission action owns ambiguous upload
+reconciliation. Promotion reconciles an ambiguous commit through a fresh edit
+before any retry. Persist the request, response, and resulting `IN_REVIEW` state
+as immutable evidence. Do not claim a release is published merely because the
+edit commit succeeded.
+
+Exit: a fully approved artifact can reach open testing without bypassing
+application scope, artifact verification, release policy, or evidence capture;
+version mismatches and existing in-review changes fail closed; tests cover
+missing source submissions, missing bundles, ambiguous commit, and readback
+mismatch.
+
+### M08-S03f — Google Play release lifecycle observation
+
+Status: **planned**.
+
+Poll the official provider state after a reconciled open-testing submission and
+record additive evidence for transitions such as `IN_REVIEW`, available to
+testers, rejected, or superseded. Link every observation to the promotion
+action, artifact, campaign, track, and version code. Empty or delayed provider
+results remain unknown rather than healthy. Payload shows the last observation,
+freshness, rejection reason, and whether the release is actually tester-visible.
+
+Exit: Lantern can prove availability independently of the write response and
+tests cover delayed publication, rejection, stale observations, and
+supersession.
+
 Build: register platform/version/build/checksum/URL/CI provenance/test evidence;
 validate without building binaries in Lantern; coordinate release notes, store
 assets, content, lifecycle, and social calendar; separate submission and phased
@@ -1400,6 +1444,8 @@ one release and campaign.
 Goal: improve activation, retention, and win-back with consent safety.
 
 ### M09-S01 — Audience, consent, and journey contracts
+
+Parallel handoff: [M09-S01 implementation plan](parallel-slice-m09-s01-audience-consent-journey-contracts.md).
 
 Build: aggregate segment criteria, purpose, suppression, frequency cap, locale,
 channel, and measurement; user membership stays in delivery provider; only
@@ -1481,6 +1527,8 @@ its audit lineage remains.
 Goal: expand from owned channels to public conversations safely.
 
 ### M11-S01 — Social export packages
+
+Parallel handoff: [M11-S01 implementation plan](parallel-slice-m11-s01-social-export-packages.md).
 
 Build: platform-specific copy, media, alt text, URLs/UTMs, account, schedule,
 thread, and checklist; versioned constraints; campaign calendars; deterministic
@@ -1647,6 +1695,8 @@ a fixture produces a reviewable PR artifact.
 
 ### M15-S03 — Independent review/test/security gates
 
+Parallel foundation handoff: [M15-S03a implementation plan](parallel-slice-m15-s03a-ci-security-evidence-gates.md).
+
 Build: CI, coverage, static analysis (Semgrep/CodeQL/OSV), dependencies, mobile
 tests, and findings as evidence; independent review roles; deterministic
 required checks; targeted and full suites by risk; no unexplained baseline
@@ -1690,7 +1740,11 @@ product-feedback or prioritization system. If public suggestion discovery and
 voting become validated requirements, evaluate that surface separately rather
 than treating labels or message counts as votes.
 
-**M16-S01a — Passive webhook evidence.** Add a thin native webhook adapter for
+**M16-S01a — Passive webhook evidence.**
+
+Parallel handoff: [M16-S01a implementation plan](parallel-slice-m16-s01a-chatwoot-passive-webhook-evidence.md).
+
+Add a thin native webhook adapter for
 explicitly subscribed account events. Reuse `IntegrationConnection` as the
 application-owned provider binding and add explicit account/inbox endpoint
 mapping when one connection serves multiple inboxes. Resolve scope before

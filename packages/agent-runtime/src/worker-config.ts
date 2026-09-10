@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { googlePlayMcpAdapterRevision } from "@lantern/contracts";
 import { z } from "zod";
 import { lanternLogLevels, type LanternLogLevel } from "@lantern/observability";
 import {
@@ -195,9 +196,7 @@ const EnvironmentSchema = z
       .string()
       .trim()
       .min(1)
-      .default(
-        "mcp-factory-google-play@3d5c0e582df6854fdd2d8f7babe342fffbbc0a18",
-      ),
+      .default(googlePlayMcpAdapterRevision),
     LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS: z.coerce
       .number()
       .int()

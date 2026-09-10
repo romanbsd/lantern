@@ -12,13 +12,17 @@ import {
   getDefaultEnvironment,
 } from "@modelcontextprotocol/client/stdio";
 import {
+  GooglePlayOpenTestingResultSchema,
   GooglePlayReleaseSubmissionResultSchema,
   GooglePlayPublicationResultSchema,
   StoreListingContentSchema,
   googlePlayMcpAdapterRevision,
+  googlePlayMcpOpenTestingMethods,
   googlePlayMcpPublicationMethods,
   googlePlayMcpReleaseSubmissionMethods,
   googlePlayMcpReadSessionMethods,
+  type GooglePlayOpenTestingResult,
+  type GooglePlayReleaseNote,
   type GooglePlayReleaseSubmissionResult,
   type GooglePlayPublicationResult,
   type StoreListingContent,
@@ -69,6 +73,16 @@ const TrackResultSchema = z
             name: z.string().optional(),
             status: z.string(),
             versionCodes: z.array(z.string()).default([]),
+            releaseNotes: z
+              .array(
+                z
+                  .object({
+                    language: z.string(),
+                    text: z.string(),
+                  })
+                  .loose(),
+              )
+              .optional(),
           })
           .loose(),
       )
@@ -311,6 +325,7 @@ export class GooglePlayMcpListingCollector {
     artifactId: string;
     artifactSha256: string;
     artifactByteSize: number;
+    expectedVersionCode: number;
     track: string;
     releaseName: string;
   }): Promise<GooglePlayReleaseSubmissionResult> {
@@ -326,6 +341,16 @@ export class GooglePlayMcpListingCollector {
         }),
       );
       const versionCode = uploaded.versionCode;
+      if (
+        versionCode !== input.expectedVersionCode ||
+        uploaded.sha256?.toLowerCase() !== input.artifactSha256
+      ) {
+        throw new GooglePlayMcpError(
+          "Uploaded bundle identity does not match the approved artifact",
+          "contract",
+          false,
+        );
+      }
       const currentTrack = TrackResultSchema.parse(
         await this.invoker.callTool("edits_tracks_get", {
           packageName: input.packageName,
@@ -403,6 +428,141 @@ export class GooglePlayMcpListingCollector {
     }
   }
 
+  async promoteBundleToOpenTesting(input: {
+    packageName: string;
+    artifactId: string;
+    artifactSha256: string;
+    versionCode: number;
+    track: string;
+    releaseName: string;
+    releaseNotes: readonly GooglePlayReleaseNote[];
+    changesInReviewBehavior:
+      "ERROR_IF_IN_REVIEW" | "CANCEL_IN_REVIEW_AND_SUBMIT";
+  }): Promise<GooglePlayOpenTestingResult> {
+    await this.assertRequiredMethods(googlePlayMcpOpenTestingMethods);
+    const editId = await this.insertEdit(input.packageName);
+    let commitDispatched = false;
+    try {
+      const [bundlesRaw, currentTrackRaw] = await Promise.all([
+        this.invoker.callTool("edits_bundles_list", {
+          packageName: input.packageName,
+          editId,
+        }),
+        this.invoker.callTool("edits_tracks_get", {
+          packageName: input.packageName,
+          editId,
+          track: input.track,
+        }),
+      ]);
+      const bundles = BundlesResultSchema.parse(bundlesRaw).bundles;
+      if (
+        bundles.filter((bundle) => bundle.versionCode === input.versionCode)
+          .length !== 1
+      ) {
+        throw new GooglePlayMcpError(
+          "Approved version code is not uniquely present in Google Play bundles",
+          "contract",
+          false,
+        );
+      }
+      const currentTrack = TrackResultSchema.parse(currentTrackRaw);
+      const retainedReleases = currentTrack.releases.flatMap((release) => {
+        const versionCodes = release.versionCodes.filter(
+          (versionCode) => versionCode !== String(input.versionCode),
+        );
+        return versionCodes.length === 0 ? [] : [{ ...release, versionCodes }];
+      });
+      const promotedRelease = {
+        name: input.releaseName,
+        status: "completed",
+        versionCodes: [String(input.versionCode)],
+        releaseNotes: [...input.releaseNotes],
+      };
+      await this.invoker.callTool("edits_tracks_update", {
+        packageName: input.packageName,
+        editId,
+        track: input.track,
+        body: {
+          track: input.track,
+          releases: [...retainedReleases, promotedRelease],
+        },
+      });
+      const preview = TrackResultSchema.parse(
+        await this.invoker.callTool("edits_tracks_get", {
+          packageName: input.packageName,
+          editId,
+          track: input.track,
+        }),
+      );
+      assertExactPromotedRelease(preview, input);
+      await this.invoker.callTool("edits_validate", {
+        packageName: input.packageName,
+        editId,
+      });
+      commitDispatched = true;
+      await this.invoker.callTool("edits_commit", {
+        packageName: input.packageName,
+        editId,
+        changesInReviewBehavior: input.changesInReviewBehavior,
+        changesNotSentForReview: false,
+      });
+      await this.assertOpenTestingPromotion(input);
+      return openTestingResult(input, editId);
+    } catch (error) {
+      if (commitDispatched) {
+        try {
+          await this.assertOpenTestingPromotion(input);
+          return openTestingResult(input, editId);
+        } catch (reconciliationError) {
+          throw reconciliation(reconciliationError);
+        }
+      }
+      try {
+        await this.deleteEdit(input.packageName, editId);
+      } catch (cleanupError) {
+        throw reconciliation(cleanupError);
+      }
+      throw normalizeMcpError(error);
+    }
+  }
+
+  private async assertOpenTestingPromotion(input: {
+    packageName: string;
+    versionCode: number;
+    track: string;
+    releaseName: string;
+    releaseNotes: readonly GooglePlayReleaseNote[];
+  }): Promise<void> {
+    const editId = await this.insertEdit(input.packageName);
+    try {
+      const [bundlesRaw, trackRaw] = await Promise.all([
+        this.invoker.callTool("edits_bundles_list", {
+          packageName: input.packageName,
+          editId,
+        }),
+        this.invoker.callTool("edits_tracks_get", {
+          packageName: input.packageName,
+          editId,
+          track: input.track,
+        }),
+      ]);
+      if (
+        !BundlesResultSchema.parse(bundlesRaw).bundles.some(
+          (bundle) => bundle.versionCode === input.versionCode,
+        )
+      ) {
+        throw new GooglePlayMcpError(
+          "Google Play open-testing readback lost the approved bundle",
+          "reconciliation_required",
+          false,
+        );
+      }
+      assertExactPromotedRelease(TrackResultSchema.parse(trackRaw), input);
+    } finally {
+      await this.deleteEdit(input.packageName, editId);
+    }
+  }
+
   private async assertSubmittedBundle(
     packageName: string,
     track: string,
@@ -466,6 +626,69 @@ export class GooglePlayMcpListingCollector {
       );
     }
   }
+}
+
+function assertExactPromotedRelease(
+  track: z.infer<typeof TrackResultSchema>,
+  input: {
+    versionCode: number;
+    releaseName: string;
+    releaseNotes: readonly GooglePlayReleaseNote[];
+  },
+): void {
+  const release = track.releases.find(
+    (candidate) =>
+      candidate.status === "completed" &&
+      candidate.name === input.releaseName &&
+      candidate.versionCodes.length === 1 &&
+      candidate.versionCodes[0] === String(input.versionCode),
+  );
+  const expectedNotes = [...input.releaseNotes]
+    .sort((left, right) => left.language.localeCompare(right.language))
+    .map((note) => `${note.language}\u0000${note.text}`);
+  const actualNotes = [...(release?.releaseNotes ?? [])]
+    .sort((left, right) => left.language.localeCompare(right.language))
+    .map((note) => `${note.language}\u0000${note.text}`);
+  if (
+    !release ||
+    JSON.stringify(actualNotes) !== JSON.stringify(expectedNotes)
+  ) {
+    throw new GooglePlayMcpError(
+      "Google Play open-testing release readback did not match approved intent",
+      "reconciliation_required",
+      false,
+    );
+  }
+}
+
+function openTestingResult(
+  input: {
+    packageName: string;
+    artifactId: string;
+    artifactSha256: string;
+    versionCode: number;
+    track: string;
+    releaseName: string;
+    releaseNotes: readonly GooglePlayReleaseNote[];
+  },
+  editId: string,
+): GooglePlayOpenTestingResult {
+  return GooglePlayOpenTestingResultSchema.parse({
+    provider: "google-play-mcp",
+    observedAt: new Date().toISOString(),
+    kind: "open_testing_promotion",
+    packageName: input.packageName,
+    artifactId: input.artifactId,
+    artifactSha256: input.artifactSha256,
+    versionCode: input.versionCode,
+    track: input.track,
+    releaseName: input.releaseName,
+    releaseStatus: "completed",
+    releaseNotes: input.releaseNotes,
+    lifecycleState: "in_review",
+    committedEditId: editId,
+    reconciled: true,
+  });
 }
 
 export type StdioGooglePlayMcpOptions = {

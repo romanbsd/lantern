@@ -53,7 +53,7 @@ describe("loadWorkerConfig", () => {
       asoConnectTimeoutMs: 120_000,
       googlePlayTimeoutMs: 30_000,
       googlePlayMcpManifestRevision:
-        "mcp-factory-google-play@3d5c0e582df6854fdd2d8f7babe342fffbbc0a18",
+        "mcp-factory-google-play@d26c72c69d22f404665e39bfff0296b30d9463db",
       googlePlayExportTimeoutMs: 30_000,
       artifactS3Region: "us-east-1",
       artifactS3ForcePathStyle: false,

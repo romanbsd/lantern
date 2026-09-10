@@ -237,7 +237,7 @@ LANTERN_TOOLS_DIR=/opt/lantern/tools ./scripts/build-google-play-mcp.sh
 ```
 
 Set `LANTERN_GOOGLE_PLAY_MCP_COMMAND=/opt/lantern/tools/google-play-mcp` and
-`LANTERN_GOOGLE_PLAY_MCP_MANIFEST_REVISION=mcp-factory-google-play@3d5c0e582df6854fdd2d8f7babe342fffbbc0a18`
+`LANTERN_GOOGLE_PLAY_MCP_MANIFEST_REVISION=mcp-factory-google-play@d26c72c69d22f404665e39bfff0296b30d9463db`
 
 Build the credential-free public Apple market sensor from its pinned submodule:
 
@@ -266,6 +266,15 @@ independently verified AAB bytes to separate mode-restricted temporary paths,
 passes only the AAB directory as `MCP_FACTORY_MEDIA_ROOT`, and removes both when
 the session closes. Do not set global `GOOGLE_APPLICATION_CREDENTIALS` or
 `MCP_FACTORY_MEDIA_ROOT` values for the worker.
+
+To allow the separately approved open-testing step, configure application field
+`stores.googlePlayOpenTestingTrack` (normally `beta`) and grant capability
+`release.promote.google_play.open_testing` on the same connection. Payload only
+offers promotion after the draft submission has succeeded and reconciled.
+Promotion commits with `ERROR_IF_IN_REVIEW` by default; permitting existing
+in-review changes is explicit approved intent. Treat the resulting `IN_REVIEW`
+evidence as submission confirmation, not proof that the release is available to
+testers.
 
 Set `secretRef` to `SPORE_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, provider to
 `google-play-console`, capability to `measurement.collect.store_reports`, and

@@ -37,6 +37,10 @@ import {
   googlePlayListingPublicationCapability,
   googlePlayListingWriteScope,
   googlePlayEditCommitScope,
+  googlePlayBundleUploadScope,
+  googlePlayTrackWriteScope,
+  googlePlayReleaseSubmissionCapability,
+  googlePlayOpenTestingPromotionCapability,
   googlePlayPublisherScope,
   googlePlayReportingScope,
   searchConsoleProvider,
@@ -910,7 +914,7 @@ function integrationProviderDefaults(
     };
   if (provider === googlePlayMcpProvider)
     return {
-      displayName: "Google Play listing publishing",
+      displayName: "Google Play listing and release operations",
       accountIdentity: setup.configuration.stores.googlePlayPackage
         ? `applications/${setup.configuration.stores.googlePlayPackage}`
         : "applications/",
@@ -918,10 +922,14 @@ function integrationProviderDefaults(
       capabilities: [
         googlePlayListingCollectionCapability,
         googlePlayListingPublicationCapability,
+        googlePlayReleaseSubmissionCapability,
+        googlePlayOpenTestingPromotionCapability,
       ],
       grantedScopes: [
         googlePlayPublisherScope,
         googlePlayListingWriteScope,
+        googlePlayBundleUploadScope,
+        googlePlayTrackWriteScope,
         googlePlayEditCommitScope,
       ],
       applicationOnly: true,

@@ -13,7 +13,10 @@ import {
   type ReleaseArtifact,
   type ReleaseCampaignReadiness,
   appMarketCollectionCapability,
+  googlePlayOpenTestingPromotionCapability,
+  googlePlayReleaseSubmissionCapability,
 } from "@lantern/contracts";
+import type { ExternalAction } from "@lantern/company-model";
 import {
   applicationOnboardingState,
   evaluateApplicationReadiness,
@@ -27,6 +30,7 @@ import { PostgresCampaignStore } from "./campaign-store.js";
 import { PostgresStoreListingStore } from "./store-listing-store.js";
 import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
 import { PostgresReleaseArtifactStore } from "./release-artifact-store.js";
+import { PostgresExternalActionStore } from "./external-action-store.js";
 import {
   deriveAttention,
   type AttentionApplication,
@@ -258,10 +262,12 @@ export type ApplicationLearning = {
 export type ApplicationCampaigns = {
   id: string;
   name: string;
+  configuration: ApplicationConfiguration;
   campaigns: readonly Campaign[];
   templates: CampaignTemplateSnapshot;
   releaseArtifacts: readonly ReleaseArtifact[];
   releaseReadiness: readonly ReleaseCampaignReadiness[];
+  releaseActions: readonly ExternalAction[];
 };
 
 export type ApplicationListing = {
@@ -962,11 +968,14 @@ export class PostgresDashboardStore {
 
     const campaignStore = new PostgresCampaignStore(this.sql);
     const releaseArtifactStore = new PostgresReleaseArtifactStore(this.sql);
-    const [snapshot, templateMap, releaseArtifacts] = await Promise.all([
-      campaignStore.snapshot(applicationId),
-      campaignStore.templateSnapshots([applicationId]),
-      releaseArtifactStore.list(applicationId),
-    ]);
+    const externalActionStore = new PostgresExternalActionStore(this.sql);
+    const [snapshot, templateMap, releaseArtifacts, externalActions] =
+      await Promise.all([
+        campaignStore.snapshot(applicationId),
+        campaignStore.templateSnapshots([applicationId]),
+        releaseArtifactStore.list(applicationId),
+        externalActionStore.list(applicationId),
+      ]);
 
     const configuration = ApplicationConfigurationSchema.parse(
       identity.configuration,
@@ -1000,6 +1009,7 @@ export class PostgresDashboardStore {
     return {
       id: identity.id,
       name: identity.name,
+      configuration,
       campaigns: snapshot.campaigns,
       templates: templateMap.get(applicationId) ?? {
         publicTemplates: [],
@@ -1007,6 +1017,12 @@ export class PostgresDashboardStore {
       },
       releaseArtifacts,
       releaseReadiness,
+      releaseActions: externalActions.filter((action) =>
+        [
+          googlePlayReleaseSubmissionCapability,
+          googlePlayOpenTestingPromotionCapability,
+        ].includes(action.capability),
+      ),
     };
   }
 

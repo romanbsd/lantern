@@ -37,7 +37,7 @@ export type AppleStoreListingCollectionInput = z.infer<
 
 export const googlePlayMcpProvider = "google-play-mcp";
 export const googlePlayMcpAdapterRevision =
-  "mcp-factory-google-play@3d5c0e582df6854fdd2d8f7babe342fffbbc0a18";
+  "mcp-factory-google-play@d26c72c69d22f404665e39bfff0296b30d9463db";
 export const googlePlayListingCollectionCapability =
   "store_listing.collect.google_play";
 export const googlePlayMcpReadSessionMethods = Object.freeze([

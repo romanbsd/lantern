@@ -15,5 +15,7 @@ coverage/
 .mermaid/
 .eve/
 .output/
+var/tools/
+.claude/
 .codex/
 .worktrees/
