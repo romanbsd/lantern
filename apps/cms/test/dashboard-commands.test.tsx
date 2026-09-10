@@ -1389,7 +1389,11 @@ describe("DashboardCommands", () => {
           hosts: { primary: null, additional: [] },
           repositories: [],
           releaseArtifacts: { allowedDownloadHosts: [] },
-          stores: { appleAppId: null, googlePlayPackage: null },
+          stores: {
+            appleAppId: null,
+            googlePlayPackage: null,
+            googlePlayOpenTestingTrack: null,
+          },
           lifecycleStage: "idea",
           goals: [],
           policyVersions: {},

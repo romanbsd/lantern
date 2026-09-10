@@ -1965,14 +1965,17 @@ flowchart LR
   C[Application campaign] --> A
   V -->|exact agreement| Ready[Verified artifact]
   V -->|mismatch| Reject[Rejected artifact]
-  Ready -. future approval gate .-> Submit[Store submission]
+  Ready --> Approval[Exact-digest submission approval]
+  Approval --> Submit[Draft internal-track submission]
+  Submit --> Promote[Separate open-testing approval]
 ```
 
 The current proof is a typed CI attestation stored as immutable evidence. A
 future artifact-byte verifier can download from the approved object store and
 produce the same evidence contract without changing the release domain. Store
-submission and phased-rollout actions remain absent until they can require
-`verified` state and preserve approval/reconciliation history.
+Google Play draft submission and open-testing promotion require `verified`
+state and preserve separate approval/reconciliation histories. Apple submission
+and production/phased rollout remain future capabilities.
 
 Submission readiness is shared deterministic policy, not a Payload guess. The
 campaign projection hydrates application configuration and controls, campaign
@@ -2000,9 +2003,55 @@ flowchart LR
   Gate --> Promotion{Promotion ready?}
   Submission -->|no| Block[Structured blockers in Payload]
   Promotion -->|no| Block
-  Submission -. future provider slice .-> Approval[Exact-digest external action]
-  Approval -. approved .-> Store[Store binary submission]
+  Submission --> Approval[Exact-digest external action]
+  Approval --> Store[Draft internal store submission]
 ```
+
+### Google Play staged submission and gated open testing
+
+Lantern separates uploading a verified AAB from making it available through
+open testing. The first risk-class-3 action independently downloads and verifies
+the approved artifact, gives the MCP process access only to its isolated
+directory, uploads it, writes a draft internal-track release, commits without
+review submission, and reconciles bundle/track state through a fresh edit.
+
+The second risk-class-3 action exists only after that source action succeeded.
+It binds the source action and provider version code, application-configured
+open-testing track, localized release notes, `completed` release status, and
+in-review conflict behavior into a new approval digest. The worker rehydrates
+the application, connection, campaign, artifact, readiness, and source action
+before opening an edit. It proves the version exists, previews exact track and
+release-note state, validates, commits for review, and reconciles through a
+fresh provider read.
+
+```mermaid
+sequenceDiagram
+  actor O as Operator
+  participant P as Payload
+  participant L as Lantern service
+  participant W as Worker
+  participant M as Google Play MCP
+  participant G as Google Play
+
+  O->>P: Enter localized notes and propose open testing
+  P->>L: google_play_open_testing.propose + idempotency key
+  L->>L: Verify successful source submission and current authority
+  L->>L: Persist risk-class-3 exact-digest approval
+  O->>L: Approve exact request
+  W->>L: Rehydrate authoritative state and source action
+  W->>M: Insert edit; list bundles and target track
+  M->>G: Read current state
+  W->>M: Update completed release with exact notes
+  W->>M: Read preview; validate; commit
+  M->>G: Submit edit for review
+  W->>M: Fresh edit readback
+  W->>L: Persist reconciled IN_REVIEW evidence
+```
+
+`IN_REVIEW` proves that the approved edit was submitted, not that testers can
+already install the release. A later lifecycle-observation slice will persist
+tester-visible, rejected, and superseded transitions independently of the write
+response.
 
 Reusable templates are immutable definitions, not campaigns with a visibility
 flag. `public_campaign_templates` is company-scoped and physically cannot store

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Sql } from "postgres";
+import { ApplicationConfigurationSchema } from "@lantern/contracts";
 import { PostgresDashboardStore } from "../src/dashboard-store.js";
 
 describe("PostgresDashboardStore", () => {
@@ -315,10 +316,14 @@ describe("PostgresDashboardStore", () => {
     expect(workspace).toEqual({
       id: "11111111-1111-4111-8111-111111111111",
       name: "Spore",
+      configuration: ApplicationConfigurationSchema.parse({
+        productSummary: "A wellness application.",
+      }),
       campaigns: [],
       templates: { publicTemplates: [], applicationTemplates: [] },
       releaseArtifacts: [],
       releaseReadiness: [],
+      releaseActions: [],
     });
     expect(queries.some((query) => query.includes("FROM campaigns"))).toBe(
       true,
@@ -750,6 +755,9 @@ function campaignSql(): { sql: Sql; queries: string[] } {
       return Promise.resolve([]);
     }
     if (query.includes("FROM release_artifacts")) {
+      return Promise.resolve([]);
+    }
+    if (query.includes("FROM external_actions")) {
       return Promise.resolve([]);
     }
     throw new Error(`Unexpected campaign query: ${query}`);

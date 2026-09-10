@@ -12,6 +12,7 @@ import {
   googlePlayMcpAdapterRevision,
   googlePlayMcpProvider,
   googlePlayPublisherScope,
+  googlePlayOpenTestingPromotionCapability,
   googlePlayReleaseSubmissionCapability,
   googlePlayTrackWriteScope,
   type OperatorApplication,
@@ -36,7 +37,11 @@ const configuration = ApplicationConfigurationSchema.parse({
   productSummary: "Private journal",
   platforms: ["android"],
   packageIdentifiers: { iosBundleId: null, androidPackageName: packageName },
-  stores: { appleAppId: null, googlePlayPackage: packageName },
+  stores: {
+    appleAppId: null,
+    googlePlayPackage: packageName,
+    googlePlayOpenTestingTrack: "beta",
+  },
   releaseArtifacts: { allowedDownloadHosts: ["ci.example"] },
 });
 const application: OperatorApplication = {
@@ -169,7 +174,10 @@ const connection: IntegrationConnection = {
   scope: "application",
   provider: googlePlayMcpProvider,
   displayName: "Google Play MCP",
-  capabilities: [googlePlayReleaseSubmissionCapability],
+  capabilities: [
+    googlePlayReleaseSubmissionCapability,
+    googlePlayOpenTestingPromotionCapability,
+  ],
   secretRef: "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON",
   grantedScopes: [
     googlePlayPublisherScope,
@@ -313,5 +321,105 @@ describe("Google Play release submission command", () => {
       ),
     ).rejects.toThrow(/cannot submit/i);
     expect(test.propose).not.toHaveBeenCalled();
+  });
+});
+
+describe("Google Play open-testing promotion command", () => {
+  async function succeededSubmission(): Promise<ExternalAction> {
+    const seed = service();
+    const staged = await seed.commands.proposeGooglePlayReleaseSubmission(
+      applicationId,
+      {
+        connectionId,
+        campaignId,
+        artifactId,
+        track: "internal",
+        requestId: "release-submission-for-open-testing",
+      },
+      "operator",
+    );
+    return {
+      ...staged,
+      status: "succeeded",
+      providerReference: `${packageName}:internal:240`,
+    };
+  }
+
+  it("binds source submission, notes, track, and review policy to approval", async () => {
+    const source = await succeededSubmission();
+    const test = service(artifact, [source]);
+
+    await expect(
+      test.commands.proposeGooglePlayOpenTesting(
+        applicationId,
+        {
+          connectionId,
+          campaignId,
+          artifactId,
+          releaseNotes: [
+            {
+              language: "en-US",
+              text: "Improved reminders and reliability.",
+            },
+          ],
+          allowInReviewReplacement: false,
+          requestId: "open-testing-promotion-1",
+        },
+        "operator",
+      ),
+    ).resolves.toMatchObject({
+      capability: googlePlayOpenTestingPromotionCapability,
+      riskClass: 3,
+      status: "pending_approval",
+      causationId: source.id,
+      request: {
+        track: "beta",
+        releaseStatus: "completed",
+        changesInReviewBehavior: "ERROR_IF_IN_REVIEW",
+        sourceSubmission: {
+          actionId: source.id,
+          versionCode: 240,
+        },
+      },
+    });
+    expect(test.propose).toHaveBeenCalledOnce();
+  });
+
+  it("refuses promotion without a reconciled source submission", async () => {
+    const test = service();
+    await expect(
+      test.commands.proposeGooglePlayOpenTesting(
+        applicationId,
+        {
+          connectionId,
+          campaignId,
+          artifactId,
+          releaseNotes: [{ language: "en-US", text: "Release notes" }],
+          requestId: "open-testing-promotion-2",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(/reconciled Google Play draft submission/i);
+    expect(test.propose).not.toHaveBeenCalled();
+  });
+
+  it("binds explicit cancellation of an existing review to the approval", async () => {
+    const source = await succeededSubmission();
+    const test = service(artifact, [source]);
+    const promoted = await test.commands.proposeGooglePlayOpenTesting(
+      applicationId,
+      {
+        connectionId,
+        campaignId,
+        artifactId,
+        releaseNotes: [{ language: "en-US", text: "Release notes" }],
+        allowInReviewReplacement: true,
+        requestId: "open-testing-promotion-replace-review",
+      },
+      "operator",
+    );
+    expect(promoted.request).toMatchObject({
+      changesInReviewBehavior: "CANCEL_IN_REVIEW_AND_SUBMIT",
+    });
   });
 });

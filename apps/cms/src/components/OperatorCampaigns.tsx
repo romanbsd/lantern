@@ -9,6 +9,11 @@ import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
 import { GooglePlayReleaseSubmissionButton } from "./GooglePlayReleaseSubmissionButton";
+import { GooglePlayOpenTestingPromotionForm } from "./GooglePlayOpenTestingPromotionForm";
+import {
+  GooglePlayReleaseSubmissionActionRequestSchema,
+  googlePlayReleaseSubmissionCapability,
+} from "@lantern/contracts";
 
 const readinessTone: Record<
   CampaignDeliverable["readiness"]["state"],
@@ -69,6 +74,8 @@ export function OperatorCampaigns({
       <ReleaseArtifactsSection
         artifacts={workspace.releaseArtifacts}
         readiness={workspace.releaseReadiness}
+        releaseActions={workspace.releaseActions}
+        configuration={workspace.configuration}
         applicationId={workspace.id}
         googlePlayConnectionId={googlePlayConnectionId}
       />
@@ -80,16 +87,36 @@ export function OperatorCampaigns({
 function ReleaseArtifactsSection({
   artifacts,
   readiness,
+  releaseActions,
+  configuration,
   applicationId,
   googlePlayConnectionId,
 }: {
   artifacts: readonly ReleaseArtifact[];
   readiness: readonly ReleaseCampaignReadiness[];
+  releaseActions: ApplicationCampaigns["releaseActions"];
+  configuration: ApplicationCampaigns["configuration"];
   applicationId: string;
   googlePlayConnectionId: string | null;
 }) {
   const readinessByArtifact = new Map(
     readiness.map((item) => [item.artifactId, item]),
+  );
+  const successfulSubmissionByArtifact = new Map(
+    releaseActions.flatMap((action) => {
+      if (
+        action.capability !== googlePlayReleaseSubmissionCapability ||
+        action.status !== "succeeded"
+      ) {
+        return [];
+      }
+      const request = GooglePlayReleaseSubmissionActionRequestSchema.safeParse(
+        action.request,
+      );
+      return request.success
+        ? [[request.data.artifact.id, action] as const]
+        : [];
+    }),
   );
   return (
     <section className="space-y-4" aria-labelledby="release-artifacts-heading">
@@ -153,12 +180,29 @@ function ReleaseArtifactsSection({
                         ) : null}
                         {release.submission.ready &&
                         artifact.platform === "google_play" &&
-                        googlePlayConnectionId ? (
+                        googlePlayConnectionId &&
+                        !successfulSubmissionByArtifact.has(artifact.id) ? (
                           <GooglePlayReleaseSubmissionButton
                             applicationId={applicationId}
                             campaignId={artifact.campaignId}
                             artifactId={artifact.id}
                             connectionId={googlePlayConnectionId}
+                          />
+                        ) : null}
+                        {release.submission.ready &&
+                        artifact.platform === "google_play" &&
+                        googlePlayConnectionId &&
+                        successfulSubmissionByArtifact.has(artifact.id) &&
+                        configuration.stores.googlePlayOpenTestingTrack ? (
+                          <GooglePlayOpenTestingPromotionForm
+                            applicationId={applicationId}
+                            campaignId={artifact.campaignId}
+                            artifactId={artifact.id}
+                            connectionId={googlePlayConnectionId}
+                            locale={configuration.locales.primary}
+                            track={
+                              configuration.stores.googlePlayOpenTestingTrack
+                            }
                           />
                         ) : null}
                       </div>

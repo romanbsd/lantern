@@ -72,23 +72,44 @@ pending.
 
 - Source: in-house `https://github.com/romanbsd/mcp_factory`, vendored as the
   `vendor/mcp-factory` submodule at
-  `3d5c0e582df6854fdd2d8f7babe342fffbbc0a18`; `google-play-mcp` package version
+  `d26c72c69d22f404665e39bfff0296b30d9463db`; `google-play-mcp` package version
   `0.1.0`. The repository has no license file because it is owned in-house; do
   not redistribute it as third-party licensed code without an explicit license
   decision.
+- Reviewed replacement of the prior Lantern pin
+  `3d5c0e582df6854fdd2d8f7babe342fffbbc0a18`: the histories diverged at
+  `30a8a05a0d9b025da35152beee3ebfdc3d927779`. The old side contained one local
+  streaming-upload commit. The upstream side contains the merged/reworked upload
+  implementation and documentation plus six other fixes: correct Google Play
+  high-level report arguments and quota use, concurrent independent evidence
+  calls, gzip/Brotli/deflate response decompression, empty-body `2xx` and `204`
+  REST success normalization to `{}`, and retry of Android Publisher
+  quota-exceeded `403` responses like `429`. Bodyless
+  `POST`/`PUT`/`PATCH` requests now send explicit `Content-Length: 0`, which
+  Android Publisher requires for `edits:validate` and `edits:commit`. Upstream also
+  conditionally imports generated upload support so REST-only generated crates
+  without media methods compile cleanly. The generated Google Play MCP tool-name
+  set is unchanged across the replacement.
 - Transport/authentication: local stdio child process using
   `GOOGLE_APPLICATION_CREDENTIALS`. Lantern materializes the connection's
   worker-only service-account JSON into a mode-0600 temporary file and removes
   it with the child session. The official MCP TypeScript client `2.0.0` owns
   framing, capability negotiation, timeouts, and process lifecycle.
-- Implemented read adapter: textual listing snapshots only. The exact method
-  allowlist is `edits_insert`, `edits_details_get`, `edits_listings_list`, and
-  `edits_delete`. Android Publisher requires an edit to read listing state;
-  Lantern never calls validate or commit and fails closed if edit deletion is
-  ambiguous. Results are size-bounded, schema-validated, normalized, and
-  persisted with immutable evidence in one PostgreSQL transaction.
+- Implemented Lantern adapters: bounded textual listing snapshots,
+  approval-gated metadata publication, and approval-gated verified-AAB upload
+  into a draft internal-track release. Each capability has an exact method
+  allowlist. Read-only collection deletes its temporary edit and fails closed
+  if deletion is ambiguous. Write paths preserve exact approved intent,
+  re-check scope and controls at execution time, distinguish pre-commit retry
+  from post-commit uncertainty, reconcile resulting provider state, and record
+  immutable evidence.
 - Remaining assessment: live parity against the native collector, provider
   quota/rate-limit behavior, and screenshot image download/checksum parity.
+- The repo-owned `google-play-open-testing-release` skill is the reviewed
+  operational procedure for implemented approval-gated open testing. It does not
+  expand the current adapter's authority: production execution must still pass
+  Lantern's application-scoped policy, exact-digest approval, artifact
+  verification, reconciliation, and evidence services.
 - Authority boundary: grant an explicit method allowlist per application and
   capability. Treat MCP output as untrusted, normalize provider schemas, and
   require Lantern exact-digest approval plus resulting-state reconciliation for

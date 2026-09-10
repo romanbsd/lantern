@@ -26,6 +26,10 @@ import { AsoConnectPublicationProposalInputSchema } from "./aso-connect.js";
 import { GooglePlayPublicationProposalInputSchema } from "./google-play-publication.js";
 import { GooglePlayReleaseSubmissionProposalInputSchema } from "./google-play-release-submission.js";
 import {
+  GooglePlayOpenTestingProposalInputSchema,
+  GooglePlayOpenTestingTrackSchema,
+} from "./google-play-open-testing.js";
+import {
   CustomerVoiceCollectionInputSchema,
   CustomerVoicePrivacyRequestSchema,
 } from "./customer-voice.js";
@@ -144,6 +148,8 @@ const StoresSchema = z
   .object({
     appleAppId: OptionalIdentifierSchema.default(null),
     googlePlayPackage: OptionalIdentifierSchema.default(null),
+    googlePlayOpenTestingTrack:
+      GooglePlayOpenTestingTrackSchema.nullable().default(null),
   })
   .strict();
 
@@ -216,7 +222,11 @@ export const ApplicationConfigurationSchema = z
       })
       .strict()
       .default({ allowedDownloadHosts: [] }),
-    stores: StoresSchema.default({ appleAppId: null, googlePlayPackage: null }),
+    stores: StoresSchema.default({
+      appleAppId: null,
+      googlePlayPackage: null,
+      googlePlayOpenTestingTrack: null,
+    }),
     lifecycleStage: LifecycleStageSchema.default("idea"),
     goals: GoalSchema.array().max(20).default([]),
     policyVersions: VersionRecordSchema.default({}),
@@ -622,6 +632,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("google_play_release_submission.propose"),
       applicationId: ApplicationIdSchema,
       input: GooglePlayReleaseSubmissionProposalInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("google_play_open_testing.propose"),
+      applicationId: ApplicationIdSchema,
+      input: GooglePlayOpenTestingProposalInputSchema,
     })
     .strict(),
   z
