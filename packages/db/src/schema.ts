@@ -3064,6 +3064,11 @@ export const campaignDeliverables = pgTable(
       table.channel,
       table.name,
     ),
+    unique("campaign_deliverables_application_campaign_unique").on(
+      table.applicationId,
+      table.campaignId,
+      table.id,
+    ),
     foreignKey({
       name: "campaign_deliverables_campaign_fk",
       columns: [table.applicationId, table.campaignId],
@@ -3511,5 +3516,199 @@ export const releaseArtifactMutations = pgTable(
       columns: [table.applicationId, table.artifactId],
       foreignColumns: [releaseArtifacts.applicationId, releaseArtifacts.id],
     }).onDelete("cascade"),
+  ],
+);
+
+export const socialExportPackages = pgTable(
+  "social_export_packages",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    deliverableId: uuid("deliverable_id").notNull(),
+    requestId: uuid("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    unique("social_export_packages_deliverable_unique").on(
+      table.applicationId,
+      table.campaignId,
+      table.deliverableId,
+    ),
+    check(
+      "social_export_packages_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    foreignKey({
+      name: "social_export_packages_campaign_fk",
+      columns: [table.applicationId, table.campaignId],
+      foreignColumns: [campaigns.applicationId, campaigns.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "social_export_packages_deliverable_fk",
+      columns: [table.applicationId, table.campaignId, table.deliverableId],
+      foreignColumns: [
+        campaignDeliverables.applicationId,
+        campaignDeliverables.campaignId,
+        campaignDeliverables.id,
+      ],
+    }).onDelete("restrict"),
+    index("social_export_packages_campaign_idx").on(
+      table.applicationId,
+      table.campaignId,
+      table.createdAt,
+      table.id,
+    ),
+  ],
+);
+
+export const socialExportPackageRevisions = pgTable(
+  "social_export_package_revisions",
+  {
+    applicationId: uuid("application_id").notNull(),
+    packageId: uuid("package_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    deliverableId: uuid("deliverable_id").notNull(),
+    revision: integer("revision").notNull(),
+    packageSha256: text("package_sha256").notNull(),
+    campaignRevision: integer("campaign_revision").notNull(),
+    deliverableRevision: integer("deliverable_revision").notNull(),
+    constraintPackKey: text("constraint_pack_key").notNull(),
+    constraintPackRevision: integer("constraint_pack_revision").notNull(),
+    constraintPackPlatform: text("constraint_pack_platform").notNull(),
+    constraintPackPlacement: text("constraint_pack_placement").notNull(),
+    accountRef: text("account_ref"),
+    locale: text("locale").notNull(),
+    copy: text("copy").notNull(),
+    thread: jsonb("thread").notNull(),
+    media: jsonb("media").notNull(),
+    destination: jsonb("destination"),
+    scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
+    checklist: jsonb("checklist").notNull(),
+    sourceEvidenceIds: uuid("source_evidence_ids").array().notNull(),
+    requestId: uuid("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.packageId, table.revision],
+    }),
+    unique("social_export_package_revisions_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    check(
+      "social_export_package_revisions_sha256",
+      sql`${table.packageSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "social_export_package_revisions_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "social_export_package_revisions_revision_positive",
+      sql`${table.revision} > 0`,
+    ),
+    check(
+      "social_export_package_revisions_campaign_revision_positive",
+      sql`${table.campaignRevision} > 0`,
+    ),
+    check(
+      "social_export_package_revisions_deliverable_revision_positive",
+      sql`${table.deliverableRevision} > 0`,
+    ),
+    check(
+      "social_export_package_revisions_constraint_revision_positive",
+      sql`${table.constraintPackRevision} > 0`,
+    ),
+    check(
+      "social_export_package_revisions_platform",
+      sql`length(${table.constraintPackPlatform}) BETWEEN 1 AND 40`,
+    ),
+    check(
+      "social_export_package_revisions_placement",
+      sql`length(${table.constraintPackPlacement}) BETWEEN 1 AND 40`,
+    ),
+    foreignKey({
+      name: "social_export_package_revisions_package_fk",
+      columns: [table.applicationId, table.packageId],
+      foreignColumns: [
+        socialExportPackages.applicationId,
+        socialExportPackages.id,
+      ],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const socialManualPublications = pgTable(
+  "social_manual_publications",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    packageId: uuid("package_id").notNull(),
+    revision: integer("revision").notNull(),
+    packageSha256: text("package_sha256").notNull(),
+    remoteUrl: text("remote_url").notNull(),
+    publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
+    remotePostId: text("remote_post_id"),
+    evidenceId: uuid("evidence_id").notNull(),
+    requestId: uuid("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    archivedBy: text("archived_by").notNull(),
+    archivedAt: timestamp("archived_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    unique("social_manual_publications_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    unique("social_manual_publications_revision_unique").on(
+      table.applicationId,
+      table.packageId,
+      table.revision,
+    ),
+    check(
+      "social_manual_publications_package_sha256",
+      sql`${table.packageSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "social_manual_publications_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "social_manual_publications_remote_url",
+      sql`${table.remoteUrl} LIKE 'https://%'`,
+    ),
+    foreignKey({
+      name: "social_manual_publications_revision_fk",
+      columns: [table.applicationId, table.packageId, table.revision],
+      foreignColumns: [
+        socialExportPackageRevisions.applicationId,
+        socialExportPackageRevisions.packageId,
+        socialExportPackageRevisions.revision,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "social_manual_publications_evidence_fk",
+      columns: [table.applicationId, table.evidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
   ],
 );
