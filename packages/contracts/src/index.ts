@@ -15,6 +15,7 @@ export * from "./experiments.js";
 export * from "./ga4.js";
 export * from "./identifiers.js";
 export * from "./integrations.js";
+export * from "./lifecycle-engagement.js";
 export * from "./localization.js";
 export * from "./market-claims.js";
 export * from "./operator.js";
