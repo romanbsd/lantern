@@ -47,6 +47,18 @@ function harness(attempt = 1) {
 }
 
 describe("ExternalActionRuntime", () => {
+  it("requires explicit opt-in before an expired lease may be replayed", () => {
+    const registry = new ExternalActionAdapterRegistry();
+    const adapter = { execute: vi.fn() };
+    registry.register("store.mutate", adapter);
+    registry.register("safe.idempotent", adapter, {
+      retryAfterExpiredLease: true,
+    });
+    expect(registry.retryAfterExpiredLeaseCapabilities()).toEqual([
+      "safe.idempotent",
+    ]);
+  });
+
   it("recovers expired leases before polling and stops its timer", async () => {
     vi.useFakeTimers();
     const { runtime, store } = harness();

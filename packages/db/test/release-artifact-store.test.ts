@@ -77,6 +77,15 @@ describe("evaluateReleaseArtifactVerification", () => {
     ]);
     expect(queries[0]).not.toContain("campaign_id =");
     expect(queries[1]).toContain("campaign_id =");
+
+    rows = [row()];
+    await expect(store.get(applicationId, row().id)).resolves.toEqual(
+      expect.objectContaining({ id: row().id, applicationId }),
+    );
+    rows = [];
+    await expect(store.get(applicationId, row().id)).resolves.toBeNull();
+    expect(queries[2]).toContain("application_id =");
+    expect(queries[2]).toContain("id =");
   });
 
   it("replays exact registration and rejects idempotency, build, and scope conflicts", async () => {

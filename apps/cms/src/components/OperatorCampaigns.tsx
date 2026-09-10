@@ -8,6 +8,7 @@ import type {
 import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
+import { GooglePlayReleaseSubmissionButton } from "./GooglePlayReleaseSubmissionButton";
 
 const readinessTone: Record<
   CampaignDeliverable["readiness"]["state"],
@@ -39,8 +40,10 @@ const artifactTone: Record<ReleaseArtifact["status"], StatusTone> = {
 
 export function OperatorCampaigns({
   workspace,
+  googlePlayConnectionId = null,
 }: {
   workspace: ApplicationCampaigns;
+  googlePlayConnectionId?: string | null;
 }) {
   return (
     <main className="space-y-8">
@@ -66,6 +69,8 @@ export function OperatorCampaigns({
       <ReleaseArtifactsSection
         artifacts={workspace.releaseArtifacts}
         readiness={workspace.releaseReadiness}
+        applicationId={workspace.id}
+        googlePlayConnectionId={googlePlayConnectionId}
       />
       <TemplatesSection workspace={workspace} />
     </main>
@@ -75,9 +80,13 @@ export function OperatorCampaigns({
 function ReleaseArtifactsSection({
   artifacts,
   readiness,
+  applicationId,
+  googlePlayConnectionId,
 }: {
   artifacts: readonly ReleaseArtifact[];
   readiness: readonly ReleaseCampaignReadiness[];
+  applicationId: string;
+  googlePlayConnectionId: string | null;
 }) {
   const readinessByArtifact = new Map(
     readiness.map((item) => [item.artifactId, item]),
@@ -141,6 +150,16 @@ function ReleaseArtifactsSection({
                               </li>
                             ))}
                           </ul>
+                        ) : null}
+                        {release.submission.ready &&
+                        artifact.platform === "google_play" &&
+                        googlePlayConnectionId ? (
+                          <GooglePlayReleaseSubmissionButton
+                            applicationId={applicationId}
+                            campaignId={artifact.campaignId}
+                            artifactId={artifact.id}
+                            connectionId={googlePlayConnectionId}
+                          />
                         ) : null}
                       </div>
                     ) : (

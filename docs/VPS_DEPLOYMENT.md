@@ -255,10 +255,17 @@ connection must be application-scoped, have no secret, and use identity
 `app-market-mcp@1ba0b15b2177228d0c86d1a330653316f2b1b50c`.
 in the worker environment. Create a separate `google-play-mcp` integration
 connection with capability `store_listing.collect.google_play`, the same exact
-application account identity and service-account `secretRef`, and only the
-Android Publisher OAuth scope. Lantern writes that JSON to a mode-0600 temporary
-file for the stdio child and removes it when the session closes; do not set a
-global `GOOGLE_APPLICATION_CREDENTIALS` for the worker.
+application account identity and service-account `secretRef`, and the Android
+Publisher OAuth scope. To allow draft AAB submission on that connection, also
+grant capability `release.submit.google_play` and Lantern scopes
+`googleplay.edits.bundles.upload`, `googleplay.edits.tracks.write`, and
+`googleplay.edits.commit`. Configure the application's
+`releaseArtifacts.allowedDownloadHosts` with the exact HTTPS artifact host;
+empty means no artifact download is authorized. Lantern writes credentials and
+independently verified AAB bytes to separate mode-restricted temporary paths,
+passes only the AAB directory as `MCP_FACTORY_MEDIA_ROOT`, and removes both when
+the session closes. Do not set global `GOOGLE_APPLICATION_CREDENTIALS` or
+`MCP_FACTORY_MEDIA_ROOT` values for the worker.
 
 Set `secretRef` to `SPORE_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, provider to
 `google-play-console`, capability to `measurement.collect.store_reports`, and

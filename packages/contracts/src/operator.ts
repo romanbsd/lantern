@@ -24,6 +24,7 @@ import {
 import { AsoConnectInspectionInputSchema } from "./aso-connect.js";
 import { AsoConnectPublicationProposalInputSchema } from "./aso-connect.js";
 import { GooglePlayPublicationProposalInputSchema } from "./google-play-publication.js";
+import { GooglePlayReleaseSubmissionProposalInputSchema } from "./google-play-release-submission.js";
 import {
   CustomerVoiceCollectionInputSchema,
   CustomerVoicePrivacyRequestSchema,
@@ -209,6 +210,12 @@ export const ApplicationConfigurationSchema = z
     locales: LocalesInputSchema.optional(),
     hosts: HostsInputSchema.optional(),
     repositories: RepositorySchema.array().max(20).default([]),
+    releaseArtifacts: z
+      .object({
+        allowedDownloadHosts: HostnameSchema.array().max(50).default([]),
+      })
+      .strict()
+      .default({ allowedDownloadHosts: [] }),
     stores: StoresSchema.default({ appleAppId: null, googlePlayPackage: null }),
     lifecycleStage: LifecycleStageSchema.default("idea"),
     goals: GoalSchema.array().max(20).default([]),
@@ -299,6 +306,16 @@ export const ApplicationConfigurationSchema = z
       });
     }
     if (
+      new Set(value.releaseArtifacts.allowedDownloadHosts).size !==
+      value.releaseArtifacts.allowedDownloadHosts.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "release artifact download hosts must be unique",
+        path: ["releaseArtifacts", "allowedDownloadHosts"],
+      });
+    }
+    if (
       new Set(value.goals.map((goal) => goal.slug)).size !== value.goals.length
     ) {
       context.addIssue({
@@ -319,6 +336,11 @@ export const ApplicationConfigurationSchema = z
       publicHost: primaryHost,
       locales: { primary: primaryLocale, supported },
       hosts: { primary: primaryHost, additional },
+      releaseArtifacts: {
+        allowedDownloadHosts: [
+          ...value.releaseArtifacts.allowedDownloadHosts,
+        ].sort((left, right) => left.localeCompare(right)),
+      },
       platforms: [...value.platforms].sort((left, right) =>
         left.localeCompare(right),
       ),
@@ -593,6 +615,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("google_play_publication.propose"),
       applicationId: ApplicationIdSchema,
       input: GooglePlayPublicationProposalInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("google_play_release_submission.propose"),
+      applicationId: ApplicationIdSchema,
+      input: GooglePlayReleaseSubmissionProposalInputSchema,
     })
     .strict(),
   z

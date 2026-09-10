@@ -10,8 +10,24 @@ export default async function CampaignsPage({
 }) {
   const { applicationId } = await params;
   await requireOperatorUser(`/applications/${applicationId}/campaigns`);
-  const workspace =
-    await getLanternDashboardStore().applicationCampaigns(applicationId);
+  const store = getLanternDashboardStore();
+  const [workspace, setup] = await Promise.all([
+    store.applicationCampaigns(applicationId),
+    store.applicationSetup(applicationId),
+  ]);
   if (!workspace) notFound();
-  return <OperatorCampaigns workspace={workspace} />;
+  const googlePlayConnectionId =
+    setup?.integrationConnections.find(
+      (connection) =>
+        connection.scope === "application" &&
+        connection.provider === "google-play-mcp" &&
+        connection.enabled &&
+        connection.healthStatus === "healthy",
+    )?.id ?? null;
+  return (
+    <OperatorCampaigns
+      workspace={workspace}
+      googlePlayConnectionId={googlePlayConnectionId}
+    />
+  );
 }

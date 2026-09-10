@@ -83,6 +83,9 @@ import {
   googlePlayListingPublicationCapability,
   googlePlayListingWriteScope,
   googlePlayEditCommitScope,
+  googlePlayBundleUploadScope,
+  googlePlayReleaseSubmissionCapability,
+  googlePlayTrackWriteScope,
 } from "@lantern/contracts";
 import {
   PostgresIntegrationConnectionStore,
@@ -644,6 +647,9 @@ export function createGooglePlayMcpIntegrationHealthChecker(dependencies: {
     const publishing = connection.capabilities.includes(
       googlePlayListingPublicationCapability,
     );
+    const releaseSubmission = connection.capabilities.includes(
+      googlePlayReleaseSubmissionCapability,
+    );
     if (
       connection.scope !== "application" ||
       connection.applicationId !== applicationId ||
@@ -655,13 +661,21 @@ export function createGooglePlayMcpIntegrationHealthChecker(dependencies: {
       (!connection.capabilities.includes(
         googlePlayListingCollectionCapability,
       ) &&
-        !publishing) ||
+        !publishing &&
+        !releaseSubmission) ||
       !connection.grantedScopes.includes(googlePlayPublisherScope)
     )
       throw new IntegrationHealthCheckError("configuration");
     if (
       publishing &&
       (!connection.grantedScopes.includes(googlePlayListingWriteScope) ||
+        !connection.grantedScopes.includes(googlePlayEditCommitScope))
+    )
+      throw new IntegrationHealthCheckError("authorization_scope");
+    if (
+      releaseSubmission &&
+      (!connection.grantedScopes.includes(googlePlayBundleUploadScope) ||
+        !connection.grantedScopes.includes(googlePlayTrackWriteScope) ||
         !connection.grantedScopes.includes(googlePlayEditCommitScope))
     )
       throw new IntegrationHealthCheckError("authorization_scope");

@@ -13,7 +13,10 @@ FROM node:26-trixie-slim AS build
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /workspace
 
-RUN npm install -g pnpm
+# Match packageManager in package.json. Installing an unpinned global pnpm can
+# silently cross a CLI major and make the committed lockfile/build commands
+# unusable (pnpm 12 removed `fetch --frozen-lockfile`).
+RUN npm install -g pnpm@11.25.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm fetch --frozen-lockfile
 

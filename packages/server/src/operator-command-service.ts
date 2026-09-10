@@ -90,6 +90,12 @@ import {
   googlePlayEditCommitScope,
   googlePlayListingPublicationCapability,
   googlePlayListingWriteScope,
+  type GooglePlayReleaseSubmissionProposalInput,
+  GooglePlayReleaseSubmissionActionRequestSchema,
+  GooglePlayReleaseSubmissionProposalInputSchema,
+  googlePlayBundleUploadScope,
+  googlePlayReleaseSubmissionCapability,
+  googlePlayTrackWriteScope,
   parseGooglePlayAccountIdentity,
   parseAppleAppAccountIdentity,
   googlePlayReportingScope,
@@ -159,6 +165,8 @@ import {
   type CampaignStore,
   type ProductFeedbackStore,
   canonicalSha256,
+  ReleaseArtifactNotFoundError,
+  type ReleaseArtifactStore,
   type StoreListingStore,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
@@ -169,7 +177,11 @@ import {
   marketingRolePackRegistry,
   schemaHash,
 } from "@lantern/agent-runtime";
-import { canonicalJson, validateScheduleInput } from "@lantern/core";
+import {
+  canonicalJson,
+  evaluateReleaseCampaignReadiness,
+  validateScheduleInput,
+} from "@lantern/core";
 import {
   contentEvidenceCitations,
   evaluateContentReview,
@@ -244,6 +256,7 @@ export class OperatorCommandService {
       StoreListingStore,
       "requireCurrentProposal"
     >,
+    private readonly releaseArtifacts?: Pick<ReleaseArtifactStore, "get">,
   ) {}
 
   async execute(
@@ -411,6 +424,12 @@ export class OperatorCommandService {
         );
       case "google_play_publication.propose":
         return this.proposeGooglePlayPublication(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "google_play_release_submission.propose":
+        return this.proposeGooglePlayReleaseSubmission(
           command.applicationId,
           command.input,
           actorId,
@@ -2172,6 +2191,193 @@ export class OperatorCommandService {
         connectionId: connection.id,
         proposalId: proposal.id,
         proposalContentSha256: proposal.targetContentSha256,
+        requestSha256: stored.requestSha256,
+      },
+    });
+    return stored;
+  }
+
+  async proposeGooglePlayReleaseSubmission(
+    rawApplicationId: string,
+    rawInput: GooglePlayReleaseSubmissionProposalInput,
+    actorId: string,
+  ): Promise<ExternalAction> {
+    if (!this.releaseArtifacts) {
+      throw new Error("Release artifact submission is unavailable");
+    }
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const input =
+      GooglePlayReleaseSubmissionProposalInputSchema.parse(rawInput);
+    const [
+      application,
+      connection,
+      artifact,
+      campaignSnapshot,
+      companyId,
+      existingActions,
+    ] = await Promise.all([
+      this.requireApplication(applicationId),
+      this.integrationStore().get(applicationId, input.connectionId),
+      this.releaseArtifacts.get(applicationId, input.artifactId),
+      this.campaignStore().snapshot(applicationId),
+      this.applications.companyId(applicationId),
+      this.externalActions.list(applicationId),
+    ]);
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    }
+    if (!artifact) {
+      throw new ReleaseArtifactNotFoundError("Release artifact was not found");
+    }
+    const campaign = campaignSnapshot.campaigns.find(
+      (candidate) => candidate.id === input.campaignId,
+    );
+    if (!campaign) {
+      throw new ReleaseArtifactNotFoundError("Release campaign was not found");
+    }
+    const packageName =
+      application.configuration.packageIdentifiers.androidPackageName;
+    const connectedPackage = safeGooglePlayPackage(connection.accountIdentity);
+    const artifactHost = new URL(artifact.downloadUrl).hostname.toLowerCase();
+    const readiness = evaluateReleaseCampaignReadiness({
+      application: {
+        id: application.id,
+        status: application.status,
+        controls: application.controls,
+        stores: application.configuration.stores,
+        packageIdentifiers: application.configuration.packageIdentifiers,
+      },
+      campaign,
+      artifact,
+    });
+    if (
+      !readiness.submission.ready ||
+      artifact.platform !== "google_play" ||
+      artifact.kind !== "aab" ||
+      !packageName ||
+      application.configuration.stores.googlePlayPackage !== packageName ||
+      !application.configuration.releaseArtifacts.allowedDownloadHosts.includes(
+        artifactHost,
+      ) ||
+      connection.provider !== googlePlayMcpProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !companyId ||
+      connection.companyId !== companyId ||
+      !connection.enabled ||
+      connection.health.status !== "healthy" ||
+      !connection.secretRef ||
+      connection.manifestRevision !== googlePlayMcpAdapterRevision ||
+      connectedPackage !== packageName ||
+      !connection.capabilities.includes(
+        googlePlayReleaseSubmissionCapability,
+      ) ||
+      !connection.grantedScopes.includes(googlePlayPublisherScope) ||
+      !connection.grantedScopes.includes(googlePlayBundleUploadScope) ||
+      !connection.grantedScopes.includes(googlePlayTrackWriteScope) ||
+      !connection.grantedScopes.includes(googlePlayEditCommitScope)
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection cannot submit this application-scoped Google Play release",
+      );
+    }
+    const request = GooglePlayReleaseSubmissionActionRequestSchema.parse({
+      connectionId: connection.id,
+      packageName,
+      campaign,
+      campaignSha256: canonicalSha256(campaign),
+      artifact,
+      artifactSha256: canonicalSha256(artifact),
+      readiness,
+      readinessSha256: canonicalSha256(readiness),
+      track: input.track,
+      releaseName:
+        input.releaseName ?? `${artifact.version} (${artifact.build})`,
+      releaseStatus: "draft",
+    });
+    const requestSha256 = canonicalSha256(request);
+    const idempotencyKey = `google-play-release-submission:${connection.id}:${input.requestId}`;
+    const duplicate = existingActions.find((candidate) => {
+      if (
+        candidate.capability !== googlePlayReleaseSubmissionCapability ||
+        ![
+          "pending_approval",
+          "approved",
+          "executing",
+          "succeeded",
+          "reconciling",
+        ].includes(candidate.status)
+      ) {
+        return false;
+      }
+      const candidateRequest =
+        GooglePlayReleaseSubmissionActionRequestSchema.safeParse(
+          candidate.request,
+        );
+      return (
+        candidateRequest.success &&
+        candidateRequest.data.artifact.id === artifact.id
+      );
+    });
+    if (duplicate) {
+      if (
+        duplicate.idempotencyKey === idempotencyKey &&
+        duplicate.requestSha256 === requestSha256
+      ) {
+        return duplicate;
+      }
+      throw new IntegrationConnectionStateError(
+        "This release artifact already has an active or completed submission",
+      );
+    }
+    const observedAt = new Date().toISOString();
+    const action = parseCompanyDefinition<ExternalAction>("ExternalAction", {
+      id: randomUUID(),
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId: connection.companyId,
+      applicationId,
+      createdAt: observedAt,
+      createdBy: { kind: "human", id: actorId },
+      traceId: randomUUID(),
+      causationId: artifact.id,
+      correlationId: campaign.id,
+      provenance: [
+        {
+          kind: "human",
+          source: "payload-dashboard",
+          observedAt,
+          contentSha256: requestSha256,
+        },
+      ],
+      runId: null,
+      capability: googlePlayReleaseSubmissionCapability,
+      riskClass: 3,
+      status: "pending_approval",
+      request,
+      requestSha256,
+      idempotencyKey,
+      approvalId: randomUUID(),
+      providerReference: null,
+    });
+    const stored = await this.externalActions.propose(action);
+    await this.audit({
+      eventType: "google_play.release_submission_proposed",
+      message: "Google Play draft release submission proposed",
+      companyId: connection.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        actionId: stored.id,
+        approvalId: stored.approvalId,
+        connectionId: connection.id,
+        campaignId: campaign.id,
+        artifactId: artifact.id,
+        artifactRevision: artifact.revision,
+        artifactSha256: artifact.sha256,
+        track: request.track,
         requestSha256: stored.requestSha256,
       },
     });

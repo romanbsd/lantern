@@ -1388,6 +1388,7 @@ describe("DashboardCommands", () => {
           locales: { primary: "en", supported: ["en"] },
           hosts: { primary: null, additional: [] },
           repositories: [],
+          releaseArtifacts: { allowedDownloadHosts: [] },
           stores: { appleAppId: null, googlePlayPackage: null },
           lifecycleStage: "idea",
           goals: [],

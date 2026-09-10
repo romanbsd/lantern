@@ -68,18 +68,30 @@ export class ExternalActionExecutionError extends Error {
 
 export class ExternalActionAdapterRegistry {
   private readonly adapters = new Map<string, ExternalActionAdapter>();
+  private readonly expiredLeaseRetrySafe = new Set<string>();
 
-  register(capability: string, adapter: ExternalActionAdapter): void {
+  register(
+    capability: string,
+    adapter: ExternalActionAdapter,
+    options: { retryAfterExpiredLease?: boolean } = {},
+  ): void {
     if (!capability.trim()) throw new Error("Adapter capability is required");
     if (this.adapters.has(capability))
       throw new Error(
         `External-action adapter already registered: ${capability}`,
       );
     this.adapters.set(capability, adapter);
+    if (options.retryAfterExpiredLease) {
+      this.expiredLeaseRetrySafe.add(capability);
+    }
   }
 
   capabilities(): readonly string[] {
     return [...this.adapters.keys()].sort();
+  }
+
+  retryAfterExpiredLeaseCapabilities(): readonly string[] {
+    return [...this.expiredLeaseRetrySafe].sort();
   }
 
   resolve(capability: string): ExternalActionAdapter | null {
@@ -106,7 +118,7 @@ export class ExternalActionRuntime {
 
   async start(): Promise<void> {
     const recovered = await this.store.recoverExpiredLeases(
-      this.registry.capabilities(),
+      this.registry.retryAfterExpiredLeaseCapabilities(),
     );
     this.logger.info(
       {
