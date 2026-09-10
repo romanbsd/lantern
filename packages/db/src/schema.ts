@@ -2495,6 +2495,151 @@ export const customerVoiceItems = pgTable(
   ],
 );
 
+export const integrationConnectionEndpoints = pgTable(
+  "integration_connection_endpoints",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull(),
+    applicationId: uuid("application_id").notNull(),
+    connectionId: uuid("connection_id").notNull(),
+    provider: text("provider").notNull(),
+    endpointKind: text("endpoint_kind").$type<"support_inbox">().notNull(),
+    externalAccountId: text("external_account_id").notNull(),
+    externalEndpointId: text("external_endpoint_id").notNull(),
+    authenticationScheme: text("authentication_scheme").notNull(),
+    authenticationSecretRef: text("authentication_secret_ref").notNull(),
+    revision: integer("revision").notNull().default(1),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    createdBy: text("created_by").notNull(),
+  },
+  (table) => [
+    foreignKey({
+      name: "integration_connection_endpoints_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "integration_connection_endpoints_connection_fk",
+      columns: [table.applicationId, table.connectionId],
+      foreignColumns: [
+        integrationConnections.applicationId,
+        integrationConnections.id,
+      ],
+    }).onDelete("restrict"),
+    unique("integration_connection_endpoints_application_unique").on(
+      table.applicationId,
+      table.id,
+    ),
+    index("integration_connection_endpoints_connection_idx").on(
+      table.applicationId,
+      table.connectionId,
+      table.provider,
+    ),
+  ],
+);
+
+export const supportEventReceipts = pgTable(
+  "support_event_receipts",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    companyId: uuid("company_id").notNull(),
+    endpointId: uuid("endpoint_id").notNull(),
+    endpointRevision: integer("endpoint_revision").notNull(),
+    connectionId: uuid("connection_id").notNull(),
+    provider: text("provider").notNull(),
+    externalAccountId: text("external_account_id").notNull(),
+    externalEndpointId: text("external_endpoint_id").notNull(),
+    providerDeliveryId: text("provider_delivery_id"),
+    replayFingerprintSha256: text("replay_fingerprint_sha256").notNull(),
+    providerEventType: text("provider_event_type").notNull(),
+    normalizedKind: text("normalized_kind")
+      .$type<
+        | "conversation_created"
+        | "conversation_status_changed"
+        | "conversation_updated"
+        | "message_created"
+        | "message_updated"
+        | "unsupported"
+      >()
+      .notNull(),
+    providerConversationId: text("provider_conversation_id"),
+    providerMessageId: text("provider_message_id"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }),
+    providerUpdatedAt: timestamp("provider_updated_at", {
+      withTimezone: true,
+    }),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull(),
+    rawBodySha256: text("raw_body_sha256").notNull(),
+    normalizedContentSha256: text("normalized_content_sha256"),
+    lifecycle: text("lifecycle")
+      .$type<"recorded" | "ignored" | "quarantined" | "failed">()
+      .notNull(),
+    contentState: text("content_state")
+      .$type<"redacted" | "withheld" | "content_free" | "not_applicable">()
+      .notNull(),
+    evidenceId: uuid("evidence_id"),
+    reasonCode: text("reason_code"),
+    retentionDeadline: timestamp("retention_deadline", {
+      withTimezone: true,
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "support_event_receipts_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "support_event_receipts_endpoint_fk",
+      columns: [table.applicationId, table.endpointId],
+      foreignColumns: [
+        integrationConnectionEndpoints.applicationId,
+        integrationConnectionEndpoints.id,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "support_event_receipts_connection_fk",
+      columns: [table.applicationId, table.connectionId],
+      foreignColumns: [
+        integrationConnections.applicationId,
+        integrationConnections.id,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "support_event_receipts_evidence_fk",
+      columns: [table.applicationId, table.evidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+    unique("support_event_receipts_replay_unique").on(
+      table.applicationId,
+      table.provider,
+      table.replayFingerprintSha256,
+    ),
+    index("support_event_receipts_endpoint_idx").on(
+      table.applicationId,
+      table.endpointId,
+      table.receivedAt,
+      table.id,
+    ),
+    index("support_event_receipts_lifecycle_idx").on(
+      table.applicationId,
+      table.lifecycle,
+      table.receivedAt,
+    ),
+  ],
+);
+
 export const productFeedbackSubmissions = pgTable(
   "product_feedback_submissions",
   {
