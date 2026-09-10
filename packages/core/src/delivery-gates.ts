@@ -95,8 +95,9 @@ export function evaluateDeliveryGate(
   const reportDigest = canonicalSha256(report);
   const policyDigest = canonicalSha256(policy);
 
+  const baselineRequired = policy.baselineEvidenceId !== null;
   let baselineValid: DeliveryGateBaseline | null = null;
-  if (policy.baselineEvidenceId !== null) {
+  if (baselineRequired) {
     if (!baseline) {
       unclear(
         "baseline.missing",
@@ -208,7 +209,10 @@ export function evaluateDeliveryGate(
 
   const testsSource = sourcesByKind.get("tests");
   if (testsSource?.kind === "tests") {
-    if (testsSource.failed > 0 || testsSource.errored > 0) {
+    if (
+      policy.requiredSourceKinds.includes("tests") &&
+      (testsSource.failed > 0 || testsSource.errored > 0)
+    ) {
       fail(
         "tests.failures_present",
         "report.sources.tests",
@@ -235,20 +239,26 @@ export function evaluateDeliveryGate(
     lineCoverageBps = coverageBasisPoints(coverageSource.lines);
     branchCoverageBps = coverageBasisPoints(coverageSource.branches);
     if (policy.requiredSourceKinds.includes("coverage")) {
-      if (
-        lineCoverageBps === null ||
-        lineCoverageBps < policy.minLineCoverageBps
-      ) {
+      if (lineCoverageBps === null) {
+        unclear(
+          "coverage.no_data",
+          "report.sources.coverage.lines",
+          "Required coverage source reported zero total lines",
+        );
+      } else if (lineCoverageBps < policy.minLineCoverageBps) {
         fail(
           "coverage.line_below_minimum",
           "report.sources.coverage.lines",
           "Line coverage is below the required minimum",
         );
       }
-      if (
-        branchCoverageBps === null ||
-        branchCoverageBps < policy.minBranchCoverageBps
-      ) {
+      if (branchCoverageBps === null) {
+        unclear(
+          "coverage.no_data",
+          "report.sources.coverage.branches",
+          "Required coverage source reported zero total branches",
+        );
+      } else if (branchCoverageBps < policy.minBranchCoverageBps) {
         fail(
           "coverage.branch_below_minimum",
           "report.sources.coverage.branches",
@@ -267,6 +277,7 @@ export function evaluateDeliveryGate(
     allFindings.map((finding) => finding.fingerprint),
   );
 
+  const baselineUnusable = baselineRequired && !baselineValid;
   const newBySeverity = zeroSeverityCounts();
   let newCount = 0;
   let unchangedCount = 0;
@@ -284,7 +295,7 @@ export function evaluateDeliveryGate(
     for (const fingerprint of baselineFingerprints) {
       if (!currentFingerprints.has(fingerprint)) resolvedCount += 1;
     }
-  } else {
+  } else if (!baselineUnusable) {
     for (const finding of allFindings) {
       newCount += 1;
       newBySeverity[finding.severity] += 1;
@@ -331,6 +342,7 @@ export function evaluateDeliveryGate(
       }
     }
     for (const [index, artifact] of report.sourceArtifacts.entries()) {
+      if (artifact.format !== "sarif" && artifact.format !== "osv") continue;
       toolUsages.push({
         path: `report.sourceArtifacts[${String(index)}].tool`,
         tool: artifact.tool,
@@ -391,7 +403,6 @@ export function buildDeliveryGateEvidenceContent(input: {
   applicationId: ApplicationId;
   requestId: string;
   report: DeliveryGateReport;
-  policy: DeliveryGatePolicy;
   baseline: DeliveryGateBaseline | null;
   decision: DeliveryGateDecision;
 }): DeliveryGateEvidenceContent {
@@ -400,9 +411,17 @@ export function buildDeliveryGateEvidenceContent(input: {
     evaluatorVersion: DELIVERY_GATE_EVALUATOR_VERSION,
     applicationId: input.applicationId,
     requestId: input.requestId,
-    report: input.report,
-    policy: input.policy,
+    findingFingerprints: findingFingerprintsOf(input.report),
     baseline: input.baseline,
     decision: input.decision,
   };
+}
+
+function findingFingerprintsOf(report: DeliveryGateReport): string[] {
+  return report.sources
+    .filter(
+      (source) =>
+        source.kind === "static_analysis" || source.kind === "dependencies",
+    )
+    .flatMap((source) => source.findings.map((finding) => finding.fingerprint));
 }

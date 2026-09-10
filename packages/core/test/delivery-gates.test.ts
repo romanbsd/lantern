@@ -202,7 +202,7 @@ describe("evaluateDeliveryGate", () => {
         null,
         evaluatedAt,
       );
-      expect(decision.status).not.toBe("passed");
+      expect(decision.status).toBe("failed");
     }
 
     const staleDecision = evaluateDeliveryGate(
@@ -322,6 +322,134 @@ describe("evaluateDeliveryGate", () => {
     expect(
       mismatchedDigestDecision.issues.map((issue) => issue.code),
     ).toContain("baseline.digest_mismatch");
+  });
+
+  it("stays inconclusive rather than failed when a required baseline is missing, even with findings present", () => {
+    const decision = evaluateDeliveryGate(
+      report({
+        sources: [
+          ...report().sources,
+          {
+            kind: "static_analysis",
+            status: "passed",
+            tool: "semgrep",
+            toolVersion: "1.0.0",
+            findings: [finding({ severity: "high" })],
+            severityCounts: {
+              critical: 0,
+              high: 1,
+              medium: 0,
+              low: 0,
+              unknown: 0,
+            },
+          },
+        ],
+      }),
+      policy({
+        baselineEvidenceId: EvidenceIdSchema.parse(
+          "11111111-1111-4111-8111-111111111112",
+        ),
+        baselineContentSha256: "e".repeat(64),
+      }),
+      null,
+      evaluatedAt,
+    );
+    expect(decision.status).toBe("inconclusive");
+    expect(decision.issues.map((issue) => issue.code)).toContain(
+      "baseline.missing",
+    );
+    expect(decision.issues.map((issue) => issue.code)).not.toContain(
+      "finding.new_findings_exceed_limit",
+    );
+    expect(decision.findings).toEqual({ new: 0, resolved: 0, unchanged: 0 });
+  });
+
+  it("reports zero-total required coverage as inconclusive rather than a threshold failure", () => {
+    const decision = evaluateDeliveryGate(
+      report({
+        sources: [
+          ...report().sources,
+          {
+            kind: "coverage",
+            status: "passed",
+            lines: { covered: 0, total: 0 },
+            branches: { covered: 0, total: 0 },
+            functions: { covered: 0, total: 0 },
+            statements: { covered: 0, total: 0 },
+          },
+        ],
+      }),
+      policy({
+        requiredSourceKinds: ["tests", "coverage"],
+        minLineCoverageBps: 8_000,
+        minBranchCoverageBps: 8_000,
+      }),
+      null,
+      evaluatedAt,
+    );
+    expect(decision.lineCoverageBps).toBeNull();
+    expect(decision.branchCoverageBps).toBeNull();
+    expect(decision.status).toBe("inconclusive");
+    expect(decision.issues.map((issue) => issue.code)).toContain(
+      "coverage.no_data",
+    );
+    expect(decision.issues.map((issue) => issue.code)).not.toContain(
+      "coverage.line_below_minimum",
+    );
+    expect(decision.issues.map((issue) => issue.code)).not.toContain(
+      "coverage.branch_below_minimum",
+    );
+  });
+
+  it("does not block on test failures when tests is not a required source", () => {
+    const decision = evaluateDeliveryGate(
+      report({
+        sources: [
+          {
+            kind: "tests",
+            status: "passed",
+            passed: 5,
+            failed: 2,
+            skipped: 0,
+            errored: 0,
+            durationMs: 1_000,
+            suiteCount: 1,
+          },
+        ],
+      }),
+      policy({ requiredSourceKinds: [] }),
+      null,
+      evaluatedAt,
+    );
+    expect(decision.issues.map((issue) => issue.code)).not.toContain(
+      "tests.failures_present",
+    );
+    expect(decision.status).toBe("passed");
+  });
+
+  it("does not apply allowedTools to coverage_summary or test_summary source artifacts", () => {
+    const decision = evaluateDeliveryGate(
+      report({
+        sourceArtifacts: [
+          {
+            format: "coverage_summary",
+            tool: "some-unlisted-coverage-tool",
+            toolVersion: "1.0.0",
+            sha256: "a".repeat(64),
+            byteSize: 100,
+            evidenceId: null,
+          },
+        ],
+      }),
+      policy({
+        allowedTools: [{ tool: "semgrep", minVersion: null }],
+      }),
+      null,
+      evaluatedAt,
+    );
+    expect(decision.issues.map((issue) => issue.code)).not.toContain(
+      "tool.not_allowed",
+    );
   });
 
   it("fails outright on a non-passing required source when the policy maps it to failed", () => {

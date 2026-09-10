@@ -417,8 +417,12 @@ export const DeliveryGateEvidenceContentSchema = z
     evaluatorVersion: z.string().trim().min(1).max(50),
     applicationId: ApplicationIdSchema,
     requestId: z.uuid(),
-    report: DeliveryGateReportSchema,
-    policy: DeliveryGatePolicySchema,
+    // Bounded projection, not the full report/policy: those can carry up to
+    // hundreds of findings and would blow the stored evidence content size
+    // cap. reportDigest/policyDigest on the decision already prove what was
+    // evaluated; findingFingerprints is all a future evaluation needs to
+    // diff against this evidence as a baseline.
+    findingFingerprints: z.array(Sha256Schema).max(2_000),
     baseline: DeliveryGateBaselineSchema.nullable(),
     decision: DeliveryGateDecisionSchema,
   })

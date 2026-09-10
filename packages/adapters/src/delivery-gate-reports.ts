@@ -89,6 +89,12 @@ function normalizeRepoRelativePath(raw: unknown): string | null {
   if (typeof raw !== "string" || raw.trim().length === 0) return null;
   let value = raw.replace(/\\/g, "/");
   if (value.startsWith("file:///")) value = value.slice("file://".length);
+  // Reject any URI scheme (https:, s3:, file: with fewer slashes, etc.) and any
+  // userinfo/query/fragment component: these can carry credentials or tokens
+  // that must never be persisted into immutable evidence.
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) return null;
+  if (/^[^/]*:[^/]*@/.test(value)) return null;
+  if (value.includes("?") || value.includes("#")) return null;
   while (value.startsWith("./")) value = value.slice(2);
   if (value.startsWith("/") || /^[A-Za-z]:\//.test(value)) return null;
   const segments = value.split("/");
@@ -205,6 +211,8 @@ export function parseSarifReport(
   let toolName: string | null = null;
   let toolVersion: string | null = null;
   let anyExecutionFailed = false;
+  let globalFindingsCapHit = false;
+  const driverNames = new Set<string>();
   const findings: DeliveryGateFinding[] = [];
 
   for (const runRaw of runs) {
@@ -213,6 +221,7 @@ export function parseSarifReport(
     const driver = asRecord(asRecord(run.tool)?.driver);
     const name =
       typeof driver?.name === "string" ? driver.name.slice(0, 200) : null;
+    if (name) driverNames.add(name);
     if (name && !toolName) toolName = name;
     const version_ =
       typeof driver?.version === "string" ? driver.version.slice(0, 100) : null;
@@ -226,7 +235,10 @@ export function parseSarifReport(
       );
     }
     for (const resultRaw of resultsRaw.slice(0, MAX_SARIF_RESULTS_PER_RUN)) {
-      if (findings.length >= MAX_SARIF_FINDINGS) break;
+      if (findings.length >= MAX_SARIF_FINDINGS) {
+        globalFindingsCapHit = true;
+        break;
+      }
       const result = asRecord(resultRaw);
       if (!result) continue;
       const ruleId =
@@ -265,7 +277,20 @@ export function parseSarifReport(
         packageIdentity: null,
       });
     }
-    if (findings.length >= MAX_SARIF_FINDINGS) break;
+    if (findings.length >= MAX_SARIF_FINDINGS) {
+      globalFindingsCapHit = true;
+      break;
+    }
+  }
+  if (globalFindingsCapHit) {
+    warnings.push(
+      `unsupported_shape: truncated to ${String(MAX_SARIF_FINDINGS)} findings`,
+    );
+  }
+  if (driverNames.size > 1) {
+    warnings.push(
+      `unsupported_shape: multiple SARIF tool names across runs collapsed to ${String(toolName)}`,
+    );
   }
 
   const tool = (toolName ?? "unknown-tool").slice(0, 200);
@@ -354,9 +379,13 @@ export function parseOsvScannerReport(
     );
   }
   const findings: DeliveryGateFinding[] = [];
+  let globalFindingsCapHit = false;
 
   for (const resultRaw of resultsRaw.slice(0, MAX_OSV_RESULTS)) {
-    if (findings.length >= MAX_OSV_FINDINGS) break;
+    if (findings.length >= MAX_OSV_FINDINGS) {
+      globalFindingsCapHit = true;
+      break;
+    }
     const result = asRecord(resultRaw);
     if (!result) continue;
     const sourcePath = normalizeRepoRelativePath(asRecord(result.source)?.path);
@@ -365,7 +394,10 @@ export function parseOsvScannerReport(
       0,
       MAX_OSV_PACKAGES_PER_RESULT,
     )) {
-      if (findings.length >= MAX_OSV_FINDINGS) break;
+      if (findings.length >= MAX_OSV_FINDINGS) {
+        globalFindingsCapHit = true;
+        break;
+      }
       const packageEntry = asRecord(packageRaw);
       if (!packageEntry) continue;
       const packageInfo = asRecord(packageEntry.package);
@@ -390,7 +422,10 @@ export function parseOsvScannerReport(
         0,
         MAX_OSV_VULNERABILITIES_PER_PACKAGE,
       )) {
-        if (findings.length >= MAX_OSV_FINDINGS) break;
+        if (findings.length >= MAX_OSV_FINDINGS) {
+          globalFindingsCapHit = true;
+          break;
+        }
         const vulnerability = asRecord(vulnerabilityRaw);
         if (!vulnerability) continue;
         const advisoryId =
@@ -414,6 +449,11 @@ export function parseOsvScannerReport(
         });
       }
     }
+  }
+  if (globalFindingsCapHit) {
+    warnings.push(
+      `unsupported_shape: truncated to ${String(MAX_OSV_FINDINGS)} findings`,
+    );
   }
 
   const sortedFindings = sortFindings(findings);

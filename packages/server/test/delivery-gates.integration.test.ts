@@ -180,25 +180,31 @@ if (!databaseUrl) {
     expect(result.decision.status).toBe("passed");
 
     const evidenceRows = await sql`
-      SELECT source, content_sha256, sensitivity, confidence, content
+      SELECT source, content_sha256, sensitivity, confidence, content, provenance
         FROM evidence_records
        WHERE application_id = ${sporeId} AND id = ${result.evidenceId}
     `;
     expect(evidenceRows).toHaveLength(1);
-    expect(evidenceRows[0]?.source).toBe("engineering:delivery_gate");
-    expect(evidenceRows[0]?.sensitivity).toBe("internal");
-    expect(evidenceRows[0]?.confidence).toBe(1);
-    expect(evidenceRows[0]?.content.decision.status).toBe("passed");
+    const row = evidenceRows[0];
+    expect(row?.source).toBe("engineering:delivery_gate");
+    expect(row?.sensitivity).toBe("internal");
+    expect(row?.confidence).toBe(1);
+    expect(row?.content.decision.status).toBe("passed");
+    expect(row?.content.requestId).toBe(report().requestId);
+    expect(row?.content.applicationId).toBe(sporeId);
+    expect(row?.content_sha256).toBe(canonicalSha256(row?.content));
 
-    const provenance = evidenceRows[0]?.content_sha256;
-    expect(typeof provenance).toBe("string");
+    const provenance = row?.provenance as Array<{ contentSha256: string }>;
+    expect(provenance).toHaveLength(1);
+    expect(provenance[0]?.contentSha256).toBe(row?.content_sha256);
 
     const eventRows = await sql`
-      SELECT event_type FROM company_events
+      SELECT event_type, payload FROM company_events
        WHERE application_id = ${sporeId} AND aggregate_id = ${result.evidenceId}
     `;
     expect(eventRows).toHaveLength(1);
     expect(eventRows[0]?.event_type).toBe("evidence.recorded");
+    expect(eventRows[0]?.payload.contentSha256).toBe(row?.content_sha256);
 
     const scopedRead = await commands.getDeliveryGateEvaluation(
       sporeId,
@@ -262,6 +268,15 @@ if (!databaseUrl) {
     `;
     expect(evidenceRows).toHaveLength(1);
     expect(evidenceRows[0]?.request_id).toBe(requestId);
+
+    // The rejected second attempt must not have left a partial company event
+    // behind: evidence insert and event insert are one transaction, so a
+    // conflict on the evidence row rolls back the whole attempt.
+    const eventRows = await sql`
+      SELECT id FROM company_events
+       WHERE application_id = ${thirdAppId} AND aggregate_id = ${first.evidenceId}
+    `;
+    expect(eventRows).toHaveLength(1);
   });
 
   it("cannot hydrate a baseline recorded for another application", async () => {

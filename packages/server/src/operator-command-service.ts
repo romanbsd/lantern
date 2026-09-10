@@ -3350,12 +3350,10 @@ export class OperatorCommandService {
       const existingContent = DeliveryGateEvidenceContentSchema.parse(
         existing.content,
       );
-      const requestDigest = canonicalSha256({ report, policy });
-      const existingDigest = canonicalSha256({
-        report: existingContent.report,
-        policy: existingContent.policy,
-      });
-      if (requestDigest !== existingDigest) {
+      if (
+        canonicalSha256(report) !== existingContent.decision.reportDigest ||
+        canonicalSha256(policy) !== existingContent.decision.policyDigest
+      ) {
         throw new EvidenceIdempotencyConflictError(
           `Delivery gate evaluation ${evidenceId} already exists with different content`,
         );
@@ -3383,7 +3381,6 @@ export class OperatorCommandService {
       applicationId,
       requestId: report.requestId,
       report,
-      policy,
       baseline,
       decision,
     });
@@ -3419,7 +3416,36 @@ export class OperatorCommandService {
       expiresAt: null,
     });
 
-    const stored = await this.deliveryGateEvidence.record(evidence);
+    let stored: Evidence;
+    try {
+      stored = await this.deliveryGateEvidence.record(evidence);
+    } catch (error) {
+      if (!(error instanceof EvidenceIdempotencyConflictError)) throw error;
+      // A concurrent identical request may have stored non-deterministic
+      // fields (evaluatedAt) differently, so the store's content-digest
+      // idempotency guard would not match even though the decision is
+      // equivalent. Re-read and compare on the deterministic report/policy
+      // digests before surfacing the conflict.
+      const raced = await this.deliveryGateEvidence.get(
+        applicationId,
+        evidenceId,
+      );
+      const racedContent = raced
+        ? DeliveryGateEvidenceContentSchema.safeParse(raced.content)
+        : null;
+      if (
+        raced &&
+        racedContent?.success &&
+        racedContent.data.decision.reportDigest === decision.reportDigest &&
+        racedContent.data.decision.policyDigest === decision.policyDigest
+      ) {
+        return {
+          evidenceId: EvidenceIdSchema.parse(raced.id),
+          decision: racedContent.data.decision,
+        };
+      }
+      throw error;
+    }
 
     await this.audit({
       eventType: "engineering.delivery_gate.recorded",
@@ -3484,18 +3510,10 @@ export class OperatorCommandService {
       baselineEvidence.content,
     );
     if (!parsed.success) return null;
-    const findingFingerprints = parsed.data.report.sources
-      .filter(
-        (source) =>
-          source.kind === "static_analysis" || source.kind === "dependencies",
-      )
-      .flatMap((source) =>
-        source.findings.map((finding) => finding.fingerprint),
-      );
     return {
       evidenceId: EvidenceIdSchema.parse(baselineEvidence.id),
       contentSha256: baselineEvidence.contentSha256,
-      findingFingerprints,
+      findingFingerprints: parsed.data.findingFingerprints,
     };
   }
 }

@@ -123,6 +123,16 @@ describe("parseSarifReport", () => {
     expect(result.source.findings.every((f) => f.path === null)).toBe(true);
   });
 
+  it("rejects credential-bearing and scheme-prefixed URIs instead of reflecting them", () => {
+    const document = sarifDocument(["a", "a"]);
+    document.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri =
+      "https://user:s3cr3t@host.example/repo/file.ts";
+    document.runs[0].results[1].locations[0].physicalLocation.artifactLocation.uri =
+      "s3://bucket/key?token=abc";
+    const result = parseSarifReport(Buffer.from(JSON.stringify(document)));
+    expect(result.source.findings.every((f) => f.path === null)).toBe(true);
+  });
+
   it("truncates excessive results per run and emits a warning", () => {
     const manyResults = Array.from({ length: 1_500 }, (_, index) => ({
       ruleId: `rule-${String(index)}`,
@@ -225,6 +235,43 @@ describe("parseSarifReport", () => {
       ].sort(),
     );
   });
+
+  it("warns when multiple runs report different driver names instead of silently collapsing", () => {
+    const document = {
+      version: "2.1.0",
+      runs: [
+        {
+          tool: { driver: { name: "semgrep" } },
+          results: [{ ruleId: "r1", level: "warning", locations: [] }],
+        },
+        {
+          tool: { driver: { name: "codeql" } },
+          results: [{ ruleId: "r2", level: "warning", locations: [] }],
+        },
+      ],
+    };
+    const result = parseSarifReport(Buffer.from(JSON.stringify(document)));
+    expect(
+      result.warnings.some((w) => w.includes("multiple SARIF tool names")),
+    ).toBe(true);
+  });
+
+  it("warns when the global findings cap is reached across runs", () => {
+    const manyResults = Array.from({ length: 501 }, (_, index) => ({
+      ruleId: `rule-${String(index)}`,
+      level: "warning",
+      locations: [],
+    }));
+    const document = {
+      version: "2.1.0",
+      runs: [{ tool: { driver: { name: "semgrep" } }, results: manyResults }],
+    };
+    const result = parseSarifReport(Buffer.from(JSON.stringify(document)));
+    expect(result.source.findings).toHaveLength(500);
+    expect(
+      result.warnings.some((w) => w.includes("truncated to 500 findings")),
+    ).toBe(true);
+  });
 });
 
 describe("parseOsvScannerReport", () => {
@@ -263,6 +310,14 @@ describe("parseOsvScannerReport", () => {
     expect(result.source.findings[0]?.path).toBeNull();
   });
 
+  it("rejects credential-bearing and scheme-prefixed source paths", () => {
+    const document = osvDocument();
+    document.results[0].source.path =
+      "https://user:s3cr3t@host.example/repo/package-lock.json";
+    const result = parseOsvScannerReport(Buffer.from(JSON.stringify(document)));
+    expect(result.source.findings[0]?.path).toBeNull();
+  });
+
   it("truncates excessive results, skips non-object entries, and defaults missing package identity", () => {
     const manyResults = Array.from({ length: 51 }, () => ({
       source: { path: null },
@@ -297,6 +352,28 @@ describe("parseOsvScannerReport", () => {
     expect(result.source.findings.map((f) => f.severity)).toEqual(
       expect.arrayContaining(["medium", "unknown"]),
     );
+  });
+
+  it("warns when the global findings cap is reached across results", () => {
+    const manyVulnerabilities = Array.from({ length: 11 }, (_, index) => ({
+      id: `GHSA-${String(index)}`,
+    }));
+    const manyResults = Array.from({ length: 50 }, () => ({
+      source: { path: null },
+      packages: [
+        {
+          package: { name: "leftpad", version: "1.0.0", ecosystem: "npm" },
+          vulnerabilities: manyVulnerabilities,
+        },
+      ],
+    }));
+    const result = parseOsvScannerReport(
+      Buffer.from(JSON.stringify({ results: manyResults })),
+    );
+    expect(result.source.findings).toHaveLength(500);
+    expect(
+      result.warnings.some((w) => w.includes("truncated to 500 findings")),
+    ).toBe(true);
   });
 });
 
