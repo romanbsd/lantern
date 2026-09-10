@@ -989,6 +989,25 @@ describe("review hardening", () => {
     );
   });
 
+  it("flags adopting a schedule when the deliverable calendar has none", () => {
+    const input = fixture("generic_post");
+    const adopted = validateSocialExportPackage(
+      {
+        ...input,
+        scheduledAt: "2026-09-12T12:00:00.000Z",
+        context: {
+          ...input.context,
+          deliverable: {
+            ...input.context.deliverable,
+            scheduledAt: null,
+          },
+        },
+      },
+      packFor("generic_post"),
+    );
+    expect(codes(adopted.issues)).toContain("schedule_conflicts_with_calendar");
+  });
+
   it("forbids a destination field on copy-placed packs and secret-like UTM values", () => {
     const destination = {
       url: "https://spore.example/grow",
@@ -1114,5 +1133,143 @@ describe("review hardening", () => {
     expect(markdown).toContain("\\| pipe");
     expect(markdown).not.toContain("| Click *here*");
     expect(renderSocialExportMarkdown(stored)).toBe(markdown);
+  });
+
+  it("escapes free-form destination and UTM values in markdown list lines", () => {
+    const pack = packFor("linkedin_post");
+    const stored: SocialExportPackageRevision = {
+      packageId: "88888888-8888-4888-8888-888888888888",
+      applicationId,
+      revision: 1,
+      sha256: "b".repeat(64),
+      campaignId,
+      campaignRevision: 1,
+      deliverableId,
+      deliverableRevision: 1,
+      constraintPack: {
+        key: pack.key,
+        revision: pack.revision,
+        platform: pack.platform,
+        placement: pack.placement,
+      },
+      accountRef: "lantern-main",
+      locale: "en-US",
+      copy: "Calm copy.",
+      thread: [],
+      media: [],
+      destination: {
+        url: "https://spore.example/grow?note=a\n*b*",
+        canonicalUrl:
+          "https://spore.example/grow?note=a%0A%2Ab%2A&utm_source=x",
+        utm: {
+          source: "calm\n*star*",
+          medium: "post",
+          campaign: "first [grow]",
+          content: "hero (x)",
+          term: null,
+        },
+      },
+      scheduledAt: null,
+      checklist: [],
+      sourceEvidenceIds: [],
+      createdBy: "operator-1",
+      createdAt: "2026-09-09T10:00:00.000Z",
+    };
+    const markdown = renderSocialExportMarkdown(stored);
+    expect(markdown).toContain("- UTM source: calm \\*star\\*");
+    expect(markdown).toContain("- UTM campaign: first \\[grow\\]");
+    expect(markdown).toContain("- UTM content: hero \\(x\\)");
+    expect(markdown).not.toContain("- UTM source: calm\n");
+    expect(renderSocialExportMarkdown(stored)).toBe(markdown);
+  });
+
+  it("escapes backticks in free-form destination and checklist cells", () => {
+    const pack = packFor("linkedin_post");
+    const stored: SocialExportPackageRevision = {
+      packageId: "88888888-8888-4888-8888-888888888888",
+      applicationId,
+      revision: 1,
+      sha256: "c".repeat(64),
+      campaignId,
+      campaignRevision: 1,
+      deliverableId,
+      deliverableRevision: 1,
+      constraintPack: {
+        key: pack.key,
+        revision: pack.revision,
+        platform: pack.platform,
+        placement: pack.placement,
+      },
+      accountRef: "lantern-main",
+      locale: "en-US",
+      copy: "Calm copy.",
+      thread: [],
+      media: [],
+      destination: {
+        url: "https://spore.example/grow",
+        canonicalUrl: "https://spore.example/grow?utm_source=calm",
+        utm: {
+          source: "calm",
+          medium: "post",
+          campaign: "first",
+          content: "with `tick`",
+          term: null,
+        },
+      },
+      scheduledAt: null,
+      checklist: [
+        {
+          key: "claims_substantiated",
+          state: "waived",
+          reason: "accepted `tick` proof",
+        },
+      ],
+      sourceEvidenceIds: [],
+      createdBy: "operator-1",
+      createdAt: "2026-09-09T10:00:00.000Z",
+    };
+    const markdown = renderSocialExportMarkdown(stored);
+    expect(markdown).toContain("- UTM content: with \\`tick\\`");
+    expect(markdown).toContain("waived: accepted \\`tick\\` proof");
+    expect(markdown).not.toContain("- UTM content: with `tick`");
+    expect(renderSocialExportMarkdown(stored)).toBe(markdown);
+  });
+
+  it("flags calendar conflicts even when the request omits scheduling", () => {
+    const omitted = validateSocialExportPackage(
+      {
+        ...fixture("generic_post"),
+        scheduledAt: null,
+        context: {
+          ...contextFor(),
+          deliverable: {
+            ...contextFor().deliverable,
+            scheduledAt: "2026-09-12T12:00:00.000Z",
+          },
+        },
+      },
+      packFor("generic_post"),
+    );
+    expect(codes(omitted.issues)).toContain("schedule_conflicts_with_calendar");
+  });
+
+  it("compares calendar schedules by instant, not by string shape", () => {
+    const equivalent = validateSocialExportPackage(
+      {
+        ...fixture("generic_post"),
+        scheduledAt: "2026-09-12T12:00:00.000Z",
+        context: {
+          ...contextFor(),
+          deliverable: {
+            ...contextFor().deliverable,
+            scheduledAt: "2026-09-12T07:00:00-05:00",
+          },
+        },
+      },
+      packFor("generic_post"),
+    );
+    expect(codes(equivalent.issues)).not.toContain(
+      "schedule_conflicts_with_calendar",
+    );
   });
 });
