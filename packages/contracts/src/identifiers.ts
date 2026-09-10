@@ -73,6 +73,18 @@ export type IntegrationConnectionId = z.infer<
   typeof IntegrationConnectionIdSchema
 >;
 
+export const IntegrationConnectionEndpointIdSchema = z
+  .uuid()
+  .brand<"IntegrationConnectionEndpointId">();
+export type IntegrationConnectionEndpointId = z.infer<
+  typeof IntegrationConnectionEndpointIdSchema
+>;
+
+export const SupportEventReceiptIdSchema = z
+  .uuid()
+  .brand<"SupportEventReceiptId">();
+export type SupportEventReceiptId = z.infer<typeof SupportEventReceiptIdSchema>;
+
 export const IdempotencyKeySchema = z
   .string()
   .min(16)

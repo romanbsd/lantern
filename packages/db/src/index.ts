@@ -32,4 +32,5 @@ export * from "./run-store.js";
 export * from "./schedule-store.js";
 export * from "./social-export-store.js";
 export * from "./store-listing-store.js";
+export * from "./support-event-store.js";
 export * from "./schema.js";
