@@ -1339,10 +1339,11 @@ Lantern intent. Screenshots and binary release orchestration remain separate.
 
 ### M08-S03 — Release artifact orchestration
 
-Status: **M08-S03b implemented and PostgreSQL-tested; provider submission and
-rollout execution remain pending**. Lantern now registers externally built IPA/AAB
-artifacts against exactly one application and release campaign with platform,
-version, build, HTTPS URL, checksum, byte size, CI run, source commit, workflow,
+Status: **M08-S03c implemented and dependency-tested; Lantern provider
+submission and rollout execution remain pending**. Lantern now registers
+externally built IPA/AAB artifacts against exactly one application and release
+campaign with platform, version, build, HTTPS URL, checksum, byte size, CI run,
+source commit, workflow,
 and ref provenance. Registration is idempotent and remains `unverified` until a
 separate optimistic-concurrency operation hydrates application-scoped immutable
 artifact-attestation and test-result evidence. Lantern derives the observed
@@ -1358,6 +1359,20 @@ deliverables. Payload shows those blockers beside each artifact. This slice does
 not build/download binaries, submit releases, or claim CI attestation is
 independent byte-storage verification. It deliberately creates no approvable
 action until the corresponding provider executor and reconciliation path exist.
+
+M08-S03c closes the provider-runtime prerequisite in the owned
+`vendor/mcp-factory` submodule. Google Discovery media methods are now generated
+instead of skipped, including `edits_bundles_upload`. The generic runtime
+streams a relative `mediaFile` only from an explicitly configured
+`MCP_FACTORY_MEDIA_ROOT`, canonicalizes the root and file, rejects traversal,
+symlink escape, non-files, oversize content, and unsupported MIME types, and
+keeps media bytes out of MCP JSON and process memory. The generated Google Play
+surface is now 170 low-level methods plus four high-level reports. This is not
+yet a Lantern release submission: the next slice must materialize and
+independently hash the approved artifact into an isolated media root, bind the
+upload/track/rollout request to an exact action digest, revalidate readiness and
+authority in the worker, and reconcile ambiguous provider outcomes before the
+dashboard exposes approval.
 
 Build: register platform/version/build/checksum/URL/CI provenance/test evidence;
 validate without building binaries in Lantern; coordinate release notes, store

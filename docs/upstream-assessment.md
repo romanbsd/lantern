@@ -72,7 +72,7 @@ pending.
 
 - Source: in-house `https://github.com/romanbsd/mcp_factory`, vendored as the
   `vendor/mcp-factory` submodule at
-  `30a8a05a0d9b025da35152beee3ebfdc3d927779`; `google-play-mcp` package version
+  `3d5c0e582df6854fdd2d8f7babe342fffbbc0a18`; `google-play-mcp` package version
   `0.1.0`. The repository has no license file because it is owned in-house; do
   not redistribute it as third-party licensed code without an explicit license
   decision.

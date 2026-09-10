@@ -1136,10 +1136,20 @@ not-yet-published files produce no observations and never synthetic zeros.
 
 ### Google Play MCP boundary
 
+The owned generator models Google's ten binary media operations, including AAB
+upload, as filesystem-backed streaming tools. Media tools are disabled unless
+the caller supplies an explicit `MCP_FACTORY_MEDIA_ROOT`; the runtime accepts
+only relative paths below that canonical root and enforces provider size and
+MIME constraints. Credentials must live outside the media root. This transport
+is an actuator primitive, not upload authority: Lantern still has to bind an
+exact artifact and track request to an approval, independently verify staged
+bytes, and reconcile the provider edit before it may call the tool.
+
 The in-house Google Play MCP exposes the public API methods over stdio. Lantern
-now uses it for textual listing snapshots; ASO enrichment and store mutations
-remain future work. Lantern does not copy provider schemas into the company
-model and does not equate server-wide method availability with authority.
+now uses it for textual listing snapshots and approval-gated metadata
+publication; release submission remains pending. Lantern does not copy provider
+schemas into the company model and does not equate server-wide method
+availability with authority.
 
 The implemented read path is asynchronous; the HTTP process only validates and
 queues the run. The worker process spawns the MCP child and owns provider I/O.

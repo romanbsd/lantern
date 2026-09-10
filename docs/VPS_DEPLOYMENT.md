@@ -237,7 +237,7 @@ LANTERN_TOOLS_DIR=/opt/lantern/tools ./scripts/build-google-play-mcp.sh
 ```
 
 Set `LANTERN_GOOGLE_PLAY_MCP_COMMAND=/opt/lantern/tools/google-play-mcp` and
-`LANTERN_GOOGLE_PLAY_MCP_MANIFEST_REVISION=mcp-factory-google-play@30a8a05a0d9b025da35152beee3ebfdc3d927779`
+`LANTERN_GOOGLE_PLAY_MCP_MANIFEST_REVISION=mcp-factory-google-play@3d5c0e582df6854fdd2d8f7babe342fffbbc0a18`
 
 Build the credential-free public Apple market sensor from its pinned submodule:
 
