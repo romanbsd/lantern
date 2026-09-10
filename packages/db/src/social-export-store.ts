@@ -20,6 +20,7 @@ import {
   type SocialManualPublicationRequest,
 } from "@lantern/contracts";
 import {
+  isSecretLike,
   resolveSocialDestination,
   socialConstraintPack,
   socialExportPackageSha256,
@@ -245,6 +246,7 @@ export class PostgresSocialExportStore implements SocialExportStore {
   ): Promise<SocialExportPackageRevision> {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
     const request = SocialExportPackageRequestSchema.parse(rawRequest);
+    normalizeLineEndings(request);
     const pack = socialConstraintPack(
       request.constraintPack.key,
       request.constraintPack.revision,
@@ -509,6 +511,7 @@ export class PostgresSocialExportStore implements SocialExportStore {
         ) review_counts ON true
        WHERE ar.application_id = ${applicationId}
          AND ar.id = ANY(${revisionIds}::uuid[])
+       FOR UPDATE OF ar, a
     `;
     return rows.map((row) => {
       const requiredReviewers =
@@ -539,6 +542,15 @@ export class PostgresSocialExportStore implements SocialExportStore {
   ): Promise<SocialManualPublication> {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
     const request = SocialManualPublicationRequestSchema.parse(rawRequest);
+    if (request.remotePostId !== null && isSecretLike(request.remotePostId)) {
+      throw new SocialExportValidationError([
+        {
+          code: "remote_post_id_secret_shaped",
+          path: ["remotePostId"],
+          message: "Remote post ID must not look like a credential",
+        },
+      ]);
+    }
     const requestSha256 = canonicalSha256({ packageId, revision, ...request });
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
@@ -556,6 +568,7 @@ export class PostgresSocialExportStore implements SocialExportStore {
         return mapPublication(repeated[0]);
       }
 
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`social-export-package:${applicationId}:${packageId}:${String(revision)}`}, 0))`;
       const archived = await tx<PublicationRow[]>`
         SELECT * FROM social_manual_publications
          WHERE application_id = ${applicationId}
@@ -683,6 +696,22 @@ export class PostgresSocialExportStore implements SocialExportStore {
 
 function parseConfiguration(value: unknown): ApplicationConfiguration {
   return ApplicationConfigurationSchema.parse(value);
+}
+
+/**
+ * Normalize operator-supplied copy to LF before the request digest is
+ * computed, so identical content with different line endings packages once.
+ */
+function normalizeLineEndings(request: SocialExportPackageRequest): void {
+  request.copy = request.copy.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  for (const item of request.thread) {
+    item.text = item.text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  }
+  for (const item of request.media) {
+    if (item.altText !== null) {
+      item.altText = item.altText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    }
+  }
 }
 
 function supportedLocales(

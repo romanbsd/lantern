@@ -9,6 +9,7 @@ import {
 import { canonicalSha256 } from "@lantern/core";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PostgresAssetApprovalStore } from "../src/asset-approval-store.js";
 import { PostgresAssetReviewStore } from "../src/asset-review-store.js";
 import {
   PostgresSocialExportStore,
@@ -65,6 +66,7 @@ if (!databaseUrl) {
   let store: PostgresSocialExportStore;
   let reviewStore: PostgresAssetReviewStore;
   const revisionIds = new Map<string, string>();
+  const approvalIds = new Map<string, string>();
 
   beforeAll(async () => {
     const setup = postgres(databaseUrl, { max: 1, prepare: false });
@@ -203,8 +205,12 @@ if (!databaseUrl) {
         VALUES (${appId}, ${assetKey}, ${expId}, ${status}, 'social', 'post',
                 'Approved asset', 'Calm copy', 'Grow now', ${risk},
                 ${contentHash}, 'author-1')`;
-      await setup`INSERT INTO approvals (application_id, id, asset_id)
-        VALUES (${appId}, ${randomUUID()}, ${assetKey})`;
+      const approvalIdsInserted = await setup<Array<{ id: string }>>`
+        INSERT INTO approvals (application_id, id, asset_id)
+        VALUES (${appId}, ${randomUUID()}, ${assetKey})
+        RETURNING id::text AS id
+      `;
+      approvalIds.set(assetKey, approvalIdsInserted[0].id);
     }
     for (const [appId, id, marker] of [
       [applicationId, evidenceId, "spore"],
@@ -227,6 +233,7 @@ if (!databaseUrl) {
     });
     store = new PostgresSocialExportStore(sql);
     reviewStore = new PostgresAssetReviewStore(sql);
+    const approvalStore = new PostgresAssetApprovalStore(sql);
     for (const [appId, assetKey, contentHash, reviewerId, requestId] of [
       [
         applicationId,
@@ -270,6 +277,23 @@ if (!databaseUrl) {
       const found = rows[0];
       if (!found) throw new Error("seeded review created no asset revision");
       revisionIds.set(assetKey, found.id);
+    }
+    // Resolve the reviewed assets' approvals through the production path so
+    // the create gate can accept them; the unreviewed asset stays pending.
+    for (const [appId, assetKey] of [
+      [applicationId, assetId],
+      [otherApplicationId, otherAssetId],
+      [thirdApplicationId, thirdAssetId],
+    ] as const) {
+      const approvalId = approvalIds.get(assetKey);
+      if (!approvalId) throw new Error(`no approval seeded for ${assetKey}`);
+      await approvalStore.resolve(
+        appId,
+        approvalId,
+        "approved",
+        "reviewer-1",
+        "Fixture approval",
+      );
     }
     await sql`
       INSERT INTO asset_revisions
@@ -753,6 +777,99 @@ if (!databaseUrl) {
         "operator-1",
       ),
     ).rejects.toBeInstanceOf(SocialExportNotFoundError);
+  });
+
+  it("rejects secret-shaped remote post IDs before any persistence", async () => {
+    const created = await store.create(
+      applicationId,
+      packageRequest(),
+      "operator-1",
+    );
+    await expect(
+      store.archiveManualPublication(
+        applicationId,
+        created.packageId,
+        created.revision,
+        SocialManualPublicationRequestSchema.parse({
+          requestId: randomUUID(),
+          packageSha256: created.sha256,
+          remoteUrl: "https://x.com/spore/status/secret",
+          publishedAt: "2026-09-09T12:00:00.000Z",
+          remotePostId: "ghp_0123456789abcdefghijklmnopqrstuvwxyz",
+        }),
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(SocialExportValidationError);
+    expect(
+      await store.getManualPublication(
+        applicationId,
+        created.packageId,
+        created.revision,
+      ),
+    ).toBeNull();
+  });
+
+  it("serializes concurrent archive attempts under the revision lock", async () => {
+    const created = await store.create(
+      applicationId,
+      packageRequest(),
+      "operator-1",
+    );
+    const evidenceBefore = await sql<Array<{ id: string }>>`
+      SELECT id::text AS id FROM evidence_records
+       WHERE application_id = ${applicationId}
+         AND source = 'social:manual_publication'
+    `;
+    const attempts = await Promise.allSettled([
+      store.archiveManualPublication(
+        applicationId,
+        created.packageId,
+        created.revision,
+        SocialManualPublicationRequestSchema.parse({
+          requestId: randomUUID(),
+          packageSha256: created.sha256,
+          remoteUrl: "https://x.com/spore/status/4242",
+          publishedAt: "2026-09-09T12:00:00.000Z",
+          remotePostId: "4242",
+        }),
+        "operator-1",
+      ),
+      store.archiveManualPublication(
+        applicationId,
+        created.packageId,
+        created.revision,
+        SocialManualPublicationRequestSchema.parse({
+          requestId: randomUUID(),
+          packageSha256: created.sha256,
+          remoteUrl: "https://x.com/spore/status/4242",
+          publishedAt: "2026-09-09T12:00:00.000Z",
+          remotePostId: "4242",
+        }),
+        "operator-1",
+      ),
+    ]);
+    const fulfilled = attempts.filter(
+      (outcome) => outcome.status === "fulfilled",
+    );
+    const rejected = attempts.filter(
+      (outcome): outcome is PromiseRejectedResult =>
+        outcome.status === "rejected",
+    );
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]!.reason).toBeInstanceOf(SocialExportConflictError);
+    const archivedRows = await sql<Array<{ id: string }>>`
+      SELECT id::text AS id FROM social_manual_publications
+       WHERE application_id = ${applicationId}
+         AND package_id = ${created.packageId} AND revision = ${created.revision}
+    `;
+    expect(archivedRows).toHaveLength(1);
+    const evidenceAfter = await sql<Array<{ id: string }>>`
+      SELECT id::text AS id FROM evidence_records
+       WHERE application_id = ${applicationId}
+         AND source = 'social:manual_publication'
+    `;
+    expect(evidenceAfter.length - evidenceBefore.length).toBe(1);
   });
 
   it("keeps earlier revisions byte-identical after an edit", async () => {
