@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   PostgresApplicationStore,
   PostgresEvidenceStore,
@@ -149,7 +149,10 @@ if (!databaseUrl) {
       undefined,
       undefined,
       undefined,
-      { record: evidence.record.bind(evidence) },
+      {
+        record: evidence.record.bind(evidence),
+        get: evidence.get.bind(evidence),
+      },
     );
   });
 
@@ -221,6 +224,45 @@ if (!databaseUrl) {
     expect(evidenceRows).toHaveLength(1);
   });
 
+  it("returns the original decision on retry even when elapsed time would flip readiness on recompute", async () => {
+    const connectionId = await createConnection({
+      enabled: true,
+      capabilities: ["lifecycle.engagement.dry_run"],
+    });
+    const request = {
+      idempotencyKey: "idem-stale-retry-0001",
+      journey: {
+        ...journey(connectionId),
+        frequencyCap: { max: 3, windowHours: 1 },
+      },
+      dryRun: dryRun(),
+    };
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-09-09T00:30:00.000Z"));
+      const first = await commands.evaluateLifecycleAudienceDryRun(
+        applicationId,
+        request,
+        "operator-1",
+      );
+      expect(first.decision.ready).toBe(true);
+
+      vi.setSystemTime(new Date("2026-09-10T00:00:00.000Z"));
+      const second = await commands.evaluateLifecycleAudienceDryRun(
+        applicationId,
+        request,
+        "operator-1",
+      );
+
+      expect(second.evidenceId).toBe(first.evidenceId);
+      expect(second.decision).toEqual(first.decision);
+      expect(second.decision.ready).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("conflicts when the same idempotency key is reused with different content", async () => {
     const connectionId = await createConnection({
       enabled: true,
@@ -265,6 +307,71 @@ if (!databaseUrl) {
 
     expect(result.evidenceId).toBeNull();
     expect(result.decision.ready).toBe(false);
+    const evidenceRows = await sql`
+      SELECT id FROM evidence_records
+       WHERE application_id = ${applicationId}
+         AND content->>'connectionId' = ${connectionId}
+    `;
+    expect(evidenceRows).toHaveLength(0);
+  });
+
+  it("blocks a connection missing the lifecycle engagement capability without persisting evidence", async () => {
+    const connectionId = await createConnection({
+      enabled: true,
+      capabilities: ["some-other-capability"],
+    });
+
+    const result = await commands.evaluateLifecycleAudienceDryRun(
+      applicationId,
+      {
+        idempotencyKey: "idem-nocap-00000001",
+        journey: journey(connectionId),
+        dryRun: dryRun(),
+      },
+      "operator-1",
+    );
+
+    expect(result.evidenceId).toBeNull();
+    expect(result.decision.ready).toBe(false);
+    expect(result.decision.issues.map((issue) => issue.code)).toContain(
+      "connection.capability_missing",
+    );
+    const evidenceRows = await sql`
+      SELECT id FROM evidence_records
+       WHERE application_id = ${applicationId}
+         AND content->>'connectionId' = ${connectionId}
+    `;
+    expect(evidenceRows).toHaveLength(0);
+  });
+
+  it("blocks an under-scoped connection without persisting evidence", async () => {
+    const connectionId = await createConnection({
+      enabled: true,
+      capabilities: ["lifecycle.engagement.dry_run"],
+    });
+    const store = new PostgresIntegrationConnectionStore(sql);
+    await store.recordHealth(applicationId, connectionId, {
+      status: "under_scoped",
+      code: "missing_scope",
+      message: "Connection lacks required scope",
+      retryAt: null,
+    });
+
+    const result = await commands.evaluateLifecycleAudienceDryRun(
+      applicationId,
+      {
+        idempotencyKey: "idem-underscoped-001",
+        journey: journey(connectionId),
+        dryRun: dryRun(),
+      },
+      "operator-1",
+    );
+
+    expect(result.evidenceId).toBeNull();
+    expect(result.decision.ready).toBe(false);
+    expect(result.decision.issues.map((issue) => issue.code)).toContain(
+      "connection.under_scoped",
+    );
     const evidenceRows = await sql`
       SELECT id FROM evidence_records
        WHERE application_id = ${applicationId}

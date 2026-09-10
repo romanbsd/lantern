@@ -141,6 +141,7 @@ import {
   type ProductFeedbackSubmissionInput,
   type ProductFeedbackTriageInput,
   LifecycleAudienceDryRunRequestSchema,
+  LifecycleAudienceDryRunEvidenceContentSchema,
   type LifecycleAudienceDryRunRequest,
   type LifecycleAudienceDryRunResult,
   type LifecycleDryRunIssue,
@@ -167,6 +168,7 @@ import {
   canonicalSha256,
   type StoreListingStore,
   deriveIdempotentEvidenceId,
+  EvidenceIdempotencyConflictError,
   type PostgresEvidenceStore,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
@@ -260,7 +262,7 @@ export class OperatorCommandService {
     >,
     private readonly lifecycleEngagementEvidence?: Pick<
       PostgresEvidenceStore,
-      "record"
+      "record" | "get"
     >,
   ) {}
 
@@ -2626,6 +2628,33 @@ export class OperatorCommandService {
       );
     }
 
+    const evidenceId = deriveIdempotentEvidenceId(
+      applicationId,
+      request.idempotencyKey,
+    );
+    const existing = await this.lifecycleEngagementEvidence.get(
+      applicationId,
+      evidenceId,
+    );
+    if (existing) {
+      const existingContent =
+        LifecycleAudienceDryRunEvidenceContentSchema.parse(existing.content);
+      const requestDigest = canonicalSha256({
+        journey: request.journey,
+        dryRun: request.dryRun,
+      });
+      const existingDigest = canonicalSha256({
+        journey: existingContent.journey,
+        dryRun: existingContent.dryRun,
+      });
+      if (requestDigest !== existingDigest) {
+        throw new EvidenceIdempotencyConflictError(
+          `Lifecycle audience dry run ${evidenceId} already exists with different content`,
+        );
+      }
+      return { evidenceId: existing.id, decision: existingContent.decision };
+    }
+
     const evaluatedAt = new Date().toISOString();
     const baseDecision = evaluateLifecycleDryRun(
       request.journey,
@@ -2648,11 +2677,19 @@ export class OperatorCommandService {
           "Integration connection lacks the lifecycle engagement capability",
       });
     }
+    if (connection.health.status === "under_scoped") {
+      issues.push({
+        code: "connection.under_scoped",
+        path: "journey.connectionId",
+        message: "Integration connection is under-scoped",
+      });
+    }
     const decision = finalizeLifecycleDryRunDecision(request.dryRun, issues);
 
     const connectionUsable =
       connection.enabled &&
-      connection.capabilities.includes(lifecycleEngagementCapability);
+      connection.capabilities.includes(lifecycleEngagementCapability) &&
+      connection.health.status !== "under_scoped";
     if (!connectionUsable) {
       await this.audit({
         eventType: "lifecycle.audience_dry_run.blocked",
@@ -2679,10 +2716,6 @@ export class OperatorCommandService {
       decision,
     });
     const contentSha256 = canonicalSha256(content);
-    const evidenceId = deriveIdempotentEvidenceId(
-      applicationId,
-      request.idempotencyKey,
-    );
     const now = new Date().toISOString();
     const evidence = parseCompanyDefinition<Evidence>("Evidence", {
       id: evidenceId,
