@@ -72,11 +72,11 @@ const LifecycleLocalePolicySchema = z
 
 const LifecycleFrequencyCapSchema = z
   .object({
-    max: z.number().int().nonnegative().max(100_000),
+    max: z.number().int().positive().max(100_000),
     windowHours: z
       .number()
       .int()
-      .nonnegative()
+      .positive()
       .max(24 * 180),
   })
   .strict();
