@@ -11,20 +11,27 @@ import {
 import { OperatorCampaigns } from "../src/components/OperatorCampaigns.js";
 import CampaignsPage from "../src/app/(operator)/applications/[applicationId]/campaigns/page.js";
 
-const { applicationCampaigns, requireOperatorUser, notFound } = vi.hoisted(
-  () => ({
-    applicationCampaigns: vi.fn(),
-    requireOperatorUser: vi.fn(),
-    notFound: vi.fn(() => {
-      throw new Error("NEXT_NOT_FOUND");
-    }),
+const {
+  applicationCampaigns,
+  applicationSetup,
+  requireOperatorUser,
+  notFound,
+} = vi.hoisted(() => ({
+  applicationCampaigns: vi.fn(),
+  applicationSetup: vi.fn(),
+  requireOperatorUser: vi.fn(),
+  notFound: vi.fn(() => {
+    throw new Error("NEXT_NOT_FOUND");
   }),
-);
+}));
 
-vi.mock("next/navigation", () => ({ notFound }));
+vi.mock("next/navigation", () => ({
+  notFound,
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
-  getLanternDashboardStore: () => ({ applicationCampaigns }),
+  getLanternDashboardStore: () => ({ applicationCampaigns, applicationSetup }),
 }));
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
@@ -195,6 +202,8 @@ const populatedCampaigns: ApplicationCampaigns = {
 describe("OperatorCampaigns", () => {
   beforeEach(() => {
     applicationCampaigns.mockReset();
+    applicationSetup.mockReset();
+    applicationSetup.mockResolvedValue(null);
     requireOperatorUser.mockReset();
     notFound.mockClear();
   });
@@ -259,6 +268,25 @@ describe("OperatorCampaigns", () => {
     expect(html).toContain("Promotion: blocked");
     expect(html).toContain("social deliverable Launch post is not scheduled");
     expect(html).toContain("submittable");
+  });
+
+  it("exposes approval staging only for a ready Google artifact and healthy connection", () => {
+    const current = populatedCampaigns.releaseReadiness[0]!;
+    const html = renderToStaticMarkup(
+      <OperatorCampaigns
+        googlePlayConnectionId="33333333-3333-4333-8333-333333333333"
+        workspace={{
+          ...populatedCampaigns,
+          releaseReadiness: [
+            { ...current, submission: { ready: true, issues: [] } },
+          ],
+        }}
+      />,
+    );
+    expect(html).toContain("Stage draft internal release");
+    expect(html).toContain(
+      'data-action="stage-google-play-release-submission"',
+    );
   });
 
   it("fails visibly when an artifact lacks a readiness projection", () => {

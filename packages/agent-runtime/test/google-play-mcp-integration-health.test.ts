@@ -1,12 +1,15 @@
 import type { IntegrationConnection } from "@lantern/company-model";
 import {
   googlePlayEditCommitScope,
+  googlePlayBundleUploadScope,
   googlePlayListingCollectionCapability,
   googlePlayListingPublicationCapability,
   googlePlayListingWriteScope,
   googlePlayMcpAdapterRevision,
   googlePlayMcpProvider,
   googlePlayPublisherScope,
+  googlePlayReleaseSubmissionCapability,
+  googlePlayTrackWriteScope,
 } from "@lantern/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { createGooglePlayMcpIntegrationHealthChecker } from "../src/integration-health.js";
@@ -87,6 +90,31 @@ describe("Google Play MCP health policy", () => {
           grantedScopes: [
             googlePlayPublisherScope,
             googlePlayListingWriteScope,
+          ],
+        },
+        applicationId,
+      ),
+    ).rejects.toMatchObject({ kind: "authorization_scope" });
+  });
+
+  it("requires bundle, track, and commit grants for release submission", async () => {
+    const releaseConnection = {
+      ...connection,
+      capabilities: [googlePlayReleaseSubmissionCapability],
+    };
+    await expect(
+      checker()(releaseConnection, applicationId),
+    ).rejects.toMatchObject({
+      kind: "authorization_scope",
+    });
+    await expect(
+      checker()(
+        {
+          ...releaseConnection,
+          grantedScopes: [
+            googlePlayPublisherScope,
+            googlePlayBundleUploadScope,
+            googlePlayTrackWriteScope,
           ],
         },
         applicationId,

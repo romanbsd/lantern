@@ -12,11 +12,14 @@ import {
   getDefaultEnvironment,
 } from "@modelcontextprotocol/client/stdio";
 import {
+  GooglePlayReleaseSubmissionResultSchema,
   GooglePlayPublicationResultSchema,
   StoreListingContentSchema,
   googlePlayMcpAdapterRevision,
   googlePlayMcpPublicationMethods,
+  googlePlayMcpReleaseSubmissionMethods,
   googlePlayMcpReadSessionMethods,
+  type GooglePlayReleaseSubmissionResult,
   type GooglePlayPublicationResult,
   type StoreListingContent,
   type StoreListingLocalization,
@@ -46,6 +49,31 @@ const ListingSchema = z
   .loose();
 const ListingsResultSchema = z
   .object({ listings: ListingSchema.array().min(1).max(200) })
+  .loose();
+const BundleSchema = z
+  .object({
+    versionCode: z.number().int().positive(),
+    sha256: z.string().optional(),
+  })
+  .loose();
+const BundlesResultSchema = z
+  .object({ bundles: BundleSchema.array().default([]) })
+  .loose();
+const TrackResultSchema = z
+  .object({
+    track: z.string().optional(),
+    releases: z
+      .array(
+        z
+          .object({
+            name: z.string().optional(),
+            status: z.string(),
+            versionCodes: z.array(z.string()).default([]),
+          })
+          .loose(),
+      )
+      .default([]),
+  })
   .loose();
 
 export type GooglePlayMcpListing = {
@@ -277,6 +305,139 @@ export class GooglePlayMcpListingCollector {
     }
   }
 
+  async submitBundle(input: {
+    packageName: string;
+    mediaFile: string;
+    artifactId: string;
+    artifactSha256: string;
+    artifactByteSize: number;
+    track: string;
+    releaseName: string;
+  }): Promise<GooglePlayReleaseSubmissionResult> {
+    await this.assertRequiredMethods(googlePlayMcpReleaseSubmissionMethods);
+    const editId = await this.insertEdit(input.packageName);
+    let commitDispatched = false;
+    try {
+      const uploaded = BundleSchema.parse(
+        await this.invoker.callTool("edits_bundles_upload", {
+          packageName: input.packageName,
+          editId,
+          mediaFile: input.mediaFile,
+        }),
+      );
+      const versionCode = uploaded.versionCode;
+      const currentTrack = TrackResultSchema.parse(
+        await this.invoker.callTool("edits_tracks_get", {
+          packageName: input.packageName,
+          editId,
+          track: input.track,
+        }),
+      );
+      if (
+        currentTrack.releases.some((release) =>
+          release.versionCodes.includes(String(versionCode)),
+        )
+      ) {
+        throw new GooglePlayMcpError(
+          "Uploaded version code already exists on the target track",
+          "contract",
+          false,
+        );
+      }
+      await this.invoker.callTool("edits_tracks_update", {
+        packageName: input.packageName,
+        editId,
+        track: input.track,
+        body: {
+          track: input.track,
+          releases: [
+            ...currentTrack.releases,
+            {
+              name: input.releaseName,
+              status: "draft",
+              versionCodes: [String(versionCode)],
+            },
+          ],
+        },
+      });
+      await this.invoker.callTool("edits_validate", {
+        packageName: input.packageName,
+        editId,
+      });
+      commitDispatched = true;
+      await this.invoker.callTool("edits_commit", {
+        packageName: input.packageName,
+        editId,
+        changesInReviewBehavior: "ERROR_IF_IN_REVIEW",
+        changesNotSentForReview: true,
+      });
+
+      await this.assertSubmittedBundle(
+        input.packageName,
+        input.track,
+        versionCode,
+      );
+      return GooglePlayReleaseSubmissionResultSchema.parse({
+        provider: "google-play-mcp",
+        observedAt: new Date().toISOString(),
+        kind: "release_submission",
+        packageName: input.packageName,
+        artifactId: input.artifactId,
+        artifactSha256: input.artifactSha256,
+        artifactByteSize: input.artifactByteSize,
+        track: input.track,
+        releaseName: input.releaseName,
+        releaseStatus: "draft",
+        versionCode,
+        committedEditId: editId,
+        reconciled: true,
+      });
+    } catch (error) {
+      if (commitDispatched) throw reconciliation(error);
+      try {
+        await this.deleteEdit(input.packageName, editId);
+      } catch (cleanupError) {
+        throw reconciliation(cleanupError);
+      }
+      throw normalizeMcpError(error);
+    }
+  }
+
+  private async assertSubmittedBundle(
+    packageName: string,
+    track: string,
+    versionCode: number,
+  ): Promise<void> {
+    const editId = await this.insertEdit(packageName);
+    try {
+      const [bundles, trackState] = await Promise.all([
+        this.invoker.callTool("edits_bundles_list", { packageName, editId }),
+        this.invoker.callTool("edits_tracks_get", {
+          packageName,
+          editId,
+          track,
+        }),
+      ]);
+      const hasBundle = BundlesResultSchema.parse(bundles).bundles.some(
+        (bundle) => bundle.versionCode === versionCode,
+      );
+      const hasDraftRelease = TrackResultSchema.parse(trackState).releases.some(
+        (release) =>
+          release.status === "draft" &&
+          release.versionCodes.includes(String(versionCode)),
+      );
+      if (!hasBundle || !hasDraftRelease) {
+        throw new GooglePlayMcpError(
+          "Google Play release readback did not match the committed bundle",
+          "reconciliation_required",
+          false,
+        );
+      }
+    } finally {
+      await this.deleteEdit(packageName, editId);
+    }
+  }
+
   private async insertEdit(packageName: string): Promise<string> {
     return InsertResultSchema.parse(
       await this.invoker.callTool("edits_insert", {
@@ -313,6 +474,7 @@ export type StdioGooglePlayMcpOptions = {
   serviceAccountJson: string;
   timeoutMs: number;
   configPath?: string;
+  mediaRoot?: string;
   logger?: LanternLogger;
 };
 
@@ -333,6 +495,9 @@ export async function withStdioGooglePlayMcp<T>(
       ...getDefaultEnvironment(),
       GOOGLE_APPLICATION_CREDENTIALS: credentialsPath,
       ...(options.configPath ? { MCP_FACTORY_CONFIG: options.configPath } : {}),
+      ...(options.mediaRoot
+        ? { MCP_FACTORY_MEDIA_ROOT: options.mediaRoot }
+        : {}),
     };
     const transport = new StdioClientTransport({
       command: options.command,

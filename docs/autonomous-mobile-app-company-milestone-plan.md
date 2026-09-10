@@ -1339,8 +1339,8 @@ Lantern intent. Screenshots and binary release orchestration remain separate.
 
 ### M08-S03 — Release artifact orchestration
 
-Status: **M08-S03c implemented and dependency-tested; Lantern provider
-submission and rollout execution remain pending**. Lantern now registers
+Status: **M08-S03d implemented and locally tested; production-credential
+submission proof and rollout execution remain pending**. Lantern now registers
 externally built IPA/AAB artifacts against exactly one application and release
 campaign with platform, version, build, HTTPS URL, checksum, byte size, CI run,
 source commit, workflow,
@@ -1367,12 +1367,25 @@ streams a relative `mediaFile` only from an explicitly configured
 `MCP_FACTORY_MEDIA_ROOT`, canonicalizes the root and file, rejects traversal,
 symlink escape, non-files, oversize content, and unsupported MIME types, and
 keeps media bytes out of MCP JSON and process memory. The generated Google Play
-surface is now 170 low-level methods plus four high-level reports. This is not
-yet a Lantern release submission: the next slice must materialize and
-independently hash the approved artifact into an isolated media root, bind the
-upload/track/rollout request to an exact action digest, revalidate readiness and
-authority in the worker, and reconcile ambiguous provider outcomes before the
-dashboard exposes approval.
+surface is now 170 low-level methods plus four high-level reports.
+
+M08-S03d adds the Lantern-side Google Play submission path. Payload exposes an
+approval-staging command only for a submission-ready verified AAB and a healthy
+application-scoped Google Play MCP connection. The risk-class-3 action binds the
+complete current artifact, campaign, readiness calculation, package, track, and
+draft release name to one canonical digest. The worker reloads and re-hashes
+every authoritative object and repeats controls, package identity, connection
+revision, capability, scope, credential, and artifact-host checks.
+
+The worker downloads with redirects disabled, streams into a mode-restricted
+isolated MCP media root, independently verifies byte size and SHA-256, and
+removes the bytes after the provider session. One Google edit uploads the AAB,
+writes an `internal` draft track release, validates, and commits without
+submitting for review. A fresh edit then verifies bundle and track state.
+Pre-commit failures delete the edit and may retry; commit or readback uncertainty
+enters reconciliation instead of uploading again. Successful readback becomes
+immutable application-scoped evidence linked to the artifact. This slice does
+not perform a production rollout.
 
 Build: register platform/version/build/checksum/URL/CI provenance/test evidence;
 validate without building binaries in Lantern; coordinate release notes, store

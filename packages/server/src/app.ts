@@ -297,6 +297,7 @@ export function createApp(options: {
     eveFleet,
     productFeedbackStore,
     storeListingStore,
+    releaseArtifactStore,
   );
 
   if (options.payloadCommandSecrets?.length) {

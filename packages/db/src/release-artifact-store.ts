@@ -56,6 +56,10 @@ export interface ReleaseArtifactStore {
     applicationId: string,
     campaignId?: string,
   ): Promise<readonly ReleaseArtifact[]>;
+  get(
+    applicationId: string,
+    artifactId: string,
+  ): Promise<ReleaseArtifact | null>;
   register(
     applicationId: string,
     request: RegisterReleaseArtifactRequest,
@@ -88,6 +92,20 @@ export class PostgresReleaseArtifactStore implements ReleaseArtifactStore {
            ORDER BY created_at DESC, id DESC
         `;
     return rows.map(mapReleaseArtifact);
+  }
+
+  async get(
+    applicationId: string,
+    artifactId: string,
+  ): Promise<ReleaseArtifact | null> {
+    const rows = await this.sql<ReleaseArtifactRow[]>`
+      SELECT *
+        FROM release_artifacts
+       WHERE application_id = ${applicationId}
+         AND id = ${artifactId}
+       LIMIT 1
+    `;
+    return rows[0] ? mapReleaseArtifact(rows[0]) : null;
   }
 
   async register(

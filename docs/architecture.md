@@ -1145,11 +1145,40 @@ is an actuator primitive, not upload authority: Lantern still has to bind an
 exact artifact and track request to an approval, independently verify staged
 bytes, and reconcile the provider edit before it may call the tool.
 
-The in-house Google Play MCP exposes the public API methods over stdio. Lantern
-now uses it for textual listing snapshots and approval-gated metadata
-publication; release submission remains pending. Lantern does not copy provider
-schemas into the company model and does not equate server-wide method
-availability with authority.
+The in-house Google Play MCP exposes public API methods over stdio. Lantern uses
+it for textual listing snapshots, approval-gated metadata publication, and
+approval-gated draft AAB submission. Release submission is a worker-owned
+operation: the HTTP service records the exact intent and approval but never
+downloads the artifact, handles credentials, or invokes MCP. The worker
+revalidates current application, campaign, artifact, readiness, connection, and
+digest; streams independently hashed bytes into a per-action media root; then
+performs and reconciles one Google edit. Lantern does not copy provider schemas
+into the company model and does not equate server-wide method availability with
+application authority.
+
+```mermaid
+sequenceDiagram
+    participant O as Payload operator
+    participant H as HTTP command service
+    participant D as PostgreSQL
+    participant W as External-action worker
+    participant A as Artifact host
+    participant M as Google Play MCP
+    participant G as Google Play API
+    O->>H: Stage verified AAB for internal draft
+    H->>D: Persist digest-bound risk-class-3 action and approval
+    O->>H: Approve exact digest
+    H->>D: Mark action approved
+    W->>D: Claim and reload app/campaign/artifact/connection
+    W->>W: Recompute readiness and canonical digests
+    W->>A: HTTPS GET with redirects disabled
+    W->>W: Verify size and SHA-256 into isolated media root
+    W->>M: Spawn pinned child with media root and temporary credential
+    M->>G: Insert edit, upload AAB, write draft track, validate, commit
+    M->>G: Open fresh edit and read bundle plus track
+    W->>D: Persist immutable evidence and successful action result
+    Note over W,D: Ambiguous commit/readback becomes reconciliation_required
+```
 
 The implemented read path is asynchronous; the HTTP process only validates and
 queues the run. The worker process spawns the MCP child and owns provider I/O.
