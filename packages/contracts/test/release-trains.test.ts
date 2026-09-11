@@ -5,6 +5,8 @@ import {
   ReleaseTrainGuardrailSampleEvidenceContentSchema,
   ReleaseTrainIntentSchema,
   ReleaseTrainObservationRequestSchema,
+  RequestReleaseTrainRollbackAuthorizationRequestSchema,
+  RequestReleaseTrainRollbackAuthorizationResultSchema,
 } from "../src/release-trains.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
@@ -334,6 +336,45 @@ describe("release train contracts", () => {
       ReleaseTrainGuardrailSampleEvidenceContentSchema.safeParse({
         ...content,
         extra: "nope",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("bounds the rollback-authorization request and result", () => {
+    expect(
+      RequestReleaseTrainRollbackAuthorizationRequestSchema.parse({
+        requestId: "rollback-authorization-001",
+      }),
+    ).toEqual({ requestId: "rollback-authorization-001" });
+    // The minted action is named only by its request ID; a caller cannot
+    // propose its own binding.
+    expect(
+      RequestReleaseTrainRollbackAuthorizationRequestSchema.safeParse({
+        requestId: "rollback-authorization-001",
+        stageKey: "production",
+      }).success,
+    ).toBe(false);
+
+    const result = {
+      actionId: externalAction.actionId,
+      approvalId: "88888888-8888-4888-8888-888888888888",
+      capability: "release.rollback.google_play",
+      requestSha256: "c".repeat(64),
+      authorization: {
+        trainId,
+        campaignId,
+        artifactId,
+        artifactSha256: "d".repeat(64),
+        stageKey: "internal",
+      },
+    };
+    expect(
+      RequestReleaseTrainRollbackAuthorizationResultSchema.parse(result),
+    ).toEqual(result);
+    expect(
+      RequestReleaseTrainRollbackAuthorizationResultSchema.safeParse({
+        ...result,
+        capability: "",
       }).success,
     ).toBe(false);
   });
