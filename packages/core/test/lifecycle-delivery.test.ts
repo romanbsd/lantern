@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  dittofeedAdapterRevision,
   lifecycleDeliveryCapability,
   lifecycleDeliveryProvider,
   lifecycleDeliveryScope,
@@ -47,7 +48,8 @@ function connection(
     enabled: true,
     capabilities: [lifecycleDeliveryCapability],
     grantedScopes: [lifecycleDeliveryScope],
-    manifestRevision: "dittofeed@test",
+    manifestRevision: dittofeedAdapterRevision,
+    secretRef: "DITTOFEED_CREDENTIAL",
     health: { status: "healthy" },
     ...overrides,
   };
@@ -83,6 +85,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey(),
       connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
       command: { kind: "create_journey" },
       latestApprovedRevision: null,
@@ -116,11 +119,20 @@ describe("evaluateLifecycleDeliveryPreview", () => {
         connection: connection({ health: { status: "degraded" } }),
         code: "connection.not_healthy",
       },
+      {
+        connection: connection({ manifestRevision: "stale-revision" }),
+        code: "connection.manifest_revision_mismatch",
+      },
+      {
+        connection: connection({ secretRef: null }),
+        code: "connection.secret_missing",
+      },
     ];
     for (const testCase of cases) {
       const preview = evaluateLifecycleDeliveryPreview({
         journey: journey(),
         connection: testCase.connection,
+        audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
         audience: audience(),
         command: { kind: "create_journey" },
         latestApprovedRevision: null,
@@ -133,10 +145,29 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     }
   });
 
+  it("returns the requested evidence id when evidence is missing", () => {
+    const missingEvidenceId = "e9999999-9999-4999-8999-999999999999";
+    const preview = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      connection: connection(),
+      audienceEvidenceId: missingEvidenceId,
+      audience: null,
+      command: { kind: "create_journey" },
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(preview.ready).toBe(false);
+    expect(preview.audienceEvidenceId).toBe(missingEvidenceId);
+    expect(preview.issues.map((issue) => issue.code)).toContain(
+      "audience.evidence_missing",
+    );
+  });
+
   it("treats zero selected as no_data rather than a successful empty send", () => {
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey(),
       connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience({ selected: 0 }),
       command: { kind: "create_journey" },
       latestApprovedRevision: null,
@@ -152,6 +183,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey({ revision: 1 }),
       connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
       command: { kind: "create_journey" },
       latestApprovedRevision: 2,
@@ -166,6 +198,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey(),
       connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience({
         journey: journey({ frequencyCap: { max: 1, windowHours: 1 } }),
       }),
@@ -182,6 +215,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey(),
       connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
       command: {
         kind: "pause_journey",
@@ -206,6 +240,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey(),
       connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
       command: valid,
       latestApprovedRevision: null,
@@ -217,6 +252,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     const tooMany = evaluateLifecycleDeliveryPreview({
       journey: journey(),
       connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience({ selected: 3 }),
       command: { ...valid, cohortSize: 10 },
       latestApprovedRevision: null,
@@ -229,6 +265,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     const past = evaluateLifecycleDeliveryPreview({
       journey: journey(),
       connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
       command: { ...valid, scheduledAt: "2026-09-10T00:00:00.000Z" },
       latestApprovedRevision: null,
@@ -241,6 +278,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     const far = evaluateLifecycleDeliveryPreview({
       journey: journey(),
       connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
       command: { ...valid, scheduledAt: "2027-09-11T00:00:00.000Z" },
       latestApprovedRevision: null,
@@ -277,7 +315,7 @@ describe("buildLifecycleDeliveryObservationEvidenceContent", () => {
   it("stamps provenance onto an aggregate observation", () => {
     const content = buildLifecycleDeliveryObservationEvidenceContent({
       provider: lifecycleDeliveryProvider,
-      providerReference: "onboarding-day-1:1",
+      providerReference: "onboarding-day-1",
       providerSnapshotId: "b".repeat(64),
       observedAt: "2026-09-11T01:00:00.000Z",
       sourceSha256: "c".repeat(64),

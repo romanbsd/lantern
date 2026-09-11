@@ -46,7 +46,7 @@ export type LifecycleDeliveryCommandKind = z.infer<
 export const LifecycleProviderIdentifierSchema = z
   .string()
   .trim()
-  .min(3)
+  .min(2)
   .max(200)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 
@@ -64,11 +64,15 @@ export const LifecycleTestRecipientRefSchema =
     "test recipient reference must be an opaque provider identifier",
   );
 
-/** Stable logical reference to a provider journey, e.g. `<journeyKey>:<revision>`. */
+/**
+ * Stable external reference for a provider journey. It is the journey key so
+ * it survives revisions and can address the same provider resource from every
+ * follow-up command regardless of the provider's internal id.
+ */
 export const LifecycleProviderReferenceSchema = z
   .string()
   .trim()
-  .min(3)
+  .min(2)
   .max(200)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 
@@ -308,18 +312,3 @@ export const LifecycleDeliveryExecutionResultSchema = z
 export type LifecycleDeliveryExecutionResult = z.infer<
   typeof LifecycleDeliveryExecutionResultSchema
 >;
-
-/** Deterministic provider journey id derived from the Lantern journey revision. */
-export function lifecycleProviderJourneyId(
-  journeyKey: string,
-  revision: number,
-): string {
-  return `${journeyKey}:${String(revision)}`;
-}
-
-export function lifecycleProviderReference(
-  journeyKey: string,
-  revision: number,
-): string {
-  return `${journeyKey}:${String(revision)}`;
-}

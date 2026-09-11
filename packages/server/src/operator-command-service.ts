@@ -3556,12 +3556,14 @@ export class OperatorCommandService {
       capabilities: connection.capabilities,
       grantedScopes: connection.grantedScopes,
       manifestRevision: connection.manifestRevision,
+      secretRef: connection.secretRef,
       health: { status: connection.health.status },
     };
     return evaluateLifecycleDeliveryPreview({
       journey: input.journey,
       connection: connectionState,
       audience,
+      audienceEvidenceId: input.audienceEvidenceId,
       command: input.command,
       latestApprovedRevision: latest?.revision ?? null,
       evaluatedAt,

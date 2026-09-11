@@ -91,6 +91,15 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
         );
       }
       if (
+        request.command.kind !== "create_journey" &&
+        request.command.providerJourneyId !== request.journey.journeyKey
+      ) {
+        throw permanent(
+          "lifecycle_delivery_scope_mismatch",
+          "Lifecycle delivery command does not target the stable provider journey",
+        );
+      }
+      if (
         request.selectionPolicySha256 !==
         lifecycleDeliverySelectionPolicySha256(request.journey)
       ) {
@@ -442,7 +451,7 @@ function requireExecutionAuthority(
 }
 
 function providerReference(request: LifecycleDeliveryActionRequest): string {
-  return `${request.journey.journeyKey}:${String(request.journey.revision)}`;
+  return request.journey.journeyKey;
 }
 
 function permanent(
