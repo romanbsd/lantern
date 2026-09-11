@@ -87,11 +87,27 @@ function statusTextFor(
 // enforces.
 const MASTODON_URL_PLACEHOLDER_LENGTH = 23;
 
+// Mastodon's URL extractor excludes trailing punctuation (e.g. the `).` in
+// `https://x.co).`) from the link itself, counting it as ordinary text
+// instead of folding it into the fixed-length placeholder. Without this, a
+// URL immediately followed by punctuation undercounts near the length limit
+// and an approved post can still be rejected by the server with a 422.
+// ponytail: doesn't handle balanced parens inside the URL path (Mastodon's
+// own tokenizer keeps a trailing `)` if there's a matching `(` earlier in
+// the URL); revisit if that shape shows up in real campaign copy.
+const URL_TRAILING_PUNCTUATION = /[).,;:!?\]}'"]+$/;
+
 function mastodonWeightedStatusLength(text: string): number {
   const urlMatches = [...text.matchAll(/https?:\/\/\S+/gi)];
+  let trailingPunctuationLength = 0;
+  for (const match of urlMatches) {
+    const trailing = URL_TRAILING_PUNCTUATION.exec(match[0]);
+    if (trailing) trailingPunctuationLength += trailing[0].length;
+  }
   const withoutUrls = text.replace(/https?:\/\/\S+/gi, "");
   return (
     socialCodePointLength(withoutUrls) +
+    trailingPunctuationLength +
     urlMatches.length * MASTODON_URL_PLACEHOLDER_LENGTH
   );
 }
@@ -130,11 +146,16 @@ function decodeHtmlEntities(text: string): string {
 // "example.com"), so stripping every tag to a space would insert whitespace
 // that never appears in the submitted plaintext. Only line-break-producing
 // tags (<br>, </p>) become whitespace; every other tag is dropped in place.
+// Custom emoji (e.g. `:party:`) come back as `<img class="custom-emoji"
+// alt=":party:">` with no text node, so the alt text is restored before
+// stripping tags — otherwise a successful post never matches the submitted
+// plaintext and is left outcome-unknown.
 function normalizeStatusText(html: string): string {
   return decodeHtmlEntities(
     html
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<\/p>/gi, "\n")
+      .replace(/<img\b[^>]*\balt=["']([^"']*)["'][^>]*>/gi, "$1")
       .replace(/<[^>]+>/g, ""),
   )
     .replace(/\s+/g, " ")
