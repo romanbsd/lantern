@@ -98,6 +98,7 @@ import {
   SocialPublicationActionRequestSchema,
   SocialPublicationProposalInputSchema,
   mastodonAccountsReadScope,
+  mastodonAdapterRevision,
   mastodonPublicationCapability,
   mastodonProvider,
   mastodonStatusesReadScope,
@@ -2265,6 +2266,7 @@ export class OperatorCommandService {
       connection.companyId !== companyId ||
       !connection.enabled ||
       connection.health.status !== "healthy" ||
+      connection.manifestRevision !== mastodonAdapterRevision ||
       !connection.secretRef ||
       !connection.capabilities.includes(mastodonPublicationCapability) ||
       !connection.grantedScopes.includes(mastodonAccountsReadScope) ||
