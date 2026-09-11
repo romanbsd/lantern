@@ -522,10 +522,14 @@ if (!databaseUrl) {
       ).resolves.toBeNull();
 
       // A request ID a command already used is a conflict, never a create replay.
+      // The committed command stands in for any ledger entry, so it neither
+      // claims eligibility nor changes state: the artifact above is stale.
       const applied = await store.applyCommand(
         commandInput(first.train.id, {
           requestId: "command-reused-000001",
           requestSha256: "1".repeat(64),
+          toState: "draft",
+          recordTransition: false,
         }),
       );
       expect(applied.replayed).toBe(false);
@@ -1321,6 +1325,58 @@ if (!databaseUrl) {
       const detail = await store.detail(applicationId, trainId);
       expect(detail?.train).toMatchObject({ state: "eligible", revision: 2 });
       expect(detail?.transitions).toHaveLength(1);
+    }
+  });
+
+  it("refuses to mark a train eligible once its inputs moved", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const markEligible = (trainId: string) =>
+      store.applyCommand(commandInput(trainId));
+
+    // The delivery gate the train pinned expired before `eligible` was written.
+    const gateTrain = (await newTrain("train-mark-eligibility-gate-000001"))
+      .train.id;
+    await sql`
+      UPDATE evidence_records SET expires_at = now() - interval '1 minute'
+       WHERE application_id = ${applicationId} AND id = ${gateEvidenceId}
+    `;
+    try {
+      await expect(markEligible(gateTrain)).rejects.toMatchObject({
+        code: "eligibility_lost",
+      });
+    } finally {
+      await sql`
+        UPDATE evidence_records SET expires_at = NULL
+         WHERE application_id = ${applicationId} AND id = ${gateEvidenceId}
+      `;
+    }
+
+    // The artifact was re-verified at a new revision after the train pinned it.
+    const artifactTrain = (
+      await newTrain("train-mark-eligibility-artifact-000001")
+    ).train.id;
+    await sql`
+      UPDATE release_artifacts
+         SET revision = revision + 1, observed_sha256 = ${"7".repeat(64)}
+       WHERE application_id = ${applicationId} AND id = ${artifactId}
+    `;
+    try {
+      await expect(markEligible(artifactTrain)).rejects.toMatchObject({
+        code: "eligibility_lost",
+      });
+    } finally {
+      await sql`
+        UPDATE release_artifacts
+           SET revision = revision - 1, observed_sha256 = ${artifactSha256}
+         WHERE application_id = ${applicationId} AND id = ${artifactId}
+      `;
+    }
+
+    // Neither refusal wrote anything: both trains are the drafts they were.
+    for (const trainId of [gateTrain, artifactTrain]) {
+      const detail = await store.detail(applicationId, trainId);
+      expect(detail?.train).toMatchObject({ state: "draft", revision: 1 });
+      expect(detail?.transitions).toEqual([]);
     }
   });
 

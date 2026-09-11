@@ -3134,9 +3134,40 @@ describe("release train command service", () => {
     expect(recorded.apply).toEqual([]);
   });
 
+  it("refuses a command that names a revision the read did not observe", async () => {
+    // The decision is derived from the train the service read. A caller that
+    // names a revision this read did not observe — here one the train has not
+    // reached — cannot have that decision applied to whichever state the store
+    // happens to hold when the write lands.
+    const { service, recorded } = commands({ detail: detail() });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ expectedRevision: 4, action: "mark_eligible" }),
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("refuses an observation that names a revision the read did not observe", async () => {
+    const { service, recorded } = commands({ detail: detail() });
+
+    await expect(
+      service.recordReleaseTrainObservation(
+        applicationId,
+        trainId,
+        observation({ expectedRevision: 4 }),
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+    expect(recorded.observe).toEqual([]);
+  });
+
   it("rejects a command whose expected revision is missing", async () => {
     const { service } = commands({ detail: detail() });
-
     await expect(
       service.commandReleaseTrain(
         applicationId,

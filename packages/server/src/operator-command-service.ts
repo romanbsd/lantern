@@ -239,6 +239,7 @@ import {
   type SocialExportStore,
   deriveIdempotentEvidenceId,
   EvidenceIdempotencyConflictError,
+  ReleaseTrainConflictError,
   ReleaseTrainNotFoundError,
   ReleaseTrainPolicyError,
   type ReleaseTrainArtifactBinding,
@@ -4378,6 +4379,17 @@ export class OperatorCommandService {
       throw new ReleaseTrainNotFoundError("Release train was not found");
     }
     const train = detail.train;
+    // Every branch below decides from this snapshot, so the write is bound to
+    // the revision the snapshot carries rather than to the precondition the
+    // caller supplied. A caller that names a revision this read did not observe
+    // is a conflict even when the store's own comparison would have accepted
+    // it, which keeps a decision computed from an older state from being
+    // committed against a newer one.
+    if (command.expectedRevision !== train.revision) {
+      throw new ReleaseTrainConflictError(
+        "Release train revision changed since it was read",
+      );
+    }
     const now = new Date().toISOString();
     let result: ReleaseTrainCommandResult;
     let rollbackApproval: ReleaseTrainRollbackApproval | null = null;
@@ -4454,7 +4466,9 @@ export class OperatorCommandService {
       applicationId,
       trainId,
       requestId: command.requestId,
-      expectedRevision: command.expectedRevision,
+      // Bound to the snapshot the decision was derived from, which the caller's
+      // precondition was checked against above.
+      expectedRevision: train.revision,
       requestSha256: input.requestSha256,
       stageIndex: train.stageIndex,
       actorId: input.actorId,
@@ -4867,6 +4881,15 @@ export class OperatorCommandService {
       throw new ReleaseTrainNotFoundError("Release train was not found");
     }
     const train = detail.train;
+    // The assessment below is derived from this snapshot, so the recorded
+    // transition is bound to its revision. A caller that names another revision
+    // cannot have the observation it asked for applied to a state this read did
+    // not see.
+    if (request.expectedRevision !== train.revision) {
+      throw new ReleaseTrainConflictError(
+        "Release train revision changed since it was read",
+      );
+    }
     const attestation = await this.releaseTrainObservationAttestation(
       applicationId,
       train,
@@ -4946,7 +4969,9 @@ export class OperatorCommandService {
       applicationId,
       trainId,
       requestId: request.requestId,
-      expectedRevision: request.expectedRevision,
+      // Bound to the snapshot the assessment was derived from, which the
+      // caller's precondition was checked against above.
+      expectedRevision: train.revision,
       requestSha256: canonicalSha256({ applicationId, trainId, ...request }),
       observation: {
         observationId: request.observationId,
