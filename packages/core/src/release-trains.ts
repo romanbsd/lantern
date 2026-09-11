@@ -355,6 +355,23 @@ export function evaluateReleaseTrainEligibility(
   return { eligible: issues.length === 0, issues };
 }
 
+/**
+ * Whether a cited guardrail sample is a measurement rather than a claim.
+ * Safety metrics are measured by pinned tools; a record that a person authored
+ * is an attributed assertion. Only the measurement may clear a guardrail, so
+ * the distinction is derived from the record's own service authorship and
+ * pinned tool revision rather than from any caller-supplied field.
+ */
+export function isReleaseTrainGuardrailSampleTrusted(evidence: {
+  createdBy: { kind: string };
+  provenance: readonly { kind: string; revision?: string | null }[];
+}): boolean {
+  if (evidence.createdBy.kind !== "service") return false;
+  return evidence.provenance.some(
+    (entry) => entry.kind === "tool" && (entry.revision ?? "") !== "",
+  );
+}
+
 export type ReleaseTrainObservationInput = {
   stageKey: string;
   providerState: ReleaseTrainProviderState;
@@ -367,6 +384,12 @@ export type ReleaseTrainObservationInput = {
      * after the stage began can confirm a guardrail.
      */
     evidenceObservedAt: string | null;
+    /**
+     * Whether that record is a pinned tool measurement. An operator-authored
+     * sample stays a claim: it can stop a rollout by reporting a breach, but a
+     * person asserting a healthy number must not clear a guardrail.
+     */
+    evidenceTrusted: boolean;
   }[];
 };
 
@@ -389,11 +412,11 @@ export type ReleaseTrainObservationAssessmentInput = {
 };
 
 /**
- * Safety-first evaluation: a guardrail is confirmed only by a fresh sample
- * that cites immutable evidence and was captured after the stage began, so a
- * missing or unevidenced metric pauses the rollout just like a breach does. A
- * stale observation is preserved for audit but can never advance or pause a
- * train.
+ * Safety-first evaluation: a guardrail is confirmed only by a fresh,
+ * tool-measured sample that cites immutable evidence and was captured after
+ * the stage began, so a missing, unevidenced, or operator-asserted metric
+ * pauses the rollout just like a breach does. A stale observation is preserved
+ * for audit but can never advance or pause a train.
  */
 export function assessReleaseTrainObservation(
   input: ReleaseTrainObservationAssessmentInput,
@@ -422,6 +445,7 @@ export function assessReleaseTrainObservation(
   const sampleConfirmed = (
     sample: ReleaseTrainObservationInput["metrics"][number],
   ): boolean => {
+    if (!sample.evidenceTrusted) return false;
     if (sample.evidenceObservedAt === null) return false;
     const sampleMs = milliseconds(sample.evidenceObservedAt);
     if (sampleMs === null || nowMs === null) return false;

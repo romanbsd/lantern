@@ -17,13 +17,18 @@ import {
   evaluateDeliveryGate,
 } from "@lantern/core";
 import { canonicalSha256 } from "../src/canonical-json.js";
-import { PostgresEvidenceStore } from "../src/evidence-store.js";
+import {
+  EvidenceIdempotencyConflictError,
+  PostgresEvidenceStore,
+  deriveIdempotentEvidenceId,
+} from "../src/evidence-store.js";
 import {
   PostgresReleaseTrainStore,
   ReleaseTrainConflictError,
   ReleaseTrainNotFoundError,
   ReleaseTrainPolicyError,
   type ReleaseTrainCommandStoreInput,
+  type ReleaseTrainGuardrailSampleStoreInput,
   type ReleaseTrainObservationStoreInput,
 } from "../src/release-train-store.js";
 
@@ -1654,35 +1659,127 @@ if (!databaseUrl) {
     });
   });
 
-  /** One captured guardrail sample for the release the guard test cites. */
+  /**
+   * One captured guardrail sample for the release the guard test cites. The
+   * record is written the way a pinned measurement adapter writes one: service
+   * authorship and a tool provenance entry carrying the adapter revision that
+   * produced the number.
+   */
   async function recordGuardrailSample(
     id: string,
     value: number,
     observedAt: string,
+    options: { human?: boolean; versionCode?: number } = {},
   ): Promise<void> {
     const content = {
       schemaVersion: "1.0.0",
       applicationId,
       artifactId,
       track: "internal",
-      versionCode: 251,
+      versionCode: options.versionCode ?? 251,
       metricKey: "crash_free_rate",
       value,
       observedAt,
       captureMethod: "test-capture",
       untrusted: true,
     };
+    const contentSha256 = canonicalSha256(content);
+    const human = options.human === true;
     await sql`
       INSERT INTO evidence_records
         (application_id, id, company_id, source, observed_at, content,
-         content_sha256, confidence, sensitivity, trace_id, created_by_kind,
-         created_by_id)
+         content_sha256, confidence, sensitivity, provenance, trace_id,
+         created_by_kind, created_by_id)
       VALUES
         (${applicationId}, ${id}, ${companyId},
          'release-train:guardrail_sample', ${observedAt},
-         ${sql.json(content)}, ${canonicalSha256(content)}, 0.5, 'internal',
-         ${randomUUID()}, 'service', 'guardrail-capture')
+         ${sql.json(content)}, ${contentSha256}, 0.5, 'internal',
+         ${sql.json([
+           {
+             kind: human ? "human" : "tool",
+             source: human ? "play-console" : "guardrail-capture",
+             observedAt,
+             contentSha256,
+             revision: human ? null : "guardrail-capture@1",
+           },
+         ])},
+         ${randomUUID()}, ${human ? "human" : "service"},
+         ${human ? "operator-1" : "guardrail-capture"})
     `;
+  }
+
+  /**
+   * The record the command service hands the store for one captured sample,
+   * with the ID derived from the request ID exactly as the service derives it.
+   */
+  function sampleInput(
+    trainId: string,
+    requestId: string,
+    value: number,
+    identity: {
+      metricKey?: string;
+      track?: string;
+      /** Files the sample as `metricKey` while its content claims this one. */
+      contentMetricKey?: string;
+    } = {},
+  ): ReleaseTrainGuardrailSampleStoreInput {
+    const observedAt = new Date().toISOString();
+    const metricKey = identity.metricKey ?? "crash_free_rate";
+    const track = identity.track ?? "internal";
+    const content = {
+      schemaVersion: "1.0.0",
+      applicationId,
+      artifactId,
+      track,
+      versionCode: 251,
+      metricKey: identity.contentMetricKey ?? metricKey,
+      value,
+      observedAt,
+      captureMethod: "play-vitals",
+      untrusted: true,
+    };
+    const contentSha256 = canonicalSha256(content);
+    return {
+      applicationId,
+      trainId,
+      metricKey,
+      track,
+      evidence: {
+        id: deriveIdempotentEvidenceId(
+          applicationId,
+          "release-train:guardrail_sample",
+          requestId,
+        ),
+        type: "evidence",
+        schemaVersion: "1.0.0",
+        companyId,
+        applicationId,
+        createdAt: observedAt,
+        createdBy: { kind: "human", id: "operator-1" },
+        traceId: randomUUID(),
+        causationId: null,
+        correlationId: null,
+        provenance: [
+          {
+            kind: "human",
+            source: "play-vitals",
+            observedAt,
+            contentSha256,
+            revision: null,
+          },
+        ],
+        source: "release-train:guardrail_sample",
+        observedAt,
+        content,
+        contentSha256,
+        confidence: 0.5,
+        sensitivity: "internal",
+        // The release identity is carried in the content; the column is a
+        // foreign key to `raw_artifacts`, which this record has none of.
+        artifactId: null,
+        expiresAt: null,
+      },
+    };
   }
 
   it("refuses a stage advance whose cited guardrail sample a newer sample replaced", async () => {
@@ -1724,7 +1821,9 @@ if (!databaseUrl) {
         stageIndex: 1,
         transition: true,
         providerEvidenceGuard: lifecycleGuard(lifecycleId),
-        guardrailEvidenceGuards: [{ metricKey: "crash_free_rate", evidenceId }],
+        guardrailEvidenceGuards: [
+          { metricKey: "crash_free_rate", evidenceId, trusted: true },
+        ],
         observation: {
           observationId: randomUUID(),
           observedAt: new Date().toISOString(),
@@ -1763,6 +1862,150 @@ if (!databaseUrl) {
       revision: 4,
       stageIndex: 1,
     });
+  });
+
+  it("refuses a guardrail sample an operator reported presented as a measurement", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const claimedSample = "c9999999-9999-4999-8999-999999999999";
+    await recordGuardrailSample(
+      claimedSample,
+      0.999,
+      "2026-09-10T23:00:00.000Z",
+      // Its own release object, so the ordering check reads this row's release
+      // rather than competing with the samples other tests recorded.
+      { human: true, versionCode: 261 },
+    );
+
+    const created = await newTrain(`train-claim-guard-${randomUUID()}`);
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    const advancing = (trusted: boolean) =>
+      observationInput(trainId, {
+        expectedRevision: 3,
+        stageIndex: 1,
+        transition: true,
+        guardrailEvidenceGuards: [
+          { metricKey: "crash_free_rate", evidenceId: claimedSample, trusted },
+        ],
+        observation: {
+          observationId: randomUUID(),
+          observedAt: new Date().toISOString(),
+          stageKey: "internal",
+          source: {
+            kind: "provider",
+            reference: randomUUID(),
+            externalActionId: null,
+          },
+          providerState: "applied",
+          providerReference: "track-1",
+          metrics: [
+            {
+              metricKey: "crash_free_rate",
+              value: 0.999,
+              evidenceId: claimedSample,
+            },
+          ],
+          assessment: assessment(),
+        },
+      });
+
+    // The store re-derives whether the citation is a measurement. A decision
+    // that treated an operator's assertion as the measurement that cleared the
+    // guardrail is refused rather than made durable.
+    await expect(
+      store.recordObservation(advancing(true)),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_unattested" });
+
+    const refused = await store.detail(applicationId, trainId);
+    expect(refused?.train).toMatchObject({ stageIndex: 0, revision: 3 });
+    expect(refused?.observations).toEqual([]);
+
+    // The same citation is accepted when the decision did not treat it as a
+    // measurement, so a claim can still be recorded and audited.
+    const recorded = await store.recordObservation(advancing(false));
+    expect(recorded.train).toMatchObject({ stageIndex: 1, revision: 4 });
+  });
+
+  it("records a guardrail sample once per request ID under retries", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain(`train-sample-write-${randomUUID()}`);
+    const trainId = created.train.id;
+    const requestId = `sample-${randomUUID()}`;
+
+    // A retry carries the same measurement, so the record it addresses is the
+    // one the first call wrote.
+    const input = sampleInput(trainId, requestId, 0.999);
+    const first = await store.recordGuardrailSample(input);
+    expect(first.recorded).toBe(true);
+
+    const replay = await store.recordGuardrailSample(input);
+    expect(replay.recorded).toBe(false);
+    expect(replay.evidence.id).toBe(first.evidence.id);
+
+    // Two identical retries that arrive together must not both report that
+    // they recorded the sample.
+    const retryRequestId = `sample-${randomUUID()}`;
+    const retryInput = sampleInput(trainId, retryRequestId, 0.999);
+    const concurrent = await Promise.all(
+      Array.from({ length: 4 }, () => store.recordGuardrailSample(retryInput)),
+    );
+    expect(concurrent.filter((result) => result.recorded)).toHaveLength(1);
+    expect(new Set(concurrent.map((result) => result.evidence.id)).size).toBe(
+      1,
+    );
+
+    // Exactly one stored row per request ID, read by the IDs those requests
+    // address rather than by source: every test in this file shares a schema.
+    const stored = await sql<Array<{ count: string }>>`
+      SELECT count(*)::text AS count FROM evidence_records
+       WHERE application_id = ${applicationId}
+         AND id IN (
+           ${deriveIdempotentEvidenceId(applicationId, "release-train:guardrail_sample", requestId)},
+           ${deriveIdempotentEvidenceId(applicationId, "release-train:guardrail_sample", retryRequestId)}
+         )
+    `;
+    expect(stored[0]?.count).toBe("2");
+
+    // A retry that changed the measurement must not overwrite what the first
+    // call recorded.
+    await expect(
+      store.recordGuardrailSample(sampleInput(trainId, requestId, 0.5)),
+    ).rejects.toBeInstanceOf(EvidenceIdempotencyConflictError);
+
+    // A sample is only captured for a metric the train guards and on a track it
+    // rolls out on, judged from the identity the record itself carries.
+    await expect(
+      store.recordGuardrailSample(
+        sampleInput(trainId, `sample-${randomUUID()}`, 0.999, {
+          metricKey: "anr_rate",
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_mismatch" });
+    await expect(
+      store.recordGuardrailSample(
+        sampleInput(trainId, `sample-${randomUUID()}`, 0.999, {
+          track: "staging",
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_mismatch" });
+
+    // Metadata that disagrees with the record's content is refused, so a sample
+    // cannot be cleared as one metric and later read as another.
+    await expect(
+      store.recordGuardrailSample(
+        sampleInput(trainId, `sample-${randomUUID()}`, 0.999, {
+          contentMetricKey: "anr_rate",
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_mismatch" });
   });
 
   it("serialises commands that reuse one request ID for different trains", async () => {

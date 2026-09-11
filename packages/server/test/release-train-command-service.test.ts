@@ -216,6 +216,18 @@ function evidence(
     sensitivity: "internal",
     traceId: "trace-1",
     createdBy: { kind: "service", id: "ci" },
+    // The records these fixtures model are written by pinned adapters. A
+    // record without a pinned tool revision is a human claim instead, which
+    // can never clear a guardrail.
+    provenance: [
+      {
+        kind: "tool",
+        source: "google-play-mcp",
+        observedAt,
+        contentSha256: "d".repeat(64),
+        revision: "google-play-mcp@1",
+      },
+    ],
     expiresAt: null,
     supersedesEvidenceId: null,
   } as unknown as Evidence;
@@ -582,6 +594,7 @@ function fakeStore(
   store: ReleaseTrainStore;
   recorded: Recorded;
   current: () => ReleaseTrainDetail;
+  evidence: Map<string, Evidence>;
 } {
   const recorded: Recorded = {
     apply: [],
@@ -590,6 +603,7 @@ function fakeStore(
     audits: [],
     records: [],
   };
+  const recordedEvidence = new Map<string, Evidence>();
   let state = initial;
   const store: ReleaseTrainStore = {
     list: async () => [state.train],
@@ -670,8 +684,38 @@ function fakeStore(
         replayed: false,
       };
     },
+    recordGuardrailSample: async (input) => {
+      if (input.trainId !== state.train.id) {
+        throw new ReleaseTrainNotFoundError("Release train was not found");
+      }
+      if (
+        !state.train.intent.guardrails.some(
+          (guardrail) => guardrail.metricKey === input.metricKey,
+        ) ||
+        !state.train.intent.rolloutStages.some(
+          (stage) => stage.track === input.track,
+        )
+      ) {
+        throw new ReleaseTrainPolicyError(
+          "guardrail_evidence_mismatch",
+          "Guardrail sample reports a metric or track this train does not use",
+        );
+      }
+      const existing = recordedEvidence.get(input.evidence.id);
+      if (existing) {
+        if (existing.contentSha256 !== input.evidence.contentSha256) {
+          throw new EvidenceIdempotencyConflictError(
+            `Evidence ${input.evidence.id} already exists with different content`,
+          );
+        }
+        return { evidence: existing, recorded: false };
+      }
+      recordedEvidence.set(input.evidence.id, input.evidence);
+      recorded.records.push(input.evidence);
+      return { evidence: input.evidence, recorded: true };
+    },
   };
-  return { store, recorded, current: () => state };
+  return { store, recorded, current: () => state, evidence: recordedEvidence };
 }
 
 function commands(
@@ -732,7 +776,7 @@ function commands(
       audits.push({ eventType: event.eventType, metadata: event.metadata });
     },
   );
-  const recordedEvidence = new Map<string, Evidence>();
+  const recordedEvidence = fake.evidence;
   const service = new OperatorCommandService(
     applicationStore(options.controls),
     {} as never,
@@ -1279,7 +1323,11 @@ describe("release train command service", () => {
     // It also rests on the samples that cleared the guardrail, so those are
     // re-read too.
     expect(recorded.apply[0]?.guardrailEvidenceGuards).toEqual([
-      { metricKey: "crash_free_rate", evidenceId: guardrailSampleEvidenceId },
+      {
+        metricKey: "crash_free_rate",
+        evidenceId: guardrailSampleEvidenceId,
+        trusted: true,
+      },
     ]);
   });
 
@@ -2049,7 +2097,11 @@ describe("release train command service", () => {
     // It is also decided from the guardrail samples, so the store re-reads the
     // ones the advance rested on before it becomes durable.
     expect(recorded.observe[0]?.guardrailEvidenceGuards).toEqual([
-      { metricKey: "crash_free_rate", evidenceId: guardrailSampleEvidenceId },
+      {
+        metricKey: "crash_free_rate",
+        evidenceId: guardrailSampleEvidenceId,
+        trusted: true,
+      },
     ]);
   });
 
@@ -2082,14 +2134,19 @@ describe("release train command service", () => {
       id: result.evidenceId,
       source: RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
       applicationId,
-      artifactId,
+      // The release the sample describes is named in the content, which is
+      // where every reader resolves it; this column references raw artifacts.
+      artifactId: null,
       observedAt: providerObservedAt,
       createdBy: { kind: "human", id: "operator-1" },
       provenance: [
         {
-          kind: "tool",
+          // The operator reported this number; it is not a tool measurement,
+          // and saying so is what keeps it from clearing a guardrail.
+          kind: "human",
           source: "play-vitals",
           observedAt: providerObservedAt,
+          revision: null,
         },
       ],
       content: {
@@ -2114,7 +2171,9 @@ describe("release train command service", () => {
       }),
     });
 
-    // The recorded sample is what an observation citing that id resolves to.
+    // The recorded sample is what an observation citing that id resolves to,
+    // but a number the operator reported is a claim: it cannot confirm the
+    // guardrail, so the rollout stays paused instead of advancing.
     const cited = await service.recordReleaseTrainObservation(
       applicationId,
       trainId,
@@ -2129,7 +2188,9 @@ describe("release train command service", () => {
       }),
       "operator-1",
     );
-    expect(cited.train.stageIndex).toBe(1);
+    expect(cited.train.stageIndex).toBe(0);
+    expect(cited.assessment.pauseReason).toBe("guardrail_unconfirmed");
+    expect(cited.assessment.advancesStage).toBe(false);
   });
 
   it("refuses a guardrail sample the train does not guard or roll out on", async () => {
@@ -2201,6 +2262,14 @@ describe("release train command service", () => {
     expect(replay.recorded).toBe(false);
     expect(replay.evidenceId).toBe(first.evidenceId);
     expect(recorded.records).toHaveLength(1);
+    // Only the call that recorded the sample audits it, so a retry cannot
+    // duplicate the lineage of one measurement.
+    expect(
+      recorded.audits.filter(
+        (event) =>
+          event.eventType === "release.train.guardrail_sample_recorded",
+      ),
+    ).toHaveLength(1);
 
     // An ambiguous retry that changed the measurement must not silently
     // overwrite the sample the first call recorded.
