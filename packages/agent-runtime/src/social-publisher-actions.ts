@@ -1,0 +1,487 @@
+import { MastodonClient, MastodonError } from "@lantern/adapters";
+import { resolveSecret, SecretResolutionError } from "@lantern/config";
+import {
+  parseCompanyDefinition,
+  type Evidence,
+  type IntegrationConnection,
+  type JsonValue,
+} from "@lantern/company-model";
+import {
+  SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
+  SocialPublicationActionRequestSchema,
+  SocialPublicationEvidenceContentSchema,
+  mastodonAccountsReadScope,
+  mastodonAdapterRevision,
+  mastodonProvider,
+  mastodonPublicationCapability,
+  mastodonStatusesReadScope,
+  mastodonStatusesWriteScope,
+  parseMastodonAccountIdentity,
+  type MastodonPublicationResult,
+} from "@lantern/contracts";
+import {
+  DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
+  DEFAULT_SOCIAL_SCHEDULE_DRIFT_TOLERANCE_MS,
+  evaluateSocialPublishFrequency,
+  validateSocialPublicationBinding,
+  type SocialPublishFrequencyPolicy,
+} from "@lantern/core";
+import {
+  PostgresEvidenceStore,
+  PostgresIntegrationConnectionStore,
+  PostgresSocialExportStore,
+  SocialExportNotFoundError,
+  canonicalSha256,
+  type DatabaseClient,
+  type IntegrationConnectionStore,
+  type SocialExportStore,
+} from "@lantern/db";
+import type { LanternLogger } from "@lantern/observability";
+import { deterministicUuid } from "./deterministic-id.js";
+import {
+  ExternalActionExecutionError,
+  type ExternalActionAdapter,
+  type ExternalActionAdapterRegistry,
+} from "./external-action-runtime.js";
+
+type ApplicationExecutionState = {
+  companyId: string;
+  status: string;
+  controls: {
+    externalActionsEnabled: boolean;
+    publishingEnabled: boolean;
+  };
+};
+
+/** Narrow client surface the adapter needs; lets tests inject a fake without real fetch. */
+export type MastodonClientLike = Pick<
+  MastodonClient,
+  "postStatus" | "recentStatuses"
+>;
+
+// ponytail: only the single-status shape is posted. `revision.thread` items are
+// not chained into a Mastodon reply thread in this canary slice — add when a
+// second network or a real threading requirement shows up.
+function statusTextFor(
+  revision: Pick<
+    ReturnType<typeof SocialPublicationActionRequestSchema.parse>["revision"],
+    "copy" | "destination"
+  >,
+): string {
+  const url = revision.destination?.url;
+  return url ? `${revision.copy}\n\n${url}` : revision.copy;
+}
+
+function normalizeStatusText(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const RECONCILIATION_LOOKBACK_MS = 15 * 60 * 1_000;
+
+export function createSocialPublisherActionAdapter(dependencies: {
+  connections: Pick<IntegrationConnectionStore, "get">;
+  packages: Pick<SocialExportStore, "getRevision" | "listByCampaign">;
+  evidence: { record(evidence: Evidence): Promise<Evidence> };
+  loadApplication(
+    applicationId: string,
+  ): Promise<ApplicationExecutionState | null>;
+  loadSecret(reference: string): string;
+  loadRecentPublishTimestamps(
+    applicationId: string,
+    connectionId: string,
+    sinceIso: string,
+  ): Promise<readonly string[]>;
+  createClient(host: string, accessToken: string): MastodonClientLike;
+  policy?: SocialPublishFrequencyPolicy;
+  scheduleDriftToleranceMs?: number;
+  now?: () => Date;
+}): ExternalActionAdapter {
+  const now = dependencies.now ?? (() => new Date());
+  const policy = dependencies.policy ?? DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY;
+  const scheduleDriftToleranceMs =
+    dependencies.scheduleDriftToleranceMs ??
+    DEFAULT_SOCIAL_SCHEDULE_DRIFT_TOLERANCE_MS;
+
+  return {
+    execute: async ({ action, signal }) => {
+      const parsed = SocialPublicationActionRequestSchema.safeParse(
+        action.request,
+      );
+      if (
+        !parsed.success ||
+        canonicalSha256(parsed.data) !== action.requestSha256
+      ) {
+        throw permanent(
+          "invalid_publication_request",
+          "Publication request digest is invalid",
+        );
+      }
+      const request = parsed.data;
+
+      let application: ApplicationExecutionState | null;
+      let connection: IntegrationConnection | null;
+      let currentRevision: Awaited<
+        ReturnType<typeof dependencies.packages.getRevision>
+      >;
+      let campaignPackages: Awaited<
+        ReturnType<typeof dependencies.packages.listByCampaign>
+      >;
+      try {
+        [application, connection, currentRevision, campaignPackages] =
+          await Promise.all([
+            dependencies.loadApplication(action.applicationId),
+            dependencies.connections.get(
+              action.applicationId,
+              request.connectionId,
+            ),
+            dependencies.packages.getRevision(
+              action.applicationId,
+              request.packageId,
+              request.revision.revision,
+            ),
+            dependencies.packages.listByCampaign(
+              action.applicationId,
+              request.revision.campaignId,
+            ),
+          ]);
+      } catch (error) {
+        if (error instanceof SocialExportNotFoundError) {
+          throw permanent(
+            "social_publication_package_unavailable",
+            "Social export package or revision is no longer available",
+          );
+        }
+        throw error;
+      }
+
+      const authorizedConnection = requireExecutionAuthority(
+        action,
+        request,
+        application,
+        connection,
+      );
+
+      const head = campaignPackages.find(
+        (candidate) => candidate.id === request.packageId,
+      );
+      if (!head) {
+        throw permanent(
+          "social_publication_package_unavailable",
+          "Social export package is no longer available",
+        );
+      }
+      const binding = validateSocialPublicationBinding({
+        pinnedRevisionSha256: request.revisionSha256,
+        currentRevisionSha256: currentRevision.sha256,
+        pinnedRevisionNumber: request.revision.revision,
+        latestRevisionNumber: head.revision,
+        scheduledAt: request.scheduledAt,
+        executingAt: now().toISOString(),
+        scheduleDriftToleranceMs,
+      });
+      if (!binding.valid) {
+        throw permanent(
+          `social_publication_${binding.reason}`,
+          `Social publication binding check failed: ${binding.reason}`,
+        );
+      }
+
+      const executingAt = now();
+      const sinceIso = new Date(
+        executingAt.getTime() - policy.windowMs,
+      ).toISOString();
+      const recentTimestamps = await dependencies.loadRecentPublishTimestamps(
+        action.applicationId,
+        request.connectionId,
+        sinceIso,
+      );
+      const frequency = evaluateSocialPublishFrequency(
+        recentTimestamps,
+        policy,
+        executingAt.toISOString(),
+      );
+      if (!frequency.allowed) {
+        throw permanent(
+          `social_publication_rate_limited_${frequency.reason}`,
+          `Social publication rejected by frequency policy: ${frequency.reason}`,
+        );
+      }
+
+      let accessToken: string;
+      try {
+        accessToken = dependencies.loadSecret(authorizedConnection.secretRef);
+      } catch (error) {
+        if (error instanceof SecretResolutionError) {
+          throw permanent(
+            "credential_unavailable",
+            "Mastodon credential is unavailable",
+          );
+        }
+        throw error;
+      }
+
+      const { host, accountId } = parseMastodonAccountIdentity(
+        request.accountIdentity,
+      );
+      const client = dependencies.createClient(host, accessToken);
+      const statusText = statusTextFor(request.revision);
+
+      let observedAt: string;
+      let statusId: string;
+      let statusUrl: string;
+      let permalink: string | null;
+      let recoveredViaReconciliation = false;
+      try {
+        const status = await client.postStatus(
+          { status: statusText, idempotencyKey: action.idempotencyKey },
+          signal,
+        );
+        observedAt = executingAt.toISOString();
+        statusId = status.id;
+        statusUrl = status.url ?? status.uri;
+        permalink = status.url ?? null;
+      } catch (error) {
+        const ambiguous =
+          (error instanceof DOMException && error.name === "TimeoutError") ||
+          (error instanceof MastodonError && error.kind === "network");
+        if (!ambiguous) {
+          if (error instanceof MastodonError) {
+            throw new ExternalActionExecutionError(
+              error.message,
+              `mastodon_${error.kind}`,
+              error.retryable,
+              false,
+              { cause: error },
+            );
+          }
+          throw error;
+        }
+        // Publish call itself failed ambiguously (timeout/network). Before
+        // deciding retry vs. fail, check whether the status actually landed
+        // — never fire a second publish without ruling that out first.
+        const recovered = await recoverViaReconciliation(
+          client,
+          accountId,
+          statusText,
+          signal,
+        ).catch(() => null);
+        if (!recovered) {
+          throw new ExternalActionExecutionError(
+            "Mastodon publish outcome is ambiguous and could not be reconciled",
+            "social_publication_outcome_unknown",
+            false,
+            true,
+            { cause: error },
+          );
+        }
+        observedAt = executingAt.toISOString();
+        statusId = recovered.id;
+        statusUrl = recovered.url ?? recovered.uri;
+        permalink = recovered.url ?? null;
+        recoveredViaReconciliation = true;
+      }
+
+      const publication: MastodonPublicationResult = {
+        provider: mastodonProvider,
+        adapterRevision: mastodonAdapterRevision,
+        observedAt,
+        kind: "status_publication",
+        packageId: request.packageId,
+        revision: request.revision.revision,
+        revisionSha256: request.revisionSha256,
+        accountIdentity: request.accountIdentity,
+        statusId,
+        statusUrl,
+        permalink,
+        contentDigestSha256: canonicalSha256(statusText),
+        recoveredViaReconciliation,
+      };
+      const content = SocialPublicationEvidenceContentSchema.parse({
+        ...publication,
+        schemaVersion: "1.0.0",
+        epistemicStatus: "source_claim",
+        captureMethod: "mastodon_rest_api",
+        untrusted: true,
+      });
+      const contentSha256 = canonicalSha256(content);
+      const evidenceId = deterministicUuid(
+        `social-publisher:${action.id}:${contentSha256}`,
+      );
+      const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+        id: evidenceId,
+        type: "evidence",
+        schemaVersion: "1.0.0",
+        companyId: action.companyId,
+        applicationId: action.applicationId,
+        createdAt: executingAt.toISOString(),
+        createdBy: { kind: "service", id: "social-publisher" },
+        traceId: action.traceId,
+        causationId: action.id,
+        correlationId: action.correlationId ?? action.id,
+        provenance: [
+          {
+            kind: "tool",
+            source: mastodonProvider,
+            observedAt,
+            contentSha256: canonicalSha256(publication),
+            revision: mastodonAdapterRevision,
+          },
+        ],
+        source: SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
+        observedAt,
+        content: content as JsonValue,
+        contentSha256,
+        confidence: 1,
+        sensitivity: "internal",
+        artifactId: null,
+        expiresAt: null,
+      });
+      await dependencies.evidence.record(evidence);
+
+      return {
+        response: { publication, evidenceId: evidence.id },
+        providerReference: `${host}:${statusId}`,
+      };
+    },
+  };
+}
+
+async function recoverViaReconciliation(
+  client: MastodonClientLike,
+  accountId: string,
+  statusText: string,
+  signal: AbortSignal,
+) {
+  const target = normalizeStatusText(statusText);
+  const recent = await client.recentStatuses(accountId, { limit: 20 }, signal);
+  const cutoff = Date.now() - RECONCILIATION_LOOKBACK_MS;
+  return (
+    recent.find(
+      (candidate) =>
+        normalizeStatusText(candidate.content) === target &&
+        Date.parse(candidate.created_at) >= cutoff,
+    ) ?? null
+  );
+}
+
+export function registerSocialPublisherActionAdapter(
+  registry: ExternalActionAdapterRegistry,
+  database: DatabaseClient,
+  environment: NodeJS.ProcessEnv,
+  options: { timeoutMs: number },
+  logger: LanternLogger,
+): void {
+  const connections = new PostgresIntegrationConnectionStore(database.sql);
+  const packages = new PostgresSocialExportStore(database.sql);
+  const evidence = new PostgresEvidenceStore(database.sql);
+  logger.debug("social publisher action adapter registered");
+  registry.register(
+    mastodonPublicationCapability,
+    createSocialPublisherActionAdapter({
+      connections,
+      packages,
+      evidence,
+      loadApplication: async (applicationId) => {
+        const rows = await database.sql<
+          Array<{ company_id: string; status: string; controls: unknown }>
+        >`
+          SELECT app.company_id::text, app.status,
+            jsonb_build_object(
+              'externalActionsEnabled', controls.external_actions_enabled,
+              'publishingEnabled', controls.publishing_enabled
+            ) AS controls
+          FROM applications app
+          JOIN application_controls controls ON controls.application_id = app.id
+          WHERE app.id = ${applicationId}
+          LIMIT 1
+        `;
+        const row = rows[0];
+        if (!row) return null;
+        const controls = row.controls as {
+          externalActionsEnabled: boolean;
+          publishingEnabled: boolean;
+        };
+        return {
+          companyId: row.company_id,
+          status: row.status,
+          controls,
+        };
+      },
+      loadSecret: (reference) =>
+        resolveSecret(environment, {
+          name: reference,
+          maxBytes: 65_536,
+        }).reveal(),
+      loadRecentPublishTimestamps: async (
+        applicationId,
+        connectionId,
+        sinceIso,
+      ) => {
+        const rows = await database.sql<Array<{ completed_at: Date }>>`
+          SELECT completed_at FROM external_actions
+          WHERE application_id = ${applicationId}
+            AND action_type = ${mastodonPublicationCapability}
+            AND status = 'succeeded'
+            AND request->>'connectionId' = ${connectionId}
+            AND completed_at >= ${sinceIso}
+          ORDER BY completed_at DESC
+          LIMIT 200
+        `;
+        return rows.map((row) => row.completed_at.toISOString());
+      },
+      createClient: (host, accessToken) =>
+        new MastodonClient(host, accessToken, {
+          timeoutMs: options.timeoutMs,
+        }),
+    }),
+  );
+}
+
+function requireExecutionAuthority(
+  action: Parameters<ExternalActionAdapter["execute"]>[0]["action"],
+  request: ReturnType<typeof SocialPublicationActionRequestSchema.parse>,
+  application: ApplicationExecutionState | null,
+  connection: IntegrationConnection | null,
+): IntegrationConnection & { secretRef: string } {
+  if (
+    application?.companyId !== action.companyId ||
+    application.status !== "active" ||
+    !application.controls.externalActionsEnabled ||
+    !application.controls.publishingEnabled
+  ) {
+    throw permanent(
+      "publication_disabled",
+      "Application is not authorized for social publication",
+    );
+  }
+  if (
+    connection?.companyId !== action.companyId ||
+    connection.applicationId !== action.applicationId ||
+    connection.scope !== "application" ||
+    connection.provider !== mastodonProvider ||
+    !connection.enabled ||
+    connection.health.status !== "healthy" ||
+    connection.accountIdentity !== request.accountIdentity ||
+    !connection.secretRef ||
+    !connection.capabilities.includes(mastodonPublicationCapability) ||
+    !connection.grantedScopes.includes(mastodonAccountsReadScope) ||
+    !connection.grantedScopes.includes(mastodonStatusesReadScope) ||
+    !connection.grantedScopes.includes(mastodonStatusesWriteScope)
+  ) {
+    throw permanent(
+      "publication_connection_unauthorized",
+      "Mastodon connection is not authorized for this publication",
+    );
+  }
+  return { ...connection, secretRef: connection.secretRef };
+}
+
+function permanent(
+  code: string,
+  message: string,
+): ExternalActionExecutionError {
+  return new ExternalActionExecutionError(message, code, false, false);
+}

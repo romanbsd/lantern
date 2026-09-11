@@ -71,6 +71,7 @@ import { registerGooglePlayPublicationActionAdapter } from "./google-play-public
 import { registerGooglePlayReleaseSubmissionActionAdapter } from "./google-play-release-submission-actions.js";
 import { registerGooglePlayOpenTestingActionAdapter } from "./google-play-open-testing-actions.js";
 import { registerGooglePlayReleaseLifecycleCapability } from "./google-play-release-lifecycle.js";
+import { registerSocialPublisherActionAdapter } from "./social-publisher-actions.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
@@ -275,6 +276,16 @@ async function main(): Promise<void> {
       },
     );
   }
+  // ponytail: Mastodon needs no MCP command config (plain REST + fetch), so
+  // unlike the ASO Connect/Google Play adapters this registers
+  // unconditionally rather than behind a config gate.
+  registerSocialPublisherActionAdapter(
+    actionRegistry,
+    database,
+    environment,
+    { timeoutMs: 15_000 },
+    logger.child({ component: "social-publisher" }),
+  );
   const actionRuntime = new ExternalActionRuntime(
     new PostgresExternalActionStore(database.sql),
     actionRegistry,

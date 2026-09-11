@@ -94,6 +94,14 @@ import {
   googlePlayEditCommitScope,
   googlePlayListingPublicationCapability,
   googlePlayListingWriteScope,
+  type SocialPublicationProposalInput,
+  SocialPublicationActionRequestSchema,
+  SocialPublicationProposalInputSchema,
+  mastodonAccountsReadScope,
+  mastodonPublicationCapability,
+  mastodonProvider,
+  mastodonStatusesReadScope,
+  mastodonStatusesWriteScope,
   type GooglePlayReleaseSubmissionProposalInput,
   GooglePlayReleaseSubmissionActionRequestSchema,
   GooglePlayReleaseSubmissionProposalInputSchema,
@@ -215,9 +223,11 @@ import {
   buildDeliveryGateEvidenceContent,
   buildLifecycleAudienceDryRunEvidenceContent,
   canonicalJson,
+  DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
   evaluateDeliveryGate,
   evaluateLifecycleDryRun,
   evaluateReleaseCampaignReadiness,
+  evaluateSocialPublishFrequency,
   finalizeLifecycleDryRunDecision,
   validateScheduleInput,
 } from "@lantern/core";
@@ -473,6 +483,12 @@ export class OperatorCommandService {
         );
       case "google_play_publication.propose":
         return this.proposeGooglePlayPublication(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "social_publication.propose":
+        return this.proposeSocialPublication(
           command.applicationId,
           command.input,
           actorId,
@@ -2210,6 +2226,146 @@ export class OperatorCommandService {
     return stored;
   }
 
+  async proposeSocialPublication(
+    rawApplicationId: string,
+    rawInput: SocialPublicationProposalInput,
+    actorId: string,
+  ): Promise<ExternalAction> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const input = SocialPublicationProposalInputSchema.parse(rawInput);
+    const [application, connection, revision, companyId] = await Promise.all([
+      this.requireApplication(applicationId),
+      this.integrationStore().get(applicationId, input.connectionId),
+      this.socialExportStore().getRevision(
+        applicationId,
+        input.packageId,
+        input.revision,
+      ),
+      this.applications.companyId(applicationId),
+    ]);
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    }
+    if (
+      application.status !== "active" ||
+      !application.controls.externalActionsEnabled ||
+      !application.controls.publishingEnabled ||
+      revision.applicationId !== applicationId ||
+      connection.provider !== mastodonProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !companyId ||
+      connection.companyId !== companyId ||
+      !connection.enabled ||
+      connection.health.status !== "healthy" ||
+      !connection.secretRef ||
+      !connection.capabilities.includes(mastodonPublicationCapability) ||
+      !connection.grantedScopes.includes(mastodonAccountsReadScope) ||
+      !connection.grantedScopes.includes(mastodonStatusesReadScope) ||
+      !connection.grantedScopes.includes(mastodonStatusesWriteScope)
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection cannot publish official Mastodon posts for this application",
+      );
+    }
+
+    // ponytail: propose-side check is a fail-fast approximation keyed off
+    // ExternalAction.createdAt (the domain model has no completedAt). The
+    // adapter's execute() re-checks against the authoritative
+    // external_actions.completed_at column and is what actually enforces
+    // the policy.
+    const candidateAt = input.scheduledAt ?? new Date().toISOString();
+    const recentTimestamps = await this.recentSocialPublishTimestamps(
+      applicationId,
+      connection.id,
+    );
+    const frequency = evaluateSocialPublishFrequency(
+      recentTimestamps,
+      DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
+      candidateAt,
+    );
+    if (!frequency.allowed) {
+      throw new IntegrationConnectionStateError(
+        `Social publication rejected by frequency policy: ${frequency.reason}`,
+      );
+    }
+
+    const request = SocialPublicationActionRequestSchema.parse({
+      connectionId: connection.id,
+      accountIdentity: connection.accountIdentity,
+      packageId: input.packageId,
+      revision,
+      revisionSha256: revision.sha256,
+      scheduledAt: input.scheduledAt,
+    });
+    const requestSha256 = canonicalSha256(request);
+    const now = new Date().toISOString();
+    const action = parseCompanyDefinition<ExternalAction>("ExternalAction", {
+      id: randomUUID(),
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId: connection.companyId,
+      applicationId,
+      createdAt: now,
+      createdBy: { kind: "human", id: actorId },
+      traceId: randomUUID(),
+      causationId: null,
+      correlationId: null,
+      provenance: [
+        {
+          kind: "human",
+          source: "payload-dashboard",
+          observedAt: now,
+          contentSha256: requestSha256,
+        },
+      ],
+      runId: null,
+      capability: mastodonPublicationCapability,
+      riskClass: 2,
+      status: "pending_approval",
+      request,
+      requestSha256,
+      idempotencyKey: `social-publication:${connection.id}:${input.requestId}`,
+      approvalId: randomUUID(),
+      providerReference: null,
+    });
+    const stored = await this.externalActions.propose(action);
+    await this.audit({
+      eventType: "social_publisher.publication_proposed",
+      message: "Official Mastodon publication proposed",
+      companyId: connection.companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        actionId: stored.id,
+        approvalId: stored.approvalId,
+        connectionId: connection.id,
+        packageId: input.packageId,
+        revision: input.revision,
+        revisionSha256: revision.sha256,
+        requestSha256: stored.requestSha256,
+      },
+    });
+    return stored;
+  }
+
+  private async recentSocialPublishTimestamps(
+    applicationId: string,
+    connectionId: string,
+  ): Promise<readonly string[]> {
+    const actions = await this.externalActions.list(applicationId);
+    return actions
+      .filter(
+        (candidate) =>
+          candidate.capability === mastodonPublicationCapability &&
+          candidate.status === "succeeded" &&
+          isConnectionRequest(candidate.request, connectionId),
+      )
+      .map((candidate) => candidate.createdAt);
+  }
+
   async proposeGooglePlayPublication(
     rawApplicationId: string,
     rawInput: GooglePlayPublicationProposalInput,
@@ -3678,6 +3834,15 @@ export class OperatorCommandService {
 
 function missingApplication(applicationId: string): ApplicationNotFoundError {
   return new ApplicationNotFoundError(`Application ${applicationId} not found`);
+}
+
+function isConnectionRequest(request: unknown, connectionId: string): boolean {
+  return (
+    typeof request === "object" &&
+    request !== null &&
+    !Array.isArray(request) &&
+    (request as Record<string, unknown>).connectionId === connectionId
+  );
 }
 
 function safeGooglePlayPackage(accountIdentity: string): string | null {
