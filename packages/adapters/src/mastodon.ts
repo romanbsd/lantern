@@ -1,4 +1,12 @@
+import { isIPv4, isIPv6 } from "node:net";
+import { lookup as nodeDnsLookup } from "node:dns/promises";
 import { z } from "zod";
+
+type DnsLookup = (
+  hostname: string,
+  options: { all: true; verbatim?: boolean },
+) => Promise<readonly { address: string; family: number }[]>;
+const defaultDnsLookup: DnsLookup = nodeDnsLookup;
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 256 * 1_024;
@@ -55,9 +63,9 @@ const MastodonStatusListSchema = z.array(MastodonStatusSchema).max(200);
 // Blocks loopback, private, link-local (including the cloud metadata IP),
 // and common internal-only suffixes so an operator-entered or
 // attacker-influenced account identity can't point this Bearer-token-bearing
-// client at an internal host. Literal-host based, not DNS-rebinding-proof:
-// ponytail: add resolved-IP validation if this adapter ever proxies
-// operator-supplied hosts through a redirect-following client.
+// client at an internal host. This is the cheap literal-host check; the
+// resolved IP is also validated per-request (assertSafeResolvedHost below)
+// and redirects are never followed.
 const UNSAFE_HOST_PATTERNS = [
   /^localhost$/i,
   /^127\./,
@@ -87,6 +95,18 @@ function isUnsafeIPv4(host: string): boolean {
     (a === 192 && b === 168) ||
     (a === 169 && b === 254)
   );
+}
+
+function isUnsafeIPv6(host: string): boolean {
+  const normalized = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!isIPv6(normalized)) return false;
+  if (normalized === "::1" || normalized === "::") return true;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(normalized);
+  if (mapped) return isUnsafeIPv4(mapped.at(1) ?? "");
+  const firstGroup = parseInt(normalized.split(":")[0] ?? "0", 16);
+  if (Number.isNaN(firstGroup)) return false;
+  // fc00::/7 (unique local) and fe80::/10 (link-local).
+  return (firstGroup & 0xfe00) === 0xfc00 || (firstGroup & 0xffc0) === 0xfe80;
 }
 
 function assertSafeHost(host: string): void {
@@ -120,6 +140,45 @@ function assertSafeHost(host: string): void {
     );
   }
   if (canonical !== host && isUnsafeIPv4(canonical)) {
+    throw new MastodonError(
+      `Unsafe Mastodon host: ${host}`,
+      "integrity",
+      false,
+      null,
+    );
+  }
+}
+
+// A hostname can textually pass the literal checks above yet resolve (now,
+// or later via a short-TTL DNS rebind) to a private/loopback/link-local
+// address that would receive the Bearer token. Re-resolve and re-check
+// before every request rather than only once at construction time.
+// ponytail: this validates the address our own lookup returns, not the one
+// fetch's internal resolver ultimately connects to — full rebinding-proofing
+// needs a dispatcher that pins the connection to the checked IP. Upgrade if
+// this client ever proxies untrusted, operator-supplied hosts.
+async function assertSafeResolvedHost(
+  host: string,
+  dnsLookup: DnsLookup,
+): Promise<void> {
+  if (isIPv4(host) || isIPv6(host)) return;
+  let addresses: readonly { address: string }[];
+  try {
+    addresses = await dnsLookup(host, { all: true, verbatim: true });
+  } catch (error) {
+    throw new MastodonError(
+      `Unable to resolve Mastodon host: ${host}`,
+      "network",
+      true,
+      null,
+      { cause: error },
+    );
+  }
+  if (
+    addresses.some(
+      (entry) => isUnsafeIPv4(entry.address) || isUnsafeIPv6(entry.address),
+    )
+  ) {
     throw new MastodonError(
       `Unsafe Mastodon host: ${host}`,
       "integrity",
@@ -217,6 +276,7 @@ export type MastodonClientOptions = {
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
   maxResponseBytes?: number;
+  dnsLookup?: DnsLookup;
 };
 
 /**
@@ -247,6 +307,10 @@ export class MastodonClient {
       headers?: Record<string, string>;
     },
   ): Promise<Response> {
+    await assertSafeResolvedHost(
+      this.host,
+      this.options.dnsLookup ?? defaultDnsLookup,
+    );
     const fetchImpl = this.options.fetchImpl ?? fetch;
     const url = `https://${this.host}${path}`;
     // Combine (rather than replace) a caller-supplied signal with our own
@@ -265,6 +329,10 @@ export class MastodonClient {
       response = await fetchImpl(url, {
         ...init,
         signal,
+        // Never silently follow a redirect: the Bearer token is attached to
+        // this exact request, and a redirect target bypasses every host
+        // check above.
+        redirect: "error",
         headers: {
           authorization: `Bearer ${this.accessToken}`,
           ...init.headers,
@@ -274,7 +342,8 @@ export class MastodonClient {
       // Let a caller-visible timeout (DOMException "TimeoutError") propagate
       // untouched: the agent-runtime classifies that as an ambiguous outcome
       // that must be reconciled, not blindly retried. Anything else (DNS
-      // failure, connection refused, ...) is a definite network failure.
+      // failure, connection refused, a blocked redirect, ...) is a definite
+      // network failure.
       if (error instanceof DOMException && error.name === "TimeoutError") {
         throw error;
       }

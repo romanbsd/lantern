@@ -20,6 +20,13 @@ const account = {
   url: "https://mastodon.social/@spore",
 };
 
+// A stand-in for node:dns/promises' lookup() that never touches the
+// network, so tests don't depend on real DNS resolution for
+// "mastodon.social" succeeding in the test environment.
+const safeDnsLookup = vi.fn(async () => [
+  { address: "203.0.113.10", family: 4 },
+]);
+
 describe("MastodonClient", () => {
   it("rejects an unsafe host at construction", () => {
     expect(() => new MastodonClient("bad host!", "token")).toThrow(
@@ -51,6 +58,7 @@ describe("MastodonClient", () => {
     });
     const client = new MastodonClient("mastodon.social", "secret-token", {
       fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
     });
     await expect(client.verifyCredentials()).resolves.toMatchObject({
       id: "1",
@@ -77,6 +85,7 @@ describe("MastodonClient", () => {
     });
     const client = new MastodonClient("mastodon.social", "secret-token", {
       fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
     });
     const status = await client.postStatus({
       status: "hello world",
@@ -99,6 +108,7 @@ describe("MastodonClient", () => {
       );
       const client = new MastodonClient("mastodon.social", "secret-token", {
         fetchImpl: fetchImpl as unknown as typeof fetch,
+        dnsLookup: safeDnsLookup,
       });
       await expect(client.verifyCredentials()).rejects.toMatchObject({
         kind,
@@ -114,6 +124,7 @@ describe("MastodonClient", () => {
     });
     const client = new MastodonClient("mastodon.social", "secret-token", {
       fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
     });
     await expect(client.verifyCredentials()).rejects.toMatchObject({
       kind: "network",
@@ -127,6 +138,7 @@ describe("MastodonClient", () => {
     });
     const client = new MastodonClient("mastodon.social", "secret-token", {
       fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
     });
     await expect(client.verifyCredentials()).rejects.toMatchObject({
       name: "TimeoutError",
@@ -145,6 +157,7 @@ describe("MastodonClient", () => {
     );
     const client = new MastodonClient("mastodon.social", "secret-token", {
       fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
       timeoutMs: 5,
     });
     await expect(
@@ -163,10 +176,74 @@ describe("MastodonClient", () => {
     );
     const client = new MastodonClient("mastodon.social", "secret-token", {
       fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
     });
     await expect(client.verifyCredentials()).rejects.toMatchObject({
       kind: "integrity",
     });
+  });
+
+  it("refuses a request when the host resolves to a private address", async () => {
+    const fetchImpl = vi.fn();
+    const dnsLookup = vi.fn(async () => [{ address: "10.0.0.5", family: 4 }]);
+    const client = new MastodonClient(
+      "attacker-controlled.example",
+      "secret-token",
+      {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        dnsLookup,
+      },
+    );
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "integrity",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("refuses a request when the host resolves to a link-local IPv6 address", async () => {
+    const fetchImpl = vi.fn();
+    const dnsLookup = vi.fn(async () => [{ address: "fe80::1", family: 6 }]);
+    const client = new MastodonClient(
+      "attacker-controlled.example",
+      "secret-token",
+      {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        dnsLookup,
+      },
+    );
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "integrity",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("wraps a DNS resolution failure as a retryable network error", async () => {
+    const fetchImpl = vi.fn();
+    const dnsLookup = vi.fn(async () => {
+      throw new Error("ENOTFOUND");
+    });
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup,
+    });
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "network",
+      retryable: true,
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("never follows a redirect, even to an otherwise-safe host", async () => {
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      expect(init.redirect).toBe("error");
+      return jsonResponse(account);
+    });
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await client.verifyCredentials();
+    expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
   it("clamps the recent-statuses page size to the documented bounds", async () => {
@@ -176,6 +253,7 @@ describe("MastodonClient", () => {
     });
     const client = new MastodonClient("mastodon.social", "secret-token", {
       fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
     });
     await client.recentStatuses("1", { limit: 999 });
     expect(fetchImpl).toHaveBeenCalledOnce();
