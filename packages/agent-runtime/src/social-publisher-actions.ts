@@ -27,11 +27,13 @@ import {
   type SocialPublishFrequencyPolicy,
 } from "@lantern/core";
 import {
+  PostgresCampaignStore,
   PostgresEvidenceStore,
   PostgresIntegrationConnectionStore,
   PostgresSocialExportStore,
   SocialExportNotFoundError,
   canonicalSha256,
+  type CampaignStore,
   type DatabaseClient,
   type IntegrationConnectionStore,
   type SocialExportStore,
@@ -102,8 +104,18 @@ function decodeHtmlEntities(text: string): string {
   );
 }
 
+// Mastodon renders URLs, mentions, hashtags, and custom emoji as adjacent
+// inline elements (e.g. separate <span> nodes for "https://" and
+// "example.com"), so stripping every tag to a space would insert whitespace
+// that never appears in the submitted plaintext. Only line-break-producing
+// tags (<br>, </p>) become whitespace; every other tag is dropped in place.
 function normalizeStatusText(html: string): string {
-  return decodeHtmlEntities(html.replace(/<[^>]+>/g, " "))
+  return decodeHtmlEntities(
+    html
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/p>/gi, "\n")
+      .replace(/<[^>]+>/g, ""),
+  )
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -119,6 +131,7 @@ const RECONCILIATION_TIMEOUT_MS = 15_000;
 export function createSocialPublisherActionAdapter(dependencies: {
   connections: Pick<IntegrationConnectionStore, "get">;
   packages: Pick<SocialExportStore, "getRevision" | "listByCampaign">;
+  campaigns: Pick<CampaignStore, "snapshot">;
   evidence: { record(evidence: Evidence): Promise<Evidence> };
   loadApplication(
     applicationId: string,
@@ -196,18 +209,24 @@ export function createSocialPublisherActionAdapter(dependencies: {
     let campaignPackages: Awaited<
       ReturnType<typeof dependencies.packages.listByCampaign>
     >;
+    let campaignSnapshot: Awaited<
+      ReturnType<typeof dependencies.campaigns.snapshot>
+    >;
     try {
-      [currentRevision, campaignPackages] = await Promise.all([
-        dependencies.packages.getRevision(
-          action.applicationId,
-          request.packageId,
-          request.revision.revision,
-        ),
-        dependencies.packages.listByCampaign(
-          action.applicationId,
-          request.revision.campaignId,
-        ),
-      ]);
+      [currentRevision, campaignPackages, campaignSnapshot] = await Promise.all(
+        [
+          dependencies.packages.getRevision(
+            action.applicationId,
+            request.packageId,
+            request.revision.revision,
+          ),
+          dependencies.packages.listByCampaign(
+            action.applicationId,
+            request.revision.campaignId,
+          ),
+          dependencies.campaigns.snapshot(action.applicationId),
+        ],
+      );
     } catch (error) {
       if (error instanceof SocialExportNotFoundError) {
         throw permanent(
@@ -224,6 +243,28 @@ export function createSocialPublisherActionAdapter(dependencies: {
       throw permanent(
         "social_publication_package_unavailable",
         "Social export package is no longer available",
+      );
+    }
+    // A cancelled campaign or a deliverable revised since this package was
+    // built must block publication even though the package revision itself
+    // still hashes and numbers the same — the package doesn't carry the
+    // campaign's own current status.
+    const campaign = campaignSnapshot.campaigns.find(
+      (candidate) => candidate.id === request.revision.campaignId,
+    );
+    if (!campaign || campaign.status === "cancelled") {
+      throw permanent(
+        "social_publication_campaign_unavailable",
+        "Campaign is no longer available for publication",
+      );
+    }
+    const deliverable = campaign.deliverables.find(
+      (candidate) => candidate.id === request.revision.deliverableId,
+    );
+    if (deliverable?.version !== request.revision.deliverableRevision) {
+      throw permanent(
+        "social_publication_stale_deliverable",
+        "Campaign deliverable has changed since this package was built",
       );
     }
     const binding = validateSocialPublicationBinding({
@@ -631,6 +672,7 @@ export function registerSocialPublisherActionAdapter(
 ): void {
   const connections = new PostgresIntegrationConnectionStore(database.sql);
   const packages = new PostgresSocialExportStore(database.sql);
+  const campaigns = new PostgresCampaignStore(database.sql);
   const evidence = new PostgresEvidenceStore(database.sql);
   logger.debug("social publisher action adapter registered");
   registry.register(
@@ -638,6 +680,7 @@ export function registerSocialPublisherActionAdapter(
     createSocialPublisherActionAdapter({
       connections,
       packages,
+      campaigns,
       evidence,
       loadApplication: async (applicationId) => {
         const rows = await database.sql<
