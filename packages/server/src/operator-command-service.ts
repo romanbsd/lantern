@@ -168,6 +168,7 @@ import {
   type LifecycleAudienceDryRunResult,
   type LifecycleDryRunIssue,
   lifecycleEngagementCapability,
+  LifecycleDeliveryActionRequestSchema,
   LifecycleDeliveryProposalInputSchema,
   lifecycleDeliveryCapability,
   type LifecycleDeliveryActionRequest,
@@ -228,7 +229,6 @@ import {
   evaluateLifecycleDryRun,
   evaluateReleaseCampaignReadiness,
   finalizeLifecycleDryRunDecision,
-  lifecycleDeliverySelectionPolicySha256,
   validateScheduleInput,
   type LifecycleDeliveryAudienceState,
   type LifecycleDeliveryConnectionState,
@@ -3058,6 +3058,32 @@ export class OperatorCommandService {
       actorId,
       resolution.reason ?? null,
     );
+    if (
+      resolution.status === "approved" &&
+      action.capability === lifecycleDeliveryCapability &&
+      this.lifecycleDelivery
+    ) {
+      const approved = LifecycleDeliveryActionRequestSchema.safeParse(
+        action.request,
+      );
+      if (approved.success) {
+        await this.lifecycleDelivery.recordRevision({
+          applicationId,
+          connectionId: approved.data.connectionId,
+          journeyKey: approved.data.journey.journeyKey,
+          revision: approved.data.journey.revision,
+          selectionPolicySha256: approved.data.selectionPolicySha256,
+          audienceEvidenceId: approved.data.audienceEvidenceId,
+          journey: approved.data.journey,
+          requestId: `lifecycle-revision:${approved.data.connectionId}:${approved.data.journey.journeyKey}:${String(approved.data.journey.revision)}`,
+          requestSha256: canonicalSha256({
+            journey: approved.data.journey,
+            selectionPolicySha256: approved.data.selectionPolicySha256,
+          }),
+          createdBy: actorId,
+        });
+      }
+    }
     await this.audit({
       eventType: `external_action.${resolution.status}`,
       message: `External action ${resolution.status}`,
@@ -3655,26 +3681,6 @@ export class OperatorCommandService {
       idempotencyKey,
       requestSha256,
     };
-
-    await this.lifecycleDeliveryStore().recordRevision({
-      applicationId,
-      connectionId: connection.id,
-      journeyKey: input.journey.journeyKey,
-      revision: input.journey.revision,
-      selectionPolicySha256: lifecycleDeliverySelectionPolicySha256(
-        input.journey,
-      ),
-      audienceEvidenceId: audience.evidenceId,
-      journey: input.journey,
-      requestId: `lifecycle-revision:${connection.id}:${input.journey.journeyKey}:${String(input.journey.revision)}`,
-      requestSha256: canonicalSha256({
-        journey: input.journey,
-        selectionPolicySha256: lifecycleDeliverySelectionPolicySha256(
-          input.journey,
-        ),
-      }),
-      createdBy: actorId,
-    });
 
     const observedAt = new Date().toISOString();
     const action = parseCompanyDefinition<ExternalAction>("ExternalAction", {

@@ -205,6 +205,7 @@ export const LifecycleDeliveryObservationRequestSchema = z
     journeyKey: LifecycleJourneyKeySchema,
     journeyRevision: z.number().int().positive().max(1_000_000),
     providerReference: LifecycleProviderReferenceSchema,
+    scheduleReference: z.string().trim().min(1).max(200).nullable(),
   })
   .strict();
 export type LifecycleDeliveryObservationRequest = z.infer<

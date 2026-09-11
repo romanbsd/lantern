@@ -297,6 +297,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     const observation = await client.fetchObservation({
       connectionId,
       journeyKey: "onboarding-day-1",
+      scheduleReference: null,
       credential,
       signal: new AbortController().signal,
     });
@@ -313,6 +314,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     const noData = await clientNone.fetchObservation({
       connectionId,
       journeyKey: "onboarding-day-1",
+      scheduleReference: null,
       credential,
       signal: new AbortController().signal,
     });
@@ -371,6 +373,38 @@ describe("DittofeedLifecycleDeliveryClient", () => {
         signal: new AbortController().signal,
       }),
     ).rejects.toMatchObject({ kind: "invalid_request", retryable: false });
+  });
+
+  it("attributes a scheduled cohort to its schedule reference", async () => {
+    const { fetch, calls } = fakeFetch((call) => {
+      if (call.url.includes("/by-external-id/")) {
+        return jsonResponse(journeyLookup());
+      }
+      if (call.method === "POST") {
+        return jsonResponse({ id: "schedule-9" }, 201);
+      }
+      return jsonResponse({ status: "no_data" });
+    });
+    const outcome = await new DittofeedLifecycleDeliveryClient(
+      1_000,
+      fetch,
+    ).scheduleCohort({
+      request: actionRequest({
+        kind: "schedule_cohort",
+        cohortKey: "snapshot-1",
+        cohortSize: 5,
+        scheduledAt: "2026-09-12T00:00:00.000Z",
+      }),
+      credential,
+      idempotencyKey: "idem-1",
+      signal: new AbortController().signal,
+    });
+    expect(outcome.scheduleReference).toBe("schedule-9");
+    expect(
+      calls.some((call) =>
+        call.url.includes("/schedules/schedule-9/observations"),
+      ),
+    ).toBe(true);
   });
 
   it("classifies conflicts, credentials, network failures, and cancellation", async () => {
@@ -463,7 +497,9 @@ describe("DittofeedLifecycleDeliveryClient", () => {
         1_000,
         invalidObservation.fetch,
       ).fetchObservation({
-        request: actionRequest(),
+        connectionId,
+        journeyKey: "onboarding-day-1",
+        scheduleReference: null,
         credential,
         signal: new AbortController().signal,
       }),
