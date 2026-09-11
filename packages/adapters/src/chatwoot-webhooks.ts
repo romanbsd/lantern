@@ -236,6 +236,13 @@ export function normalizeChatwootWebhookEvent(
   payload: ChatwootWebhookEnvelope,
   providerDeliveryId: string | null,
 ): ChatwootNormalizationResult {
+  // Retained as caller-visible metadata only. Chatwoot does not authenticate
+  // this header, so it is bounded but never influences replay identity.
+  if (providerDeliveryId && providerDeliveryId.length > 200) {
+    throw new ChatwootWebhookPayloadError(
+      "Chatwoot delivery id exceeds the supported bound",
+    );
+  }
   const rawBodySha256 = createHash("sha256").update(rawBody).digest("hex");
   const providerEventType = payload.event;
   // Conversation events carry the conversation id at the root; message events
@@ -258,25 +265,19 @@ export function normalizeChatwootWebhookEvent(
   const providerUpdatedAt = toIsoTimestamp(
     payload.updated_at ?? payload.conversation?.updated_at,
   );
-  const replayFingerprintSha256 = providerDeliveryId
-    ? createHash("sha256")
-        .update(`delivery:${providerDeliveryId}`)
-        .digest("hex")
-    : createHash("sha256")
-        .update(
-          stableStringify({
-            account: String(payload.account_id),
-            inbox: String(
-              payload.conversation?.inbox_id ?? payload.inbox_id ?? "",
-            ),
-            event: providerEventType,
-            conversation: conversationId,
-            message: messageId,
-            updatedAt: providerUpdatedAt,
-            rawBodySha256,
-          }),
-        )
-        .digest("hex");
+  const replayFingerprintSha256 = createHash("sha256")
+    .update(
+      stableStringify({
+        account: String(payload.account_id),
+        inbox: String(payload.conversation?.inbox_id ?? payload.inbox_id ?? ""),
+        event: providerEventType,
+        conversation: conversationId,
+        message: messageId,
+        updatedAt: providerUpdatedAt,
+        rawBodySha256,
+      }),
+    )
+    .digest("hex");
 
   if (!supportedKinds.has(providerEventType as SupportEventKind))
     return unsupported(providerEventType, "unsupported_event");
@@ -288,7 +289,10 @@ export function normalizeChatwootWebhookEvent(
       kind: providerEventType as SupportEventKind,
       direction: "unknown",
       isPrivate: false,
-      providerConversationId: String(conversationId),
+      providerConversationId: providerReference(
+        "conversation",
+        String(conversationId),
+      ),
       providerMessageId: null,
       occurredAt: conversationOccurredAt,
       providerUpdatedAt,
@@ -393,21 +397,23 @@ export function normalizeChatwootWebhookEvent(
       ),
       supportEventAttachmentByteLimit,
     );
+    // Passive ingestion retains only derived metadata. Free-form customer text
+    // remains outside canonical evidence until a policy-authorized extractor
+    // can prove stronger PII handling than heuristic redaction.
     const contentState: SupportContentState =
-      filtered.state === "withheld"
+      (input.payload.content?.trim().length ?? 0) > 0 || attachments.length > 0
         ? "withheld"
-        : filtered.text === null
-          ? attachments.length > 0
-            ? "withheld"
-            : "content_free"
-          : filtered.state;
+        : "content_free";
     const normalized: NormalizedSupportEvent = {
       providerEventType: input.providerEventType,
       kind: input.kind,
       direction: input.direction,
       isPrivate: input.isPrivate,
-      providerConversationId: String(input.conversationId),
-      providerMessageId: input.messageId,
+      providerConversationId: providerReference(
+        "conversation",
+        String(input.conversationId),
+      ),
+      providerMessageId: providerReference("message", input.messageId),
       occurredAt: input.occurredAt,
       providerUpdatedAt: input.providerUpdatedAt,
       status: normalizeEnum(
@@ -421,7 +427,7 @@ export function normalizeChatwootWebhookEvent(
       labels: namespaceSupportLabels(
         input.payload.conversation?.labels ?? input.payload.labels ?? [],
       ),
-      text: filtered.text,
+      text: null,
       contentState,
       redactions: filtered.redactions,
       attachmentCount: Math.min(attachments.length, 100),
@@ -462,8 +468,12 @@ export function normalizeChatwootWebhookEvent(
       providerEventType: eventType,
       kind: "unsupported",
       reasonCode,
-      providerConversationId: conversationId ? String(conversationId) : null,
-      providerMessageId: messageId,
+      providerConversationId: conversationId
+        ? providerReference("conversation", String(conversationId))
+        : null,
+      providerMessageId: messageId
+        ? providerReference("message", messageId)
+        : null,
       occurredAt,
       providerUpdatedAt,
       rawBodySha256,
@@ -593,6 +603,13 @@ function normalizeId(raw: number | string | undefined): string | null {
   if (raw === undefined) return null;
   const value = String(raw);
   return value.length > 0 && value.length <= 120 ? value : null;
+}
+
+function providerReference(
+  kind: "conversation" | "message",
+  value: string,
+): string {
+  return createHash("sha256").update(`${kind}:${value}`).digest("hex");
 }
 
 function numericId(raw: number | string | undefined): number | null {

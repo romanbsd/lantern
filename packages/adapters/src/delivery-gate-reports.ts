@@ -205,6 +205,7 @@ export function parseSarifReport(
     warnings.push(
       `unsupported_shape: truncated to ${String(MAX_SARIF_RUNS)} runs`,
     );
+    return unsupportedStaticAnalysis(digest, warnings);
   }
   const runs = runsRaw.slice(0, MAX_SARIF_RUNS);
 
@@ -233,6 +234,7 @@ export function parseSarifReport(
       warnings.push(
         `unsupported_shape: truncated to ${String(MAX_SARIF_RESULTS_PER_RUN)} results in one run`,
       );
+      return unsupportedStaticAnalysis(digest, warnings);
     }
     for (const resultRaw of resultsRaw.slice(0, MAX_SARIF_RESULTS_PER_RUN)) {
       if (findings.length >= MAX_SARIF_FINDINGS) {
@@ -269,11 +271,12 @@ export function parseSarifReport(
       const location = startLine !== null ? `L${String(startLine)}` : null;
       const tool = (toolName ?? "unknown-tool").slice(0, 200);
       findings.push({
-        fingerprint: fingerprint([tool, ruleId, path, location]),
+        fingerprint: fingerprint([tool, ruleId, path, location, null]),
         tool,
         ruleId,
         severity,
         path,
+        location,
         packageIdentity: null,
       });
     }
@@ -286,6 +289,7 @@ export function parseSarifReport(
     warnings.push(
       `unsupported_shape: truncated to ${String(MAX_SARIF_FINDINGS)} findings`,
     );
+    return unsupportedStaticAnalysis(digest, warnings);
   }
   if (driverNames.size > 1) {
     warnings.push(
@@ -377,6 +381,7 @@ export function parseOsvScannerReport(
     warnings.push(
       `unsupported_shape: truncated to ${String(MAX_OSV_RESULTS)} results`,
     );
+    return unsupportedDependencies(digest, warnings);
   }
   const findings: DeliveryGateFinding[] = [];
   let globalFindingsCapHit = false;
@@ -390,6 +395,12 @@ export function parseOsvScannerReport(
     if (!result) continue;
     const sourcePath = normalizeRepoRelativePath(asRecord(result.source)?.path);
     const packagesRaw = Array.isArray(result.packages) ? result.packages : [];
+    if (packagesRaw.length > MAX_OSV_PACKAGES_PER_RESULT) {
+      warnings.push(
+        `unsupported_shape: truncated to ${String(MAX_OSV_PACKAGES_PER_RESULT)} packages in one result`,
+      );
+      return unsupportedDependencies(digest, warnings);
+    }
     for (const packageRaw of packagesRaw.slice(
       0,
       MAX_OSV_PACKAGES_PER_RESULT,
@@ -418,6 +429,12 @@ export function parseOsvScannerReport(
       const vulnerabilitiesRaw = Array.isArray(packageEntry.vulnerabilities)
         ? packageEntry.vulnerabilities
         : [];
+      if (vulnerabilitiesRaw.length > MAX_OSV_VULNERABILITIES_PER_PACKAGE) {
+        warnings.push(
+          `unsupported_shape: truncated to ${String(MAX_OSV_VULNERABILITIES_PER_PACKAGE)} vulnerabilities for one package`,
+        );
+        return unsupportedDependencies(digest, warnings);
+      }
       for (const vulnerabilityRaw of vulnerabilitiesRaw.slice(
         0,
         MAX_OSV_VULNERABILITIES_PER_PACKAGE,
@@ -439,12 +456,14 @@ export function parseOsvScannerReport(
             "osv-scanner",
             advisoryId,
             sourcePath,
+            null,
             packageIdentity,
           ]),
           tool: "osv-scanner",
           ruleId: advisoryId,
           severity,
           path: sourcePath,
+          location: null,
           packageIdentity,
         });
       }
@@ -454,6 +473,7 @@ export function parseOsvScannerReport(
     warnings.push(
       `unsupported_shape: truncated to ${String(MAX_OSV_FINDINGS)} findings`,
     );
+    return unsupportedDependencies(digest, warnings);
   }
 
   const sortedFindings = sortFindings(findings);

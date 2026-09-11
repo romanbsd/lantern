@@ -20,7 +20,9 @@ CREATE TABLE social_export_packages (
     FOREIGN KEY (application_id, campaign_id, deliverable_id)
     REFERENCES campaign_deliverables(application_id, campaign_id, id) ON DELETE RESTRICT,
   CONSTRAINT social_export_packages_deliverable_unique
-    UNIQUE (application_id, campaign_id, deliverable_id)
+    UNIQUE (application_id, campaign_id, deliverable_id),
+  CONSTRAINT social_export_packages_exact_binding_unique
+    UNIQUE (application_id, id, campaign_id, deliverable_id)
 );
 
 -- Revision continuity (revision = max + 1) is enforced by the store under an
@@ -53,8 +55,11 @@ CREATE TABLE social_export_package_revisions (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (application_id, package_id, revision),
   CONSTRAINT social_export_package_revisions_package_fk
-    FOREIGN KEY (application_id, package_id)
-    REFERENCES social_export_packages(application_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (application_id, package_id, campaign_id, deliverable_id)
+    REFERENCES social_export_packages(application_id, id, campaign_id, deliverable_id)
+    ON DELETE CASCADE,
+  CONSTRAINT social_export_package_revisions_exact_digest_unique
+    UNIQUE (application_id, package_id, revision, package_sha256),
   CONSTRAINT social_export_package_revisions_request_unique
     UNIQUE (application_id, request_id)
 );
@@ -75,8 +80,9 @@ CREATE TABLE social_manual_publications (
   archived_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (application_id, id),
   CONSTRAINT social_manual_publications_revision_fk
-    FOREIGN KEY (application_id, package_id, revision)
-    REFERENCES social_export_package_revisions(application_id, package_id, revision) ON DELETE RESTRICT,
+    FOREIGN KEY (application_id, package_id, revision, package_sha256)
+    REFERENCES social_export_package_revisions(application_id, package_id, revision, package_sha256)
+    ON DELETE RESTRICT,
   CONSTRAINT social_manual_publications_evidence_fk
     FOREIGN KEY (application_id, evidence_id)
     REFERENCES evidence_records(application_id, id) ON DELETE RESTRICT,

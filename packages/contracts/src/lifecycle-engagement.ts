@@ -97,12 +97,31 @@ const LifecycleMeasurementSchema = z
   })
   .strict();
 
+const LifecycleAudienceDefinitionSchema = z
+  .object({
+    segmentKey: LifecycleJourneyKeySchema,
+    segmentRevision: z.number().int().positive().max(1_000_000),
+    criteriaSha256: Sha256Schema,
+  })
+  .strict();
+
+const LifecycleConsentPolicySchema = z
+  .object({
+    purposeKey: LifecycleJourneyKeySchema,
+    legalBasis: z.enum(["explicit_consent", "contractual_service"]),
+    policyVersion: z.string().trim().min(1).max(80),
+    policySha256: Sha256Schema,
+  })
+  .strict();
+
 export const LifecycleJourneyDraftSchema = z
   .object({
     journeyKey: LifecycleJourneyKeySchema,
     revision: z.number().int().positive().max(1_000_000),
     purpose: LifecycleJourneyPurposeSchema,
     channel: LifecycleJourneyChannelSchema,
+    audience: LifecycleAudienceDefinitionSchema,
+    consentPolicy: LifecycleConsentPolicySchema,
     localePolicy: LifecycleLocalePolicySchema,
     frequencyCap: LifecycleFrequencyCapSchema,
     suppressionClasses: z
@@ -131,9 +150,10 @@ const LifecycleAudienceExclusionCountsSchema = z
 
 export const LifecycleAudienceDryRunSchema = z
   .object({
-    providerSnapshotId: z.string().trim().min(1).max(200),
+    providerSnapshotId: Sha256Schema,
     observedAt: IsoDateTimeSchema,
     sourceSha256: Sha256Schema,
+    selectionPolicySha256: Sha256Schema,
     totalCandidates: z.number().int().nonnegative(),
     selected: z.number().int().nonnegative(),
     excluded: LifecycleAudienceExclusionCountsSchema,
@@ -211,7 +231,7 @@ export type LifecycleAudienceDryRunRequest = z.infer<
 
 export const LifecycleAudienceDryRunResultSchema = z
   .object({
-    evidenceId: z.uuid().nullable(),
+    evidenceId: z.uuid(),
     decision: LifecycleDryRunDecisionSchema,
   })
   .strict();
@@ -237,7 +257,7 @@ export type LifecycleAudienceDryRunEvidenceContent = z.infer<
 
 export const LifecycleDeletionReconciliationSchema = z
   .object({
-    providerSnapshotId: z.string().trim().min(1).max(200),
+    providerSnapshotId: Sha256Schema,
     observedAt: IsoDateTimeSchema,
     digest: Sha256Schema,
     requested: z.number().int().nonnegative(),

@@ -25,7 +25,7 @@ export function createLifecycleEngagementRouter(
         dryRunRequest,
         operatorFrom(response).id,
       );
-      response.status(result.evidenceId ? 201 : 200).json(result);
+      response.status(201).json(result);
     },
   );
 

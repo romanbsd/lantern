@@ -6,6 +6,7 @@ import type {
 import {
   evaluateLifecycleDryRun,
   finalizeLifecycleDryRunDecision,
+  lifecycleSelectionPolicySha256,
 } from "../src/lifecycle-engagement.js";
 
 const evaluatedAt = "2026-09-10T00:00:00.000Z";
@@ -18,6 +19,17 @@ function journey(
     revision: 1,
     purpose: "onboarding",
     channel: "email",
+    audience: {
+      segmentKey: "eligible-users",
+      segmentRevision: 1,
+      criteriaSha256: "b".repeat(64),
+    },
+    consentPolicy: {
+      purposeKey: "product-growth",
+      legalBasis: "explicit_consent",
+      policyVersion: "1",
+      policySha256: "c".repeat(64),
+    },
     localePolicy: {
       primaryLocale: "en-US",
       allowedLocales: ["en-US"],
@@ -39,9 +51,10 @@ function dryRun(
   overrides: Partial<LifecycleAudienceDryRun> = {},
 ): LifecycleAudienceDryRun {
   return {
-    providerSnapshotId: "snapshot-001",
+    providerSnapshotId: "d".repeat(64),
     observedAt: "2026-09-09T12:00:00.000Z",
     sourceSha256: "a".repeat(64),
+    selectionPolicySha256: lifecycleSelectionPolicySha256(journey()),
     totalCandidates: 100,
     selected: 60,
     excluded: {

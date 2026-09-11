@@ -6,8 +6,26 @@ import {
   type LifecycleDryRunIssue,
   type LifecycleJourneyDraft,
 } from "@lantern/contracts";
+import { canonicalSha256 } from "./canonical-json.js";
 
 export const LIFECYCLE_DRY_RUN_EVALUATOR_VERSION = "1.0.0";
+
+/** Digest of every journey field that can admit or suppress a recipient. */
+export function lifecycleSelectionPolicySha256(
+  journey: LifecycleJourneyDraft,
+): string {
+  return canonicalSha256({
+    journeyKey: journey.journeyKey,
+    revision: journey.revision,
+    purpose: journey.purpose,
+    channel: journey.channel,
+    audience: journey.audience,
+    consentPolicy: journey.consentPolicy,
+    localePolicy: journey.localePolicy,
+    frequencyCap: journey.frequencyCap,
+    suppressionClasses: journey.suppressionClasses,
+  });
+}
 
 /** Suppression classes that must be declared before a journey can be considered consent-aware. */
 const MANDATORY_SUPPRESSION_CLASSES: readonly string[] = [
@@ -60,6 +78,28 @@ export function evaluateLifecycleDryRun(
   evaluatedAt: string,
 ): LifecycleDryRunDecision {
   const issues: LifecycleDryRunIssue[] = [];
+
+  if (
+    dryRun.selectionPolicySha256 !== lifecycleSelectionPolicySha256(journey)
+  ) {
+    issues.push(
+      issue(
+        "audience.selection_policy_mismatch",
+        "dryRun.selectionPolicySha256",
+        "Provider snapshot was not produced from the exact journey selection policy",
+      ),
+    );
+  }
+
+  if (journey.consentPolicy.legalBasis !== "explicit_consent") {
+    issues.push(
+      issue(
+        "consent.legal_basis_not_allowed",
+        "journey.consentPolicy.legalBasis",
+        "Promotional lifecycle journeys require explicit consent",
+      ),
+    );
+  }
 
   const excludedTotal =
     dryRun.excluded.noConsent +

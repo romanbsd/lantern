@@ -8,6 +8,7 @@ import type {
 } from "@lantern/contracts";
 import {
   buildDeliveryGateEvidenceContent,
+  deriveDeliveryGateFindingFingerprint,
   evaluateDeliveryGate,
 } from "../src/delivery-gates.js";
 
@@ -18,14 +19,21 @@ const requestId = "11111111-1111-4111-8111-111111111111";
 function finding(
   overrides: Partial<DeliveryGateFinding> = {},
 ): DeliveryGateFinding {
-  return {
-    fingerprint: "f".repeat(64),
+  const identity = {
     tool: "semgrep",
     ruleId: "rule-1",
     severity: "high",
     path: "src/index.ts",
+    location: null,
     packageIdentity: null,
     ...overrides,
+  };
+  const { fingerprint: suppliedFingerprint, ...canonicalIdentity } = identity;
+  return {
+    ...canonicalIdentity,
+    fingerprint:
+      suppliedFingerprint ??
+      deriveDeliveryGateFindingFingerprint(canonicalIdentity),
   };
 }
 
@@ -252,12 +260,9 @@ describe("evaluateDeliveryGate", () => {
   });
 
   it("classifies new, resolved, and unchanged findings against a valid baseline reproducibly", () => {
-    const unchangedFinding = finding({ fingerprint: "b".repeat(64) });
+    const unchangedFinding = finding({ ruleId: "unchanged-rule" });
     const resolvedFingerprint = "c".repeat(64);
-    const newFinding = finding({
-      fingerprint: "d".repeat(64),
-      severity: "low",
-    });
+    const newFinding = finding({ ruleId: "new-rule", severity: "low" });
     const baseline: DeliveryGateBaseline = {
       evidenceId: EvidenceIdSchema.parse(
         "11111111-1111-4111-8111-111111111112",

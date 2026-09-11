@@ -144,7 +144,8 @@ describe("parseSarifReport", () => {
       runs: [{ tool: { driver: { name: "semgrep" } }, results: manyResults }],
     };
     const result = parseSarifReport(Buffer.from(JSON.stringify(document)));
-    expect(result.source.findings.length).toBeLessThanOrEqual(500);
+    expect(result.source.status).toBe("unsupported");
+    expect(result.source.findings).toHaveLength(0);
     expect(result.warnings.some((w) => w.includes("truncated"))).toBe(true);
   });
 
@@ -267,7 +268,8 @@ describe("parseSarifReport", () => {
       runs: [{ tool: { driver: { name: "semgrep" } }, results: manyResults }],
     };
     const result = parseSarifReport(Buffer.from(JSON.stringify(document)));
-    expect(result.source.findings).toHaveLength(500);
+    expect(result.source.status).toBe("unsupported");
+    expect(result.source.findings).toHaveLength(0);
     expect(
       result.warnings.some((w) => w.includes("truncated to 500 findings")),
     ).toBe(true);
@@ -342,16 +344,8 @@ describe("parseOsvScannerReport", () => {
     expect(
       result.warnings.some((w) => w.includes("truncated to 50 results")),
     ).toBe(true);
-    expect(
-      result.source.findings.every(
-        (f) =>
-          f.packageIdentity ===
-          "unknown-ecosystem:unknown-package@unknown-version",
-      ),
-    ).toBe(true);
-    expect(result.source.findings.map((f) => f.severity)).toEqual(
-      expect.arrayContaining(["medium", "unknown"]),
-    );
+    expect(result.source.status).toBe("unsupported");
+    expect(result.source.findings).toHaveLength(0);
   });
 
   it("warns when the global findings cap is reached across results", () => {
@@ -370,7 +364,8 @@ describe("parseOsvScannerReport", () => {
     const result = parseOsvScannerReport(
       Buffer.from(JSON.stringify({ results: manyResults })),
     );
-    expect(result.source.findings).toHaveLength(500);
+    expect(result.source.status).toBe("unsupported");
+    expect(result.source.findings).toHaveLength(0);
     expect(
       result.warnings.some((w) => w.includes("truncated to 500 findings")),
     ).toBe(true);

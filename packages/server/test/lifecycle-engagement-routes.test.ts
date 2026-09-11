@@ -20,6 +20,17 @@ function journey(connectionId: string) {
     revision: 1,
     purpose: "onboarding" as const,
     channel: "email" as const,
+    audience: {
+      segmentKey: "eligible-users",
+      segmentRevision: 1,
+      criteriaSha256: "b".repeat(64),
+    },
+    consentPolicy: {
+      purposeKey: "product-growth",
+      legalBasis: "explicit_consent" as const,
+      policyVersion: "1",
+      policySha256: "c".repeat(64),
+    },
     localePolicy: {
       primaryLocale: "en-US",
       allowedLocales: ["en-US"],
@@ -38,9 +49,10 @@ function journey(connectionId: string) {
 
 function dryRun() {
   return {
-    providerSnapshotId: "snapshot-001",
+    providerSnapshotId: "d".repeat(64),
     observedAt: "2026-09-09T00:00:00.000Z",
     sourceSha256: "a".repeat(64),
+    selectionPolicySha256: "e".repeat(64),
     totalCandidates: 100,
     selected: 60,
     excluded: {
@@ -94,10 +106,10 @@ describe("lifecycle engagement routes", () => {
     );
   });
 
-  it("returns 200 with no evidence when the connection cannot become ready", async () => {
+  it("returns durable blocked evidence when the connection cannot become ready", async () => {
     const evaluate = vi.fn(
       async (): Promise<LifecycleAudienceDryRunResult> => ({
-        evidenceId: null,
+        evidenceId: "33333333-3333-4333-8333-333333333334",
         decision: {
           ready: false,
           selected: 60,
@@ -118,8 +130,10 @@ describe("lifecycle engagement routes", () => {
       .post(`/applications/${applicationId}/lifecycle/audience-dry-runs`)
       .send(requestBody());
 
-    expect(response.status).toBe(200);
-    expect(response.body.evidenceId).toBeNull();
+    expect(response.status).toBe(201);
+    expect(response.body.evidenceId).toBe(
+      "33333333-3333-4333-8333-333333333334",
+    );
     expect(response.body.decision.ready).toBe(false);
   });
 

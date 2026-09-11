@@ -601,6 +601,28 @@ export class PostgresSocialExportStore implements SocialExportStore {
         );
       }
 
+      const publishedAtMs = Date.parse(request.publishedAt);
+      const revisionCreatedAtMs = new Date(stored.created_at).getTime();
+      const nowMs = Date.now();
+      if (publishedAtMs < revisionCreatedAtMs) {
+        throw new SocialExportValidationError([
+          {
+            code: "published_before_package_revision",
+            path: ["publishedAt"],
+            message: "Publication cannot predate the exported package revision",
+          },
+        ]);
+      }
+      if (publishedAtMs > nowMs + 5 * 60 * 1_000) {
+        throw new SocialExportValidationError([
+          {
+            code: "published_in_future",
+            path: ["publishedAt"],
+            message: "Publication is beyond the allowed clock-skew window",
+          },
+        ]);
+      }
+
       const issues = socialUrlIssues(
         request.remoteUrl,
         ["remoteUrl"],
