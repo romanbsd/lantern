@@ -74,9 +74,11 @@ describe("LifecycleDeliveryProposalInputSchema", () => {
     expect(() =>
       LifecycleTestRecipientRefSchema.parse("ref:15555550100"),
     ).toThrow();
-    expect(LifecycleTestRecipientRefSchema.parse("ref:operator-seed-1")).toBe(
-      "ref:operator-seed-1",
-    );
+    expect(
+      LifecycleTestRecipientRefSchema.parse(
+        "a1111111-1111-4111-8111-111111111111",
+      ),
+    ).toBe("a1111111-1111-4111-8111-111111111111");
   });
 
   it("rejects a schedule above the small-cohort ceiling", () => {

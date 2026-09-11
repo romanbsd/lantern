@@ -60,18 +60,11 @@ export const LifecycleProviderCohortKeySchema =
   LifecycleProviderIdentifierSchema;
 
 /**
- * A provider-side recipient reference. It must use the explicit `ref:`
- * namespace so operator input can never be an email address, phone number, or
- * device token, and the provider resolves the actual recipient internally.
+ * A provider-issued opaque alias for a registered test recipient. It must be a
+ * UUID so operators cannot paste an email address, phone number, or device
+ * token into the persisted action request.
  */
-export const LifecycleTestRecipientRefSchema = z
-  .string()
-  .trim()
-  .regex(/^ref:[a-z0-9][a-z0-9._-]{4,200}$/)
-  .refine(
-    (value) => !/^ref:[0-9]+$/.test(value),
-    "test recipient reference must not be a bare numeric identifier",
-  );
+export const LifecycleTestRecipientRefSchema = z.uuid();
 
 /**
  * Stable external reference for a provider journey. It is the journey key so

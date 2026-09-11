@@ -244,6 +244,19 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       evaluatedAt,
     });
     expect(preview.ready).toBe(true);
+
+    // A stale or missing audience snapshot must not block a shutdown.
+    const withoutAudience = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      application: applicationState(),
+      connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
+      audience: null,
+      command: { kind: "pause_journey" },
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(withoutAudience.ready).toBe(true);
   });
 
   it("treats zero selected as no_data rather than a successful empty send", () => {
@@ -403,7 +416,7 @@ describe("buildLifecycleDeliveryActionRequest", () => {
       command: {
         kind: "test_send",
         templateKey: "welcome-email",
-        testRecipientRef: "ref:operator-seed-1",
+        testRecipientRef: "a1111111-1111-4111-8111-111111111111",
       },
     });
     expect(request.kind).toBe("test_send");
