@@ -27,7 +27,8 @@ export type MastodonErrorKind =
   | "outage"
   | "integrity"
   | "network"
-  | "dns";
+  | "dns"
+  | "unreachable";
 
 export class MastodonError extends Error {
   override readonly name = "MastodonError";
@@ -196,11 +197,19 @@ function isUnsafeIPv6(host: string): boolean {
   }
 
   if (b0 === 0x20 && b1 === 0x01) {
+    // 2001::/23 (b2 in {0x00, 0x01}) is reserved in full for IETF Protocol
+    // Assignments — Teredo, benchmarking, AMT, AS112-v6, ORCHID and ORCHIDv2
+    // (both the historic 2001:10::/28 and current 2001:20::/28 forms), and
+    // any other reservation carved from it — none of it is delegated to a
+    // real network operator, unlike e.g. 2001:4860::/32 well outside this
+    // narrow slice. Block the whole /23 instead of enumerating each
+    // sub-assignment individually, so a new or historic reservation inside
+    // it can't be missed.
+    if (b2 <= 0x01) return true;
     if (b2 === 0x0d && b3 === 0xb8) return true; // 2001:db8::/32 documentation
-    if (b2 === 0x00 && b3 === 0x00) return true; // 2001::/32 Teredo
-    if (b2 === 0x00 && b3 === 0x02) return true; // 2001:2::/48 benchmarking
-    if (b2 === 0x00 && b3 >= 0x20 && b3 <= 0x2f) return true; // 2001:20::/28 ORCHIDv2
   }
+  // 3fff::/20 documentation (RFC 9637).
+  if (b0 === 0x3f && b1 === 0xff && (b2 & 0xf0) === 0x00) return true;
 
   // Everything else — unspecified, loopback, unique-local, link-local,
   // IPv4-mapped/compatible/NAT64 embeddings, multicast, and any
@@ -463,6 +472,51 @@ async function readBoundedBody(
   return (await readBoundedBytes(response, limit)).toString("utf8");
 }
 
+// System error codes that only ever occur before any request bytes are sent:
+// the TCP handshake was refused/unreachable, or the TLS handshake failed
+// certificate validation. Anything else (ECONNRESET, ETIMEDOUT, EPIPE, ...)
+// can occur after the request was already in flight, so it stays ambiguous.
+const PRE_CONNECT_ERROR_CODES = new Set([
+  "ECONNREFUSED",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "CERT_HAS_EXPIRED",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+
+function collectErrorCodes(error: unknown): string[] {
+  if (error instanceof AggregateError) {
+    return error.errors.flatMap((cause: unknown) => collectErrorCodes(cause));
+  }
+  if (
+    error &&
+    typeof error === "object" &&
+    "code" in error &&
+    typeof error.code === "string"
+  ) {
+    return [error.code];
+  }
+  return [];
+}
+
+// undici's fetch() wraps every connect-time failure in a single generic
+// "TypeError: fetch failed", losing the underlying phase — so the only way
+// to tell a refused/failed handshake apart from a mid-request reset is the
+// wrapped system error code(s) (possibly several, from Happy Eyeballs
+// dual-stack attempts). Require every candidate cause to be a known
+// pre-connect code, and fail closed (treat as ambiguous) if none were found.
+function isDefinitelyPreConnectFailure(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : undefined;
+  const codes = collectErrorCodes(cause);
+  return (
+    codes.length > 0 && codes.every((code) => PRE_CONNECT_ERROR_CODES.has(code))
+  );
+}
+
 function classifyStatus(status: number): {
   kind: MastodonErrorKind;
   retryable: boolean;
@@ -597,11 +651,26 @@ export class MastodonClient {
     } catch (error) {
       // Let a caller-visible timeout (DOMException "TimeoutError") propagate
       // untouched: the agent-runtime classifies that as an ambiguous outcome
-      // that must be reconciled, not blindly retried. Anything else (DNS
-      // failure, connection refused, a blocked redirect, ...) is a definite
-      // network failure.
+      // that must be reconciled, not blindly retried.
       if (error instanceof DOMException && error.name === "TimeoutError") {
         throw error;
+      }
+      // A connection that was refused, or a TLS handshake that never
+      // completed, means no bytes of the HTTP request reached the server —
+      // this is provably not published, unlike a reset or timeout after the
+      // request was already in flight. Classify it as "unreachable" (like
+      // the pre-send "dns" kind) instead of "network" so the agent-runtime
+      // doesn't force it through reconciliation, which would only fail again
+      // against the same unreachable instance and leave the action stuck
+      // "reconciling" instead of receiving a plain retry.
+      if (isDefinitelyPreConnectFailure(error)) {
+        throw new MastodonError(
+          "Mastodon host is unreachable",
+          "unreachable",
+          true,
+          null,
+          { cause: error },
+        );
       }
       throw new MastodonError(
         "Mastodon request failed",
