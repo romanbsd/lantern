@@ -225,6 +225,43 @@ describe("Social publication propose command", () => {
     });
   });
 
+  it("pins execution to the requested schedule so approval cannot post early", async () => {
+    const test = service();
+    await test.commands.proposeSocialPublication(
+      applicationId,
+      {
+        connectionId,
+        packageId,
+        revision: 1,
+        scheduledAt: "2026-10-01T09:00:00.000Z",
+        requestId: "scheduled-request-1",
+      },
+      "operator",
+    );
+    expect(test.propose).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      "2026-10-01T09:00:00.000Z",
+    );
+  });
+
+  it("does not defer execution when no schedule is requested", async () => {
+    const test = service();
+    await test.commands.proposeSocialPublication(
+      applicationId,
+      {
+        connectionId,
+        packageId,
+        revision: 1,
+        requestId: "unscheduled-request-1",
+      },
+      "operator",
+    );
+    expect(test.propose).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      null,
+    );
+  });
+
   it("generates a stable idempotency key for a repeated requestId", async () => {
     const first = await service().commands.proposeSocialPublication(
       applicationId,

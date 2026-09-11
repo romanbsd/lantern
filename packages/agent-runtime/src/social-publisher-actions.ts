@@ -72,9 +72,37 @@ function statusTextFor(
   return url ? `${revision.copy}\n\n${url}` : revision.copy;
 }
 
+// Mastodon HTML-escapes status content on the way back (e.g. `&` -> `&amp;`),
+// so an ambiguous-outcome comparison against the original plaintext must
+// decode entities or every status containing `&`, `<`, `>`, `"`, or `'` is
+// wrongly treated as unreconciled and sent to manual review.
+function decodeHtmlEntities(text: string): string {
+  return text.replace(
+    /&(amp|lt|gt|quot|apos|#39|#(\d+)|#x([0-9a-fA-F]+));/g,
+    (match, name: string, dec: string | undefined, hex: string | undefined) => {
+      if (dec !== undefined) return String.fromCodePoint(Number(dec));
+      if (hex !== undefined) return String.fromCodePoint(parseInt(hex, 16));
+      switch (name) {
+        case "amp":
+          return "&";
+        case "lt":
+          return "<";
+        case "gt":
+          return ">";
+        case "quot":
+          return '"';
+        case "apos":
+        case "#39":
+          return "'";
+        default:
+          return match;
+      }
+    },
+  );
+}
+
 function normalizeStatusText(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, " ")
+  return decodeHtmlEntities(html.replace(/<[^>]+>/g, " "))
     .replace(/\s+/g, " ")
     .trim();
 }

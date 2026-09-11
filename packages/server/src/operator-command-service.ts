@@ -2331,7 +2331,10 @@ export class OperatorCommandService {
       approvalId: randomUUID(),
       providerReference: null,
     });
-    const stored = await this.externalActions.propose(action);
+    const stored = await this.externalActions.propose(
+      action,
+      input.scheduledAt ?? null,
+    );
     await this.audit({
       eventType: "social_publisher.publication_proposed",
       message: "Official Mastodon publication proposed",

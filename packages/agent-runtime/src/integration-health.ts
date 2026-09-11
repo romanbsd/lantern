@@ -35,6 +35,8 @@ import {
   withStdioAsoConnect,
   GooglePlayMcpError,
   withStdioGooglePlayMcp,
+  MastodonClient,
+  MastodonError,
 } from "@lantern/adapters";
 import type { IntegrationConnection } from "@lantern/company-model";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
@@ -86,6 +88,12 @@ import {
   googlePlayBundleUploadScope,
   googlePlayReleaseSubmissionCapability,
   googlePlayTrackWriteScope,
+  mastodonProvider,
+  mastodonPublicationCapability,
+  mastodonAccountsReadScope,
+  mastodonStatusesReadScope,
+  mastodonStatusesWriteScope,
+  parseMastodonAccountIdentity,
 } from "@lantern/contracts";
 import {
   PostgresIntegrationConnectionStore,
@@ -249,6 +257,7 @@ export function registerIntegrationHealthCapabilities(
   googlePlayMcpConfigPath: string | undefined,
   googlePlayTimeoutMs: number,
   googlePlayExportTimeoutMs: number,
+  mastodonTimeoutMs: number,
   logger: LanternLogger,
 ): void {
   const store = new PostgresIntegrationConnectionStore(database.sql);
@@ -380,10 +389,84 @@ export function registerIntegrationHealthCapabilities(
       },
     }),
   );
+  registry.register(
+    mastodonProvider,
+    createMastodonIntegrationHealthChecker({
+      environment,
+      mastodonTimeoutMs,
+      logger,
+    }),
+  );
   runtime.register(
     integrationHealthCapability,
     createIntegrationHealthHandler({ store, registry }),
   );
+}
+
+export function createMastodonIntegrationHealthChecker(dependencies: {
+  environment: NodeJS.ProcessEnv;
+  mastodonTimeoutMs: number;
+  logger?: LanternLogger;
+  fetchImplementation?: typeof fetch;
+}): IntegrationHealthChecker {
+  return async (connection, applicationId) => {
+    if (
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      connection.provider !== mastodonProvider ||
+      !connection.secretRef ||
+      !connection.capabilities.includes(mastodonPublicationCapability)
+    )
+      throw new IntegrationHealthCheckError("configuration");
+    let identity: { host: string; accountId: string };
+    try {
+      identity = parseMastodonAccountIdentity(connection.accountIdentity);
+    } catch (error) {
+      throw new IntegrationHealthCheckError("configuration", null, {
+        cause: error,
+      });
+    }
+    if (
+      !connection.grantedScopes.includes(mastodonAccountsReadScope) ||
+      !connection.grantedScopes.includes(mastodonStatusesReadScope) ||
+      !connection.grantedScopes.includes(mastodonStatusesWriteScope)
+    )
+      throw new IntegrationHealthCheckError("authorization_scope");
+    let secret: string;
+    try {
+      secret = resolveSecret(dependencies.environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      if (error instanceof SecretResolutionError)
+        throw new IntegrationHealthCheckError("authentication", null, {
+          cause: error,
+        });
+      throw error;
+    }
+    try {
+      const account = await new MastodonClient(identity.host, secret, {
+        timeoutMs: dependencies.mastodonTimeoutMs,
+        ...(dependencies.fetchImplementation
+          ? { fetchImpl: dependencies.fetchImplementation }
+          : {}),
+      }).verifyCredentials();
+      if (account.id !== identity.accountId)
+        throw new IntegrationHealthCheckError("configuration");
+    } catch (error) {
+      if (error instanceof IntegrationHealthCheckError) throw error;
+      if (error instanceof MastodonError) {
+        const kind =
+          error.kind === "network"
+            ? "outage"
+            : error.kind === "integrity"
+              ? "configuration"
+              : error.kind;
+        throw new IntegrationHealthCheckError(kind, null, { cause: error });
+      }
+      throw new IntegrationHealthCheckError("outage", null, { cause: error });
+    }
+  };
 }
 
 export function createAppMarketIntegrationHealthChecker(dependencies: {

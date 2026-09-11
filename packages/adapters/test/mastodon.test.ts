@@ -121,6 +121,28 @@ describe("MastodonClient", () => {
     });
   });
 
+  it("still enforces its own timeout when the caller supplies a non-expiring signal", async () => {
+    const callerController = new AbortController();
+    const fetchImpl = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal!.addEventListener("abort", () => {
+            reject(init.signal!.reason as Error);
+          });
+        }),
+    );
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      timeoutMs: 5,
+    });
+    await expect(
+      client.verifyCredentials(callerController.signal),
+    ).rejects.toMatchObject({ name: "TimeoutError" });
+    // The caller's own signal must stay untouched by our internal timeout so
+    // a follow-up reconciliation lookup on the same signal still works.
+    expect(callerController.signal.aborted).toBe(false);
+  });
+
   it("refuses an oversized response body by declared content-length", async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse(account, 200, {
