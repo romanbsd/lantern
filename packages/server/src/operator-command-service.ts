@@ -4128,6 +4128,12 @@ export class OperatorCommandService {
           providerEvidenceGuard: releaseTrainProviderEvidenceGuard(
             evaluation.observation?.evidenceId ?? null,
           ),
+          // Completion ends the rollout, so the guardrail samples that
+          // observation cited are re-read as well: a sample captured after the
+          // decision — a breach included — supersedes the healthy reading the
+          // completion was computed from.
+          guardrailEvidenceGuards:
+            evaluation.observation?.guardrailEvidenceGuards ?? [],
           recordTransition: true,
         });
       }
@@ -4232,6 +4238,7 @@ export class OperatorCommandService {
     const content = ReleaseTrainGuardrailSampleEvidenceContentSchema.parse({
       schemaVersion: "1.0.0",
       applicationId,
+      trainId,
       artifactId: train.intent.artifactId,
       track: request.track,
       versionCode: request.versionCode,
@@ -4687,6 +4694,7 @@ export class OperatorCommandService {
       }
       if (
         content.data.applicationId !== applicationId ||
+        content.data.trainId !== train.id ||
         content.data.artifactId !== train.intent.artifactId ||
         content.data.track !== stage.track ||
         String(content.data.versionCode) !== deliveredVersionCode ||
@@ -4979,6 +4987,11 @@ function releaseTrainRecordedObservations(
       observation.source.kind === "provider"
         ? observation.source.reference
         : null,
+    guardrailEvidenceGuards: observation.metrics.flatMap((sample) =>
+      typeof sample.evidenceId === "string"
+        ? [{ metricKey: sample.metricKey, evidenceId: sample.evidenceId }]
+        : [],
+    ),
   }));
 }
 

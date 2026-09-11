@@ -10,6 +10,7 @@ import {
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const campaignId = "22222222-2222-4222-8222-222222222222";
 const artifactId = "33333333-3333-4333-8333-333333333333";
+const trainId = "33333333-3333-4333-8333-333333333334";
 const evidenceId = "44444444-4444-4444-8444-444444444444";
 const externalActionId = "55555555-5555-4555-8555-555555555555";
 const externalAction = {
@@ -304,6 +305,7 @@ describe("release train contracts", () => {
     const content = {
       schemaVersion: "1.0.0",
       applicationId,
+      trainId,
       artifactId,
       track: "internal",
       versionCode: 250,
