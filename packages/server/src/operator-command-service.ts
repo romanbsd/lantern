@@ -179,6 +179,7 @@ import {
   ReleaseTrainEligibilitySchema,
   ReleaseTrainIdSchema,
   ReleaseTrainObservationRequestSchema,
+  ReleaseTrainRollbackAuthorizationSchema,
   type CreateReleaseTrainRequest,
   type ReleaseArtifact,
   type ReleaseTrain,
@@ -186,10 +187,10 @@ import {
   type ReleaseTrainCommandResult,
   type ReleaseTrainDetail,
   type ReleaseTrainEligibility,
-  type ReleaseTrainExternalActionReference,
   type ReleaseTrainIssue,
   type ReleaseTrainObservationRequest,
   type ReleaseTrainObservationResult,
+  type ReleaseTrainRollbackApproval,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -3815,9 +3816,17 @@ export class OperatorCommandService {
     const train = detail.train;
     const now = new Date().toISOString();
     let result: ReleaseTrainCommandResult;
-    let rollbackApproval: ReleaseTrainExternalActionReference | null = null;
+    let rollbackApproval: ReleaseTrainRollbackApproval | null = null;
     if (replayed) {
       result = replayed;
+      // A retry reports the authorization the original command recorded, which
+      // the store wrote with the transition, rather than claiming none.
+      rollbackApproval =
+        detail.transitions.find(
+          (transition) =>
+            transition.action === command.action &&
+            transition.requestId === command.requestId,
+        )?.rollbackApproval ?? null;
     } else {
       if (!releaseTrainActionAllowed(train.state, command.action)) {
         throw new ReleaseTrainPolicyError(
@@ -3842,6 +3851,7 @@ export class OperatorCommandService {
         requestSha256,
         now,
         actorId,
+        rollbackApproval,
       });
     }
     await this.audit({
@@ -3872,6 +3882,7 @@ export class OperatorCommandService {
     requestSha256: string;
     now: string;
     actorId: string;
+    rollbackApproval: ReleaseTrainRollbackApproval | null;
   }): Promise<ReleaseTrainCommandResult> {
     const { application, train, command, applicationId, trainId } = input;
     const store = this.releaseTrainStore();
@@ -3883,6 +3894,9 @@ export class OperatorCommandService {
       requestSha256: input.requestSha256,
       stageIndex: train.stageIndex,
       actorId: input.actorId,
+      // Only `start_rollback` is authorized by an approval; every other
+      // transition records the absence explicitly.
+      rollbackApproval: null,
     } as const;
 
     switch (command.action) {
@@ -4047,6 +4061,7 @@ export class OperatorCommandService {
           reason: command.reason,
           pauseReason: null,
           eligibility: null,
+          rollbackApproval: input.rollbackApproval,
           recordTransition: true,
         });
       }
@@ -4208,17 +4223,19 @@ export class OperatorCommandService {
   }
 
   /**
-   * A rollback may only be authorized by an action that is not the release
-   * submission this train is rolling out: the pinned submission approval, a
-   * release-submission request of any kind, and any action outside the declared
-   * rollback capability all fail closed. The repo models no rollback provider
-   * call yet, so the reference returned here is what the audit lineage records.
+   * A rollback may only be authorized by an approved action that is not the
+   * release submission this train is rolling out and that names this train, its
+   * campaign, its artifact revision, and the rollout stage being reverted. A
+   * capability match alone is not enough: an approval minted for another train
+   * of the same application must not revert this one. The repo models no
+   * rollback provider call yet, so the approval returned here is what the
+   * transition lineage records.
    */
   private async requireReleaseTrainRollbackApproval(
     applicationId: string,
     train: ReleaseTrain,
     externalActionId: string | null,
-  ): Promise<ReleaseTrainExternalActionReference | null> {
+  ): Promise<ReleaseTrainRollbackApproval | null> {
     if (!train.intent.rollback.requiresApproval) return null;
     if (!externalActionId) {
       throw new ReleaseTrainPolicyError(
@@ -4241,27 +4258,39 @@ export class OperatorCommandService {
         "Approving external action does not carry the declared rollback capability",
       );
     }
-    if (
-      approval.id === train.intent.externalAction.actionId ||
-      approval.requestSha256 === train.intent.externalAction.requestSha256 ||
-      GooglePlayReleaseSubmissionActionRequestSchema.safeParse(approval.request)
-        .success
-    ) {
-      throw new ReleaseTrainPolicyError(
-        "rollback_approval_binding_mismatch",
-        "Approving external action does not authorize rolling back this release",
-      );
-    }
     if (!isReleaseTrainApprovalStatus(approval.status)) {
       throw new ReleaseTrainPolicyError(
         "rollback_approval_not_approved",
         `Approving external action is ${approval.status}`,
       );
     }
+    const bindingMismatch = () =>
+      new ReleaseTrainPolicyError(
+        "rollback_approval_binding_mismatch",
+        "Approving external action does not authorize rolling back this release",
+      );
+    if (approval.id === train.intent.externalAction.actionId)
+      throw bindingMismatch();
+    const authorization = ReleaseTrainRollbackAuthorizationSchema.safeParse(
+      approval.request,
+    );
+    if (!authorization.success) throw bindingMismatch();
+    const stageKey =
+      train.intent.rolloutStages[train.stageIndex]?.stageKey ?? null;
+    if (
+      authorization.data.trainId !== train.id ||
+      authorization.data.campaignId !== train.intent.campaignId ||
+      authorization.data.artifactId !== train.intent.artifactId ||
+      authorization.data.artifactSha256 !== train.intent.artifactSha256 ||
+      authorization.data.stageKey !== stageKey
+    ) {
+      throw bindingMismatch();
+    }
     return {
       actionId: approval.id,
       capability: approval.capability,
       requestSha256: approval.requestSha256,
+      authorization: authorization.data,
     };
   }
 

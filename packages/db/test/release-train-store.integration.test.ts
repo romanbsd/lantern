@@ -140,6 +140,13 @@ if (!databaseUrl) {
          ${setup.json({ track: "internal" })}, ${externalActionRequestSha256},
          'approved', ${randomUUID()})
     `;
+    await setup`
+      INSERT INTO application_controls
+        (application_id, external_actions_enabled, publishing_enabled)
+      VALUES
+        (${applicationId}, true, true),
+        (${otherApplicationId}, true, true)
+    `;
     await setup.end({ timeout: 5 });
     sql = postgres(databaseUrl, {
       max: 4,
@@ -211,6 +218,7 @@ if (!databaseUrl) {
       pauseReason: null,
       stageIndex: 0,
       eligibility: null,
+      rollbackApproval: null,
       recordTransition: true,
       actorId: "operator-1",
       ...overrides,
@@ -691,6 +699,158 @@ if (!databaseUrl) {
         (observation) => observation.assessment.advancesStage,
       ),
     ).toEqual([true, false]);
+  });
+
+  it("persists the rollback approval with the transition that used it", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-rollback-approval-000001");
+    const trainId = created.train.id;
+    const approval = {
+      actionId: externalActionId,
+      capability: "release.rollback.google_play",
+      requestSha256: "9".repeat(64),
+      authorization: {
+        trainId,
+        campaignId,
+        artifactId,
+        artifactSha256,
+        stageKey: "internal",
+      },
+    };
+
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 3,
+        operation: "pause",
+        toState: "paused",
+        reason: "Operator decision",
+        pauseReason: "operator_request",
+      }),
+    );
+    const rollingBack = await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 4,
+        operation: "start_rollback",
+        toState: "rolling_back",
+        reason: "Breach",
+        rollbackApproval: approval,
+      }),
+    );
+    expect(rollingBack.train.state).toBe("rolling_back");
+
+    const detail = await store.detail(applicationId, trainId);
+    expect(detail?.transitions.at(-1)).toMatchObject({
+      action: "start_rollback",
+      rollbackApproval: approval,
+    });
+    expect(
+      detail?.transitions.filter(
+        (transition) => transition.rollbackApproval !== null,
+      ),
+    ).toHaveLength(1);
+
+    // The event written in the same transaction as the state change carries the
+    // authorization too, so lineage does not depend on an audit sink.
+    const events = await sql<
+      Array<{ payload: { rollbackApproval?: unknown } }>
+    >`
+      SELECT payload FROM company_events
+       WHERE application_id = ${applicationId}
+         AND event_type = 'release_train.start_rollback'
+    `;
+    expect(events[0]?.payload.rollbackApproval).toEqual(approval);
+  });
+
+  it("rejects a rollback approval recorded on a transition that is not a rollback", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-approval-check-000001");
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+
+    await expect(
+      sql`
+        INSERT INTO release_train_transitions (
+          application_id, train_id, sequence, from_state, to_state, action,
+          reason, pause_reason, stage_index, actor_id, request_id, occurred_at,
+          rollback_approval
+        ) VALUES (
+          ${applicationId}, ${trainId}, 2, 'eligible', 'rolling_out',
+          'start_rollout', null, null, 0, 'operator-1',
+          ${`forced-${randomUUID()}`}, now(),
+          ${sql.json({ actionId: externalActionId })}
+        )
+      `,
+    ).rejects.toThrow(/release_train_transitions_rollback_approval_check/);
+  });
+
+  it("refuses to enter a rollout once the kill switch is engaged", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const eligible = await newTrain("train-kill-switch-eligible-000001");
+    const paused = await newTrain("train-kill-switch-paused-000001");
+    await store.applyCommand(commandInput(eligible.train.id));
+    await store.applyCommand(commandInput(paused.train.id));
+    await store.applyCommand(
+      commandInput(paused.train.id, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+    await store.applyCommand(
+      commandInput(paused.train.id, {
+        expectedRevision: 3,
+        operation: "pause",
+        toState: "paused",
+        reason: "Operator decision",
+        pauseReason: "operator_request",
+      }),
+    );
+
+    await sql`
+      UPDATE application_controls
+         SET external_actions_enabled = false, publishing_enabled = false
+       WHERE application_id = ${applicationId}
+    `;
+    try {
+      await expect(
+        store.applyCommand(
+          commandInput(eligible.train.id, {
+            expectedRevision: 2,
+            operation: "start_rollout",
+            toState: "rolling_out",
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "kill_switch_engaged" });
+      await expect(
+        store.applyCommand(
+          commandInput(paused.train.id, {
+            expectedRevision: 4,
+            operation: "resume",
+            toState: "rolling_out",
+            reason: "Guardrails recovered",
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "kill_switch_engaged" });
+
+      // Neither command left a transition or a revision bump behind.
+      const detail = await store.detail(applicationId, eligible.train.id);
+      expect(detail?.train).toMatchObject({ state: "eligible", revision: 2 });
+      expect(detail?.transitions).toHaveLength(1);
+    } finally {
+      await sql`
+        UPDATE application_controls
+           SET external_actions_enabled = true, publishing_enabled = true
+         WHERE application_id = ${applicationId}
+      `;
+    }
   });
 
   it("refuses a repeated observation ID and notes the refusal in lineage", async () => {

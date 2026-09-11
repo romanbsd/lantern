@@ -6,6 +6,7 @@ import {
   OperatorApplicationSchema,
   ReleaseArtifactSchema,
   ReleaseCampaignReadinessSchema,
+  ReleaseTrainRollbackAuthorizationSchema,
   googlePlayReleaseSubmissionCapability,
   type CreateReleaseTrainRequest,
   type GooglePlayReleaseSubmissionActionRequest,
@@ -13,6 +14,7 @@ import {
   type ReleaseTrainCommandAction,
   type ReleaseTrainCommandResult,
   type ReleaseTrainDetail,
+  type ReleaseTrainRollbackAuthorization,
 } from "@lantern/contracts";
 import {
   ReleaseTrainConflictError,
@@ -420,6 +422,23 @@ function submissionRequest(
   });
 }
 
+/**
+ * The request an approving rollback action carries. The train under test sits
+ * on the production stage, so that is the stage a valid approval names.
+ */
+function rollbackAuthorization(
+  overrides: Record<string, unknown> = {},
+): ReleaseTrainRollbackAuthorization {
+  return ReleaseTrainRollbackAuthorizationSchema.parse({
+    trainId,
+    campaignId,
+    artifactId,
+    artifactSha256,
+    stageKey: "production",
+    ...overrides,
+  });
+}
+
 function createRequest(
   overrides: Record<string, unknown> = {},
 ): CreateReleaseTrainRequest {
@@ -759,6 +778,65 @@ describe("release train command service", () => {
     expect(recorded.apply).toEqual([]);
   });
 
+  it("reports the recorded rollback approval when replaying the command", async () => {
+    const approval = {
+      actionId: rollbackApprovedActionId,
+      capability: rollbackApprovalCapability,
+      requestSha256: rollbackApprovalRequestSha256,
+      authorization: rollbackAuthorization(),
+    };
+    const stored: ReleaseTrainCommandResult = {
+      train: train({ state: "rolling_back", rollbackReason: "Breach" }),
+      eligibility: null,
+      replayed: false,
+    };
+    const { service, recorded, audit } = commands({
+      detail: detail(
+        { state: "rolling_back", rollbackReason: "Breach", stageIndex: 2 },
+        "2026-09-10T09:00:00.000Z",
+        [
+          {
+            sequence: 3,
+            fromState: "paused",
+            toState: "rolling_back",
+            action: "start_rollback",
+            reason: "Breach",
+            pauseReason: null,
+            stageIndex: 2,
+            actorId: "operator-1",
+            requestId: "command-request-000001",
+            occurredAt: "2026-09-10T10:00:00.000Z",
+            rollbackApproval: approval,
+          },
+        ],
+      ),
+      replay: [
+        {
+          requestId: "command-request-000001",
+          trainId,
+          action: "start_rollback",
+          result: stored,
+        },
+      ],
+    });
+
+    const result = await service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({ action: "start_rollback", reason: "Breach" }),
+      "operator-1",
+    );
+
+    expect(result.replayed).toBe(true);
+    expect(recorded.apply).toEqual([]);
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "release.train.start_rollback",
+        metadata: expect.objectContaining({ rollbackApproval: approval }),
+      }),
+    );
+  });
+
   it("rejects a replayed request ID used for a different command", async () => {
     const { service } = commands({
       detail: detail({ state: "rolling_out" }),
@@ -929,12 +1007,14 @@ describe("release train command service", () => {
         status: "approved",
         capability: rollbackApprovalCapability,
         requestSha256: rollbackApprovalRequestSha256,
+        request: rollbackAuthorization(),
       },
       {
         id: rollbackProposedActionId,
         status: "proposed",
         capability: rollbackApprovalCapability,
         requestSha256: "e".repeat(64),
+        request: rollbackAuthorization(),
       },
     ];
 
@@ -979,8 +1059,33 @@ describe("release train command service", () => {
       code: "rollback_approval_capability_mismatch",
     });
 
-    // Neither the action that submitted this release nor a release-submission
-    // approval of any kind can authorize reverting it.
+    // The action that submitted this release cannot authorize reverting it.
+    const pinned = commands({
+      detail: paused,
+      actions: [
+        {
+          id: approvedActionId,
+          status: "approved",
+          capability: rollbackApprovalCapability,
+          requestSha256: rollbackApprovalRequestSha256,
+          request: rollbackAuthorization(),
+        },
+      ],
+    });
+    await expect(
+      pinned.service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({
+          action: "start_rollback",
+          reason: "Breach",
+          externalActionId: approvedActionId,
+        }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_binding_mismatch" });
+
+    // A release submission of any kind is not a rollback authorization.
     const submission = commands({
       detail: paused,
       actions: [
@@ -1006,11 +1111,47 @@ describe("release train command service", () => {
       ),
     ).rejects.toMatchObject({ code: "rollback_approval_binding_mismatch" });
 
-    const pinned = commands({
+    // A capability match is not enough: the approval must name this train's
+    // campaign, artifact revision, and the stage being reverted.
+    for (const drifted of [
+      { trainId: "12121212-1212-4212-8212-121212121212" },
+      { campaignId: "13131313-1313-4313-8313-131313131313" },
+      { artifactId: "14141414-1414-4414-8414-141414141414" },
+      { artifactSha256: "f".repeat(64) },
+      { stageKey: "internal" },
+    ]) {
+      const driftedApproval = commands({
+        detail: paused,
+        actions: [
+          {
+            id: rollbackApprovedActionId,
+            status: "approved",
+            capability: rollbackApprovalCapability,
+            requestSha256: rollbackApprovalRequestSha256,
+            request: rollbackAuthorization(drifted),
+          },
+        ],
+      });
+      await expect(
+        driftedApproval.service.commandReleaseTrain(
+          applicationId,
+          trainId,
+          command({
+            action: "start_rollback",
+            reason: "Breach",
+            externalActionId: rollbackApprovedActionId,
+          }),
+          "operator-1",
+        ),
+      ).rejects.toMatchObject({ code: "rollback_approval_binding_mismatch" });
+    }
+
+    // An approved action with no parseable authorization is not an approval.
+    const opaque = commands({
       detail: paused,
       actions: [
         {
-          id: approvedActionId,
+          id: rollbackApprovedActionId,
           status: "approved",
           capability: rollbackApprovalCapability,
           requestSha256: rollbackApprovalRequestSha256,
@@ -1018,13 +1159,13 @@ describe("release train command service", () => {
       ],
     });
     await expect(
-      pinned.service.commandReleaseTrain(
+      opaque.service.commandReleaseTrain(
         applicationId,
         trainId,
         command({
           action: "start_rollback",
           reason: "Breach",
-          externalActionId: approvedActionId,
+          externalActionId: rollbackApprovedActionId,
         }),
         "operator-1",
       ),
@@ -1045,6 +1186,12 @@ describe("release train command service", () => {
     expect(approved.recorded.apply[0]).toMatchObject({
       operation: "start_rollback",
       reason: "Breach",
+      rollbackApproval: {
+        actionId: rollbackApprovedActionId,
+        capability: rollbackApprovalCapability,
+        requestSha256: rollbackApprovalRequestSha256,
+        authorization: rollbackAuthorization(),
+      },
     });
     expect(approved.audit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1054,6 +1201,7 @@ describe("release train command service", () => {
             actionId: rollbackApprovedActionId,
             capability: rollbackApprovalCapability,
             requestSha256: rollbackApprovalRequestSha256,
+            authorization: rollbackAuthorization(),
           },
         }),
       }),
@@ -1142,6 +1290,7 @@ describe("release train command service", () => {
             actorId: "operator-1",
             requestId: "command-request-000009",
             occurredAt: pausedAt,
+            rollbackApproval: null,
           },
         ],
       ),
@@ -1259,6 +1408,7 @@ describe("release train command service", () => {
           actorId: "operator-1",
           requestId: "command-request-000001",
           occurredAt: enteredAt,
+          rollbackApproval: null,
         },
       ]),
     });
@@ -1304,6 +1454,7 @@ describe("release train command service", () => {
             actorId: "operator-1",
             requestId: "command-request-000002",
             occurredAt: enteredAt,
+            rollbackApproval: null,
           },
         ],
       },

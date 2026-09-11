@@ -199,6 +199,44 @@ export type ReleaseTrainRollbackCriteria = z.infer<
 >;
 
 /**
+ * Payload an approving external action must carry to authorize reverting a
+ * train. The identifiers bind the approval to one train's rollout position, so
+ * an approved action granted for a different release cannot authorize this
+ * rollback.
+ */
+export const ReleaseTrainRollbackAuthorizationSchema = z
+  .object({
+    trainId: ReleaseTrainIdSchema,
+    campaignId: CampaignIdSchema,
+    artifactId: ReleaseArtifactIdSchema,
+    artifactSha256: Sha256Schema,
+    /** Rollout stage being reverted, so a stale approval cannot cover a later stage. */
+    stageKey: TokenSchema,
+  })
+  .strict();
+export type ReleaseTrainRollbackAuthorization = z.infer<
+  typeof ReleaseTrainRollbackAuthorizationSchema
+>;
+
+/**
+ * The validated rollback authorization together with the approved external
+ * action it came from. Recorded on the transition, inside the same transaction
+ * as the state change, so the lineage of a rollback decision does not depend on
+ * an audit sink being configured.
+ */
+export const ReleaseTrainRollbackApprovalSchema = z
+  .object({
+    actionId: z.uuid(),
+    capability: z.string().trim().min(1).max(200),
+    requestSha256: Sha256Schema,
+    authorization: ReleaseTrainRollbackAuthorizationSchema,
+  })
+  .strict();
+export type ReleaseTrainRollbackApproval = z.infer<
+  typeof ReleaseTrainRollbackApprovalSchema
+>;
+
+/**
  * Server-resolved pin of the external action that authorizes the provider
  * mutation. The capability and request digest are recorded so eligibility can
  * re-check the exact approved action instead of trusting any approved action
@@ -303,6 +341,8 @@ export const ReleaseTrainTransitionSchema = z
     actorId: z.string().trim().min(1).max(300),
     requestId: z.string().trim().min(1).max(200),
     occurredAt: IsoDateTimeSchema,
+    /** Only `start_rollback` carries one; every other transition records null. */
+    rollbackApproval: ReleaseTrainRollbackApprovalSchema.nullable(),
   })
   .strict();
 export type ReleaseTrainTransition = z.infer<
