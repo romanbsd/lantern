@@ -645,7 +645,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
           "Release train revision changed since it was read",
         );
       }
-      const now = new Date().toISOString();
+      const intent = mapReleaseTrain(current).intent;
       // A rollout must not start or resume behind a kill switch that was
       // engaged, an artifact that was re-verified, or a submission that stopped
       // being approved after the service evaluated the decision. Both checks
@@ -656,8 +656,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
         await assertReleaseTrainEligibilityCurrent(
           tx,
           input.applicationId,
-          mapReleaseTrain(current).intent,
-          now,
+          intent,
         );
       }
       if (input.rollbackApproval !== null) {
@@ -675,6 +674,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
           input.applicationId,
           current.artifact_id,
           input.providerEvidenceGuard,
+          intent.observationMaxAgeSeconds,
         );
       }
       // The same holds for the guardrail samples a continued rollout rests on:
@@ -686,8 +686,13 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
           input.applicationId,
           current.artifact_id,
           input.guardrailEvidenceGuards,
+          intent.observationMaxAgeSeconds,
         );
       }
+      // Every window above is judged against the database's clock, and the
+      // transition is stamped with the same clock: a command that waited on
+      // those locks records the instant it committed.
+      const now = await transactionNow(tx);
       if (input.recordTransition) {
         await tx`
           INSERT INTO release_train_transitions (
@@ -828,13 +833,17 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
         );
       }
       // A stage-advancing observation re-reads the provider record it cited,
-      // and the guardrail samples it rested on, inside this transaction.
+      // and the guardrail samples it rested on, inside this transaction, so an
+      // advance is never committed on evidence that has since been replaced or
+      // fallen out of the train's freshness window.
+      const intent = mapReleaseTrain(current).intent;
       if (input.providerEvidenceGuard !== null) {
         await assertReleaseTrainProviderEvidenceCurrent(
           tx,
           input.applicationId,
           current.artifact_id,
           input.providerEvidenceGuard,
+          intent.observationMaxAgeSeconds,
         );
       }
       if (input.guardrailEvidenceGuards.length > 0) {
@@ -843,10 +852,13 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
           input.applicationId,
           current.artifact_id,
           input.guardrailEvidenceGuards,
+          intent.observationMaxAgeSeconds,
         );
       }
 
-      const now = new Date().toISOString();
+      // Stamped after those guards, so the record carries the instant the
+      // advance was authorized rather than the instant the command arrived.
+      const now = await transactionNow(tx);
       await tx`
         INSERT INTO release_train_observations (
           application_id, train_id, observation_id, request_id, observed_at,
@@ -1068,6 +1080,23 @@ async function lockReleaseTrainRequest(
   `;
 }
 
+/**
+ * The database's clock, read as a command reaches the write it is about to
+ * commit. Freshness windows are compared against this instead of a host clock
+ * captured before the transaction's waits, so a command that queued behind a
+ * lock cannot authorize a rollout from a window that closed while it waited.
+ */
+async function transactionNow(tx: Sql): Promise<string> {
+  const rows = await tx<Array<{ now: Date | string }>>`
+    SELECT clock_timestamp() AS now
+  `;
+  const now = rows[0]?.now;
+  if (now === undefined) {
+    throw new Error("Transaction clock read returned no row");
+  }
+  return toIso(now);
+}
+
 async function requireTrainForUpdate(
   tx: Sql,
   applicationId: string,
@@ -1109,7 +1138,6 @@ async function assertReleaseTrainEligibilityCurrent(
   tx: Sql,
   applicationId: string,
   intent: ReleaseTrainIntent,
-  now: string,
 ): Promise<void> {
   const artifacts = await tx<
     Array<{
@@ -1175,6 +1203,10 @@ async function assertReleaseTrainEligibilityCurrent(
       ? DeliveryGateEvidenceContentSchema.safeParse(gateRow.content)
       : null;
 
+  // The clock is read after the locked reads above, so a command that queued
+  // behind any of them judges the gate's age at the instant it commits rather
+  // than at the instant it started.
+  const now = await transactionNow(tx);
   const evaluation = evaluateReleaseTrainEligibility({
     intent,
     artifact:
@@ -1235,6 +1267,7 @@ async function assertReleaseTrainProviderEvidenceCurrent(
   applicationId: string,
   artifactId: string,
   guard: ReleaseTrainProviderEvidenceGuard,
+  maxAgeSeconds: number,
 ): Promise<void> {
   const cited = await tx<
     Array<{ id: string; track: string | null; version_code: string | null }>
@@ -1264,8 +1297,12 @@ async function assertReleaseTrainProviderEvidenceCurrent(
     versionCode: record.version_code ?? "",
   };
   await lockReleaseObjectEvidence(tx, applicationId, release);
-  const rows = await tx<Array<{ id: string }>>`
-    SELECT e.id
+  const rows = await tx<Array<{ id: string; fresh: boolean }>>`
+    SELECT e.id,
+           e.observed_at <= clock_timestamp()
+             AND e.observed_at
+               >= clock_timestamp() - make_interval(secs => ${maxAgeSeconds})
+             AS fresh
       FROM evidence_records e
      WHERE e.application_id = ${applicationId}
        AND e.source = ${guard.source}
@@ -1276,10 +1313,19 @@ async function assertReleaseTrainProviderEvidenceCurrent(
      ORDER BY e.observed_at DESC, e.id DESC
      LIMIT 1
   `;
-  if (rows[0]?.id !== guard.evidenceId) {
+  const newest = rows[0];
+  if (newest?.id !== guard.evidenceId) {
     throw new ReleaseTrainPolicyError(
       "provider_evidence_superseded",
       "Cited provider record is no longer the newest observation of its release",
+    );
+  }
+  // The decision was taken on the service's clock; the record has to still be
+  // inside the train's window at the instant this transaction commits it.
+  if (!newest.fresh) {
+    throw new ReleaseTrainPolicyError(
+      "observation_stale",
+      "Cited provider record is older than the train allows",
     );
   }
 }
@@ -1288,13 +1334,16 @@ async function assertReleaseTrainProviderEvidenceCurrent(
  * Re-reads each guardrail sample a continued rollout rests on. A cited sample
  * must describe this train's release and be the newest unexpired sample of its
  * metric, so a breach sampled after the decision cannot be cleared by the
- * healthier reading the decision was computed from.
+ * healthier reading the decision was computed from. It must also still be
+ * inside the train's freshness window: a sample that ages out between the
+ * decision and this commit no longer confirms the guardrail it did then.
  */
 async function assertReleaseTrainGuardrailSamplesCurrent(
   tx: Sql,
   applicationId: string,
   artifactId: string,
   guards: readonly ReleaseTrainGuardrailEvidenceGuard[],
+  maxAgeSeconds: number,
 ): Promise<void> {
   for (const guard of guards) {
     const cited = await tx<
@@ -1329,8 +1378,12 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
       versionCode: record.version_code ?? "",
     };
     await lockReleaseObjectEvidence(tx, applicationId, release);
-    const rows = await tx<Array<{ id: string }>>`
-      SELECT e.id
+    const rows = await tx<Array<{ id: string; fresh: boolean }>>`
+      SELECT e.id,
+             e.observed_at <= clock_timestamp()
+               AND e.observed_at
+                 >= clock_timestamp() - make_interval(secs => ${maxAgeSeconds})
+               AS fresh
         FROM evidence_records e
        WHERE e.application_id = ${applicationId}
          AND e.source = ${RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE}
@@ -1342,10 +1395,19 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
        ORDER BY e.observed_at DESC, e.id DESC
        LIMIT 1
     `;
-    if (rows[0]?.id !== guard.evidenceId) {
+    const newest = rows[0];
+    if (newest?.id !== guard.evidenceId) {
       throw new ReleaseTrainPolicyError(
         "guardrail_evidence_superseded",
         `Cited guardrail sample for ${guard.metricKey} is no longer the newest sample of this release`,
+      );
+    }
+    // The sample confirmed the guardrail when the decision was taken; it has to
+    // still be inside the train's window when the decision becomes durable.
+    if (!newest.fresh) {
+      throw new ReleaseTrainPolicyError(
+        "guardrail_evidence_stale",
+        `Cited guardrail sample for ${guard.metricKey} is older than the train allows`,
       );
     }
   }

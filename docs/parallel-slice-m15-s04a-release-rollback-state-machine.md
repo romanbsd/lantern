@@ -36,7 +36,11 @@ stateDiagram-v2
   the stage's track, the delivered version code, the metric, the value,
   freshness, and the newest sample of that release. A transition re-reads the
   samples its decision cited, so a sample captured since — a breach included —
-  supersedes them before the rollout advances or completes. This is how the
+  supersedes them before the rollout advances or completes. Every cited record
+  is judged against the train's freshness window in that same transaction, and
+  the clock is read from the database after the rows it locked, so a command
+  that queued behind another cannot authorize an advance or a completion on a
+  sample, or a provider record, that aged out while it waited. This is how the
   delivery gate already authorizes
   eligibility: a reserved source, written by its own command, read as the
   authorization it records. Attribution is the control, so nobody can report a

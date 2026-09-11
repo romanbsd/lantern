@@ -679,6 +679,7 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "guardrail_evidence_missing",
   "guardrail_evidence_mismatch",
   "guardrail_evidence_superseded",
+  "guardrail_evidence_stale",
   "reconciliation_missing",
   "reconciliation_stale",
   "reconciliation_precedes_transition",
