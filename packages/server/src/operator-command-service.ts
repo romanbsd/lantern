@@ -3091,13 +3091,19 @@ export class OperatorCommandService {
       // transaction as the resolution so external state can never diverge.
       onResolved = async (transaction, resolved, status) => {
         if (status === "approved" && recordsRevision) {
+          const audienceEvidenceId = request.audienceEvidenceId;
+          if (!audienceEvidenceId) {
+            throw new Error(
+              "Lifecycle delivery revision requires audience evidence",
+            );
+          }
           await store.recordRevisionInTransaction(transaction, {
             applicationId,
             connectionId: request.connectionId,
             journeyKey: request.journey.journeyKey,
             revision: request.journey.revision,
             selectionPolicySha256: request.selectionPolicySha256,
-            audienceEvidenceId: request.audienceEvidenceId,
+            audienceEvidenceId,
             journey: request.journey,
             requestId: `lifecycle-revision:${request.connectionId}:${request.journey.journeyKey}:${String(request.journey.revision)}`,
             requestSha256: canonicalSha256({
@@ -3613,10 +3619,13 @@ export class OperatorCommandService {
         `Integration connection ${input.connectionId} was not found for application ${applicationId}`,
       );
     }
-    const audience = await this.loadLifecycleDeliveryAudience(
-      applicationId,
-      input.audienceEvidenceId,
-    );
+    const audience =
+      input.audienceEvidenceId === null
+        ? null
+        : await this.loadLifecycleDeliveryAudience(
+            applicationId,
+            input.audienceEvidenceId,
+          );
     const latest = await this.lifecycleDeliveryStore().latestRevision(
       applicationId,
       input.connectionId,
@@ -3696,11 +3705,15 @@ export class OperatorCommandService {
         `Integration connection ${input.connectionId} was not found for application ${applicationId}`,
       );
     }
-    const audience = await this.loadLifecycleDeliveryAudience(
-      applicationId,
-      input.audienceEvidenceId,
-    );
-    if (!audience) {
+    const audience =
+      input.command.kind === "pause_journey" ||
+      input.audienceEvidenceId === null
+        ? null
+        : await this.loadLifecycleDeliveryAudience(
+            applicationId,
+            input.audienceEvidenceId,
+          );
+    if (input.command.kind !== "pause_journey" && !audience) {
       throw new LifecycleDeliveryNotReadyError(
         "Lifecycle delivery requires approved audience dry-run evidence",
         [
@@ -3828,7 +3841,7 @@ export class OperatorCommandService {
         journeyKey: input.journey.journeyKey,
         revision: input.journey.revision,
         selectionPolicySha256: request.selectionPolicySha256,
-        audienceEvidenceId: audience.evidenceId,
+        audienceEvidenceId: audience?.evidenceId ?? null,
         requestSha256: stored.requestSha256,
       },
     });

@@ -144,10 +144,18 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
       // Pausing selects no recipients, so audience readiness and freshness must
       // not block a shutdown.
       if (!isPause) {
+        const audienceEvidenceId = request.audienceEvidenceId;
+        if (!audienceEvidenceId) {
+          throw permanent(
+            "invalid_lifecycle_delivery_request",
+            "Lifecycle delivery command requires audience evidence",
+          );
+        }
         await requireApprovedAudience(
           dependencies.evidence,
           action.applicationId,
           request,
+          audienceEvidenceId,
           now().toISOString(),
         );
       }
@@ -662,12 +670,10 @@ async function requireApprovedAudience(
   evidenceStore: Pick<PostgresEvidenceStore, "get">,
   applicationId: string,
   request: LifecycleDeliveryActionRequest,
+  audienceEvidenceId: string,
   evaluatedAt: string,
 ): Promise<void> {
-  const evidence = await evidenceStore.get(
-    applicationId,
-    request.audienceEvidenceId,
-  );
+  const evidence = await evidenceStore.get(applicationId, audienceEvidenceId);
   const sourceMatches = evidence?.source === "lifecycle:audience_dry_run";
   const digestMatches =
     evidence?.contentSha256 === request.audienceEvidenceSha256;

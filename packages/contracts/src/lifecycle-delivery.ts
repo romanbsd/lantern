@@ -141,7 +141,7 @@ export const LifecycleDeliveryProposalInputSchema = z
   .object({
     connectionId: IntegrationConnectionIdSchema,
     journey: LifecycleJourneyDraftSchema,
-    audienceEvidenceId: z.uuid(),
+    audienceEvidenceId: z.uuid().nullable(),
     idempotencyKey: IdempotencyKeySchema,
     command: LifecycleDeliveryCommandSchema,
     traceId: z.uuid().optional(),
@@ -157,6 +157,16 @@ export const LifecycleDeliveryProposalInputSchema = z
         message: "connectionId must match journey.connectionId",
       });
     }
+    if (
+      value.command.kind !== "pause_journey" &&
+      value.audienceEvidenceId === null
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["audienceEvidenceId"],
+        message: "This command requires approved audience evidence",
+      });
+    }
   });
 export type LifecycleDeliveryProposalInput = z.infer<
   typeof LifecycleDeliveryProposalInputSchema
@@ -169,10 +179,10 @@ export const LifecycleDeliveryActionRequestSchema = z
     connectionId: IntegrationConnectionIdSchema,
     journey: LifecycleJourneyDraftSchema,
     selectionPolicySha256: Sha256Schema,
-    audienceEvidenceId: z.uuid(),
-    audienceEvidenceSha256: Sha256Schema,
-    audienceProviderSnapshotId: LifecycleProviderIdentifierSchema,
-    audienceSelected: z.number().int().positive(),
+    audienceEvidenceId: z.uuid().nullable(),
+    audienceEvidenceSha256: Sha256Schema.nullable(),
+    audienceProviderSnapshotId: LifecycleProviderIdentifierSchema.nullable(),
+    audienceSelected: z.number().int().positive().nullable(),
     command: LifecycleDeliveryCommandSchema,
   })
   .strict()
@@ -190,6 +200,22 @@ export const LifecycleDeliveryActionRequestSchema = z
         path: ["connectionId"],
         message: "connectionId must match journey.connectionId",
       });
+    }
+    // Pause selects no recipients and is the shutdown-safe path, so it must not
+    // require audience evidence. Every other command is bound to an audience.
+    if (value.kind !== "pause_journey") {
+      if (
+        value.audienceEvidenceId === null ||
+        value.audienceEvidenceSha256 === null ||
+        value.audienceProviderSnapshotId === null ||
+        value.audienceSelected === null
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["audienceEvidenceId"],
+          message: "This command requires approved audience evidence",
+        });
+      }
     }
     if (
       value.command.kind === "schedule_cohort" &&
@@ -249,7 +275,7 @@ export const LifecycleDeliveryPreviewSchema = z
     journeyKey: LifecycleJourneyKeySchema,
     journeyRevision: z.number().int().positive().max(1_000_000),
     selectionPolicySha256: Sha256Schema,
-    audienceEvidenceId: z.uuid(),
+    audienceEvidenceId: z.uuid().nullable(),
     audienceSelected: z.number().int().nonnegative(),
     cohortSize: z.number().int().nonnegative(),
     scheduledAt: IsoDateTimeSchema.nullable(),

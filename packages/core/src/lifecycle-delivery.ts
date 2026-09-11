@@ -113,7 +113,7 @@ export function evaluateLifecycleDeliveryPreview(input: {
   application: LifecycleDeliveryApplicationState;
   connection: LifecycleDeliveryConnectionState;
   audience: LifecycleDeliveryAudienceState | null;
-  audienceEvidenceId: string;
+  audienceEvidenceId: string | null;
   command: LifecycleDeliveryCommand;
   latestApprovedRevision: number | null;
   evaluatedAt: string;
@@ -411,9 +411,10 @@ export function evaluateLifecycleDeliveryPreview(input: {
 
 export function buildLifecycleDeliveryActionRequest(input: {
   journey: LifecycleJourneyDraft;
-  audience: LifecycleDeliveryAudienceState;
+  audience: LifecycleDeliveryAudienceState | null;
   command: LifecycleDeliveryCommand;
 }): LifecycleDeliveryActionRequest {
+  const audience = input.audience;
   return {
     kind: input.command.kind,
     connectionId: input.journey.connectionId,
@@ -421,10 +422,10 @@ export function buildLifecycleDeliveryActionRequest(input: {
     selectionPolicySha256: lifecycleDeliverySelectionPolicySha256(
       input.journey,
     ),
-    audienceEvidenceId: input.audience.evidenceId,
-    audienceEvidenceSha256: input.audience.evidenceContentSha256,
-    audienceProviderSnapshotId: input.audience.providerSnapshotId,
-    audienceSelected: input.audience.selected,
+    audienceEvidenceId: audience?.evidenceId ?? null,
+    audienceEvidenceSha256: audience?.evidenceContentSha256 ?? null,
+    audienceProviderSnapshotId: audience?.providerSnapshotId ?? null,
+    audienceSelected: audience?.selected ?? null,
     command: input.command,
   };
 }
