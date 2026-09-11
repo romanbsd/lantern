@@ -169,14 +169,21 @@ export function createSocialPublisherActionAdapter(dependencies: {
   ): Promise<ApplicationExecutionState | null>;
   loadSecret(reference: string): string;
   /**
-   * Scoped by the real Mastodon account identity, not application/connection:
-   * the same account can be bound to a connection on more than one
-   * application (integration uniqueness is per-connection, not per real
-   * account), so scoping by application/connection would let two
-   * applications publish to the same account concurrently and each pass a
-   * frequency/unresolved-outcome check that never saw the other's activity.
+   * Scoped by company + the real Mastodon account identity, not
+   * application/connection: the same account can be bound to a connection on
+   * more than one application within a company (integration uniqueness is
+   * per-connection, not per real account), so scoping by application/
+   * connection would let two applications publish to the same account
+   * concurrently and each pass a frequency/unresolved-outcome check that
+   * never saw the other's activity. Also scoped by companyId, not just
+   * account identity: an unscoped, cross-tenant scan would let one company's
+   * publications consume another, unrelated company's frequency allowance
+   * (or block it indefinitely) purely because both configured a connection
+   * with the same account identity string, which violates the
+   * scope-every-query invariant.
    */
   loadRecentPublishTimestamps(
+    companyId: string,
     accountIdentity: string,
     sinceIso: string,
   ): Promise<readonly string[]>;
@@ -187,23 +194,27 @@ export function createSocialPublisherActionAdapter(dependencies: {
    * under a live lease — a transient state that resolves on its own shortly,
    * so it should be retried rather than permanently failed. "clear"
    * otherwise. excludeActionId is the current action's own id, so an action
-   * never blocks on its own in-flight execution row. Scoped by account
-   * identity (see loadRecentPublishTimestamps) rather than
+   * never blocks on its own in-flight execution row. Scoped by company +
+   * account identity (see loadRecentPublishTimestamps) rather than
    * application/connection, so it also catches the same account shared
-   * across applications.
+   * across applications within a company, without crossing company
+   * boundaries.
    */
   hasUnresolvedPublication(
+    companyId: string,
     accountIdentity: string,
     excludeActionId: string,
   ): Promise<"clear" | "unresolved" | "in_flight">;
   /**
    * Serializes the frequency check and publish for a single Mastodon account
-   * so two workers claiming different approved actions against the same
-   * account — even from different applications/connections — cannot both
-   * read the same "recent publishes" snapshot and both post, bypassing the
-   * rate policy.
+   * (scoped within a company — see loadRecentPublishTimestamps) so two
+   * workers claiming different approved actions against the same account —
+   * even from different applications/connections in that company — cannot
+   * both read the same "recent publishes" snapshot and both post, bypassing
+   * the rate policy.
    */
   withPublicationLock<T>(
+    companyId: string,
     accountIdentity: string,
     fn: () => Promise<T>,
   ): Promise<T>;
@@ -402,9 +413,11 @@ export function createSocialPublisherActionAdapter(dependencies: {
       // would look like it never happened and let a second post through
       // despite the minimum gap.
       return dependencies.withPublicationLock(
+        action.companyId,
         request.accountIdentity,
         async () => {
           const unresolvedState = await dependencies.hasUnresolvedPublication(
+            action.companyId,
             request.accountIdentity,
             action.id,
           );
@@ -437,6 +450,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
           ).toISOString();
           const recentTimestamps =
             await dependencies.loadRecentPublishTimestamps(
+              action.companyId,
               request.accountIdentity,
               sinceIso,
             );
@@ -804,22 +818,31 @@ export function registerSocialPublisherActionAdapter(
           name: reference,
           maxBytes: 65_536,
         }).reveal(),
-      loadRecentPublishTimestamps: async (accountIdentity, sinceIso) => {
+      loadRecentPublishTimestamps: async (
+        companyId,
+        accountIdentity,
+        sinceIso,
+      ) => {
         // Sourced from recorded evidence, not external_actions.status:
         // the runtime only flips an action to 'succeeded' after the
         // adapter returns and the publication lock has already been
         // released, which would let a queued action miss a publish that
         // just happened. Evidence is written under the same lock, before
         // it releases, so it's always visible to the next lock holder.
-        // Deliberately not scoped by application_id: the same Mastodon
-        // account can be bound to a connection on more than one
-        // application, and the rate policy must see every publish to that
-        // account regardless of which application sent it.
+        // Scoped by company (via the owning application), not
+        // application_id: the same Mastodon account can be bound to a
+        // connection on more than one application in the same company, and
+        // the rate policy must see every publish to that account regardless
+        // of which of the company's applications sent it — but must not
+        // cross into an unrelated company's applications that happen to
+        // reuse the same account identity string.
         const rows = await database.sql<Array<{ observed_at: Date }>>`
           SELECT er.observed_at FROM evidence_records er
           JOIN external_actions ea
             ON ea.id = er.causation_id AND ea.application_id = er.application_id
-          WHERE er.source = ${SOCIAL_OFFICIAL_PUBLICATION_SOURCE}
+          JOIN applications app ON app.id = ea.application_id
+          WHERE app.company_id = ${companyId}
+            AND er.source = ${SOCIAL_OFFICIAL_PUBLICATION_SOURCE}
             AND ea.request->>'accountIdentity' = ${accountIdentity}
             AND er.observed_at >= ${sinceIso}
           ORDER BY er.observed_at DESC
@@ -827,7 +850,11 @@ export function registerSocialPublisherActionAdapter(
         `;
         return rows.map((row) => row.observed_at.toISOString());
       },
-      hasUnresolvedPublication: async (accountIdentity, excludeActionId) => {
+      hasUnresolvedPublication: async (
+        companyId,
+        accountIdentity,
+        excludeActionId,
+      ) => {
         // Also blocks on other actions still 'executing': the runtime only
         // flips an ambiguous outcome to 'reconciling' after the adapter's
         // promise resolves, which is strictly after this lock has already
@@ -839,18 +866,21 @@ export function registerSocialPublisherActionAdapter(
         // resolved, until a startup recovery pass reconciles it. Only a
         // still-live lease is merely in-flight (retryable); order
         // reconciling/expired first so either wins when both are present.
-        // Not scoped by application_id, for the same cross-application
-        // account-sharing reason as loadRecentPublishTimestamps above.
+        // Scoped by company, not application_id, for the same
+        // cross-application account-sharing reason as
+        // loadRecentPublishTimestamps above.
         const rows = await database.sql<
           Array<{ status: string; lease_live: boolean }>
         >`
-          SELECT status, execution_lease_expires_at > now() AS lease_live
-          FROM external_actions
-          WHERE action_type = ${mastodonPublicationCapability}
-            AND request->>'accountIdentity' = ${accountIdentity}
-            AND id <> ${excludeActionId}
-            AND status IN ('reconciling', 'executing')
-          ORDER BY (status = 'reconciling' OR NOT lease_live) DESC
+          SELECT ea.status, ea.execution_lease_expires_at > now() AS lease_live
+          FROM external_actions ea
+          JOIN applications app ON app.id = ea.application_id
+          WHERE app.company_id = ${companyId}
+            AND ea.action_type = ${mastodonPublicationCapability}
+            AND ea.request->>'accountIdentity' = ${accountIdentity}
+            AND ea.id <> ${excludeActionId}
+            AND ea.status IN ('reconciling', 'executing')
+          ORDER BY (ea.status = 'reconciling' OR NOT lease_live) DESC
           LIMIT 1
         `;
         const row = rows[0];
@@ -860,18 +890,22 @@ export function registerSocialPublisherActionAdapter(
           : "in_flight";
       },
       withPublicationLock: async <T>(
+        companyId: string,
         accountIdentity: string,
         fn: () => Promise<T>,
       ): Promise<T> => {
-        // Server-wide advisory lock keyed by the real account identity, not
-        // application/connection: holding it for the frequency check
-        // through the publish call serializes any concurrent worker
-        // executing another approved action against the same account, even
-        // one submitted through a different application's connection to
-        // the same account, and even though that work itself runs over
-        // separate pool connections.
+        // Server-wide advisory lock keyed by company + the real account
+        // identity, not application/connection: holding it for the
+        // frequency check through the publish call serializes any
+        // concurrent worker executing another approved action against the
+        // same account within the same company, even one submitted through
+        // a different application's connection to the same account, and
+        // even though that work itself runs over separate pool
+        // connections. Including companyId keeps two unrelated companies
+        // that happen to reuse the same account identity string from
+        // serializing against each other.
         const result = await database.sql.begin(async (tx) => {
-          await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`social-publication-account:${accountIdentity}`}, 0))`;
+          await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`social-publication-account:${companyId}:${accountIdentity}`}, 0))`;
           return await fn();
         });
         return result as T;

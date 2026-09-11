@@ -222,7 +222,9 @@ describe("social publisher routes", () => {
     expect(test.propose).toHaveBeenCalledOnce();
     expect(test.propose.mock.calls[0]![0]).toMatchObject({
       createdBy: { kind: "human", id: actor.user.id },
-      idempotencyKey: `social-publication:${connectionId}:route-propose-request-1`,
+      idempotencyKey: expect.stringMatching(
+        /^social-publication:[a-f0-9]{64}$/,
+      ),
     });
   });
 

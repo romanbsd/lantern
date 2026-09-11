@@ -2318,7 +2318,13 @@ export class OperatorCommandService {
       scheduledAt: input.scheduledAt,
     });
     const requestSha256 = canonicalSha256(request);
-    const idempotencyKey = `social-publication:${connection.id}:${input.requestId}`;
+    // Hashed, not interpolated directly: SocialPublicationProposalInputSchema
+    // accepts requestId up to 200 chars, but connectionId + requestId
+    // concatenated can exceed the stored ExternalAction idempotencyKey's own
+    // 200-char schema limit, which would wrongly reject an otherwise-valid
+    // proposal. Hashing keeps the key's length fixed regardless of input size
+    // while staying deterministic per (connection, requestId) pair.
+    const idempotencyKey = `social-publication:${canonicalSha256({ connectionId: connection.id, requestId: input.requestId })}`;
 
     // An ambiguous HTTP retry replays the same idempotency key and request.
     // externalActions.propose() itself is idempotent for that case (it

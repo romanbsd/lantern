@@ -225,7 +225,9 @@ describe("Social publication propose command", () => {
     });
     expect(test.propose).toHaveBeenCalledOnce();
     expect(test.propose.mock.calls[0]![0]).toMatchObject({
-      idempotencyKey: `social-publication:${connectionId}:propose-request-1`,
+      idempotencyKey: expect.stringMatching(
+        /^social-publication:[a-f0-9]{64}$/,
+      ),
       requestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
   });

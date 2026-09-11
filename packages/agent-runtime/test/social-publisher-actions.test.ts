@@ -310,7 +310,11 @@ function harness(
       overrides.hasUnresolvedPublication ?? (async () => "clear" as const),
     ),
     withPublicationLock: vi.fn(
-      async (_accountIdentity: string, fn: () => Promise<unknown>) => fn(),
+      async (
+        _companyId: string,
+        _accountIdentity: string,
+        fn: () => Promise<unknown>,
+      ) => fn(),
     ),
     createClient: vi.fn(() => client),
     now: overrides.now ?? (() => new Date("2026-09-09T12:05:01.000Z")),
@@ -1100,7 +1104,11 @@ describe("Social publisher (Mastodon) external action", () => {
     await run(test);
     expect(
       test.dependencies.hasUnresolvedPublication,
-    ).toHaveBeenCalledExactlyOnceWith(accountIdentity, test.action.id);
+    ).toHaveBeenCalledExactlyOnceWith(
+      companyId,
+      accountIdentity,
+      test.action.id,
+    );
   });
 
   it("re-checks kill switches inside the lock and fails closed if the connection was disabled while queued", async () => {
@@ -1230,7 +1238,11 @@ describe("Social publisher (Mastodon) external action", () => {
     await run(test);
     expect(
       test.dependencies.withPublicationLock,
-    ).toHaveBeenCalledExactlyOnceWith(accountIdentity, expect.any(Function));
+    ).toHaveBeenCalledExactlyOnceWith(
+      companyId,
+      accountIdentity,
+      expect.any(Function),
+    );
     const lockCall =
       test.dependencies.withPublicationLock.mock.invocationCallOrder[0]!;
     const loadTimestampsCall =
