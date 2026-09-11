@@ -23,6 +23,8 @@ import {
   DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
   DEFAULT_SOCIAL_SCHEDULE_DRIFT_TOLERANCE_MS,
   evaluateSocialPublishFrequency,
+  socialCodePointLength,
+  socialConstraintPack,
   validateSocialPublicationBinding,
   type SocialPublishFrequencyPolicy,
 } from "@lantern/core";
@@ -71,7 +73,10 @@ function statusTextFor(
     "copy" | "destination"
   >,
 ): string {
-  const url = revision.destination?.url;
+  // canonicalUrl (not the plain destination url) carries the UTM tags the
+  // campaign is measured by — publishing the untracked url would silently
+  // drop attribution for every click this status generates.
+  const url = revision.destination?.canonicalUrl;
   return url ? `${revision.copy}\n\n${url}` : revision.copy;
 }
 
@@ -316,6 +321,27 @@ export function createSocialPublisherActionAdapter(dependencies: {
         request.accountIdentity,
       );
       const statusText = statusTextFor(request.revision);
+      // revision.copy alone was checked against the constraint pack's
+      // maxPostLength at package-approval time, but statusText also appends
+      // the destination URL (see statusTextFor) — an appended URL can push
+      // the text actually sent to Mastodon past the limit even though the
+      // copy in isolation was within it. Re-check the exact rendered text.
+      const constraintPack = socialConstraintPack(
+        request.revision.constraintPack.key,
+        request.revision.constraintPack.revision,
+      );
+      if (!constraintPack) {
+        throw permanent(
+          "social_publication_constraint_pack_unknown",
+          `Unknown constraint pack ${request.revision.constraintPack.key}@${String(request.revision.constraintPack.revision)}`,
+        );
+      }
+      if (socialCodePointLength(statusText) > constraintPack.maxPostLength) {
+        throw permanent(
+          "social_publication_status_too_long",
+          `Rendered status exceeds ${String(constraintPack.maxPostLength)} characters`,
+        );
+      }
 
       // The frequency check, unresolved-outcome check, publish call, and
       // evidence write all run under a per-connection lock: without it, two

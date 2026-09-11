@@ -785,6 +785,64 @@ describe("Social publisher (Mastodon) external action", () => {
     });
   });
 
+  it("publishes the destination's canonical UTM-tagged URL, not the plain destination url", async () => {
+    const destinationRevision = {
+      ...revision,
+      destination: {
+        url: "https://example.com/x",
+        canonicalUrl: "https://example.com/x?utm_source=mastodon",
+        utm: { source: "mastodon", medium: "social", campaign: "launch" },
+      },
+    };
+    const request = SocialPublicationActionRequestSchema.parse({
+      connectionId,
+      accountIdentity,
+      packageId,
+      revision: destinationRevision,
+      revisionSha256: destinationRevision.sha256,
+      scheduledAt: null,
+    });
+    const action = buildAction({
+      request: request as unknown as JsonValue,
+      requestSha256: canonicalSha256(request),
+    });
+    const test = harness({ action, currentRevision: destinationRevision });
+    await run(test);
+    const [[posted]] = test.postStatus.mock.calls;
+    expect((posted as { status: string }).status).toContain(
+      "https://example.com/x?utm_source=mastodon",
+    );
+  });
+
+  it("refuses to publish when the rendered status (copy + destination URL) exceeds the constraint pack limit", async () => {
+    const destinationRevision = {
+      ...revision,
+      copy: "x".repeat(490),
+      destination: {
+        url: "https://example.com/x",
+        canonicalUrl: "https://example.com/x",
+        utm: { source: "mastodon", medium: "social", campaign: "launch" },
+      },
+    };
+    const request = SocialPublicationActionRequestSchema.parse({
+      connectionId,
+      accountIdentity,
+      packageId,
+      revision: destinationRevision,
+      revisionSha256: destinationRevision.sha256,
+      scheduledAt: null,
+    });
+    const action = buildAction({
+      request: request as unknown as JsonValue,
+      requestSha256: canonicalSha256(request),
+    });
+    const test = harness({ action, currentRevision: destinationRevision });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_status_too_long",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
   it("fails closed as outcome-unknown when a timeout cannot be reconciled", async () => {
     const postStatus = vi.fn(async () => {
       throw new DOMException("The operation timed out", "TimeoutError");

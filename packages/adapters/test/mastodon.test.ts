@@ -258,6 +258,19 @@ describe("MastodonClient", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
+  it("pins every request to its own connect-time-validated dispatcher", async () => {
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      expect(init.dispatcher).toBeDefined();
+      return jsonResponse(account);
+    });
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await client.verifyCredentials();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
   it("clamps the recent-statuses page size to the documented bounds", async () => {
     const fetchImpl = vi.fn(async (url: string) => {
       expect(url).toContain("limit=40");

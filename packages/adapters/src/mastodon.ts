@@ -1,5 +1,7 @@
 import { isIPv4, isIPv6 } from "node:net";
 import { lookup as nodeDnsLookup } from "node:dns/promises";
+import { lookup as nodeDnsLookupCallback } from "node:dns";
+import { Agent, fetch as undiciFetch } from "undici";
 import { z } from "zod";
 
 type DnsLookup = (
@@ -149,17 +151,41 @@ function assertSafeHost(host: string): void {
   }
 }
 
-// A hostname can textually pass the literal checks above yet resolve (now,
-// or later via a short-TTL DNS rebind) to a private/loopback/link-local
-// address that would receive the Bearer token. Re-resolve and re-check
-// before every request rather than only once at construction time.
-// ponytail: this validates the address our own lookup returns, not the one
-// fetch's internal resolver ultimately connects to — full rebinding-proofing
-// needs a dispatcher that pins the connection to the checked IP. Upgrade if
-// this client ever proxies untrusted, operator-supplied hosts.
+// Rejects once `signal` aborts, without cancelling the underlying lookup
+// (node:dns has no abort support) so a slow resolver can't hold a request
+// open past its configured timeout.
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason as Error);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason as Error);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}
+
+// A hostname can textually pass the literal checks above yet resolve to a
+// private/loopback/link-local address that would receive the Bearer token.
+// Re-resolve and re-check before every request rather than only once at
+// construction time. This is the fast-fail layer (bounded by the same
+// timeout as the request, and using the injectable `dnsLookup` for tests);
+// pinnedLookup below is the authoritative layer that closes the DNS-rebind
+// TOCTOU gap by making the same validated address the one the socket
+// actually connects to.
 async function assertSafeResolvedHost(
   host: string,
   dnsLookup: DnsLookup,
+  signal: AbortSignal,
 ): Promise<void> {
   if (isIPv4(host) || isIPv6(host)) {
     // A literal IP host never reaches DNS, so the unsafe-address predicates
@@ -177,8 +203,15 @@ async function assertSafeResolvedHost(
   }
   let addresses: readonly { address: string }[];
   try {
-    addresses = await dnsLookup(host, { all: true, verbatim: true });
+    addresses = await raceAbort(
+      dnsLookup(host, { all: true, verbatim: true }),
+      signal,
+    );
   } catch (error) {
+    // Nothing has been sent to Mastodon yet at this point, so a timeout or
+    // abort here is unambiguous (definitely not published) — always a plain
+    // retryable network failure, never the ambiguous-outcome TimeoutError
+    // the post-send path propagates for reconciliation.
     throw new MastodonError(
       `Unable to resolve Mastodon host: ${host}`,
       "network",
@@ -199,6 +232,52 @@ async function assertSafeResolvedHost(
       null,
     );
   }
+}
+
+// The authoritative rebind-proof check: this function IS the resolver undici
+// uses to open the TCP connection (wired in via Agent's connect.lookup
+// below), so the address validated here is guaranteed to be the address
+// actually connected to — no separate check-then-connect race.
+function pinnedLookup(
+  hostname: string,
+  _options: unknown,
+  callback: (
+    error: NodeJS.ErrnoException | null,
+    address: string,
+    family: number,
+  ) => void,
+): void {
+  nodeDnsLookupCallback(
+    hostname,
+    { all: true, verbatim: true },
+    (error, addresses) => {
+      if (error) {
+        callback(error, "", 4);
+        return;
+      }
+      const unsafe = addresses.find(
+        (entry) => isUnsafeIPv4(entry.address) || isUnsafeIPv6(entry.address),
+      );
+      if (unsafe) {
+        const refusal = new Error(
+          `Unsafe Mastodon host resolution: ${hostname} -> ${unsafe.address}`,
+        ) as NodeJS.ErrnoException;
+        refusal.code = "EUNSAFEHOST";
+        callback(refusal, "", 4);
+        return;
+      }
+      const chosen = addresses[0];
+      if (!chosen) {
+        const notFound = new Error(
+          `No DNS results for ${hostname}`,
+        ) as NodeJS.ErrnoException;
+        notFound.code = "ENOTFOUND";
+        callback(notFound, "", 4);
+        return;
+      }
+      callback(null, chosen.address, chosen.family);
+    },
+  );
 }
 
 async function readBoundedBytes(
@@ -303,6 +382,13 @@ export type MastodonClientOptions = {
  */
 export class MastodonClient {
   private readonly maxResponseBytes: number;
+  // One pool per client (client lifetime == host lifetime): connect.lookup
+  // pins every socket this client opens to a freshly re-validated address,
+  // closing the resolve-then-connect DNS-rebind race that a separate
+  // check-then-fetch call can't.
+  private readonly dispatcher = new Agent({
+    connect: { lookup: pinnedLookup },
+  });
 
   constructor(
     private readonly host: string,
@@ -320,37 +406,53 @@ export class MastodonClient {
       headers?: Record<string, string>;
     },
   ): Promise<Response> {
-    await assertSafeResolvedHost(
-      this.host,
-      this.options.dnsLookup ?? defaultDnsLookup,
-    );
-    const fetchImpl = this.options.fetchImpl ?? fetch;
-    const url = `https://${this.host}${path}`;
     // Combine (rather than replace) a caller-supplied signal with our own
     // timeout: without this, a caller signal that never times out (e.g. the
     // action adapter's execution-lease signal) lets a hung request run past
     // this client's configured timeout, and the caller's original signal is
     // left untouched so it can still be reused for reconciliation afterward.
+    // Created before the DNS pre-check (not just the fetch call) so a
+    // stalled resolver can't hold the request open past this timeout either.
     const timeoutSignal = AbortSignal.timeout(
       this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     );
     const signal = init.signal
       ? AbortSignal.any([init.signal, timeoutSignal])
       : timeoutSignal;
+    await assertSafeResolvedHost(
+      this.host,
+      this.options.dnsLookup ?? defaultDnsLookup,
+      signal,
+    );
+    // Default to undici's own fetch (rather than Node's global fetch) so the
+    // dispatcher below and this client's fetch calls share the same undici
+    // instance — a dispatcher created from a different undici module
+    // instance than the one powering the fetch call isn't guaranteed to be
+    // honored.
+    const fetchImpl =
+      this.options.fetchImpl ?? (undiciFetch as unknown as typeof fetch);
+    const url = `https://${this.host}${path}`;
     let response: Response;
     try {
-      response = await fetchImpl(url, {
+      // Two independent `Dispatcher` type declarations (undici's own vs.
+      // @types/node's bundled undici-types) are structurally identical at
+      // runtime but not nominally assignable under exactOptionalPropertyTypes,
+      // so the whole init literal (rather than just the `dispatcher` field)
+      // is cast once to the concrete `RequestInit` type fetchImpl expects.
+      const requestInit = {
         ...init,
         signal,
         // Never silently follow a redirect: the Bearer token is attached to
         // this exact request, and a redirect target bypasses every host
         // check above.
         redirect: "error",
+        dispatcher: this.dispatcher,
         headers: {
           authorization: `Bearer ${this.accessToken}`,
           ...init.headers,
         },
-      });
+      } as unknown as RequestInit;
+      response = await fetchImpl(url, requestInit);
     } catch (error) {
       // Let a caller-visible timeout (DOMException "TimeoutError") propagate
       // untouched: the agent-runtime classifies that as an ambiguous outcome
