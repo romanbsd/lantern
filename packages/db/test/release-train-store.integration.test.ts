@@ -273,7 +273,7 @@ if (!databaseUrl) {
         stageKey: "internal",
         source: {
           kind: "provider",
-          reference: "provider-poll-1",
+          reference: randomUUID(),
           externalActionId: null,
         },
         providerState: "applied",

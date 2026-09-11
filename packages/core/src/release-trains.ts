@@ -1,5 +1,6 @@
 import {
   RELEASE_TRAIN_EVALUATOR_VERSION,
+  type GooglePlayReleaseLifecycleState,
   type ReleaseTrainCommandAction,
   type ReleaseTrainGuardrail,
   type ReleaseTrainGuardrailBreach,
@@ -131,6 +132,36 @@ export function isReleaseTrainDispatchedStatus(status: string): boolean {
   return (RELEASE_TRAIN_DISPATCHED_STATUSES as readonly string[]).includes(
     status,
   );
+}
+
+/**
+ * Evidence source the Google Play adapter writes when it observes a release
+ * track. Provider attestation cites one of these records instead of trusting
+ * a caller-supplied provider state.
+ */
+export const RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE =
+  "google-play-mcp:release-lifecycle";
+
+/**
+ * The train's provider vocabulary over an adapter-observed Play release
+ * lifecycle. Only a published release proves the target was reached; a release
+ * that is back to absent proves a revert.
+ */
+export function releaseTrainProviderStateFromLifecycle(
+  lifecycleState: GooglePlayReleaseLifecycleState,
+): ReleaseTrainProviderState {
+  switch (lifecycleState) {
+    case "published":
+      return "reconciled";
+    case "rejected":
+      return "rejected";
+    case "absent":
+      return "not_applied";
+    case "unknown":
+      return "unknown";
+    default:
+      return "applying";
+  }
 }
 
 export type ReleaseTrainEligibilityInput = {
@@ -456,6 +487,12 @@ export type ReleaseTrainReconciliationInput = {
   intent: ReleaseTrainIntent;
   observations: readonly ReleaseTrainRecordedObservation[];
   /**
+   * The rollout stage the proof must cover: the final stage for a completion,
+   * and the stage a rollback is reverting for a rollback. A null stage is a
+   * train with no transition to anchor on, which never reconciles.
+   */
+  requiredStageKey: string | null;
+  /**
    * When the train entered the phase being reconciled, taken from its
    * transition lineage. Observations recorded before it cannot prove the
    * outcome of this phase.
@@ -467,15 +504,15 @@ export type ReleaseTrainReconciliationInput = {
 /**
  * Completion and rollback both require the newest fresh provider observation
  * recorded after the phase began, and that observation must show the intended
- * remote state. An older observation never overrides a newer one, and an
- * observation from before the transition never proves the transition.
+ * remote state on the stage being reconciled. An older observation never
+ * overrides a newer one, and an observation from before the transition never
+ * proves the transition.
  */
 export function evaluateReleaseTrainReconciliation(
   input: ReleaseTrainReconciliationInput,
 ): { reconciled: boolean; issues: ReleaseTrainIssue[] } {
   const { intent, observations } = input;
-  const requiredStageKey =
-    input.action === "complete" ? releaseTrainFinalStageKey(intent) : null;
+  const requiredStageKey = input.requiredStageKey;
   const requiredStates: readonly ReleaseTrainProviderState[] =
     input.action === "complete"
       ? ["reconciled"]
@@ -536,7 +573,7 @@ export function evaluateReleaseTrainReconciliation(
   }
 
   const stageMatches = (observation: ReleaseTrainRecordedObservation) =>
-    requiredStageKey === null || observation.stageKey === requiredStageKey;
+    requiredStageKey !== null && observation.stageKey === requiredStageKey;
   let latestStageMatch:
     | { observation: ReleaseTrainRecordedObservation; observedAtMs: number }
     | undefined;
@@ -598,6 +635,28 @@ export function releaseTrainStateEnteredAt(
     if (transition.toState === state) enteredAt = transition.occurredAt;
   }
   return enteredAt;
+}
+
+/**
+ * The rollout stage the train was on when it last entered `state`. A rollback
+ * reverts the stage it began on, so its reconciliation must be proven on that
+ * stage rather than on whichever stage is newest.
+ */
+export function releaseTrainStageKeyEnteredAt(
+  intent: ReleaseTrainIntent,
+  transitions: readonly {
+    toState: ReleaseTrainState;
+    stageIndex: number;
+  }[],
+  state: ReleaseTrainState,
+): string | null {
+  let stageIndex: number | null = null;
+  for (const transition of transitions) {
+    if (transition.toState === state) stageIndex = transition.stageIndex;
+  }
+  return stageIndex === null
+    ? null
+    : (intent.rolloutStages[stageIndex]?.stageKey ?? null);
 }
 
 /** Provider states that prove an ambiguous rollout outcome was resolved. */

@@ -345,6 +345,7 @@ export function createApp(options: {
     evidence,
     supportEventStore,
     releaseTrainStore,
+    evidence,
   );
 
   if (options.payloadCommandSecrets?.length) {

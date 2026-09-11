@@ -199,6 +199,17 @@ export interface ReleaseTrainStore {
   applyCommand(
     input: ReleaseTrainCommandStoreInput,
   ): Promise<ReleaseTrainCommandResult>;
+  /**
+   * The observation counterpart of `replayCommand`: an ambiguous retry of a
+   * recorded observation must return the recorded result instead of failing
+   * against provider state that moved after the observation was accepted.
+   */
+  replayObservation(
+    applicationId: string,
+    trainId: string,
+    requestId: string,
+    requestSha256: string,
+  ): Promise<ReleaseTrainObservationResult | null>;
   recordObservation(
     input: ReleaseTrainObservationStoreInput,
   ): Promise<ReleaseTrainObservationResult>;
@@ -567,6 +578,30 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
     });
   }
 
+  async replayObservation(
+    applicationId: string,
+    trainId: string,
+    requestId: string,
+    requestSha256: string,
+  ): Promise<ReleaseTrainObservationResult | null> {
+    const replayed = await replayMutation(
+      this.sql,
+      applicationId,
+      requestId,
+      requestSha256,
+    );
+    if (!replayed) return null;
+    if (replayed.operation !== "observe" || replayed.trainId !== trainId) {
+      throw new ReleaseTrainConflictError(
+        "Release train request ID was already used for a different observation",
+      );
+    }
+    return ReleaseTrainObservationResultSchema.parse({
+      ...replayed.result,
+      replayed: true,
+    });
+  }
+
   async recordObservation(
     input: ReleaseTrainObservationStoreInput,
   ): Promise<ReleaseTrainObservationResult> {
@@ -645,7 +680,10 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
                revision = revision + 1,
                stage_index = ${input.stageIndex},
                pause_reason = ${input.pauseReason},
-               last_observation_at = ${input.observation.observedAt},
+               last_observation_at = GREATEST(
+                 COALESCE(last_observation_at, ${input.observation.observedAt}),
+                 ${input.observation.observedAt}
+               ),
                updated_at = ${now}
          WHERE application_id = ${input.applicationId} AND id = ${input.trainId}
          RETURNING *

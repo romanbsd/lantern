@@ -90,6 +90,7 @@ function observationResult(): ReleaseTrainObservationResult {
     assessment: {
       usable: true,
       stale: false,
+      attested: true,
       stageKey: "internal",
       stageIndex: 0,
       providerState: "applied",
@@ -140,9 +141,9 @@ function observationBody(overrides: Record<string, unknown> = {}) {
     observationId,
     observedAt: "2026-09-10T23:59:00.000Z",
     stageKey: "internal",
-    source: { kind: "provider", reference: "poll-1", externalActionId: null },
+    source: { kind: "provider", reference: evidenceId, externalActionId },
     providerState: "applied",
-    providerReference: "track-1",
+    providerReference: null,
     metrics: [{ metricKey: "crash_free_rate", value: 0.999 }],
     ...overrides,
   };
