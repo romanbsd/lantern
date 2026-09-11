@@ -17,6 +17,7 @@ import {
   type ReleaseTrainDetail,
   type ReleaseTrainEligibility,
   type ReleaseTrainIssueCode,
+  type ReleaseTrainIntent,
   type ReleaseTrainObservationAssessment,
   type ReleaseTrainObservationResult,
   type ReleaseTrainObservationSource,
@@ -28,6 +29,7 @@ import {
 } from "@lantern/contracts";
 import { canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
+import { isReleaseTrainApprovalStatus } from "@lantern/core";
 
 export class ReleaseTrainNotFoundError extends Error {
   override readonly name = "ReleaseTrainNotFoundError";
@@ -478,10 +480,17 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
       }
       const now = new Date().toISOString();
       // A rollout must not start or resume behind a kill switch that was
-      // engaged after the service checked it, so the predicate is re-read under
-      // a lock that a concurrent control update has to wait behind.
+      // engaged, an artifact that was re-verified, or a submission that stopped
+      // being approved after the service evaluated the decision. Both checks
+      // read their rows FOR SHARE inside this transaction, so a concurrent
+      // update serialises against this write.
       if (input.recordTransition && input.toState === "rolling_out") {
         await assertReleaseTrainKillSwitchClear(tx, input.applicationId);
+        await assertReleaseTrainEligibilityCurrent(
+          tx,
+          input.applicationId,
+          mapReleaseTrain(current).intent,
+        );
       }
       if (input.recordTransition) {
         await tx`
@@ -743,6 +752,79 @@ async function nextSequence(
      WHERE application_id = ${applicationId} AND train_id = ${trainId}
   `;
   return rows[0]?.next ?? 1;
+}
+
+/**
+ * Re-reads the eligibility inputs that can move between the service's decision
+ * and this commit: the pinned artifact revision, the pinned release submission,
+ * and the delivery gate's expiry. Expired or drifted inputs fail closed rather
+ * than entering a rollout on a decision that is no longer current.
+ */
+async function assertReleaseTrainEligibilityCurrent(
+  tx: Sql,
+  applicationId: string,
+  intent: ReleaseTrainIntent,
+): Promise<void> {
+  const artifacts = await tx<
+    Array<{
+      campaign_id: string;
+      revision: number;
+      sha256: string;
+      status: string;
+    }>
+  >`
+    SELECT campaign_id, revision, sha256, status
+      FROM release_artifacts
+     WHERE application_id = ${applicationId} AND id = ${intent.artifactId}
+     FOR SHARE
+  `;
+  const artifact = artifacts[0];
+  if (
+    artifact?.campaign_id !== intent.campaignId ||
+    artifact.revision !== intent.artifactRevision ||
+    artifact.sha256 !== intent.artifactSha256 ||
+    artifact.status !== "verified"
+  ) {
+    throw new ReleaseTrainPolicyError(
+      "eligibility_lost",
+      "Release artifact is no longer the verified revision this train pinned",
+    );
+  }
+
+  const actions = await tx<
+    Array<{ action_type: string; request_sha256: string; status: string }>
+  >`
+    SELECT action_type, request_sha256, status
+      FROM external_actions
+     WHERE application_id = ${applicationId}
+       AND id = ${intent.externalAction.actionId}
+     FOR SHARE
+  `;
+  const action = actions[0];
+  if (
+    action?.action_type !== intent.externalAction.capability ||
+    action.request_sha256 !== intent.externalAction.requestSha256 ||
+    !isReleaseTrainApprovalStatus(action.status)
+  ) {
+    throw new ReleaseTrainPolicyError(
+      "eligibility_lost",
+      "Pinned release submission is no longer approved for rollout",
+    );
+  }
+
+  const gates = await tx<Array<{ valid: boolean }>>`
+    SELECT (expires_at IS NULL OR expires_at > clock_timestamp()) AS valid
+      FROM evidence_records
+     WHERE application_id = ${applicationId} AND id = ${intent.gate.evidenceId}
+     FOR SHARE
+  `;
+  const gate = gates[0];
+  if (!gate?.valid) {
+    throw new ReleaseTrainPolicyError(
+      "eligibility_lost",
+      "Delivery gate evidence is missing or has expired",
+    );
+  }
 }
 
 /**

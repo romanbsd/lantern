@@ -116,6 +116,23 @@ export function isReleaseTrainApprovalStatus(status: string): boolean {
   );
 }
 
+/**
+ * Statuses that prove the adapter handed the call to the provider. An action
+ * that is merely approved has not been dispatched, so it cannot vouch for any
+ * provider state.
+ */
+export const RELEASE_TRAIN_DISPATCHED_STATUSES = Object.freeze([
+  "executing",
+  "reconciling",
+  "succeeded",
+] as const);
+
+export function isReleaseTrainDispatchedStatus(status: string): boolean {
+  return (RELEASE_TRAIN_DISPATCHED_STATUSES as readonly string[]).includes(
+    status,
+  );
+}
+
 export type ReleaseTrainEligibilityInput = {
   intent: ReleaseTrainIntent;
   artifact: ReleaseTrainEligibilityArtifact | null;
@@ -308,6 +325,11 @@ export type ReleaseTrainObservationAssessmentInput = {
   intent: ReleaseTrainIntent;
   currentStageIndex: number;
   observation: ReleaseTrainObservationInput;
+  /**
+   * Whether the observation is attributable to a provider call this
+   * application recorded. Unattested observations are claims, not facts.
+   */
+  attested: boolean;
   observedAt: string;
   now: string;
 };
@@ -368,6 +390,7 @@ export function assessReleaseTrainObservation(
   }
 
   const advancesStage =
+    input.attested &&
     !stale &&
     pauseReason === null &&
     stageIndex !== null &&
@@ -379,6 +402,7 @@ export function assessReleaseTrainObservation(
   return {
     usable: !stale,
     stale,
+    attested: input.attested,
     stageKey: observation.stageKey,
     stageIndex,
     providerState: observation.providerState,
@@ -423,6 +447,8 @@ export type ReleaseTrainRecordedObservation = {
   observedAt: string;
   stageKey: string;
   providerState: ReleaseTrainProviderState;
+  /** Attested at ingestion; only attested observations can prove a state. */
+  attested: boolean;
 };
 
 export type ReleaseTrainReconciliationInput = {
@@ -530,6 +556,17 @@ export function evaluateReleaseTrainReconciliation(
         issue(
           "reconciliation_stage_mismatch",
           "No fresh observation covers the required rollout stage",
+        ),
+      ],
+    };
+  }
+  if (!latestStageMatch.observation.attested) {
+    return {
+      reconciled: false,
+      issues: [
+        issue(
+          "reconciliation_unattested",
+          "The newest observation for this stage is a claim, not recorded provider evidence",
         ),
       ],
     };

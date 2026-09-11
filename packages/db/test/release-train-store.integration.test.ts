@@ -96,6 +96,18 @@ if (!databaseUrl) {
          '2026-09-09T00:00:00.000Z', ${setup.json({ kind: "release_artifact_attestation" })},
          ${"5".repeat(64)}, 1, 'internal', ${randomUUID()}, 'service', 'ci')
     `;
+    // The delivery gate the train pins. Transitions into a rollout re-read this
+    // row, so it must exist with no expiry for the fixtures to stay eligible.
+    await setup`
+      INSERT INTO evidence_records
+        (application_id, id, company_id, source, observed_at, content,
+         content_sha256, confidence, sensitivity, trace_id, created_by_kind,
+         created_by_id)
+      VALUES
+        (${applicationId}, ${gateEvidenceId}, ${companyId}, 'delivery_gate',
+         '2026-09-09T00:00:00.000Z', ${setup.json({ kind: "release_delivery_gate", decision: "pass" })},
+         ${decisionSha256}, 1, 'internal', ${randomUUID()}, 'service', 'release-gate')
+    `;
     for (const [appId, campaign, id, version, evidenceId] of [
       [applicationId, campaignId, artifactId, "2.5.0", artifactEvidenceId],
       [
@@ -231,6 +243,7 @@ if (!databaseUrl) {
     return {
       usable: true,
       stale: false,
+      attested: true,
       stageKey: "internal",
       stageIndex: 0,
       providerState: "applied",
@@ -850,6 +863,84 @@ if (!databaseUrl) {
            SET external_actions_enabled = true, publishing_enabled = true
          WHERE application_id = ${applicationId}
       `;
+    }
+  });
+
+  it("refuses to enter a rollout once eligibility was lost under it", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const eligible = async (requestId: string) => {
+      const created = await newTrain(requestId);
+      await store.applyCommand(commandInput(created.train.id));
+      return created.train.id;
+    };
+
+    const startRollout = (trainId: string) =>
+      store.applyCommand(
+        commandInput(trainId, {
+          expectedRevision: 2,
+          operation: "start_rollout",
+          toState: "rolling_out",
+        }),
+      );
+
+    // The artifact was re-verified at a new revision after this train pinned it.
+    const artifactTrain = await eligible("train-eligibility-artifact-000001");
+    await sql`
+      UPDATE release_artifacts
+         SET revision = revision + 1, observed_sha256 = ${"7".repeat(64)}
+       WHERE application_id = ${applicationId} AND id = ${artifactId}
+    `;
+    try {
+      await expect(startRollout(artifactTrain)).rejects.toMatchObject({
+        code: "eligibility_lost",
+      });
+    } finally {
+      await sql`
+        UPDATE release_artifacts
+           SET revision = revision - 1, observed_sha256 = ${artifactSha256}
+         WHERE application_id = ${applicationId} AND id = ${artifactId}
+      `;
+    }
+
+    // The pinned submission left the statuses that still carry its approval.
+    const actionTrain = await eligible("train-eligibility-action-000001");
+    await sql`
+      UPDATE external_actions SET status = 'failed'
+       WHERE application_id = ${applicationId} AND id = ${externalActionId}
+    `;
+    try {
+      await expect(startRollout(actionTrain)).rejects.toMatchObject({
+        code: "eligibility_lost",
+      });
+    } finally {
+      await sql`
+        UPDATE external_actions SET status = 'approved'
+         WHERE application_id = ${applicationId} AND id = ${externalActionId}
+      `;
+    }
+
+    // The delivery gate the train pinned expired while it waited.
+    const gateTrain = await eligible("train-eligibility-gate-000001");
+    await sql`
+      UPDATE evidence_records SET expires_at = now() - interval '1 minute'
+       WHERE application_id = ${applicationId} AND id = ${gateEvidenceId}
+    `;
+    try {
+      await expect(startRollout(gateTrain)).rejects.toMatchObject({
+        code: "eligibility_lost",
+      });
+    } finally {
+      await sql`
+        UPDATE evidence_records SET expires_at = NULL
+         WHERE application_id = ${applicationId} AND id = ${gateEvidenceId}
+      `;
+    }
+
+    // Every refusal rolled back: each train is still eligible at revision 2.
+    for (const trainId of [artifactTrain, actionTrain, gateTrain]) {
+      const detail = await store.detail(applicationId, trainId);
+      expect(detail?.train).toMatchObject({ state: "eligible", revision: 2 });
+      expect(detail?.transitions).toHaveLength(1);
     }
   });
 

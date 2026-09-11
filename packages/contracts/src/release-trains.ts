@@ -428,6 +428,12 @@ export const ReleaseTrainObservationAssessmentSchema = z
   .object({
     usable: z.boolean(),
     stale: z.boolean(),
+    /**
+     * Whether the observation names a provider interaction this application
+     * recorded. An unattested observation is only a claim: it may pause a
+     * rollout, but it can never advance a stage or prove a reconciliation.
+     */
+    attested: z.boolean(),
     stageKey: z.string().trim().min(1).max(200),
     stageIndex: z.number().int().nonnegative().nullable(),
     providerState: ReleaseTrainProviderStateSchema,
@@ -517,6 +523,7 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "reconciliation_precedes_transition",
   "reconciliation_stage_mismatch",
   "reconciliation_provider_state",
+  "reconciliation_unattested",
 ]);
 export type ReleaseTrainIssueCode = z.infer<typeof ReleaseTrainIssueCodeSchema>;
 

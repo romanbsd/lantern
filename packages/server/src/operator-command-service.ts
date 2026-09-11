@@ -188,6 +188,7 @@ import {
   type ReleaseTrainDetail,
   type ReleaseTrainEligibility,
   type ReleaseTrainIssue,
+  type ReleaseTrainObservation,
   type ReleaseTrainObservationRequest,
   type ReleaseTrainObservationResult,
   type ReleaseTrainRollbackApproval,
@@ -244,12 +245,14 @@ import {
   evaluateReleaseTrainResume,
   finalizeLifecycleDryRunDecision,
   isReleaseTrainApprovalStatus,
+  isReleaseTrainDispatchedStatus,
   isReleaseTrainObservationFresh,
   releaseTrainActionAllowed,
   releaseTrainStateEnteredAt,
   selectReleaseTrainResumeObservation,
   validateScheduleInput,
   type ReleaseTrainEligibilityGate,
+  type ReleaseTrainRecordedObservation,
 } from "@lantern/core";
 import {
   contentEvidenceCitations,
@@ -4027,7 +4030,9 @@ export class OperatorCommandService {
         const evaluation = evaluateReleaseTrainReconciliation({
           action: "complete",
           intent: train.intent,
-          observations: input.detail.observations,
+          observations: releaseTrainRecordedObservations(
+            input.detail.observations,
+          ),
           notBefore: releaseTrainStateEnteredAt(
             input.detail.transitions,
             "rolling_out",
@@ -4069,7 +4074,9 @@ export class OperatorCommandService {
         const evaluation = evaluateReleaseTrainReconciliation({
           action: "finish_rollback",
           intent: train.intent,
-          observations: input.detail.observations,
+          observations: releaseTrainRecordedObservations(
+            input.detail.observations,
+          ),
           notBefore: releaseTrainStateEnteredAt(
             input.detail.transitions,
             "rolling_back",
@@ -4122,17 +4129,11 @@ export class OperatorCommandService {
       throw new ReleaseTrainNotFoundError("Release train was not found");
     }
     const train = detail.train;
-    if (request.source.externalActionId) {
-      const known = (await this.externalActions.list(applicationId)).some(
-        (action) => action.id === request.source.externalActionId,
-      );
-      if (!known) {
-        throw new ReleaseTrainPolicyError(
-          "external_action_missing",
-          "Observation references an external action outside this application",
-        );
-      }
-    }
+    const attested = await this.isReleaseTrainObservationAttested(
+      applicationId,
+      train,
+      request.source.externalActionId,
+    );
     const now = new Date().toISOString();
     const assessment = assessReleaseTrainObservation({
       intent: train.intent,
@@ -4142,6 +4143,7 @@ export class OperatorCommandService {
         providerState: request.providerState,
         metrics: request.metrics,
       },
+      attested,
       observedAt: request.observedAt,
       now,
     });
@@ -4216,10 +4218,48 @@ export class OperatorCommandService {
         providerState: request.providerState,
         pauseReason: result.train.pauseReason,
         stale: assessment.stale,
+        attested: assessment.attested,
         replayed: result.replayed,
       },
     });
     return result;
+  }
+
+  /**
+   * A provider observation only carries authority when it is attributable to
+   * the adapter's own dispatch of this train's pinned provider action. Naming
+   * an action that is not the train's, or one that was never dispatched, fails
+   * closed. Naming none records an operator claim, which is preserved but can
+   * only ever pause a rollout, never advance or reconcile one.
+   */
+  private async isReleaseTrainObservationAttested(
+    applicationId: string,
+    train: ReleaseTrain,
+    externalActionId: string | null,
+  ): Promise<boolean> {
+    if (!externalActionId) return false;
+    const action = (await this.externalActions.list(applicationId)).find(
+      (candidate) => candidate.id === externalActionId,
+    );
+    if (!action) {
+      throw new ReleaseTrainPolicyError(
+        "external_action_missing",
+        "Observation references an external action outside this application",
+      );
+    }
+    if (action.id !== train.intent.externalAction.actionId) {
+      throw new ReleaseTrainPolicyError(
+        "external_action_binding_mismatch",
+        "Observation is not attributable to the provider action this train pinned",
+      );
+    }
+    if (!isReleaseTrainDispatchedStatus(action.status)) {
+      throw new ReleaseTrainPolicyError(
+        "external_action_not_approved",
+        `Observation names an external action that is ${action.status}`,
+      );
+    }
+    return true;
   }
 
   /**
@@ -4428,6 +4468,21 @@ function releaseTrainGateReference(
     expiresAt: evidence.expiresAt ?? null,
     reportCommitSha: parsed.data.report.commitSha,
   };
+}
+
+/**
+ * Reconciliation reads the attestation recorded with each observation rather
+ * than re-deriving it, so a stored decision cannot be reinterpreted later.
+ */
+function releaseTrainRecordedObservations(
+  observations: readonly ReleaseTrainObservation[],
+): ReleaseTrainRecordedObservation[] {
+  return observations.map((observation) => ({
+    observedAt: observation.observedAt,
+    stageKey: observation.stageKey,
+    providerState: observation.providerState,
+    attested: observation.assessment.attested,
+  }));
 }
 
 function safeGooglePlayPackage(accountIdentity: string): string | null {

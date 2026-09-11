@@ -157,7 +157,7 @@ function detail(
         source: {
           kind: "provider",
           reference: "poll-1",
-          externalActionId: null,
+          externalActionId: approvedActionId,
         },
         providerState: "reconciled",
         providerReference: "track-1",
@@ -165,6 +165,7 @@ function detail(
         assessment: {
           usable: true,
           stale: false,
+          attested: true,
           stageKey: "production",
           stageIndex: 2,
           providerState: "reconciled",
@@ -582,7 +583,7 @@ function commands(
   const fake = fakeStore(options.detail ?? detail(), options.replay ?? []);
   const actions = (
     options.actions ?? [
-      { id: approvedActionId, status: "approved" },
+      { id: approvedActionId, status: "succeeded" },
       { id: proposedActionId, status: "proposed" },
     ]
   ).map((action) => ({
@@ -663,7 +664,11 @@ function observation(overrides: Record<string, unknown> = {}) {
     observationId: "dddddddd-1111-4111-8111-111111111111",
     observedAt: new Date().toISOString(),
     stageKey: "internal",
-    source: { kind: "provider", reference: "poll-1", externalActionId: null },
+    source: {
+      kind: "provider",
+      reference: "poll-1",
+      externalActionId: approvedActionId,
+    },
     providerState: "applied",
     providerReference: "track-1",
     metrics: [{ metricKey: "crash_free_rate", value: 0.999 }],
@@ -993,6 +998,34 @@ describe("release train command service", () => {
         "operator-1",
       ),
     ).rejects.toMatchObject({ code: "reconciliation_stale" });
+  });
+
+  it("refuses to complete on an unattested claim about the final stage", async () => {
+    const base = detail({ state: "rolling_out", stageIndex: 2 });
+    const { service, recorded } = commands({
+      detail: {
+        ...base,
+        observations: [
+          {
+            ...base.observations[0]!,
+            assessment: {
+              ...base.observations[0]!.assessment,
+              attested: false,
+            },
+          },
+        ],
+      },
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "complete" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "reconciliation_unattested" });
+    expect(recorded.apply).toEqual([]);
   });
 
   it("requires an approved external action before starting a rollback", async () => {
@@ -1568,6 +1601,113 @@ describe("release train command service", () => {
       stageIndex: 1,
       transition: true,
     });
+  });
+
+  it("records an unattested operator claim without advancing the rollout", async () => {
+    const { service, recorded, audit } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    const result = await service.recordReleaseTrainObservation(
+      applicationId,
+      trainId,
+      observation({
+        source: {
+          kind: "operator",
+          reference: "manual-check",
+          externalActionId: null,
+        },
+        stageKey: "internal",
+        providerState: "applied",
+      }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("rolling_out");
+    expect(result.train.stageIndex).toBe(0);
+    expect(result.assessment.attested).toBe(false);
+    expect(recorded.observe[0]).toMatchObject({
+      toState: "rolling_out",
+      stageIndex: 0,
+      transition: false,
+    });
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({ attested: false }),
+      }),
+    );
+  });
+
+  it("still pauses a rollout on an unattested rejected claim", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    const result = await service.recordReleaseTrainObservation(
+      applicationId,
+      trainId,
+      observation({
+        source: {
+          kind: "operator",
+          reference: "manual-check",
+          externalActionId: null,
+        },
+        stageKey: "internal",
+        providerState: "rejected",
+      }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("paused");
+    expect(result.train.pauseReason).toBe("provider_state_rejected");
+    expect(recorded.observe[0]).toMatchObject({
+      toState: "paused",
+      pauseReason: "provider_state_rejected",
+      transition: true,
+    });
+  });
+
+  it("refuses an observation attributed to an action this train did not pin", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+      actions: [
+        { id: approvedActionId, status: "succeeded" },
+        { id: rollbackApprovedActionId, status: "succeeded" },
+      ],
+    });
+
+    await expect(
+      service.recordReleaseTrainObservation(
+        applicationId,
+        trainId,
+        observation({
+          source: {
+            kind: "provider",
+            reference: "poll-1",
+            externalActionId: rollbackApprovedActionId,
+          },
+        }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "external_action_binding_mismatch" });
+    expect(recorded.observe).toEqual([]);
+  });
+
+  it("refuses an observation attributed to a pinned action that was never dispatched", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+      actions: [{ id: approvedActionId, status: "approved" }],
+    });
+
+    await expect(
+      service.recordReleaseTrainObservation(
+        applicationId,
+        trainId,
+        observation(),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "external_action_not_approved" });
+    expect(recorded.observe).toEqual([]);
   });
 
   it("preserves a stale observation without touching state", async () => {
