@@ -217,16 +217,14 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
         }
       }
 
-      let pendingObservation: LifecycleDeliveryObservationRequest | null = null;
-      let observationOutboxPending = false;
       if (request.command.kind === "schedule_cohort") {
-        pendingObservation = buildObservationRequest(
+        const observeRequest = buildObservationRequest(
           request,
           outcome.scheduleReference,
         );
         const observeAction = buildObservationAction(
           action,
-          pendingObservation,
+          observeRequest,
           now().toISOString(),
         );
         const notBefore = lifecycleDeliveryObservationDueAt(
@@ -246,10 +244,17 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
             );
           }
         }
-        // The accepted provider mutation is preserved either way; the response
-        // carries the outbox request so a failed enqueue can be recovered
-        // without replaying the send.
-        observationOutboxPending = observationError !== undefined;
+        if (observationError) {
+          // Retryable: the forwarded provider idempotency key makes the
+          // re-dispatched schedule a no-op, so the outbox is not lost.
+          throw new ExternalActionExecutionError(
+            "Dittofeed accepted the scheduled cohort but Lantern could not schedule its outcome observation",
+            "lifecycle_delivery_observation_schedule_failed",
+            true,
+            false,
+            { cause: observationError },
+          );
+        }
       }
 
       const reference = outcome.scheduleReference ?? providerReference(request);
@@ -262,8 +267,6 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
           observedAt: outcome.observedAt,
           reconciled: true,
           observation: outcome.observation,
-          pendingObservation,
-          observationOutboxPending,
         }),
         providerReference: reference,
       };

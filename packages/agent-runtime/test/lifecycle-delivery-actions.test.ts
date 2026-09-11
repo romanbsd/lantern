@@ -545,7 +545,7 @@ describe("lifecycle delivery action adapter", () => {
     });
   });
 
-  it("persists the observation outbox when its enqueue fails", async () => {
+  it("retries the idempotent schedule when the observation outbox fails", async () => {
     const { adapter, action } = harness({
       command: {
         kind: "schedule_cohort",
@@ -555,15 +555,16 @@ describe("lifecycle delivery action adapter", () => {
       },
       proposeObservationFails: true,
     });
-    const result = await adapter.execute({
-      action,
-      idempotencyKey: action.idempotencyKey,
-      signal: new AbortController().signal,
-    });
-    expect(result.providerReference).toBe("schedule-1");
-    expect(result.response).toMatchObject({
-      observationOutboxPending: true,
-      pendingObservation: { scheduleReference: "schedule-1" },
+    await expect(
+      adapter.execute({
+        action,
+        idempotencyKey: action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({
+      code: "lifecycle_delivery_observation_schedule_failed",
+      retryable: true,
+      outcomeUnknown: false,
     });
   });
 

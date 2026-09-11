@@ -3767,12 +3767,7 @@ export class OperatorCommandService {
       );
       // A terminal prior action (for example an ambiguous write left in
       // reconciliation) must not block a corrected submission forever.
-      if (
-        prior &&
-        ["reconciling", "failed", "rejected", "cancelled"].includes(
-          prior.status,
-        )
-      ) {
+      if (prior && ["failed", "rejected", "cancelled"].includes(prior.status)) {
         await this.lifecycleDeliveryStore().releaseCommand(claimInput);
         claim = await this.lifecycleDeliveryStore().claimCommand(claimInput);
       }

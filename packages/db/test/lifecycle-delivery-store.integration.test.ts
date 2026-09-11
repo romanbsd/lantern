@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  LifecycleDeliveryObservationConflictError,
   LifecycleDeliveryRevisionConflictError,
   PostgresEvidenceStore,
   PostgresExternalActionStore,
@@ -290,6 +291,16 @@ if (!databaseUrl) {
 
     const listed = await store.listObservations(applicationId);
     expect(listed.some((row) => row.id === first.id)).toBe(true);
+
+    await expect(
+      store.recordObservation({
+        ...input,
+        observation: {
+          ...input.observation,
+          counts: { ...input.observation.counts, delivered: 3 },
+        },
+      }),
+    ).rejects.toThrow(LifecycleDeliveryObservationConflictError);
   });
 
   it("claims a command atomically and attaches the proposed action", async () => {
