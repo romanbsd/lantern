@@ -887,6 +887,7 @@ describe("release train reconciliation", () => {
       providerState: "reconciled" as const,
       attested: true,
       evidenceId: "evidence-lifecycle-1",
+      guardrailEvidenceGuards: [],
     },
   ];
 
