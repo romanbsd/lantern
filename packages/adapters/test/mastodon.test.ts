@@ -27,6 +27,18 @@ describe("MastodonClient", () => {
     );
   });
 
+  it("rejects a decimal-integer IPv4 literal that canonicalizes to a blocked loopback address", () => {
+    expect(() => new MastodonClient("2130706433", "token")).toThrow(
+      MastodonError,
+    );
+  });
+
+  it("rejects an octal IPv4 literal that canonicalizes to a blocked private address", () => {
+    expect(() => new MastodonClient("012.0.0.1", "token")).toThrow(
+      MastodonError,
+    );
+  });
+
   it("verifies credentials over a bearer-authenticated GET", async () => {
     const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
       expect(url).toBe(
