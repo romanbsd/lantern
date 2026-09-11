@@ -5,6 +5,7 @@ import type {
   JsonValue,
 } from "@lantern/company-model";
 import {
+  CampaignSchema,
   SocialExportPackageRevisionSchema,
   SocialExportPackageSchema,
   SocialPublicationActionRequestSchema,
@@ -14,6 +15,8 @@ import {
   mastodonProvider,
   mastodonStatusesReadScope,
   mastodonStatusesWriteScope,
+  type Campaign,
+  type CampaignSnapshot,
 } from "@lantern/contracts";
 import { SecretResolutionError } from "@lantern/config";
 import { SocialExportNotFoundError, canonicalSha256 } from "@lantern/db";
@@ -74,6 +77,77 @@ const headPackage = SocialExportPackageSchema.parse({
   createdAt: "2026-09-09T12:00:00.000Z",
   updatedAt: "2026-09-09T12:00:00.000Z",
 });
+
+function buildCampaign(overrides: Partial<Campaign> = {}): Campaign {
+  return CampaignSchema.parse({
+    id: campaignId,
+    applicationId,
+    name: "Spore growth campaign",
+    status: "active",
+    version: 1,
+    brief: {
+      objective: "Grow spore installs",
+      audience: "Indoor gardeners",
+      message: "Spore makes the first grow calm.",
+      offer: null,
+      constraints: [],
+    },
+    opportunityIds: ["cccccccc-cccc-4ccc-8ccc-cccccccccccc"],
+    hypothesisIds: ["dddddddd-dddd-4ddd-8ddd-dddddddddddd"],
+    experimentIds: [],
+    startsAt: null,
+    endsAt: null,
+    deliverables: [
+      {
+        id: deliverableId,
+        applicationId,
+        campaignId,
+        name: "Launch post",
+        channel: "social",
+        format: "mastodon_post",
+        brief: "Announce the launch",
+        risk: "low",
+        distribution: {
+          destination: "mastodon",
+          locale: "en-US",
+          scheduledAt: null,
+          notes: "",
+        },
+        targetMetric: {
+          metricKey: "installs",
+          direction: "increase",
+          baseline: null,
+          target: 100,
+          unit: "installs",
+        },
+        dueAt: null,
+        assetId: null,
+        assetRevisionId: null,
+        runId: null,
+        externalActionId: null,
+        version: 1,
+        readiness: {
+          state: "distributed",
+          issues: [],
+          assetStatus: null,
+          currentContentSha256: null,
+          linkedContentSha256: null,
+          approvalStatus: "approved",
+          externalActionStatus: null,
+        },
+        createdAt: "2026-09-09T12:00:00.000Z",
+        updatedAt: "2026-09-09T12:00:00.000Z",
+      },
+    ],
+    templateSource: null,
+    createdBy: "operator",
+    createdAt: "2026-09-09T12:00:00.000Z",
+    updatedAt: "2026-09-09T12:00:00.000Z",
+    ...overrides,
+  });
+}
+
+const campaign = buildCampaign();
 
 const connection: IntegrationConnection = {
   id: connectionId,
@@ -144,6 +218,7 @@ function harness(
     action?: ExternalAction;
     currentRevision?: typeof revision;
     campaignPackages?: readonly (typeof headPackage)[];
+    campaignSnapshot?: CampaignSnapshot;
     application?: null | {
       companyId: string;
       status: string;
@@ -202,6 +277,11 @@ function harness(
       getRevision: vi.fn(async () => overrides.currentRevision ?? revision),
       listByCampaign: vi.fn(
         async () => overrides.campaignPackages ?? [headPackage],
+      ),
+    },
+    campaigns: {
+      snapshot: vi.fn(
+        async () => overrides.campaignSnapshot ?? { campaigns: [campaign] },
       ),
     },
     evidence: {
@@ -330,6 +410,42 @@ describe("Social publisher (Mastodon) external action", () => {
     });
     await expect(run(test)).rejects.toMatchObject({
       code: "social_publication_stale_revision",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses to publish when the campaign has been cancelled", async () => {
+    const test = harness({
+      campaignSnapshot: {
+        campaigns: [buildCampaign({ status: "cancelled" })],
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_campaign_unavailable",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses to publish when the campaign is no longer present", async () => {
+    const test = harness({ campaignSnapshot: { campaigns: [] } });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_campaign_unavailable",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses to publish when the deliverable has been revised since the package was built", async () => {
+    const test = harness({
+      campaignSnapshot: {
+        campaigns: [
+          buildCampaign({
+            deliverables: [{ ...campaign.deliverables[0]!, version: 2 }],
+          }),
+        ],
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_stale_deliverable",
     });
     expect(test.postStatus).not.toHaveBeenCalled();
   });
@@ -607,6 +723,65 @@ describe("Social publisher (Mastodon) external action", () => {
     });
   });
 
+  it("reconciles a timeout against a URL rendered as adjacent inline spans", async () => {
+    const destinationRevision = {
+      ...revision,
+      destination: {
+        url: "https://example.com/x",
+        canonicalUrl: "https://example.com/x",
+        utm: { source: "mastodon", medium: "social", campaign: "launch" },
+      },
+    };
+    const request = SocialPublicationActionRequestSchema.parse({
+      connectionId,
+      accountIdentity,
+      packageId,
+      revision: destinationRevision,
+      revisionSha256: destinationRevision.sha256,
+      scheduledAt: null,
+    });
+    const action = buildAction({
+      request: request as unknown as JsonValue,
+      requestSha256: canonicalSha256(request),
+    });
+    const postStatus = vi.fn(async () => {
+      throw new DOMException("The operation timed out", "TimeoutError");
+    });
+    const recentStatuses = vi.fn(async () => [
+      {
+        id: "status-recovered",
+        url: "https://mastodon.social/@spore/status-recovered",
+        uri: "https://mastodon.social/@spore/status-recovered",
+        // Mastodon renders links as adjacent inline <span> nodes rather
+        // than a single text run; a tag-strip that inserts a space per
+        // tag would wrongly split "https://" from "example.com/x".
+        content:
+          '<p>Spore makes the first grow calm.</p><p><a href="https://example.com/x"><span class="invisible">https://</span><span class="">example.com/x</span></a></p>',
+        created_at: "2026-09-09T12:05:01.000Z",
+        account: {
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        },
+      },
+    ]);
+    const test = harness({
+      action,
+      currentRevision: destinationRevision,
+      postStatus,
+      recentStatuses,
+    });
+    await expect(run(test)).resolves.toMatchObject({
+      response: {
+        publication: {
+          statusId: "status-recovered",
+          recoveredViaReconciliation: true,
+        },
+      },
+    });
+  });
+
   it("fails closed as outcome-unknown when a timeout cannot be reconciled", async () => {
     const postStatus = vi.fn(async () => {
       throw new DOMException("The operation timed out", "TimeoutError");
@@ -824,6 +999,19 @@ describe("Social publisher (Mastodon) external action", () => {
       .mockResolvedValueOnce([{ ...headPackage, revision: 2 }]);
     await expect(run(test)).rejects.toMatchObject({
       code: "social_publication_stale_revision",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("re-checks the campaign inside the lock and refuses one cancelled while queued", async () => {
+    const test = harness();
+    test.dependencies.campaigns.snapshot
+      .mockResolvedValueOnce({ campaigns: [campaign] })
+      .mockResolvedValueOnce({
+        campaigns: [buildCampaign({ status: "cancelled" })],
+      });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_campaign_unavailable",
     });
     expect(test.postStatus).not.toHaveBeenCalled();
   });
