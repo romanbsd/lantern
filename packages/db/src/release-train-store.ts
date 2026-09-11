@@ -236,67 +236,61 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
     applicationId: string,
     trainId: string,
   ): Promise<ReleaseTrain | null> {
-    const rows = await this.sql<ReleaseTrainRow[]>`
-      SELECT * FROM release_trains
-       WHERE application_id = ${applicationId} AND id = ${trainId}
-       LIMIT 1
-    `;
-    return rows[0] ? mapReleaseTrain(rows[0]) : null;
+    return readReleaseTrain(this.sql, applicationId, trainId);
   }
 
   async detail(
     applicationId: string,
     trainId: string,
   ): Promise<ReleaseTrainDetail | null> {
-    const train = await this.get(applicationId, trainId);
-    if (!train) return null;
-    const transitions = await this.sql<TransitionRow[]>`
-      SELECT sequence, from_state, to_state, action, reason, pause_reason,
-             stage_index, actor_id, request_id, occurred_at, rollback_approval
-        FROM release_train_transitions
-       WHERE application_id = ${applicationId} AND train_id = ${trainId}
-       ORDER BY sequence
-    `;
-    const observations = await this.sql<ObservationRow[]>`
-      SELECT observation_id, observed_at, stage_key, source, provider_state,
-             provider_reference, metrics, assessment, actor_id, created_at
-        FROM release_train_observations
-       WHERE application_id = ${applicationId} AND train_id = ${trainId}
-       ORDER BY observed_at, observation_id
-    `;
-    return ReleaseTrainDetailSchema.parse({
-      train,
-      transitions: transitions.map((row) => ({
-        sequence: row.sequence,
-        fromState: row.from_state,
-        toState: row.to_state,
-        action: row.action,
-        reason: row.reason,
-        pauseReason: row.pause_reason,
-        stageIndex: row.stage_index,
-        actorId: row.actor_id,
-        requestId: row.request_id,
-        occurredAt: toIso(row.occurred_at),
-        rollbackApproval:
-          row.rollback_approval === null
-            ? null
-            : ReleaseTrainRollbackApprovalSchema.parse(row.rollback_approval),
-      })),
-      observations: observations.map((row) => ({
-        observationId: row.observation_id,
-        observedAt: toIso(row.observed_at),
-        stageKey: row.stage_key,
-        source: ReleaseTrainObservationSourceSchema.parse(row.source),
-        providerState: row.provider_state,
-        providerReference: row.provider_reference,
-        metrics: row.metrics,
-        assessment: ReleaseTrainObservationAssessmentSchema.parse(
-          row.assessment,
-        ),
-        actorId: row.actor_id,
-        createdAt: toIso(row.created_at),
-      })),
-    });
+    // One snapshot for the aggregate and its history: a command committing
+    // between the reads must not produce a train state that disagrees with the
+    // transitions and observations reported alongside it.
+    return this.sql.begin(
+      "isolation level repeatable read read only",
+      async (transaction) => {
+        const tx = transaction as unknown as Sql;
+        const train = await readReleaseTrain(tx, applicationId, trainId);
+        if (!train) return null;
+        const transitions = await readTransitions(tx, applicationId, trainId);
+        const observations = await readObservations(tx, applicationId, trainId);
+        return ReleaseTrainDetailSchema.parse({
+          train,
+          transitions: transitions.map((row) => ({
+            sequence: row.sequence,
+            fromState: row.from_state,
+            toState: row.to_state,
+            action: row.action,
+            reason: row.reason,
+            pauseReason: row.pause_reason,
+            stageIndex: row.stage_index,
+            actorId: row.actor_id,
+            requestId: row.request_id,
+            occurredAt: toIso(row.occurred_at),
+            rollbackApproval:
+              row.rollback_approval === null
+                ? null
+                : ReleaseTrainRollbackApprovalSchema.parse(
+                    row.rollback_approval,
+                  ),
+          })),
+          observations: observations.map((row) => ({
+            observationId: row.observation_id,
+            observedAt: toIso(row.observed_at),
+            stageKey: row.stage_key,
+            source: ReleaseTrainObservationSourceSchema.parse(row.source),
+            providerState: row.provider_state,
+            providerReference: row.provider_reference,
+            metrics: row.metrics,
+            assessment: ReleaseTrainObservationAssessmentSchema.parse(
+              row.assessment,
+            ),
+            actorId: row.actor_id,
+            createdAt: toIso(row.created_at),
+          })),
+        });
+      },
+    );
   }
 
   async create(
@@ -1055,6 +1049,47 @@ async function insertTrainEvent(
     payload: input.payload,
     occurredAt: input.occurredAt,
   });
+}
+
+async function readReleaseTrain(
+  sql: Sql,
+  applicationId: string,
+  trainId: string,
+): Promise<ReleaseTrain | null> {
+  const rows = await sql<ReleaseTrainRow[]>`
+    SELECT * FROM release_trains
+     WHERE application_id = ${applicationId} AND id = ${trainId}
+     LIMIT 1
+  `;
+  return rows[0] ? mapReleaseTrain(rows[0]) : null;
+}
+
+function readTransitions(
+  sql: Sql,
+  applicationId: string,
+  trainId: string,
+): Promise<TransitionRow[]> {
+  return sql<TransitionRow[]>`
+    SELECT sequence, from_state, to_state, action, reason, pause_reason,
+           stage_index, actor_id, request_id, occurred_at, rollback_approval
+      FROM release_train_transitions
+     WHERE application_id = ${applicationId} AND train_id = ${trainId}
+     ORDER BY sequence
+  `;
+}
+
+function readObservations(
+  sql: Sql,
+  applicationId: string,
+  trainId: string,
+): Promise<ObservationRow[]> {
+  return sql<ObservationRow[]>`
+    SELECT observation_id, observed_at, stage_key, source, provider_state,
+           provider_reference, metrics, assessment, actor_id, created_at
+      FROM release_train_observations
+     WHERE application_id = ${applicationId} AND train_id = ${trainId}
+     ORDER BY observed_at, observation_id
+  `;
 }
 
 function mapReleaseTrain(row: ReleaseTrainRow): ReleaseTrain {

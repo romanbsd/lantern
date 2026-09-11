@@ -28,6 +28,7 @@ import {
   type ReleaseTrainStore,
 } from "@lantern/db";
 import {
+  RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
   buildDeliveryGateEvidenceContent,
   evaluateDeliveryGate,
 } from "@lantern/core";
@@ -162,7 +163,13 @@ function detail(
         },
         providerState: "reconciled",
         providerReference: "track-1",
-        metrics: [{ metricKey: "crash_free_rate", value: 0.999 }],
+        metrics: [
+          {
+            metricKey: "crash_free_rate",
+            value: 0.999,
+            evidenceId: guardrailSampleEvidenceId,
+          },
+        ],
         assessment: {
           usable: true,
           stale: false,
@@ -184,13 +191,18 @@ function detail(
   };
 }
 
-function evidence(id: string, source: string, content: unknown): Evidence {
+function evidence(
+  id: string,
+  source: string,
+  content: unknown,
+  observedAt = "2026-09-10T23:59:00.000Z",
+): Evidence {
   return {
     id,
     applicationId,
     companyId,
     source,
-    observedAt: "2026-09-10T23:59:00.000Z",
+    observedAt,
     content,
     contentSha256: "c".repeat(64),
     confidence: 1,
@@ -685,8 +697,50 @@ function commands(
     undefined,
     fake.store,
     {
-      get: async (_applicationId: string, id: string) =>
-        id === providerEvidenceId ? providerEvidence() : null,
+      get: async (requestedApplicationId: string, id: string) => {
+        if (requestedApplicationId !== applicationId) return null;
+        if (id === providerEvidenceId) return providerEvidence();
+        if (id === guardrailSampleEvidenceId) return guardrailSampleEvidence();
+        return null;
+      },
+      getNewestReleaseObservation: async (
+        requestedApplicationId: string,
+        source: string,
+        release: { artifactId: string; track: string; versionCode: number },
+      ) => {
+        if (requestedApplicationId !== applicationId) return null;
+        if (source !== "google-play-mcp:release-lifecycle") return null;
+        const records = [providerEvidence()];
+        if (supersedingProviderObservation !== null) {
+          const content = {
+            ...(providerEvidence().content as Record<string, unknown>),
+            ...supersedingProviderObservation,
+          };
+          records.push(
+            evidence(
+              supersedingProviderEvidenceId,
+              "google-play-mcp:release-lifecycle",
+              content,
+              supersedingProviderObservation.observedAt,
+            ),
+          );
+        }
+        const matching = records.filter((record) => {
+          const content = record.content as {
+            artifactId: string;
+            track: string;
+            versionCode: number;
+          };
+          return (
+            content.artifactId === release.artifactId &&
+            content.track === release.track &&
+            content.versionCode === release.versionCode
+          );
+        });
+        const observedAt = (record: Evidence) => Date.parse(record.observedAt);
+        matching.sort((left, right) => observedAt(right) - observedAt(left));
+        return matching[0] ?? null;
+      },
     } as never,
   );
   return { service, recorded: fake.recorded, audit, state: fake.current };
@@ -701,16 +755,62 @@ function command(overrides: Record<string, unknown>) {
 }
 
 const providerEvidenceId = "31313131-3131-4131-8131-313131313131";
+const supersedingProviderEvidenceId = "61616161-6161-4161-8161-616161616161";
+const guardrailSampleEvidenceId = "51515151-5151-4151-8151-515151515151";
 
 /** Observed-at the provider release record carries, overridable per test. */
 const providerObservedAt = new Date().toISOString();
 let providerEvidenceOverride: Record<string, unknown> | null = null;
+let guardrailSampleOverride: Record<string, unknown> | null = null;
+let supersedingProviderObservation:
+  (Record<string, unknown> & { observedAt: string }) | null = null;
 
 /** Replaces the cited provider record for the next observation in this test. */
 function rememberProviderEvidence(
   overrides: Record<string, unknown> | null,
 ): void {
   providerEvidenceOverride = overrides;
+}
+
+/** Replaces the cited guardrail sample for the next observation in this test. */
+function rememberGuardrailSample(
+  overrides: Record<string, unknown> | null,
+): void {
+  guardrailSampleOverride = overrides;
+}
+
+/**
+ * Records a later observation of the same release — for example a rejection
+ * polled after the published record the request cites.
+ */
+function rememberNewerProviderObservation(
+  overrides: (Record<string, unknown> & { observedAt: string }) | null,
+): void {
+  supersedingProviderObservation = overrides;
+}
+
+/**
+ * The immutable guardrail sample record a metric-collection adapter writes. A
+ * guardrail number is only confirmed by citing one of these.
+ */
+function guardrailSampleEvidence(): Evidence {
+  return evidence(
+    guardrailSampleEvidenceId,
+    RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
+    {
+      schemaVersion: "1.0.0",
+      applicationId,
+      artifactId,
+      track: "beta",
+      versionCode: submissionVersionCode,
+      metricKey: "crash_free_rate",
+      value: 0.999,
+      observedAt: providerObservedAt,
+      captureMethod: "play-vitals",
+      untrusted: true,
+      ...(guardrailSampleOverride ?? {}),
+    },
+  );
 }
 
 /**
@@ -760,7 +860,13 @@ function observation(overrides: Record<string, unknown> = {}) {
     },
     providerState: "reconciled",
     providerReference: null,
-    metrics: [{ metricKey: "crash_free_rate", value: 0.999 }],
+    metrics: [
+      {
+        metricKey: "crash_free_rate",
+        value: 0.999,
+        evidenceId: guardrailSampleEvidenceId,
+      },
+    ],
     ...overrides,
   } as never;
 }
@@ -774,6 +880,7 @@ function claim(overrides: Record<string, unknown> = {}) {
       externalActionId: null,
     },
     providerState: "applied",
+    metrics: [{ metricKey: "crash_free_rate", value: 0.999 }],
     ...overrides,
   });
 }
@@ -1968,6 +2075,148 @@ describe("release train command service", () => {
     }
   });
 
+  it("refuses a published record a newer poll has already replaced", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+    // The cited published record is still flagged current-at-capture, but the
+    // provider has since reported the release rejected.
+    rememberNewerProviderObservation({
+      observedAt: new Date(Date.now() + 60_000).toISOString(),
+      lifecycleState: "rejected",
+      providerLifecycleState: "RELEASE_LIFECYCLE_STATE_NOT_APPROVED",
+      testerVisible: false,
+      terminal: true,
+    });
+    try {
+      await expect(
+        service.recordReleaseTrainObservation(
+          applicationId,
+          trainId,
+          observation(),
+          "operator-1",
+        ),
+      ).rejects.toMatchObject({ code: "provider_evidence_superseded" });
+      expect(recorded.observe).toEqual([]);
+    } finally {
+      rememberNewerProviderObservation(null);
+    }
+  });
+
+  it("refuses a guardrail sample that cites no recorded sample", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    await expect(
+      service.recordReleaseTrainObservation(
+        applicationId,
+        trainId,
+        observation({
+          metrics: [
+            {
+              metricKey: "crash_free_rate",
+              value: 0.999,
+              evidenceId: "99999999-9999-4999-8999-999999999999",
+            },
+          ],
+        }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_missing" });
+    expect(recorded.observe).toEqual([]);
+  });
+
+  it("refuses a guardrail sample whose record reports another value", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+    rememberGuardrailSample({ value: 0.5 });
+    try {
+      await expect(
+        service.recordReleaseTrainObservation(
+          applicationId,
+          trainId,
+          observation(),
+          "operator-1",
+        ),
+      ).rejects.toMatchObject({ code: "guardrail_evidence_mismatch" });
+      expect(recorded.observe).toEqual([]);
+    } finally {
+      rememberGuardrailSample(null);
+    }
+  });
+
+  it("refuses a guardrail sample recorded for another release", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+    rememberGuardrailSample({ versionCode: submissionVersionCode + 1 });
+    try {
+      await expect(
+        service.recordReleaseTrainObservation(
+          applicationId,
+          trainId,
+          observation(),
+          "operator-1",
+        ),
+      ).rejects.toMatchObject({ code: "guardrail_evidence_mismatch" });
+      expect(recorded.observe).toEqual([]);
+    } finally {
+      rememberGuardrailSample(null);
+    }
+  });
+
+  it("never advances on a guardrail number that cites no evidence", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    const result = await service.recordReleaseTrainObservation(
+      applicationId,
+      trainId,
+      observation({
+        metrics: [{ metricKey: "crash_free_rate", value: 0.999 }],
+      }),
+      "operator-1",
+    );
+
+    expect(result.assessment.attested).toBe(true);
+    expect(result.assessment.unconfirmedMetrics).toEqual(["crash_free_rate"]);
+    expect(result.train.state).toBe("paused");
+    expect(result.train.pauseReason).toBe("guardrail_unconfirmed");
+    expect(recorded.observe[0]).toMatchObject({
+      toState: "paused",
+      stageIndex: 0,
+      transition: true,
+    });
+  });
+
+  it("never advances on a guardrail number whose sample is stale", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+    rememberGuardrailSample({
+      observedAt: new Date(Date.now() - 3_600_000).toISOString(),
+    });
+    try {
+      const result = await service.recordReleaseTrainObservation(
+        applicationId,
+        trainId,
+        observation(),
+        "operator-1",
+      );
+
+      expect(result.assessment.attested).toBe(true);
+      expect(result.assessment.unconfirmedMetrics).toEqual(["crash_free_rate"]);
+      expect(result.train.state).toBe("paused");
+      expect(result.train.pauseReason).toBe("guardrail_unconfirmed");
+      expect(recorded.observe[0]).toMatchObject({ stageIndex: 0 });
+    } finally {
+      rememberGuardrailSample(null);
+    }
+  });
+
   it("refuses a provider observation when the pinned submission never reached the provider", async () => {
     const { service, recorded } = commands({
       detail: detail({ state: "rolling_out" }),
@@ -2029,13 +2278,17 @@ describe("release train command service", () => {
       "operator-1",
     );
 
-    expect(result.train.state).toBe("rolling_out");
+    // The claim's numbers cite nothing, so the guardrail stays unconfirmed and
+    // the rollout pauses rather than treating a caller's word as telemetry.
+    expect(result.train.state).toBe("paused");
     expect(result.train.stageIndex).toBe(0);
+    expect(result.train.pauseReason).toBe("guardrail_unconfirmed");
     expect(result.assessment.attested).toBe(false);
+    expect(result.assessment.unconfirmedMetrics).toEqual(["crash_free_rate"]);
     expect(recorded.observe[0]).toMatchObject({
-      toState: "rolling_out",
+      toState: "paused",
       stageIndex: 0,
-      transition: false,
+      transition: true,
     });
     expect(audit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2148,9 +2401,11 @@ describe("release train command service", () => {
     expect(result.issues.map((issue) => issue.code)).toEqual([
       "observation_stage_unknown",
     ]);
+    expect(result.train.pauseReason).toBe("guardrail_unconfirmed");
     expect(recorded.observe[0]).toMatchObject({
-      transition: false,
+      transition: true,
       stageIndex: 0,
+      toState: "paused",
     });
   });
 

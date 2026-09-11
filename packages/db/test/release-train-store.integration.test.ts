@@ -8,6 +8,7 @@ import type {
   DeliveryGatePolicy,
   DeliveryGateReport,
   ReleaseTrainCommandResult,
+  ReleaseTrainDetail,
   ReleaseTrainObservationAssessment,
   ReleaseTrainRollbackApproval,
 } from "@lantern/contracts";
@@ -16,6 +17,7 @@ import {
   evaluateDeliveryGate,
 } from "@lantern/core";
 import { canonicalSha256 } from "../src/canonical-json.js";
+import { PostgresEvidenceStore } from "../src/evidence-store.js";
 import {
   PostgresReleaseTrainStore,
   ReleaseTrainConflictError,
@@ -1237,5 +1239,126 @@ if (!databaseUrl) {
         reason: "Superseded by a hotfix",
       }),
     ]);
+  });
+
+  it("reports the newest observation of a release, not a superseded one", async () => {
+    const release = {
+      artifactId,
+      track: "internal",
+      versionCode: 250,
+    };
+    const rows = [
+      [
+        "b1111111-1111-4111-8111-111111111111",
+        "published",
+        null,
+        "2026-09-10T23:00:00.000Z",
+      ],
+      [
+        "b2222222-2222-4222-8222-222222222222",
+        "published",
+        null,
+        "2026-09-10T23:30:00.000Z",
+      ],
+      // Newer than both, but expired: it must not win the lookup.
+      [
+        "b3333333-3333-4333-8333-333333333333",
+        "rejected",
+        "2026-09-10T23:50:00.000Z",
+        "2026-09-10T23:45:00.000Z",
+      ],
+    ] as const;
+    for (const [id, lifecycleState, expiresAt, observedAt] of rows) {
+      const content = {
+        artifactId,
+        track: release.track,
+        versionCode: release.versionCode,
+        lifecycleState,
+      };
+      await sql`
+        INSERT INTO evidence_records
+          (application_id, id, company_id, source, observed_at, content,
+           content_sha256, confidence, sensitivity, trace_id, created_by_kind,
+           created_by_id, expires_at)
+        VALUES
+          (${applicationId}, ${id}, ${companyId},
+           'google-play-mcp:release-lifecycle', ${observedAt},
+           ${sql.json(content)}, ${canonicalSha256(content)}, 1, 'internal',
+           ${randomUUID()}, 'service', 'release-lifecycle',
+           ${expiresAt})
+      `;
+    }
+
+    const evidence = new PostgresEvidenceStore(sql);
+    const newest = await evidence.getNewestReleaseObservation(
+      applicationId,
+      "google-play-mcp:release-lifecycle",
+      release,
+    );
+    expect(newest?.id).toBe("b2222222-2222-4222-8222-222222222222");
+
+    // The release identity is part of the key: another track or version code
+    // describes a different release object.
+    expect(
+      await evidence.getNewestReleaseObservation(
+        applicationId,
+        "google-play-mcp:release-lifecycle",
+        { ...release, track: "production" },
+      ),
+    ).toBeNull();
+    expect(
+      await evidence.getNewestReleaseObservation(
+        applicationId,
+        "google-play-mcp:release-lifecycle",
+        { ...release, versionCode: 251 },
+      ),
+    ).toBeNull();
+    expect(
+      await evidence.getNewestReleaseObservation(
+        otherApplicationId,
+        "google-play-mcp:release-lifecycle",
+        release,
+      ),
+    ).toBeNull();
+  });
+
+  it("reads a detail from one snapshot while commands commit", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-detail-snapshot-1");
+    const trainId = created.train.id;
+    const reads: ReleaseTrainDetail[] = [];
+    let revision = created.train.revision;
+    for (let step = 0; step < 6; step += 1) {
+      const [next] = await Promise.all([
+        store.applyCommand(
+          commandInput(trainId, {
+            requestId: `detail-snapshot-${String(step)}`,
+            expectedRevision: revision,
+            // Alternate a state transition with a revision-only no-op, so a
+            // detail assembled from separate reads can disagree with itself.
+            ...(step % 2 === 0 ? {} : { recordTransition: false }),
+          }),
+        ),
+        ...Array.from({ length: 3 }, () =>
+          store.detail(applicationId, trainId).then((detail) => {
+            if (detail) reads.push(detail);
+          }),
+        ),
+      ]);
+      revision = next.train.revision;
+    }
+
+    expect(reads.length).toBeGreaterThan(0);
+    for (const detail of reads) {
+      expect(detail.train.revision).toBeGreaterThanOrEqual(
+        1 + detail.transitions.length,
+      );
+      const last = detail.transitions.at(-1);
+      // A train with no transition history has never left its initial state.
+      expect(last?.toState ?? "draft").toBe(detail.train.state);
+      if (last) {
+        expect(last.stageIndex).toBe(detail.train.stageIndex);
+      }
+    }
   });
 }

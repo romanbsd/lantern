@@ -486,6 +486,17 @@ describe("release train eligibility", () => {
 });
 
 describe("release train observation assessment", () => {
+  const sampleObservedAt = "2026-09-10T23:59:00.000Z";
+
+  /** An evidence-backed sample: a record captured at `observedAt` vouches for it. */
+  function sample(
+    metricKey: string,
+    value: number,
+    evidenceObservedAt: string | null = sampleObservedAt,
+  ) {
+    return { metricKey, value, evidenceObservedAt };
+  }
+
   function assess(
     overrides: Partial<
       Parameters<typeof assessReleaseTrainObservation>[0]
@@ -498,8 +509,8 @@ describe("release train observation assessment", () => {
         stageKey: "internal",
         providerState: "applied",
         metrics: [
-          { metricKey: "crash_free_rate", value: 0.999 },
-          { metricKey: "support_tickets", value: 3 },
+          sample("crash_free_rate", 0.999),
+          sample("support_tickets", 3),
         ],
       },
       attested: true,
@@ -530,13 +541,19 @@ describe("release train observation assessment", () => {
   });
 
   it("never advances on a record captured before the stage began", () => {
-    // Fresh, healthy, attested, and on the current stage — but it describes
-    // the previous stage, so it cannot advance this one.
+    // Fresh, healthy, attested, and on the current stage — but it and the
+    // samples it carries describe the previous stage, so neither can confirm
+    // this one.
     const assessment = assess({ stageEnteredAt: now });
     expect(assessment.beforeStage).toBe(true);
     expect(assessment.usable).toBe(true);
     expect(assessment.stale).toBe(false);
-    expect(assessment.pauseRequired).toBe(false);
+    expect(assessment.pauseRequired).toBe(true);
+    expect(assessment.pauseReason).toBe("guardrail_unconfirmed");
+    expect(assessment.unconfirmedMetrics).toEqual([
+      "crash_free_rate",
+      "support_tickets",
+    ]);
     expect(assessment.advancesStage).toBe(false);
   });
 
@@ -544,6 +561,82 @@ describe("release train observation assessment", () => {
     const assessment = assess({ stageEnteredAt: "2026-09-10T23:00:00.000Z" });
     expect(assessment.beforeStage).toBe(false);
     expect(assessment.advancesStage).toBe(true);
+  });
+
+  it("does not confirm a guardrail from a sample that cites no record", () => {
+    const assessment = assess({
+      observation: {
+        stageKey: "internal",
+        providerState: "applied",
+        metrics: [
+          sample("crash_free_rate", 0.999, null),
+          sample("support_tickets", 3, null),
+        ],
+      },
+    });
+    expect(assessment.pauseRequired).toBe(true);
+    expect(assessment.pauseReason).toBe("guardrail_unconfirmed");
+    expect(assessment.unconfirmedMetrics).toEqual([
+      "crash_free_rate",
+      "support_tickets",
+    ]);
+    expect(assessment.advancesStage).toBe(false);
+  });
+
+  it("does not confirm a guardrail from a stale sample", () => {
+    const assessment = assess({
+      observation: {
+        stageKey: "internal",
+        providerState: "applied",
+        metrics: [
+          sample("crash_free_rate", 0.999, "2026-09-10T22:00:00.000Z"),
+          sample("support_tickets", 3, "2026-09-11T00:10:00.000Z"),
+        ],
+      },
+    });
+    expect(assessment.stale).toBe(false);
+    expect(assessment.pauseReason).toBe("guardrail_unconfirmed");
+    expect(assessment.unconfirmedMetrics).toEqual([
+      "crash_free_rate",
+      "support_tickets",
+    ]);
+    expect(assessment.advancesStage).toBe(false);
+  });
+
+  it("does not confirm a guardrail from a sample captured before the stage began", () => {
+    const assessment = assess({
+      stageEnteredAt: "2026-09-11T00:05:00.000Z",
+      now: "2026-09-11T00:10:00.000Z",
+      observedAt: "2026-09-11T00:09:00.000Z",
+      observation: {
+        stageKey: "internal",
+        providerState: "applied",
+        metrics: [
+          sample("crash_free_rate", 0.999, "2026-09-10T23:59:00.000Z"),
+          sample("support_tickets", 3, "2026-09-11T00:05:30.000Z"),
+        ],
+      },
+    });
+    expect(assessment.beforeStage).toBe(false);
+    expect(assessment.pauseReason).toBe("guardrail_unconfirmed");
+    expect(assessment.unconfirmedMetrics).toEqual(["crash_free_rate"]);
+    expect(assessment.advancesStage).toBe(false);
+  });
+
+  it("still pauses on a guardrail breach reported by an uncited sample", () => {
+    const assessment = assess({
+      observation: {
+        stageKey: "internal",
+        providerState: "applied",
+        metrics: [
+          sample("crash_free_rate", 0.1, null),
+          sample("support_tickets", 3, null),
+        ],
+      },
+    });
+    expect(assessment.pauseRequired).toBe(true);
+    expect(assessment.pauseReason).toBe("guardrail_breach");
+    expect(assessment.advancesStage).toBe(false);
   });
 
   it("only treats a dispatched provider call as attesting evidence", () => {
@@ -564,7 +657,7 @@ describe("release train observation assessment", () => {
       observation: {
         stageKey: "internal",
         providerState: "rejected",
-        metrics: [{ metricKey: "crash_free_rate", value: 0.1 }],
+        metrics: [sample("crash_free_rate", 0.1)],
       },
     });
     expect(assessment.attested).toBe(false);
@@ -594,7 +687,7 @@ describe("release train observation assessment", () => {
       observation: {
         stageKey: "internal",
         providerState: "rejected",
-        metrics: [{ metricKey: "crash_free_rate", value: 0.1 }],
+        metrics: [sample("crash_free_rate", 0.1)],
       },
     });
     expect(assessment.stale).toBe(true);
@@ -608,8 +701,8 @@ describe("release train observation assessment", () => {
         stageKey: "canary",
         providerState: "applied",
         metrics: [
-          { metricKey: "crash_free_rate", value: 0.999 },
-          { metricKey: "support_tickets", value: 3 },
+          sample("crash_free_rate", 0.999),
+          sample("support_tickets", 3),
         ],
       },
     });
@@ -624,9 +717,9 @@ describe("release train observation assessment", () => {
         stageKey: "internal",
         providerState: "applied",
         metrics: [
-          { metricKey: "crash_free_rate", value: 0.999 },
-          { metricKey: "crash_free_rate", value: 0.9 },
-          { metricKey: "support_tickets", value: 3 },
+          sample("crash_free_rate", 0.999),
+          sample("crash_free_rate", 0.9),
+          sample("support_tickets", 3),
         ],
       },
     });
@@ -649,8 +742,8 @@ describe("release train observation assessment", () => {
         stageKey: "internal",
         providerState: "applied",
         metrics: [
-          { metricKey: "crash_free_rate", value: 0.999 },
-          { metricKey: "support_tickets", value: 40 },
+          sample("crash_free_rate", 0.999),
+          sample("support_tickets", 40),
         ],
       },
     });
@@ -663,7 +756,7 @@ describe("release train observation assessment", () => {
       observation: {
         stageKey: "internal",
         providerState: "applied",
-        metrics: [{ metricKey: "crash_free_rate", value: 0.999 }],
+        metrics: [sample("crash_free_rate", 0.999)],
       },
     });
     expect(assessment.pauseRequired).toBe(true);
@@ -677,7 +770,7 @@ describe("release train observation assessment", () => {
       observation: {
         stageKey: "internal",
         providerState: "ambiguous",
-        metrics: [{ metricKey: "crash_free_rate", value: 0.1 }],
+        metrics: [sample("crash_free_rate", 0.1)],
       },
     });
     expect(assessment.pauseReason).toBe("provider_state_ambiguous");
@@ -688,7 +781,7 @@ describe("release train observation assessment", () => {
       observation: {
         stageKey: "internal",
         providerState: "rejected",
-        metrics: [{ metricKey: "crash_free_rate", value: 0.1 }],
+        metrics: [sample("crash_free_rate", 0.1)],
       },
     });
     expect(assessment.pauseReason).toBe("provider_state_rejected");
@@ -700,8 +793,8 @@ describe("release train observation assessment", () => {
         stageKey: "internal",
         providerState: "applying",
         metrics: [
-          { metricKey: "crash_free_rate", value: 0.999 },
-          { metricKey: "support_tickets", value: 3 },
+          sample("crash_free_rate", 0.999),
+          sample("support_tickets", 3),
         ],
       },
     });
@@ -715,8 +808,8 @@ describe("release train observation assessment", () => {
         stageKey: "production",
         providerState: "reconciled",
         metrics: [
-          { metricKey: "crash_free_rate", value: 0.999 },
-          { metricKey: "support_tickets", value: 3 },
+          sample("crash_free_rate", 0.999),
+          sample("support_tickets", 3),
         ],
       },
     });
@@ -731,8 +824,8 @@ describe("release train observation assessment", () => {
         stageKey: "production",
         providerState: "reconciled",
         metrics: [
-          { metricKey: "crash_free_rate", value: 0.999 },
-          { metricKey: "support_tickets", value: 3 },
+          sample("crash_free_rate", 0.999),
+          sample("support_tickets", 3),
         ],
       },
     });

@@ -171,6 +171,34 @@ export class PostgresEvidenceStore {
     return rows[0] ? mapEvidence(rows[0]) : null;
   }
 
+  /**
+   * The newest unexpired record of one provider source for one release object.
+   * A citation of an older record cannot prove current provider state, so
+   * callers compare the cited record against this row.
+   */
+  async getNewestReleaseObservation(
+    applicationId: string,
+    source: string,
+    release: { artifactId: string; track: string; versionCode: number },
+  ): Promise<Evidence | null> {
+    const rows = await this.sql<EvidenceRow[]>`
+      SELECT id, company_id, application_id, source, observed_at, content,
+             content_sha256, confidence, sensitivity, artifact_id, expires_at,
+             provenance, trace_id, causation_id, correlation_id,
+             created_by_kind, created_by_id, created_at
+      FROM evidence_records
+      WHERE application_id = ${applicationId}
+        AND source = ${source}
+        AND content ->> 'artifactId' = ${release.artifactId}
+        AND content ->> 'track' = ${release.track}
+        AND content ->> 'versionCode' = ${String(release.versionCode)}
+        AND (expires_at IS NULL OR expires_at > clock_timestamp())
+      ORDER BY observed_at DESC, id DESC
+      LIMIT 1
+    `;
+    return rows[0] ? mapEvidence(rows[0]) : null;
+  }
+
   async requireAll(
     applicationId: string,
     evidenceIds: readonly string[],

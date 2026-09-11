@@ -22,6 +22,12 @@ stateDiagram-v2
 - Treat stale, missing, expired, cross-application, or non-passing gate evidence as ineligible.
 - Model pause and rollback intent now; provider mutation remains behind existing approved external-action adapters.
 - Preserve every observation and decision without rewriting earlier evidence.
+- Deferred with the provider mutation: proving each stage's planned rollout
+  percentage. The Play submission adapter publishes one release per track and
+  reports no rollout fraction, so a stage advance is proven by that release's
+  attested provider state plus evidenced guardrails, and the percentage is
+  intent. Binding a percentage change to its own approved action needs the
+  staged-rollout adapter slice.
 
 ## Tests and done
 

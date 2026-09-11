@@ -178,6 +178,7 @@ import {
   CreateReleaseTrainRequestSchema,
   ReleaseTrainCommandRequestSchema,
   ReleaseTrainEligibilitySchema,
+  ReleaseTrainGuardrailSampleEvidenceContentSchema,
   ReleaseTrainIdSchema,
   ReleaseTrainObservationRequestSchema,
   ReleaseTrainRollbackAuthorizationSchema,
@@ -194,6 +195,7 @@ import {
   type ReleaseTrainObservationResult,
   type ReleaseTrainProviderState,
   type ReleaseTrainRollbackApproval,
+  type ReleaseTrainRolloutStage,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -249,6 +251,7 @@ import {
   isReleaseTrainApprovalStatus,
   isReleaseTrainDispatchedStatus,
   isReleaseTrainObservationFresh,
+  RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
   RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
   releaseTrainActionAllowed,
   releaseTrainFinalStageKey,
@@ -347,9 +350,13 @@ export class OperatorCommandService {
     >,
     private readonly supportEvents?: SupportEventStore,
     private readonly releaseTrains?: ReleaseTrainStore,
-    private readonly providerReleaseEvidence?: Pick<
+    /**
+     * Immutable records a release-train observation may cite: the adapter's
+     * provider release observation and the guardrail metric samples.
+     */
+    private readonly releaseTrainEvidence?: Pick<
       PostgresEvidenceStore,
-      "get"
+      "get" | "getNewestReleaseObservation"
     >,
   ) {}
 
@@ -4173,7 +4180,7 @@ export class OperatorCommandService {
       observation: {
         stageKey: request.stageKey,
         providerState: attestation.providerState,
-        metrics: request.metrics,
+        metrics: attestation.metrics,
       },
       attested: attestation.attested,
       observedAt: attestation.observedAt,
@@ -4213,6 +4220,10 @@ export class OperatorCommandService {
         pauseReason = assessment.pauseReason;
         transition = true;
       } else if (assessment.advancesStage) {
+        // A stage advances on the pinned release's attested provider state
+        // plus evidenced guardrails. The adapter reports no rollout fraction,
+        // so the planned percentage is intent, not proof; proving it needs the
+        // staged-rollout adapter that this slice defers with provider mutation.
         stageIndex = train.stageIndex + 1;
         transition = true;
       }
@@ -4279,7 +4290,9 @@ export class OperatorCommandService {
    * provider release identity. The citation must be a current observation of
    * this train's artifact, on the track of the stage it names, at the version
    * code the pinned submission delivered, and attributable to that pinned
-   * action's dispatch; the caller's own claim must agree with it.
+   * action's dispatch; the caller's own claim must agree with it. Guardrail
+   * numbers carry the same rule: a sample that cites a record is decided by
+   * that record, and a sample without one stays a claim.
    */
   private async releaseTrainObservationAttestation(
     applicationId: string,
@@ -4292,6 +4305,11 @@ export class OperatorCommandService {
         providerState: request.providerState,
         providerReference: request.providerReference,
         observedAt: request.observedAt,
+        metrics: request.metrics.map((sample) => ({
+          metricKey: sample.metricKey,
+          value: sample.value,
+          evidenceObservedAt: null,
+        })),
       };
     }
 
@@ -4322,8 +4340,8 @@ export class OperatorCommandService {
       );
     }
 
-    const record = this.providerReleaseEvidence
-      ? await this.providerReleaseEvidence.get(
+    const record = this.releaseTrainEvidence
+      ? await this.releaseTrainEvidence.get(
           applicationId,
           request.source.reference,
         )
@@ -4334,7 +4352,7 @@ export class OperatorCommandService {
             record.content,
           )
         : null;
-    if (!content?.success) {
+    if (!record || !content?.success) {
       throw new ReleaseTrainPolicyError(
         "provider_evidence_missing",
         "Provider observation does not cite a recorded provider release observation",
@@ -4357,6 +4375,27 @@ export class OperatorCommandService {
       );
     }
 
+    // `currentAtCapture` only says the record was newest when it was inserted.
+    // A later poll can report a rejection or an absence, and that newer record
+    // is the one that describes the release now.
+    const newest = this.releaseTrainEvidence
+      ? await this.releaseTrainEvidence.getNewestReleaseObservation(
+          applicationId,
+          RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
+          {
+            artifactId: content.data.artifactId,
+            track: content.data.track,
+            versionCode: content.data.versionCode,
+          },
+        )
+      : null;
+    if (newest?.id !== record.id) {
+      throw new ReleaseTrainPolicyError(
+        "provider_evidence_superseded",
+        "Cited provider record was superseded by a newer observation of this release",
+      );
+    }
+
     const providerState = releaseTrainProviderStateFromLifecycle(
       content.data.lifecycleState,
     );
@@ -4372,7 +4411,79 @@ export class OperatorCommandService {
       providerState,
       providerReference: `${content.data.packageName}:${content.data.track}:${String(content.data.versionCode)}`,
       observedAt: content.data.observedAt,
+      metrics: await this.releaseTrainGuardrailSamples(
+        applicationId,
+        train,
+        request,
+        stage,
+        deliveredVersionCode,
+      ),
     };
+  }
+
+  /**
+   * Resolves each guardrail number against the immutable record it cites. A
+   * cited record must belong to this application, describe this release on the
+   * stage's track, and report exactly the claimed metric and value; anything
+   * else is rejected rather than believed. An uncited number is preserved as a
+   * claim that can pause a rollout but never confirm a guardrail.
+   */
+  private async releaseTrainGuardrailSamples(
+    applicationId: string,
+    train: ReleaseTrain,
+    request: ReleaseTrainObservationRequest,
+    stage: ReleaseTrainRolloutStage,
+    deliveredVersionCode: string,
+  ): Promise<ReleaseTrainObservationAttestation["metrics"]> {
+    const samples: {
+      metricKey: string;
+      value: number;
+      evidenceObservedAt: string | null;
+    }[] = [];
+    for (const sample of request.metrics) {
+      if (sample.evidenceId === null) {
+        samples.push({
+          metricKey: sample.metricKey,
+          value: sample.value,
+          evidenceObservedAt: null,
+        });
+        continue;
+      }
+      const record = this.releaseTrainEvidence
+        ? await this.releaseTrainEvidence.get(applicationId, sample.evidenceId)
+        : null;
+      const content =
+        record?.source === RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE
+          ? ReleaseTrainGuardrailSampleEvidenceContentSchema.safeParse(
+              record.content,
+            )
+          : null;
+      if (!content?.success) {
+        throw new ReleaseTrainPolicyError(
+          "guardrail_evidence_missing",
+          "Guardrail sample does not cite a recorded guardrail-sample observation",
+        );
+      }
+      if (
+        content.data.applicationId !== applicationId ||
+        content.data.artifactId !== train.intent.artifactId ||
+        content.data.track !== stage.track ||
+        String(content.data.versionCode) !== deliveredVersionCode ||
+        content.data.metricKey !== sample.metricKey ||
+        content.data.value !== sample.value
+      ) {
+        throw new ReleaseTrainPolicyError(
+          "guardrail_evidence_mismatch",
+          "Cited guardrail sample does not report this release's metric value",
+        );
+      }
+      samples.push({
+        metricKey: sample.metricKey,
+        value: sample.value,
+        evidenceObservedAt: content.data.observedAt,
+      });
+    }
+    return samples;
   }
 
   /**
@@ -4641,6 +4752,12 @@ type ReleaseTrainObservationAttestation = {
   providerState: ReleaseTrainProviderState;
   providerReference: string | null;
   observedAt: string;
+  metrics: readonly {
+    metricKey: string;
+    value: number;
+    /** Capture time of the record that vouches for the sample, else null. */
+    evidenceObservedAt: string | null;
+  }[];
 };
 
 function safeGooglePlayPackage(accountIdentity: string): string | null {
