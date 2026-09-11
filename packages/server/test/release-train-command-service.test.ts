@@ -1210,6 +1210,38 @@ describe("release train command service", () => {
     expect(recorded.apply).toEqual([]);
   });
 
+  it("replays a committed command whose retry names the revision it was issued from", async () => {
+    // The command being retried is what moved the train, so the retry names a
+    // revision the ledger's own result has already left behind.
+    const stored: ReleaseTrainCommandResult = {
+      train: detail({ state: "rolling_out", revision: 4 }).train,
+      eligibility: null,
+      replayed: false,
+    };
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out", revision: 4 }),
+      replay: [
+        {
+          requestId: "command-request-000001",
+          trainId,
+          action: "start_rollout",
+          result: stored,
+        },
+      ],
+    });
+
+    const result = await service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({ action: "start_rollout" }),
+      "operator-1",
+    );
+
+    expect(result.replayed).toBe(true);
+    expect(result.train.revision).toBe(4);
+    expect(recorded.apply).toEqual([]);
+  });
+
   it("reports the recorded rollback approval when replaying the command", async () => {
     const approval = {
       actionId: rollbackApprovedActionId,

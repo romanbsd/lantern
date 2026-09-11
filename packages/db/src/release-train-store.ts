@@ -694,6 +694,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
         await assertReleaseTrainGuardrailSamplesCurrent(
           tx,
           input.applicationId,
+          input.trainId,
           current.artifact_id,
           input.guardrailEvidenceGuards,
           intent.observationMaxAgeSeconds,
@@ -868,6 +869,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
         await assertReleaseTrainGuardrailSamplesCurrent(
           tx,
           input.applicationId,
+          input.trainId,
           current.artifact_id,
           input.guardrailEvidenceGuards,
           intent.observationMaxAgeSeconds,
@@ -1363,6 +1365,7 @@ async function assertReleaseTrainProviderEvidenceCurrent(
 async function assertReleaseTrainGuardrailSamplesCurrent(
   tx: Sql,
   applicationId: string,
+  trainId: string,
   artifactId: string,
   guards: readonly ReleaseTrainGuardrailEvidenceGuard[],
   maxAgeSeconds: number,
@@ -1374,12 +1377,14 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
         track: string | null;
         version_code: string | null;
         metric_key: string | null;
+        captured_by_train: string | null;
       }>
     >`
       SELECT id,
              content ->> 'track' AS track,
              content ->> 'versionCode' AS version_code,
-             content ->> 'metricKey' AS metric_key
+             content ->> 'metricKey' AS metric_key,
+             content ->> 'trainId' AS captured_by_train
         FROM evidence_records
        WHERE application_id = ${applicationId}
          AND id = ${guard.evidenceId}
@@ -1388,7 +1393,13 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
        LIMIT 1
     `;
     const record = cited[0];
-    if (record?.metric_key !== guard.metricKey) {
+    // A sample belongs to the train that captured it — that is the only train
+    // whose metrics it reports — so another train's sample can neither be cited
+    // nor supersede this train's citation.
+    if (
+      record?.metric_key !== guard.metricKey ||
+      record.captured_by_train !== trainId
+    ) {
       throw new ReleaseTrainPolicyError(
         "guardrail_evidence_missing",
         "Cited guardrail sample is not a sample of this train's release",
@@ -1416,6 +1427,7 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
          AND e.content ->> 'track' = ${release.track}
          AND e.content ->> 'versionCode' = ${release.versionCode}
          AND e.content ->> 'metricKey' = ${guard.metricKey}
+         AND e.content ->> 'trainId' = ${trainId}
          AND e.observed_at <= clock_timestamp()
          AND (e.expires_at IS NULL OR e.expires_at > clock_timestamp())
        ORDER BY e.observed_at DESC, e.id DESC
