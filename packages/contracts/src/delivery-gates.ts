@@ -39,6 +39,12 @@ const HttpsCredentialFreeUrlSchema = z.url().superRefine((value, context) => {
       message: "URL must not include credentials",
     });
   }
+  if (parsed.search || parsed.hash) {
+    context.addIssue({
+      code: "custom",
+      message: "URL must not include query parameters or fragments",
+    });
+  }
 });
 
 export const DeliveryGateSourceKindSchema = z.enum([
@@ -103,6 +109,7 @@ export const DeliveryGateFindingSchema = z
     ruleId: z.string().trim().min(1).max(300),
     severity: DeliveryGateSeveritySchema,
     path: RepoRelativePathSchema.nullable(),
+    location: z.string().trim().min(1).max(80).nullable().default(null),
     packageIdentity: z.string().trim().min(1).max(300).nullable(),
   })
   .strict();
@@ -214,7 +221,9 @@ export const DeliveryGateSourceArtifactSchema = z
       .int()
       .positive()
       .max(64 * 1024 * 1024),
-    evidenceId: EvidenceIdSchema.nullable(),
+    // Artifact evidence hydration is deliberately deferred. Accepting an ID
+    // without application-scoped hydration would create a false provenance link.
+    evidenceId: z.null(),
   })
   .strict();
 export type DeliveryGateSourceArtifact = z.infer<
@@ -417,11 +426,11 @@ export const DeliveryGateEvidenceContentSchema = z
     evaluatorVersion: z.string().trim().min(1).max(50),
     applicationId: ApplicationIdSchema,
     requestId: z.uuid(),
-    // Bounded projection, not the full report/policy: those can carry up to
-    // hundreds of findings and would blow the stored evidence content size
-    // cap. reportDigest/policyDigest on the decision already prove what was
-    // evaluated; findingFingerprints is all a future evaluation needs to
-    // diff against this evidence as a baseline.
+    // Retain the canonical preimages so the gate is independently auditable.
+    // The evidence store's byte limit is authoritative: oversized reports
+    // fail closed instead of being reduced to a digest-only record.
+    report: DeliveryGateReportSchema,
+    policy: DeliveryGatePolicySchema,
     findingFingerprints: z.array(Sha256Schema).max(2_000),
     baseline: DeliveryGateBaselineSchema.nullable(),
     decision: DeliveryGateDecisionSchema,

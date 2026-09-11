@@ -625,7 +625,7 @@ if (!databaseUrl) {
       requestId: randomUUID(),
       packageSha256: created.sha256,
       remoteUrl: "https://x.com/spore/status/4242",
-      publishedAt: "2026-09-09T12:00:00.000Z",
+      publishedAt: created.createdAt,
       remotePostId: "4242",
     });
     const publication = await store.archiveManualPublication(
@@ -669,7 +669,7 @@ if (!databaseUrl) {
       campaignId,
       deliverableId,
       remoteUrl: "https://x.com/spore/status/4242",
-      publishedAt: "2026-09-09T12:00:00.000Z",
+      publishedAt: created.createdAt,
       remotePostId: "4242",
     });
 
@@ -772,7 +772,7 @@ if (!databaseUrl) {
           requestId: randomUUID(),
           packageSha256: created.sha256,
           remoteUrl: "https://x.com/spore/status/5",
-          publishedAt: "2026-09-09T12:00:00.000Z",
+          publishedAt: created.createdAt,
         }),
         "operator-1",
       ),
@@ -794,7 +794,7 @@ if (!databaseUrl) {
           requestId: randomUUID(),
           packageSha256: created.sha256,
           remoteUrl: "https://x.com/spore/status/secret",
-          publishedAt: "2026-09-09T12:00:00.000Z",
+          publishedAt: created.createdAt,
           remotePostId: "ghp_0123456789abcdefghijklmnopqrstuvwxyz",
         }),
         "operator-1",
@@ -829,7 +829,7 @@ if (!databaseUrl) {
           requestId: randomUUID(),
           packageSha256: created.sha256,
           remoteUrl: "https://x.com/spore/status/4242",
-          publishedAt: "2026-09-09T12:00:00.000Z",
+          publishedAt: created.createdAt,
           remotePostId: "4242",
         }),
         "operator-1",
@@ -842,7 +842,7 @@ if (!databaseUrl) {
           requestId: randomUUID(),
           packageSha256: created.sha256,
           remoteUrl: "https://x.com/spore/status/4242",
-          publishedAt: "2026-09-09T12:00:00.000Z",
+          publishedAt: created.createdAt,
           remotePostId: "4242",
         }),
         "operator-1",

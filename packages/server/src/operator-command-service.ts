@@ -1376,8 +1376,14 @@ export class OperatorCommandService {
         endpointId: endpoint.id,
         provider: endpoint.provider,
         endpointKind: endpoint.endpointKind,
-        externalAccountId: endpoint.externalAccountId,
-        externalEndpointId: endpoint.externalEndpointId,
+        externalAccountRef: createHash("sha256")
+          .update(endpoint.externalAccountId)
+          .digest("hex")
+          .slice(0, 12),
+        externalEndpointRef: createHash("sha256")
+          .update(endpoint.externalEndpointId)
+          .digest("hex")
+          .slice(0, 12),
         authenticationScheme: endpoint.authenticationScheme,
       },
     });
@@ -3406,6 +3412,7 @@ export class OperatorCommandService {
 
     const evidenceId = deriveIdempotentEvidenceId(
       applicationId,
+      "lifecycle:audience_dry_run",
       request.idempotencyKey,
     );
     const existing = await this.lifecycleEngagementEvidence.get(
@@ -3453,11 +3460,11 @@ export class OperatorCommandService {
           "Integration connection lacks the lifecycle engagement capability",
       });
     }
-    if (connection.health.status === "under_scoped") {
+    if (connection.health.status !== "healthy") {
       issues.push({
-        code: "connection.under_scoped",
+        code: "connection.not_healthy",
         path: "journey.connectionId",
-        message: "Integration connection is under-scoped",
+        message: `Integration connection health is ${connection.health.status}; healthy is required`,
       });
     }
     const decision = finalizeLifecycleDryRunDecision(request.dryRun, issues);
@@ -3465,7 +3472,7 @@ export class OperatorCommandService {
     const connectionUsable =
       connection.enabled &&
       connection.capabilities.includes(lifecycleEngagementCapability) &&
-      connection.health.status !== "under_scoped";
+      connection.health.status === "healthy";
     if (!connectionUsable) {
       await this.audit({
         eventType: "lifecycle.audience_dry_run.blocked",
@@ -3483,7 +3490,6 @@ export class OperatorCommandService {
           ready: decision.ready,
         },
       });
-      return { evidenceId: null, decision };
     }
 
     const content = buildLifecycleAudienceDryRunEvidenceContent({
@@ -3506,15 +3512,15 @@ export class OperatorCommandService {
       correlationId: request.correlationId ?? null,
       provenance: [
         {
-          kind: "human",
-          source: "operator-api",
-          observedAt: now,
-          contentSha256,
+          kind: "upstream",
+          source: `integration:${connection.provider}:${connection.id}`,
+          observedAt: request.dryRun.observedAt,
+          contentSha256: request.dryRun.sourceSha256,
           revision: String(request.journey.revision),
         },
       ],
       source: "lifecycle:audience_dry_run",
-      observedAt: now,
+      observedAt: request.dryRun.observedAt,
       content,
       contentSha256,
       confidence: 1,
@@ -3526,8 +3532,12 @@ export class OperatorCommandService {
     const stored = await this.lifecycleEngagementEvidence.record(evidence);
 
     await this.audit({
-      eventType: "lifecycle.audience_dry_run.recorded",
-      message: "Lifecycle audience dry run recorded",
+      eventType: connectionUsable
+        ? "lifecycle.audience_dry_run.recorded"
+        : "lifecycle.audience_dry_run.blocked_recorded",
+      message: connectionUsable
+        ? "Lifecycle audience dry run recorded"
+        : "Blocked lifecycle audience dry run recorded",
       companyId,
       applicationId,
       actor: { kind: "human", id: actorId },
@@ -3840,6 +3850,7 @@ export class OperatorCommandService {
 
     const evidenceId = deriveIdempotentEvidenceId(
       applicationId,
+      "engineering:delivery_gate",
       report.requestId,
     );
     const existing = await this.deliveryGateEvidence.get(
@@ -3881,6 +3892,7 @@ export class OperatorCommandService {
       applicationId,
       requestId: report.requestId,
       report,
+      policy,
       baseline,
       decision,
     });
