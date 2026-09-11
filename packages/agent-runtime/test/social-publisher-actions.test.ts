@@ -1,0 +1,532 @@
+import type {
+  Evidence,
+  ExternalAction,
+  IntegrationConnection,
+  JsonValue,
+} from "@lantern/company-model";
+import {
+  SocialExportPackageRevisionSchema,
+  SocialExportPackageSchema,
+  SocialPublicationActionRequestSchema,
+  mastodonAccountIdentity,
+  mastodonAccountsReadScope,
+  mastodonPublicationCapability,
+  mastodonProvider,
+  mastodonStatusesReadScope,
+  mastodonStatusesWriteScope,
+} from "@lantern/contracts";
+import { SecretResolutionError } from "@lantern/config";
+import { SocialExportNotFoundError, canonicalSha256 } from "@lantern/db";
+import { MastodonError } from "@lantern/adapters";
+import { describe, expect, it, vi } from "vitest";
+import {
+  createSocialPublisherActionAdapter,
+  type MastodonClientLike,
+} from "../src/social-publisher-actions.js";
+import { ExternalActionExecutionError } from "../src/external-action-runtime.js";
+
+const applicationId = "11111111-1111-4111-8111-111111111111";
+const companyId = "22222222-2222-4222-8222-222222222222";
+const connectionId = "33333333-3333-4333-8333-333333333333";
+const packageId = "44444444-4444-4444-8444-444444444444";
+const campaignId = "55555555-5555-4555-8555-555555555555";
+const deliverableId = "66666666-6666-4666-8666-666666666666";
+const evidenceId = "77777777-7777-4777-8777-777777777777";
+const accountIdentity = mastodonAccountIdentity("mastodon.social", "42");
+const secretToken = "mastodon-secret-token-do-not-leak";
+
+const revision = SocialExportPackageRevisionSchema.parse({
+  packageId,
+  applicationId,
+  revision: 1,
+  sha256: "a".repeat(64),
+  campaignId,
+  campaignRevision: 1,
+  deliverableId,
+  deliverableRevision: 1,
+  constraintPack: {
+    key: "mastodon_post",
+    revision: 1,
+    platform: "mastodon",
+    placement: "status",
+  },
+  accountRef: "spore-mastodon-main",
+  locale: "en-US",
+  copy: "Spore makes the first grow calm.",
+  thread: [],
+  media: [],
+  destination: null,
+  scheduledAt: null,
+  checklist: [],
+  sourceEvidenceIds: [evidenceId],
+  createdBy: "operator",
+  createdAt: "2026-09-09T12:00:00.000Z",
+});
+
+const headPackage = SocialExportPackageSchema.parse({
+  id: packageId,
+  applicationId,
+  campaignId,
+  deliverableId,
+  revision: 1,
+  sha256: revision.sha256,
+  createdBy: "operator",
+  createdAt: "2026-09-09T12:00:00.000Z",
+  updatedAt: "2026-09-09T12:00:00.000Z",
+});
+
+const connection: IntegrationConnection = {
+  id: connectionId,
+  type: "integration_connection",
+  schemaVersion: "1.0.0",
+  companyId,
+  applicationId,
+  createdAt: "2026-09-09T12:00:00.000Z",
+  createdBy: { kind: "human", id: "operator" },
+  traceId: "88888888-8888-4888-8888-888888888888",
+  causationId: null,
+  correlationId: null,
+  provenance: [],
+  scope: "application",
+  provider: mastodonProvider,
+  displayName: "Mastodon",
+  capabilities: [mastodonPublicationCapability],
+  secretRef: "MASTODON_ACCESS_TOKEN",
+  grantedScopes: [
+    mastodonAccountsReadScope,
+    mastodonStatusesReadScope,
+    mastodonStatusesWriteScope,
+  ],
+  accountIdentity,
+  manifestRevision: "mastodon@1.0.0",
+  enabled: true,
+  health: { status: "healthy", code: null, message: null, retryAt: null },
+  lastCheckedAt: "2026-09-09T12:00:00.000Z",
+  updatedAt: "2026-09-09T12:00:00.000Z",
+};
+
+function buildAction(overrides: Partial<ExternalAction> = {}): ExternalAction {
+  const request = SocialPublicationActionRequestSchema.parse({
+    connectionId,
+    accountIdentity,
+    packageId,
+    revision,
+    revisionSha256: revision.sha256,
+    scheduledAt: null,
+  });
+  return {
+    id: "99999999-9999-4999-8999-999999999999",
+    type: "external_action",
+    schemaVersion: "1.0.0",
+    companyId,
+    applicationId,
+    createdAt: "2026-09-09T12:01:00.000Z",
+    createdBy: { kind: "human", id: "operator" },
+    traceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    causationId: null,
+    correlationId: null,
+    provenance: [],
+    runId: null,
+    capability: mastodonPublicationCapability,
+    riskClass: 2,
+    status: "executing",
+    request: request as JsonValue,
+    requestSha256: canonicalSha256(request),
+    idempotencyKey: "social-publication:conn:request-1",
+    approvalId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    providerReference: null,
+    ...overrides,
+  };
+}
+
+function harness(
+  overrides: {
+    action?: ExternalAction;
+    currentRevision?: typeof revision;
+    campaignPackages?: readonly (typeof headPackage)[];
+    application?: null | {
+      companyId: string;
+      status: string;
+      controls: { externalActionsEnabled: boolean; publishingEnabled: boolean };
+    };
+    connection?: IntegrationConnection | null;
+    postStatus?: MastodonClientLike["postStatus"];
+    recentStatuses?: MastodonClientLike["recentStatuses"];
+    loadSecret?: () => string;
+    loadRecentPublishTimestamps?: () => Promise<readonly string[]>;
+    now?: () => Date;
+  } = {},
+) {
+  const recorded: unknown[] = [];
+  const postStatus =
+    overrides.postStatus ??
+    vi.fn(async () => ({
+      id: "status-1",
+      url: "https://mastodon.social/@spore/status-1",
+      uri: "https://mastodon.social/@spore/status-1",
+      content: "<p>Spore makes the first grow calm.</p>",
+      created_at: "2026-09-09T12:05:00.000Z",
+      account: {
+        id: "42",
+        username: "spore",
+        acct: "spore",
+        url: "https://mastodon.social/@spore",
+      },
+    }));
+  const recentStatuses = overrides.recentStatuses ?? vi.fn(async () => []);
+  const client: MastodonClientLike = { postStatus, recentStatuses };
+  const dependencies = {
+    connections: {
+      get: vi.fn(async () =>
+        overrides.connection === undefined ? connection : overrides.connection,
+      ),
+    },
+    packages: {
+      getRevision: vi.fn(async () => overrides.currentRevision ?? revision),
+      listByCampaign: vi.fn(
+        async () => overrides.campaignPackages ?? [headPackage],
+      ),
+    },
+    evidence: {
+      record: vi.fn(async (evidence: Evidence) => {
+        recorded.push(evidence);
+        return evidence;
+      }),
+    },
+    loadApplication: vi.fn(async () =>
+      overrides.application === undefined
+        ? {
+            companyId,
+            status: "active",
+            controls: { externalActionsEnabled: true, publishingEnabled: true },
+          }
+        : overrides.application,
+    ),
+    loadSecret: vi.fn(overrides.loadSecret ?? (() => secretToken)),
+    loadRecentPublishTimestamps: vi.fn(
+      overrides.loadRecentPublishTimestamps ?? (async () => []),
+    ),
+    createClient: vi.fn(() => client),
+    now: overrides.now ?? (() => new Date("2026-09-09T12:05:01.000Z")),
+  };
+  return {
+    action: overrides.action ?? buildAction(),
+    adapter: createSocialPublisherActionAdapter(dependencies),
+    dependencies,
+    recorded,
+    postStatus,
+    recentStatuses,
+  };
+}
+
+function run(test: ReturnType<typeof harness>) {
+  return test.adapter.execute({
+    action: test.action,
+    idempotencyKey: test.action.idempotencyKey,
+    signal: new AbortController().signal,
+  });
+}
+
+describe("Social publisher (Mastodon) external action", () => {
+  it("publishes the pinned copy, records evidence, and passes the idempotency key through", async () => {
+    const test = harness();
+    await expect(run(test)).resolves.toMatchObject({
+      providerReference: "mastodon.social:status-1",
+      response: {
+        publication: {
+          kind: "status_publication",
+          statusId: "status-1",
+          recoveredViaReconciliation: false,
+        },
+        evidenceId: expect.any(String),
+      },
+    });
+    expect(test.postStatus).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        status: "Spore makes the first grow calm.",
+        idempotencyKey: test.action.idempotencyKey,
+      }),
+      expect.anything(),
+    );
+    expect(test.recorded).toHaveLength(1);
+    expect(test.recorded[0]).toMatchObject({
+      applicationId,
+      source: "social:official_publication",
+      sensitivity: "internal",
+      content: expect.objectContaining({ statusId: "status-1" }),
+    });
+  });
+
+  it("refuses a connection bound to a different Mastodon account", async () => {
+    const test = harness({
+      connection: {
+        ...connection,
+        accountIdentity: mastodonAccountIdentity("mastodon.social", "999"),
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "publication_connection_unauthorized",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses a connection scoped to a different application", async () => {
+    const test = harness({
+      connection: {
+        ...connection,
+        applicationId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "publication_connection_unauthorized",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the pinned revision digest no longer matches the store", async () => {
+    const test = harness({
+      currentRevision: { ...revision, sha256: "f".repeat(64) },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_digest_mismatch",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses a stale package whose head revision has since advanced", async () => {
+    const test = harness({
+      campaignPackages: [{ ...headPackage, revision: 2 }],
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_stale_revision",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the package is no longer available", async () => {
+    const test = harness();
+    test.dependencies.packages.getRevision.mockRejectedValueOnce(
+      new SocialExportNotFoundError("gone"),
+    );
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_package_unavailable",
+    });
+  });
+
+  it("refuses a schedule that has drifted beyond tolerance", async () => {
+    const request = SocialPublicationActionRequestSchema.parse({
+      connectionId,
+      accountIdentity,
+      packageId,
+      revision,
+      revisionSha256: revision.sha256,
+      scheduledAt: "2026-09-09T09:00:00.000Z",
+    });
+    const action = buildAction({
+      request: request as JsonValue,
+      requestSha256: canonicalSha256(request),
+    });
+    const test = harness({ action });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_schedule_drift",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses a request whose digest was tampered with", async () => {
+    const test = harness({
+      action: buildAction({ requestSha256: "0".repeat(64) }),
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "invalid_publication_request",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses a request whose pinned revision carries media", async () => {
+    const rawRequest = {
+      connectionId,
+      accountIdentity,
+      packageId,
+      revision: { ...revision, media: [{ key: "cover" }] },
+      revisionSha256: revision.sha256,
+      scheduledAt: null,
+    };
+    const action = buildAction({
+      request: rawRequest as unknown as JsonValue,
+      requestSha256: canonicalSha256(rawRequest),
+    });
+    const test = harness({ action });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "invalid_publication_request",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the application external-actions kill switch is off", async () => {
+    const test = harness({
+      application: {
+        companyId,
+        status: "active",
+        controls: { externalActionsEnabled: false, publishingEnabled: true },
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "publication_disabled",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses when publishing is disabled for the application", async () => {
+    const test = harness({
+      application: {
+        companyId,
+        status: "active",
+        controls: { externalActionsEnabled: true, publishingEnabled: false },
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "publication_disabled",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the credential secret cannot be resolved", async () => {
+    const test = harness({
+      loadSecret: () => {
+        throw new SecretResolutionError("missing secret");
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "credential_unavailable",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("denies at execute-time when the frequency policy window is exceeded", async () => {
+    const test = harness({
+      loadRecentPublishTimestamps: async () => [
+        "2026-09-09T01:00:00.000Z",
+        "2026-09-09T03:00:00.000Z",
+        "2026-09-09T05:00:00.000Z",
+        "2026-09-09T07:00:00.000Z",
+        "2026-09-09T09:00:00.000Z",
+      ],
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_rate_limited_window_limit",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("recovers via reconciliation when the publish call times out but actually landed", async () => {
+    const postStatus = vi.fn(async () => {
+      throw new DOMException("The operation timed out", "TimeoutError");
+    });
+    // recoverViaReconciliation checks the lookback window against the real
+    // wall clock (Date.now()), not the injected `now()` fixture, so the
+    // candidate's created_at must be recent in real time.
+    const recentStatuses = vi.fn(async () => [
+      {
+        id: "status-recovered",
+        url: "https://mastodon.social/@spore/status-recovered",
+        uri: "https://mastodon.social/@spore/status-recovered",
+        content: "<p>Spore makes the first grow calm.</p>",
+        created_at: new Date().toISOString(),
+        account: {
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        },
+      },
+    ]);
+    const test = harness({ postStatus, recentStatuses });
+    await expect(run(test)).resolves.toMatchObject({
+      response: {
+        publication: {
+          statusId: "status-recovered",
+          recoveredViaReconciliation: true,
+        },
+      },
+    });
+  });
+
+  it("fails closed as outcome-unknown when a timeout cannot be reconciled", async () => {
+    const postStatus = vi.fn(async () => {
+      throw new DOMException("The operation timed out", "TimeoutError");
+    });
+    const recentStatuses = vi.fn(async () => []);
+    const test = harness({ postStatus, recentStatuses });
+    await expect(run(test)).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof ExternalActionExecutionError &&
+        error.code === "social_publication_outcome_unknown" &&
+        error.outcomeUnknown &&
+        !error.retryable,
+    );
+  });
+
+  it("never retries blindly when a network error is also inconclusive on reconciliation", async () => {
+    const postStatus = vi.fn(async () => {
+      throw new MastodonError("connection reset", "network", true, null);
+    });
+    const recentStatuses = vi.fn(async () => []);
+    const test = harness({ postStatus, recentStatuses });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_outcome_unknown",
+      outcomeUnknown: true,
+    });
+    expect(recentStatuses).toHaveBeenCalledOnce();
+  });
+
+  it("maps a non-retryable provider rejection (4xx) straight through", async () => {
+    const postStatus = vi.fn(async () => {
+      throw new MastodonError("forbidden", "authorization_scope", false, 403);
+    });
+    const test = harness({ postStatus });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "mastodon_authorization_scope",
+      retryable: false,
+      outcomeUnknown: false,
+    });
+  });
+
+  it("maps a provider rate limit (429) to a retryable error", async () => {
+    const postStatus = vi.fn(async () => {
+      throw new MastodonError("slow down", "rate_limit", true, 429);
+    });
+    const test = harness({ postStatus });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "mastodon_rate_limit",
+      retryable: true,
+      outcomeUnknown: false,
+    });
+  });
+
+  it("never leaks the resolved secret into thrown errors or recorded evidence", async () => {
+    const postStatus = vi.fn(async () => {
+      throw new MastodonError(
+        `request failed with token ${secretToken}`,
+        "authorization_scope",
+        false,
+        401,
+      );
+    });
+    const test = harness({ postStatus });
+    let caught: unknown;
+    try {
+      await run(test);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ExternalActionExecutionError);
+    expect(JSON.stringify(caught)).not.toContain(secretToken);
+    expect((caught as Error).message).toContain(secretToken);
+    expect(
+      test.recorded.every(
+        (entry) => !JSON.stringify(entry).includes(secretToken),
+      ),
+    ).toBe(true);
+  });
+});

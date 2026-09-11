@@ -1,0 +1,377 @@
+import { describe, expect, it, vi } from "vitest";
+import type {
+  ExternalAction,
+  IntegrationConnection,
+} from "@lantern/company-model";
+import {
+  ApplicationConfigurationSchema,
+  SocialExportPackageRevisionSchema,
+  mastodonAccountIdentity,
+  mastodonAccountsReadScope,
+  mastodonPublicationCapability,
+  mastodonProvider,
+  mastodonStatusesReadScope,
+  mastodonStatusesWriteScope,
+  type OperatorApplication,
+} from "@lantern/contracts";
+import type {
+  ApplicationStore,
+  AssetApprovalStore,
+  IntegrationConnectionStore,
+  SocialExportStore,
+} from "@lantern/db";
+import {
+  IntegrationConnectionNotFoundError,
+  IntegrationConnectionStateError,
+} from "@lantern/db";
+import type { ExternalActionCommandStore } from "../src/operator-command-service.js";
+import { OperatorCommandService } from "../src/operator-command-service.js";
+
+const companyId = "11111111-1111-4111-8111-111111111111";
+const applicationId = "22222222-2222-4222-8222-222222222222";
+const connectionId = "33333333-3333-4333-8333-333333333333";
+const packageId = "44444444-4444-4444-8444-444444444444";
+const campaignId = "55555555-5555-4555-8555-555555555555";
+const deliverableId = "66666666-6666-4666-8666-666666666666";
+const evidenceId = "77777777-7777-4777-8777-777777777777";
+const accountIdentity = mastodonAccountIdentity("mastodon.social", "42");
+
+const configuration = ApplicationConfigurationSchema.parse({
+  productSummary: "Private journal",
+  platforms: ["android"],
+  packageIdentifiers: {
+    iosBundleId: null,
+    androidPackageName: "com.example.spore",
+  },
+  stores: {
+    appleAppId: null,
+    googlePlayPackage: "com.example.spore",
+    googlePlayOpenTestingTrack: "beta",
+  },
+  releaseArtifacts: { allowedDownloadHosts: ["ci.example"] },
+});
+
+function buildApplication(
+  overrides: Partial<OperatorApplication["controls"]> = {},
+): OperatorApplication {
+  return {
+    id: applicationId,
+    slug: "spore",
+    name: "Spore",
+    status: "active",
+    defaultMonthlyBudgetMicros: "1000000",
+    timezone: "UTC",
+    createdAt: "2026-09-10T00:00:00.000Z",
+    updatedAt: "2026-09-10T00:00:00.000Z",
+    controls: {
+      modelActionsEnabled: true,
+      externalActionsEnabled: true,
+      publishingEnabled: true,
+      ...overrides,
+    },
+    configuration,
+  };
+}
+
+const revision = SocialExportPackageRevisionSchema.parse({
+  packageId,
+  applicationId,
+  revision: 1,
+  sha256: "a".repeat(64),
+  campaignId,
+  campaignRevision: 1,
+  deliverableId,
+  deliverableRevision: 1,
+  constraintPack: {
+    key: "mastodon_post",
+    revision: 1,
+    platform: "mastodon",
+    placement: "status",
+  },
+  accountRef: "spore-mastodon-main",
+  locale: "en-US",
+  copy: "Spore makes the first grow calm.",
+  thread: [],
+  media: [],
+  destination: null,
+  scheduledAt: null,
+  checklist: [],
+  sourceEvidenceIds: [evidenceId],
+  createdBy: "operator",
+  createdAt: "2026-09-09T12:00:00.000Z",
+});
+
+function buildConnection(
+  overrides: Partial<IntegrationConnection> = {},
+): IntegrationConnection {
+  return {
+    id: connectionId,
+    type: "integration_connection",
+    schemaVersion: "1.0.0",
+    companyId,
+    applicationId,
+    createdAt: "2026-09-09T12:00:00.000Z",
+    createdBy: { kind: "human", id: "operator" },
+    traceId: "88888888-8888-4888-8888-888888888888",
+    causationId: null,
+    correlationId: null,
+    provenance: [],
+    scope: "application",
+    provider: mastodonProvider,
+    displayName: "Mastodon",
+    capabilities: [mastodonPublicationCapability],
+    secretRef: "MASTODON_ACCESS_TOKEN",
+    grantedScopes: [
+      mastodonAccountsReadScope,
+      mastodonStatusesReadScope,
+      mastodonStatusesWriteScope,
+    ],
+    accountIdentity,
+    manifestRevision: "mastodon@1.0.0",
+    enabled: true,
+    health: { status: "healthy", code: null, message: null, retryAt: null },
+    lastCheckedAt: "2026-09-09T12:00:00.000Z",
+    updatedAt: "2026-09-09T12:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function service(
+  options: {
+    application?: OperatorApplication | null;
+    connection?: IntegrationConnection | null;
+    existingActions?: readonly ExternalAction[];
+  } = {},
+) {
+  const application = options.application ?? buildApplication();
+  const connection =
+    options.connection === undefined ? buildConnection() : options.connection;
+  const existingActions = options.existingActions ?? [];
+
+  const propose = vi.fn(async (action: ExternalAction) => action);
+  const externalActions = {
+    propose,
+    list: vi.fn(async () => existingActions),
+  } as unknown as ExternalActionCommandStore;
+  const applications = {
+    list: vi.fn(async () => [application]),
+    companyId: vi.fn(async () => companyId),
+  } as unknown as ApplicationStore;
+  const connections = {
+    get: vi.fn(async () => connection),
+  } as unknown as IntegrationConnectionStore;
+  const packages = {
+    getRevision: vi.fn(async () => revision),
+  } as unknown as SocialExportStore;
+
+  return {
+    propose,
+    commands: new OperatorCommandService(
+      applications,
+      {} as AssetApprovalStore,
+      externalActions,
+      vi.fn(async () => undefined),
+      undefined, // memoryProjections
+      connections, // integrationConnections
+      undefined, // runControl
+      undefined, // schedules
+      undefined, // customerVoicePrivacy
+      undefined, // opportunityPlanning
+      undefined, // assetReviews
+      undefined, // campaigns
+      undefined, // payloadDrafts
+      undefined, // payloadPublications
+      undefined, // eveFleet
+      undefined, // productFeedback
+      undefined, // storeListings
+      undefined, // releaseArtifacts
+      packages, // socialExports
+      undefined, // lifecycleEngagementEvidence
+      undefined, // deliveryGateEvidence
+      undefined, // supportEvents
+    ),
+  };
+}
+
+describe("Social publication propose command", () => {
+  it("stages a pending-approval risk-class-2 action bound to the pinned revision", async () => {
+    const test = service();
+    await expect(
+      test.commands.proposeSocialPublication(
+        applicationId,
+        {
+          connectionId,
+          packageId,
+          revision: 1,
+          requestId: "propose-request-1",
+        },
+        "operator",
+      ),
+    ).resolves.toMatchObject({
+      capability: mastodonPublicationCapability,
+      riskClass: 2,
+      status: "pending_approval",
+      request: {
+        connectionId,
+        accountIdentity,
+        packageId,
+        revisionSha256: revision.sha256,
+      },
+    });
+    expect(test.propose).toHaveBeenCalledOnce();
+    expect(test.propose.mock.calls[0]![0]).toMatchObject({
+      idempotencyKey: `social-publication:${connectionId}:propose-request-1`,
+      requestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+  });
+
+  it("generates a stable idempotency key for a repeated requestId", async () => {
+    const first = await service().commands.proposeSocialPublication(
+      applicationId,
+      { connectionId, packageId, revision: 1, requestId: "stable-request-1" },
+      "operator",
+    );
+    const second = await service().commands.proposeSocialPublication(
+      applicationId,
+      { connectionId, packageId, revision: 1, requestId: "stable-request-1" },
+      "operator",
+    );
+    expect(first.idempotencyKey).toBe(second.idempotencyKey);
+    expect(first.requestSha256).toBe(second.requestSha256);
+  });
+
+  it("refuses a missing connection", async () => {
+    const test = service({ connection: null });
+    await expect(
+      test.commands.proposeSocialPublication(
+        applicationId,
+        {
+          connectionId,
+          packageId,
+          revision: 1,
+          requestId: "missing-connection-1",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(IntegrationConnectionNotFoundError);
+    expect(test.propose).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["wrong provider", { provider: "x" }],
+    ["portfolio-scoped connection", { scope: "portfolio" as const }],
+    [
+      "connection bound to a different application",
+      { applicationId: "99999999-9999-4999-8999-999999999999" },
+    ],
+    [
+      "connection owned by a different company",
+      { companyId: "99999999-9999-4999-8999-999999999999" },
+    ],
+    ["disabled connection", { enabled: false }],
+    [
+      "unhealthy connection",
+      {
+        health: {
+          status: "expired" as const,
+          code: null,
+          message: null,
+          retryAt: null,
+        },
+      },
+    ],
+    ["connection missing its secret reference", { secretRef: null }],
+    ["connection missing the publication capability", { capabilities: [] }],
+    [
+      "connection missing a required granted scope",
+      { grantedScopes: [mastodonAccountsReadScope] },
+    ],
+  ])("refuses %s", async (_label, override) => {
+    const test = service({ connection: buildConnection(override) });
+    await expect(
+      test.commands.proposeSocialPublication(
+        applicationId,
+        {
+          connectionId,
+          packageId,
+          revision: 1,
+          requestId: "refused-request-1",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(IntegrationConnectionStateError);
+    expect(test.propose).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["application not active", { status: "paused" as const }],
+    [
+      "external actions kill switch off",
+      { controls: { externalActionsEnabled: false } },
+    ],
+    ["publishing disabled", { controls: { publishingEnabled: false } }],
+  ] as const)("refuses when %s", async (_label, override) => {
+    const application = {
+      ...buildApplication(),
+      ...override,
+      controls: {
+        ...buildApplication().controls,
+        ...(override as { controls?: object }).controls,
+      },
+    } as OperatorApplication;
+    const test = service({ application });
+    await expect(
+      test.commands.proposeSocialPublication(
+        applicationId,
+        {
+          connectionId,
+          packageId,
+          revision: 1,
+          requestId: "kill-switch-request",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(IntegrationConnectionStateError);
+    expect(test.propose).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the frequency policy denies (rate limit)", async () => {
+    const now = new Date().toISOString();
+    const succeededAction = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: now,
+      createdBy: { kind: "human", id: "operator" },
+      traceId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      runId: null,
+      capability: mastodonPublicationCapability,
+      riskClass: 2,
+      status: "succeeded" as const,
+      request: { connectionId },
+      requestSha256: "b".repeat(64),
+      idempotencyKey: `social-publication:${connectionId}:already-published`,
+      approvalId: null,
+      providerReference: "mastodon.social:status-1",
+    } satisfies ExternalAction;
+    const test = service({ existingActions: [succeededAction] });
+    await expect(
+      test.commands.proposeSocialPublication(
+        applicationId,
+        {
+          connectionId,
+          packageId,
+          revision: 1,
+          requestId: "rate-limited-request",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(/frequency policy/i);
+    expect(test.propose).not.toHaveBeenCalled();
+  });
+});

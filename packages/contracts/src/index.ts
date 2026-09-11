@@ -29,6 +29,7 @@ export * from "./release-readiness.js";
 export * from "./search-console.js";
 export * from "./schedules.js";
 export * from "./social-exports.js";
+export * from "./social-publisher.js";
 export * from "./store-reports.js";
 export * from "./store-listings.js";
 export * from "./support-events.js";
