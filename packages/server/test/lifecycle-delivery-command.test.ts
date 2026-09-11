@@ -28,6 +28,17 @@ function journey(): LifecycleJourneyDraft {
     revision: 1,
     purpose: "onboarding",
     channel: "email",
+    audience: {
+      segmentKey: "eligible-users",
+      segmentRevision: 1,
+      criteriaSha256: "b".repeat(64),
+    },
+    consentPolicy: {
+      purposeKey: "product-growth",
+      legalBasis: "explicit_consent",
+      policyVersion: "1",
+      policySha256: "c".repeat(64),
+    },
     localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
     frequencyCap: { max: 3, windowHours: 168 },
     suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"],
@@ -48,9 +59,10 @@ function audienceContent() {
     connectionId,
     journey: journey(),
     dryRun: {
-      providerSnapshotId: "snapshot-1",
+      providerSnapshotId: "e".repeat(64),
       observedAt: "2026-09-11T00:00:00.000Z",
       sourceSha256: "a".repeat(64),
+      selectionPolicySha256: "f".repeat(64),
       totalCandidates: 100,
       selected: 60,
       excluded: {

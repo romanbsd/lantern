@@ -24,6 +24,17 @@ function journey() {
     revision: 1,
     purpose: "onboarding" as const,
     channel: "email" as const,
+    audience: {
+      segmentKey: "eligible-users",
+      segmentRevision: 1,
+      criteriaSha256: "b".repeat(64),
+    },
+    consentPolicy: {
+      purposeKey: "product-growth",
+      legalBasis: "explicit_consent" as const,
+      policyVersion: "1",
+      policySha256: "c".repeat(64),
+    },
     localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
     frequencyCap: { max: 3, windowHours: 168 },
     suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
