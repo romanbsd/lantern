@@ -559,14 +559,24 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         error instanceof Error &&
         (error.name === "AbortError" || error.name === "TimeoutError")
       ) {
-        const message = input.signal.aborted
-          ? "Dittofeed request was cancelled"
-          : "Dittofeed request timed out with an unknown provider outcome";
+        if (input.signal.aborted) {
+          throw new DittofeedApiError(
+            "Dittofeed request was cancelled",
+            "timeout",
+            false,
+            false,
+            undefined,
+            { cause: error },
+          );
+        }
+        const mutating = method !== "GET";
         throw new DittofeedApiError(
-          message,
+          mutating
+            ? "Dittofeed request timed out with an unknown provider outcome"
+            : "Dittofeed read request timed out",
           "timeout",
-          false,
-          !input.signal.aborted,
+          !mutating,
+          mutating,
           undefined,
           { cause: error },
         );

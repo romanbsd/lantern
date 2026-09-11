@@ -223,7 +223,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     });
   });
 
-  it("marks a timeout after dispatch as an unknown provider outcome", async () => {
+  it("classifies read and write timeouts by their side-effect risk", async () => {
     const hangingFetch = (async (
       _input: string | URL | Request,
       init?: RequestInit,
@@ -233,9 +233,9 @@ describe("DittofeedLifecycleDeliveryClient", () => {
           reject(new DOMException("Aborted", "AbortError")),
         );
       })) as typeof fetch;
-    const client = new DittofeedLifecycleDeliveryClient(10, hangingFetch);
+    // A read that times out is safe to retry.
     await expect(
-      client.createJourney({
+      new DittofeedLifecycleDeliveryClient(10, hangingFetch).createJourney({
         request: actionRequest(),
         credential,
         idempotencyKey: "idem-1",
@@ -243,8 +243,35 @@ describe("DittofeedLifecycleDeliveryClient", () => {
       }),
     ).rejects.toMatchObject({
       kind: "timeout",
-      outcomeUnknown: true,
+      retryable: true,
+      outcomeUnknown: false,
+    });
+
+    // A write that times out after dispatch is ambiguous.
+    const writeTimeout = fakeFetch((call) =>
+      call.url.includes("/by-external-id/")
+        ? jsonResponse(journeyLookup())
+        : new Promise<Response>((_resolve, reject) => {
+            setTimeout(
+              () => reject(new DOMException("Aborted", "AbortError")),
+              5,
+            );
+          }),
+    );
+    await expect(
+      new DittofeedLifecycleDeliveryClient(
+        10,
+        writeTimeout.fetch,
+      ).updateJourney({
+        request: actionRequest({ kind: "update_journey" }),
+        credential,
+        idempotencyKey: "idem-1",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({
+      kind: "timeout",
       retryable: false,
+      outcomeUnknown: true,
     });
   });
 

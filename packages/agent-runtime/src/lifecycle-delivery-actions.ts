@@ -410,8 +410,8 @@ export function createLifecycleDeliveryObservationActionAdapter(dependencies: {
         throw new ExternalActionExecutionError(
           "Lantern read the provider observation but could not persist it",
           "lifecycle_delivery_observation_persistence_failed",
-          false,
           true,
+          false,
           { cause: error },
         );
       }
@@ -507,6 +507,7 @@ export function registerLifecycleDeliveryActionAdapter(
       loadSecret,
       port,
     }),
+    { retryAfterExpiredLease: true },
   );
 }
 
@@ -553,7 +554,7 @@ async function persistObservationEvidence(
   const contentSha256 = canonicalSha256(content);
   const evidence = parseCompanyDefinition<Evidence>("Evidence", {
     id: deterministicUuid(
-      `lifecycle-delivery-observation:${input.actionId}:${input.observation.providerSnapshotId}`,
+      `lifecycle-delivery-observation:${input.actionId}:${input.observation.providerSnapshotId}:${contentSha256}`,
     ),
     type: "evidence",
     schemaVersion: "1.0.0",
