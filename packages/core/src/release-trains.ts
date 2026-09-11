@@ -538,6 +538,12 @@ export type ReleaseTrainRecordedObservation = {
   providerState: ReleaseTrainProviderState;
   /** Attested at ingestion; only attested observations can prove a state. */
   attested: boolean;
+  /**
+   * Immutable record this observation cited, or null for an operator claim. A
+   * caller that acts on this decision must re-derive it from that record, so
+   * the citation travels with the decision instead of being looked up again.
+   */
+  evidenceId: string | null;
 };
 
 export type ReleaseTrainReconciliationInput = {
@@ -568,7 +574,15 @@ export type ReleaseTrainReconciliationInput = {
  */
 export function evaluateReleaseTrainReconciliation(
   input: ReleaseTrainReconciliationInput,
-): { reconciled: boolean; issues: ReleaseTrainIssue[] } {
+): {
+  reconciled: boolean;
+  issues: ReleaseTrainIssue[];
+  /**
+   * The observation the decision rests on, so callers can re-derive the
+   * authoritative record it cites before acting. Null when nothing reconciled.
+   */
+  observation: ReleaseTrainRecordedObservation | null;
+} {
   const { intent, observations } = input;
   const requiredStageKey = input.requiredStageKey;
   const requiredStates: readonly ReleaseTrainProviderState[] =
@@ -579,6 +593,7 @@ export function evaluateReleaseTrainReconciliation(
   if (observations.length === 0) {
     return {
       reconciled: false,
+      observation: null,
       issues: [
         issue(
           "reconciliation_missing",
@@ -603,6 +618,7 @@ export function evaluateReleaseTrainReconciliation(
   if (fresh.length === 0) {
     return {
       reconciled: false,
+      observation: null,
       issues: [
         issue(
           "reconciliation_stale",
@@ -621,6 +637,7 @@ export function evaluateReleaseTrainReconciliation(
   if (afterTransition.length === 0) {
     return {
       reconciled: false,
+      observation: null,
       issues: [
         issue(
           "reconciliation_precedes_transition",
@@ -647,6 +664,7 @@ export function evaluateReleaseTrainReconciliation(
   if (latestStageMatch === undefined) {
     return {
       reconciled: false,
+      observation: null,
       issues: [
         issue(
           "reconciliation_stage_mismatch",
@@ -658,6 +676,7 @@ export function evaluateReleaseTrainReconciliation(
   if (!latestStageMatch.observation.attested) {
     return {
       reconciled: false,
+      observation: null,
       issues: [
         issue(
           "reconciliation_unattested",
@@ -669,6 +688,7 @@ export function evaluateReleaseTrainReconciliation(
   if (!requiredStates.includes(latestStageMatch.observation.providerState)) {
     return {
       reconciled: false,
+      observation: null,
       issues: [
         issue(
           "reconciliation_provider_state",
@@ -677,7 +697,11 @@ export function evaluateReleaseTrainReconciliation(
       ],
     };
   }
-  return { reconciled: true, issues: [] };
+  return {
+    reconciled: true,
+    issues: [],
+    observation: latestStageMatch.observation,
+  };
 }
 
 /** When the train last entered `state`, according to its transition lineage. */

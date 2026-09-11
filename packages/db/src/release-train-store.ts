@@ -147,7 +147,26 @@ export type ReleaseTrainCommandStoreInput = {
   rollbackApproval: ReleaseTrainRollbackApproval | null;
   /** No-op evaluations record the decision without rewriting state. */
   recordTransition: boolean;
+  /**
+   * Set when a consequential transition rests on a cited provider record. The
+   * store re-reads that record in this transaction and fails closed if a later
+   * poll of the same release superseded it.
+   */
+  providerEvidenceGuard: ReleaseTrainProviderEvidenceGuard | null;
   actorId: string;
+};
+
+/**
+ * The release record a decision was derived from. The store re-reads the
+ * newest record for the same release — identified from the cited record's own
+ * content — inside the write transaction, so a provider poll that landed
+ * between the decision and the commit cannot be overridden by it.
+ */
+export type ReleaseTrainProviderEvidenceGuard = {
+  /** Evidence source whose records describe the release. */
+  source: string;
+  /** The record the decision cited; it must still be the newest of its release. */
+  evidenceId: string;
 };
 
 export type ReleaseTrainObservationStoreInput = {
@@ -172,6 +191,12 @@ export type ReleaseTrainObservationStoreInput = {
   pauseReason: ReleaseTrainPauseReason | null;
   /** Whether the observation produced lineage-worthy change. */
   transition: boolean;
+  /**
+   * Set when the recorded transition rests on a cited provider record. The
+   * store re-reads that record in this transaction and fails closed if a later
+   * poll of the same release superseded it.
+   */
+  providerEvidenceGuard: ReleaseTrainProviderEvidenceGuard | null;
   reason: string | null;
   issues: readonly { code: ReleaseTrainIssueCode; message: string }[];
   actorId: string;
@@ -312,7 +337,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
     const requestSha256 = canonicalSha256({ applicationId, ...request });
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
-      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`release-train:${applicationId}:${request.requestId}`}, 0))`;
+      await lockReleaseTrainRequest(tx, applicationId, request.requestId);
       const replayed = await replayMutation(
         tx,
         applicationId,
@@ -502,6 +527,10 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
   ): Promise<ReleaseTrainCommandResult> {
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
+      // The ledger is unique per application, not per train, so the request ID
+      // is the lock that makes the replay check exclusive. It is taken first so
+      // every path acquires request before train and cannot deadlock.
+      await lockReleaseTrainRequest(tx, input.applicationId, input.requestId);
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`release-train:${input.applicationId}:${input.trainId}`}, 0))`;
       const replayed = await replayMutation(
         tx,
@@ -546,6 +575,16 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
           tx,
           input.applicationId,
           input.rollbackApproval,
+        );
+      }
+      // A consequential transition decided from provider evidence re-reads the
+      // record it cited here, in the transaction that makes it durable.
+      if (input.providerEvidenceGuard !== null) {
+        await assertReleaseTrainProviderEvidenceCurrent(
+          tx,
+          input.applicationId,
+          current.artifact_id,
+          input.providerEvidenceGuard,
         );
       }
       if (input.recordTransition) {
@@ -652,6 +691,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
   ): Promise<ReleaseTrainObservationResult> {
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
+      await lockReleaseTrainRequest(tx, input.applicationId, input.requestId);
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`release-train:${input.applicationId}:${input.trainId}`}, 0))`;
       const replayed = await replayMutation(
         tx,
@@ -684,6 +724,17 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
       if (duplicate[0]) {
         throw new ReleaseTrainConflictError(
           "Observation ID was already recorded for this application",
+        );
+      }
+      // A stage advance decided from provider evidence re-reads the record it
+      // cited here, so a poll that landed after the decision cannot be
+      // overridden by the attestation the decision was computed from.
+      if (input.providerEvidenceGuard !== null) {
+        await assertReleaseTrainProviderEvidenceCurrent(
+          tx,
+          input.applicationId,
+          current.artifact_id,
+          input.providerEvidenceGuard,
         );
       }
 
@@ -805,6 +856,24 @@ async function replayMutation(
     trainId: mutation.train_id,
     result: result as { train: ReleaseTrain; eligibility?: unknown },
   };
+}
+
+/**
+ * Serialises every mutation that competes for one request ID. The mutation
+ * ledger is unique per application rather than per train, so two commands that
+ * reuse an ID for different trains must still queue behind each other instead
+ * of racing to insert the same key.
+ */
+async function lockReleaseTrainRequest(
+  tx: Sql,
+  applicationId: string,
+  requestId: string,
+): Promise<void> {
+  await tx`
+    SELECT pg_advisory_xact_lock(
+      hashtextextended(${`release-train-request:${applicationId}:${requestId}`}, 0)
+    )
+  `;
 }
 
 async function requireTrainForUpdate(
@@ -956,6 +1025,61 @@ async function assertReleaseTrainEligibilityCurrent(
       "eligibility_lost",
       "Release train is no longer eligible to roll out",
       evaluation.issues,
+    );
+  }
+}
+
+/**
+ * Re-reads the provider record a decision cited inside the transition's own
+ * transaction. The record must describe the artifact the train pinned, and the
+ * newest unexpired record for that release object — the identity read from the
+ * record itself, never from the caller — must still be the cited one. A
+ * citation that names no such record, or that a later provider poll superseded
+ * with a rejection or an absence, fails closed instead of transitioning the
+ * train on evidence that no longer holds.
+ */
+async function assertReleaseTrainProviderEvidenceCurrent(
+  tx: Sql,
+  applicationId: string,
+  artifactId: string,
+  guard: ReleaseTrainProviderEvidenceGuard,
+): Promise<void> {
+  const cited = await tx<Array<{ id: string }>>`
+    SELECT id FROM evidence_records
+     WHERE application_id = ${applicationId}
+       AND id = ${guard.evidenceId}
+       AND source = ${guard.source}
+       AND content ->> 'artifactId' = ${artifactId}
+     LIMIT 1
+  `;
+  if (!cited[0]) {
+    throw new ReleaseTrainPolicyError(
+      "provider_evidence_missing",
+      "Cited provider record is not a record of this train's release",
+    );
+  }
+  const rows = await tx<Array<{ id: string }>>`
+    WITH release AS (
+      SELECT content ->> 'track' AS track,
+             content ->> 'versionCode' AS version_code
+        FROM evidence_records
+       WHERE application_id = ${applicationId} AND id = ${guard.evidenceId}
+    )
+    SELECT e.id
+      FROM evidence_records e, release
+     WHERE e.application_id = ${applicationId}
+       AND e.source = ${guard.source}
+       AND e.content ->> 'artifactId' = ${artifactId}
+       AND e.content ->> 'track' = release.track
+       AND e.content ->> 'versionCode' = release.version_code
+       AND (e.expires_at IS NULL OR e.expires_at > clock_timestamp())
+     ORDER BY e.observed_at DESC, e.id DESC
+     LIMIT 1
+  `;
+  if (rows[0]?.id !== guard.evidenceId) {
+    throw new ReleaseTrainPolicyError(
+      "provider_evidence_superseded",
+      "Cited provider record is no longer the newest observation of its release",
     );
   }
 }

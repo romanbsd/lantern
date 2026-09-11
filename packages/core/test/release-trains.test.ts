@@ -866,6 +866,7 @@ describe("release train reconciliation", () => {
       stageKey: "production",
       providerState: "reconciled" as const,
       attested: true,
+      evidenceId: "evidence-lifecycle-1",
     },
   ];
 
@@ -879,7 +880,11 @@ describe("release train reconciliation", () => {
         notBefore: phaseStartedAt,
         now,
       }),
-    ).toEqual({ reconciled: true, issues: [] });
+    ).toEqual({
+      reconciled: true,
+      issues: [],
+      observation: observations[0],
+    });
   });
 
   it("refuses to reconcile from an unattested claim", () => {
@@ -991,16 +996,20 @@ describe("release train reconciliation", () => {
   });
 
   it("accepts the configured reverted state for finish_rollback", () => {
+    const reverted = {
+      ...observations[0]!,
+      providerState: "not_applied" as const,
+    };
     expect(
       evaluateReleaseTrainReconciliation({
         action: "finish_rollback",
         requiredStageKey: "production",
         intent: intent(),
-        observations: [{ ...observations[0]!, providerState: "not_applied" }],
+        observations: [reverted],
         notBefore: phaseStartedAt,
         now,
       }),
-    ).toEqual({ reconciled: true, issues: [] });
+    ).toEqual({ reconciled: true, issues: [], observation: reverted });
   });
 
   it("refuses to call a still-published release rolled back", () => {
@@ -1019,22 +1028,21 @@ describe("release train reconciliation", () => {
   });
 
   it("requires the rollback proof on the stage being reverted", () => {
+    const reverted = {
+      ...observations[0]!,
+      stageKey: "internal",
+      providerState: "not_applied" as const,
+    };
     expect(
       evaluateReleaseTrainReconciliation({
         action: "finish_rollback",
         requiredStageKey: "internal",
         intent: intent(),
-        observations: [
-          {
-            ...observations[0]!,
-            stageKey: "internal",
-            providerState: "not_applied",
-          },
-        ],
+        observations: [reverted],
         notBefore: phaseStartedAt,
         now,
       }),
-    ).toEqual({ reconciled: true, issues: [] });
+    ).toEqual({ reconciled: true, issues: [], observation: reverted });
 
     const wrongStage = evaluateReleaseTrainReconciliation({
       action: "finish_rollback",
