@@ -69,7 +69,10 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
   evidence: Pick<PostgresEvidenceStore, "record" | "get">;
   lifecycleDelivery: Pick<
     LifecycleDeliveryStore,
-    "latestRevision" | "recordObservation" | "actionClaimExists"
+    | "latestRevision"
+    | "recordObservation"
+    | "recordRevision"
+    | "actionClaimExists"
   >;
   loadSecret(reference: string): string;
   port: LifecycleDeliveryPort;
@@ -213,6 +216,43 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
           );
         }
         throw error;
+      }
+
+      // A journey revision becomes authoritative only after the provider
+      // confirms the create, so a failed create stays retryable.
+      if (request.command.kind === "create_journey") {
+        const audienceEvidenceId = request.audienceEvidenceId;
+        if (!audienceEvidenceId) {
+          throw permanent(
+            "invalid_lifecycle_delivery_request",
+            "Journey create requires audience evidence",
+          );
+        }
+        try {
+          await dependencies.lifecycleDelivery.recordRevision({
+            applicationId: action.applicationId,
+            connectionId: request.connectionId,
+            journeyKey: request.journey.journeyKey,
+            revision: request.journey.revision,
+            selectionPolicySha256: request.selectionPolicySha256,
+            audienceEvidenceId,
+            journey: request.journey,
+            requestId: `lifecycle-revision:${request.connectionId}:${request.journey.journeyKey}:${String(request.journey.revision)}`,
+            requestSha256: canonicalSha256({
+              journey: request.journey,
+              selectionPolicySha256: request.selectionPolicySha256,
+            }),
+            createdBy: action.createdBy.id,
+          });
+        } catch (error) {
+          throw new ExternalActionExecutionError(
+            "Dittofeed created the journey but Lantern could not record its revision",
+            "lifecycle_delivery_revision_persistence_failed",
+            true,
+            false,
+            { cause: error },
+          );
+        }
       }
 
       if (outcome.observation) {
@@ -486,6 +526,17 @@ export function createLifecycleDeliveryObservationActionAdapter(dependencies: {
         );
       }
 
+      // Aggregates can lag delivery; retain the no-data evidence but retry
+      // within the runtime's bounded attempt budget before giving up.
+      if (observation.status === "no_data") {
+        throw new ExternalActionExecutionError(
+          "Delivery aggregates are not yet available",
+          "lifecycle_delivery_observation_pending",
+          true,
+          false,
+        );
+      }
+
       return {
         response: {
           provider: lifecycleDeliveryProvider,
@@ -668,6 +719,9 @@ async function requireCurrentRevision(
   applicationId: string,
   request: LifecycleDeliveryActionRequest,
 ): Promise<void> {
+  // The create action establishes the revision; every other command must match
+  // an already-established revision.
+  if (request.command.kind === "create_journey") return;
   const latest = await store.latestRevision(
     applicationId,
     request.connectionId,

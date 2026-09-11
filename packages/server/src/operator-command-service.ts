@@ -3085,35 +3085,10 @@ export class OperatorCommandService {
     ) {
       const request = approvedRequest;
       const store = lifecycleDeliveryStore;
-      const recordsRevision =
-        existing.capability === lifecycleDeliveryCapability;
-      // The revision (approval) or claim release (rejection) commits in the same
-      // transaction as the resolution so external state can never diverge.
+      // A rejected command frees its claim in the same transaction as the
+      // resolution; approved revisions are established only after the provider
+      // mutation succeeds.
       onResolved = async (transaction, resolved, status) => {
-        if (status === "approved" && recordsRevision) {
-          const audienceEvidenceId = request.audienceEvidenceId;
-          if (!audienceEvidenceId) {
-            throw new Error(
-              "Lifecycle delivery revision requires audience evidence",
-            );
-          }
-          await store.recordRevisionInTransaction(transaction, {
-            applicationId,
-            connectionId: request.connectionId,
-            journeyKey: request.journey.journeyKey,
-            revision: request.journey.revision,
-            selectionPolicySha256: request.selectionPolicySha256,
-            audienceEvidenceId,
-            journey: request.journey,
-            requestId: `lifecycle-revision:${request.connectionId}:${request.journey.journeyKey}:${String(request.journey.revision)}`,
-            requestSha256: canonicalSha256({
-              journey: request.journey,
-              selectionPolicySha256: request.selectionPolicySha256,
-            }),
-            createdBy: actorId,
-          });
-          return;
-        }
         if (status === "approved") return;
         await store.releaseCommandInTransaction(transaction, {
           applicationId,

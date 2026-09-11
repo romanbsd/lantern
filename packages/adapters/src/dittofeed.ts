@@ -191,25 +191,18 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     private readonly logger?: LanternLogger,
   ) {}
 
-  /** Validates the credential with an authenticated read; 404 means it works. */
+  /** Validates the credential with an authenticated read of a known resource. */
   async verify(
     credential: DittofeedCredential,
     signal: AbortSignal,
   ): Promise<void> {
-    try {
-      await this.request(
-        credential,
-        "GET",
-        "/api/v1/journeys/by-external-id/lantern-health-check",
-        undefined,
-        { signal },
-      );
-    } catch (error) {
-      if (error instanceof DittofeedApiError && error.kind === "not_found") {
-        return;
-      }
-      throw error;
-    }
+    await this.request(
+      credential,
+      "GET",
+      "/api/v1/journeys?limit=1",
+      undefined,
+      { signal },
+    );
   }
 
   async createJourney(

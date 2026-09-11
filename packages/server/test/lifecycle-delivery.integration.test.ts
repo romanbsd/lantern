@@ -230,7 +230,8 @@ if (!databaseUrl) {
     expect(first.capability).toBe("lifecycle.delivery");
     expect(second.id).toBe(first.id);
 
-    // The revision is only recorded once the operator approves the action.
+    // Approval does not establish the revision; only a successful provider
+    // create does that, so no authoritative revision exists yet.
     await commands.resolveExternalAction(
       applicationId,
       first.id,
@@ -242,7 +243,7 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId}
          AND connection_id = ${connectionId}
     `;
-    expect(revisions).toHaveLength(1);
+    expect(revisions).toHaveLength(0);
   });
 
   it("rejects duplicate and conflicting delivery commands", async () => {
@@ -269,6 +270,19 @@ if (!databaseUrl) {
       { status: "approved" },
       "operator-1",
     );
+    // Simulate the successful provider create that establishes the revision.
+    await new PostgresLifecycleDeliveryStore(sql).recordRevision({
+      applicationId,
+      connectionId,
+      journeyKey: "retention-week-1",
+      revision: 1,
+      selectionPolicySha256: "c".repeat(64),
+      audienceEvidenceId: evidenceId,
+      journey: journeyDraft,
+      requestId: `lifecycle-revision:${connectionId}:retention-week-1:1`,
+      requestSha256: "d".repeat(64),
+      createdBy: "operator-1",
+    });
 
     const testSend = {
       connectionId,
