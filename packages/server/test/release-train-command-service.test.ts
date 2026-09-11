@@ -742,6 +742,18 @@ function commands(
     replay?: readonly ReplayableCommand[];
     replayObservations?: readonly ReplayableObservation[];
     replayCreate?: ReleaseTrainCommandResult | null;
+    /**
+     * The action a racing request committed for the same key. The lookup does
+     * not see it — it was not committed yet — and the proposal then finds it,
+     * which is how the store reports a lost insert race.
+     */
+    racedProposal?: {
+      id: string;
+      approvalId: string;
+      request: unknown;
+      requestSha256: string;
+      idempotencyKey: string;
+    };
     artifact?: Record<string, unknown> | null;
     gate?: unknown;
   } = {},
@@ -798,6 +810,20 @@ function commands(
       list: async () => storedActions(),
       get: async () => null,
       propose: async (action: ExternalAction) => {
+        const raced = options.racedProposal;
+        if (
+          raced?.idempotencyKey === action.idempotencyKey &&
+          raced.requestSha256 === action.requestSha256
+        ) {
+          return {
+            applicationId,
+            companyId,
+            capability: action.capability,
+            status: "pending_approval",
+            providerReference: null,
+            ...raced,
+          } as unknown as ExternalAction;
+        }
         const existing = storedActions().find(
           (candidate) =>
             candidate.capability === action.capability &&
@@ -3254,6 +3280,43 @@ describe("release train rollback authorization", () => {
     expect(proposed).toHaveLength(1);
     expect(proposed[0]?.idempotencyKey).toBe(key);
     expect(result.actionId).toBe(proposed[0]?.id);
+  });
+
+  it("reports a mint that lost the insert race as a replay", async () => {
+    const { service, proposed, audit } = commands({
+      detail: pausedTrain(),
+      // Another request committed the key after this one's lookup missed it, so
+      // the store hands this call that winner's row instead of inserting.
+      racedProposal: {
+        id: "9f9f9f9f-9f9f-4f9f-8f9f-9f9f9f9f9f9f",
+        approvalId: "8e8e8e8e-8e8e-4e8e-8e8e-8e8e8e8e8e8e",
+        request: rollbackAuthorization(),
+        requestSha256: canonicalSha256(rollbackAuthorization()),
+        idempotencyKey: `release-train-rollback:${trainId}:${canonicalSha256(
+          authorizationRequest.requestId,
+        )}`,
+      },
+    });
+
+    const result = await service.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      authorizationRequest,
+      "operator-1",
+    );
+
+    expect(result.replayed).toBe(true);
+    expect(result.actionId).toBe("9f9f9f9f-9f9f-4f9f-8f9f-9f9f9f9f9f9f");
+    expect(result.approvalId).toBe("8e8e8e8e-8e8e-4e8e-8e8e-8e8e8e8e8e8e");
+    expect(proposed).toEqual([]);
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({
+          actionId: "9f9f9f9f-9f9f-4f9f-8f9f-9f9f9f9f9f9f",
+          replayed: true,
+        }),
+      }),
+    );
   });
 
   it("replays the recorded approval after the train moved to another stage", async () => {

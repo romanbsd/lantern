@@ -1305,6 +1305,9 @@ async function assertReleaseTrainProviderEvidenceCurrent(
     versionCode: record.version_code ?? "",
   };
   await lockReleaseObjectEvidence(tx, applicationId, release);
+  // A record the database's clock has not reached yet is not fresh, so it can
+  // never be cited; it must not supersede one that can, or a future timestamp
+  // would wedge the rollout until it arrived.
   const rows = await tx<Array<{ id: string; fresh: boolean }>>`
     SELECT e.id,
            e.observed_at <= clock_timestamp()
@@ -1317,6 +1320,7 @@ async function assertReleaseTrainProviderEvidenceCurrent(
        AND e.content ->> 'artifactId' = ${release.artifactId}
        AND e.content ->> 'track' = ${release.track}
        AND e.content ->> 'versionCode' = ${release.versionCode}
+       AND e.observed_at <= clock_timestamp()
        AND (e.expires_at IS NULL OR e.expires_at > clock_timestamp())
      ORDER BY e.observed_at DESC, e.id DESC
      LIMIT 1
@@ -1386,6 +1390,9 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
       versionCode: record.version_code ?? "",
     };
     await lockReleaseObjectEvidence(tx, applicationId, release);
+    // As with the provider record, a sample the database's clock has not
+    // reached yet is not fresh and cannot confirm a guardrail, so it is not
+    // allowed to supersede the sample that can.
     const rows = await tx<Array<{ id: string; fresh: boolean }>>`
       SELECT e.id,
              e.observed_at <= clock_timestamp()
@@ -1399,6 +1406,7 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
          AND e.content ->> 'track' = ${release.track}
          AND e.content ->> 'versionCode' = ${release.versionCode}
          AND e.content ->> 'metricKey' = ${guard.metricKey}
+         AND e.observed_at <= clock_timestamp()
          AND (e.expires_at IS NULL OR e.expires_at > clock_timestamp())
        ORDER BY e.observed_at DESC, e.id DESC
        LIMIT 1

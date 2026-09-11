@@ -443,4 +443,36 @@ if (!databaseUrl) {
     `;
     expect(rows.map((row) => row.idempotency_key)).toEqual([key]);
   });
+
+  it("reports one of two concurrent mints as the replay", async () => {
+    const trainId = await pausedTrain("rollback-authorization-create-6");
+    const requestId = "rollback-authorization-request-6";
+
+    const [first, second] = await Promise.all([
+      commands.requestReleaseTrainRollbackAuthorization(
+        applicationId,
+        trainId,
+        { requestId },
+        "operator-1",
+      ),
+      commands.requestReleaseTrainRollbackAuthorization(
+        applicationId,
+        trainId,
+        { requestId },
+        "operator-1",
+      ),
+    ]);
+
+    // Both requests are one logical operation: whichever loses the insert race
+    // gets the winner's approval back, and reports it as the replay it is.
+    expect(first.actionId).toBe(second.actionId);
+    expect(first.approvalId).toBe(second.approvalId);
+    expect([first.replayed, second.replayed].sort()).toEqual([false, true]);
+    const rows = await sql<{ count: string }[]>`
+      SELECT count(*)::text AS count FROM external_actions
+       WHERE application_id = ${applicationId}
+         AND idempotency_key = ${rollbackKey(trainId, requestId)}
+    `;
+    expect(rows[0]?.count).toBe("1");
+  });
 }

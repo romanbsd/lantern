@@ -1583,6 +1583,14 @@ if (!databaseUrl) {
         "2026-09-10T23:50:00.000Z",
         "2026-09-10T23:45:00.000Z",
       ],
+      // Newer than everything, but dated past the database's clock: it is not
+      // fresh enough to cite, so it must not win the lookup either.
+      [
+        "b4444444-4444-4444-8444-444444444444",
+        "rejected",
+        null,
+        secondsAhead(86_400),
+      ],
     ] as const;
     for (const [id, lifecycleState, expiresAt, observedAt] of rows) {
       const content = {
@@ -1716,6 +1724,11 @@ if (!databaseUrl) {
     return new Date(Date.now() - seconds * 1_000).toISOString();
   }
 
+  /** An instant `seconds` after this run, for a writer whose clock runs ahead. */
+  function secondsAhead(seconds: number): string {
+    return new Date(Date.now() + seconds * 1_000).toISOString();
+  }
+
   /** One provider lifecycle record for the release the guards below cite. */
   async function recordReleaseLifecycle(
     id: string,
@@ -1746,6 +1759,33 @@ if (!databaseUrl) {
   const lifecycleGuard = (evidenceId: string) => ({
     source: "google-play-mcp:release-lifecycle",
     evidenceId,
+  });
+
+  it("keeps a current provider record newest when a future-dated poll exists", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const currentId = "cc111111-1111-4111-8111-111111111111";
+    const futureId = "cc222222-2222-4222-8222-222222222222";
+    await recordReleaseLifecycle(currentId, "published", secondsAgo(300));
+    // A poller whose clock runs ahead files a record the database's clock has
+    // not reached. That record is not fresh, so it cannot stand in for current
+    // provider state, and it must not supersede the one that can.
+    await recordReleaseLifecycle(futureId, "rejected", secondsAhead(3_600));
+
+    const created = await newTrain(`train-guard-future-${randomUUID()}`);
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+
+    const completed = await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "complete",
+        toState: "completed",
+        providerEvidenceGuard: lifecycleGuard(currentId),
+        guardrailEvidenceGuards: [],
+      }),
+    );
+
+    expect(completed.train).toMatchObject({ state: "completed", revision: 3 });
   });
 
   it("refuses a command whose cited provider record a newer poll replaced", async () => {
@@ -2294,6 +2334,42 @@ if (!databaseUrl) {
       revision: 3,
       stageIndex: 0,
     });
+  });
+
+  it("keeps a current guardrail sample newest when a future-dated sample exists", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain(`train-sample-future-${randomUUID()}`);
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    const current = "ca555555-5555-4555-8555-555555555555";
+    const future = "ca666666-6666-4666-8666-666666666666";
+    await recordGuardrailSample(trainId, current, 0.999, secondsAgo(300));
+    // A capture whose clock runs ahead files a sample the database's clock has
+    // not reached. It is not fresh, so it cannot confirm the guardrail, and it
+    // must not supersede the sample that does.
+    await recordGuardrailSample(trainId, future, 0.9, secondsAhead(3_600));
+
+    const completed = await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 3,
+        operation: "complete",
+        toState: "completed",
+        stageIndex: 2,
+        guardrailEvidenceGuards: [
+          { metricKey: "crash_free_rate", evidenceId: current },
+        ],
+      }),
+    );
+
+    expect(completed.train).toMatchObject({ state: "completed", revision: 4 });
   });
 
   it("refuses to complete a rollout on a provider record older than the train allows", async () => {
