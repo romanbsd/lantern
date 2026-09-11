@@ -11,11 +11,13 @@ import {
   type ReleaseTrainState,
 } from "@lantern/contracts";
 import {
+  RELEASE_TRAIN_DISPATCHED_STATUSES,
   RELEASE_TRAIN_TRANSITIONS,
   assessReleaseTrainObservation,
   evaluateReleaseTrainEligibility,
   evaluateReleaseTrainReconciliation,
   evaluateReleaseTrainResume,
+  isReleaseTrainDispatchedStatus,
   isReleaseTrainObservationFresh,
   releaseTrainActionAllowed,
   releaseTrainFinalStageKey,
@@ -500,6 +502,7 @@ describe("release train observation assessment", () => {
           { metricKey: "support_tickets", value: 3 },
         ],
       },
+      attested: true,
       observedAt: "2026-09-10T23:59:00.000Z",
       now,
       ...overrides,
@@ -510,10 +513,46 @@ describe("release train observation assessment", () => {
     const assessment = assess();
     expect(assessment.usable).toBe(true);
     expect(assessment.stale).toBe(false);
+    expect(assessment.attested).toBe(true);
     expect(assessment.stageIndex).toBe(0);
     expect(assessment.pauseRequired).toBe(false);
     expect(assessment.pauseReason).toBeNull();
     expect(assessment.advancesStage).toBe(true);
+  });
+
+  it("never advances on an unattested claim, however healthy it looks", () => {
+    const assessment = assess({ attested: false });
+    expect(assessment.usable).toBe(true);
+    expect(assessment.attested).toBe(false);
+    expect(assessment.pauseRequired).toBe(false);
+    expect(assessment.advancesStage).toBe(false);
+  });
+
+  it("only treats a dispatched provider call as attesting evidence", () => {
+    expect(RELEASE_TRAIN_DISPATCHED_STATUSES).toEqual([
+      "executing",
+      "reconciling",
+      "succeeded",
+    ]);
+    expect(isReleaseTrainDispatchedStatus("executing")).toBe(true);
+    expect(isReleaseTrainDispatchedStatus("succeeded")).toBe(true);
+    expect(isReleaseTrainDispatchedStatus("approved")).toBe(false);
+    expect(isReleaseTrainDispatchedStatus("failed")).toBe(false);
+  });
+
+  it("still pauses on an unattested claim that reports trouble", () => {
+    const assessment = assess({
+      attested: false,
+      observation: {
+        stageKey: "internal",
+        providerState: "rejected",
+        metrics: [{ metricKey: "crash_free_rate", value: 0.1 }],
+      },
+    });
+    expect(assessment.attested).toBe(false);
+    expect(assessment.pauseRequired).toBe(true);
+    expect(assessment.pauseReason).toBe("provider_state_rejected");
+    expect(assessment.advancesStage).toBe(false);
   });
 
   it("marks an observation older than the intent allows as stale and inert", () => {
@@ -696,6 +735,7 @@ describe("release train reconciliation", () => {
       observedAt: "2026-09-10T23:59:30.000Z",
       stageKey: "production",
       providerState: "reconciled" as const,
+      attested: true,
     },
   ];
 
@@ -709,6 +749,37 @@ describe("release train reconciliation", () => {
         now,
       }),
     ).toEqual({ reconciled: true, issues: [] });
+  });
+
+  it("refuses to reconcile from an unattested claim", () => {
+    const result = evaluateReleaseTrainReconciliation({
+      action: "complete",
+      intent: intent(),
+      observations: [{ ...observations[0]!, attested: false }],
+      notBefore: phaseStartedAt,
+      now,
+    });
+    expect(result.reconciled).toBe(false);
+    expect(codes(result.issues)).toEqual(["reconciliation_unattested"]);
+  });
+
+  it("lets a later unattested claim block older recorded evidence", () => {
+    const result = evaluateReleaseTrainReconciliation({
+      action: "complete",
+      intent: intent(),
+      observations: [
+        observations[0]!,
+        {
+          ...observations[0]!,
+          observedAt: "2026-09-10T23:59:45.000Z",
+          attested: false,
+        },
+      ],
+      notBefore: phaseStartedAt,
+      now,
+    });
+    expect(result.reconciled).toBe(false);
+    expect(codes(result.issues)).toEqual(["reconciliation_unattested"]);
   });
 
   it("refuses to reconcile with no observations", () => {
