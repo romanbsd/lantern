@@ -57,6 +57,7 @@ export default defineConfig({
               "packages/db/src/product-feedback-store.ts",
               "packages/db/src/social-export-store.ts",
               "packages/db/src/release-train-store.ts",
+              "packages/db/src/lifecycle-delivery-store.ts",
               "packages/publishing/src/creative-variant-store.ts",
               "packages/memory/src/postgres-memory.ts",
               "packages/agent-runtime/src/pg-boss-transport.ts",

@@ -844,6 +844,8 @@ function commands(
         options.gate === null ? null : (options.gate ?? gateEvidence()),
     } as never,
     undefined,
+    // Lifecycle delivery is not this slice's dependency.
+    undefined,
     fake.store,
     {
       get: async (requestedApplicationId: string, id: string) => {

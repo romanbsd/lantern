@@ -29,6 +29,7 @@ export interface ExternalActionExecutionStore {
   claimNextApproved(
     capabilities: readonly string[],
     leaseDurationMs?: number,
+    shutdownSafeCapabilities?: readonly string[],
   ): Promise<ExternalActionClaim | null>;
   succeed(
     claim: ExternalActionClaim,
@@ -69,11 +70,12 @@ export class ExternalActionExecutionError extends Error {
 export class ExternalActionAdapterRegistry {
   private readonly adapters = new Map<string, ExternalActionAdapter>();
   private readonly expiredLeaseRetrySafe = new Set<string>();
+  private readonly shutdownSafe = new Set<string>();
 
   register(
     capability: string,
     adapter: ExternalActionAdapter,
-    options: { retryAfterExpiredLease?: boolean } = {},
+    options: { retryAfterExpiredLease?: boolean; shutdownSafe?: boolean } = {},
   ): void {
     if (!capability.trim()) throw new Error("Adapter capability is required");
     if (this.adapters.has(capability))
@@ -84,6 +86,9 @@ export class ExternalActionAdapterRegistry {
     if (options.retryAfterExpiredLease) {
       this.expiredLeaseRetrySafe.add(capability);
     }
+    if (options.shutdownSafe) {
+      this.shutdownSafe.add(capability);
+    }
   }
 
   capabilities(): readonly string[] {
@@ -92,6 +97,10 @@ export class ExternalActionAdapterRegistry {
 
   retryAfterExpiredLeaseCapabilities(): readonly string[] {
     return [...this.expiredLeaseRetrySafe].sort();
+  }
+
+  shutdownSafeCapabilities(): readonly string[] {
+    return [...this.shutdownSafe].sort();
   }
 
   resolve(capability: string): ExternalActionAdapter | null {
@@ -166,6 +175,7 @@ export class ExternalActionRuntime {
     const claim = await this.store.claimNextApproved(
       this.registry.capabilities(),
       this.options.leaseDurationMs,
+      this.registry.shutdownSafeCapabilities(),
     );
     if (!claim) return false;
     const adapter = this.registry.resolve(claim.action.capability);

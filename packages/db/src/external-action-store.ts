@@ -228,6 +228,7 @@ export class PostgresExternalActionStore {
   async claimNextApproved(
     capabilities: readonly string[],
     leaseDurationMs = 60_000,
+    shutdownSafeCapabilities: readonly string[] = [],
   ): Promise<ExternalActionClaim | null> {
     if (capabilities.length === 0) return null;
     const leaseId = randomUUID();
@@ -241,13 +242,15 @@ export class PostgresExternalActionStore {
          WHERE ea.status = 'approved'
            AND ea.approved_request_sha256 = ea.request_sha256
            AND ea.next_attempt_at <= now()
-           AND app.status = 'active'
-           AND controls.external_actions_enabled
+           AND (
+             (app.status = 'active' AND controls.external_actions_enabled)
+             OR ea.action_type = ANY(${this.sql.array([...shutdownSafeCapabilities])}::text[])
+           )
            AND ea.action_type = ANY(${this.sql.array([...capabilities])}::text[])
          ORDER BY ea.next_attempt_at, ea.created_at, ea.id
          FOR UPDATE OF ea SKIP LOCKED
          LIMIT 1
-      )
+       )
       UPDATE external_actions ea
          SET status = 'executing', execution_lease_id = ${leaseId},
              execution_lease_expires_at = ${leaseExpiresAt},
@@ -380,6 +383,11 @@ export class PostgresExternalActionStore {
     status: "approved" | "rejected",
     actorId: string,
     reason: string | null,
+    onResolved?: (
+      transaction: Sql,
+      action: ExternalAction,
+      status: "approved" | "rejected",
+    ) => Promise<void>,
   ): Promise<ExternalAction> {
     return this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction as unknown as Sql;
@@ -429,6 +437,9 @@ export class PostgresExternalActionStore {
       const resolved = updated[0];
       if (!resolved)
         throw new Error("External action resolution returned no record");
+      if (onResolved) {
+        await onResolved(transaction, mapAction(resolved), status);
+      }
       await insertCompanyEvent(transaction, {
         companyId: action.company_id,
         applicationId,
