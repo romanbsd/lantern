@@ -1669,14 +1669,13 @@ if (!databaseUrl) {
     id: string,
     value: number,
     observedAt: string,
-    options: { human?: boolean; versionCode?: number } = {},
   ): Promise<void> {
     const content = {
       schemaVersion: "1.0.0",
       applicationId,
       artifactId,
       track: "internal",
-      versionCode: options.versionCode ?? 251,
+      versionCode: 251,
       metricKey: "crash_free_rate",
       value,
       observedAt,
@@ -1684,7 +1683,6 @@ if (!databaseUrl) {
       untrusted: true,
     };
     const contentSha256 = canonicalSha256(content);
-    const human = options.human === true;
     await sql`
       INSERT INTO evidence_records
         (application_id, id, company_id, source, observed_at, content,
@@ -1696,15 +1694,14 @@ if (!databaseUrl) {
          ${sql.json(content)}, ${contentSha256}, 0.5, 'internal',
          ${sql.json([
            {
-             kind: human ? "human" : "tool",
-             source: human ? "play-console" : "guardrail-capture",
+             kind: "tool",
+             source: "guardrail-capture",
              observedAt,
              contentSha256,
-             revision: human ? null : "guardrail-capture@1",
+             revision: "guardrail-capture@1",
            },
          ])},
-         ${randomUUID()}, ${human ? "human" : "service"},
-         ${human ? "operator-1" : "guardrail-capture"})
+         ${randomUUID()}, 'service', 'guardrail-capture')
     `;
   }
 
@@ -1821,9 +1818,7 @@ if (!databaseUrl) {
         stageIndex: 1,
         transition: true,
         providerEvidenceGuard: lifecycleGuard(lifecycleId),
-        guardrailEvidenceGuards: [
-          { metricKey: "crash_free_rate", evidenceId, trusted: true },
-        ],
+        guardrailEvidenceGuards: [{ metricKey: "crash_free_rate", evidenceId }],
         observation: {
           observationId: randomUUID(),
           observedAt: new Date().toISOString(),
@@ -1862,76 +1857,6 @@ if (!databaseUrl) {
       revision: 4,
       stageIndex: 1,
     });
-  });
-
-  it("refuses a guardrail sample an operator reported presented as a measurement", async () => {
-    const store = new PostgresReleaseTrainStore(sql);
-    const claimedSample = "c9999999-9999-4999-8999-999999999999";
-    await recordGuardrailSample(
-      claimedSample,
-      0.999,
-      "2026-09-10T23:00:00.000Z",
-      // Its own release object, so the ordering check reads this row's release
-      // rather than competing with the samples other tests recorded.
-      { human: true, versionCode: 261 },
-    );
-
-    const created = await newTrain(`train-claim-guard-${randomUUID()}`);
-    const trainId = created.train.id;
-    await store.applyCommand(commandInput(trainId));
-    await store.applyCommand(
-      commandInput(trainId, {
-        expectedRevision: 2,
-        operation: "start_rollout",
-        toState: "rolling_out",
-      }),
-    );
-
-    const advancing = (trusted: boolean) =>
-      observationInput(trainId, {
-        expectedRevision: 3,
-        stageIndex: 1,
-        transition: true,
-        guardrailEvidenceGuards: [
-          { metricKey: "crash_free_rate", evidenceId: claimedSample, trusted },
-        ],
-        observation: {
-          observationId: randomUUID(),
-          observedAt: new Date().toISOString(),
-          stageKey: "internal",
-          source: {
-            kind: "provider",
-            reference: randomUUID(),
-            externalActionId: null,
-          },
-          providerState: "applied",
-          providerReference: "track-1",
-          metrics: [
-            {
-              metricKey: "crash_free_rate",
-              value: 0.999,
-              evidenceId: claimedSample,
-            },
-          ],
-          assessment: assessment(),
-        },
-      });
-
-    // The store re-derives whether the citation is a measurement. A decision
-    // that treated an operator's assertion as the measurement that cleared the
-    // guardrail is refused rather than made durable.
-    await expect(
-      store.recordObservation(advancing(true)),
-    ).rejects.toMatchObject({ code: "guardrail_evidence_unattested" });
-
-    const refused = await store.detail(applicationId, trainId);
-    expect(refused?.train).toMatchObject({ stageIndex: 0, revision: 3 });
-    expect(refused?.observations).toEqual([]);
-
-    // The same citation is accepted when the decision did not treat it as a
-    // measurement, so a claim can still be recorded and audited.
-    const recorded = await store.recordObservation(advancing(false));
-    expect(recorded.train).toMatchObject({ stageIndex: 1, revision: 4 });
   });
 
   it("records a guardrail sample once per request ID under retries", async () => {

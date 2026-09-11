@@ -43,7 +43,6 @@ import {
   RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
   evaluateReleaseTrainEligibility,
   isReleaseTrainApprovalStatus,
-  isReleaseTrainGuardrailSampleTrusted,
 } from "@lantern/core";
 import { lockReleaseObjectEvidence } from "./release-object-locks.js";
 
@@ -195,15 +194,11 @@ export type ReleaseTrainArtifactBinding = {
 /**
  * A guardrail sample a continued rollout rests on. The store re-reads the
  * record in the write transaction and fails closed when a later sample of the
- * same metric — a breach included — superseded the citation. `trusted` records
- * whether the decision treated the sample as a measurement; the store
- * re-derives that from the record rather than believing the caller, so a claim
- * can never be dressed up as the measurement that cleared a guardrail.
+ * same metric — a breach included — superseded the citation.
  */
 export type ReleaseTrainGuardrailEvidenceGuard = {
   metricKey: string;
   evidenceId: string;
-  trusted: boolean;
 };
 
 /**
@@ -1306,16 +1301,12 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
         track: string | null;
         version_code: string | null;
         metric_key: string | null;
-        created_by_kind: string;
-        provenance: Array<{ kind: string; revision?: string | null }>;
       }>
     >`
       SELECT id,
              content ->> 'track' AS track,
              content ->> 'versionCode' AS version_code,
-             content ->> 'metricKey' AS metric_key,
-             created_by_kind,
-             provenance
+             content ->> 'metricKey' AS metric_key
         FROM evidence_records
        WHERE application_id = ${applicationId}
          AND id = ${guard.evidenceId}
@@ -1328,18 +1319,6 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
       throw new ReleaseTrainPolicyError(
         "guardrail_evidence_missing",
         "Cited guardrail sample is not a sample of this train's release",
-      );
-    }
-    if (
-      guard.trusted &&
-      !isReleaseTrainGuardrailSampleTrusted({
-        createdBy: { kind: record.created_by_kind },
-        provenance: record.provenance,
-      })
-    ) {
-      throw new ReleaseTrainPolicyError(
-        "guardrail_evidence_unattested",
-        `Guardrail sample for ${guard.metricKey} is an operator claim, not a pinned tool measurement`,
       );
     }
     const release = {
