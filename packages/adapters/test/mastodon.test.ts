@@ -293,6 +293,94 @@ describe("MastodonClient", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("refuses a historic ORCHID address (2001:10::/28, deprecated but still unassigned)", async () => {
+    const fetchImpl = vi.fn();
+    const dnsLookup = vi.fn(async () => [{ address: "2001:10::1", family: 6 }]);
+    const client = new MastodonClient(
+      "attacker-controlled.example",
+      "secret-token",
+      {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        dnsLookup,
+      },
+    );
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "integrity",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("refuses the RFC 9637 documentation range (3fff::/20)", async () => {
+    const fetchImpl = vi.fn();
+    const dnsLookup = vi.fn(async () => [{ address: "3fff::1", family: 6 }]);
+    const client = new MastodonClient(
+      "attacker-controlled.example",
+      "secret-token",
+      {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        dnsLookup,
+      },
+    );
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "integrity",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("classifies a refused connection as unreachable rather than an ambiguous network failure", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("connect ECONNREFUSED 10.0.0.1:443"), {
+          code: "ECONNREFUSED",
+        }),
+      });
+    });
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "unreachable",
+      retryable: true,
+    });
+  });
+
+  it("classifies a failed TLS handshake as unreachable rather than an ambiguous network failure", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("self-signed certificate"), {
+          code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+        }),
+      });
+    });
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "unreachable",
+      retryable: true,
+    });
+  });
+
+  it("still classifies a mid-request reset as an ambiguous network failure", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("socket hang up"), {
+          code: "ECONNRESET",
+        }),
+      });
+    });
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "network",
+      retryable: true,
+    });
+  });
+
   it("accepts a globally routable IPv6 address", async () => {
     const dnsLookup = vi.fn(async () => [
       { address: "2606:4700:4700::1111", family: 6 },

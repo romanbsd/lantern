@@ -522,6 +522,13 @@ export function createSocialPublisherActionAdapter(dependencies: {
             const ambiguous =
               (error instanceof DOMException &&
                 error.name === "TimeoutError") ||
+              // kind "network" is a mid-request failure (reset, generic I/O
+              // error) that leaves whether the request landed unresolved.
+              // kind "dns"/"unreachable" are provably pre-send (resolution
+              // never completed, or the connection was refused/handshake
+              // failed) and deliberately excluded here: they must not force
+              // reconciliation, or a persistently unreachable instance would
+              // permanently strand the action in "reconciling".
               (error instanceof MastodonError && error.kind === "network") ||
               // A 2xx response with an unparsable/invalid body: the HTTP
               // call itself succeeded, so the status may have actually been
