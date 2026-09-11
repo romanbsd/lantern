@@ -143,6 +143,15 @@ export const RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE =
   "google-play-mcp:release-lifecycle";
 
 /**
+ * Evidence source a metric-collection adapter writes when it samples one
+ * guarded release metric. A guardrail is confirmed only by samples citing one
+ * of these records; a caller-supplied number is a claim that can pause a
+ * rollout, never clear it.
+ */
+export const RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE =
+  "release-train:guardrail_sample";
+
+/**
  * The train's provider vocabulary over an adapter-observed Play release
  * lifecycle. Only a published release proves the target was reached; a release
  * that is back to absent proves a revert.
@@ -349,7 +358,16 @@ export function evaluateReleaseTrainEligibility(
 export type ReleaseTrainObservationInput = {
   stageKey: string;
   providerState: ReleaseTrainProviderState;
-  metrics: readonly { metricKey: string; value: number }[];
+  metrics: readonly {
+    metricKey: string;
+    value: number;
+    /**
+     * Capture time of the immutable record that vouches for this number, or
+     * null for a caller claim. Only an evidence-backed, fresh sample captured
+     * after the stage began can confirm a guardrail.
+     */
+    evidenceObservedAt: string | null;
+  }[];
 };
 
 export type ReleaseTrainObservationAssessmentInput = {
@@ -371,9 +389,11 @@ export type ReleaseTrainObservationAssessmentInput = {
 };
 
 /**
- * Safety-first evaluation: an unknown or missing guardrail metric pauses the
- * rollout just like a breach does. A stale observation is preserved for audit
- * but can never advance or pause a train.
+ * Safety-first evaluation: a guardrail is confirmed only by a fresh sample
+ * that cites immutable evidence and was captured after the stage began, so a
+ * missing or unevidenced metric pauses the rollout just like a breach does. A
+ * stale observation is preserved for audit but can never advance or pause a
+ * train.
  */
 export function assessReleaseTrainObservation(
   input: ReleaseTrainObservationAssessmentInput,
@@ -381,11 +401,12 @@ export function assessReleaseTrainObservation(
   const { intent, observation } = input;
   const observedAtMs = milliseconds(input.observedAt);
   const nowMs = milliseconds(input.now);
+  const maxAgeMs = intent.observationMaxAgeSeconds * 1_000;
   const stale =
     observedAtMs === null ||
     nowMs === null ||
     observedAtMs > nowMs ||
-    nowMs - observedAtMs > intent.observationMaxAgeSeconds * 1_000;
+    nowMs - observedAtMs > maxAgeMs;
   const stageIndex = resolveReleaseTrainStageIndex(
     intent,
     observation.stageKey,
@@ -398,6 +419,17 @@ export function assessReleaseTrainObservation(
     stageEnteredAtMs !== null &&
     (observedAtMs === null || observedAtMs < stageEnteredAtMs);
 
+  const sampleConfirmed = (
+    sample: ReleaseTrainObservationInput["metrics"][number],
+  ): boolean => {
+    if (sample.evidenceObservedAt === null) return false;
+    const sampleMs = milliseconds(sample.evidenceObservedAt);
+    if (sampleMs === null || nowMs === null) return false;
+    if (sampleMs > nowMs || nowMs - sampleMs > maxAgeMs) return false;
+    if (stageEnteredAtMs !== null && sampleMs < stageEnteredAtMs) return false;
+    return true;
+  };
+
   const breaches: ReleaseTrainGuardrailBreach[] = [];
   const unconfirmedMetrics: string[] = [];
   for (const guardrail of intent.guardrails) {
@@ -408,6 +440,8 @@ export function assessReleaseTrainObservation(
       unconfirmedMetrics.push(guardrail.metricKey);
       continue;
     }
+    // Every sample counts for a breach, evidenced or not: a claim that a
+    // guardrail failed may stop a rollout, it just cannot clear one.
     const observedValue = worstCaseValue(guardrail, samples);
     if (isBreach(guardrail, observedValue)) {
       breaches.push({
@@ -416,6 +450,10 @@ export function assessReleaseTrainObservation(
         threshold: guardrail.threshold,
         observedValue,
       });
+      continue;
+    }
+    if (!samples.some(sampleConfirmed)) {
+      unconfirmedMetrics.push(guardrail.metricKey);
     }
   }
 

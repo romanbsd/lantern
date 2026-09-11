@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CreateReleaseTrainRequestSchema,
   ReleaseTrainCommandRequestSchema,
+  ReleaseTrainGuardrailSampleEvidenceContentSchema,
   ReleaseTrainIntentSchema,
   ReleaseTrainObservationRequestSchema,
 } from "../src/release-trains.js";
@@ -239,5 +240,99 @@ describe("release train contracts", () => {
         metrics: [{ metricKey: "crashes", value: 1 }],
       }).success,
     ).toBe(true);
+  });
+
+  it("defaults an uncited metric sample to a claim", () => {
+    const parsed = ReleaseTrainObservationRequestSchema.parse({
+      requestId: "release-train-observation-001",
+      expectedRevision: 3,
+      observationId: "66666666-6666-4666-8666-666666666666",
+      observedAt: "2026-09-11T00:00:00.000Z",
+      stageKey: "internal",
+      source: {
+        kind: "operator",
+        reference: "operator-check-1",
+        externalActionId: null,
+      },
+      providerState: "applied",
+      providerReference: null,
+      metrics: [{ metricKey: "crashes", value: 1 }],
+    });
+    expect(parsed.metrics).toEqual([
+      { metricKey: "crashes", value: 1, evidenceId: null },
+    ]);
+  });
+
+  it("only lets a provider observation cite guardrail samples", () => {
+    const observation = {
+      requestId: "release-train-observation-001",
+      expectedRevision: 3,
+      observationId: "66666666-6666-4666-8666-666666666666",
+      observedAt: "2026-09-11T00:00:00.000Z",
+      stageKey: "internal",
+      source: {
+        kind: "provider",
+        reference: "77777777-7777-4777-8777-777777777777",
+        externalActionId: "88888888-8888-4888-8888-888888888888",
+      },
+      providerState: "applied",
+      providerReference: null,
+      metrics: [
+        {
+          metricKey: "crashes",
+          value: 1,
+          evidenceId: "99999999-9999-4999-8999-999999999999",
+        },
+      ],
+    };
+    expect(
+      ReleaseTrainObservationRequestSchema.safeParse(observation).success,
+    ).toBe(true);
+    expect(
+      ReleaseTrainObservationRequestSchema.safeParse({
+        ...observation,
+        source: {
+          kind: "operator",
+          reference: "operator-check-1",
+          externalActionId: null,
+        },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates the guardrail sample evidence a citation must resolve to", () => {
+    const content = {
+      schemaVersion: "1.0.0",
+      applicationId,
+      artifactId,
+      track: "internal",
+      versionCode: 250,
+      metricKey: "crashes",
+      value: 0.999,
+      observedAt: "2026-09-11T00:00:00.000Z",
+      captureMethod: "play-vitals",
+      untrusted: true,
+    };
+    expect(
+      ReleaseTrainGuardrailSampleEvidenceContentSchema.parse(content),
+    ).toEqual(content);
+    expect(
+      ReleaseTrainGuardrailSampleEvidenceContentSchema.safeParse({
+        ...content,
+        metricKey: "",
+      }).success,
+    ).toBe(false);
+    expect(
+      ReleaseTrainGuardrailSampleEvidenceContentSchema.safeParse({
+        ...content,
+        untrusted: false,
+      }).success,
+    ).toBe(false);
+    expect(
+      ReleaseTrainGuardrailSampleEvidenceContentSchema.safeParse({
+        ...content,
+        extra: "nope",
+      }).success,
+    ).toBe(false);
   });
 });

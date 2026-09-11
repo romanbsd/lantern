@@ -35,6 +35,7 @@ import type {
   ProductFeedbackStatus,
   ReleaseCiProvenance,
   ReleaseTrainIntent,
+  ReleaseTrainMetricSample,
   ReleaseTrainObservationAssessment,
   ReleaseTrainObservationSource,
   ReleaseTrainPauseReason,
@@ -3770,9 +3771,7 @@ export const releaseTrainObservations = pgTable(
       .notNull()
       .$type<ReleaseTrainProviderState>(),
     providerReference: text("provider_reference"),
-    metrics: jsonb("metrics")
-      .notNull()
-      .$type<Array<{ metricKey: string; value: number }>>(),
+    metrics: jsonb("metrics").notNull().$type<ReleaseTrainMetricSample[]>(),
     assessment: jsonb("assessment")
       .notNull()
       .$type<ReleaseTrainObservationAssessment>(),

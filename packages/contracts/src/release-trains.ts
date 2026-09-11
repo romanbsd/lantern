@@ -120,6 +120,29 @@ export const ReleaseTrainGuardrailSchema = z
   .strict();
 export type ReleaseTrainGuardrail = z.infer<typeof ReleaseTrainGuardrailSchema>;
 
+/**
+ * Evidence an adapter writes when it samples one guarded release metric. A
+ * guardrail is only confirmed by samples that cite one of these records: the
+ * caller-supplied number is a claim that can pause a rollout, never clear one.
+ */
+export const ReleaseTrainGuardrailSampleEvidenceContentSchema = z
+  .object({
+    schemaVersion: z.literal("1.0.0"),
+    applicationId: ApplicationIdSchema,
+    artifactId: ReleaseArtifactIdSchema,
+    track: z.string().trim().min(1).max(200),
+    versionCode: z.number().int().positive(),
+    metricKey: TokenSchema,
+    value: z.number(),
+    observedAt: IsoDateTimeSchema,
+    captureMethod: z.string().trim().min(1).max(200),
+    untrusted: z.literal(true),
+  })
+  .strict();
+export type ReleaseTrainGuardrailSampleEvidenceContent = z.infer<
+  typeof ReleaseTrainGuardrailSampleEvidenceContentSchema
+>;
+
 export const ReleaseTrainRolloutStageSchema = z
   .object({
     stageKey: TokenSchema,
@@ -368,6 +391,12 @@ export const ReleaseTrainMetricSampleSchema = z
   .object({
     metricKey: TokenSchema,
     value: z.number(),
+    /**
+     * The immutable guardrail-sample record that vouches for this number. A
+     * sample without one is a caller claim: it can pause a rollout, but it can
+     * never confirm a guardrail.
+     */
+    evidenceId: EvidenceIdSchema.nullable().default(null),
   })
   .strict();
 export type ReleaseTrainMetricSample = z.infer<
@@ -443,7 +472,7 @@ function refineObservationCitation(
  */
 function refineObservationRequest(
   value: {
-    metrics: readonly { metricKey: string }[];
+    metrics: readonly { metricKey: string; evidenceId: string | null }[];
     source: { kind: string; reference: string };
     providerReference: string | null;
   },
@@ -457,6 +486,17 @@ function refineObservationRequest(
       path: ["providerReference"],
       message:
         "A provider observation derives its provider reference from the cited record",
+    });
+  }
+  if (
+    value.source.kind !== "provider" &&
+    value.metrics.some((sample) => sample.evidenceId !== null)
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["metrics"],
+      message:
+        "Only a provider observation may cite recorded guardrail samples",
     });
   }
 }
@@ -595,7 +635,10 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "observation_precedes_stage",
   "provider_evidence_missing",
   "provider_evidence_mismatch",
+  "provider_evidence_superseded",
   "provider_state_unproven",
+  "guardrail_evidence_missing",
+  "guardrail_evidence_mismatch",
   "reconciliation_missing",
   "reconciliation_stale",
   "reconciliation_precedes_transition",
