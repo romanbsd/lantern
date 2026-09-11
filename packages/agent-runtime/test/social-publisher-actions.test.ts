@@ -569,6 +569,62 @@ describe("Social publisher (Mastodon) external action", () => {
     expect(test.postStatus).not.toHaveBeenCalled();
   });
 
+  it("honors a bounded Retry-After window and retries the same publish once", async () => {
+    const postStatus = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new MastodonError(
+          "rate limited",
+          "rate_limit",
+          true,
+          429,
+          undefined,
+          10,
+        ),
+      )
+      .mockResolvedValueOnce({
+        id: "status-1",
+        url: "https://mastodon.social/@spore/status-1",
+        uri: "https://mastodon.social/@spore/status-1",
+        content: "<p>Spore makes the first grow calm.</p>",
+        created_at: "2026-09-09T12:05:00.000Z",
+        account: {
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        },
+      });
+    const test = harness({ postStatus });
+    await expect(run(test)).resolves.toMatchObject({
+      response: { publication: { statusId: "status-1" } },
+    });
+    expect(postStatus).toHaveBeenCalledTimes(2);
+    const [firstCall, secondCall] = postStatus.mock.calls as [
+      [{ idempotencyKey: string }],
+      [{ idempotencyKey: string }],
+    ];
+    expect(secondCall[0].idempotencyKey).toBe(firstCall[0].idempotencyKey);
+  });
+
+  it("does not honor a Retry-After window beyond the bounded ceiling", async () => {
+    const postStatus = vi.fn(async () => {
+      throw new MastodonError(
+        "rate limited",
+        "rate_limit",
+        true,
+        429,
+        undefined,
+        60_000,
+      );
+    });
+    const test = harness({ postStatus });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "mastodon_rate_limit",
+    });
+    expect(postStatus).toHaveBeenCalledOnce();
+  });
+
   it("recovers via reconciliation when the publish call times out but actually landed", async () => {
     const postStatus = vi.fn(async () => {
       throw new DOMException("The operation timed out", "TimeoutError");

@@ -1,4 +1,8 @@
-import { MastodonClient, MastodonError } from "@lantern/adapters";
+import {
+  MastodonClient,
+  MastodonError,
+  type MastodonStatus,
+} from "@lantern/adapters";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
 import {
   parseCompanyDefinition,
@@ -581,8 +585,10 @@ export function createSocialPublisherActionAdapter(dependencies: {
           let permalink: string | null;
           let recoveredViaReconciliation = false;
           try {
-            const status = await client.postStatus(
-              { status: statusText, idempotencyKey: action.idempotencyKey },
+            const status = await postStatusHonoringRateLimit(
+              client,
+              statusText,
+              action.idempotencyKey,
               signal,
             );
             observedAt = publishAt.toISOString();
@@ -760,6 +766,61 @@ function sanitizedMastodonFailure(
     error.retryable,
     false,
   );
+}
+
+// ponytail: bounded ceiling on a single provider-honored wait. The shared
+// external-action retry scheduler (packages/agent-runtime/src/external-action-runtime.ts)
+// is out of scope for this slice and only does generic capped exponential
+// backoff, unaware of Mastodon's own Retry-After window — a real rate-limit
+// reset can exceed every generic attempt and permanently fail an approved
+// post. Above this ceiling, fall through to that generic retry instead of
+// holding the execution lease open.
+const MAX_HONORED_RATE_LIMIT_WAIT_MS = 30_000;
+
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason as Error);
+      return;
+    }
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(signal.reason as Error);
+      },
+      { once: true },
+    );
+  });
+}
+
+// Reuses the same Idempotency-Key on the single retry, so a status that
+// actually landed during the wait is never double-posted (see
+// postStatus's Idempotency-Key header in packages/adapters/src/mastodon.ts).
+async function postStatusHonoringRateLimit(
+  client: MastodonClientLike,
+  statusText: string,
+  idempotencyKey: string,
+  signal: AbortSignal,
+): Promise<MastodonStatus> {
+  try {
+    return await client.postStatus(
+      { status: statusText, idempotencyKey },
+      signal,
+    );
+  } catch (error) {
+    if (!(
+      error instanceof MastodonError &&
+      error.kind === "rate_limit" &&
+      error.retryAfterMs !== null &&
+      error.retryAfterMs <= MAX_HONORED_RATE_LIMIT_WAIT_MS
+    )) {
+      throw error;
+    }
+    await delay(error.retryAfterMs, signal);
+    return client.postStatus({ status: statusText, idempotencyKey }, signal);
+  }
 }
 
 async function recoverViaReconciliation(

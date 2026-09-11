@@ -398,6 +398,33 @@ export function socialCodePointLength(value: string): number {
   return Array.from(value).length;
 }
 
+/**
+ * Shared by package-creation validation and publish-time proposal checks so
+ * a schedule can never reach the provider outside the campaign window it was
+ * approved against, regardless of which entry point supplied it.
+ */
+export function socialScheduleOutsideCampaignWindow(
+  scheduledAt: string,
+  campaign: { startsAt: string | null; endsAt: string | null },
+): boolean {
+  const scheduled = Date.parse(scheduledAt);
+  return (
+    (campaign.startsAt !== null && scheduled < Date.parse(campaign.startsAt)) ||
+    (campaign.endsAt !== null && scheduled > Date.parse(campaign.endsAt))
+  );
+}
+
+/** See socialScheduleOutsideCampaignWindow. */
+export function socialScheduleBeforeDeliverableDue(
+  scheduledAt: string,
+  deliverable: { dueAt: string | null },
+): boolean {
+  return (
+    deliverable.dueAt !== null &&
+    Date.parse(scheduledAt) < Date.parse(deliverable.dueAt)
+  );
+}
+
 const HashtagPattern = /(?:^|[^\p{L}\p{N}_])#([\p{L}\p{N}_]+)/gu;
 const UrlPattern = /https?:\/\/\S+/gi;
 
@@ -894,11 +921,8 @@ export function validateSocialExportPackage(
   }
 
   if (input.scheduledAt !== null) {
-    const scheduled = Date.parse(input.scheduledAt);
-    const { startsAt, endsAt } = context.campaign;
     if (
-      (startsAt !== null && scheduled < Date.parse(startsAt)) ||
-      (endsAt !== null && scheduled > Date.parse(endsAt))
+      socialScheduleOutsideCampaignWindow(input.scheduledAt, context.campaign)
     ) {
       issues.push(
         issue(
@@ -909,8 +933,7 @@ export function validateSocialExportPackage(
       );
     }
     if (
-      context.deliverable.dueAt !== null &&
-      scheduled < Date.parse(context.deliverable.dueAt)
+      socialScheduleBeforeDeliverableDue(input.scheduledAt, context.deliverable)
     ) {
       issues.push(
         issue(
