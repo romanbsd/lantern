@@ -1211,6 +1211,43 @@ describe("release train resume", () => {
     }
   });
 
+  it("never lets another pause reason clear a breached or unmeasured guardrail", () => {
+    // An operator pause, and a provider ambiguity the fresh observation
+    // resolved, both reach the end of the evaluation; neither may restart a
+    // rollout whose newest evidence reports an unsafe guardrail.
+    const breach = {
+      metricKey: "crash_free_rate",
+      comparison: "at_least" as const,
+      threshold: 0.995,
+      observedValue: 0.9,
+    };
+    for (const pauseReason of [
+      "operator_request",
+      "provider_state_ambiguous",
+    ] as const) {
+      const breached = evaluateReleaseTrainResume({
+        pauseReason,
+        latestObservation: { ...healthy, breaches: [breach] },
+      });
+      expect(breached.allowed).toBe(false);
+      expect(codes(breached.issues)).toEqual([
+        "resume_guardrail_breach_unresolved",
+      ]);
+
+      const unmeasured = evaluateReleaseTrainResume({
+        pauseReason,
+        latestObservation: {
+          ...healthy,
+          unconfirmedMetrics: ["crash_free_rate"],
+        },
+      });
+      expect(unmeasured.allowed).toBe(false);
+      expect(codes(unmeasured.issues)).toEqual([
+        "resume_guardrail_breach_unresolved",
+      ]);
+    }
+  });
+
   it("refuses to clear a safety pause from an unattested claim", () => {
     for (const pauseReason of [
       "guardrail_breach",
