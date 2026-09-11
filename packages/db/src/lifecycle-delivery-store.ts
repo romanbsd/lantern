@@ -7,9 +7,14 @@ import {
   type LifecycleDeliveryObservation,
   type LifecycleJourneyDraft,
 } from "@lantern/contracts";
+import { canonicalSha256 } from "./canonical-json.js";
 
 export class LifecycleDeliveryRevisionConflictError extends Error {
   override readonly name = "LifecycleDeliveryRevisionConflictError";
+}
+
+export class LifecycleDeliveryObservationConflictError extends Error {
+  override readonly name = "LifecycleDeliveryObservationConflictError";
 }
 
 export type LifecycleJourneyRevision = {
@@ -270,8 +275,17 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
         `
       )[0];
     if (!stored) {
-      throw new LifecycleDeliveryRevisionConflictError(
+      throw new LifecycleDeliveryObservationConflictError(
         "Lifecycle delivery observation conflicted without an existing row",
+      );
+    }
+    if (
+      !inserted[0] &&
+      canonicalSha256(mapObservation(stored).observation) !==
+        canonicalSha256(observation)
+    ) {
+      throw new LifecycleDeliveryObservationConflictError(
+        "Lifecycle delivery observation already exists with different content",
       );
     }
     return mapObservation(stored);

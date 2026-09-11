@@ -336,8 +336,6 @@ export const LifecycleDeliveryExecutionResultSchema = z
     observedAt: IsoDateTimeSchema,
     reconciled: z.literal(true),
     observation: LifecycleDeliveryObservationSchema.nullable(),
-    pendingObservation: LifecycleDeliveryObservationRequestSchema.nullable(),
-    observationOutboxPending: z.boolean(),
   })
   .strict();
 export type LifecycleDeliveryExecutionResult = z.infer<
