@@ -462,6 +462,66 @@ if (!databaseUrl) {
     ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
   });
 
+  it("reads a recorded create before revalidating moved state", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const request = createRequest("train-create-000010");
+    const first = await store.create(applicationId, request, "operator-1");
+    const requestSha256 = canonicalSha256({ applicationId, ...request });
+
+    // The pinned artifact is superseded after the create committed, so any
+    // re-validation of the binding would reject the retry the ledger recorded.
+    await sql`
+      UPDATE release_artifacts
+         SET revision = revision + 1, sha256 = ${"f".repeat(64)}
+       WHERE application_id = ${applicationId} AND id = ${artifactId}
+    `;
+    try {
+      const replay = await store.replayCreate(
+        applicationId,
+        request.requestId,
+        requestSha256,
+      );
+      expect(replay).toMatchObject({ replayed: true });
+      expect(replay?.train.id).toBe(first.train.id);
+      expect(replay?.train.intent.artifactSha256).toBe(artifactSha256);
+
+      await expect(
+        store.replayCreate(applicationId, request.requestId, "0".repeat(64)),
+      ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+      await expect(
+        store.replayCreate(applicationId, "train-create-000011", requestSha256),
+      ).resolves.toBeNull();
+
+      // A request ID a command already used is a conflict, never a create replay.
+      const applied = await store.applyCommand(
+        commandInput(first.train.id, {
+          requestId: "command-reused-000001",
+          requestSha256: "1".repeat(64),
+        }),
+      );
+      expect(applied.replayed).toBe(false);
+      await expect(
+        store.replayCreate(
+          applicationId,
+          "command-reused-000001",
+          "1".repeat(64),
+        ),
+      ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+      await expect(
+        store.create(applicationId, request, "operator-1"),
+      ).resolves.toMatchObject({
+        replayed: true,
+        train: { id: first.train.id },
+      });
+    } finally {
+      await sql`
+        UPDATE release_artifacts
+           SET revision = 2, sha256 = ${artifactSha256}
+         WHERE application_id = ${applicationId} AND id = ${artifactId}
+      `;
+    }
+  });
+
   it("refuses artifacts outside the application or campaign", async () => {
     const store = new PostgresReleaseTrainStore(sql);
     await expect(

@@ -190,6 +190,16 @@ export interface ReleaseTrainStore {
     actorId: string,
   ): Promise<ReleaseTrainCommandResult>;
   /**
+   * The create counterpart of `replayCommand`: an ambiguous retry of a
+   * committed create must return the recorded result rather than an error
+   * derived from an artifact or approval binding that moved after the create.
+   */
+  replayCreate(
+    applicationId: string,
+    requestId: string,
+    requestSha256: string,
+  ): Promise<ReleaseTrainCommandResult | null>;
+  /**
    * Reads the idempotency ledger before any current-state policy check. An
    * ambiguous retry of a committed command must return the recorded result
    * rather than a conflict derived from the state that command produced.
@@ -310,6 +320,11 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
         requestSha256,
       );
       if (replayed) {
+        if (replayed.operation !== "create") {
+          throw new ReleaseTrainConflictError(
+            "Release train request ID was already used for a different operation",
+          );
+        }
         return ReleaseTrainCommandResultSchema.parse({
           ...replayed.result,
           replayed: true,
@@ -431,6 +446,29 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
         occurredAt: now,
       });
       return result;
+    });
+  }
+
+  async replayCreate(
+    applicationId: string,
+    requestId: string,
+    requestSha256: string,
+  ): Promise<ReleaseTrainCommandResult | null> {
+    const replayed = await replayMutation(
+      this.sql,
+      applicationId,
+      requestId,
+      requestSha256,
+    );
+    if (!replayed) return null;
+    if (replayed.operation !== "create") {
+      throw new ReleaseTrainConflictError(
+        "Release train request ID was already used for a different operation",
+      );
+    }
+    return ReleaseTrainCommandResultSchema.parse({
+      ...replayed.result,
+      replayed: true,
     });
   }
 
