@@ -92,6 +92,16 @@ export type ReleaseTrainProviderState = z.infer<
   typeof ReleaseTrainProviderStateSchema
 >;
 
+/**
+ * Provider states that prove a release is no longer on its track. Only a
+ * direction-specific "gone" state can serve as rollback proof: a still-live
+ * release reports `reconciled`, which is the target of a completion, not of a
+ * revert.
+ */
+export const RELEASE_TRAIN_ROLLBACK_PROOF_STATES = Object.freeze([
+  "not_applied",
+] as const satisfies readonly ReleaseTrainProviderState[]);
+
 export const ReleaseTrainGuardrailComparisonSchema = z.enum([
   "at_least",
   "at_most",
@@ -156,7 +166,8 @@ export const ReleaseTrainRollbackCriteriaSchema = z
       .default(null),
     /**
      * Provider states that prove the remote release track was reverted. A
-     * rollback cannot finish until a fresh observation reports one of these.
+     * rollback cannot finish until a fresh observation reports one of these,
+     * so only states in `RELEASE_TRAIN_ROLLBACK_PROOF_STATES` are accepted.
      */
     reconciledProviderStates: z
       .array(ReleaseTrainProviderStateSchema)
@@ -177,13 +188,17 @@ export const ReleaseTrainRollbackCriteriaSchema = z
     }
     if (
       value.reconciledProviderStates.some(
-        (state) => state !== "reconciled" && state !== "not_applied",
+        (state) =>
+          !(
+            RELEASE_TRAIN_ROLLBACK_PROOF_STATES as readonly ReleaseTrainProviderState[]
+          ).includes(state),
       )
     ) {
       context.addIssue({
         code: "custom",
         path: ["reconciledProviderStates"],
-        message: "Only reconciled or not_applied prove a completed rollback",
+        message:
+          "Only a reverted release (not_applied) proves a completed rollback",
       });
     }
     if (value.requiresApproval && value.approvalCapability === null) {
@@ -479,6 +494,11 @@ export const ReleaseTrainObservationAssessmentSchema = z
     usable: z.boolean(),
     stale: z.boolean(),
     /**
+     * Whether the record was captured before the train entered the rollout
+     * stage it names. Such an observation can never advance a stage.
+     */
+    beforeStage: z.boolean(),
+    /**
      * Whether the observation names a provider interaction this application
      * recorded. An unattested observation is only a claim: it may pause a
      * rollout, but it can never advance a stage or prove a reconciliation.
@@ -569,8 +589,10 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "resume_guardrail_breach_unresolved",
   "resume_provider_state_ambiguous",
   "resume_provider_state_rejected",
+  "resume_evidence_unattested",
   "observation_stale",
   "observation_stage_unknown",
+  "observation_precedes_stage",
   "provider_evidence_missing",
   "provider_evidence_mismatch",
   "provider_state_unproven",

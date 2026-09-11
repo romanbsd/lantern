@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { Sql } from "postgres";
 import {
   CreateReleaseTrainRequestSchema,
+  DeliveryGateEvidenceContentSchema,
+  ReleaseCiProvenanceSchema,
   ReleaseTrainCommandResultSchema,
   ReleaseTrainDetailSchema,
   ReleaseTrainIntentSchema,
@@ -29,7 +31,10 @@ import {
 } from "@lantern/contracts";
 import { canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
-import { isReleaseTrainApprovalStatus } from "@lantern/core";
+import {
+  evaluateReleaseTrainEligibility,
+  isReleaseTrainApprovalStatus,
+} from "@lantern/core";
 
 export class ReleaseTrainNotFoundError extends Error {
   override readonly name = "ReleaseTrainNotFoundError";
@@ -501,6 +506,14 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
           tx,
           input.applicationId,
           mapReleaseTrain(current).intent,
+          now,
+        );
+      }
+      if (input.rollbackApproval !== null) {
+        await assertReleaseTrainRollbackApprovalCurrent(
+          tx,
+          input.applicationId,
+          input.rollbackApproval,
         );
       }
       if (input.recordTransition) {
@@ -795,72 +808,154 @@ async function nextSequence(
 /**
  * Re-reads the eligibility inputs that can move between the service's decision
  * and this commit: the pinned artifact revision, the pinned release submission,
- * and the delivery gate's expiry. Expired or drifted inputs fail closed rather
- * than entering a rollout on a decision that is no longer current.
+ * and the delivery gate's decision, age, and expiry. The rows are locked and
+ * then handed to the same evaluator the service uses, so a rollout can never
+ * start or resume on a decision this transaction would not reach itself.
  */
 async function assertReleaseTrainEligibilityCurrent(
   tx: Sql,
   applicationId: string,
   intent: ReleaseTrainIntent,
+  now: string,
 ): Promise<void> {
   const artifacts = await tx<
     Array<{
+      id: string;
       campaign_id: string;
+      platform: ReleaseTrainIntent["platform"];
       revision: number;
       sha256: string;
-      status: string;
+      status: "unverified" | "verified" | "rejected";
+      ci_provenance: unknown;
     }>
   >`
-    SELECT campaign_id, revision, sha256, status
+    SELECT id, campaign_id, platform, revision, sha256, status, ci_provenance
       FROM release_artifacts
      WHERE application_id = ${applicationId} AND id = ${intent.artifactId}
      FOR SHARE
   `;
   const artifact = artifacts[0];
-  if (
-    artifact?.campaign_id !== intent.campaignId ||
-    artifact.revision !== intent.artifactRevision ||
-    artifact.sha256 !== intent.artifactSha256 ||
-    artifact.status !== "verified"
-  ) {
+  // An unreadable provenance cannot be matched against the gate's commit, so
+  // it fails closed instead of being skipped.
+  const provenance = artifact
+    ? ReleaseCiProvenanceSchema.safeParse(artifact.ci_provenance)
+    : null;
+  if (artifact && !provenance?.success) {
     throw new ReleaseTrainPolicyError(
       "eligibility_lost",
-      "Release artifact is no longer the verified revision this train pinned",
+      "Release artifact provenance is unreadable",
     );
   }
 
   const actions = await tx<
-    Array<{ action_type: string; request_sha256: string; status: string }>
+    Array<{
+      id: string;
+      action_type: string;
+      request_sha256: string;
+      status: string;
+    }>
   >`
-    SELECT action_type, request_sha256, status
+    SELECT id, action_type, request_sha256, status
       FROM external_actions
      WHERE application_id = ${applicationId}
        AND id = ${intent.externalAction.actionId}
      FOR SHARE
   `;
   const action = actions[0];
-  if (
-    action?.action_type !== intent.externalAction.capability ||
-    action.request_sha256 !== intent.externalAction.requestSha256 ||
-    !isReleaseTrainApprovalStatus(action.status)
-  ) {
-    throw new ReleaseTrainPolicyError(
-      "eligibility_lost",
-      "Pinned release submission is no longer approved for rollout",
-    );
-  }
 
-  const gates = await tx<Array<{ valid: boolean }>>`
-    SELECT (expires_at IS NULL OR expires_at > clock_timestamp()) AS valid
+  const gates = await tx<
+    Array<{
+      id: string;
+      source: string;
+      content: unknown;
+      expires_at: Date | string | null;
+    }>
+  >`
+    SELECT id, source, content, expires_at
       FROM evidence_records
      WHERE application_id = ${applicationId} AND id = ${intent.gate.evidenceId}
      FOR SHARE
   `;
-  const gate = gates[0];
-  if (!gate?.valid) {
+  const gateRow = gates[0];
+  const gateContent =
+    gateRow?.source === "engineering:delivery_gate"
+      ? DeliveryGateEvidenceContentSchema.safeParse(gateRow.content)
+      : null;
+
+  const evaluation = evaluateReleaseTrainEligibility({
+    intent,
+    artifact:
+      artifact && provenance?.success
+        ? {
+            id: artifact.id,
+            applicationId,
+            campaignId: artifact.campaign_id,
+            platform: artifact.platform,
+            revision: artifact.revision,
+            sha256: artifact.sha256,
+            status: artifact.status,
+            ciCommitSha: provenance.data.commitSha,
+          }
+        : null,
+    gate:
+      gateRow && gateContent?.success
+        ? {
+            evidenceId: gateRow.id,
+            decisionSha256: canonicalSha256(gateContent.data.decision),
+            decisionStatus: gateContent.data.decision.status,
+            evaluatedAt: gateContent.data.decision.evaluatedAt,
+            expiresAt:
+              gateRow.expires_at === null ? null : toIso(gateRow.expires_at),
+            reportCommitSha: gateContent.data.report.commitSha,
+          }
+        : null,
+    externalAction: action
+      ? {
+          id: action.id,
+          capability: action.action_type,
+          requestSha256: action.request_sha256,
+          status: action.status,
+        }
+      : null,
+    now,
+  });
+  if (!evaluation.eligible) {
     throw new ReleaseTrainPolicyError(
       "eligibility_lost",
-      "Delivery gate evidence is missing or has expired",
+      "Release train is no longer eligible to roll out",
+      evaluation.issues,
+    );
+  }
+}
+
+/**
+ * Re-reads the action that authorizes a rollback inside the transition's own
+ * transaction. The approval was validated before this transaction, so the row
+ * is locked and re-checked here: an action that left its approved status in
+ * between must not leave a durable rollback on the audit trail.
+ */
+async function assertReleaseTrainRollbackApprovalCurrent(
+  tx: Sql,
+  applicationId: string,
+  approval: ReleaseTrainRollbackApproval,
+): Promise<void> {
+  const actions = await tx<
+    Array<{ action_type: string; request_sha256: string; status: string }>
+  >`
+    SELECT action_type, request_sha256, status
+      FROM external_actions
+     WHERE application_id = ${applicationId} AND id = ${approval.actionId}
+     FOR SHARE
+  `;
+  const action = actions[0];
+  if (
+    action?.action_type !== approval.capability ||
+    action.request_sha256 !== approval.requestSha256 ||
+    !isReleaseTrainApprovalStatus(action.status)
+  ) {
+    throw new ReleaseTrainPolicyError(
+      "rollback_approval_not_approved",
+      "Approving external action is no longer approved for this rollback",
     );
   }
 }
