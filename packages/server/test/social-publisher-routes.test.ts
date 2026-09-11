@@ -112,7 +112,7 @@ const connection: IntegrationConnection = {
   provenance: [],
   scope: "application",
   provider: mastodonProvider,
-  displayName: "Mastodon",
+  displayName: "spore-mastodon-main",
   capabilities: [mastodonPublicationCapability],
   secretRef: "MASTODON_ACCESS_TOKEN",
   grantedScopes: [

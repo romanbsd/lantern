@@ -414,17 +414,20 @@ describe("Social publisher (Mastodon) external action", () => {
     expect(test.postStatus).not.toHaveBeenCalled();
   });
 
-  it("refuses to publish when the campaign has been cancelled", async () => {
-    const test = harness({
-      campaignSnapshot: {
-        campaigns: [buildCampaign({ status: "cancelled" })],
-      },
-    });
-    await expect(run(test)).rejects.toMatchObject({
-      code: "social_publication_campaign_unavailable",
-    });
-    expect(test.postStatus).not.toHaveBeenCalled();
-  });
+  it.each(["cancelled", "paused", "completed"] as const)(
+    "refuses to publish when the campaign is %s",
+    async (status) => {
+      const test = harness({
+        campaignSnapshot: {
+          campaigns: [buildCampaign({ status })],
+        },
+      });
+      await expect(run(test)).rejects.toMatchObject({
+        code: "social_publication_campaign_unavailable",
+      });
+      expect(test.postStatus).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses to publish when the campaign is no longer present", async () => {
     const test = harness({ campaignSnapshot: { campaigns: [] } });

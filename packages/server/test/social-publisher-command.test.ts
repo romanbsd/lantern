@@ -118,7 +118,7 @@ function buildConnection(
     provenance: [],
     scope: "application",
     provider: mastodonProvider,
-    displayName: "Mastodon",
+    displayName: "spore-mastodon-main",
     capabilities: [mastodonPublicationCapability],
     secretRef: "MASTODON_ACCESS_TOKEN",
     grantedScopes: [
@@ -325,6 +325,10 @@ describe("Social publication propose command", () => {
     [
       "connection missing a required granted scope",
       { grantedScopes: [mastodonAccountsReadScope] },
+    ],
+    [
+      "connection whose account label doesn't match the package's approved account",
+      { displayName: "someone-elses-account" },
     ],
   ])("refuses %s", async (_label, override) => {
     const test = service({ connection: buildConnection(override) });

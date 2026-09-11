@@ -161,7 +161,20 @@ async function assertSafeResolvedHost(
   host: string,
   dnsLookup: DnsLookup,
 ): Promise<void> {
-  if (isIPv4(host) || isIPv6(host)) return;
+  if (isIPv4(host) || isIPv6(host)) {
+    // A literal IP host never reaches DNS, so the unsafe-address predicates
+    // (which cover ranges like 0.0.0.0/8 that the construction-time literal
+    // patterns don't enumerate) must run here directly.
+    if (isUnsafeIPv4(host) || isUnsafeIPv6(host)) {
+      throw new MastodonError(
+        `Unsafe Mastodon host: ${host}`,
+        "integrity",
+        false,
+        null,
+      );
+    }
+    return;
+  }
   let addresses: readonly { address: string }[];
   try {
     addresses = await dnsLookup(host, { all: true, verbatim: true });

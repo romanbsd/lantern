@@ -2277,6 +2277,21 @@ export class OperatorCommandService {
         "Connection cannot publish official Mastodon posts for this application",
       );
     }
+    // revision.accountRef is the operator-facing account label the package
+    // was authored and approved for (surfaced in the approval preview as
+    // "Account: <ref>" — see packages/core/src/social-exports.ts). Nothing
+    // upstream ties that label to a specific connection, so without this
+    // check any healthy Mastodon connection on the application could
+    // publish a revision prepared for a different account. Pin it to the
+    // connection's own operator-assigned label.
+    if (
+      revision.accountRef !== null &&
+      revision.accountRef !== connection.displayName
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection account does not match the package's approved account",
+      );
+    }
 
     const request = SocialPublicationActionRequestSchema.parse({
       connectionId: connection.id,
