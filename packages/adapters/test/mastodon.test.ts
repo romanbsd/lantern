@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { MastodonClient, MastodonError } from "../src/mastodon.js";
+import {
+  MastodonClient,
+  MastodonError,
+  pinnedLookup,
+} from "../src/mastodon.js";
 
 function jsonResponse(
   body: unknown,
@@ -229,7 +233,7 @@ describe("MastodonClient", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it("wraps a DNS resolution failure as a retryable network error", async () => {
+  it("wraps a DNS resolution failure as a retryable, distinctly-kinded (not ambiguous) error", async () => {
     const fetchImpl = vi.fn();
     const dnsLookup = vi.fn(async () => {
       throw new Error("ENOTFOUND");
@@ -239,7 +243,7 @@ describe("MastodonClient", () => {
       dnsLookup,
     });
     await expect(client.verifyCredentials()).rejects.toMatchObject({
-      kind: "network",
+      kind: "dns",
       retryable: true,
     });
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -282,5 +286,46 @@ describe("MastodonClient", () => {
     });
     await client.recentStatuses("1", { limit: 999 });
     expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+});
+
+describe("pinnedLookup", () => {
+  // 203.0.113.0/24 (TEST-NET-3, RFC 5737) is neither unsafe nor a real
+  // routable host; dns.lookup() resolves an IP-literal hostname to itself
+  // without a network round trip, so this is deterministic and offline.
+  const literalHost = "203.0.113.5";
+
+  it("returns the array form when called with options.all (Node's happy-eyeballs connect)", () => {
+    return new Promise<void>((resolve, reject) => {
+      pinnedLookup(literalHost, { all: true }, (error, address) => {
+        try {
+          expect(error).toBeNull();
+          expect(Array.isArray(address)).toBe(true);
+          expect(address).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ address: literalHost }),
+            ]),
+          );
+          resolve();
+        } catch (assertionError) {
+          reject(assertionError as Error);
+        }
+      });
+    });
+  });
+
+  it("returns the scalar form when called without options.all", () => {
+    return new Promise<void>((resolve, reject) => {
+      pinnedLookup(literalHost, {}, (error, address, family) => {
+        try {
+          expect(error).toBeNull();
+          expect(address).toBe(literalHost);
+          expect(family).toBe(4);
+          resolve();
+        } catch (assertionError) {
+          reject(assertionError as Error);
+        }
+      });
+    });
   });
 });
