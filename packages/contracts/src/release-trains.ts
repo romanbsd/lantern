@@ -465,6 +465,8 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "rollback_approval_missing",
   "rollback_approval_not_approved",
   "rollback_approval_capability_mismatch",
+  "rollback_approval_binding_mismatch",
+  "completion_stage_incomplete",
   "resume_guardrail_breach_unresolved",
   "resume_provider_state_ambiguous",
   "resume_provider_state_rejected",
