@@ -108,7 +108,12 @@ function normalizeStatusText(html: string): string {
     .trim();
 }
 
-const RECONCILIATION_LOOKBACK_MS = 15 * 60 * 1_000;
+// Tolerance for clock skew between this process and the Mastodon server
+// clock stamping created_at on the candidate status, not a general lookback
+// window: candidates are bounded to the current publish attempt's own start
+// time (publishAt) so an unrelated status posted before this attempt began
+// can never be mistaken for the outcome of this attempt.
+const RECONCILIATION_CLOCK_SKEW_TOLERANCE_MS = 30 * 1_000;
 
 export function createSocialPublisherActionAdapter(dependencies: {
   connections: Pick<IntegrationConnectionStore, "get">;
@@ -125,13 +130,17 @@ export function createSocialPublisherActionAdapter(dependencies: {
   ): Promise<readonly string[]>;
   /**
    * True when a prior publication on this connection ended in an unresolved
-   * (ambiguous) outcome. Sending another status without ruling that out
-   * first could double-post, so execution must fail closed until an
-   * operator reconciles it.
+   * (ambiguous) outcome, or another action on the same connection is still
+   * executing under a live lease. Sending another status without ruling
+   * that out first could double-post, so execution must fail closed until
+   * an operator reconciles it or the other action's lease resolves.
+   * excludeActionId is the current action's own id, so an action never
+   * blocks on its own in-flight execution row.
    */
   hasUnresolvedPublication(
     applicationId: string,
     connectionId: string,
+    excludeActionId: string,
   ): Promise<boolean>;
   /**
    * Serializes the frequency check and publish for a single connection so
@@ -275,6 +284,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
             await dependencies.hasUnresolvedPublication(
               action.applicationId,
               request.connectionId,
+              action.id,
             )
           ) {
             throw permanent(
@@ -353,6 +363,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
               client,
               accountId,
               statusText,
+              publishAt,
               signal,
             ).catch(() => null);
             if (!recovered) {
@@ -495,11 +506,12 @@ async function recoverViaReconciliation(
   client: MastodonClientLike,
   accountId: string,
   statusText: string,
+  publishAt: Date,
   signal: AbortSignal,
 ) {
   const target = normalizeStatusText(statusText);
   const recent = await client.recentStatuses(accountId, { limit: 20 }, signal);
-  const cutoff = Date.now() - RECONCILIATION_LOOKBACK_MS;
+  const cutoff = publishAt.getTime() - RECONCILIATION_CLOCK_SKEW_TOLERANCE_MS;
   return (
     recent.find(
       (candidate) =>
@@ -580,13 +592,26 @@ export function registerSocialPublisherActionAdapter(
         `;
         return rows.map((row) => row.observed_at.toISOString());
       },
-      hasUnresolvedPublication: async (applicationId, connectionId) => {
+      hasUnresolvedPublication: async (
+        applicationId,
+        connectionId,
+        excludeActionId,
+      ) => {
+        // Also blocks on other actions still 'executing' with a live
+        // lease: the runtime only flips an ambiguous outcome to
+        // 'reconciling' after the adapter's promise resolves, which is
+        // strictly after this lock has already released, so a status
+        // check limited to 'reconciling' alone would miss that gap.
         const rows = await database.sql<Array<{ found: boolean }>>`
           SELECT true AS found FROM external_actions
           WHERE application_id = ${applicationId}
             AND action_type = ${mastodonPublicationCapability}
             AND request->>'connectionId' = ${connectionId}
-            AND status = 'reconciling'
+            AND id <> ${excludeActionId}
+            AND (
+              status = 'reconciling'
+              OR (status = 'executing' AND execution_lease_expires_at > now())
+            )
           LIMIT 1
         `;
         return rows.length > 0;
@@ -638,6 +663,7 @@ function requireExecutionAuthority(
     connection.provider !== mastodonProvider ||
     !connection.enabled ||
     connection.health.status !== "healthy" ||
+    connection.manifestRevision !== mastodonAdapterRevision ||
     connection.accountIdentity !== request.accountIdentity ||
     !connection.secretRef ||
     !connection.capabilities.includes(mastodonPublicationCapability) ||

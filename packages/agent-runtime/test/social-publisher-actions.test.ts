@@ -452,16 +452,17 @@ describe("Social publisher (Mastodon) external action", () => {
     const postStatus = vi.fn(async () => {
       throw new DOMException("The operation timed out", "TimeoutError");
     });
-    // recoverViaReconciliation checks the lookback window against the real
-    // wall clock (Date.now()), not the injected `now()` fixture, so the
-    // candidate's created_at must be recent in real time.
+    // recoverViaReconciliation bounds candidates to the current publish
+    // attempt's own start time (the injected `now()` fixture), not an
+    // unrelated lookback window, so the candidate's created_at must fall
+    // at or after that fixture time.
     const recentStatuses = vi.fn(async () => [
       {
         id: "status-recovered",
         url: "https://mastodon.social/@spore/status-recovered",
         uri: "https://mastodon.social/@spore/status-recovered",
         content: "<p>Spore makes the first grow calm.</p>",
-        created_at: new Date().toISOString(),
+        created_at: "2026-09-09T12:05:01.000Z",
         account: {
           id: "42",
           username: "spore",
@@ -479,6 +480,38 @@ describe("Social publisher (Mastodon) external action", () => {
         },
       },
     });
+  });
+
+  it("does not reconcile against a matching status posted before this publish attempt started", async () => {
+    const postStatus = vi.fn(async () => {
+      throw new DOMException("The operation timed out", "TimeoutError");
+    });
+    const recentStatuses = vi.fn(async () => [
+      {
+        id: "status-stale",
+        url: "https://mastodon.social/@spore/status-stale",
+        uri: "https://mastodon.social/@spore/status-stale",
+        content: "<p>Spore makes the first grow calm.</p>",
+        // Well before the harness's fixed `now()` (2026-09-09T12:05:01Z)
+        // and outside the clock-skew tolerance: this is an unrelated prior
+        // status, not the outcome of this attempt.
+        created_at: "2026-09-09T11:00:00.000Z",
+        account: {
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        },
+      },
+    ]);
+    const test = harness({ postStatus, recentStatuses });
+    await expect(run(test)).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof ExternalActionExecutionError &&
+        error.code === "social_publication_outcome_unknown" &&
+        error.outcomeUnknown &&
+        !error.retryable,
+    );
   });
 
   it("reconciles a timeout against HTML-escaped provider content", async () => {
@@ -508,7 +541,7 @@ describe("Social publisher (Mastodon) external action", () => {
         uri: "https://mastodon.social/@spore/status-recovered",
         content:
           "<p>Spore &amp; Friends now! &quot;great&quot; &#39;day&#39; &gt; big launch</p>",
-        created_at: new Date().toISOString(),
+        created_at: "2026-09-09T12:05:01.000Z",
         account: {
           id: "42",
           username: "spore",
@@ -637,6 +670,18 @@ describe("Social publisher (Mastodon) external action", () => {
       code: "social_publication_unresolved_prior_outcome",
     });
     expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("excludes the current action's own id when checking for unresolved publications", async () => {
+    const test = harness();
+    await run(test);
+    expect(
+      test.dependencies.hasUnresolvedPublication,
+    ).toHaveBeenCalledExactlyOnceWith(
+      applicationId,
+      connectionId,
+      test.action.id,
+    );
   });
 
   it("runs the frequency check and publish under the per-connection lock", async () => {

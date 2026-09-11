@@ -165,6 +165,7 @@ function harness(existing: readonly ExternalAction[] = []) {
   const propose = vi.fn(async (action: ExternalAction) => action);
   const externalActionStore = {
     propose,
+    findByIdempotencyKey: vi.fn(async () => null),
     list: vi.fn(async () => existing),
     pendingApprovals: vi.fn(async () => []),
     resolve: vi.fn(),
