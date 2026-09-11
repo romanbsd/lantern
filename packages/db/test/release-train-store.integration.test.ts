@@ -1612,6 +1612,47 @@ if (!databaseUrl) {
     ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
   });
 
+  it("reports the observation recorded last when two cite the same instant", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-observation-tie-01");
+    const trainId = created.train.id;
+    // The evaluators read the last observation for an instant, and both the ID
+    // and the instant are the caller's, so only the order they were written in
+    // separates these two. The earlier write sorts higher.
+    const observedAt = new Date().toISOString();
+    await store.recordObservation(
+      observationInput(trainId, {
+        observation: {
+          ...observationInput(trainId).observation,
+          observationId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+          observedAt,
+        },
+      }),
+    );
+    const last = "00000000-0000-4000-8000-000000000000";
+    await store.recordObservation(
+      observationInput(trainId, {
+        expectedRevision: 2,
+        observation: {
+          ...observationInput(trainId).observation,
+          observationId: last,
+          observedAt,
+        },
+      }),
+    );
+
+    const detail = await store.detail(applicationId, trainId);
+    expect(detail?.observations.map((row) => row.observationId)).toEqual([
+      "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      last,
+    ]);
+    expect(
+      Date.parse(detail?.observations[1]?.createdAt ?? ""),
+    ).toBeGreaterThanOrEqual(
+      Date.parse(detail?.observations[0]?.createdAt ?? ""),
+    );
+  });
+
   it("rejects commands for a train in another application", async () => {
     const store = new PostgresReleaseTrainStore(sql);
     const created = await newTrain("train-scope-000001");

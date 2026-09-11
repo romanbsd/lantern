@@ -1711,7 +1711,10 @@ function readObservations(
            provider_reference, metrics, assessment, actor_id, created_at
       FROM release_train_observations
      WHERE application_id = ${applicationId} AND train_id = ${trainId}
-     ORDER BY observed_at, observation_id
+     -- A caller supplies both the observation ID and the instant it cites, so
+     -- observations can tie on observed_at. The record written last is the one
+     -- that answers for that instant, and only created_at is server-stamped.
+     ORDER BY observed_at, created_at, observation_id
   `;
 }
 

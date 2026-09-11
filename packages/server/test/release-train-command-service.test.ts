@@ -6,12 +6,15 @@ import {
   GooglePlayOpenTestingActionRequestSchema,
   GooglePlayReleaseSubmissionActionRequestSchema,
   OperatorApplicationSchema,
+  RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
   ReleaseArtifactSchema,
   ReleaseCampaignReadinessSchema,
   ReleaseTrainRollbackAuthorizationSchema,
   googlePlayOpenTestingPromotionCapability,
   googlePlayReleaseSubmissionCapability,
   type CreateReleaseTrainRequest,
+  type DeliveryGatePolicy,
+  type DeliveryGateReport,
   type GooglePlayOpenTestingActionRequest,
   type GooglePlayReleaseSubmissionActionRequest,
   type ReleaseTrain,
@@ -40,11 +43,6 @@ import {
   buildDeliveryGateEvidenceContent,
   evaluateDeliveryGate,
 } from "@lantern/core";
-import {
-  RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
-  type DeliveryGatePolicy,
-  type DeliveryGateReport,
-} from "@lantern/contracts";
 import type { Evidence, ExternalAction } from "@lantern/company-model";
 import { OperatorCommandService } from "../src/operator-command-service.js";
 
@@ -750,6 +748,7 @@ function commands(
       capability?: string;
       requestSha256?: string;
       request?: unknown;
+      idempotencyKey?: string;
       providerReference?: string | null;
     }[];
     replay?: readonly ReplayableCommand[];
@@ -3510,6 +3509,41 @@ describe("release train rollback authorization", () => {
       ),
     ).rejects.toMatchObject({ code: "rollback_approval_binding_mismatch" });
     expect(recorded.apply).toEqual([]);
+  });
+
+  it("mints past another capability's action holding the same composed key", async () => {
+    // External-action uniqueness is scoped by capability, so an unrelated
+    // action can carry this key; reading it as the authorization would fail the
+    // mint and its retry for a request that never committed.
+    const key = `release-train-rollback:${trainId}:${canonicalSha256(
+      authorizationRequest.requestId,
+    )}`;
+    const { service, proposed } = commands({
+      detail: pausedTrain(),
+      actions: [
+        {
+          id: "7c7c7c7c-7c7c-4c7c-8c7c-7c7c7c7c7c7c",
+          status: "pending_approval",
+          capability: "payload_content_draft",
+          idempotencyKey: key,
+          request: { draftId: randomUUID() },
+        },
+      ],
+    });
+
+    const result = await service.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      authorizationRequest,
+      "operator-1",
+    );
+
+    expect(result.replayed).toBe(false);
+    expect(result.capability).toBe(
+      RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
+    );
+    expect(proposed).toHaveLength(1);
+    expect(result.actionId).toBe(proposed[0]?.id);
   });
 
   it("mints an authorization the external-action runtime cannot dispatch", async () => {
