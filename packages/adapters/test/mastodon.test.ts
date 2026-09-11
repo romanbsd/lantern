@@ -233,6 +233,80 @@ describe("MastodonClient", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("refuses an IPv4-mapped loopback expressed in fully-expanded hex groups (not just ::ffff:a.b.c.d)", async () => {
+    const fetchImpl = vi.fn();
+    // Same address as ::ffff:127.0.0.1, spelled without the dotted-decimal
+    // tail a textual-prefix check would require.
+    const dnsLookup = vi.fn(async () => [
+      { address: "0:0:0:0:0:ffff:7f00:1", family: 6 },
+    ]);
+    const client = new MastodonClient(
+      "attacker-controlled.example",
+      "secret-token",
+      {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        dnsLookup,
+      },
+    );
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "integrity",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("refuses a 6to4 address embedding a private IPv4 destination", async () => {
+    const fetchImpl = vi.fn();
+    // 2002:0a00:0001:: encodes 10.0.0.1 in the 32 bits after the prefix.
+    const dnsLookup = vi.fn(async () => [
+      { address: "2002:a00:1::", family: 6 },
+    ]);
+    const client = new MastodonClient(
+      "attacker-controlled.example",
+      "secret-token",
+      {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        dnsLookup,
+      },
+    );
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "integrity",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("refuses an IPv6 documentation-range address (2001:db8::/32)", async () => {
+    const fetchImpl = vi.fn();
+    const dnsLookup = vi.fn(async () => [
+      { address: "2001:db8::1", family: 6 },
+    ]);
+    const client = new MastodonClient(
+      "attacker-controlled.example",
+      "secret-token",
+      {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        dnsLookup,
+      },
+    );
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "integrity",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("accepts a globally routable IPv6 address", async () => {
+    const dnsLookup = vi.fn(async () => [
+      { address: "2606:4700:4700::1111", family: 6 },
+    ]);
+    const fetchImpl = vi.fn(async () => jsonResponse(account));
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup,
+    });
+    await expect(client.verifyCredentials()).resolves.toMatchObject({
+      id: "1",
+    });
+  });
+
   it("wraps a DNS resolution failure as a retryable, distinctly-kinded (not ambiguous) error", async () => {
     const fetchImpl = vi.fn();
     const dnsLookup = vi.fn(async () => {

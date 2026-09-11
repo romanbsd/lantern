@@ -120,16 +120,94 @@ function isUnsafeIPv4(host: string): boolean {
   );
 }
 
+// Expands any valid IPv6 textual form (compressed "::", mixed IPv4-tail
+// notation like "::ffff:10.0.0.1", or full 8-group form) to its 16 raw
+// address bytes, so range checks operate on the actual bits rather than on
+// one specific textual representation — a resolver or attacker-controlled
+// record can express the same address (e.g. an IPv4-mapped loopback) in
+// forms a textual-prefix regex would miss.
+function ipv6ToBytes(input: string): number[] | null {
+  let text = input;
+  const ipv4Tail = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (ipv4Tail) {
+    const octets = (ipv4Tail[2] ?? "").split(".").map(Number);
+    if (
+      octets.length !== 4 ||
+      octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)
+    ) {
+      return null;
+    }
+    const high = (((octets[0] ?? 0) << 8) | (octets[1] ?? 0)).toString(16);
+    const low = (((octets[2] ?? 0) << 8) | (octets[3] ?? 0)).toString(16);
+    text = `${ipv4Tail[1] ?? ""}${high}:${low}`;
+  }
+  const sides = text.split("::");
+  if (sides.length > 2) return null;
+  const headGroups = sides[0]
+    ? sides[0].split(":").filter((group) => group.length > 0)
+    : [];
+  const tailGroups =
+    sides.length === 2 && sides[1]
+      ? sides[1].split(":").filter((group) => group.length > 0)
+      : [];
+  let groups: string[];
+  if (sides.length === 2) {
+    const missing = 8 - headGroups.length - tailGroups.length;
+    if (missing < 0) return null;
+    groups = [
+      ...headGroups,
+      ...Array<string>(missing).fill("0"),
+      ...tailGroups,
+    ];
+  } else {
+    groups = headGroups;
+  }
+  if (groups.length !== 8) return null;
+  const bytes: number[] = [];
+  for (const group of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
+    const value = parseInt(group, 16);
+    bytes.push((value >> 8) & 0xff, value & 0xff);
+  }
+  return bytes;
+}
+
+// Deny-lists only the loopback/unique-local/link-local prefixes, so it
+// misses any other non-global representation — including the same
+// IPv4-mapped address expressed in fully-expanded hex groups instead of
+// the "::ffff:a.b.c.d" textual form this used to require. Mirror the IPv4
+// allowlist strategy instead: normalize to raw bytes and allow only the
+// current global unicast allocation, carving out the handful of blocks
+// inside it (6to4, documentation, Teredo, benchmarking, ORCHIDv2) that are
+// not actually globally routable to a fixed, safe destination.
 function isUnsafeIPv6(host: string): boolean {
   const normalized = host.replace(/^\[|\]$/g, "").toLowerCase();
   if (!isIPv6(normalized)) return false;
-  if (normalized === "::1" || normalized === "::") return true;
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(normalized);
-  if (mapped) return isUnsafeIPv4(mapped.at(1) ?? "");
-  const firstGroup = parseInt(normalized.split(":")[0] ?? "0", 16);
-  if (Number.isNaN(firstGroup)) return false;
-  // fc00::/7 (unique local) and fe80::/10 (link-local).
-  return (firstGroup & 0xfe00) === 0xfc00 || (firstGroup & 0xffc0) === 0xfe80;
+  const bytes = ipv6ToBytes(normalized);
+  if (!bytes) return true; // Unparsable: fail closed rather than trust it.
+  const [b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0] = bytes;
+
+  // 6to4 (2002::/16) carries an attacker-influenced IPv4 address in the 32
+  // bits immediately after the prefix, and otherwise falls inside the
+  // globally-routable /3 allowed below — defer to the IPv4 allowlist
+  // instead of trusting the IPv6 wrapper around it.
+  if (b0 === 0x20 && b1 === 0x02) {
+    return isUnsafeIPv4([b2, b3, b4, b5].join("."));
+  }
+
+  if (b0 === 0x20 && b1 === 0x01) {
+    if (b2 === 0x0d && b3 === 0xb8) return true; // 2001:db8::/32 documentation
+    if (b2 === 0x00 && b3 === 0x00) return true; // 2001::/32 Teredo
+    if (b2 === 0x00 && b3 === 0x02) return true; // 2001:2::/48 benchmarking
+    if (b2 === 0x00 && b3 >= 0x20 && b3 <= 0x2f) return true; // 2001:20::/28 ORCHIDv2
+  }
+
+  // Everything else — unspecified, loopback, unique-local, link-local,
+  // IPv4-mapped/compatible/NAT64 embeddings, multicast, and any
+  // future/reserved block — is rejected by simply not being inside the
+  // current global unicast allocation (2000::/3), with no need to
+  // enumerate each one individually.
+  return (b0 & 0xe0) !== 0x20;
 }
 
 function assertSafeHost(host: string): void {

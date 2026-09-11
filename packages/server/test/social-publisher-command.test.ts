@@ -141,12 +141,14 @@ function service(
     application?: OperatorApplication | null;
     connection?: IntegrationConnection | null;
     existingActions?: readonly ExternalAction[];
+    revision?: typeof revision;
   } = {},
 ) {
   const application = options.application ?? buildApplication();
   const connection =
     options.connection === undefined ? buildConnection() : options.connection;
   const existingActions = options.existingActions ?? [];
+  const packageRevision = options.revision ?? revision;
 
   const propose = vi.fn(async (action: ExternalAction) => action);
   const findByIdempotencyKey = vi.fn(async () => null);
@@ -163,7 +165,7 @@ function service(
     get: vi.fn(async () => connection),
   } as unknown as IntegrationConnectionStore;
   const packages = {
-    getRevision: vi.fn(async () => revision),
+    getRevision: vi.fn(async () => packageRevision),
   } as unknown as SocialExportStore;
 
   return {
@@ -245,6 +247,29 @@ describe("Social publication propose command", () => {
       expect.anything(),
       "2026-10-01T09:00:00.000Z",
     );
+  });
+
+  it("rejects a proposal whose schedule does not match the package's approved schedule", async () => {
+    const scheduledRevision = {
+      ...revision,
+      scheduledAt: "2026-10-01T09:00:00.000Z",
+    };
+    const test = service({ revision: scheduledRevision });
+    await expect(
+      test.commands.proposeSocialPublication(
+        applicationId,
+        {
+          connectionId,
+          packageId,
+          revision: 1,
+          requestId: "scheduled-request-2",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(
+      "Requested schedule does not match the package's approved schedule",
+    );
+    expect(test.propose).not.toHaveBeenCalled();
   });
 
   it("does not defer execution when no schedule is requested", async () => {
