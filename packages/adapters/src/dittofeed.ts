@@ -258,17 +258,44 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     input: LifecycleDeliveryPortInput,
   ): Promise<LifecycleDeliveryProviderOutcome> {
     const request = LifecycleDeliveryActionRequestSchema.parse(input.request);
-    const journeyId = await this.resolveJourneyId(
-      input.credential,
-      request,
-      input,
-      false,
-    );
+    const externalId = providerJourneyId(request);
+    const existing = await this.getJourney(input.credential, externalId, input);
+    if (!existing) {
+      throw new DittofeedApiError(
+        "Dittofeed journey was not found for this external id",
+        "not_found",
+        false,
+        false,
+        404,
+      );
+    }
+    if (
+      existing.revision > request.journey.revision ||
+      (existing.revision === request.journey.revision &&
+        existing.selectionPolicySha256 !== request.selectionPolicySha256)
+    ) {
+      throw new DittofeedApiError(
+        "Dittofeed journey is already at a divergent newer revision",
+        "conflict",
+        false,
+        false,
+        409,
+      );
+    }
+    if (existing.revision === request.journey.revision) {
+      // The approved update is already applied; reconcile instead of re-writing.
+      return {
+        providerJourneyId: existing.id,
+        scheduleReference: null,
+        observedAt: new Date().toISOString(),
+        observation: null,
+      };
+    }
     const response = parseJourneyResponse(
       await this.request(
         input.credential,
         "PATCH",
-        `/api/v1/journeys/${encodeURIComponent(journeyId)}`,
+        `/api/v1/journeys/${encodeURIComponent(existing.id)}`,
         {
           journeyKey: request.journey.journeyKey,
           revision: request.journey.revision,
@@ -298,7 +325,6 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       input.credential,
       request,
       input,
-      true,
     );
     const response = parseJourneyResponse(
       await this.request(
@@ -333,7 +359,6 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       input.credential,
       request,
       input,
-      true,
     );
     await this.request(
       input.credential,
@@ -370,7 +395,6 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       input.credential,
       request,
       input,
-      true,
     );
     const schedule = parseScheduleResponse(
       await this.request(
@@ -385,13 +409,29 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         input,
       ),
     );
-    const observation = await this.observeAfterWrite(input, schedule.id);
+    const observation = await this.tryObserveAfterWrite(input, schedule.id);
     return {
       providerJourneyId: journeyId,
       scheduleReference: schedule.id,
-      observedAt: observation.observedAt,
+      observedAt: observation?.observedAt ?? new Date().toISOString(),
       observation,
     };
+  }
+
+  /**
+   * The immediate post-schedule read is opportunistic. A transient failure
+   * must not discard the accepted schedule reference, because the deferred
+   * observation action collects the outcome later.
+   */
+  private async tryObserveAfterWrite(
+    input: LifecycleDeliveryPortInput,
+    scheduleReference: string,
+  ): Promise<LifecycleDeliveryObservation | null> {
+    try {
+      return await this.observeAfterWrite(input, scheduleReference);
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -481,7 +521,6 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     credential: DittofeedCredential,
     request: LifecycleDeliveryActionRequest,
     input: { signal: AbortSignal },
-    requireMatch: boolean,
   ): Promise<string> {
     const externalId = providerJourneyId(request);
     const existing = await this.getJourney(credential, externalId, input);
@@ -495,9 +534,8 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       );
     }
     if (
-      requireMatch &&
-      (existing.revision !== request.journey.revision ||
-        existing.selectionPolicySha256 !== request.selectionPolicySha256)
+      existing.revision !== request.journey.revision ||
+      existing.selectionPolicySha256 !== request.selectionPolicySha256
     ) {
       throw new DittofeedApiError(
         "Dittofeed journey does not match the approved revision",
