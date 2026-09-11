@@ -3575,6 +3575,7 @@ export class OperatorCommandService {
       evidenceId: evidence.id,
       evidenceContentSha256: evidence.contentSha256,
       providerSnapshotId: content.data.dryRun.providerSnapshotId,
+      observedAt: content.data.dryRun.observedAt,
       ready: content.data.decision.ready,
       selected: content.data.decision.selected,
       journey: content.data.journey,

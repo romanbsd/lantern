@@ -592,7 +592,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         redirect: "error",
         signal: timeout.signal,
       });
-      const text = await response.text();
+      const text = await readBoundedText(response, method !== "GET");
       if (!response.ok) {
         throw classifyStatus(response.status, text, method);
       }
@@ -756,6 +756,53 @@ function ensureTrailingSlash(baseUrl: string): string {
 
 function isAborted(signal: AbortSignal): boolean {
   return signal.aborted;
+}
+
+const MAX_DITTOFEED_RESPONSE_BYTES = 256 * 1_024;
+
+/**
+ * Reads a provider response with a hard byte ceiling so an unbounded or
+ * malicious body cannot exhaust worker memory. Exceeding the limit on a write
+ * is ambiguous because the provider may already have applied the mutation.
+ */
+async function readBoundedText(
+  response: Response,
+  mutating: boolean,
+): Promise<string> {
+  const declaredLength = Number(response.headers.get("content-length"));
+  if (
+    response.headers.has("content-length") &&
+    Number.isFinite(declaredLength) &&
+    declaredLength > MAX_DITTOFEED_RESPONSE_BYTES
+  ) {
+    throw responseTooLarge(mutating);
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_DITTOFEED_RESPONSE_BYTES) {
+      await reader.cancel();
+      throw responseTooLarge(mutating);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString(
+    "utf8",
+  );
+}
+
+function responseTooLarge(mutating: boolean): DittofeedApiError {
+  return new DittofeedApiError(
+    "Dittofeed response exceeded the byte limit",
+    "invalid_response",
+    false,
+    mutating,
+  );
 }
 
 function sha256(value: string): string {

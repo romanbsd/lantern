@@ -62,6 +62,7 @@ function audience(
     evidenceId: "e1111111-1111-4111-8111-111111111111",
     evidenceContentSha256: "a".repeat(64),
     providerSnapshotId: "snapshot-1",
+    observedAt: "2026-09-11T00:00:00.000Z",
     ready: true,
     selected: 60,
     journey: journey(),
@@ -213,6 +214,38 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     });
     expect(preview.issues.map((issue) => issue.code)).toContain(
       "audience.selection_policy_mismatch",
+    );
+  });
+
+  it("rejects evidence from another connection or a stale snapshot", () => {
+    const otherConnection = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
+      audience: audience({
+        journey: journey({
+          connectionId: "d2222222-2222-4222-8222-222222222222",
+        }),
+      }),
+      command: { kind: "create_journey" },
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(otherConnection.issues.map((issue) => issue.code)).toContain(
+      "audience.connection_mismatch",
+    );
+
+    const stale = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
+      audience: audience({ observedAt: "2020-01-01T00:00:00.000Z" }),
+      command: { kind: "create_journey" },
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(stale.issues.map((issue) => issue.code)).toContain(
+      "audience.snapshot_stale",
     );
   });
 
