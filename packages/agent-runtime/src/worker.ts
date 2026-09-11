@@ -280,11 +280,15 @@ async function main(): Promise<void> {
       },
     );
   }
+  const lifecycleDeliveryActions = new PostgresExternalActionStore(
+    database.sql,
+  );
   registerLifecycleDeliveryActionAdapter(
     actionRegistry,
     database,
     environment,
     new DittofeedLifecycleDeliveryClient(config.dittofeedTimeoutMs),
+    (action, notBefore) => lifecycleDeliveryActions.propose(action, notBefore),
   );
   const actionRuntime = new ExternalActionRuntime(
     new PostgresExternalActionStore(database.sql),

@@ -45,7 +45,8 @@ export interface LifecycleDeliveryPort {
     input: LifecycleDeliveryPortInput,
   ): Promise<LifecycleDeliveryProviderOutcome>;
   fetchObservation(input: {
-    request: LifecycleDeliveryActionRequest;
+    connectionId: string;
+    journeyKey: string;
     credential: DittofeedCredential;
     signal: AbortSignal;
   }): Promise<LifecycleDeliveryObservation>;
@@ -230,7 +231,11 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     input: LifecycleDeliveryPortInput,
   ): Promise<LifecycleDeliveryProviderOutcome> {
     const request = LifecycleDeliveryActionRequestSchema.parse(input.request);
-    const journeyId = requireJourneyId(request);
+    const journeyId = await this.resolveJourneyId(
+      input.credential,
+      request,
+      input,
+    );
     const response = JourneyResponseSchema.parse(
       await this.request(
         input.credential,
@@ -260,7 +265,11 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     input: LifecycleDeliveryPortInput,
   ): Promise<LifecycleDeliveryProviderOutcome> {
     const request = LifecycleDeliveryActionRequestSchema.parse(input.request);
-    const journeyId = requireJourneyId(request);
+    const journeyId = await this.resolveJourneyId(
+      input.credential,
+      request,
+      input,
+    );
     const response = JourneyResponseSchema.parse(
       await this.request(
         input.credential,
@@ -289,7 +298,11 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         false,
       );
     }
-    const journeyId = requireJourneyId(request);
+    const journeyId = await this.resolveJourneyId(
+      input.credential,
+      request,
+      input,
+    );
     await this.request(
       input.credential,
       "POST",
@@ -320,7 +333,11 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         false,
       );
     }
-    const journeyId = requireJourneyId(request);
+    const journeyId = await this.resolveJourneyId(
+      input.credential,
+      request,
+      input,
+    );
     ScheduleResponseSchema.parse(
       await this.request(
         input.credential,
@@ -351,7 +368,12 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     input: LifecycleDeliveryPortInput,
   ): Promise<LifecycleDeliveryObservation> {
     try {
-      return await this.fetchObservation(input);
+      return await this.fetchObservation({
+        connectionId: input.request.connectionId,
+        journeyKey: input.request.journey.journeyKey,
+        credential: input.credential,
+        signal: input.signal,
+      });
     } catch (error) {
       if (error instanceof DittofeedApiError) {
         throw new DittofeedApiError(
@@ -368,19 +390,21 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
   }
 
   async fetchObservation(input: {
-    request: LifecycleDeliveryActionRequest;
+    connectionId: string;
+    journeyKey: string;
     credential: DittofeedCredential;
     signal: AbortSignal;
   }): Promise<LifecycleDeliveryObservation> {
-    const request = LifecycleDeliveryActionRequestSchema.parse(input.request);
-    const journeyId = providerJourneyId(request);
+    const journeyId = `${input.connectionId}:${input.journeyKey}`;
     const providerReference = journeyId;
+    const existing = await this.getJourney(input.credential, journeyId, input);
+    if (!existing) return noDataObservation(providerReference);
     let raw: unknown;
     try {
       raw = await this.request(
         input.credential,
         "GET",
-        `/api/v1/journeys/${encodeURIComponent(journeyId)}/observations`,
+        `/api/v1/journeys/${encodeURIComponent(existing.id)}/observations`,
         undefined,
         input,
       );
@@ -412,6 +436,29 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     });
   }
 
+  /**
+   * Resolves the provider's internal journey id from our stable external id
+   * before a follow-up write, since Dittofeed distinguishes the two.
+   */
+  private async resolveJourneyId(
+    credential: DittofeedCredential,
+    request: LifecycleDeliveryActionRequest,
+    input: { signal: AbortSignal },
+  ): Promise<string> {
+    const externalId = providerJourneyId(request);
+    const existing = await this.getJourney(credential, externalId, input);
+    if (!existing) {
+      throw new DittofeedApiError(
+        "Dittofeed journey was not found for this external id",
+        "not_found",
+        false,
+        false,
+        404,
+      );
+    }
+    return existing.id;
+  }
+
   private async getJourney(
     credential: DittofeedCredential,
     journeyId: string,
@@ -422,7 +469,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     selectionPolicySha256: string;
   } | null> {
     try {
-      const response = JourneyLookupSchema.parse(
+      const parsed = JourneyLookupSchema.safeParse(
         await this.request(
           credential,
           "GET",
@@ -431,6 +478,14 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
           input,
         ),
       );
+      if (!parsed.success) {
+        throw new DittofeedApiError(
+          "Dittofeed journey lookup response was invalid",
+          "invalid_response",
+          false,
+        );
+      }
+      const response = parsed.data;
       if (response.externalId !== journeyId) {
         throw new DittofeedApiError(
           "Dittofeed returned a mismatched journey external id",
@@ -486,11 +541,14 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       try {
         return JSON.parse(text);
       } catch (error) {
+        const mutating = method !== "GET";
         throw new DittofeedApiError(
-          "Dittofeed returned a malformed JSON response",
+          mutating
+            ? "Dittofeed returned a malformed response after a write with an unknown provider outcome"
+            : "Dittofeed returned a malformed JSON response",
           "invalid_response",
           false,
-          false,
+          mutating,
           response.status,
           { cause: error },
         );
@@ -619,10 +677,6 @@ function noDataObservation(
 
 function providerJourneyId(request: LifecycleDeliveryActionRequest): string {
   return `${request.connectionId}:${request.journey.journeyKey}`;
-}
-
-function requireJourneyId(request: LifecycleDeliveryActionRequest): string {
-  return providerJourneyId(request);
 }
 
 function ensureTrailingSlash(baseUrl: string): string {

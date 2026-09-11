@@ -7,6 +7,7 @@ import {
 import {
   dittofeedAdapterRevision,
   lifecycleDeliveryCapability,
+  lifecycleDeliveryObserveCapability,
   lifecycleDeliveryProvider,
   type LifecycleDeliveryActionRequest,
   type LifecycleDeliveryCommand,
@@ -18,7 +19,10 @@ import {
   type LifecycleDeliveryObservationRecord,
 } from "@lantern/db";
 import { lifecycleDeliverySelectionPolicySha256 } from "@lantern/core";
-import { createLifecycleDeliveryActionAdapter } from "../src/lifecycle-delivery-actions.js";
+import {
+  createLifecycleDeliveryActionAdapter,
+  createLifecycleDeliveryObservationActionAdapter,
+} from "../src/lifecycle-delivery-actions.js";
 
 const companyId = "faaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const applicationId = "a1111111-1111-4111-8111-111111111111";
@@ -167,6 +171,13 @@ function harness(
   const action = externalAction(request);
   const recordedEvidence: Evidence[] = [];
   const recordedObservations: unknown[] = [];
+  const proposedObservations: ExternalAction[] = [];
+  const proposeObservation = vi.fn(
+    async (observationAction: ExternalAction) => {
+      proposedObservations.push(observationAction);
+      return observationAction;
+    },
+  );
   const evidenceContent = overrides.evidenceContent ?? audienceContent();
   const connection =
     overrides.connection === undefined
@@ -280,6 +291,7 @@ function harness(
         apiKey: "api-key-12345678",
       }),
     port: overrides.port ?? port(),
+    proposeObservation: proposeObservation as never,
     now: () => new Date("2026-09-11T12:00:00.000Z"),
   });
 
@@ -288,6 +300,7 @@ function harness(
     action,
     recordedEvidence,
     recordedObservations,
+    proposedObservations,
     request,
   };
 }
@@ -488,6 +501,27 @@ describe("lifecycle delivery action adapter", () => {
     });
   });
 
+  it("proposes a deferred observation action after scheduling a cohort", async () => {
+    const { adapter, action, proposedObservations } = harness({
+      command: {
+        kind: "schedule_cohort",
+        cohortKey: "snapshot-1",
+        cohortSize: 5,
+        scheduledAt: "2026-09-12T00:00:00.000Z",
+      },
+    });
+    await adapter.execute({
+      action,
+      idempotencyKey: action.idempotencyKey,
+      signal: new AbortController().signal,
+    });
+    expect(proposedObservations).toHaveLength(1);
+    expect(proposedObservations[0]?.capability).toBe(
+      "lifecycle.delivery.observe",
+    );
+    expect(proposedObservations[0]?.status).toBe("approved");
+  });
+
   it("never carries recipient-shaped data in the request or evidence", async () => {
     const { adapter, action, recordedEvidence, request } = harness();
     expect(JSON.stringify(request)).not.toContain("@");
@@ -497,5 +531,104 @@ describe("lifecycle delivery action adapter", () => {
       signal: new AbortController().signal,
     });
     expect(JSON.stringify(recordedEvidence)).not.toContain("@");
+  });
+});
+
+describe("lifecycle delivery observation adapter", () => {
+  function observationAction(): ExternalAction {
+    const request = {
+      connectionId,
+      journeyKey: "onboarding-day-1",
+      journeyRevision: 1,
+      providerReference: `${connectionId}:onboarding-day-1`,
+    };
+    return {
+      id: "c2222222-2222-4222-8222-222222222222",
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: "2026-09-11T12:00:00.000Z",
+      createdBy: { kind: "service", id: "lifecycle-delivery" },
+      traceId: "b1111111-1111-4111-8111-111111111111",
+      causationId: actionId,
+      correlationId: actionId,
+      provenance: [],
+      runId: null,
+      capability: lifecycleDeliveryObserveCapability,
+      riskClass: 0,
+      status: "approved",
+      request,
+      requestSha256: canonicalSha256(request),
+      idempotencyKey: "lifecycle-delivery:idem-1:observe",
+      approvalId: null,
+      providerReference: null,
+    };
+  }
+
+  it("reads and persists the aggregate observation", async () => {
+    const recordedObservations: unknown[] = [];
+    const fetchObservation = vi.fn(async () => observation());
+    const adapter = createLifecycleDeliveryObservationActionAdapter({
+      connections: {
+        get: vi.fn(async () => ({
+          id: connectionId,
+          companyId,
+          applicationId,
+          scope: "application",
+          provider: lifecycleDeliveryProvider,
+          enabled: true,
+          health: { status: "healthy" },
+          capabilities: [lifecycleDeliveryCapability],
+          grantedScopes: ["lifecycle.delivery.write"],
+          manifestRevision: dittofeedAdapterRevision,
+          secretRef: "DITTOFEED_CREDENTIAL",
+        })) as never,
+      },
+      loadApplication: vi.fn(async () => ({
+        id: applicationId,
+        companyId,
+        status: "active" as const,
+        controls: {
+          externalActionsEnabled: true,
+          modelActionsEnabled: true,
+          publishingEnabled: true,
+        },
+        configuration: {} as never,
+      })),
+      evidence: {
+        record: vi.fn(async (evidence: Evidence) => evidence),
+      },
+      lifecycleDelivery: {
+        recordObservation: vi.fn(async (input: unknown) => {
+          recordedObservations.push(input);
+          return {} as never;
+        }),
+      },
+      loadSecret: () =>
+        JSON.stringify({
+          baseUrl: "https://dittofeed.example.com",
+          apiKey: "api-key-12345678",
+        }),
+      port: {
+        ...port(),
+        fetchObservation,
+      },
+      now: () => new Date("2026-09-12T12:00:00.000Z"),
+    });
+    const action = observationAction();
+    const result = await adapter.execute({
+      action,
+      idempotencyKey: action.idempotencyKey,
+      signal: new AbortController().signal,
+    });
+    expect(fetchObservation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connectionId,
+        journeyKey: "onboarding-day-1",
+      }),
+    );
+    expect(recordedObservations).toHaveLength(1);
+    expect(result.providerReference).toBe(`${connectionId}:onboarding-day-1`);
   });
 });
