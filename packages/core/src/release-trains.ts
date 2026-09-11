@@ -884,6 +884,29 @@ export function evaluateReleaseTrainResume(input: ReleaseTrainResumeInput): {
     };
   }
 
+  // A fresh observation that still reports a breached or unmeasured guardrail
+  // blocks resume whatever the pause reason. Clearing an operator pause, or a
+  // resolved provider ambiguity, must not restart a rollout the newest evidence
+  // says is unsafe. A missing observation is deliberately not a denial here: an
+  // operator pause recorded before any poll may still be resumed, while any
+  // observation that exists and is fresh has to be clean.
+  if (
+    latestObservation !== null &&
+    !latestObservation.stale &&
+    (latestObservation.breaches.length > 0 ||
+      latestObservation.unconfirmedMetrics.length > 0)
+  ) {
+    return {
+      allowed: false,
+      issues: [
+        issue(
+          "resume_guardrail_breach_unresolved",
+          "A fresh observation must clear every guarded metric before resuming",
+        ),
+      ],
+    };
+  }
+
   if (pauseReason === "provider_state_rejected") {
     return {
       allowed: false,
