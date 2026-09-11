@@ -1,0 +1,455 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  ExternalActionConflictError,
+  IntegrationConnectionStateError,
+  PostgresApplicationStore,
+  PostgresEvidenceStore,
+  PostgresExternalActionStore,
+  PostgresIntegrationConnectionStore,
+  PostgresLifecycleDeliveryStore,
+} from "@lantern/db";
+import { OperatorCommandService } from "../src/operator-command-service.js";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+if (!databaseUrl) {
+  describe.skip("lifecycle delivery PostgreSQL integration", () => {
+    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+  });
+} else {
+  const schema = `lantern_lifecycle_delivery_${randomBytes(6).toString("hex")}`;
+  const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const companyId = "faaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const applications = {
+    idempotency: "85555555-5555-4555-8555-555555555551",
+    conflict: "85555555-5555-4555-8555-555555555552",
+    state: "85555555-5555-4555-8555-555555555553",
+    revision: "85555555-5555-4555-8555-555555555554",
+    cross: "85555555-5555-4555-8555-555555555555",
+    other: "86666666-6666-4666-8666-666666666666",
+  };
+  let sql: ReturnType<typeof postgres>;
+  let commands: OperatorCommandService;
+  let connections: PostgresIntegrationConnectionStore;
+
+  const noopStore = { list: async () => [] };
+
+  function journey(
+    connectionId: string,
+    revision = 1,
+    key = "onboarding-day-1",
+  ) {
+    return {
+      journeyKey: key,
+      revision,
+      purpose: "onboarding" as const,
+      channel: "email" as const,
+      localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
+      frequencyCap: { max: 3, windowHours: 168 },
+      suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
+      measurement: {
+        metricKey: "activation_rate",
+        attributionWindowHours: 72,
+        guardrailKeys: [],
+        evidenceCutoffAt: "2030-09-10T00:00:00.000Z",
+      },
+      connectionId,
+    };
+  }
+
+  function dryRun(selected = 60) {
+    return {
+      providerSnapshotId: "snapshot-001",
+      observedAt: new Date().toISOString(),
+      sourceSha256: "a".repeat(64),
+      totalCandidates: 100,
+      selected,
+      excluded: {
+        noConsent: 10,
+        suppressed: 10,
+        frequencyCapped: 10,
+        localeIneligible: 5,
+        channelUnreachable: selected === 0 ? 55 : 5,
+        other: 0,
+      },
+    };
+  }
+
+  async function createConnection(
+    applicationId: string,
+    options: { enabled?: boolean; health?: "healthy" | "unavailable" } = {},
+  ): Promise<string> {
+    const connection = await connections.create(
+      applicationId,
+      {
+        scope: "application",
+        provider: "dittofeed",
+        displayName: "Dittofeed",
+        capabilities: ["lifecycle.engagement.dry_run", "lifecycle.delivery"],
+        secretRef: null,
+        grantedScopes: ["lifecycle.delivery.write"],
+        accountIdentity: "acct-1",
+        manifestRevision: "dittofeed@test",
+      },
+      "operator-1",
+    );
+    const health = options.health ?? "healthy";
+    await connections.recordHealth(applicationId, connection.id, {
+      status: health,
+      code: health === "healthy" ? null : "unavailable",
+      message: health === "healthy" ? null : "Provider unavailable",
+      retryAt: null,
+    });
+    if (options.enabled === false) {
+      await connections.setEnabled(applicationId, connection.id, false);
+    }
+    return connection.id;
+  }
+
+  async function approvedAudience(
+    applicationId: string,
+    connectionId: string,
+    options: { key?: string; selected?: number } = {},
+  ): Promise<string> {
+    const result = await commands.evaluateLifecycleAudienceDryRun(
+      applicationId,
+      {
+        idempotencyKey: `lifecycle-audience-${randomBytes(4).toString("hex")}`,
+        journey: journey(connectionId, 1, options.key),
+        dryRun: dryRun(options.selected ?? 60),
+      },
+      "operator-1",
+    );
+    if (!result.evidenceId || !result.decision.ready) {
+      throw new Error("audience evidence was not ready for the test fixture");
+    }
+    return result.evidenceId;
+  }
+
+  beforeAll(async () => {
+    const setup = postgres(databaseUrl, { max: 1, prepare: false });
+    await setup.unsafe(`CREATE SCHEMA ${quote(schema)}`);
+    await setup.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    const source = readdirSync(new URL("../../db/migrations/", import.meta.url))
+      .filter((name) => /^\d+.*\.sql$/.test(name))
+      .sort()
+      .map((name) =>
+        readFileSync(
+          new URL(`../../db/migrations/${name}`, import.meta.url),
+          "utf8",
+        ),
+      )
+      .join("\n");
+    await setup.unsafe(source);
+    await setup`INSERT INTO companies (id, slug, name, status) VALUES (${companyId}, 'delivery-company', 'Delivery Company', 'active')`;
+    for (const [key, id] of Object.entries(applications)) {
+      const slug = `delivery-${key}`;
+      await setup`
+        INSERT INTO applications
+          (id, company_id, slug, name, status, default_monthly_budget_micros)
+        VALUES
+          (${id}, ${companyId}, ${slug}, ${slug}, 'active', 1000000)
+      `;
+      await setup`
+        INSERT INTO application_controls
+          (application_id, external_actions_enabled, publishing_enabled)
+        VALUES (${id}, true, true)
+      `;
+      await setup`
+        INSERT INTO application_configurations (application_id, configuration)
+        VALUES (${id}, ${setup.json({ productSummary: slug })})
+      `;
+    }
+    sql = setup;
+
+    const evidence = new PostgresEvidenceStore(sql);
+    connections = new PostgresIntegrationConnectionStore(sql);
+    commands = new OperatorCommandService(
+      new PostgresApplicationStore(sql),
+      noopStore as never,
+      new PostgresExternalActionStore(sql),
+      async () => undefined,
+      undefined,
+      connections,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        record: evidence.record.bind(evidence),
+        get: evidence.get.bind(evidence),
+      },
+      undefined,
+      undefined,
+      new PostgresLifecycleDeliveryStore(sql),
+    );
+  });
+
+  afterAll(async () => {
+    await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
+    await sql.end();
+  });
+
+  it("proposes a pending-approval action and is idempotent on retry", async () => {
+    const applicationId = applications.idempotency;
+    const connectionId = await createConnection(applicationId);
+    const evidenceId = await approvedAudience(applicationId, connectionId);
+    const request = {
+      connectionId,
+      journey: journey(connectionId),
+      audienceEvidenceId: evidenceId,
+      idempotencyKey: "lifecycle-cmd-idem-000001",
+      command: { kind: "create_journey" as const },
+    };
+
+    const first = await commands.proposeLifecycleDelivery(
+      applicationId,
+      request,
+      "operator-1",
+    );
+    const second = await commands.proposeLifecycleDelivery(
+      applicationId,
+      request,
+      "operator-1",
+    );
+
+    expect(first.status).toBe("pending_approval");
+    expect(first.capability).toBe("lifecycle.delivery");
+    expect(second.id).toBe(first.id);
+
+    const revisions = await sql`
+      SELECT id FROM lifecycle_journey_revisions
+       WHERE application_id = ${applicationId}
+         AND connection_id = ${connectionId}
+    `;
+    expect(revisions).toHaveLength(1);
+  });
+
+  it("rejects reusing an idempotency key for a different command", async () => {
+    const applicationId = applications.conflict;
+    const connectionId = await createConnection(applicationId);
+    const evidenceId = await approvedAudience(applicationId, connectionId, {
+      key: "retention-week-1",
+    });
+    const base = {
+      connectionId,
+      journey: journey(connectionId, 1, "retention-week-1"),
+      audienceEvidenceId: evidenceId,
+      idempotencyKey: "lifecycle-cmd-conflict-0001",
+    };
+    await commands.proposeLifecycleDelivery(
+      applicationId,
+      { ...base, command: { kind: "create_journey" } },
+      "operator-1",
+    );
+    // A second create for the same journey revision is a conflicting duplicate,
+    // even under a fresh idempotency key and a re-run audience snapshot.
+    const secondEvidence = await approvedAudience(applicationId, connectionId, {
+      key: "retention-week-1",
+    });
+    await expect(
+      commands.proposeLifecycleDelivery(
+        applicationId,
+        {
+          ...base,
+          audienceEvidenceId: secondEvidence,
+          idempotencyKey: "lifecycle-cmd-conflict-0002",
+          command: { kind: "create_journey" },
+        },
+        "operator-1",
+      ),
+    ).rejects.toThrow(IntegrationConnectionStateError);
+
+    // Reusing an idempotency key for a different capability request is rejected
+    // by the external-action store's digest guard.
+    await expect(
+      commands.proposeLifecycleDelivery(
+        applicationId,
+        {
+          ...base,
+          command: {
+            kind: "pause_journey",
+            providerJourneyId: "retention-week-1:1",
+          },
+        },
+        "operator-1",
+      ),
+    ).rejects.toThrow(ExternalActionConflictError);
+  });
+
+  it("fails closed when the connection is disabled or degraded after approval", async () => {
+    const applicationId = applications.state;
+    const connectionId = await createConnection(applicationId);
+    const evidenceId = await approvedAudience(applicationId, connectionId, {
+      key: "activation-day-2",
+    });
+    const request = {
+      connectionId,
+      journey: journey(connectionId, 1, "activation-day-2"),
+      audienceEvidenceId: evidenceId,
+      idempotencyKey: "lifecycle-cmd-state-000001",
+      command: { kind: "create_journey" as const },
+    };
+
+    await connections.setEnabled(applicationId, connectionId, false);
+    const disabled = await commands.previewLifecycleDelivery(
+      applicationId,
+      request,
+    );
+    expect(disabled.ready).toBe(false);
+    expect(disabled.issues.map((issue) => issue.code)).toContain(
+      "connection.disabled",
+    );
+
+    await connections.setEnabled(applicationId, connectionId, true);
+    await connections.recordHealth(applicationId, connectionId, {
+      status: "unavailable",
+      code: "degraded",
+      message: "Provider degraded",
+      retryAt: null,
+    });
+    const degraded = await commands.previewLifecycleDelivery(
+      applicationId,
+      request,
+    );
+    expect(degraded.ready).toBe(false);
+    expect(degraded.issues.map((issue) => issue.code)).toContain(
+      "connection.not_healthy",
+    );
+  });
+
+  it("treats a zero audience as no_data and an older revision as superseded", async () => {
+    const applicationId = applications.revision;
+    const connectionId = await createConnection(applicationId);
+    const key = "winback-day-30";
+
+    const empty = await commands.evaluateLifecycleAudienceDryRun(
+      applicationId,
+      {
+        idempotencyKey: "lifecycle-audience-empty-0001",
+        journey: journey(connectionId, 1, key),
+        dryRun: {
+          ...dryRun(0),
+          excluded: {
+            noConsent: 40,
+            suppressed: 20,
+            frequencyCapped: 20,
+            localeIneligible: 10,
+            channelUnreachable: 10,
+            other: 0,
+          },
+        },
+      },
+      "operator-1",
+    );
+    expect(empty.decision.ready).toBe(false);
+    expect(empty.evidenceId).not.toBeNull();
+
+    const noData = await commands.previewLifecycleDelivery(applicationId, {
+      connectionId,
+      journey: journey(connectionId, 1, key),
+      audienceEvidenceId: empty.evidenceId!,
+      idempotencyKey: "lifecycle-cmd-nodata-0001",
+      command: { kind: "create_journey" },
+    });
+    expect(noData.ready).toBe(false);
+    expect(noData.issues.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining([
+        "audience.evidence_not_ready",
+        "audience.no_data",
+      ]),
+    );
+
+    const revision1Evidence = await commands.evaluateLifecycleAudienceDryRun(
+      applicationId,
+      {
+        idempotencyKey: "lifecycle-audience-rev1-00001",
+        journey: journey(connectionId, 1, key),
+        dryRun: dryRun(),
+      },
+      "operator-1",
+    );
+    await commands.proposeLifecycleDelivery(
+      applicationId,
+      {
+        connectionId,
+        journey: journey(connectionId, 1, key),
+        audienceEvidenceId: revision1Evidence.evidenceId!,
+        idempotencyKey: "lifecycle-cmd-rev1-000001",
+        command: { kind: "create_journey" },
+      },
+      "operator-1",
+    );
+
+    const revision2Evidence = await commands.evaluateLifecycleAudienceDryRun(
+      applicationId,
+      {
+        idempotencyKey: "lifecycle-audience-rev2-00001",
+        journey: journey(connectionId, 2, key),
+        dryRun: dryRun(),
+      },
+      "operator-1",
+    );
+    await commands.proposeLifecycleDelivery(
+      applicationId,
+      {
+        connectionId,
+        journey: journey(connectionId, 2, key),
+        audienceEvidenceId: revision2Evidence.evidenceId!,
+        idempotencyKey: "lifecycle-cmd-rev2-000001",
+        command: { kind: "create_journey" },
+      },
+      "operator-1",
+    );
+
+    const stale = await commands.previewLifecycleDelivery(applicationId, {
+      connectionId,
+      journey: journey(connectionId, 1, key),
+      audienceEvidenceId: revision1Evidence.evidenceId!,
+      idempotencyKey: "lifecycle-cmd-stale-00001",
+      command: {
+        kind: "pause_journey",
+        providerJourneyId: `${key}:1`,
+      },
+    });
+    expect(stale.ready).toBe(false);
+    expect(stale.issues.map((issue) => issue.code)).toContain(
+      "journey.superseded",
+    );
+  });
+
+  it("treats audience evidence from another application as missing", async () => {
+    const applicationId = applications.cross;
+    const otherApplicationId = applications.other;
+    const connectionId = await createConnection(applicationId);
+    const otherConnectionId = await createConnection(otherApplicationId);
+    const audienceEvidence = await approvedAudience(
+      otherApplicationId,
+      otherConnectionId,
+    );
+
+    const preview = await commands.previewLifecycleDelivery(applicationId, {
+      connectionId,
+      journey: journey(connectionId),
+      audienceEvidenceId: audienceEvidence,
+      idempotencyKey: "lifecycle-cmd-cross-000001",
+      command: { kind: "create_journey" },
+    });
+    expect(preview.ready).toBe(false);
+    expect(preview.issues.map((issue) => issue.code)).toContain(
+      "audience.evidence_missing",
+    );
+  });
+}

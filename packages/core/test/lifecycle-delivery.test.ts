@@ -1,0 +1,301 @@
+import { describe, expect, it } from "vitest";
+import {
+  lifecycleDeliveryCapability,
+  lifecycleDeliveryProvider,
+  lifecycleDeliveryScope,
+  type LifecycleDeliveryCommand,
+  type LifecycleJourneyDraft,
+} from "@lantern/contracts";
+import {
+  buildLifecycleDeliveryActionRequest,
+  buildLifecycleDeliveryObservationEvidenceContent,
+  evaluateLifecycleDeliveryPreview,
+  lifecycleDeliveryProviderJourneyId,
+  lifecycleDeliverySelectionPolicySha256,
+  type LifecycleDeliveryAudienceState,
+  type LifecycleDeliveryConnectionState,
+} from "../src/lifecycle-delivery.js";
+
+const connectionId = "d1111111-1111-4111-8111-111111111111";
+
+function journey(overrides: Partial<LifecycleJourneyDraft> = {}) {
+  return {
+    journeyKey: "onboarding-day-1",
+    revision: 1,
+    purpose: "onboarding" as const,
+    channel: "email" as const,
+    localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
+    frequencyCap: { max: 3, windowHours: 168 },
+    suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
+    measurement: {
+      metricKey: "activation_rate",
+      attributionWindowHours: 72,
+      guardrailKeys: [],
+      evidenceCutoffAt: "2026-09-30T00:00:00.000Z",
+    },
+    connectionId,
+    ...overrides,
+  };
+}
+
+function connection(
+  overrides: Partial<LifecycleDeliveryConnectionState> = {},
+): LifecycleDeliveryConnectionState {
+  return {
+    id: connectionId,
+    provider: lifecycleDeliveryProvider,
+    enabled: true,
+    capabilities: [lifecycleDeliveryCapability],
+    grantedScopes: [lifecycleDeliveryScope],
+    manifestRevision: "dittofeed@test",
+    health: { status: "healthy" },
+    ...overrides,
+  };
+}
+
+function audience(
+  overrides: Partial<LifecycleDeliveryAudienceState> = {},
+): LifecycleDeliveryAudienceState {
+  return {
+    evidenceId: "e1111111-1111-4111-8111-111111111111",
+    evidenceContentSha256: "a".repeat(64),
+    ready: true,
+    selected: 60,
+    journey: journey(),
+    ...overrides,
+  };
+}
+
+const evaluatedAt = "2026-09-11T00:00:00.000Z";
+
+describe("lifecycleDeliverySelectionPolicySha256", () => {
+  it("changes when a selection-affecting field changes", () => {
+    const base = lifecycleDeliverySelectionPolicySha256(journey());
+    expect(lifecycleDeliverySelectionPolicySha256(journey())).toBe(base);
+    expect(
+      lifecycleDeliverySelectionPolicySha256(journey({ revision: 2 })),
+    ).not.toBe(base);
+  });
+});
+
+describe("evaluateLifecycleDeliveryPreview", () => {
+  it("is ready for a healthy connection targeting the exact journey", () => {
+    const preview = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      connection: connection(),
+      audience: audience(),
+      command: { kind: "create_journey" },
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(preview.ready).toBe(true);
+    expect(preview.issues).toEqual([]);
+    expect(preview.selectionPolicySha256).toBe(
+      lifecycleDeliverySelectionPolicySha256(journey()),
+    );
+  });
+
+  it("fails closed for disabled, unhealthy, under-scoped, or degraded connections", () => {
+    const cases: Array<{
+      connection: LifecycleDeliveryConnectionState;
+      code: string;
+    }> = [
+      {
+        connection: connection({ enabled: false }),
+        code: "connection.disabled",
+      },
+      {
+        connection: connection({ capabilities: [] }),
+        code: "connection.capability_missing",
+      },
+      {
+        connection: connection({ grantedScopes: [] }),
+        code: "connection.scope_missing",
+      },
+      {
+        connection: connection({ health: { status: "degraded" } }),
+        code: "connection.not_healthy",
+      },
+    ];
+    for (const testCase of cases) {
+      const preview = evaluateLifecycleDeliveryPreview({
+        journey: journey(),
+        connection: testCase.connection,
+        audience: audience(),
+        command: { kind: "create_journey" },
+        latestApprovedRevision: null,
+        evaluatedAt,
+      });
+      expect(preview.ready).toBe(false);
+      expect(preview.issues.map((issue) => issue.code)).toContain(
+        testCase.code,
+      );
+    }
+  });
+
+  it("treats zero selected as no_data rather than a successful empty send", () => {
+    const preview = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      connection: connection(),
+      audience: audience({ selected: 0 }),
+      command: { kind: "create_journey" },
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(preview.ready).toBe(false);
+    expect(preview.issues.map((issue) => issue.code)).toContain(
+      "audience.no_data",
+    );
+  });
+
+  it("rejects a revision older than the latest approved revision", () => {
+    const preview = evaluateLifecycleDeliveryPreview({
+      journey: journey({ revision: 1 }),
+      connection: connection(),
+      audience: audience(),
+      command: { kind: "create_journey" },
+      latestApprovedRevision: 2,
+      evaluatedAt,
+    });
+    expect(preview.issues.map((issue) => issue.code)).toContain(
+      "journey.superseded",
+    );
+  });
+
+  it("rejects audience evidence from a different selection policy", () => {
+    const preview = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      connection: connection(),
+      audience: audience({
+        journey: journey({ frequencyCap: { max: 1, windowHours: 1 } }),
+      }),
+      command: { kind: "create_journey" },
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(preview.issues.map((issue) => issue.code)).toContain(
+      "audience.selection_policy_mismatch",
+    );
+  });
+
+  it("rejects a mismatched provider journey target", () => {
+    const preview = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      connection: connection(),
+      audience: audience(),
+      command: {
+        kind: "pause_journey",
+        providerJourneyId: "onboarding-day-1:999",
+      },
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(preview.issues.map((issue) => issue.code)).toContain(
+      "command.provider_journey_mismatch",
+    );
+  });
+
+  it("validates a small cohort schedule", () => {
+    const valid: LifecycleDeliveryCommand = {
+      kind: "schedule_cohort",
+      providerJourneyId: lifecycleDeliveryProviderJourneyId(journey()),
+      cohortKey: "cohort-a",
+      cohortSize: 5,
+      scheduledAt: "2026-09-11T02:00:00.000Z",
+    };
+    const preview = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      connection: connection(),
+      audience: audience(),
+      command: valid,
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(preview.ready).toBe(true);
+    expect(preview.cohortSize).toBe(5);
+
+    const tooMany = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      connection: connection(),
+      audience: audience({ selected: 3 }),
+      command: { ...valid, cohortSize: 10 },
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(tooMany.issues.map((issue) => issue.code)).toContain(
+      "cohort.exceeds_audience",
+    );
+
+    const past = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      connection: connection(),
+      audience: audience(),
+      command: { ...valid, scheduledAt: "2026-09-10T00:00:00.000Z" },
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(past.issues.map((issue) => issue.code)).toContain(
+      "schedule.not_future",
+    );
+
+    const far = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      connection: connection(),
+      audience: audience(),
+      command: { ...valid, scheduledAt: "2027-09-11T00:00:00.000Z" },
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(far.issues.map((issue) => issue.code)).toContain(
+      "schedule.beyond_horizon",
+    );
+  });
+});
+
+describe("buildLifecycleDeliveryActionRequest", () => {
+  it("binds the journey digest and evidence digest", () => {
+    const request = buildLifecycleDeliveryActionRequest({
+      journey: journey(),
+      audience: audience(),
+      command: {
+        kind: "test_send",
+        providerJourneyId: lifecycleDeliveryProviderJourneyId(journey()),
+        templateKey: "welcome-email",
+        testRecipientRef: "operator-seed-1",
+      },
+    });
+    expect(request.kind).toBe("test_send");
+    expect(request.selectionPolicySha256).toBe(
+      lifecycleDeliverySelectionPolicySha256(journey()),
+    );
+    expect(request.audienceEvidenceSha256).toBe("a".repeat(64));
+    expect(canonicalContainsRecipientData(request)).toBe(false);
+  });
+});
+
+describe("buildLifecycleDeliveryObservationEvidenceContent", () => {
+  it("stamps provenance onto an aggregate observation", () => {
+    const content = buildLifecycleDeliveryObservationEvidenceContent({
+      provider: lifecycleDeliveryProvider,
+      providerReference: "onboarding-day-1:1",
+      providerSnapshotId: "b".repeat(64),
+      observedAt: "2026-09-11T01:00:00.000Z",
+      sourceSha256: "c".repeat(64),
+      status: "observed",
+      counts: {
+        accepted: 5,
+        delivered: 4,
+        failed: 1,
+        unsubscribed: 0,
+        suppressed: 0,
+        paused: 0,
+      },
+    });
+    expect(content.untrusted).toBe(true);
+    expect(content.captureMethod).toBe("dittofeed");
+  });
+});
+
+function canonicalContainsRecipientData(value: unknown): boolean {
+  return JSON.stringify(value).includes("@");
+}

@@ -1,0 +1,337 @@
+import {
+  LIFECYCLE_DELIVERY_MAX_COHORT_SIZE,
+  LIFECYCLE_DELIVERY_MAX_SCHEDULE_HORIZON_HOURS,
+  LIFECYCLE_DELIVERY_OBSERVATION_SCHEMA_VERSION,
+  lifecycleDeliveryCapability,
+  lifecycleDeliveryProvider,
+  lifecycleDeliveryScope,
+  type LifecycleDeliveryActionRequest,
+  type LifecycleDeliveryCommand,
+  type LifecycleDeliveryObservation,
+  type LifecycleDeliveryObservationEvidenceContent,
+  type LifecycleDeliveryPreview,
+  type LifecycleDeliveryIssue,
+  type LifecycleJourneyDraft,
+} from "@lantern/contracts";
+import { canonicalSha256 } from "./canonical-json.js";
+
+export const LIFECYCLE_DELIVERY_EVALUATOR_VERSION = "1.0.0";
+
+/**
+ * Digest of every M09-S01 journey field that can admit, suppress, or schedule a
+ * recipient. A lifecycle mutation is bound to this digest so re-editing the
+ * journey after approval cannot silently widen the audience.
+ */
+export function lifecycleDeliverySelectionPolicySha256(
+  journey: LifecycleJourneyDraft,
+): string {
+  return canonicalSha256({
+    journeyKey: journey.journeyKey,
+    revision: journey.revision,
+    purpose: journey.purpose,
+    channel: journey.channel,
+    localePolicy: journey.localePolicy,
+    frequencyCap: journey.frequencyCap,
+    suppressionClasses: journey.suppressionClasses,
+  });
+}
+
+/** Structural connection projection; keeps core free of persistence types. */
+export type LifecycleDeliveryConnectionState = {
+  id: string;
+  provider: string;
+  enabled: boolean;
+  capabilities: readonly string[];
+  grantedScopes: readonly string[];
+  manifestRevision: string;
+  health: { status: string };
+};
+
+export type LifecycleDeliveryAudienceState = {
+  evidenceId: string;
+  evidenceContentSha256: string;
+  ready: boolean;
+  selected: number;
+  journey: LifecycleJourneyDraft;
+};
+
+function issue(
+  code: string,
+  path: string,
+  message: string,
+): LifecycleDeliveryIssue {
+  return { code, path, message };
+}
+
+function sortIssues(
+  issues: readonly LifecycleDeliveryIssue[],
+): LifecycleDeliveryIssue[] {
+  return [...issues].sort((a, b) => {
+    if (a.code !== b.code) return a.code < b.code ? -1 : 1;
+    if (a.path !== b.path) return a.path < b.path ? -1 : 1;
+    return 0;
+  });
+}
+
+/** Deterministic provider journey id so a create retry can reconcile before writing. */
+export function lifecycleDeliveryProviderJourneyId(
+  journey: LifecycleJourneyDraft,
+): string {
+  return `${journey.journeyKey}:${String(journey.revision)}`;
+}
+
+export function lifecycleDeliveryProviderReference(
+  journey: LifecycleJourneyDraft,
+): string {
+  return lifecycleDeliveryProviderJourneyId(journey);
+}
+
+function commandJourneyId(command: LifecycleDeliveryCommand): string | null {
+  return command.kind === "create_journey" ? null : command.providerJourneyId;
+}
+
+/**
+ * Provider-neutral readiness gate. Every lifecycle mutation must pass this
+ * before an `ExternalAction` is proposed, and the adapter re-runs the same
+ * deterministic checks against current state before writing to Dittofeed.
+ */
+export function evaluateLifecycleDeliveryPreview(input: {
+  journey: LifecycleJourneyDraft;
+  connection: LifecycleDeliveryConnectionState;
+  audience: LifecycleDeliveryAudienceState | null;
+  command: LifecycleDeliveryCommand;
+  latestApprovedRevision: number | null;
+  evaluatedAt: string;
+}): LifecycleDeliveryPreview {
+  const { journey, connection, audience, command } = input;
+  const issues: LifecycleDeliveryIssue[] = [];
+
+  const selectionPolicySha256 = lifecycleDeliverySelectionPolicySha256(journey);
+
+  if (
+    input.latestApprovedRevision !== null &&
+    journey.revision < input.latestApprovedRevision
+  ) {
+    issues.push(
+      issue(
+        "journey.superseded",
+        "journey.revision",
+        "A newer journey revision is already recorded for this connection",
+      ),
+    );
+  }
+
+  if (connection.id !== journey.connectionId) {
+    issues.push(
+      issue(
+        "connection.scope_mismatch",
+        "connectionId",
+        "Connection is not the journey connection",
+      ),
+    );
+  }
+  if (connection.provider !== lifecycleDeliveryProvider) {
+    issues.push(
+      issue(
+        "connection.provider_mismatch",
+        "connectionId",
+        "Connection provider is not the lifecycle delivery provider",
+      ),
+    );
+  }
+  if (!connection.enabled) {
+    issues.push(
+      issue(
+        "connection.disabled",
+        "connectionId",
+        "Integration connection is disabled",
+      ),
+    );
+  }
+  if (!connection.capabilities.includes(lifecycleDeliveryCapability)) {
+    issues.push(
+      issue(
+        "connection.capability_missing",
+        "connectionId",
+        "Integration connection lacks the lifecycle delivery capability",
+      ),
+    );
+  }
+  if (!connection.grantedScopes.includes(lifecycleDeliveryScope)) {
+    issues.push(
+      issue(
+        "connection.scope_missing",
+        "connectionId",
+        "Integration connection is missing the lifecycle delivery write scope",
+      ),
+    );
+  }
+  if (connection.health.status !== "healthy") {
+    issues.push(
+      issue(
+        "connection.not_healthy",
+        "connectionId",
+        `Integration connection health is ${connection.health.status}; healthy is required`,
+      ),
+    );
+  }
+
+  if (!audience) {
+    issues.push(
+      issue(
+        "audience.evidence_missing",
+        "audienceEvidenceId",
+        "Approved audience dry-run evidence was not found for this application",
+      ),
+    );
+  } else {
+    if (!audience.ready) {
+      issues.push(
+        issue(
+          "audience.evidence_not_ready",
+          "audienceEvidenceId",
+          "Audience dry-run evidence is not a ready decision",
+        ),
+      );
+    }
+    if (audience.selected <= 0) {
+      issues.push(
+        issue(
+          "audience.no_data",
+          "audienceEvidenceId",
+          "Ready audience evidence reports no selected recipients",
+        ),
+      );
+    }
+    if (
+      lifecycleDeliverySelectionPolicySha256(audience.journey) !==
+      selectionPolicySha256
+    ) {
+      issues.push(
+        issue(
+          "audience.selection_policy_mismatch",
+          "audienceEvidenceId",
+          "Audience evidence was produced from a different journey selection policy",
+        ),
+      );
+    }
+  }
+
+  const expectedJourneyId = lifecycleDeliveryProviderJourneyId(journey);
+  const requestedJourneyId = commandJourneyId(command);
+  if (requestedJourneyId !== null && requestedJourneyId !== expectedJourneyId) {
+    issues.push(
+      issue(
+        "command.provider_journey_mismatch",
+        "command.providerJourneyId",
+        "Command must target the exact provider journey for this revision",
+      ),
+    );
+  }
+
+  let cohortSize = 0;
+  let scheduledAt: string | null = null;
+  if (command.kind === "schedule_cohort") {
+    cohortSize = command.cohortSize;
+    scheduledAt = command.scheduledAt;
+    if (cohortSize > LIFECYCLE_DELIVERY_MAX_COHORT_SIZE) {
+      issues.push(
+        issue(
+          "cohort.exceeds_max",
+          "command.cohortSize",
+          `Cohort exceeds the ${String(LIFECYCLE_DELIVERY_MAX_COHORT_SIZE)} recipient ceiling`,
+        ),
+      );
+    }
+    if (audience && cohortSize > audience.selected) {
+      issues.push(
+        issue(
+          "cohort.exceeds_audience",
+          "command.cohortSize",
+          "Cohort exceeds the selected dry-run audience",
+        ),
+      );
+    }
+    const scheduledAtMs = Date.parse(command.scheduledAt);
+    const evaluatedAtMs = Date.parse(input.evaluatedAt);
+    if (
+      Number.isFinite(scheduledAtMs) &&
+      Number.isFinite(evaluatedAtMs) &&
+      scheduledAtMs <= evaluatedAtMs
+    ) {
+      issues.push(
+        issue(
+          "schedule.not_future",
+          "command.scheduledAt",
+          "Scheduled cohort must start in the future",
+        ),
+      );
+    }
+    if (
+      Number.isFinite(scheduledAtMs) &&
+      Number.isFinite(evaluatedAtMs) &&
+      scheduledAtMs - evaluatedAtMs >
+        LIFECYCLE_DELIVERY_MAX_SCHEDULE_HORIZON_HOURS * 60 * 60 * 1_000
+    ) {
+      issues.push(
+        issue(
+          "schedule.beyond_horizon",
+          "command.scheduledAt",
+          "Scheduled cohort is beyond the allowed scheduling horizon",
+        ),
+      );
+    }
+  }
+
+  return {
+    ready: issues.length === 0,
+    issues: sortIssues(issues),
+    commandKind: command.kind,
+    connectionId: journey.connectionId,
+    journeyKey: journey.journeyKey,
+    journeyRevision: journey.revision,
+    selectionPolicySha256,
+    audienceEvidenceId: input.audience?.evidenceId ?? "",
+    audienceSelected: audience?.selected ?? 0,
+    cohortSize,
+    scheduledAt,
+  };
+}
+
+export function buildLifecycleDeliveryActionRequest(input: {
+  journey: LifecycleJourneyDraft;
+  audience: LifecycleDeliveryAudienceState;
+  command: LifecycleDeliveryCommand;
+}): LifecycleDeliveryActionRequest {
+  return {
+    kind: input.command.kind,
+    connectionId: input.journey.connectionId,
+    journey: input.journey,
+    selectionPolicySha256: lifecycleDeliverySelectionPolicySha256(
+      input.journey,
+    ),
+    audienceEvidenceId: input.audience.evidenceId,
+    audienceEvidenceSha256: input.audience.evidenceContentSha256,
+    audienceSelected: input.audience.selected,
+    command: input.command,
+  };
+}
+
+export function buildLifecycleDeliveryObservationEvidenceContent(
+  observation: LifecycleDeliveryObservation,
+): LifecycleDeliveryObservationEvidenceContent {
+  return {
+    ...observation,
+    schemaVersion: LIFECYCLE_DELIVERY_OBSERVATION_SCHEMA_VERSION,
+    epistemicStatus: "source_claim",
+    captureMethod: "dittofeed",
+    untrusted: true,
+  };
+}
+
+/** Digest used for the action idempotency conflict check and provider reconciliation. */
+export function lifecycleDeliveryActionRequestSha256(
+  request: LifecycleDeliveryActionRequest,
+): string {
+  return canonicalSha256(request);
+}

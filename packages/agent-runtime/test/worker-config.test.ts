@@ -55,6 +55,7 @@ describe("loadWorkerConfig", () => {
       googlePlayMcpManifestRevision:
         "mcp-factory-google-play@d26c72c69d22f404665e39bfff0296b30d9463db",
       googlePlayExportTimeoutMs: 30_000,
+      dittofeedTimeoutMs: 30_000,
       artifactS3Region: "us-east-1",
       artifactS3ForcePathStyle: false,
       maxObjectArtifactBytes: 64 * 1_024 * 1_024,
@@ -159,6 +160,7 @@ describe("loadWorkerConfig", () => {
       googlePlayMcpConfigPath: "/etc/lantern/google-play.toml",
       googlePlayMcpManifestRevision: "reviewed-revision",
       googlePlayExportTimeoutMs: 31_000,
+      dittofeedTimeoutMs: 30_000,
       artifactS3Uri: "s3://lantern-artifacts/prod",
       artifactS3Endpoint: "https://objects.internal",
       artifactS3Region: "eu-west-1",
