@@ -225,6 +225,7 @@ import {
   EvidenceIdempotencyConflictError,
   ReleaseTrainNotFoundError,
   ReleaseTrainPolicyError,
+  type ReleaseTrainArtifactBinding,
   type ReleaseTrainProviderEvidenceGuard,
   type ReleaseTrainStore,
   type PostgresEvidenceStore,
@@ -3756,6 +3757,9 @@ export class OperatorCommandService {
       request.requestId,
       canonicalSha256({ applicationId, ...request }),
     );
+    // The revision the approval is validated against travels with the create,
+    // so the store can refuse to pin an artifact that moved since.
+    let artifactBinding: ReleaseTrainArtifactBinding | null = null;
     if (!recorded && this.releaseArtifacts) {
       const artifact = await this.releaseArtifacts.get(
         applicationId,
@@ -3769,12 +3773,17 @@ export class OperatorCommandService {
           artifact,
           request,
         );
+        artifactBinding = {
+          revision: artifact.revision,
+          sha256: artifact.sha256,
+        };
       }
     }
     const result = await this.releaseTrainStore().create(
       applicationId,
       request,
       actorId,
+      artifactBinding,
     );
     await this.audit({
       eventType: "release.train.created",

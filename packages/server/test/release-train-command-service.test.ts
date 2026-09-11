@@ -26,6 +26,7 @@ import {
   ReleaseTrainPolicyError,
   canonicalSha256,
   type ApplicationStore,
+  type ReleaseTrainArtifactBinding,
   type ReleaseTrainCommandStoreInput,
   type ReleaseTrainObservationStoreInput,
   type ReleaseTrainStore,
@@ -552,6 +553,7 @@ function createRequest(
 type Recorded = {
   apply: ReleaseTrainCommandStoreInput[];
   observe: ReleaseTrainObservationStoreInput[];
+  creates: (ReleaseTrainArtifactBinding | null)[];
   audits: { eventType: string; metadata?: Record<string, unknown> }[];
 };
 
@@ -578,7 +580,12 @@ function fakeStore(
   recorded: Recorded;
   current: () => ReleaseTrainDetail;
 } {
-  const recorded: Recorded = { apply: [], observe: [], audits: [] };
+  const recorded: Recorded = {
+    apply: [],
+    observe: [],
+    creates: [],
+    audits: [],
+  };
   let state = initial;
   const store: ReleaseTrainStore = {
     list: async () => [state.train],
@@ -586,12 +593,16 @@ function fakeStore(
       id === state.train.id ? state.train : null,
     detail: async (_applicationId, id) =>
       id === state.train.id ? state : null,
-    create: async () =>
-      replayableCreate ?? {
-        train: state.train,
-        eligibility: null,
-        replayed: false,
-      },
+    create: async (_applicationId, _request, _actorId, artifactBinding) => {
+      recorded.creates.push(artifactBinding);
+      return (
+        replayableCreate ?? {
+          train: state.train,
+          eligibility: null,
+          replayed: false,
+        }
+      );
+    },
     replayCreate: async () => replayableCreate,
     replayCommand: async (_applicationId, id, requestId, _sha, action) => {
       const mutation = replayable.find(
@@ -2606,7 +2617,7 @@ describe("release train command service", () => {
   });
 
   it("creates a train bound to the approved release submission", async () => {
-    const { service, audit } = commands({
+    const { service, audit, recorded } = commands({
       actions: [
         {
           id: approvedActionId,
@@ -2619,6 +2630,11 @@ describe("release train command service", () => {
     await expect(
       service.createReleaseTrain(applicationId, createRequest(), "operator-1"),
     ).resolves.toMatchObject({ train: { id: trainId }, replayed: false });
+    // The revision the approval was validated against travels into the store,
+    // which refuses to pin a revision that moved since.
+    expect(recorded.creates).toEqual([
+      { revision: submissionArtifact.revision, sha256: artifactSha256 },
+    ]);
     expect(audit).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: "release.train.created" }),
     );
