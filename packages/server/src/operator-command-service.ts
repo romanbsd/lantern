@@ -3051,6 +3051,37 @@ export class OperatorCommandService {
   ): Promise<ExternalAction> {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
     const resolution = ApprovalResolutionSchema.parse(rawResolution);
+    const existing = (await this.externalActions.list(applicationId)).find(
+      (candidate) => candidate.id === actionId,
+    );
+    const lifecycleRequest = existing
+      ? LifecycleDeliveryActionRequestSchema.safeParse(existing.request)
+      : null;
+    // Persist the approved revision before the action can be claimed, so a
+    // worker can never execute the action before its revision exists.
+    if (
+      resolution.status === "approved" &&
+      existing?.status === "pending_approval" &&
+      existing.capability === lifecycleDeliveryCapability &&
+      lifecycleRequest?.success &&
+      this.lifecycleDelivery
+    ) {
+      await this.lifecycleDelivery.recordRevision({
+        applicationId,
+        connectionId: lifecycleRequest.data.connectionId,
+        journeyKey: lifecycleRequest.data.journey.journeyKey,
+        revision: lifecycleRequest.data.journey.revision,
+        selectionPolicySha256: lifecycleRequest.data.selectionPolicySha256,
+        audienceEvidenceId: lifecycleRequest.data.audienceEvidenceId,
+        journey: lifecycleRequest.data.journey,
+        requestId: `lifecycle-revision:${lifecycleRequest.data.connectionId}:${lifecycleRequest.data.journey.journeyKey}:${String(lifecycleRequest.data.journey.revision)}`,
+        requestSha256: canonicalSha256({
+          journey: lifecycleRequest.data.journey,
+          selectionPolicySha256: lifecycleRequest.data.selectionPolicySha256,
+        }),
+        createdBy: actorId,
+      });
+    }
     const action = await this.externalActions.resolve(
       applicationId,
       actionId,
@@ -3058,31 +3089,21 @@ export class OperatorCommandService {
       actorId,
       resolution.reason ?? null,
     );
+    // A rejected command frees its claim so a corrected submission can be made.
     if (
-      resolution.status === "approved" &&
-      action.capability === lifecycleDeliveryCapability &&
+      resolution.status === "rejected" &&
+      lifecycleRequest?.success &&
       this.lifecycleDelivery
     ) {
-      const approved = LifecycleDeliveryActionRequestSchema.safeParse(
-        action.request,
-      );
-      if (approved.success) {
-        await this.lifecycleDelivery.recordRevision({
-          applicationId,
-          connectionId: approved.data.connectionId,
-          journeyKey: approved.data.journey.journeyKey,
-          revision: approved.data.journey.revision,
-          selectionPolicySha256: approved.data.selectionPolicySha256,
-          audienceEvidenceId: approved.data.audienceEvidenceId,
-          journey: approved.data.journey,
-          requestId: `lifecycle-revision:${approved.data.connectionId}:${approved.data.journey.journeyKey}:${String(approved.data.journey.revision)}`,
-          requestSha256: canonicalSha256({
-            journey: approved.data.journey,
-            selectionPolicySha256: approved.data.selectionPolicySha256,
-          }),
-          createdBy: actorId,
-        });
-      }
+      await this.lifecycleDelivery.releaseCommand({
+        applicationId,
+        connectionId: lifecycleRequest.data.connectionId,
+        journeyKey: lifecycleRequest.data.journey.journeyKey,
+        revision: lifecycleRequest.data.journey.revision,
+        commandKind: lifecycleRequest.data.kind,
+        idempotencyKey: action.idempotencyKey,
+        requestSha256: action.requestSha256,
+      });
     }
     await this.audit({
       eventType: `external_action.${resolution.status}`,

@@ -167,6 +167,7 @@ function harness(
     latestRevision?: Record<string, unknown> | null;
     evidenceContent?: unknown;
     port?: LifecycleDeliveryPort;
+    proposeObservationFails?: boolean;
   } = {},
 ) {
   const request = actionRequest(overrides.command);
@@ -176,6 +177,9 @@ function harness(
   const proposedObservations: ExternalAction[] = [];
   const proposeObservation = vi.fn(
     async (observationAction: ExternalAction) => {
+      if (overrides.proposeObservationFails) {
+        throw new Error("observation outbox unavailable");
+      }
       proposedObservations.push(observationAction);
       return observationAction;
     },
@@ -524,6 +528,29 @@ describe("lifecycle delivery action adapter", () => {
     expect(proposedObservations[0]?.status).toBe("approved");
     expect(proposedObservations[0]?.request).toMatchObject({
       scheduleReference: "schedule-1",
+    });
+  });
+
+  it("retries a scheduled cohort when the local observation outbox fails", async () => {
+    const { adapter, action } = harness({
+      command: {
+        kind: "schedule_cohort",
+        cohortKey: "snapshot-1",
+        cohortSize: 5,
+        scheduledAt: "2026-09-12T00:00:00.000Z",
+      },
+      proposeObservationFails: true,
+    });
+    await expect(
+      adapter.execute({
+        action,
+        idempotencyKey: action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({
+      code: "lifecycle_delivery_observation_schedule_failed",
+      retryable: true,
+      outcomeUnknown: false,
     });
   });
 
