@@ -264,7 +264,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       throw new DittofeedApiError(
         "Dittofeed journey was not found for this external id",
         "not_found",
-        false,
+        true,
         false,
         404,
       );
@@ -528,7 +528,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       throw new DittofeedApiError(
         "Dittofeed journey was not found for this external id",
         "not_found",
-        false,
+        true,
         false,
         404,
       );

@@ -148,11 +148,15 @@ function port(
   },
 ): LifecycleDeliveryPort {
   const success = async () => outcome;
+  const withoutSchedule = async () => ({
+    ...outcome,
+    scheduleReference: null,
+  });
   return {
-    createJourney: vi.fn(success),
-    updateJourney: vi.fn(success),
-    pauseJourney: vi.fn(success),
-    sendTest: vi.fn(success),
+    createJourney: vi.fn(withoutSchedule),
+    updateJourney: vi.fn(withoutSchedule),
+    pauseJourney: vi.fn(withoutSchedule),
+    sendTest: vi.fn(withoutSchedule),
     scheduleCohort: vi.fn(success),
     fetchObservation: vi.fn(async () => observation()),
   };
@@ -541,7 +545,7 @@ describe("lifecycle delivery action adapter", () => {
     });
   });
 
-  it("reconciles a scheduled cohort when the local observation outbox fails", async () => {
+  it("persists the observation outbox when its enqueue fails", async () => {
     const { adapter, action } = harness({
       command: {
         kind: "schedule_cohort",
@@ -551,16 +555,15 @@ describe("lifecycle delivery action adapter", () => {
       },
       proposeObservationFails: true,
     });
-    await expect(
-      adapter.execute({
-        action,
-        idempotencyKey: action.idempotencyKey,
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toMatchObject({
-      code: "lifecycle_delivery_observation_schedule_failed",
-      retryable: false,
-      outcomeUnknown: true,
+    const result = await adapter.execute({
+      action,
+      idempotencyKey: action.idempotencyKey,
+      signal: new AbortController().signal,
+    });
+    expect(result.providerReference).toBe("schedule-1");
+    expect(result.response).toMatchObject({
+      observationOutboxPending: true,
+      pendingObservation: { scheduleReference: "schedule-1" },
     });
   });
 

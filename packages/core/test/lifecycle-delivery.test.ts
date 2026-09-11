@@ -12,6 +12,7 @@ import {
   buildLifecycleDeliveryObservationEvidenceContent,
   evaluateLifecycleDeliveryPreview,
   lifecycleDeliverySelectionPolicySha256,
+  type LifecycleDeliveryApplicationState,
   type LifecycleDeliveryAudienceState,
   type LifecycleDeliveryConnectionState,
 } from "../src/lifecycle-delivery.js";
@@ -55,6 +56,14 @@ function connection(
   };
 }
 
+function applicationState(): LifecycleDeliveryApplicationState {
+  return {
+    status: "active",
+    externalActionsEnabled: true,
+    publishingEnabled: true,
+  };
+}
+
 function audience(
   overrides: Partial<LifecycleDeliveryAudienceState> = {},
 ): LifecycleDeliveryAudienceState {
@@ -86,6 +95,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
   it("is ready for a healthy connection targeting the exact journey", () => {
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey(),
+      application: applicationState(),
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
@@ -106,30 +116,37 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       code: string;
     }> = [
       {
+        application: applicationState(),
         connection: connection({ enabled: false }),
         code: "connection.disabled",
       },
       {
+        application: applicationState(),
         connection: connection({ capabilities: [] }),
         code: "connection.capability_missing",
       },
       {
+        application: applicationState(),
         connection: connection({ grantedScopes: [] }),
         code: "connection.scope_missing",
       },
       {
+        application: applicationState(),
         connection: connection({ health: { status: "degraded" } }),
         code: "connection.not_healthy",
       },
       {
+        application: applicationState(),
         connection: connection({ manifestRevision: "stale-revision" }),
         code: "connection.manifest_revision_mismatch",
       },
       {
+        application: applicationState(),
         connection: connection({ secretRef: null }),
         code: "connection.secret_missing",
       },
       {
+        application: applicationState(),
         connection: connection({ scope: "portfolio" }),
         code: "connection.scope_mismatch",
       },
@@ -137,6 +154,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     for (const testCase of cases) {
       const preview = evaluateLifecycleDeliveryPreview({
         journey: journey(),
+        application: applicationState(),
         connection: testCase.connection,
         audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
         audience: audience(),
@@ -155,6 +173,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     const missingEvidenceId = "e9999999-9999-4999-8999-999999999999";
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey(),
+      application: applicationState(),
       connection: connection(),
       audienceEvidenceId: missingEvidenceId,
       audience: null,
@@ -169,9 +188,49 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     );
   });
 
+  it("fails closed when the application is paused or its kill switches are off", () => {
+    const cases: Array<{
+      application: LifecycleDeliveryApplicationState;
+      code: string;
+    }> = [
+      {
+        application: { ...applicationState(), status: "paused" },
+        code: "application.not_active",
+      },
+      {
+        application: {
+          ...applicationState(),
+          externalActionsEnabled: false,
+        },
+        code: "application.external_actions_disabled",
+      },
+      {
+        application: { ...applicationState(), publishingEnabled: false },
+        code: "application.publishing_disabled",
+      },
+    ];
+    for (const testCase of cases) {
+      const preview = evaluateLifecycleDeliveryPreview({
+        journey: journey(),
+        application: testCase.application,
+        connection: connection(),
+        audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
+        audience: audience(),
+        command: { kind: "create_journey" },
+        latestApprovedRevision: null,
+        evaluatedAt,
+      });
+      expect(preview.ready).toBe(false);
+      expect(preview.issues.map((issue) => issue.code)).toContain(
+        testCase.code,
+      );
+    }
+  });
+
   it("treats zero selected as no_data rather than a successful empty send", () => {
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey(),
+      application: applicationState(),
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience({ selected: 0 }),
@@ -188,6 +247,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
   it("rejects a revision older than the latest approved revision", () => {
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey({ revision: 1 }),
+      application: applicationState(),
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
@@ -203,6 +263,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
   it("rejects audience evidence from a different selection policy", () => {
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey(),
+      application: applicationState(),
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience({
@@ -220,6 +281,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
   it("rejects evidence from another connection or a stale snapshot", () => {
     const otherConnection = evaluateLifecycleDeliveryPreview({
       journey: journey(),
+      application: applicationState(),
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience({
@@ -237,6 +299,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
 
     const stale = evaluateLifecycleDeliveryPreview({
       journey: journey(),
+      application: applicationState(),
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience({ observedAt: "2020-01-01T00:00:00.000Z" }),
@@ -258,6 +321,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     };
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey(),
+      application: applicationState(),
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
@@ -270,6 +334,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
 
     const tooMany = evaluateLifecycleDeliveryPreview({
       journey: journey(),
+      application: applicationState(),
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience({ selected: 3 }),
@@ -283,6 +348,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
 
     const past = evaluateLifecycleDeliveryPreview({
       journey: journey(),
+      application: applicationState(),
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
@@ -296,6 +362,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
 
     const far = evaluateLifecycleDeliveryPreview({
       journey: journey(),
+      application: applicationState(),
       connection: connection(),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),

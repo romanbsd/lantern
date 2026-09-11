@@ -217,11 +217,16 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
         }
       }
 
+      let pendingObservation: LifecycleDeliveryObservationRequest | null = null;
+      let observationOutboxPending = false;
       if (request.command.kind === "schedule_cohort") {
-        const observeAction = buildObservationAction(
-          action,
+        pendingObservation = buildObservationRequest(
           request,
           outcome.scheduleReference,
+        );
+        const observeAction = buildObservationAction(
+          action,
+          pendingObservation,
           now().toISOString(),
         );
         const notBefore = lifecycleDeliveryObservationDueAt(
@@ -241,48 +246,49 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
             );
           }
         }
-        if (observationError) {
-          // The cohort was accepted; do not replay it. Reconcile instead so the
-          // accepted provider mutation is never duplicated.
-          throw new ExternalActionExecutionError(
-            "Dittofeed accepted the scheduled cohort but Lantern could not schedule its outcome observation",
-            "lifecycle_delivery_observation_schedule_failed",
-            false,
-            true,
-            { cause: observationError },
-          );
-        }
+        // The accepted provider mutation is preserved either way; the response
+        // carries the outbox request so a failed enqueue can be recovered
+        // without replaying the send.
+        observationOutboxPending = observationError !== undefined;
       }
 
+      const reference = outcome.scheduleReference ?? providerReference(request);
       return {
         response: LifecycleDeliveryExecutionResultSchema.parse({
           provider: lifecycleDeliveryProvider,
           kind: request.kind,
           providerJourneyId: outcome.providerJourneyId,
-          providerReference: providerReference(request),
+          providerReference: reference,
           observedAt: outcome.observedAt,
           reconciled: true,
           observation: outcome.observation,
+          pendingObservation,
+          observationOutboxPending,
         }),
-        providerReference: providerReference(request),
+        providerReference: reference,
       };
     },
   };
 }
 
-function buildObservationAction(
-  action: ExternalAction,
+function buildObservationRequest(
   request: LifecycleDeliveryActionRequest,
   scheduleReference: string | null,
-  createdAt: string,
-): ExternalAction {
-  const observeRequest: LifecycleDeliveryObservationRequest = {
+): LifecycleDeliveryObservationRequest {
+  return {
     connectionId: request.connectionId,
     journeyKey: request.journey.journeyKey,
     journeyRevision: request.journey.revision,
     providerReference: scheduleReference ?? providerReference(request),
     scheduleReference,
   };
+}
+
+function buildObservationAction(
+  action: ExternalAction,
+  observeRequest: LifecycleDeliveryObservationRequest,
+  createdAt: string,
+): ExternalAction {
   const requestSha256 = canonicalSha256(observeRequest);
   return parseCompanyDefinition<ExternalAction>("ExternalAction", {
     id: deterministicUuid(`lifecycle-delivery-observe:${action.id}`),
