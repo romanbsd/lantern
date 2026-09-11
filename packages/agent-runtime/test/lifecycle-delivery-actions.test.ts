@@ -8,6 +8,7 @@ import {
   dittofeedAdapterRevision,
   lifecycleDeliveryCapability,
   lifecycleDeliveryObserveCapability,
+  lifecycleDeliveryPauseCapability,
   lifecycleDeliveryProvider,
   type LifecycleDeliveryActionRequest,
   type LifecycleDeliveryCommand,
@@ -109,7 +110,10 @@ function externalAction(
     correlationId: null,
     provenance: [],
     runId: null,
-    capability: lifecycleDeliveryCapability,
+    capability:
+      request.command.kind === "pause_journey"
+        ? lifecycleDeliveryPauseCapability
+        : lifecycleDeliveryCapability,
     riskClass: 3,
     status: "approved",
     request,
@@ -587,6 +591,22 @@ describe("lifecycle delivery action adapter", () => {
       code: "stale_lifecycle_delivery_audience",
       retryable: false,
     });
+  });
+
+  it("allows a pause even when the application is paused", async () => {
+    const { adapter, action } = harness({
+      command: { kind: "pause_journey" },
+      applicationActive: false,
+      externalActionsEnabled: false,
+      publishingEnabled: false,
+    });
+    await expect(
+      adapter.execute({
+        action,
+        idempotencyKey: action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toBeDefined();
   });
 
   it("never carries recipient-shaped data in the request or evidence", async () => {

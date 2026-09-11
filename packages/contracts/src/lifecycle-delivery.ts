@@ -18,6 +18,7 @@ const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
  * request, evidence record, log line, or model prompt.
  */
 export const lifecycleDeliveryCapability = "lifecycle.delivery";
+export const lifecycleDeliveryPauseCapability = "lifecycle.delivery.pause";
 export const lifecycleDeliveryObserveCapability = "lifecycle.delivery.observe";
 export const lifecycleDeliveryScope = "lifecycle.delivery.write";
 export const lifecycleDeliveryProvider = "dittofeed";
@@ -123,6 +124,24 @@ export const LifecycleDeliveryCommandSchema = z.discriminatedUnion("kind", [
 export type LifecycleDeliveryCommand = z.infer<
   typeof LifecycleDeliveryCommandSchema
 >;
+
+/**
+ * Stable identity of one logical delivery operation. Journey mutations are
+ * single-per-revision, while test sends and cohort schedules are repeatable and
+ * keyed by their distinct parameters.
+ */
+export function lifecycleDeliveryOperationKey(
+  command: LifecycleDeliveryCommand,
+): string {
+  switch (command.kind) {
+    case "test_send":
+      return `${command.kind}:${command.templateKey}:${command.testRecipientRef}`;
+    case "schedule_cohort":
+      return `${command.kind}:${command.cohortKey}:${command.scheduledAt}`;
+    default:
+      return command.kind;
+  }
+}
 
 /** Proposal issued through the operator API; owner of the idempotency key. */
 export const LifecycleDeliveryProposalInputSchema = z

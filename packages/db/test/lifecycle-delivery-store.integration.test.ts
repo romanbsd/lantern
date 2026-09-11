@@ -310,6 +310,7 @@ if (!databaseUrl) {
       journeyKey: "onboarding-day-1",
       revision: 1,
       commandKind: "create_journey" as const,
+      operationKey: "create_journey",
       idempotencyKey: "lifecycle-delivery:claim-0001",
       requestSha256: "a".repeat(64),
     };
@@ -324,6 +325,7 @@ if (!databaseUrl) {
     const otherKind = await store.claimCommand({
       ...claimInput,
       commandKind: "pause_journey",
+      operationKey: "pause_journey",
       idempotencyKey: "lifecycle-delivery:claim-0002",
     });
     expect(otherKind.claimed).toBe(true);

@@ -228,6 +228,7 @@ export class PostgresExternalActionStore {
   async claimNextApproved(
     capabilities: readonly string[],
     leaseDurationMs = 60_000,
+    shutdownSafeCapabilities: readonly string[] = [],
   ): Promise<ExternalActionClaim | null> {
     if (capabilities.length === 0) return null;
     const leaseId = randomUUID();
@@ -241,13 +242,15 @@ export class PostgresExternalActionStore {
          WHERE ea.status = 'approved'
            AND ea.approved_request_sha256 = ea.request_sha256
            AND ea.next_attempt_at <= now()
-           AND app.status = 'active'
-           AND controls.external_actions_enabled
+           AND (
+             (app.status = 'active' AND controls.external_actions_enabled)
+             OR ea.action_type = ANY(${this.sql.array([...shutdownSafeCapabilities])}::text[])
+           )
            AND ea.action_type = ANY(${this.sql.array([...capabilities])}::text[])
          ORDER BY ea.next_attempt_at, ea.created_at, ea.id
          FOR UPDATE OF ea SKIP LOCKED
          LIMIT 1
-      )
+       )
       UPDATE external_actions ea
          SET status = 'executing', execution_lease_id = ${leaseId},
              execution_lease_expires_at = ${leaseExpiresAt},

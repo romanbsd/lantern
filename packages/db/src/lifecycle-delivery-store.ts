@@ -50,6 +50,7 @@ export type LifecycleDeliveryCommandClaim = {
   journeyKey: string;
   revision: number;
   commandKind: LifecycleDeliveryCommandKind;
+  operationKey: string;
   idempotencyKey: string;
   requestSha256: string;
   actionId: string | null;
@@ -62,6 +63,7 @@ export interface ClaimLifecycleDeliveryCommandInput {
   journeyKey: string;
   revision: number;
   commandKind: LifecycleDeliveryCommandKind;
+  operationKey: string;
   idempotencyKey: string;
   requestSha256: string;
 }
@@ -112,6 +114,7 @@ type ClaimRow = {
   journey_key: string;
   revision: number;
   command_kind: LifecycleDeliveryCommandKind;
+  operation_key: string;
   idempotency_key: string;
   request_sha256: string;
   action_id: string | null;
@@ -314,38 +317,38 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
     const inserted = await this.sql<ClaimRow[]>`
       INSERT INTO lifecycle_delivery_command_claims (
         application_id, connection_id, journey_key, revision, command_kind,
-        idempotency_key, request_sha256
+        operation_key, idempotency_key, request_sha256
       ) VALUES (
         ${input.applicationId}, ${input.connectionId}, ${input.journeyKey},
-        ${input.revision}, ${input.commandKind}, ${input.idempotencyKey},
-        ${input.requestSha256}
+        ${input.revision}, ${input.commandKind}, ${input.operationKey},
+        ${input.idempotencyKey}, ${input.requestSha256}
       )
       ON CONFLICT DO NOTHING
       RETURNING application_id, connection_id, journey_key, revision,
-                command_kind, idempotency_key, request_sha256, action_id,
-                created_at
+                command_kind, operation_key, idempotency_key, request_sha256,
+                action_id, created_at
     `;
     if (inserted[0]) {
       return { claimed: true, claim: mapClaim(inserted[0]) };
     }
     const byTuple = await this.sql<ClaimRow[]>`
       SELECT application_id, connection_id, journey_key, revision,
-             command_kind, idempotency_key, request_sha256, action_id,
-             created_at
+             command_kind, operation_key, idempotency_key, request_sha256,
+             action_id, created_at
         FROM lifecycle_delivery_command_claims
        WHERE application_id = ${input.applicationId}
          AND connection_id = ${input.connectionId}
          AND journey_key = ${input.journeyKey}
          AND revision = ${input.revision}
-         AND command_kind = ${input.commandKind}
+         AND operation_key = ${input.operationKey}
     `;
     if (byTuple[0]) {
       return { claimed: false, claim: mapClaim(byTuple[0]) };
     }
     const byKey = await this.sql<ClaimRow[]>`
       SELECT application_id, connection_id, journey_key, revision,
-             command_kind, idempotency_key, request_sha256, action_id,
-             created_at
+             command_kind, operation_key, idempotency_key, request_sha256,
+             action_id, created_at
         FROM lifecycle_delivery_command_claims
        WHERE application_id = ${input.applicationId}
          AND idempotency_key = ${input.idempotencyKey}
@@ -366,7 +369,7 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
          AND connection_id = ${input.connectionId}
          AND journey_key = ${input.journeyKey}
          AND revision = ${input.revision}
-         AND command_kind = ${input.commandKind}
+         AND operation_key = ${input.operationKey}
     `;
   }
 
@@ -394,7 +397,7 @@ export async function releaseCommandWithSql(
        AND connection_id = ${input.connectionId}
        AND journey_key = ${input.journeyKey}
        AND revision = ${input.revision}
-       AND command_kind = ${input.commandKind}
+       AND operation_key = ${input.operationKey}
        AND idempotency_key = ${input.idempotencyKey}
        AND request_sha256 = ${input.requestSha256}
   `;
@@ -529,6 +532,7 @@ function mapClaim(row: ClaimRow): LifecycleDeliveryCommandClaim {
     journeyKey: row.journey_key,
     revision: row.revision,
     commandKind: row.command_kind,
+    operationKey: row.operation_key,
     idempotencyKey: row.idempotency_key,
     requestSha256: row.request_sha256,
     actionId: row.action_id,
