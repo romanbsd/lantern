@@ -4223,8 +4223,13 @@ export class OperatorCommandService {
       }
       return authorization.data;
     };
+    // External-action uniqueness is scoped by (application, capability, key),
+    // so another capability's action can legally carry this key. Matching on
+    // the key alone would read that action as this authorization.
     const recorded = (await this.externalActions.list(applicationId)).find(
-      (action) => action.idempotencyKey === idempotencyKey,
+      (action) =>
+        action.capability === RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY &&
+        action.idempotencyKey === idempotencyKey,
     );
     if (recorded) {
       const authorization = requireRecordedAuthorization(recorded);
