@@ -647,12 +647,22 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
       }
       const intent = mapReleaseTrain(current).intent;
       // A rollout must not start or resume behind a kill switch that was
-      // engaged, an artifact that was re-verified, or a submission that stopped
-      // being approved after the service evaluated the decision. Both checks
-      // read their rows FOR SHARE inside this transaction, so a concurrent
-      // update serialises against this write.
+      // engaged after the service evaluated the decision. The check reads its
+      // rows FOR SHARE inside this transaction, so a concurrent update
+      // serialises against this write.
       if (input.recordTransition && input.toState === "rolling_out") {
         await assertReleaseTrainKillSwitchClear(tx, input.applicationId);
+      }
+      // Eligibility rests on an artifact, a submission, and a gate that can all
+      // move between the decision and this commit, and `eligible` is a claim
+      // about exactly those inputs. Both targets therefore re-read them FOR
+      // SHARE and hand them to the evaluator the service used, so a rollout
+      // never starts — and a train is never marked eligible — on a decision
+      // this transaction would not reach itself.
+      if (
+        input.recordTransition &&
+        (input.toState === "rolling_out" || input.toState === "eligible")
+      ) {
         await assertReleaseTrainEligibilityCurrent(
           tx,
           input.applicationId,

@@ -6,6 +6,7 @@ import {
   PostgresApplicationStore,
   PostgresExternalActionStore,
   PostgresReleaseTrainStore,
+  ReleaseTrainConflictError,
 } from "@lantern/db";
 import { canonicalSha256 } from "@lantern/core";
 import { OperatorCommandService } from "../src/operator-command-service.js";
@@ -98,6 +99,63 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND id = ${created.train.id}
     `;
     return created.train.id;
+  }
+
+  /** Wires the service under test to a release-train store. */
+  function buildCommands(
+    releaseTrains: PostgresReleaseTrainStore,
+  ): OperatorCommandService {
+    const evidence = new PostgresExternalActionStore(sql);
+    const noop = { list: async () => [] };
+    return new OperatorCommandService(
+      new PostgresApplicationStore(sql),
+      noop as never,
+      evidence,
+      async () => undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      // Lifecycle delivery and release-train evidence are not this suite's
+      // dependencies; the release-train store is.
+      undefined,
+      releaseTrains,
+      undefined,
+    );
+  }
+
+  /**
+   * Wraps the store so another command can commit in the window between the
+   * service's read of a train and its write. The store compares revisions
+   * against the number the caller supplied, so that window is where a decision
+   * derived from the snapshot the service read can be applied to a state that
+   * has since moved on.
+   */
+  function storeWithCommitAfterRead(
+    commit: () => Promise<void>,
+  ): PostgresReleaseTrainStore {
+    // Inherits every method from the real store; only the read is wrapped.
+    const store = Object.create(trains) as PostgresReleaseTrainStore;
+    store.detail = async (...args) => {
+      const detail = await trains.detail(...args);
+      await commit();
+      return detail;
+    };
+    return store;
   }
 
   beforeAll(async () => {
@@ -198,37 +256,7 @@ if (!databaseUrl) {
     });
 
     trains = new PostgresReleaseTrainStore(sql);
-    const evidence = new PostgresExternalActionStore(sql);
-    const noop = { list: async () => [] };
-    commands = new OperatorCommandService(
-      new PostgresApplicationStore(sql),
-      noop as never,
-      evidence,
-      async () => undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      // Lifecycle delivery and release-train evidence are not this suite's
-      // dependencies; the release-train store is.
-      undefined,
-      trains,
-      undefined,
-    );
+    commands = buildCommands(trains);
   });
 
   afterAll(async () => {
@@ -420,6 +448,85 @@ if (!databaseUrl) {
       requestSha256: minted.requestSha256,
       authorization: minted.authorization,
     });
+  });
+
+  it("binds a rollback decision to the revision the service read", async () => {
+    const trainId = await pausedTrain("rollback-authorization-binding-1");
+    const minted = await commands.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      { requestId: "rollback-authorization-binding-request-1" },
+      "operator-1",
+    );
+    await commands.resolveExternalAction(
+      applicationId,
+      minted.actionId,
+      { status: "approved", reason: "Rollback authorized" },
+      "approver-1",
+    );
+
+    // Another operator's rollback commits between the service's read of the
+    // paused train and the write this caller asked for, taking the train to
+    // revision 3. The caller named that revision, and the store compares
+    // against the caller's number, so a decision the service derived from the
+    // paused revision 2 snapshot would be applied to a train that has already
+    // rolled back.
+    const binding = buildCommands(
+      storeWithCommitAfterRead(async () => {
+        await trains.applyCommand({
+          applicationId,
+          trainId,
+          requestId: "rollback-command-concurrent-1",
+          expectedRevision: 2,
+          requestSha256: canonicalSha256({
+            trainId,
+            requestId: "rollback-command-concurrent-1",
+          }),
+          operation: "start_rollback",
+          toState: "rolling_back",
+          reason: "Crash-free rate breached",
+          pauseReason: null,
+          stageIndex: 2,
+          eligibility: null,
+          rollbackApproval: {
+            actionId: minted.actionId,
+            capability: "release.rollback.google_play",
+            requestSha256: minted.requestSha256,
+            authorization: minted.authorization,
+          },
+          recordTransition: true,
+          providerEvidenceGuard: null,
+          guardrailEvidenceGuards: [],
+          actorId: "operator-2",
+        });
+      }),
+    );
+
+    await expect(
+      binding.commandReleaseTrain(
+        applicationId,
+        trainId,
+        {
+          requestId: "rollback-command-stale-decision-1",
+          expectedRevision: 3,
+          action: "start_rollback",
+          reason: "Crash-free rate breached",
+          externalActionId: minted.actionId,
+        },
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+
+    // Only the command that committed first stands, at the revision it left.
+    const after = await trains.get(applicationId, trainId);
+    expect(after?.state).toBe("rolling_back");
+    expect(after?.revision).toBe(3);
+    const transitions = await sql<{ count: string }[]>`
+      SELECT count(*)::text AS count FROM release_train_transitions
+       WHERE application_id = ${applicationId} AND train_id = ${trainId}
+         AND action = 'start_rollback'
+    `;
+    expect(transitions[0]?.count).toBe("1");
   });
 
   it("mints for a request ID at the contract's maximum length", async () => {
