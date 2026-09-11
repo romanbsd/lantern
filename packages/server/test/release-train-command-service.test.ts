@@ -47,6 +47,9 @@ const proposedActionId = "99999999-9999-4999-8999-999999999999";
 const artifactSha256 = "a".repeat(64);
 const actionRequestSha256 = "c".repeat(64);
 const rollbackApprovalCapability = "release.rollback.google_play";
+const rollbackApprovalRequestSha256 = "b".repeat(64);
+const rollbackApprovedActionId = "1a1a1a1a-1a1a-4a1a-8a1a-1a1a1a1a1a1a";
+const rollbackProposedActionId = "2b2b2b2b-2b2b-4b2b-8b2b-2b2b2b2b2b2b";
 
 function application(
   id: string,
@@ -861,7 +864,11 @@ describe("release train command service", () => {
   });
 
   it("resumes once a fresh observation cleared the guardrail breach", async () => {
-    const paused = detail({ state: "paused", pauseReason: "guardrail_breach" });
+    const paused = detail({
+      state: "paused",
+      pauseReason: "guardrail_breach",
+      stageIndex: 2,
+    });
     const { service, recorded } = commands({ detail: paused });
 
     const result = await service.commandReleaseTrain(
@@ -880,7 +887,7 @@ describe("release train command service", () => {
 
   it("completes only against a fresh reconciled final-stage observation", async () => {
     const reconciled = commands({
-      detail: detail({ state: "rolling_out" }),
+      detail: detail({ state: "rolling_out", stageIndex: 2 }),
     });
     const completed = await reconciled.service.commandReleaseTrain(
       applicationId,
@@ -895,7 +902,10 @@ describe("release train command service", () => {
     });
 
     const stale = commands({
-      detail: detail({ state: "rolling_out" }, "2026-09-10T20:00:00.000Z"),
+      detail: detail(
+        { state: "rolling_out", stageIndex: 2 },
+        "2026-09-10T20:00:00.000Z",
+      ),
     });
     await expect(
       stale.service.commandReleaseTrain(
@@ -908,17 +918,23 @@ describe("release train command service", () => {
   });
 
   it("requires an approved external action before starting a rollback", async () => {
-    const paused = detail({ state: "paused", pauseReason: "guardrail_breach" });
+    const paused = detail({
+      state: "paused",
+      pauseReason: "guardrail_breach",
+      stageIndex: 2,
+    });
     const rollbackActions = [
       {
-        id: approvedActionId,
+        id: rollbackApprovedActionId,
         status: "approved",
         capability: rollbackApprovalCapability,
+        requestSha256: rollbackApprovalRequestSha256,
       },
       {
-        id: proposedActionId,
+        id: rollbackProposedActionId,
         status: "proposed",
         capability: rollbackApprovalCapability,
+        requestSha256: "e".repeat(64),
       },
     ];
 
@@ -940,7 +956,7 @@ describe("release train command service", () => {
         command({
           action: "start_rollback",
           reason: "Breach",
-          externalActionId: proposedActionId,
+          externalActionId: rollbackProposedActionId,
         }),
         "operator-1",
       ),
@@ -963,6 +979,57 @@ describe("release train command service", () => {
       code: "rollback_approval_capability_mismatch",
     });
 
+    // Neither the action that submitted this release nor a release-submission
+    // approval of any kind can authorize reverting it.
+    const submission = commands({
+      detail: paused,
+      actions: [
+        {
+          id: rollbackApprovedActionId,
+          status: "approved",
+          capability: rollbackApprovalCapability,
+          requestSha256: rollbackApprovalRequestSha256,
+          request: submissionRequest(),
+        },
+      ],
+    });
+    await expect(
+      submission.service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({
+          action: "start_rollback",
+          reason: "Breach",
+          externalActionId: rollbackApprovedActionId,
+        }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_binding_mismatch" });
+
+    const pinned = commands({
+      detail: paused,
+      actions: [
+        {
+          id: approvedActionId,
+          status: "approved",
+          capability: rollbackApprovalCapability,
+          requestSha256: rollbackApprovalRequestSha256,
+        },
+      ],
+    });
+    await expect(
+      pinned.service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({
+          action: "start_rollback",
+          reason: "Breach",
+          externalActionId: approvedActionId,
+        }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_binding_mismatch" });
+
     const approved = commands({ detail: paused, actions: rollbackActions });
     const result = await approved.service.commandReleaseTrain(
       applicationId,
@@ -970,7 +1037,7 @@ describe("release train command service", () => {
       command({
         action: "start_rollback",
         reason: "Breach",
-        externalActionId: approvedActionId,
+        externalActionId: rollbackApprovedActionId,
       }),
       "operator-1",
     );
@@ -979,12 +1046,25 @@ describe("release train command service", () => {
       operation: "start_rollback",
       reason: "Breach",
     });
+    expect(approved.audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "release.train.start_rollback",
+        metadata: expect.objectContaining({
+          rollbackApproval: {
+            actionId: rollbackApprovedActionId,
+            capability: rollbackApprovalCapability,
+            requestSha256: rollbackApprovalRequestSha256,
+          },
+        }),
+      }),
+    );
   });
 
   it("refuses to resume when the newest observation reports a rejected release", async () => {
     const base = detail({
       state: "paused",
       pauseReason: "operator_request",
+      stageIndex: 2,
     });
     const rejected = {
       ...base.observations[0]!,
@@ -1005,8 +1085,142 @@ describe("release train command service", () => {
     expect(recorded.apply).toEqual([]);
   });
 
+  it("blocks resume when the application kill switch is engaged", async () => {
+    const { service, recorded } = commands({
+      detail: detail({
+        state: "paused",
+        pauseReason: "operator_request",
+        stageIndex: 2,
+      }),
+      controls: { externalActionsEnabled: false, publishingEnabled: false },
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "resume", reason: "Resume the rollout" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "kill_switch_engaged" });
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("refuses to resume on healthy evidence for another rollout stage", async () => {
+    // The train paused on "internal"; the only observation covers "production".
+    const { service, recorded } = commands({
+      detail: detail({ state: "paused", pauseReason: "guardrail_breach" }),
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "resume", reason: "Error budget restored" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "resume_guardrail_breach_unresolved" });
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("refuses to resume on evidence recorded before the pause", async () => {
+    const observedAt = new Date(Date.now() - 120_000).toISOString();
+    const pausedAt = new Date(Date.now() - 30_000).toISOString();
+    const { service, recorded } = commands({
+      detail: detail(
+        { state: "paused", pauseReason: "guardrail_breach", stageIndex: 2 },
+        observedAt,
+        [
+          {
+            sequence: 2,
+            fromState: "rolling_out",
+            toState: "paused",
+            action: "pause",
+            reason: "Crash rate",
+            pauseReason: "guardrail_breach",
+            stageIndex: 2,
+            actorId: "operator-1",
+            requestId: "command-request-000009",
+            occurredAt: pausedAt,
+          },
+        ],
+      ),
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "resume", reason: "Error budget restored" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "resume_guardrail_breach_unresolved" });
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("refuses to resume an ambiguous release until the state is resolved", async () => {
+    const base = detail({
+      state: "paused",
+      pauseReason: "provider_state_ambiguous",
+      stageIndex: 2,
+    });
+    const applying = {
+      ...base.observations[0]!,
+      providerState: "applying" as const,
+    };
+    const { service, recorded } = commands({
+      detail: { ...base, observations: [applying] },
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "resume", reason: "Provider recovered" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "resume_provider_state_ambiguous" });
+    expect(recorded.apply).toEqual([]);
+
+    const applied = {
+      ...base.observations[0]!,
+      providerState: "applied" as const,
+    };
+    const resolved = commands({
+      detail: { ...base, observations: [applied] },
+    });
+    await expect(
+      resolved.service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "resume", reason: "Provider recovered" }),
+        "operator-1",
+      ),
+    ).resolves.toMatchObject({ train: { state: "rolling_out" } });
+  });
+
+  it("refuses to complete before the rollout reached its final stage", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "complete" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "completion_stage_incomplete" });
+    expect(recorded.apply).toEqual([]);
+  });
+
   it("refuses to resume a breach on an observation that omits the metric", async () => {
-    const base = detail({ state: "paused", pauseReason: "guardrail_breach" });
+    const base = detail({
+      state: "paused",
+      pauseReason: "guardrail_breach",
+      stageIndex: 2,
+    });
     const omitted = {
       ...base.observations[0]!,
       assessment: {
@@ -1033,7 +1247,7 @@ describe("release train command service", () => {
     const observedAt = new Date(Date.now() - 60_000).toISOString();
     const enteredAt = new Date(Date.now() - 30_000).toISOString();
     const { service } = commands({
-      detail: detail({ state: "rolling_out" }, observedAt, [
+      detail: detail({ state: "rolling_out", stageIndex: 2 }, observedAt, [
         {
           sequence: 1,
           fromState: "eligible",
@@ -1041,7 +1255,7 @@ describe("release train command service", () => {
           action: "start_rollout",
           reason: null,
           pauseReason: null,
-          stageIndex: 0,
+          stageIndex: 2,
           actorId: "operator-1",
           requestId: "command-request-000001",
           occurredAt: enteredAt,
@@ -1146,6 +1360,7 @@ describe("release train command service", () => {
         metadata: expect.objectContaining({
           trainId,
           requestId: "command-request-000001",
+          rollbackApproval: null,
         }),
       }),
     );

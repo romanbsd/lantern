@@ -186,6 +186,7 @@ import {
   type ReleaseTrainCommandResult,
   type ReleaseTrainDetail,
   type ReleaseTrainEligibility,
+  type ReleaseTrainExternalActionReference,
   type ReleaseTrainIssue,
   type ReleaseTrainObservationRequest,
   type ReleaseTrainObservationResult,
@@ -245,6 +246,7 @@ import {
   isReleaseTrainObservationFresh,
   releaseTrainActionAllowed,
   releaseTrainStateEnteredAt,
+  selectReleaseTrainResumeObservation,
   validateScheduleInput,
   type ReleaseTrainEligibilityGate,
 } from "@lantern/core";
@@ -3813,6 +3815,7 @@ export class OperatorCommandService {
     const train = detail.train;
     const now = new Date().toISOString();
     let result: ReleaseTrainCommandResult;
+    let rollbackApproval: ReleaseTrainExternalActionReference | null = null;
     if (replayed) {
       result = replayed;
     } else {
@@ -3820,6 +3823,13 @@ export class OperatorCommandService {
         throw new ReleaseTrainPolicyError(
           "transition_illegal",
           `Release train cannot ${command.action} from ${train.state}`,
+        );
+      }
+      if (command.action === "start_rollback") {
+        rollbackApproval = await this.requireReleaseTrainRollbackApproval(
+          applicationId,
+          train,
+          command.externalActionId,
         );
       }
       result = await this.dispatchReleaseTrainCommand({
@@ -3846,6 +3856,7 @@ export class OperatorCommandService {
         state: result.train.state,
         revision: result.train.revision,
         replayed: result.replayed,
+        rollbackApproval,
       },
     });
     return result;
@@ -3934,7 +3945,29 @@ export class OperatorCommandService {
           recordTransition: true,
         });
       case "resume": {
-        const latest = input.detail.observations.at(-1) ?? null;
+        if (
+          application.status !== "active" ||
+          !application.controls.externalActionsEnabled ||
+          !application.controls.publishingEnabled
+        ) {
+          throw new ReleaseTrainPolicyError(
+            "kill_switch_engaged",
+            "Release rollout is disabled by the application kill switch",
+          );
+        }
+        // Evidence must cover the stage the train paused on and postdate the
+        // pause; anything else cannot clear what stopped the rollout.
+        const latest = selectReleaseTrainResumeObservation(
+          input.detail.observations,
+          {
+            notBefore: releaseTrainStateEnteredAt(
+              input.detail.transitions,
+              "paused",
+            ),
+            stageKey:
+              train.intent.rolloutStages[train.stageIndex]?.stageKey ?? null,
+          },
+        );
         const evaluation = evaluateReleaseTrainResume({
           pauseReason: train.pauseReason,
           latestObservation: latest
@@ -3969,6 +4002,14 @@ export class OperatorCommandService {
         });
       }
       case "complete": {
+        // Completion is the end of the rollout, so the train must already have
+        // reached the final stage through its own stage advances.
+        if (train.stageIndex !== train.intent.rolloutStages.length - 1) {
+          throw new ReleaseTrainPolicyError(
+            "completion_stage_incomplete",
+            "Release train has not reached the final rollout stage",
+          );
+        }
         const evaluation = evaluateReleaseTrainReconciliation({
           action: "complete",
           intent: train.intent,
@@ -3999,37 +4040,6 @@ export class OperatorCommandService {
         });
       }
       case "start_rollback": {
-        if (train.intent.rollback.requiresApproval) {
-          if (!command.externalActionId) {
-            throw new ReleaseTrainPolicyError(
-              "rollback_approval_missing",
-              "Rollback requires an approving external action",
-            );
-          }
-          const approval = (
-            await this.externalActions.list(applicationId)
-          ).find((action) => action.id === command.externalActionId);
-          if (!approval) {
-            throw new ReleaseTrainPolicyError(
-              "rollback_approval_missing",
-              "Approving external action was not found in this application",
-            );
-          }
-          if (
-            approval.capability !== train.intent.rollback.approvalCapability
-          ) {
-            throw new ReleaseTrainPolicyError(
-              "rollback_approval_capability_mismatch",
-              "Approving external action does not carry the declared rollback capability",
-            );
-          }
-          if (!isReleaseTrainApprovalStatus(approval.status)) {
-            throw new ReleaseTrainPolicyError(
-              "rollback_approval_not_approved",
-              `Approving external action is ${approval.status}`,
-            );
-          }
-        }
         return store.applyCommand({
           ...base,
           operation: "start_rollback",
@@ -4195,6 +4205,64 @@ export class OperatorCommandService {
       },
     });
     return result;
+  }
+
+  /**
+   * A rollback may only be authorized by an action that is not the release
+   * submission this train is rolling out: the pinned submission approval, a
+   * release-submission request of any kind, and any action outside the declared
+   * rollback capability all fail closed. The repo models no rollback provider
+   * call yet, so the reference returned here is what the audit lineage records.
+   */
+  private async requireReleaseTrainRollbackApproval(
+    applicationId: string,
+    train: ReleaseTrain,
+    externalActionId: string | null,
+  ): Promise<ReleaseTrainExternalActionReference | null> {
+    if (!train.intent.rollback.requiresApproval) return null;
+    if (!externalActionId) {
+      throw new ReleaseTrainPolicyError(
+        "rollback_approval_missing",
+        "Rollback requires an approving external action",
+      );
+    }
+    const approval = (await this.externalActions.list(applicationId)).find(
+      (action) => action.id === externalActionId,
+    );
+    if (!approval) {
+      throw new ReleaseTrainPolicyError(
+        "rollback_approval_missing",
+        "Approving external action was not found in this application",
+      );
+    }
+    if (approval.capability !== train.intent.rollback.approvalCapability) {
+      throw new ReleaseTrainPolicyError(
+        "rollback_approval_capability_mismatch",
+        "Approving external action does not carry the declared rollback capability",
+      );
+    }
+    if (
+      approval.id === train.intent.externalAction.actionId ||
+      approval.requestSha256 === train.intent.externalAction.requestSha256 ||
+      GooglePlayReleaseSubmissionActionRequestSchema.safeParse(approval.request)
+        .success
+    ) {
+      throw new ReleaseTrainPolicyError(
+        "rollback_approval_binding_mismatch",
+        "Approving external action does not authorize rolling back this release",
+      );
+    }
+    if (!isReleaseTrainApprovalStatus(approval.status)) {
+      throw new ReleaseTrainPolicyError(
+        "rollback_approval_not_approved",
+        `Approving external action is ${approval.status}`,
+      );
+    }
+    return {
+      actionId: approval.id,
+      capability: approval.capability,
+      requestSha256: approval.requestSha256,
+    };
   }
 
   /**

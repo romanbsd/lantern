@@ -563,6 +563,45 @@ export function releaseTrainStateEnteredAt(
   return enteredAt;
 }
 
+/** Provider states that prove an ambiguous rollout outcome was resolved. */
+export const RELEASE_TRAIN_RESUMABLE_PROVIDER_STATES = Object.freeze([
+  "applied",
+  "reconciled",
+] as const satisfies readonly ReleaseTrainProviderState[]);
+
+/**
+ * Resume evidence must cover the stage the train paused on and be recorded
+ * after the pause. A newer observation for another stage says nothing about the
+ * track whose guardrails failed, and one recorded before the pause cannot clear
+ * the reason the train stopped.
+ */
+export function selectReleaseTrainResumeObservation<
+  T extends { observedAt: string; stageKey: string },
+>(
+  observations: readonly T[],
+  criteria: { notBefore: string | null; stageKey: string | null },
+): T | null {
+  const notBeforeMs =
+    criteria.notBefore === null ? null : milliseconds(criteria.notBefore);
+  let selected: T | null = null;
+  let selectedMs: number | null = null;
+  for (const observation of observations) {
+    if (
+      criteria.stageKey !== null &&
+      observation.stageKey !== criteria.stageKey
+    ) {
+      continue;
+    }
+    const observedAtMs = milliseconds(observation.observedAt);
+    if (observedAtMs === null) continue;
+    if (notBeforeMs !== null && observedAtMs < notBeforeMs) continue;
+    if (selectedMs !== null && observedAtMs < selectedMs) continue;
+    selected = observation;
+    selectedMs = observedAtMs;
+  }
+  return selected;
+}
+
 export type ReleaseTrainResumeInput = {
   pauseReason: ReleaseTrainPauseReason | null;
   latestObservation: {
@@ -619,14 +658,19 @@ export function evaluateReleaseTrainResume(input: ReleaseTrainResumeInput): {
     };
   }
   if (pauseReason === "provider_state_ambiguous") {
-    const unresolved = latestObservation === null || latestObservation.stale;
-    if (unresolved) {
+    const resolved =
+      latestObservation !== null &&
+      !latestObservation.stale &&
+      (
+        RELEASE_TRAIN_RESUMABLE_PROVIDER_STATES as readonly ReleaseTrainProviderState[]
+      ).includes(latestObservation.providerState);
+    if (!resolved) {
       return {
         allowed: false,
         issues: [
           issue(
             "resume_provider_state_ambiguous",
-            "Provider state is still ambiguous; record a reconciled observation first",
+            "Provider state is unresolved; record an applied or reconciled observation first",
           ),
         ],
       };

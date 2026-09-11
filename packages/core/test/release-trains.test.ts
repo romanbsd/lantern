@@ -21,6 +21,7 @@ import {
   releaseTrainFinalStageKey,
   resolveReleaseTrainStageIndex,
   resolveReleaseTrainTransition,
+  selectReleaseTrainResumeObservation,
 } from "../src/release-trains.js";
 
 const now = "2026-09-11T00:00:00.000Z";
@@ -907,6 +908,9 @@ describe("release train resume", () => {
     for (const latestObservation of [
       null,
       { ...healthy, providerState: "ambiguous" as const },
+      { ...healthy, providerState: "applying" as const },
+      { ...healthy, providerState: "unknown" as const },
+      { ...healthy, providerState: "not_applied" as const },
       { ...healthy, stale: true },
     ]) {
       const result = evaluateReleaseTrainResume({
@@ -919,12 +923,14 @@ describe("release train resume", () => {
   });
 
   it("allows resume once a fresh observation resolved the ambiguity", () => {
-    expect(
-      evaluateReleaseTrainResume({
-        pauseReason: "provider_state_ambiguous",
-        latestObservation: healthy,
-      }),
-    ).toEqual({ allowed: true, issues: [] });
+    for (const providerState of ["applied", "reconciled"] as const) {
+      expect(
+        evaluateReleaseTrainResume({
+          pauseReason: "provider_state_ambiguous",
+          latestObservation: { ...healthy, providerState },
+        }),
+      ).toEqual({ allowed: true, issues: [] });
+    }
   });
 
   it("never resumes a rejected provider release", () => {
@@ -986,6 +992,59 @@ describe("release train resume", () => {
         latestObservation: { ...healthy, unconfirmedMetrics: [] },
       }),
     ).toEqual({ allowed: true, issues: [] });
+  });
+});
+
+describe("release train resume evidence selection", () => {
+  const pausedAt = "2026-09-10T23:58:00.000Z";
+  const recorded = (stageKey: string, observedAt: string) => ({
+    observedAt,
+    stageKey,
+    providerState: "reconciled" as const,
+  });
+
+  it("selects the newest observation for the paused stage after the pause", () => {
+    const selected = selectReleaseTrainResumeObservation(
+      [
+        recorded("internal", "2026-09-10T23:57:00.000Z"),
+        recorded("internal", "2026-09-10T23:59:30.000Z"),
+        recorded("beta", "2026-09-10T23:59:45.000Z"),
+      ],
+      { notBefore: pausedAt, stageKey: "internal" },
+    );
+    expect(selected?.observedAt).toBe("2026-09-10T23:59:30.000Z");
+  });
+
+  it("ignores evidence for another stage and evidence from before the pause", () => {
+    expect(
+      selectReleaseTrainResumeObservation(
+        [
+          recorded("beta", "2026-09-10T23:59:45.000Z"),
+          recorded("internal", "2026-09-10T23:57:00.000Z"),
+        ],
+        { notBefore: pausedAt, stageKey: "internal" },
+      ),
+    ).toBeNull();
+  });
+
+  it("accepts any stage and any time when no criteria are given", () => {
+    expect(
+      selectReleaseTrainResumeObservation(
+        [recorded("beta", "2026-09-10T10:00:00.000Z")],
+        { notBefore: null, stageKey: null },
+      )?.stageKey,
+    ).toBe("beta");
+  });
+
+  it("keeps the later entry when two observations share a timestamp", () => {
+    const first = recorded("internal", "2026-09-10T23:59:30.000Z");
+    const second = { ...first, providerState: "applied" as const };
+    expect(
+      selectReleaseTrainResumeObservation([first, second], {
+        notBefore: pausedAt,
+        stageKey: "internal",
+      }),
+    ).toBe(second);
   });
 });
 
