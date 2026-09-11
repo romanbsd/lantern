@@ -464,7 +464,9 @@ export function createMastodonIntegrationHealthChecker(dependencies: {
       if (error instanceof IntegrationHealthCheckError) throw error;
       if (error instanceof MastodonError) {
         const kind =
-          error.kind === "network" || error.kind === "dns"
+          error.kind === "network" ||
+          error.kind === "dns" ||
+          error.kind === "unreachable"
             ? "outage"
             : error.kind === "integrity"
               ? "configuration"
