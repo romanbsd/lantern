@@ -164,6 +164,84 @@ export function createSocialPublisherActionAdapter(dependencies: {
     dependencies.scheduleDriftToleranceMs ??
     DEFAULT_SOCIAL_SCHEDULE_DRIFT_TOLERANCE_MS;
 
+  // Re-run twice: once before acquiring the publication lock (fail fast on
+  // an already-invalid request without waiting for the lock) and once again
+  // immediately before publishing, since this action can queue behind
+  // another connection holder for an arbitrary amount of time, during which
+  // the application/connection kill switches or manifest revision can
+  // change out from under the earlier snapshot.
+  async function loadAuthorizedConnection(
+    action: Parameters<ExternalActionAdapter["execute"]>[0]["action"],
+    request: ReturnType<typeof SocialPublicationActionRequestSchema.parse>,
+  ): Promise<IntegrationConnection & { secretRef: string }> {
+    const [application, connection] = await Promise.all([
+      dependencies.loadApplication(action.applicationId),
+      dependencies.connections.get(action.applicationId, request.connectionId),
+    ]);
+    return requireExecutionAuthority(action, request, application, connection);
+  }
+
+  // Also re-run both before and after the lock: a newer package revision
+  // can be created while this action waits behind another connection
+  // holder, and the pinned-revision guard is only meaningful if it checks
+  // authoritative current state right before the external write.
+  async function loadRevisionBinding(
+    action: Parameters<ExternalActionAdapter["execute"]>[0]["action"],
+    request: ReturnType<typeof SocialPublicationActionRequestSchema.parse>,
+  ): Promise<void> {
+    let currentRevision: Awaited<
+      ReturnType<typeof dependencies.packages.getRevision>
+    >;
+    let campaignPackages: Awaited<
+      ReturnType<typeof dependencies.packages.listByCampaign>
+    >;
+    try {
+      [currentRevision, campaignPackages] = await Promise.all([
+        dependencies.packages.getRevision(
+          action.applicationId,
+          request.packageId,
+          request.revision.revision,
+        ),
+        dependencies.packages.listByCampaign(
+          action.applicationId,
+          request.revision.campaignId,
+        ),
+      ]);
+    } catch (error) {
+      if (error instanceof SocialExportNotFoundError) {
+        throw permanent(
+          "social_publication_package_unavailable",
+          "Social export package or revision is no longer available",
+        );
+      }
+      throw error;
+    }
+    const head = campaignPackages.find(
+      (candidate) => candidate.id === request.packageId,
+    );
+    if (!head) {
+      throw permanent(
+        "social_publication_package_unavailable",
+        "Social export package is no longer available",
+      );
+    }
+    const binding = validateSocialPublicationBinding({
+      pinnedRevisionSha256: request.revisionSha256,
+      currentRevisionSha256: currentRevision.sha256,
+      pinnedRevisionNumber: request.revision.revision,
+      latestRevisionNumber: head.revision,
+      scheduledAt: request.scheduledAt,
+      executingAt: now().toISOString(),
+      scheduleDriftToleranceMs,
+    });
+    if (!binding.valid) {
+      throw permanent(
+        `social_publication_${binding.reason}`,
+        `Social publication binding check failed: ${binding.reason}`,
+      );
+    }
+  }
+
   return {
     execute: async ({ action, signal }) => {
       const parsed = SocialPublicationActionRequestSchema.safeParse(
@@ -180,91 +258,15 @@ export function createSocialPublisherActionAdapter(dependencies: {
       }
       const request = parsed.data;
 
-      let application: ApplicationExecutionState | null;
-      let connection: IntegrationConnection | null;
-      let currentRevision: Awaited<
-        ReturnType<typeof dependencies.packages.getRevision>
-      >;
-      let campaignPackages: Awaited<
-        ReturnType<typeof dependencies.packages.listByCampaign>
-      >;
-      try {
-        [application, connection, currentRevision, campaignPackages] =
-          await Promise.all([
-            dependencies.loadApplication(action.applicationId),
-            dependencies.connections.get(
-              action.applicationId,
-              request.connectionId,
-            ),
-            dependencies.packages.getRevision(
-              action.applicationId,
-              request.packageId,
-              request.revision.revision,
-            ),
-            dependencies.packages.listByCampaign(
-              action.applicationId,
-              request.revision.campaignId,
-            ),
-          ]);
-      } catch (error) {
-        if (error instanceof SocialExportNotFoundError) {
-          throw permanent(
-            "social_publication_package_unavailable",
-            "Social export package or revision is no longer available",
-          );
-        }
-        throw error;
-      }
-
-      const authorizedConnection = requireExecutionAuthority(
-        action,
-        request,
-        application,
-        connection,
-      );
-
-      const head = campaignPackages.find(
-        (candidate) => candidate.id === request.packageId,
-      );
-      if (!head) {
-        throw permanent(
-          "social_publication_package_unavailable",
-          "Social export package is no longer available",
-        );
-      }
-      const binding = validateSocialPublicationBinding({
-        pinnedRevisionSha256: request.revisionSha256,
-        currentRevisionSha256: currentRevision.sha256,
-        pinnedRevisionNumber: request.revision.revision,
-        latestRevisionNumber: head.revision,
-        scheduledAt: request.scheduledAt,
-        executingAt: now().toISOString(),
-        scheduleDriftToleranceMs,
-      });
-      if (!binding.valid) {
-        throw permanent(
-          `social_publication_${binding.reason}`,
-          `Social publication binding check failed: ${binding.reason}`,
-        );
-      }
-
-      let accessToken: string;
-      try {
-        accessToken = dependencies.loadSecret(authorizedConnection.secretRef);
-      } catch (error) {
-        if (error instanceof SecretResolutionError) {
-          throw permanent(
-            "credential_unavailable",
-            "Mastodon credential is unavailable",
-          );
-        }
-        throw error;
-      }
+      // Fail-fast pass: reject an already-invalid request without waiting
+      // for the publication lock. The authoritative check happens again
+      // inside the lock, immediately before publishing.
+      await loadAuthorizedConnection(action, request);
+      await loadRevisionBinding(action, request);
 
       const { host, accountId } = parseMastodonAccountIdentity(
         request.accountIdentity,
       );
-      const client = dependencies.createClient(host, accessToken);
       const statusText = statusTextFor(request.revision);
 
       // The frequency check, unresolved-outcome check, publish call, and
@@ -330,6 +332,36 @@ export function createSocialPublisherActionAdapter(dependencies: {
             );
           }
 
+          // Authoritative pass, immediately before publishing: this action
+          // can queue behind another connection holder for an arbitrary
+          // amount of time, during which application/connection kill
+          // switches, the manifest revision, the connection's secretRef, or
+          // the package revision can all change out from under the
+          // fail-fast snapshot taken before the lock was acquired. Reload
+          // and re-validate everything here, as close as possible to the
+          // external write, since current state is authoritative.
+          const authorizedConnection = await loadAuthorizedConnection(
+            action,
+            request,
+          );
+          await loadRevisionBinding(action, request);
+
+          let accessToken: string;
+          try {
+            accessToken = dependencies.loadSecret(
+              authorizedConnection.secretRef,
+            );
+          } catch (error) {
+            if (error instanceof SecretResolutionError) {
+              throw permanent(
+                "credential_unavailable",
+                "Mastodon credential is unavailable",
+              );
+            }
+            throw error;
+          }
+          const client = dependencies.createClient(host, accessToken);
+
           // Re-verify the credential immediately before publishing: if
           // secretRef was rotated to a different account's token after the
           // last health check, posting now would publish as, and record
@@ -341,25 +373,6 @@ export function createSocialPublisherActionAdapter(dependencies: {
               "Mastodon credential no longer matches the connection's configured account",
             );
           }
-
-          // Re-check kill switches immediately before publishing: the
-          // authorization snapshot taken before acquiring the lock can go
-          // stale while this action was queued behind another connection
-          // holder (application paused, connection disabled/unhealthy, or
-          // manifest rotated out from under it).
-          const [freshApplication, freshConnection] = await Promise.all([
-            dependencies.loadApplication(action.applicationId),
-            dependencies.connections.get(
-              action.applicationId,
-              request.connectionId,
-            ),
-          ]);
-          requireExecutionAuthority(
-            action,
-            request,
-            freshApplication,
-            freshConnection,
-          );
 
           let observedAt: string;
           let statusId: string;
