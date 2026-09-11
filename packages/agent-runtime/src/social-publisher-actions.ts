@@ -56,12 +56,13 @@ type ApplicationExecutionState = {
 /** Narrow client surface the adapter needs; lets tests inject a fake without real fetch. */
 export type MastodonClientLike = Pick<
   MastodonClient,
-  "postStatus" | "recentStatuses"
+  "verifyCredentials" | "postStatus" | "recentStatuses"
 >;
 
-// ponytail: only the single-status shape is posted. `revision.thread` items are
-// not chained into a Mastodon reply thread in this canary slice — add when a
-// second network or a real threading requirement shows up.
+// ponytail: only the single-status shape is posted. Threaded revisions are
+// rejected at the schema level (see SocialPublicationActionRequestSchema) —
+// add reply-chaining when a second network or a real threading requirement
+// shows up.
 function statusTextFor(
   revision: Pick<
     ReturnType<typeof SocialPublicationActionRequestSchema.parse>["revision"],
@@ -122,6 +123,27 @@ export function createSocialPublisherActionAdapter(dependencies: {
     connectionId: string,
     sinceIso: string,
   ): Promise<readonly string[]>;
+  /**
+   * True when a prior publication on this connection ended in an unresolved
+   * (ambiguous) outcome. Sending another status without ruling that out
+   * first could double-post, so execution must fail closed until an
+   * operator reconciles it.
+   */
+  hasUnresolvedPublication(
+    applicationId: string,
+    connectionId: string,
+  ): Promise<boolean>;
+  /**
+   * Serializes the frequency check and publish for a single connection so
+   * two workers claiming different approved actions for the same
+   * connection cannot both read the same "recent publishes" snapshot and
+   * both post, bypassing the rate policy.
+   */
+  withPublicationLock<T>(
+    applicationId: string,
+    connectionId: string,
+    fn: () => Promise<T>,
+  ): Promise<T>;
   createClient(host: string, accessToken: string): MastodonClientLike;
   policy?: SocialPublishFrequencyPolicy;
   scheduleDriftToleranceMs?: number;
@@ -221,22 +243,6 @@ export function createSocialPublisherActionAdapter(dependencies: {
       const sinceIso = new Date(
         executingAt.getTime() - policy.windowMs,
       ).toISOString();
-      const recentTimestamps = await dependencies.loadRecentPublishTimestamps(
-        action.applicationId,
-        request.connectionId,
-        sinceIso,
-      );
-      const frequency = evaluateSocialPublishFrequency(
-        recentTimestamps,
-        policy,
-        executingAt.toISOString(),
-      );
-      if (!frequency.allowed) {
-        throw permanent(
-          `social_publication_rate_limited_${frequency.reason}`,
-          `Social publication rejected by frequency policy: ${frequency.reason}`,
-        );
-      }
 
       let accessToken: string;
       try {
@@ -257,60 +263,123 @@ export function createSocialPublisherActionAdapter(dependencies: {
       const client = dependencies.createClient(host, accessToken);
       const statusText = statusTextFor(request.revision);
 
-      let observedAt: string;
-      let statusId: string;
-      let statusUrl: string;
-      let permalink: string | null;
-      let recoveredViaReconciliation = false;
-      try {
-        const status = await client.postStatus(
-          { status: statusText, idempotencyKey: action.idempotencyKey },
-          signal,
-        );
-        observedAt = executingAt.toISOString();
-        statusId = status.id;
-        statusUrl = status.url ?? status.uri;
-        permalink = status.url ?? null;
-      } catch (error) {
-        const ambiguous =
-          (error instanceof DOMException && error.name === "TimeoutError") ||
-          (error instanceof MastodonError && error.kind === "network");
-        if (!ambiguous) {
-          if (error instanceof MastodonError) {
-            throw new ExternalActionExecutionError(
-              error.message,
-              `mastodon_${error.kind}`,
-              error.retryable,
-              false,
-              { cause: error },
+      // The frequency check, unresolved-outcome check, and the publish call
+      // itself all run under a per-connection lock: without it, two workers
+      // claiming different approved actions for the same connection could
+      // both read the same "recent publishes" snapshot and both post,
+      // bypassing the rate policy.
+      const outcome = await dependencies.withPublicationLock(
+        action.applicationId,
+        request.connectionId,
+        async () => {
+          if (
+            await dependencies.hasUnresolvedPublication(
+              action.applicationId,
+              request.connectionId,
+            )
+          ) {
+            throw permanent(
+              "social_publication_unresolved_prior_outcome",
+              "A prior Mastodon publication on this connection has an unresolved outcome and must be reconciled before another can be sent",
             );
           }
-          throw error;
-        }
-        // Publish call itself failed ambiguously (timeout/network). Before
-        // deciding retry vs. fail, check whether the status actually landed
-        // — never fire a second publish without ruling that out first.
-        const recovered = await recoverViaReconciliation(
-          client,
-          accountId,
-          statusText,
-          signal,
-        ).catch(() => null);
-        if (!recovered) {
-          throw new ExternalActionExecutionError(
-            "Mastodon publish outcome is ambiguous and could not be reconciled",
-            "social_publication_outcome_unknown",
-            false,
-            true,
-            { cause: error },
+
+          const recentTimestamps =
+            await dependencies.loadRecentPublishTimestamps(
+              action.applicationId,
+              request.connectionId,
+              sinceIso,
+            );
+          const frequency = evaluateSocialPublishFrequency(
+            recentTimestamps,
+            policy,
+            executingAt.toISOString(),
           );
-        }
-        observedAt = executingAt.toISOString();
-        statusId = recovered.id;
-        statusUrl = recovered.url ?? recovered.uri;
-        permalink = recovered.url ?? null;
-        recoveredViaReconciliation = true;
-      }
+          if (!frequency.allowed) {
+            throw permanent(
+              `social_publication_rate_limited_${frequency.reason}`,
+              `Social publication rejected by frequency policy: ${frequency.reason}`,
+            );
+          }
+
+          // Re-verify the credential immediately before publishing: if
+          // secretRef was rotated to a different account's token after the
+          // last health check, posting now would publish as, and record
+          // evidence attributed to, the wrong account.
+          const verified = await verifyAccountIdentity(client, signal);
+          if (verified.id !== accountId) {
+            throw permanent(
+              "social_publication_account_mismatch",
+              "Mastodon credential no longer matches the connection's configured account",
+            );
+          }
+
+          let observedAt: string;
+          let statusId: string;
+          let statusUrl: string;
+          let permalink: string | null;
+          let recoveredViaReconciliation = false;
+          try {
+            const status = await client.postStatus(
+              { status: statusText, idempotencyKey: action.idempotencyKey },
+              signal,
+            );
+            observedAt = executingAt.toISOString();
+            statusId = status.id;
+            statusUrl = status.url ?? status.uri;
+            permalink = status.url ?? null;
+          } catch (error) {
+            const ambiguous =
+              (error instanceof DOMException &&
+                error.name === "TimeoutError") ||
+              (error instanceof MastodonError && error.kind === "network");
+            if (!ambiguous) {
+              if (error instanceof MastodonError) {
+                throw sanitizedMastodonFailure(error);
+              }
+              throw error;
+            }
+            // Publish call itself failed ambiguously (timeout/network).
+            // Before deciding retry vs. fail, check whether the status
+            // actually landed — never fire a second publish without ruling
+            // that out first.
+            const recovered = await recoverViaReconciliation(
+              client,
+              accountId,
+              statusText,
+              signal,
+            ).catch(() => null);
+            if (!recovered) {
+              throw new ExternalActionExecutionError(
+                "Mastodon publish outcome is ambiguous and could not be reconciled",
+                "social_publication_outcome_unknown",
+                false,
+                true,
+              );
+            }
+            observedAt = executingAt.toISOString();
+            statusId = recovered.id;
+            statusUrl = recovered.url ?? recovered.uri;
+            permalink = recovered.url ?? null;
+            recoveredViaReconciliation = true;
+          }
+
+          return {
+            observedAt,
+            statusId,
+            statusUrl,
+            permalink,
+            recoveredViaReconciliation,
+          };
+        },
+      );
+      const {
+        observedAt,
+        statusId,
+        statusUrl,
+        permalink,
+        recoveredViaReconciliation,
+      } = outcome;
 
       const publication: MastodonPublicationResult = {
         provider: mastodonProvider,
@@ -375,6 +444,45 @@ export function createSocialPublisherActionAdapter(dependencies: {
       };
     },
   };
+}
+
+async function verifyAccountIdentity(
+  client: MastodonClientLike,
+  signal: AbortSignal,
+): Promise<{ id: string }> {
+  try {
+    return await client.verifyCredentials(signal);
+  } catch (error) {
+    if (error instanceof MastodonError) {
+      throw sanitizedMastodonFailure(error);
+    }
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new ExternalActionExecutionError(
+        "Mastodon credential verification timed out",
+        "mastodon_verify_timeout",
+        true,
+        false,
+      );
+    }
+    throw error;
+  }
+}
+
+// A Mastodon instance can echo request/response body content (including
+// third-party-visible identifiers) into its error text; forwarding
+// `error.message` unchanged into runtime logs and operator alerts would
+// leak that. Keep only the classified kind/status and a fixed message.
+function sanitizedMastodonFailure(
+  error: MastodonError,
+): ExternalActionExecutionError {
+  return new ExternalActionExecutionError(
+    `Mastodon request failed (${error.kind}${
+      error.statusCode !== null ? ` status ${String(error.statusCode)}` : ""
+    })`,
+    `mastodon_${error.kind}`,
+    error.retryable,
+    false,
+  );
 }
 
 async function recoverViaReconciliation(
@@ -459,6 +567,32 @@ export function registerSocialPublisherActionAdapter(
           LIMIT 200
         `;
         return rows.map((row) => row.completed_at.toISOString());
+      },
+      hasUnresolvedPublication: async (applicationId, connectionId) => {
+        const rows = await database.sql<Array<{ found: boolean }>>`
+          SELECT true AS found FROM external_actions
+          WHERE application_id = ${applicationId}
+            AND action_type = ${mastodonPublicationCapability}
+            AND request->>'connectionId' = ${connectionId}
+            AND status = 'reconciling'
+          LIMIT 1
+        `;
+        return rows.length > 0;
+      },
+      withPublicationLock: async <T>(
+        applicationId: string,
+        connectionId: string,
+        fn: () => Promise<T>,
+      ): Promise<T> => {
+        // Server-wide advisory lock: holding it for the frequency check
+        // through the publish call serializes any concurrent worker
+        // executing another approved action on the same connection, even
+        // though that work itself runs over separate pool connections.
+        const result = await database.sql.begin(async (tx) => {
+          await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`social-publication:${applicationId}:${connectionId}`}, 0))`;
+          return await fn();
+        });
+        return result as T;
       },
       createClient: (host, accessToken) =>
         new MastodonClient(host, accessToken, {

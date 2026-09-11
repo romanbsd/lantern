@@ -156,4 +156,51 @@ describe("SocialPublicationActionRequestSchema", () => {
     });
     expect(parsed.success).toBe(false);
   });
+
+  it("rejects any non-empty thread", () => {
+    const revision = revisionFixture();
+    const withThread = {
+      ...revision,
+      thread: [{ key: "reply-1", text: "and another thing" }],
+    };
+    const parsed = SocialPublicationActionRequestSchema.safeParse({
+      connectionId,
+      accountIdentity: mastodonAccountIdentity("mastodon.social", "1"),
+      packageId,
+      revision: withThread,
+      revisionSha256: revision.sha256,
+      scheduledAt: null,
+    });
+    expect(parsed.success).toBe(false);
+    expect(
+      parsed.success
+        ? []
+        : parsed.error.issues.map((issue) => issue.path.join(".")),
+    ).toContain("revision.thread");
+  });
+
+  it("rejects a revision built against a non-Mastodon constraint pack", () => {
+    const revision = revisionFixture({
+      constraintPack: {
+        key: "x_post",
+        revision: 1,
+        platform: "x",
+        placement: "status",
+      },
+    });
+    const parsed = SocialPublicationActionRequestSchema.safeParse({
+      connectionId,
+      accountIdentity: mastodonAccountIdentity("mastodon.social", "1"),
+      packageId,
+      revision,
+      revisionSha256: revision.sha256,
+      scheduledAt: null,
+    });
+    expect(parsed.success).toBe(false);
+    expect(
+      parsed.success
+        ? []
+        : parsed.error.issues.map((issue) => issue.path.join(".")),
+    ).toContain("revision.constraintPack.platform");
+  });
 });
