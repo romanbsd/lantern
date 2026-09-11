@@ -726,6 +726,61 @@ describe("Social publisher (Mastodon) external action", () => {
     });
   });
 
+  it("reconciles a timeout against a custom emoji rendered as an <img alt> instead of stripping it away", async () => {
+    const emojiRevision = {
+      ...revision,
+      copy: "Big launch :party: today",
+    };
+    const request = SocialPublicationActionRequestSchema.parse({
+      connectionId,
+      accountIdentity,
+      packageId,
+      revision: emojiRevision,
+      revisionSha256: emojiRevision.sha256,
+      scheduledAt: null,
+    });
+    const action = buildAction({
+      request: request as unknown as JsonValue,
+      requestSha256: canonicalSha256(request),
+    });
+    const postStatus = vi.fn(async () => {
+      throw new DOMException("The operation timed out", "TimeoutError");
+    });
+    const recentStatuses = vi.fn(async () => [
+      {
+        id: "status-recovered",
+        url: "https://mastodon.social/@spore/status-recovered",
+        uri: "https://mastodon.social/@spore/status-recovered",
+        // Mastodon renders a custom emoji shortcode as an <img> with no
+        // text node; the alt text is the only place the submitted plaintext
+        // survives, so it must be restored, not dropped with the tag.
+        content:
+          '<p>Big launch <img class="custom-emoji" alt=":party:"> today</p>',
+        created_at: "2026-09-09T12:05:01.000Z",
+        account: {
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        },
+      },
+    ]);
+    const test = harness({
+      action,
+      currentRevision: emojiRevision,
+      postStatus,
+      recentStatuses,
+    });
+    await expect(run(test)).resolves.toMatchObject({
+      response: {
+        publication: {
+          statusId: "status-recovered",
+          recoveredViaReconciliation: true,
+        },
+      },
+    });
+  });
+
   it("reconciles a timeout against literal angle-bracket text instead of stripping it as a tag", async () => {
     const angleBracketRevision = {
       ...revision,
@@ -911,6 +966,35 @@ describe("Social publisher (Mastodon) external action", () => {
         canonicalUrl: "https://a.co/x",
         utm: { source: "mastodon", medium: "social", campaign: "launch" },
       },
+    };
+    const request = SocialPublicationActionRequestSchema.parse({
+      connectionId,
+      accountIdentity,
+      packageId,
+      revision: destinationRevision,
+      revisionSha256: destinationRevision.sha256,
+      scheduledAt: null,
+    });
+    const action = buildAction({
+      request: request as unknown as JsonValue,
+      requestSha256: canonicalSha256(request),
+    });
+    const test = harness({ action, currentRevision: destinationRevision });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_status_too_long",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("counts a URL's trailing punctuation as ordinary text, not folded into the fixed URL weight", async () => {
+    // The greedy URL match absorbs trailing punctuation ("x)."), so without
+    // carving it back out as ordinary text, a URL immediately followed by
+    // punctuation weighs 2 characters too little and an over-limit status is
+    // wrongly allowed through to the provider.
+    const destinationRevision = {
+      ...revision,
+      copy: `${"x".repeat(476)} https://a.co/x).`,
+      destination: null,
     };
     const request = SocialPublicationActionRequestSchema.parse({
       connectionId,
