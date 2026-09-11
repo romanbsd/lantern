@@ -156,6 +156,7 @@ function harness(
     loadSecret?: () => string;
     loadRecentPublishTimestamps?: () => Promise<readonly string[]>;
     hasUnresolvedPublication?: () => Promise<boolean>;
+    recordEvidence?: (evidence: Evidence) => Promise<Evidence>;
     now?: () => Date;
   } = {},
 ) {
@@ -202,10 +203,13 @@ function harness(
       ),
     },
     evidence: {
-      record: vi.fn(async (evidence: Evidence) => {
-        recorded.push(evidence);
-        return evidence;
-      }),
+      record: vi.fn(
+        overrides.recordEvidence ??
+          (async (evidence: Evidence) => {
+            recorded.push(evidence);
+            return evidence;
+          }),
+      ),
     },
     loadApplication: vi.fn(async () =>
       overrides.application === undefined
@@ -655,5 +659,34 @@ describe("Social publisher (Mastodon) external action", () => {
     ).mock.invocationCallOrder[0]!;
     expect(loadTimestampsCall).toBeGreaterThan(lockCall);
     expect(postStatusCall).toBeGreaterThan(loadTimestampsCall);
+  });
+
+  it("records evidence before the publication lock releases", async () => {
+    const test = harness();
+    await run(test);
+    const postStatusCall = (
+      test.postStatus as unknown as { mock: { invocationCallOrder: number[] } }
+    ).mock.invocationCallOrder[0]!;
+    const recordEvidenceCall = (
+      test.dependencies.evidence.record as unknown as {
+        mock: { invocationCallOrder: number[] };
+      }
+    ).mock.invocationCallOrder[0]!;
+    expect(recordEvidenceCall).toBeGreaterThan(postStatusCall);
+    expect(test.recorded).toHaveLength(1);
+  });
+
+  it("forces reconciliation instead of a normal failure when evidence recording fails after a successful post", async () => {
+    const test = harness({
+      recordEvidence: async () => {
+        throw new Error("database unavailable");
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_evidence_unrecorded",
+      retryable: false,
+      outcomeUnknown: true,
+    });
+    expect(test.postStatus).toHaveBeenCalledOnce();
   });
 });

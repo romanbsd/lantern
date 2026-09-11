@@ -239,11 +239,6 @@ export function createSocialPublisherActionAdapter(dependencies: {
         );
       }
 
-      const executingAt = now();
-      const sinceIso = new Date(
-        executingAt.getTime() - policy.windowMs,
-      ).toISOString();
-
       let accessToken: string;
       try {
         accessToken = dependencies.loadSecret(authorizedConnection.secretRef);
@@ -263,12 +258,16 @@ export function createSocialPublisherActionAdapter(dependencies: {
       const client = dependencies.createClient(host, accessToken);
       const statusText = statusTextFor(request.revision);
 
-      // The frequency check, unresolved-outcome check, and the publish call
-      // itself all run under a per-connection lock: without it, two workers
-      // claiming different approved actions for the same connection could
-      // both read the same "recent publishes" snapshot and both post,
-      // bypassing the rate policy.
-      const outcome = await dependencies.withPublicationLock(
+      // The frequency check, unresolved-outcome check, publish call, and
+      // evidence write all run under a per-connection lock: without it, two
+      // workers claiming different approved actions for the same connection
+      // could both read the same "recent publishes" snapshot and both post,
+      // bypassing the rate policy. The evidence write in particular must
+      // land before the lock releases — the next waiter's frequency check
+      // reads recorded evidence, so an unrecorded publish would look like it
+      // never happened and let a second post through despite the minimum
+      // gap.
+      return dependencies.withPublicationLock(
         action.applicationId,
         request.connectionId,
         async () => {
@@ -284,6 +283,13 @@ export function createSocialPublisherActionAdapter(dependencies: {
             );
           }
 
+          // Computed after acquiring the lock: reading "now" before waiting
+          // for the lock would let a queued action evaluate the frequency
+          // policy against a stale candidate time once its turn arrives.
+          const publishAt = now();
+          const sinceIso = new Date(
+            publishAt.getTime() - policy.windowMs,
+          ).toISOString();
           const recentTimestamps =
             await dependencies.loadRecentPublishTimestamps(
               action.applicationId,
@@ -293,7 +299,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
           const frequency = evaluateSocialPublishFrequency(
             recentTimestamps,
             policy,
-            executingAt.toISOString(),
+            publishAt.toISOString(),
           );
           if (!frequency.allowed) {
             throw permanent(
@@ -324,7 +330,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
               { status: statusText, idempotencyKey: action.idempotencyKey },
               signal,
             );
-            observedAt = executingAt.toISOString();
+            observedAt = publishAt.toISOString();
             statusId = status.id;
             statusUrl = status.url ?? status.uri;
             permalink = status.url ?? null;
@@ -357,91 +363,91 @@ export function createSocialPublisherActionAdapter(dependencies: {
                 true,
               );
             }
-            observedAt = executingAt.toISOString();
+            observedAt = publishAt.toISOString();
             statusId = recovered.id;
             statusUrl = recovered.url ?? recovered.uri;
             permalink = recovered.url ?? null;
             recoveredViaReconciliation = true;
           }
 
-          return {
+          const publication: MastodonPublicationResult = {
+            provider: mastodonProvider,
+            adapterRevision: mastodonAdapterRevision,
             observedAt,
+            kind: "status_publication",
+            packageId: request.packageId,
+            revision: request.revision.revision,
+            revisionSha256: request.revisionSha256,
+            accountIdentity: request.accountIdentity,
             statusId,
             statusUrl,
             permalink,
+            contentDigestSha256: canonicalSha256(statusText),
             recoveredViaReconciliation,
+          };
+          const content = SocialPublicationEvidenceContentSchema.parse({
+            ...publication,
+            schemaVersion: "1.0.0",
+            epistemicStatus: "source_claim",
+            captureMethod: "mastodon_rest_api",
+            untrusted: true,
+          });
+          const contentSha256 = canonicalSha256(content);
+          const evidenceId = deterministicUuid(
+            `social-publisher:${action.id}:${contentSha256}`,
+          );
+          const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+            id: evidenceId,
+            type: "evidence",
+            schemaVersion: "1.0.0",
+            companyId: action.companyId,
+            applicationId: action.applicationId,
+            createdAt: publishAt.toISOString(),
+            createdBy: { kind: "service", id: "social-publisher" },
+            traceId: action.traceId,
+            causationId: action.id,
+            correlationId: action.correlationId ?? action.id,
+            provenance: [
+              {
+                kind: "tool",
+                source: mastodonProvider,
+                observedAt,
+                contentSha256: canonicalSha256(publication),
+                revision: mastodonAdapterRevision,
+              },
+            ],
+            source: SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
+            observedAt,
+            content: content as JsonValue,
+            contentSha256,
+            confidence: 1,
+            sensitivity: "internal",
+            artifactId: null,
+            expiresAt: null,
+          });
+
+          try {
+            await dependencies.evidence.record(evidence);
+          } catch (error) {
+            // Mastodon already accepted the post. Classifying this as a
+            // normal failure would let the runtime retry and double-post;
+            // force it into reconciliation instead so an operator confirms
+            // the outcome before another publish on this connection.
+            throw new ExternalActionExecutionError(
+              "Mastodon status was published but recording evidence failed",
+              "social_publication_evidence_unrecorded",
+              false,
+              true,
+              { cause: error },
+            );
+          }
+
+          return {
+            response: { publication, evidenceId: evidence.id },
+            providerReference: `${host}:${statusId}`,
           };
         },
       );
-      const {
-        observedAt,
-        statusId,
-        statusUrl,
-        permalink,
-        recoveredViaReconciliation,
-      } = outcome;
-
-      const publication: MastodonPublicationResult = {
-        provider: mastodonProvider,
-        adapterRevision: mastodonAdapterRevision,
-        observedAt,
-        kind: "status_publication",
-        packageId: request.packageId,
-        revision: request.revision.revision,
-        revisionSha256: request.revisionSha256,
-        accountIdentity: request.accountIdentity,
-        statusId,
-        statusUrl,
-        permalink,
-        contentDigestSha256: canonicalSha256(statusText),
-        recoveredViaReconciliation,
-      };
-      const content = SocialPublicationEvidenceContentSchema.parse({
-        ...publication,
-        schemaVersion: "1.0.0",
-        epistemicStatus: "source_claim",
-        captureMethod: "mastodon_rest_api",
-        untrusted: true,
-      });
-      const contentSha256 = canonicalSha256(content);
-      const evidenceId = deterministicUuid(
-        `social-publisher:${action.id}:${contentSha256}`,
-      );
-      const evidence = parseCompanyDefinition<Evidence>("Evidence", {
-        id: evidenceId,
-        type: "evidence",
-        schemaVersion: "1.0.0",
-        companyId: action.companyId,
-        applicationId: action.applicationId,
-        createdAt: executingAt.toISOString(),
-        createdBy: { kind: "service", id: "social-publisher" },
-        traceId: action.traceId,
-        causationId: action.id,
-        correlationId: action.correlationId ?? action.id,
-        provenance: [
-          {
-            kind: "tool",
-            source: mastodonProvider,
-            observedAt,
-            contentSha256: canonicalSha256(publication),
-            revision: mastodonAdapterRevision,
-          },
-        ],
-        source: SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
-        observedAt,
-        content: content as JsonValue,
-        contentSha256,
-        confidence: 1,
-        sensitivity: "internal",
-        artifactId: null,
-        expiresAt: null,
-      });
-      await dependencies.evidence.record(evidence);
-
-      return {
-        response: { publication, evidenceId: evidence.id },
-        providerReference: `${host}:${statusId}`,
-      };
     },
   };
 }
@@ -556,17 +562,23 @@ export function registerSocialPublisherActionAdapter(
         connectionId,
         sinceIso,
       ) => {
-        const rows = await database.sql<Array<{ completed_at: Date }>>`
-          SELECT completed_at FROM external_actions
-          WHERE application_id = ${applicationId}
-            AND action_type = ${mastodonPublicationCapability}
-            AND status = 'succeeded'
-            AND request->>'connectionId' = ${connectionId}
-            AND completed_at >= ${sinceIso}
-          ORDER BY completed_at DESC
+        // Sourced from recorded evidence, not external_actions.status:
+        // the runtime only flips an action to 'succeeded' after the
+        // adapter returns and the publication lock has already been
+        // released, which would let a queued action miss a publish that
+        // just happened. Evidence is written under the same lock, before
+        // it releases, so it's always visible to the next lock holder.
+        const rows = await database.sql<Array<{ observed_at: Date }>>`
+          SELECT er.observed_at FROM evidence_records er
+          JOIN external_actions ea ON ea.id = er.causation_id
+          WHERE er.application_id = ${applicationId}
+            AND er.source = ${SOCIAL_OFFICIAL_PUBLICATION_SOURCE}
+            AND ea.request->>'connectionId' = ${connectionId}
+            AND er.observed_at >= ${sinceIso}
+          ORDER BY er.observed_at DESC
           LIMIT 200
         `;
-        return rows.map((row) => row.completed_at.toISOString());
+        return rows.map((row) => row.observed_at.toISOString());
       },
       hasUnresolvedPublication: async (applicationId, connectionId) => {
         const rows = await database.sql<Array<{ found: boolean }>>`
