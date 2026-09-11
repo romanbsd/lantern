@@ -1,0 +1,362 @@
+import { describe, expect, it } from "vitest";
+import {
+  DittofeedCredentialError,
+  DittofeedLifecycleDeliveryClient,
+  parseDittofeedCredential,
+} from "../src/dittofeed.js";
+import type { LifecycleDeliveryActionRequest } from "@lantern/contracts";
+
+const connectionId = "d1111111-1111-4111-8111-111111111111";
+const credential = {
+  baseUrl: "https://dittofeed.example.com",
+  apiKey: "api-key-12345678",
+};
+
+function journey(
+  overrides: Partial<LifecycleDeliveryActionRequest["journey"]> = {},
+) {
+  return {
+    journeyKey: "onboarding-day-1",
+    revision: 1,
+    purpose: "onboarding" as const,
+    channel: "email" as const,
+    localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
+    frequencyCap: { max: 3, windowHours: 168 },
+    suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
+    measurement: {
+      metricKey: "activation_rate",
+      attributionWindowHours: 72,
+      guardrailKeys: [],
+      evidenceCutoffAt: "2030-09-10T00:00:00.000Z",
+    },
+    connectionId,
+    ...overrides,
+  };
+}
+
+function actionRequest(
+  command: LifecycleDeliveryActionRequest["command"] = {
+    kind: "create_journey",
+  },
+): LifecycleDeliveryActionRequest {
+  return {
+    kind: command.kind,
+    connectionId,
+    journey: journey(),
+    selectionPolicySha256: "a".repeat(64),
+    audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
+    audienceEvidenceSha256: "b".repeat(64),
+    audienceSelected: 60,
+    command,
+  };
+}
+
+type RecordedCall = { url: string; method: string; body: unknown };
+
+function fakeFetch(
+  responder: (call: RecordedCall) => Response | Promise<Response>,
+): { fetch: typeof fetch; calls: RecordedCall[] } {
+  const calls: RecordedCall[] = [];
+  const implementation = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    const url = typeof input === "string" ? input : input.toString();
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const call = { url, method, body };
+    calls.push(call);
+    return responder(call);
+  }) as typeof fetch;
+  return { fetch: implementation, calls };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+describe("parseDittofeedCredential", () => {
+  it("parses a valid credential and rejects malformed input", () => {
+    expect(
+      parseDittofeedCredential(
+        JSON.stringify({
+          baseUrl: "https://d.example.com",
+          apiKey: "key-12345678",
+        }),
+      ),
+    ).toMatchObject({ baseUrl: "https://d.example.com" });
+    expect(() => parseDittofeedCredential("not-json")).toThrow(
+      DittofeedCredentialError,
+    );
+    expect(() =>
+      parseDittofeedCredential(JSON.stringify({ baseUrl: "https://d" })),
+    ).toThrow(DittofeedCredentialError);
+  });
+});
+
+describe("DittofeedLifecycleDeliveryClient", () => {
+  it("reconciles a create that already landed instead of posting twice", async () => {
+    const { fetch, calls } = fakeFetch(() =>
+      jsonResponse({ id: "journey-existing" }),
+    );
+    const client = new DittofeedLifecycleDeliveryClient(1_000, fetch);
+    const outcome = await client.createJourney({
+      request: actionRequest(),
+      credential,
+      idempotencyKey: "idem-1",
+      signal: new AbortController().signal,
+    });
+    expect(outcome.providerJourneyId).toBe("journey-existing");
+    expect(calls.map((call) => call.method)).toEqual(["GET"]);
+  });
+
+  it("creates a journey and sends the external idempotency identity", async () => {
+    const { fetch, calls } = fakeFetch((call) =>
+      call.method === "GET"
+        ? jsonResponse({ error: "not found" }, 404)
+        : jsonResponse({ id: "journey-new" }, 201),
+    );
+    const client = new DittofeedLifecycleDeliveryClient(1_000, fetch);
+    const outcome = await client.createJourney({
+      request: actionRequest(),
+      credential,
+      idempotencyKey: "idem-1",
+      signal: new AbortController().signal,
+    });
+    expect(outcome.providerJourneyId).toBe("journey-new");
+    const post = calls.find((call) => call.method === "POST");
+    expect(post?.body).toMatchObject({
+      externalId: "onboarding-day-1:1",
+      selectionPolicySha256: "a".repeat(64),
+    });
+  });
+
+  it("classifies 429 and 500 as retryable", async () => {
+    for (const status of [429, 500]) {
+      const { fetch } = fakeFetch(() =>
+        jsonResponse({ error: "busy" }, status),
+      );
+      const client = new DittofeedLifecycleDeliveryClient(1_000, fetch);
+      await expect(
+        client.updateJourney({
+          request: actionRequest({
+            kind: "update_journey",
+            providerJourneyId: "onboarding-day-1:1",
+          }),
+          credential,
+          idempotencyKey: "idem-1",
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toMatchObject({ retryable: true, outcomeUnknown: false });
+    }
+  });
+
+  it("marks a timeout after dispatch as an unknown provider outcome", async () => {
+    const hangingFetch = (async (
+      _input: string | URL | Request,
+      init?: RequestInit,
+    ) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("Aborted", "AbortError")),
+        );
+      })) as typeof fetch;
+    const client = new DittofeedLifecycleDeliveryClient(10, hangingFetch);
+    await expect(
+      client.createJourney({
+        request: actionRequest(),
+        credential,
+        idempotencyKey: "idem-1",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({
+      kind: "timeout",
+      outcomeUnknown: true,
+      retryable: false,
+    });
+  });
+
+  it("maps observed aggregates and never reports no-data as zero", async () => {
+    const observed = fakeFetch(() =>
+      jsonResponse({
+        status: "observed",
+        snapshotId: "snapshot-1",
+        observedAt: "2026-09-11T00:00:00.000Z",
+        counts: {
+          accepted: 5,
+          delivered: 4,
+          failed: 1,
+          unsubscribed: 0,
+          suppressed: 1,
+          paused: 0,
+        },
+      }),
+    );
+    const client = new DittofeedLifecycleDeliveryClient(1_000, observed.fetch);
+    const observation = await client.fetchObservation({
+      request: actionRequest(),
+      credential,
+      signal: new AbortController().signal,
+    });
+    expect(observation.status).toBe("observed");
+    expect(observation.counts.delivered).toBe(4);
+    expect(observation.providerSnapshotId).toMatch(/^[a-f0-9]{64}$/);
+
+    const none = fakeFetch(() => jsonResponse({ status: "no_data" }));
+    const clientNone = new DittofeedLifecycleDeliveryClient(1_000, none.fetch);
+    const noData = await clientNone.fetchObservation({
+      request: actionRequest(),
+      credential,
+      signal: new AbortController().signal,
+    });
+    expect(noData.status).toBe("no_data");
+    expect(noData.counts.accepted).toBe(0);
+  });
+
+  it("does not log the opaque test recipient reference", async () => {
+    const { fetch, calls } = fakeFetch((call) =>
+      call.method === "POST"
+        ? jsonResponse({ id: "journey-new" }, 200)
+        : jsonResponse({ status: "no_data" }),
+    );
+    const logs: unknown[] = [];
+    const logger = {
+      info: (context: unknown) => logs.push(context),
+      error: (context: unknown) => logs.push(context),
+      child: () => logger,
+    } as never;
+    const client = new DittofeedLifecycleDeliveryClient(1_000, fetch, logger);
+    await client.sendTest({
+      request: actionRequest({
+        kind: "test_send",
+        providerJourneyId: "onboarding-day-1:1",
+        templateKey: "welcome",
+        testRecipientRef: "operator-seed-1",
+      }),
+      credential,
+      idempotencyKey: "idem-1",
+      signal: new AbortController().signal,
+    });
+    expect(calls.some((call) => call.method === "POST")).toBe(true);
+    expect(JSON.stringify(logs)).not.toContain("operator-seed-1");
+  });
+
+  it("reports a 4xx invalid request as permanent", async () => {
+    const { fetch } = fakeFetch(() => jsonResponse({ error: "bad" }, 422));
+    const client = new DittofeedLifecycleDeliveryClient(1_000, fetch);
+    await expect(
+      client.scheduleCohort({
+        request: actionRequest({
+          kind: "schedule_cohort",
+          providerJourneyId: "onboarding-day-1:1",
+          cohortKey: "cohort-a",
+          cohortSize: 5,
+          scheduledAt: "2026-09-12T00:00:00.000Z",
+        }),
+        credential,
+        idempotencyKey: "idem-1",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ kind: "invalid_request", retryable: false });
+  });
+
+  it("classifies conflicts, credentials, network failures, and cancellation", async () => {
+    const conflict = fakeFetch(() => jsonResponse({ error: "conflict" }, 409));
+    await expect(
+      new DittofeedLifecycleDeliveryClient(1_000, conflict.fetch).createJourney(
+        {
+          request: actionRequest(),
+          credential,
+          idempotencyKey: "idem-1",
+          signal: new AbortController().signal,
+        },
+      ),
+    ).rejects.toMatchObject({ kind: "conflict", retryable: false });
+
+    const unauthorized = fakeFetch(() =>
+      jsonResponse({ error: "unauthorized" }, 401),
+    );
+    await expect(
+      new DittofeedLifecycleDeliveryClient(
+        1_000,
+        unauthorized.fetch,
+      ).createJourney({
+        request: actionRequest(),
+        credential,
+        idempotencyKey: "idem-1",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ kind: "unauthorized", retryable: false });
+
+    const networkFetch = (async () => {
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+    await expect(
+      new DittofeedLifecycleDeliveryClient(1_000, networkFetch).createJourney({
+        request: actionRequest(),
+        credential,
+        idempotencyKey: "idem-1",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ kind: "network", retryable: true });
+
+    const controller = new AbortController();
+    controller.abort();
+    const cancelledFetch = (async (
+      _input: string | URL | Request,
+      init?: RequestInit,
+    ) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("Aborted", "AbortError")),
+        );
+        if (init?.signal?.aborted) {
+          reject(new DOMException("Aborted", "AbortError"));
+        }
+      })) as typeof fetch;
+    await expect(
+      new DittofeedLifecycleDeliveryClient(1_000, cancelledFetch).createJourney(
+        {
+          request: actionRequest(),
+          credential,
+          idempotencyKey: "idem-1",
+          signal: controller.signal,
+        },
+      ),
+    ).rejects.toMatchObject({ kind: "timeout", outcomeUnknown: false });
+  });
+
+  it("rejects malformed provider responses", async () => {
+    const malformed = fakeFetch(
+      () => new Response("not-json", { status: 200 }),
+    );
+    await expect(
+      new DittofeedLifecycleDeliveryClient(
+        1_000,
+        malformed.fetch,
+      ).createJourney({
+        request: actionRequest(),
+        credential,
+        idempotencyKey: "idem-1",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ kind: "invalid_response", retryable: false });
+
+    const invalidObservation = fakeFetch(() =>
+      jsonResponse({ status: "observed" }),
+    );
+    await expect(
+      new DittofeedLifecycleDeliveryClient(
+        1_000,
+        invalidObservation.fetch,
+      ).fetchObservation({
+        request: actionRequest(),
+        credential,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ kind: "invalid_response" });
+  });
+});

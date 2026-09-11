@@ -1,0 +1,554 @@
+import { createHash } from "node:crypto";
+import {
+  LifecycleDeliveryObservationSchema,
+  LifecycleDeliveryActionRequestSchema,
+  lifecycleDeliveryProvider,
+  type LifecycleDeliveryActionRequest,
+  type LifecycleDeliveryObservation,
+} from "@lantern/contracts";
+import type { LanternLogger } from "@lantern/observability";
+import { z } from "zod";
+
+/**
+ * Provider-neutral lifecycle delivery port. Lantern never hands recipient
+ * membership, consent identity, suppression lists, addresses, or device tokens
+ * to this layer; every request is an application-scoped, digest-bound command
+ * that the provider resolves against its own audience.
+ */
+export type LifecycleDeliveryProviderOutcome = {
+  providerJourneyId: string;
+  observedAt: string;
+  observation: LifecycleDeliveryObservation | null;
+};
+
+export type LifecycleDeliveryPortInput = {
+  request: LifecycleDeliveryActionRequest;
+  credential: DittofeedCredential;
+  idempotencyKey: string;
+  signal: AbortSignal;
+};
+
+export interface LifecycleDeliveryPort {
+  createJourney(
+    input: LifecycleDeliveryPortInput,
+  ): Promise<LifecycleDeliveryProviderOutcome>;
+  updateJourney(
+    input: LifecycleDeliveryPortInput,
+  ): Promise<LifecycleDeliveryProviderOutcome>;
+  pauseJourney(
+    input: LifecycleDeliveryPortInput,
+  ): Promise<LifecycleDeliveryProviderOutcome>;
+  sendTest(
+    input: LifecycleDeliveryPortInput,
+  ): Promise<LifecycleDeliveryProviderOutcome>;
+  scheduleCohort(
+    input: LifecycleDeliveryPortInput,
+  ): Promise<LifecycleDeliveryProviderOutcome>;
+  fetchObservation(input: {
+    request: LifecycleDeliveryActionRequest;
+    credential: DittofeedCredential;
+    signal: AbortSignal;
+  }): Promise<LifecycleDeliveryObservation>;
+}
+
+export const dittofeedCredentialSchema = z
+  .object({
+    baseUrl: z.url(),
+    apiKey: z.string().trim().min(8).max(500),
+  })
+  .strict();
+export type DittofeedCredential = z.infer<typeof dittofeedCredentialSchema>;
+
+export class DittofeedCredentialError extends Error {
+  override readonly name = "DittofeedCredentialError";
+}
+
+export type DittofeedErrorKind =
+  | "rate_limited"
+  | "server_error"
+  | "unauthorized"
+  | "invalid_request"
+  | "conflict"
+  | "not_found"
+  | "timeout"
+  | "network"
+  | "invalid_response";
+
+export class DittofeedApiError extends Error {
+  override readonly name = "DittofeedApiError";
+
+  constructor(
+    message: string,
+    readonly kind: DittofeedErrorKind,
+    readonly retryable: boolean,
+    readonly outcomeUnknown = false,
+    readonly status?: number,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
+export function parseDittofeedCredential(raw: string): DittofeedCredential {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new DittofeedCredentialError(
+      "Dittofeed credential is not valid JSON",
+      { cause: error },
+    );
+  }
+  const credential = dittofeedCredentialSchema.safeParse(parsed);
+  if (!credential.success) {
+    throw new DittofeedCredentialError(
+      "Dittofeed credential must provide baseUrl and apiKey",
+    );
+  }
+  return credential.data;
+}
+
+const JourneyResponseSchema = z
+  .object({ id: z.string().trim().min(1).max(200) })
+  .strict();
+
+const ScheduleResponseSchema = z
+  .object({
+    id: z.string().trim().min(1).max(200).optional(),
+    providerReference: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict();
+
+const ObservationCountsSchema = z
+  .object({
+    accepted: z.number().int().nonnegative(),
+    delivered: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
+    unsubscribed: z.number().int().nonnegative(),
+    suppressed: z.number().int().nonnegative(),
+    paused: z.number().int().nonnegative(),
+  })
+  .strict();
+
+const ObservationResponseSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("no_data") }).strict(),
+  z
+    .object({
+      status: z.literal("observed"),
+      snapshotId: z.string().trim().min(1).max(500),
+      observedAt: z.iso.datetime({ offset: true }),
+      counts: ObservationCountsSchema,
+    })
+    .strict(),
+]);
+
+export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
+  constructor(
+    private readonly timeoutMs: number,
+    private readonly fetchImplementation: typeof fetch = fetch,
+    private readonly logger?: LanternLogger,
+  ) {}
+
+  async createJourney(
+    input: LifecycleDeliveryPortInput,
+  ): Promise<LifecycleDeliveryProviderOutcome> {
+    const request = LifecycleDeliveryActionRequestSchema.parse(input.request);
+    const journeyId = providerJourneyId(request);
+    // Get-before-write: reconcile a prior attempt that may have landed before a
+    // timeout, so a retry never creates a duplicate journey.
+    const existing = await this.getJourney(input.credential, journeyId, input);
+    if (existing) {
+      return {
+        providerJourneyId: existing,
+        observedAt: new Date().toISOString(),
+        observation: null,
+      };
+    }
+    const response = JourneyResponseSchema.parse(
+      await this.request(
+        input.credential,
+        "POST",
+        "/api/v1/journeys",
+        {
+          externalId: journeyId,
+          journeyKey: request.journey.journeyKey,
+          revision: request.journey.revision,
+          channel: request.journey.channel,
+          purpose: request.journey.purpose,
+          selectionPolicySha256: request.selectionPolicySha256,
+          localePolicy: request.journey.localePolicy,
+          frequencyCap: request.journey.frequencyCap,
+          suppressionClasses: request.journey.suppressionClasses,
+        },
+        input,
+      ),
+    );
+    this.logger?.info(
+      {
+        eventType: "adapter.dittofeed.journey_created",
+        journeyKey: request.journey.journeyKey,
+        revision: request.journey.revision,
+        actionKind: request.kind,
+      },
+      "Dittofeed journey created",
+    );
+    return {
+      providerJourneyId: response.id,
+      observedAt: new Date().toISOString(),
+      observation: null,
+    };
+  }
+
+  async updateJourney(
+    input: LifecycleDeliveryPortInput,
+  ): Promise<LifecycleDeliveryProviderOutcome> {
+    const request = LifecycleDeliveryActionRequestSchema.parse(input.request);
+    const journeyId = requireJourneyId(request);
+    const response = JourneyResponseSchema.parse(
+      await this.request(
+        input.credential,
+        "PATCH",
+        `/api/v1/journeys/${encodeURIComponent(journeyId)}`,
+        {
+          journeyKey: request.journey.journeyKey,
+          revision: request.journey.revision,
+          channel: request.journey.channel,
+          purpose: request.journey.purpose,
+          selectionPolicySha256: request.selectionPolicySha256,
+          localePolicy: request.journey.localePolicy,
+          frequencyCap: request.journey.frequencyCap,
+          suppressionClasses: request.journey.suppressionClasses,
+        },
+        input,
+      ),
+    );
+    return {
+      providerJourneyId: response.id,
+      observedAt: new Date().toISOString(),
+      observation: null,
+    };
+  }
+
+  async pauseJourney(
+    input: LifecycleDeliveryPortInput,
+  ): Promise<LifecycleDeliveryProviderOutcome> {
+    const request = LifecycleDeliveryActionRequestSchema.parse(input.request);
+    const journeyId = requireJourneyId(request);
+    const response = JourneyResponseSchema.parse(
+      await this.request(
+        input.credential,
+        "POST",
+        `/api/v1/journeys/${encodeURIComponent(journeyId)}/pause`,
+        {},
+        input,
+      ),
+    );
+    return {
+      providerJourneyId: response.id,
+      observedAt: new Date().toISOString(),
+      observation: null,
+    };
+  }
+
+  async sendTest(
+    input: LifecycleDeliveryPortInput,
+  ): Promise<LifecycleDeliveryProviderOutcome> {
+    const request = LifecycleDeliveryActionRequestSchema.parse(input.request);
+    const command = request.command;
+    if (command.kind !== "test_send") {
+      throw new DittofeedApiError(
+        "sendTest received a non-test command",
+        "invalid_request",
+        false,
+      );
+    }
+    const journeyId = requireJourneyId(request);
+    await this.request(
+      input.credential,
+      "POST",
+      `/api/v1/journeys/${encodeURIComponent(journeyId)}/test`,
+      {
+        templateKey: command.templateKey,
+        recipientRef: command.testRecipientRef,
+      },
+      input,
+    );
+    const observation = await this.fetchObservation(input);
+    return {
+      providerJourneyId: journeyId,
+      observedAt: observation.observedAt,
+      observation,
+    };
+  }
+
+  async scheduleCohort(
+    input: LifecycleDeliveryPortInput,
+  ): Promise<LifecycleDeliveryProviderOutcome> {
+    const request = LifecycleDeliveryActionRequestSchema.parse(input.request);
+    const command = request.command;
+    if (command.kind !== "schedule_cohort") {
+      throw new DittofeedApiError(
+        "scheduleCohort received a non-schedule command",
+        "invalid_request",
+        false,
+      );
+    }
+    const journeyId = requireJourneyId(request);
+    ScheduleResponseSchema.parse(
+      await this.request(
+        input.credential,
+        "POST",
+        `/api/v1/journeys/${encodeURIComponent(journeyId)}/schedules`,
+        {
+          cohortKey: command.cohortKey,
+          cohortSize: command.cohortSize,
+          scheduledAt: command.scheduledAt,
+        },
+        input,
+      ),
+    );
+    const observation = await this.fetchObservation(input);
+    return {
+      providerJourneyId: journeyId,
+      observedAt: observation.observedAt,
+      observation,
+    };
+  }
+
+  async fetchObservation(input: {
+    request: LifecycleDeliveryActionRequest;
+    credential: DittofeedCredential;
+    signal: AbortSignal;
+  }): Promise<LifecycleDeliveryObservation> {
+    const request = LifecycleDeliveryActionRequestSchema.parse(input.request);
+    const journeyId = providerJourneyId(request);
+    const providerReference = journeyId;
+    let raw: unknown;
+    try {
+      raw = await this.request(
+        input.credential,
+        "GET",
+        `/api/v1/journeys/${encodeURIComponent(journeyId)}/observations`,
+        undefined,
+        input,
+      );
+    } catch (error) {
+      if (error instanceof DittofeedApiError && error.kind === "not_found") {
+        return noDataObservation(providerReference);
+      }
+      throw error;
+    }
+    const parsed = ObservationResponseSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new DittofeedApiError(
+        "Dittofeed observation response was invalid",
+        "invalid_response",
+        false,
+      );
+    }
+    if (parsed.data.status === "no_data") {
+      return noDataObservation(providerReference);
+    }
+    return LifecycleDeliveryObservationSchema.parse({
+      provider: lifecycleDeliveryProvider,
+      providerReference,
+      providerSnapshotId: sha256(parsed.data.snapshotId),
+      observedAt: parsed.data.observedAt,
+      sourceSha256: sha256(JSON.stringify(parsed.data)),
+      status: "observed",
+      counts: parsed.data.counts,
+    });
+  }
+
+  private async getJourney(
+    credential: DittofeedCredential,
+    journeyId: string,
+    input: { signal: AbortSignal },
+  ): Promise<string | null> {
+    try {
+      const response = JourneyResponseSchema.parse(
+        await this.request(
+          credential,
+          "GET",
+          `/api/v1/journeys/by-external-id/${encodeURIComponent(journeyId)}`,
+          undefined,
+          input,
+        ),
+      );
+      return response.id;
+    } catch (error) {
+      if (error instanceof DittofeedApiError && error.kind === "not_found") {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  private async request(
+    credential: DittofeedCredential,
+    method: "GET" | "POST" | "PATCH",
+    path: string,
+    body: unknown,
+    input: { signal: AbortSignal },
+  ): Promise<unknown> {
+    const url = new URL(path, ensureTrailingSlash(credential.baseUrl));
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), this.timeoutMs);
+    const onAbort = () => timeout.abort();
+    input.signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      const response = await this.fetchImplementation(url, {
+        method,
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${credential.apiKey}`,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        redirect: "error",
+        signal: timeout.signal,
+      });
+      const text = await response.text();
+      if (!response.ok) {
+        throw classifyStatus(response.status, text);
+      }
+      if (text.length === 0) return {};
+      try {
+        return JSON.parse(text);
+      } catch (error) {
+        throw new DittofeedApiError(
+          "Dittofeed returned a malformed JSON response",
+          "invalid_response",
+          false,
+          false,
+          response.status,
+          { cause: error },
+        );
+      }
+    } catch (error) {
+      if (error instanceof DittofeedApiError) throw error;
+      if (
+        error instanceof Error &&
+        (error.name === "AbortError" || error.name === "TimeoutError")
+      ) {
+        const message = input.signal.aborted
+          ? "Dittofeed request was cancelled"
+          : "Dittofeed request timed out with an unknown provider outcome";
+        throw new DittofeedApiError(
+          message,
+          "timeout",
+          false,
+          !input.signal.aborted,
+          undefined,
+          { cause: error },
+        );
+      }
+      throw new DittofeedApiError(
+        "Dittofeed request failed before a response was read",
+        "network",
+        true,
+        false,
+        undefined,
+        { cause: error },
+      );
+    } finally {
+      clearTimeout(timer);
+      input.signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
+function classifyStatus(status: number, body: string): DittofeedApiError {
+  const suffix = body.trim().length > 0 ? `: ${truncate(body, 500)}` : "";
+  if (status === 404) {
+    return new DittofeedApiError(
+      `Dittofeed resource was not found${suffix}`,
+      "not_found",
+      false,
+      false,
+      status,
+    );
+  }
+  if (status === 409) {
+    return new DittofeedApiError(
+      `Dittofeed reported a conflict${suffix}`,
+      "conflict",
+      false,
+      false,
+      status,
+    );
+  }
+  if (status === 401 || status === 403) {
+    return new DittofeedApiError(
+      `Dittofeed rejected the credential${suffix}`,
+      "unauthorized",
+      false,
+      false,
+      status,
+    );
+  }
+  if (status === 408 || status === 425 || status === 429 || status >= 500) {
+    return new DittofeedApiError(
+      `Dittofeed is temporarily unavailable (status ${String(status)})`,
+      status === 429 ? "rate_limited" : "server_error",
+      true,
+      false,
+      status,
+    );
+  }
+  return new DittofeedApiError(
+    `Dittofeed rejected the request (status ${String(status)})${suffix}`,
+    "invalid_request",
+    false,
+    false,
+    status,
+  );
+}
+
+function noDataObservation(
+  providerReference: string,
+): LifecycleDeliveryObservation {
+  return LifecycleDeliveryObservationSchema.parse({
+    provider: lifecycleDeliveryProvider,
+    providerReference,
+    providerSnapshotId: sha256(`no_data:${providerReference}`),
+    observedAt: new Date().toISOString(),
+    sourceSha256: sha256(`no_data:${providerReference}`),
+    status: "no_data",
+    counts: {
+      accepted: 0,
+      delivered: 0,
+      failed: 0,
+      unsubscribed: 0,
+      suppressed: 0,
+      paused: 0,
+    },
+  });
+}
+
+function providerJourneyId(request: LifecycleDeliveryActionRequest): string {
+  return `${request.journey.journeyKey}:${String(request.journey.revision)}`;
+}
+
+function requireJourneyId(request: LifecycleDeliveryActionRequest): string {
+  if (request.command.kind === "create_journey") {
+    throw new DittofeedApiError(
+      "This command requires an existing provider journey",
+      "invalid_request",
+      false,
+    );
+  }
+  return request.command.providerJourneyId;
+}
+
+function ensureTrailingSlash(baseUrl: string): string {
+  return baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+}
+
+function sha256(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function truncate(value: string, max: number): string {
+  return value.length > max ? value.slice(0, max) : value;
+}

@@ -54,6 +54,7 @@ import {
   SupportEventEndpointConflictError,
   SupportEventEndpointNotFoundError,
   SupportEventEndpointStateError,
+  LifecycleDeliveryRevisionConflictError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 import {
@@ -69,6 +70,7 @@ import {
   CreativeVariantConflictError,
   CreativeVariantNotFoundError,
 } from "@lantern/publishing";
+import { LifecycleDeliveryNotReadyError } from "./operator-command-service.js";
 
 export type HttpErrorClassification = {
   status: 400 | 404 | 409 | 413;
@@ -196,7 +198,8 @@ export function classifyHttpError(
     error instanceof ReleaseArtifactConflictError ||
     error instanceof SocialExportConflictError ||
     error instanceof SocialConstraintPackNotFoundError ||
-    error instanceof EvidenceIdempotencyConflictError
+    error instanceof EvidenceIdempotencyConflictError ||
+    error instanceof LifecycleDeliveryRevisionConflictError
   ) {
     return knownError(
       error,
@@ -204,6 +207,18 @@ export function classifyHttpError(
       "http.request.policy_rejected",
       "HTTP request was rejected by policy",
     );
+  }
+  if (error instanceof LifecycleDeliveryNotReadyError) {
+    return {
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      logMessage: "Lifecycle delivery was rejected by readiness policy",
+      body: {
+        error: error.name,
+        message: error.message,
+        issues: error.issues,
+      },
+    };
   }
   if (error instanceof EvidenceContentTooLargeError) {
     return {

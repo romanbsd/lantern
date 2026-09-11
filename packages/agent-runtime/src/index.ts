@@ -14,6 +14,7 @@ export * from "./billed-tool-call-service.js";
 export * from "./external-action-runtime.js";
 export * from "./google-play-publication-actions.js";
 export * from "./google-play-release-submission-actions.js";
+export * from "./lifecycle-delivery-actions.js";
 export * from "./google-play-open-testing-actions.js";
 export * from "./google-play-release-lifecycle.js";
 export * from "./release-artifact-materializer.js";
