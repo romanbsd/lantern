@@ -118,7 +118,7 @@ function externalAction(
 function observation() {
   return {
     provider: lifecycleDeliveryProvider,
-    providerReference: "onboarding-day-1:1",
+    providerReference: "onboarding-day-1",
     providerSnapshotId: "9".repeat(64),
     observedAt: "2026-09-11T01:00:00.000Z",
     sourceSha256: "8".repeat(64),
@@ -136,7 +136,7 @@ function observation() {
 
 function port(
   outcome: LifecycleDeliveryProviderOutcome = {
-    providerJourneyId: "onboarding-day-1:1",
+    providerJourneyId: "onboarding-day-1",
     observedAt: "2026-09-11T01:00:00.000Z",
     observation: observation(),
   },
@@ -300,7 +300,7 @@ describe("lifecycle delivery action adapter", () => {
       idempotencyKey: action.idempotencyKey,
       signal: new AbortController().signal,
     });
-    expect(result.providerReference).toBe("onboarding-day-1:1");
+    expect(result.providerReference).toBe("onboarding-day-1");
     expect(recordedEvidence).toHaveLength(1);
     expect(recordedEvidence[0]?.source).toBe("lifecycle:delivery_observation");
     expect(recordedEvidence[0]?.sensitivity).toBe("internal");
@@ -425,6 +425,56 @@ describe("lifecycle delivery action adapter", () => {
       timeout.adapter.execute({
         action: timeout.action,
         idempotencyKey: timeout.action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({
+      retryable: false,
+      outcomeUnknown: true,
+    });
+  });
+
+  it("rejects a follow-up command that targets the wrong provider journey", async () => {
+    const { adapter, action } = harness({
+      command: {
+        kind: "pause_journey",
+        providerJourneyId: "some-other-journey",
+      },
+    });
+    await expect(
+      adapter.execute({
+        action,
+        idempotencyKey: action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ code: "lifecycle_delivery_scope_mismatch" });
+  });
+
+  it("treats an observation failure after an accepted send as ambiguous", async () => {
+    const schedulePort = port();
+    schedulePort.scheduleCohort = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new DittofeedApiError(
+          "accepted but observation failed",
+          "observation_after_write",
+          false,
+          true,
+        ),
+      ) as unknown as LifecycleDeliveryPort["scheduleCohort"];
+    const { adapter, action } = harness({
+      command: {
+        kind: "schedule_cohort",
+        providerJourneyId: "onboarding-day-1",
+        cohortKey: "cohort-a",
+        cohortSize: 5,
+        scheduledAt: "2026-09-12T00:00:00.000Z",
+      },
+      port: schedulePort,
+    });
+    await expect(
+      adapter.execute({
+        action,
+        idempotencyKey: action.idempotencyKey,
         signal: new AbortController().signal,
       }),
     ).rejects.toMatchObject({

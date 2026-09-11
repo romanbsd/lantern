@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { dittofeedAdapterRevision } from "@lantern/contracts";
 import {
   ExternalActionConflictError,
   IntegrationConnectionStateError,
@@ -89,10 +90,10 @@ if (!databaseUrl) {
         provider: "dittofeed",
         displayName: "Dittofeed",
         capabilities: ["lifecycle.engagement.dry_run", "lifecycle.delivery"],
-        secretRef: null,
+        secretRef: "DITTOFEED_CREDENTIAL",
         grantedScopes: ["lifecycle.delivery.write"],
         accountIdentity: "acct-1",
-        manifestRevision: "dittofeed@test",
+        manifestRevision: dittofeedAdapterRevision,
       },
       "operator-1",
     );
@@ -281,7 +282,7 @@ if (!databaseUrl) {
           ...base,
           command: {
             kind: "pause_journey",
-            providerJourneyId: "retention-week-1:1",
+            providerJourneyId: "retention-week-1",
           },
         },
         "operator-1",
@@ -421,7 +422,7 @@ if (!databaseUrl) {
       idempotencyKey: "lifecycle-cmd-stale-00001",
       command: {
         kind: "pause_journey",
-        providerJourneyId: `${key}:1`,
+        providerJourneyId: key,
       },
     });
     expect(stale.ready).toBe(false);

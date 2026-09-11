@@ -74,7 +74,7 @@ describe("LifecycleDeliveryProposalInputSchema", () => {
     expect(() =>
       LifecycleDeliveryCommandSchema.parse({
         kind: "schedule_cohort",
-        providerJourneyId: "onboarding-day-1:1",
+        providerJourneyId: "onboarding-day-1",
         cohortKey: "cohort-a",
         cohortSize: LIFECYCLE_DELIVERY_MAX_COHORT_SIZE + 1,
         scheduledAt: "2026-09-12T00:00:00.000Z",
@@ -94,7 +94,7 @@ describe("LifecycleDeliveryActionRequestSchema", () => {
       audienceSelected: 60,
       command: {
         kind: "pause_journey",
-        providerJourneyId: "onboarding-day-1:1",
+        providerJourneyId: "onboarding-day-1",
       },
     };
     expect(
@@ -115,7 +115,7 @@ describe("LifecycleDeliveryActionRequestSchema", () => {
 describe("LifecycleDeliveryObservationSchema", () => {
   const base = {
     provider: lifecycleDeliveryProvider,
-    providerReference: "onboarding-day-1:1",
+    providerReference: "onboarding-day-1",
     providerSnapshotId: "f".repeat(64),
     observedAt: "2026-09-10T00:00:00.000Z",
     sourceSha256: "a".repeat(64),

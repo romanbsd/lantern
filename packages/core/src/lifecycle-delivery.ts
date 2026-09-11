@@ -2,6 +2,7 @@ import {
   LIFECYCLE_DELIVERY_MAX_COHORT_SIZE,
   LIFECYCLE_DELIVERY_MAX_SCHEDULE_HORIZON_HOURS,
   LIFECYCLE_DELIVERY_OBSERVATION_SCHEMA_VERSION,
+  dittofeedAdapterRevision,
   lifecycleDeliveryCapability,
   lifecycleDeliveryProvider,
   lifecycleDeliveryScope,
@@ -44,6 +45,7 @@ export type LifecycleDeliveryConnectionState = {
   capabilities: readonly string[];
   grantedScopes: readonly string[];
   manifestRevision: string;
+  secretRef: string | null;
   health: { status: string };
 };
 
@@ -73,11 +75,15 @@ function sortIssues(
   });
 }
 
-/** Deterministic provider journey id so a create retry can reconcile before writing. */
+/**
+ * Stable external provider journey identity. It is the journey key so it
+ * survives revisions and addresses the same provider resource from every
+ * follow-up command, independent of the provider's internal id.
+ */
 export function lifecycleDeliveryProviderJourneyId(
   journey: LifecycleJourneyDraft,
 ): string {
-  return `${journey.journeyKey}:${String(journey.revision)}`;
+  return journey.journeyKey;
 }
 
 export function lifecycleDeliveryProviderReference(
@@ -99,6 +105,7 @@ export function evaluateLifecycleDeliveryPreview(input: {
   journey: LifecycleJourneyDraft;
   connection: LifecycleDeliveryConnectionState;
   audience: LifecycleDeliveryAudienceState | null;
+  audienceEvidenceId: string;
   command: LifecycleDeliveryCommand;
   latestApprovedRevision: number | null;
   evaluatedAt: string;
@@ -172,6 +179,24 @@ export function evaluateLifecycleDeliveryPreview(input: {
         "connection.not_healthy",
         "connectionId",
         `Integration connection health is ${connection.health.status}; healthy is required`,
+      ),
+    );
+  }
+  if (connection.manifestRevision !== dittofeedAdapterRevision) {
+    issues.push(
+      issue(
+        "connection.manifest_revision_mismatch",
+        "connectionId",
+        "Integration connection is not pinned to the reviewed adapter revision",
+      ),
+    );
+  }
+  if (!connection.secretRef) {
+    issues.push(
+      issue(
+        "connection.secret_missing",
+        "connectionId",
+        "Integration connection has no credential to execute with",
       ),
     );
   }
@@ -291,7 +316,7 @@ export function evaluateLifecycleDeliveryPreview(input: {
     journeyKey: journey.journeyKey,
     journeyRevision: journey.revision,
     selectionPolicySha256,
-    audienceEvidenceId: input.audience?.evidenceId ?? "",
+    audienceEvidenceId: input.audience?.evidenceId ?? input.audienceEvidenceId,
     audienceSelected: audience?.selected ?? 0,
     cohortSize,
     scheduledAt,

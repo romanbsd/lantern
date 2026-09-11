@@ -51,7 +51,12 @@ function actionRequest(
   };
 }
 
-type RecordedCall = { url: string; method: string; body: unknown };
+type RecordedCall = {
+  url: string;
+  method: string;
+  body: unknown;
+  headers: Record<string, string>;
+};
 
 function fakeFetch(
   responder: (call: RecordedCall) => Response | Promise<Response>,
@@ -64,7 +69,12 @@ function fakeFetch(
     const url = typeof input === "string" ? input : input.toString();
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    const call = { url, method, body };
+    const headers = Object.fromEntries(
+      Object.entries((init?.headers ?? {}) as Record<string, string>).map(
+        ([key, value]) => [key.toLowerCase(), value],
+      ),
+    );
+    const call = { url, method, body, headers };
     calls.push(call);
     return responder(call);
   }) as typeof fetch;
@@ -129,7 +139,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     expect(outcome.providerJourneyId).toBe("journey-new");
     const post = calls.find((call) => call.method === "POST");
     expect(post?.body).toMatchObject({
-      externalId: "onboarding-day-1:1",
+      externalId: "onboarding-day-1",
       selectionPolicySha256: "a".repeat(64),
     });
   });
@@ -144,7 +154,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
         client.updateJourney({
           request: actionRequest({
             kind: "update_journey",
-            providerJourneyId: "onboarding-day-1:1",
+            providerJourneyId: "onboarding-day-1",
           }),
           credential,
           idempotencyKey: "idem-1",
@@ -232,7 +242,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     await client.sendTest({
       request: actionRequest({
         kind: "test_send",
-        providerJourneyId: "onboarding-day-1:1",
+        providerJourneyId: "onboarding-day-1",
         templateKey: "welcome",
         testRecipientRef: "operator-seed-1",
       }),
@@ -251,7 +261,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
       client.scheduleCohort({
         request: actionRequest({
           kind: "schedule_cohort",
-          providerJourneyId: "onboarding-day-1:1",
+          providerJourneyId: "onboarding-day-1",
           cohortKey: "cohort-a",
           cohortSize: 5,
           scheduledAt: "2026-09-12T00:00:00.000Z",
@@ -358,5 +368,34 @@ describe("DittofeedLifecycleDeliveryClient", () => {
         signal: new AbortController().signal,
       }),
     ).rejects.toMatchObject({ kind: "invalid_response" });
+  });
+
+  it("forwards the idempotency key and never replays an accepted send", async () => {
+    const { fetch, calls } = fakeFetch((call) =>
+      call.method === "POST"
+        ? jsonResponse({ id: "journey-new" }, 200)
+        : jsonResponse({ error: "down" }, 500),
+    );
+    const client = new DittofeedLifecycleDeliveryClient(1_000, fetch);
+    await expect(
+      client.sendTest({
+        request: actionRequest({
+          kind: "test_send",
+          providerJourneyId: "onboarding-day-1",
+          templateKey: "welcome",
+          testRecipientRef: "operator-seed-1",
+        }),
+        credential,
+        idempotencyKey: "lifecycle-delivery:idem-42",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({
+      kind: "observation_after_write",
+      retryable: false,
+      outcomeUnknown: true,
+    });
+
+    const post = calls.find((call) => call.method === "POST");
+    expect(post?.headers["idempotency-key"]).toBe("lifecycle-delivery:idem-42");
   });
 });

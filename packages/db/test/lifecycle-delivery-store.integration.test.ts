@@ -268,7 +268,7 @@ if (!databaseUrl) {
       evidenceId: observationEvidence.id,
       observation: {
         provider: lifecycleDeliveryProvider,
-        providerReference: "onboarding-day-1:1",
+        providerReference: "onboarding-day-1",
         providerSnapshotId: "e".repeat(64),
         observedAt: "2026-09-10T02:00:00.000Z",
         sourceSha256: "f".repeat(64),

@@ -72,6 +72,7 @@ export type DittofeedErrorKind =
   | "not_found"
   | "timeout"
   | "network"
+  | "observation_after_write"
   | "invalid_response";
 
 export class DittofeedApiError extends Error {
@@ -273,7 +274,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       },
       input,
     );
-    const observation = await this.fetchObservation(input);
+    const observation = await this.observeAfterWrite(input);
     return {
       providerJourneyId: journeyId,
       observedAt: observation.observedAt,
@@ -307,12 +308,37 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         input,
       ),
     );
-    const observation = await this.fetchObservation(input);
+    const observation = await this.observeAfterWrite(input);
     return {
       providerJourneyId: journeyId,
       observedAt: observation.observedAt,
       observation,
     };
+  }
+
+  /**
+   * A failed observation read after an accepted mutation must not be treated as
+   * a retryable mutation failure: the send/schedule already happened, so the
+   * outcome is ambiguous and must be reconciled instead of replayed.
+   */
+  private async observeAfterWrite(
+    input: LifecycleDeliveryPortInput,
+  ): Promise<LifecycleDeliveryObservation> {
+    try {
+      return await this.fetchObservation(input);
+    } catch (error) {
+      if (error instanceof DittofeedApiError) {
+        throw new DittofeedApiError(
+          "Dittofeed accepted the command but the observation could not be read",
+          "observation_after_write",
+          false,
+          true,
+          error.status,
+          { cause: error },
+        );
+      }
+      throw error;
+    }
   }
 
   async fetchObservation(input: {
@@ -389,7 +415,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     method: "GET" | "POST" | "PATCH",
     path: string,
     body: unknown,
-    input: { signal: AbortSignal },
+    input: { signal: AbortSignal; idempotencyKey?: string },
   ): Promise<unknown> {
     const url = new URL(path, ensureTrailingSlash(credential.baseUrl));
     const timeout = new AbortController();
@@ -403,6 +429,9 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
           accept: "application/json",
           authorization: `Bearer ${credential.apiKey}`,
           ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...(method !== "GET" && input.idempotencyKey
+            ? { "idempotency-key": input.idempotencyKey }
+            : {}),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         redirect: "error",
@@ -527,7 +556,7 @@ function noDataObservation(
 }
 
 function providerJourneyId(request: LifecycleDeliveryActionRequest): string {
-  return `${request.journey.journeyKey}:${String(request.journey.revision)}`;
+  return request.journey.journeyKey;
 }
 
 function requireJourneyId(request: LifecycleDeliveryActionRequest): string {

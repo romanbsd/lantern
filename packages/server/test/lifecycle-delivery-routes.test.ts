@@ -149,7 +149,7 @@ describe("lifecycle delivery routes", () => {
         requestBody({
           command: {
             kind: "test_send",
-            providerJourneyId: "onboarding-day-1:1",
+            providerJourneyId: "onboarding-day-1",
             templateKey: "welcome",
             testRecipientRef: "person@example.com",
           },
