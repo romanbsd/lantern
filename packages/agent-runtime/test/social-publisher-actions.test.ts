@@ -484,6 +484,45 @@ describe("Social publisher (Mastodon) external action", () => {
     });
   });
 
+  it("reconciles with a fresh signal even when the execution signal is already aborted", async () => {
+    const controller = new AbortController();
+    const postStatus = vi.fn(async () => {
+      // Simulates the overall execution timeout firing at the same moment
+      // the publish call fails ambiguously: the signal passed to execute()
+      // is already aborted by the time reconciliation needs to run.
+      controller.abort();
+      throw new DOMException("The operation timed out", "TimeoutError");
+    });
+    const recentStatuses = vi.fn(async () => [
+      {
+        id: "status-recovered",
+        url: "https://mastodon.social/@spore/status-recovered",
+        uri: "https://mastodon.social/@spore/status-recovered",
+        content: "<p>Spore makes the first grow calm.</p>",
+        created_at: "2026-09-09T12:05:01.000Z",
+        account: {
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        },
+      },
+    ]);
+    const test = harness({ postStatus, recentStatuses });
+    const result = await test.adapter.execute({
+      action: test.action,
+      idempotencyKey: test.action.idempotencyKey,
+      signal: controller.signal,
+    });
+    expect(result.response).toMatchObject({
+      publication: { recoveredViaReconciliation: true },
+    });
+    const reconciliationSignal = recentStatuses.mock.calls[0]?.[2] as
+      AbortSignal | undefined;
+    expect(reconciliationSignal).not.toBe(controller.signal);
+    expect(reconciliationSignal?.aborted).toBe(false);
+  });
+
   it("does not reconcile against a matching status posted before this publish attempt started", async () => {
     const postStatus = vi.fn(async () => {
       throw new DOMException("The operation timed out", "TimeoutError");
@@ -785,6 +824,18 @@ describe("Social publisher (Mastodon) external action", () => {
       .mockResolvedValueOnce([{ ...headPackage, revision: 2 }]);
     await expect(run(test)).rejects.toMatchObject({
       code: "social_publication_stale_revision",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("re-checks authority one final time after credential verification and refuses if disabled during the wait", async () => {
+    const test = harness();
+    test.dependencies.connections.get
+      .mockResolvedValueOnce(connection)
+      .mockResolvedValueOnce(connection)
+      .mockResolvedValueOnce({ ...connection, enabled: false });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "publication_connection_unauthorized",
     });
     expect(test.postStatus).not.toHaveBeenCalled();
   });

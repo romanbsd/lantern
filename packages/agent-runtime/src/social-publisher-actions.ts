@@ -114,6 +114,7 @@ function normalizeStatusText(html: string): string {
 // time (publishAt) so an unrelated status posted before this attempt began
 // can never be mistaken for the outcome of this attempt.
 const RECONCILIATION_CLOCK_SKEW_TOLERANCE_MS = 30 * 1_000;
+const RECONCILIATION_TIMEOUT_MS = 15_000;
 
 export function createSocialPublisherActionAdapter(dependencies: {
   connections: Pick<IntegrationConnectionStore, "get">;
@@ -374,6 +375,13 @@ export function createSocialPublisherActionAdapter(dependencies: {
             );
           }
 
+          // verifyAccountIdentity can itself take up to the client timeout,
+          // during which a kill switch or revision could change. Re-check
+          // authority one more time, as close as possible to the external
+          // write that follows.
+          await loadAuthorizedConnection(action, request);
+          await loadRevisionBinding(action, request);
+
           let observedAt: string;
           let statusId: string;
           let statusUrl: string;
@@ -417,7 +425,6 @@ export function createSocialPublisherActionAdapter(dependencies: {
               accountId,
               statusText,
               publishAt,
-              signal,
             ).catch(() => null);
             if (!recovered) {
               throw new ExternalActionExecutionError(
@@ -560,10 +567,18 @@ async function recoverViaReconciliation(
   accountId: string,
   statusText: string,
   publishAt: Date,
-  signal: AbortSignal,
 ) {
   const target = normalizeStatusText(statusText);
-  const recent = await client.recentStatuses(accountId, { limit: 20 }, signal);
+  // Deliberately does not reuse the caller's execution signal: if postStatus
+  // failed ambiguously because the overall execution timeout was already
+  // firing, that signal may already be aborted, and reconciliation would
+  // fail before it could even ask the provider whether the post landed. Give
+  // reconciliation its own fresh, bounded timeout instead.
+  const recent = await client.recentStatuses(
+    accountId,
+    { limit: 20 },
+    AbortSignal.timeout(RECONCILIATION_TIMEOUT_MS),
+  );
   const cutoff = publishAt.getTime() - RECONCILIATION_CLOCK_SKEW_TOLERANCE_MS;
   return (
     recent.find(

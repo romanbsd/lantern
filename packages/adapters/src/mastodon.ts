@@ -72,12 +72,54 @@ const UNSAFE_HOST_PATTERNS = [
   /\.localhost$/i,
 ];
 
+function isUnsafeIPv4(host: string): boolean {
+  const octets = host.split(".");
+  if (octets.length !== 4) return false;
+  const parts = octets.map(Number);
+  if (parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255))
+    return false;
+  const [a = -1, b = -1] = parts;
+  return (
+    a === 127 ||
+    a === 10 ||
+    a === 0 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 169 && b === 254)
+  );
+}
+
 function assertSafeHost(host: string): void {
   if (
     !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(host) ||
     host.includes("..") ||
     UNSAFE_HOST_PATTERNS.some((pattern) => pattern.test(host))
   ) {
+    throw new MastodonError(
+      `Unsafe Mastodon host: ${host}`,
+      "integrity",
+      false,
+      null,
+    );
+  }
+  // The regex above accepts alternative IPv4 literal forms (decimal,
+  // octal, hex, e.g. "2130706433") that the pattern list doesn't match
+  // textually, but that the WHATWG URL parser used by fetch() canonicalizes
+  // to a dotted-decimal address, which can land on a blocked host anyway.
+  // Canonicalize through the same parser and re-check the resolved address.
+  let canonical: string;
+  try {
+    canonical = new URL(`https://${host}`).hostname;
+  } catch (error) {
+    throw new MastodonError(
+      `Unsafe Mastodon host: ${host}`,
+      "integrity",
+      false,
+      null,
+      { cause: error },
+    );
+  }
+  if (canonical !== host && isUnsafeIPv4(canonical)) {
     throw new MastodonError(
       `Unsafe Mastodon host: ${host}`,
       "integrity",
