@@ -168,6 +168,10 @@ export interface LifecycleDeliveryStore {
     input: ClaimLifecycleDeliveryCommandInput & { actionId: string },
   ): Promise<void>;
   releaseCommand(input: ClaimLifecycleDeliveryCommandInput): Promise<void>;
+  releaseCommandInTransaction(
+    transaction: Sql,
+    input: ClaimLifecycleDeliveryCommandInput,
+  ): Promise<void>;
 }
 
 export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
@@ -356,15 +360,29 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
   async releaseCommand(
     input: ClaimLifecycleDeliveryCommandInput,
   ): Promise<void> {
-    await this.sql`
-      DELETE FROM lifecycle_delivery_command_claims
-       WHERE application_id = ${input.applicationId}
-         AND connection_id = ${input.connectionId}
-         AND journey_key = ${input.journeyKey}
-         AND revision = ${input.revision}
-         AND command_kind = ${input.commandKind}
-    `;
+    await releaseCommandWithSql(this.sql, input);
   }
+
+  async releaseCommandInTransaction(
+    transaction: Sql,
+    input: ClaimLifecycleDeliveryCommandInput,
+  ): Promise<void> {
+    await releaseCommandWithSql(transaction, input);
+  }
+}
+
+export async function releaseCommandWithSql(
+  sql: Sql,
+  input: ClaimLifecycleDeliveryCommandInput,
+): Promise<void> {
+  await sql`
+    DELETE FROM lifecycle_delivery_command_claims
+     WHERE application_id = ${input.applicationId}
+       AND connection_id = ${input.connectionId}
+       AND journey_key = ${input.journeyKey}
+       AND revision = ${input.revision}
+       AND command_kind = ${input.commandKind}
+  `;
 }
 
 export async function recordRevisionWithSql(

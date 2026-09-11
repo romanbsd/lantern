@@ -18,6 +18,7 @@ import {
   ApplicationControlsSchema,
   LifecycleAudienceDryRunEvidenceContentSchema,
   LifecycleDeliveryActionRequestSchema,
+  LifecycleDeliveryExecutionResultSchema,
   LifecycleDeliveryObservationEvidenceContentSchema,
   LifecycleDeliveryObservationRequestSchema,
   dittofeedAdapterRevision,
@@ -180,19 +181,21 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
         throw error;
       }
 
-      let evidenceId: string | null = null;
       if (outcome.observation) {
         try {
-          evidenceId = await persistObservationEvidence(dependencies.evidence, {
-            actionId: action.id,
-            companyId: action.companyId,
-            applicationId: action.applicationId,
-            traceId: action.traceId,
-            correlationId: action.correlationId ?? action.id,
-            revision: request.journey.revision,
-            observation: outcome.observation,
-            createdAt: now().toISOString(),
-          });
+          const evidenceId = await persistObservationEvidence(
+            dependencies.evidence,
+            {
+              actionId: action.id,
+              companyId: action.companyId,
+              applicationId: action.applicationId,
+              traceId: action.traceId,
+              correlationId: action.correlationId ?? action.id,
+              revision: request.journey.revision,
+              observation: outcome.observation,
+              createdAt: now().toISOString(),
+            },
+          );
           await dependencies.lifecycleDelivery.recordObservation({
             applicationId: action.applicationId,
             actionId: action.id,
@@ -251,16 +254,15 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
       }
 
       return {
-        response: {
+        response: LifecycleDeliveryExecutionResultSchema.parse({
           provider: lifecycleDeliveryProvider,
           kind: request.kind,
           providerJourneyId: outcome.providerJourneyId,
           providerReference: providerReference(request),
           observedAt: outcome.observedAt,
           reconciled: true,
-          evidenceId,
-          observationStatus: outcome.observation?.status ?? null,
-        },
+          observation: outcome.observation,
+        }),
         providerReference: providerReference(request),
       };
     },
