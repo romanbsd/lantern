@@ -34,6 +34,13 @@ import type {
   ProductFeedbackPriority,
   ProductFeedbackStatus,
   ReleaseCiProvenance,
+  ReleaseTrainIntent,
+  ReleaseTrainObservationAssessment,
+  ReleaseTrainObservationSource,
+  ReleaseTrainPauseReason,
+  ReleaseTrainProviderState,
+  ReleaseTrainState,
+  ReleaseTrainTransitionAction,
   StoreListingContent,
 } from "@lantern/contracts";
 
@@ -3660,6 +3667,158 @@ export const releaseArtifactMutations = pgTable(
       name: "release_artifact_mutations_artifact_fk",
       columns: [table.applicationId, table.artifactId],
       foreignColumns: [releaseArtifacts.applicationId, releaseArtifacts.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const releaseTrains = pgTable(
+  "release_trains",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    artifactId: uuid("artifact_id").notNull(),
+    requestId: text("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    state: text("state").notNull().default("draft").$type<ReleaseTrainState>(),
+    revision: integer("revision").notNull().default(1),
+    stageIndex: integer("stage_index").notNull().default(0),
+    intent: jsonb("intent").notNull().$type<ReleaseTrainIntent>(),
+    pauseReason: text("pause_reason").$type<ReleaseTrainPauseReason>(),
+    rollbackReason: text("rollback_reason"),
+    lastObservationAt: timestamp("last_observation_at", {
+      withTimezone: true,
+    }),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "release_trains_campaign_fk",
+      columns: [table.applicationId, table.campaignId],
+      foreignColumns: [campaigns.applicationId, campaigns.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "release_trains_artifact_fk",
+      columns: [table.applicationId, table.artifactId],
+      foreignColumns: [releaseArtifacts.applicationId, releaseArtifacts.id],
+    }).onDelete("restrict"),
+    unique("release_trains_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    index("release_trains_state_idx").on(
+      table.applicationId,
+      table.state,
+      table.createdAt,
+      table.id,
+    ),
+  ],
+);
+
+export const releaseTrainTransitions = pgTable(
+  "release_train_transitions",
+  {
+    applicationId: uuid("application_id").notNull(),
+    trainId: uuid("train_id").notNull(),
+    sequence: integer("sequence").notNull(),
+    fromState: text("from_state").notNull().$type<ReleaseTrainState>(),
+    toState: text("to_state").notNull().$type<ReleaseTrainState>(),
+    action: text("action").notNull().$type<ReleaseTrainTransitionAction>(),
+    reason: text("reason"),
+    pauseReason: text("pause_reason").$type<ReleaseTrainPauseReason>(),
+    stageIndex: integer("stage_index").notNull(),
+    actorId: text("actor_id").notNull(),
+    requestId: text("request_id").notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.trainId, table.sequence],
+    }),
+    foreignKey({
+      name: "release_train_transitions_train_fk",
+      columns: [table.applicationId, table.trainId],
+      foreignColumns: [releaseTrains.applicationId, releaseTrains.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const releaseTrainObservations = pgTable(
+  "release_train_observations",
+  {
+    applicationId: uuid("application_id").notNull(),
+    trainId: uuid("train_id").notNull(),
+    observationId: uuid("observation_id").notNull(),
+    requestId: text("request_id").notNull(),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+    stageKey: text("stage_key").notNull(),
+    source: jsonb("source").notNull().$type<ReleaseTrainObservationSource>(),
+    providerState: text("provider_state")
+      .notNull()
+      .$type<ReleaseTrainProviderState>(),
+    providerReference: text("provider_reference"),
+    metrics: jsonb("metrics")
+      .notNull()
+      .$type<Array<{ metricKey: string; value: number }>>(),
+    assessment: jsonb("assessment")
+      .notNull()
+      .$type<ReleaseTrainObservationAssessment>(),
+    actorId: text("actor_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.observationId] }),
+    foreignKey({
+      name: "release_train_observations_train_fk",
+      columns: [table.applicationId, table.trainId],
+      foreignColumns: [releaseTrains.applicationId, releaseTrains.id],
+    }).onDelete("cascade"),
+    unique("release_train_observations_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    index("release_train_observations_train_idx").on(
+      table.applicationId,
+      table.trainId,
+      table.observedAt,
+      table.observationId,
+    ),
+  ],
+);
+
+export const releaseTrainMutations = pgTable(
+  "release_train_mutations",
+  {
+    applicationId: uuid("application_id").notNull(),
+    requestId: text("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    trainId: uuid("train_id").notNull(),
+    operation: text("operation")
+      .notNull()
+      .$type<ReleaseTrainTransitionAction | "create">(),
+    result: jsonb("result").notNull(),
+    resultRevision: integer("result_revision").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.requestId] }),
+    foreignKey({
+      name: "release_train_mutations_train_fk",
+      columns: [table.applicationId, table.trainId],
+      foreignColumns: [releaseTrains.applicationId, releaseTrains.id],
     }).onDelete("cascade"),
   ],
 );

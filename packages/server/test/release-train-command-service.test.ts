@@ -1,0 +1,887 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  ApplicationConfigurationSchema,
+  OperatorApplicationSchema,
+  type ReleaseTrain,
+  type ReleaseTrainDetail,
+} from "@lantern/contracts";
+import {
+  ReleaseTrainNotFoundError,
+  ReleaseTrainPolicyError,
+  canonicalSha256,
+  type ApplicationStore,
+  type ReleaseTrainCommandStoreInput,
+  type ReleaseTrainObservationStoreInput,
+  type ReleaseTrainStore,
+} from "@lantern/db";
+import {
+  buildDeliveryGateEvidenceContent,
+  evaluateDeliveryGate,
+} from "@lantern/core";
+import type {
+  DeliveryGatePolicy,
+  DeliveryGateReport,
+} from "@lantern/contracts";
+import type { Evidence } from "@lantern/company-model";
+import { OperatorCommandService } from "../src/operator-command-service.js";
+
+const applicationId = "11111111-1111-4111-8111-111111111111";
+const otherApplicationId = "22222222-2222-4222-8222-222222222222";
+const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const trainId = "33333333-3333-4333-8333-333333333333";
+const campaignId = "44444444-4444-4444-8444-444444444444";
+const artifactId = "55555555-5555-4555-8555-555555555555";
+const gateEvidenceId = "77777777-7777-4777-8777-777777777777";
+const approvedActionId = "88888888-8888-4888-8888-888888888888";
+const proposedActionId = "99999999-9999-4999-8999-999999999999";
+const artifactSha256 = "a".repeat(64);
+
+function application(
+  id: string,
+  controls: { externalActionsEnabled: boolean; publishingEnabled: boolean } = {
+    externalActionsEnabled: true,
+    publishingEnabled: true,
+  },
+) {
+  return OperatorApplicationSchema.parse({
+    id,
+    slug: `app-${id.slice(0, 8)}`,
+    name: "Fixture App",
+    status: "active",
+    defaultMonthlyBudgetMicros: "1000000",
+    timezone: "UTC",
+    createdAt: "2026-09-04T00:00:00.000Z",
+    updatedAt: "2026-09-04T00:00:00.000Z",
+    controls: { modelActionsEnabled: true, ...controls },
+    configuration: ApplicationConfigurationSchema.parse({
+      productSummary: "A fixture application.",
+    }),
+  });
+}
+
+function applicationStore(controls?: {
+  externalActionsEnabled: boolean;
+  publishingEnabled: boolean;
+}): ApplicationStore {
+  return {
+    list: async () => [application(applicationId, controls)],
+    companyId: async (id: string) => (id === applicationId ? companyId : null),
+  } as unknown as ApplicationStore;
+}
+
+function train(overrides: Partial<ReleaseTrain> = {}): ReleaseTrain {
+  return {
+    id: trainId,
+    applicationId,
+    state: "draft",
+    revision: 3,
+    stageIndex: 0,
+    intent: {
+      applicationId,
+      campaignId,
+      artifactId,
+      artifactRevision: 2,
+      artifactSha256,
+      platform: "google_play",
+      owner: { kind: "agent", id: "aso-release-manager" },
+      gate: {
+        evidenceId: gateEvidenceId,
+        decisionSha256: gateDecisionSha256,
+        maxAgeSeconds: 31_536_000,
+      },
+      externalActionId: approvedActionId,
+      rolloutStages: [
+        { stageKey: "internal", track: "internal", rolloutPercentage: 5 },
+        { stageKey: "beta", track: "beta", rolloutPercentage: 25 },
+        { stageKey: "production", track: "production", rolloutPercentage: 100 },
+      ],
+      guardrails: [
+        {
+          metricKey: "crash_free_rate",
+          comparison: "at_least",
+          threshold: 0.995,
+        },
+      ],
+      rollback: {
+        requiresApproval: true,
+        reconciledProviderStates: ["reconciled"],
+      },
+      observationMaxAgeSeconds: 600,
+    },
+    pauseReason: null,
+    rollbackReason: null,
+    lastObservationAt: null,
+    createdBy: "operator-1",
+    createdAt: "2026-09-10T00:00:00.000Z",
+    updatedAt: "2026-09-10T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function detail(
+  overrides: Partial<ReleaseTrain> = {},
+  observedAt = new Date().toISOString(),
+): ReleaseTrainDetail {
+  const base = train(overrides);
+  return {
+    train: base,
+    transitions: [],
+    observations: [
+      {
+        observationId: "aaaaaaaa-1111-4111-8111-111111111111",
+        observedAt,
+        stageKey: "production",
+        source: {
+          kind: "provider",
+          reference: "poll-1",
+          externalActionId: null,
+        },
+        providerState: "reconciled",
+        providerReference: "track-1",
+        metrics: [{ metricKey: "crash_free_rate", value: 0.999 }],
+        assessment: {
+          usable: true,
+          stale: false,
+          stageKey: "production",
+          stageIndex: 2,
+          providerState: "reconciled",
+          breaches: [],
+          unconfirmedMetrics: [],
+          pauseRequired: false,
+          pauseReason: null,
+          advancesStage: false,
+        },
+        actorId: "operator-1",
+        createdAt: observedAt,
+      },
+    ],
+  };
+}
+
+function evidence(id: string, source: string, content: unknown): Evidence {
+  return {
+    id,
+    applicationId,
+    companyId,
+    source,
+    observedAt: "2026-09-10T23:59:00.000Z",
+    content,
+    contentSha256: "c".repeat(64),
+    confidence: 1,
+    sensitivity: "internal",
+    traceId: "trace-1",
+    createdBy: { kind: "service", id: "ci" },
+    expiresAt: null,
+    supersedesEvidenceId: null,
+  } as unknown as Evidence;
+}
+
+function gateReport(
+  status: "passed" | "failed" = "passed",
+): DeliveryGateReport {
+  return {
+    requestId: "bbbbbbbb-1111-4111-8111-111111111111",
+    repository: { url: "https://github.com/example/repo", path: null },
+    commitSha: "abcdef1234567890abcdef1234567890abcdef12",
+    ref: "refs/heads/main",
+    ci: {
+      provider: "github",
+      runId: "1",
+      runUrl: "https://github.com/example/repo/actions/runs/1",
+      workflow: "ci",
+      attempt: 1,
+      startedAt: "2026-09-10T23:40:00.000Z",
+      completedAt: "2026-09-10T23:50:00.000Z",
+    },
+    producer: { kind: "bot", id: "ci" },
+    reviewer: null,
+    sources: [
+      {
+        kind: "tests",
+        status,
+        passed: status === "passed" ? 1 : 0,
+        failed: status === "passed" ? 0 : 1,
+        skipped: 0,
+        errored: 0,
+        durationMs: 1,
+        suiteCount: 1,
+      },
+    ],
+    sourceArtifacts: [],
+    completedAt: "2026-09-10T23:50:00.000Z",
+  } as unknown as DeliveryGateReport;
+}
+
+function gatePolicy(): DeliveryGatePolicy {
+  return {
+    policyKey: "default",
+    revision: 1,
+    maxReportAgeSeconds: 31_536_000,
+    requiredSourceKinds: ["tests"],
+    requireIndependentReview: false,
+    minTestCount: 1,
+    minLineCoverageBps: 0,
+    minBranchCoverageBps: 0,
+    maxNewFindingsBySeverity: {
+      critical: 0,
+      high: 0,
+      medium: 0,
+      low: 0,
+      unknown: 0,
+    },
+    alwaysBlockSeverities: [],
+    nonPassingSourceHandling: {
+      skipped: "inconclusive",
+      cancelled: "inconclusive",
+      error: "inconclusive",
+      unsupported: "inconclusive",
+    },
+    baselineEvidenceId: null,
+    baselineContentSha256: null,
+    allowedTools: [],
+  } as unknown as DeliveryGatePolicy;
+}
+
+const gateDecision = evaluateDeliveryGate(
+  gateReport(),
+  gatePolicy(),
+  null,
+  "2026-09-10T23:55:00.000Z",
+);
+const gateDecisionSha256 = canonicalSha256(gateDecision);
+
+function gateEvidence(): Evidence {
+  return evidence(
+    gateEvidenceId,
+    "engineering:delivery_gate",
+    buildDeliveryGateEvidenceContent({
+      applicationId: applicationId as never,
+      requestId: "cccccccc-1111-4111-8111-111111111111",
+      report: gateReport(),
+      policy: gatePolicy(),
+      baseline: null,
+      decision: gateDecision,
+    }),
+  );
+}
+
+type Recorded = {
+  apply: ReleaseTrainCommandStoreInput[];
+  observe: ReleaseTrainObservationStoreInput[];
+  audits: { eventType: string; metadata?: Record<string, unknown> }[];
+};
+
+function fakeStore(initial: ReleaseTrainDetail): {
+  store: ReleaseTrainStore;
+  recorded: Recorded;
+  current: () => ReleaseTrainDetail;
+} {
+  const recorded: Recorded = { apply: [], observe: [], audits: [] };
+  let state = initial;
+  const store: ReleaseTrainStore = {
+    list: async () => [state.train],
+    get: async (_applicationId, id) =>
+      id === state.train.id ? state.train : null,
+    detail: async (_applicationId, id) =>
+      id === state.train.id ? state : null,
+    create: async () => ({
+      train: state.train,
+      eligibility: null,
+      replayed: false,
+    }),
+    applyCommand: async (input) => {
+      recorded.apply.push(input);
+      const next: ReleaseTrain = {
+        ...state.train,
+        state: input.toState,
+        revision: state.train.revision + 1,
+        stageIndex: input.stageIndex,
+        pauseReason: input.recordTransition
+          ? input.pauseReason
+          : state.train.pauseReason,
+        rollbackReason:
+          input.operation === "start_rollback"
+            ? input.reason
+            : state.train.rollbackReason,
+      };
+      state = { ...state, train: next };
+      return { train: next, eligibility: input.eligibility, replayed: false };
+    },
+    recordObservation: async (input) => {
+      recorded.observe.push(input);
+      const next: ReleaseTrain = {
+        ...state.train,
+        state: input.toState,
+        revision: state.train.revision + 1,
+        stageIndex: input.stageIndex,
+        pauseReason: input.transition
+          ? input.pauseReason
+          : state.train.pauseReason,
+        lastObservationAt: input.observation.observedAt,
+      };
+      state = { ...state, train: next };
+      return {
+        train: next,
+        assessment: input.observation.assessment,
+        issues: [...input.issues],
+        replayed: false,
+      };
+    },
+  };
+  return { store, recorded, current: () => state };
+}
+
+function commands(
+  options: {
+    detail?: ReleaseTrainDetail;
+    controls?: { externalActionsEnabled: boolean; publishingEnabled: boolean };
+    actions?: { id: string; status: string }[];
+    artifact?: Record<string, unknown> | null;
+    gate?: unknown;
+  } = {},
+) {
+  const fake = fakeStore(options.detail ?? detail());
+  const actions = options.actions ?? [
+    { id: approvedActionId, status: "approved" },
+    { id: proposedActionId, status: "proposed" },
+  ];
+  const audits: Recorded["audits"] = fake.recorded.audits;
+  const audit = vi.fn(
+    async (event: {
+      eventType: string;
+      metadata?: Record<string, unknown>;
+    }) => {
+      audits.push({ eventType: event.eventType, metadata: event.metadata });
+    },
+  );
+  const service = new OperatorCommandService(
+    applicationStore(options.controls),
+    {} as never,
+    {
+      list: async () => actions,
+      get: async () => null,
+    } as never,
+    audit as never,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      get: async () =>
+        options.artifact === null
+          ? null
+          : {
+              id: artifactId,
+              applicationId,
+              campaignId,
+              platform: "google_play",
+              revision: 2,
+              sha256: artifactSha256,
+              status: "verified",
+              ci: { commitSha: "abcdef1234567890abcdef1234567890abcdef12" },
+              ...(options.artifact ?? {}),
+            },
+    } as never,
+    undefined,
+    undefined,
+    {
+      get: async () =>
+        options.gate === null ? null : (options.gate ?? gateEvidence()),
+    } as never,
+    undefined,
+    fake.store,
+  );
+  return { service, recorded: fake.recorded, audit, state: fake.current };
+}
+
+function command(overrides: Record<string, unknown>) {
+  return {
+    requestId: "command-request-000001",
+    expectedRevision: 3,
+    ...overrides,
+  } as never;
+}
+
+function observation(overrides: Record<string, unknown> = {}) {
+  return {
+    requestId: "observation-request-01",
+    expectedRevision: 3,
+    observationId: "dddddddd-1111-4111-8111-111111111111",
+    observedAt: new Date().toISOString(),
+    stageKey: "internal",
+    source: { kind: "provider", reference: "poll-1", externalActionId: null },
+    providerState: "applied",
+    providerReference: "track-1",
+    metrics: [{ metricKey: "crash_free_rate", value: 0.999 }],
+    ...overrides,
+  } as never;
+}
+
+describe("release train command service", () => {
+  it("downgrades mark_eligible to draft when a no-op evaluation fails", async () => {
+    const { service, recorded } = commands({
+      artifact: { sha256: "f".repeat(64) },
+    });
+
+    const result = await service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({ action: "mark_eligible" }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("draft");
+    expect(recorded.apply[0]).toMatchObject({
+      operation: "mark_eligible",
+      toState: "draft",
+      recordTransition: false,
+    });
+    expect(
+      recorded.apply[0]?.eligibility?.issues.map((issue) => issue.code),
+    ).toEqual(["artifact_checksum_changed"]);
+  });
+
+  it("keeps mark_eligible a no-op when the train is already eligible", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "eligible" }),
+    });
+
+    const result = await service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({ action: "mark_eligible" }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("eligible");
+    expect(recorded.apply[0]).toMatchObject({
+      toState: "eligible",
+      recordTransition: false,
+    });
+  });
+
+  it("blocks rollout when the application kill switch is engaged", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "eligible" }),
+      controls: { externalActionsEnabled: false, publishingEnabled: true },
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "start_rollout" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "kill_switch_engaged" });
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("blocks rollout when eligibility was lost after approval", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "eligible" }),
+      gate: null,
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "start_rollout" }),
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainPolicyError);
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("rolls out only with a verified artifact, fresh gate, and approved action", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "eligible" }),
+    });
+
+    const result = await service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({ action: "start_rollout" }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("rolling_out");
+    expect(recorded.apply[0]).toMatchObject({
+      operation: "start_rollout",
+      toState: "rolling_out",
+      recordTransition: true,
+    });
+    expect(recorded.apply[0]?.eligibility?.eligible).toBe(true);
+  });
+
+  it("rejects a command that is illegal for the current state", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "draft" }),
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "complete" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "transition_illegal" });
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("records an operator pause with its reason", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    const result = await service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({ action: "pause", reason: "Investigating support spike" }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("paused");
+    expect(recorded.apply[0]).toMatchObject({
+      operation: "pause",
+      toState: "paused",
+      pauseReason: "operator_request",
+      reason: "Investigating support spike",
+    });
+  });
+
+  it("refuses to resume a rejected provider release", async () => {
+    const { service, recorded } = commands({
+      detail: detail({
+        state: "paused",
+        pauseReason: "provider_state_rejected",
+      }),
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "resume", reason: "Try again" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "resume_provider_state_rejected" });
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("resumes once a fresh observation cleared the guardrail breach", async () => {
+    const paused = detail({ state: "paused", pauseReason: "guardrail_breach" });
+    const { service, recorded } = commands({ detail: paused });
+
+    const result = await service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({ action: "resume", reason: "Error budget restored" }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("rolling_out");
+    expect(recorded.apply[0]).toMatchObject({
+      toState: "rolling_out",
+      pauseReason: null,
+    });
+  });
+
+  it("completes only against a fresh reconciled final-stage observation", async () => {
+    const reconciled = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+    const completed = await reconciled.service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({ action: "complete" }),
+      "operator-1",
+    );
+    expect(completed.train.state).toBe("completed");
+    expect(reconciled.recorded.apply[0]).toMatchObject({
+      toState: "completed",
+      stageIndex: 2,
+    });
+
+    const stale = commands({
+      detail: detail({ state: "rolling_out" }, "2026-09-10T20:00:00.000Z"),
+    });
+    await expect(
+      stale.service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "complete" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "reconciliation_stale" });
+  });
+
+  it("requires an approved external action before starting a rollback", async () => {
+    const paused = detail({ state: "paused", pauseReason: "guardrail_breach" });
+
+    const missing = commands({ detail: paused });
+    await expect(
+      missing.service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "start_rollback", reason: "Breach" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_missing" });
+
+    const unapproved = commands({ detail: paused });
+    await expect(
+      unapproved.service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({
+          action: "start_rollback",
+          reason: "Breach",
+          externalActionId: proposedActionId,
+        }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_not_approved" });
+
+    const approved = commands({ detail: paused });
+    const result = await approved.service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({
+        action: "start_rollback",
+        reason: "Breach",
+        externalActionId: approvedActionId,
+      }),
+      "operator-1",
+    );
+    expect(result.train.state).toBe("rolling_back");
+    expect(approved.recorded.apply[0]).toMatchObject({
+      operation: "start_rollback",
+      reason: "Breach",
+    });
+  });
+
+  it("finishes a rollback only after the provider confirms the revert", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_back", rollbackReason: "Breach" }),
+    });
+
+    const result = await service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({ action: "finish_rollback" }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("rolled_back");
+    expect(recorded.apply[0]).toMatchObject({ operation: "finish_rollback" });
+  });
+
+  it("cancels a train and audits the decision", async () => {
+    const { service, recorded, audit } = commands({
+      detail: detail({ state: "draft" }),
+    });
+
+    const result = await service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({ action: "cancel", reason: "Superseded by a hotfix" }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("cancelled");
+    expect(recorded.apply[0]).toMatchObject({
+      operation: "cancel",
+      toState: "cancelled",
+    });
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "release.train.cancel",
+        applicationId,
+        metadata: expect.objectContaining({
+          trainId,
+          requestId: "command-request-000001",
+        }),
+      }),
+    );
+  });
+
+  it("reports a missing train as not found", async () => {
+    const { service } = commands();
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        "eeeeeeee-1111-4111-8111-111111111111",
+        command({ action: "mark_eligible" }),
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainNotFoundError);
+  });
+
+  it("pauses a rolling-out train on an ambiguous provider observation", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    const result = await service.recordReleaseTrainObservation(
+      applicationId,
+      trainId,
+      observation({ stageKey: "internal", providerState: "ambiguous" }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("paused");
+    expect(recorded.observe[0]).toMatchObject({
+      toState: "paused",
+      pauseReason: "provider_state_ambiguous",
+      transition: true,
+    });
+  });
+
+  it("advances the stage for a healthy observation on the current stage", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    const result = await service.recordReleaseTrainObservation(
+      applicationId,
+      trainId,
+      observation({ stageKey: "internal", providerState: "applied" }),
+      "operator-1",
+    );
+
+    expect(result.train.stageIndex).toBe(1);
+    expect(result.train.state).toBe("rolling_out");
+    expect(recorded.observe[0]).toMatchObject({
+      stageIndex: 1,
+      transition: true,
+    });
+  });
+
+  it("preserves a stale observation without touching state", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    const result = await service.recordReleaseTrainObservation(
+      applicationId,
+      trainId,
+      observation({ observedAt: "2026-09-10T20:00:00.000Z" }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("rolling_out");
+    expect(result.issues.map((issue) => issue.code)).toEqual([
+      "observation_stale",
+    ]);
+    expect(recorded.observe[0]).toMatchObject({
+      toState: "rolling_out",
+      transition: false,
+    });
+  });
+
+  it("flags an unknown stage key and never advances", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    const result = await service.recordReleaseTrainObservation(
+      applicationId,
+      trainId,
+      observation({ stageKey: "canary" }),
+      "operator-1",
+    );
+
+    expect(result.issues.map((issue) => issue.code)).toEqual([
+      "observation_stage_unknown",
+    ]);
+    expect(recorded.observe[0]).toMatchObject({
+      transition: false,
+      stageIndex: 0,
+    });
+  });
+
+  it("rejects an observation from outside this application", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    await expect(
+      service.recordReleaseTrainObservation(
+        applicationId,
+        trainId,
+        observation({
+          source: {
+            kind: "external_action",
+            reference: "action-1",
+            externalActionId: "ffffffff-1111-4111-8111-111111111111",
+          },
+        }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "external_action_missing" });
+    expect(recorded.observe).toEqual([]);
+  });
+
+  it("scopes every read and write to the requested application", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "draft" }),
+    });
+
+    await expect(
+      service.getReleaseTrain(applicationId, trainId),
+    ).resolves.toMatchObject({ train: { id: trainId } });
+
+    await expect(
+      service.getReleaseTrain(
+        applicationId,
+        "eeeeeeee-1111-4111-8111-111111111111",
+      ),
+    ).resolves.toBeNull();
+
+    await expect(
+      service.commandReleaseTrain(
+        otherApplicationId,
+        trainId,
+        command({ action: "mark_eligible" }),
+        "operator-1",
+      ),
+    ).rejects.toThrow();
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("rejects a command whose expected revision is missing", async () => {
+    const { service } = commands({ detail: detail() });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        {
+          requestId: "command-request-000002",
+          action: "mark_eligible",
+        } as never,
+        "operator-1",
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("lists trains for the application", async () => {
+    const { service } = commands({ detail: detail({ state: "draft" }) });
+    await expect(
+      service.listReleaseTrains(applicationId),
+    ).resolves.toHaveLength(1);
+  });
+});

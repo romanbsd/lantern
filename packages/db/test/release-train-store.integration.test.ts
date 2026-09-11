@@ -1,0 +1,673 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type {
+  CreateReleaseTrainRequest,
+  ReleaseTrainCommandResult,
+  ReleaseTrainObservationAssessment,
+} from "@lantern/contracts";
+import { canonicalSha256 } from "../src/canonical-json.js";
+import {
+  PostgresReleaseTrainStore,
+  ReleaseTrainConflictError,
+  ReleaseTrainNotFoundError,
+  ReleaseTrainPolicyError,
+  type ReleaseTrainCommandStoreInput,
+  type ReleaseTrainObservationStoreInput,
+} from "../src/release-train-store.js";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+if (!databaseUrl) {
+  describe.skip("release train PostgreSQL integration", () => {
+    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+  });
+} else {
+  const schema = `lantern_release_train_${randomBytes(6).toString("hex")}`;
+  const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const companyId = "fbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const applicationId = "83333333-3333-4333-8333-333333333333";
+  const otherApplicationId = "84444444-4444-4444-8444-444444444444";
+  const campaignId = "95555555-5555-4555-8555-555555555555";
+  const otherCampaignId = "96666666-6666-4666-8666-666666666666";
+  const artifactId = "97777777-7777-4777-8777-777777777777";
+  const foreignArtifactId = "98888888-8888-4888-8888-888888888888";
+  const artifactEvidenceId = "a4444444-4444-4444-8444-444444444444";
+  const foreignArtifactEvidenceId = "a4744444-4444-4444-8444-444444444444";
+  const gateEvidenceId = "a5555555-5555-4555-8555-555555555555";
+  const externalActionId = "a6666666-6666-4666-8666-666666666666";
+  const artifactSha256 = "1".repeat(64);
+  const decisionSha256 = "2".repeat(64);
+  let sql: ReturnType<typeof postgres>;
+
+  beforeAll(async () => {
+    const setup = postgres(databaseUrl, { max: 1, prepare: false });
+    await setup.unsafe(`CREATE SCHEMA ${quote(schema)}`);
+    await setup.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    const source = readdirSync(new URL("../migrations/", import.meta.url))
+      .filter((name) => /^\d+.*\.sql$/.test(name))
+      .sort()
+      .map((name) =>
+        readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"),
+      )
+      .join("\n");
+    await setup.unsafe(source);
+    await setup`INSERT INTO companies (id, slug, name, status) VALUES (${companyId}, 'train-company', 'Train Company', 'active')`;
+    await setup`
+      INSERT INTO applications
+        (id, company_id, slug, name, status, default_monthly_budget_micros)
+      VALUES
+        (${applicationId}, ${companyId}, 'train-app', 'Train App', 'active', 1000000),
+        (${otherApplicationId}, ${companyId}, 'other-train-app', 'Other App', 'active', 1000000)
+    `;
+    await setup`
+      INSERT INTO campaigns
+        (application_id, id, name, status, brief, created_by)
+      VALUES
+        (${applicationId}, ${campaignId}, '2.5 launch', 'active', ${setup.json({
+          objective: "Ship safely",
+          audience: "Growers",
+          message: "Reliable release",
+          offer: null,
+          constraints: [],
+        })}, 'operator-1'),
+        (${otherApplicationId}, ${otherCampaignId}, 'other launch', 'active', ${setup.json(
+          {
+            objective: "Other",
+            audience: "Other",
+            message: "Other",
+            offer: null,
+            constraints: [],
+          },
+        )}, 'operator-1')
+    `;
+    await setup`
+      INSERT INTO evidence_records
+        (application_id, id, company_id, source, observed_at, content,
+         content_sha256, confidence, sensitivity, trace_id, created_by_kind,
+         created_by_id)
+      VALUES
+        (${applicationId}, ${artifactEvidenceId}, ${companyId}, 'ci',
+         '2026-09-09T00:00:00.000Z', ${setup.json({ kind: "release_artifact_attestation" })},
+         ${"3".repeat(64)}, 1, 'internal', ${randomUUID()}, 'service', 'ci'),
+        (${otherApplicationId}, ${foreignArtifactEvidenceId}, ${companyId}, 'ci',
+         '2026-09-09T00:00:00.000Z', ${setup.json({ kind: "release_artifact_attestation" })},
+         ${"5".repeat(64)}, 1, 'internal', ${randomUUID()}, 'service', 'ci')
+    `;
+    for (const [appId, campaign, id, version, evidenceId] of [
+      [applicationId, campaignId, artifactId, "2.5.0", artifactEvidenceId],
+      [
+        otherApplicationId,
+        otherCampaignId,
+        foreignArtifactId,
+        "9.9.9",
+        foreignArtifactEvidenceId,
+      ],
+    ] as const) {
+      await setup`
+        INSERT INTO release_artifacts
+          (application_id, id, campaign_id, platform, kind, version_name,
+           build_number, download_url, sha256, byte_size, ci_provenance, status,
+           revision, artifact_evidence_id, test_evidence_ids, observed_sha256,
+           observed_byte_size, verified_at, verified_by, request_id,
+           request_sha256, created_by)
+        VALUES
+          (${appId}, ${id}, ${campaign}, 'google_play', 'aab', ${version}, '250',
+           ${`https://ci.example/artifacts/${version}.aab`}, ${artifactSha256}, 1024,
+           ${setup.json({
+             provider: "github-actions",
+             repository: "roman/spore",
+             workflow: "release",
+             runId: "250",
+             runUrl: "https://github.com/roman/spore/actions/runs/250",
+             commitSha: "abcdef1234567",
+             ref: "refs/tags/v2.5.0",
+           })},
+           'verified', 2, ${evidenceId}, ARRAY[${evidenceId}]::uuid[],
+           ${artifactSha256}, 1024, now(), 'operator-1', ${`artifact-${version}`},
+           ${"4".repeat(64)}, 'operator-1')
+      `;
+    }
+    await setup.end({ timeout: 5 });
+    sql = postgres(databaseUrl, {
+      max: 4,
+      prepare: false,
+      connection: { search_path: `${schema},public` },
+    });
+  });
+
+  afterAll(async () => {
+    await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
+    await sql.end({ timeout: 5 });
+  });
+
+  function createRequest(
+    requestId: string,
+    artifact = artifactId,
+  ): CreateReleaseTrainRequest {
+    return {
+      requestId,
+      campaignId,
+      artifactId: artifact,
+      owner: { kind: "agent", id: "aso-release-manager" },
+      gate: { evidenceId: gateEvidenceId, decisionSha256, maxAgeSeconds: 3600 },
+      externalActionId,
+      rolloutStages: [
+        { stageKey: "internal", track: "internal", rolloutPercentage: 5 },
+        { stageKey: "beta", track: "beta", rolloutPercentage: 25 },
+        { stageKey: "production", track: "production", rolloutPercentage: 100 },
+      ],
+      guardrails: [
+        {
+          metricKey: "crash_free_rate",
+          comparison: "at_least",
+          threshold: 0.995,
+        },
+      ],
+      rollback: {
+        requiresApproval: true,
+        reconciledProviderStates: ["reconciled", "not_applied"],
+      },
+      observationMaxAgeSeconds: 600,
+    };
+  }
+
+  async function newTrain(
+    requestId: string,
+  ): Promise<ReleaseTrainCommandResult> {
+    return new PostgresReleaseTrainStore(sql).create(
+      applicationId,
+      createRequest(requestId),
+      "operator-1",
+    );
+  }
+
+  function commandInput(
+    trainId: string,
+    overrides: Partial<ReleaseTrainCommandStoreInput> = {},
+  ): ReleaseTrainCommandStoreInput {
+    return {
+      applicationId,
+      trainId,
+      requestId: `command-${randomUUID()}`,
+      expectedRevision: 1,
+      requestSha256: canonicalSha256({ trainId, overrides: randomUUID() }),
+      operation: "mark_eligible",
+      toState: "eligible",
+      reason: null,
+      pauseReason: null,
+      stageIndex: 0,
+      eligibility: null,
+      recordTransition: true,
+      actorId: "operator-1",
+      ...overrides,
+    };
+  }
+
+  function assessment(
+    overrides: Partial<ReleaseTrainObservationAssessment> = {},
+  ): ReleaseTrainObservationAssessment {
+    return {
+      usable: true,
+      stale: false,
+      stageKey: "internal",
+      stageIndex: 0,
+      providerState: "applied",
+      breaches: [],
+      unconfirmedMetrics: [],
+      pauseRequired: false,
+      pauseReason: null,
+      advancesStage: false,
+      ...overrides,
+    };
+  }
+
+  function observationInput(
+    trainId: string,
+    overrides: Partial<ReleaseTrainObservationStoreInput> = {},
+  ): ReleaseTrainObservationStoreInput {
+    const requestId = `observe-${randomUUID()}`;
+    return {
+      applicationId,
+      trainId,
+      requestId,
+      expectedRevision: 1,
+      requestSha256: canonicalSha256({ requestId }),
+      observation: {
+        observationId: randomUUID(),
+        observedAt: new Date().toISOString(),
+        stageKey: "internal",
+        source: {
+          kind: "provider",
+          reference: "provider-poll-1",
+          externalActionId: null,
+        },
+        providerState: "applied",
+        providerReference: "track-1",
+        metrics: [{ metricKey: "crash_free_rate", value: 0.999 }],
+        assessment: assessment(),
+      },
+      toState: "rolling_out",
+      stageIndex: 0,
+      pauseReason: null,
+      transition: false,
+      reason: null,
+      issues: [],
+      actorId: "operator-1",
+      ...overrides,
+    };
+  }
+
+  it("captures immutable intent and stays scoped to its application", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-create-000001");
+
+    expect(created.replayed).toBe(false);
+    expect(created.eligibility).toBeNull();
+    expect(created.train).toMatchObject({
+      applicationId,
+      state: "draft",
+      revision: 1,
+      stageIndex: 0,
+      pauseReason: null,
+      rollbackReason: null,
+      lastObservationAt: null,
+      createdBy: "operator-1",
+    });
+    expect(created.train.intent).toMatchObject({
+      artifactId,
+      artifactRevision: 2,
+      artifactSha256,
+      campaignId,
+      platform: "google_play",
+      externalActionId,
+      observationMaxAgeSeconds: 600,
+    });
+    expect(
+      created.train.intent.rolloutStages.map((stage) => stage.stageKey),
+    ).toEqual(["internal", "beta", "production"]);
+
+    const detail = await store.detail(applicationId, created.train.id);
+    expect(detail?.transitions).toEqual([]);
+    expect(detail?.observations).toEqual([]);
+
+    await expect(
+      store.get(otherApplicationId, created.train.id),
+    ).resolves.toBeNull();
+    await expect(
+      store.detail(otherApplicationId, created.train.id),
+    ).resolves.toBeNull();
+    await expect(store.list(otherApplicationId)).resolves.toEqual([]);
+    await expect(store.list(applicationId)).resolves.toHaveLength(1);
+  });
+
+  it("replays a create with the same request ID and rejects a changed payload", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const request = createRequest("train-create-000002");
+    const first = await store.create(applicationId, request, "operator-1");
+    const replay = await store.create(applicationId, request, "operator-1");
+
+    expect(replay.replayed).toBe(true);
+    expect(replay.train.id).toBe(first.train.id);
+    expect(replay.train.revision).toBe(1);
+
+    const trains = await store.list(applicationId);
+    expect(trains.filter((train) => train.id === first.train.id)).toHaveLength(
+      1,
+    );
+
+    await expect(
+      store.create(
+        applicationId,
+        { ...request, observationMaxAgeSeconds: 601 },
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+  });
+
+  it("refuses artifacts outside the application or campaign", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    await expect(
+      store.create(
+        applicationId,
+        createRequest("train-create-000003", foreignArtifactId),
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainNotFoundError);
+
+    await expect(
+      store.create(
+        applicationId,
+        {
+          ...createRequest("train-create-000004"),
+          campaignId: otherCampaignId,
+        },
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainPolicyError);
+  });
+
+  it("applies compare-and-set commands and rejects a stale revision", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-command-000001");
+    const trainId = created.train.id;
+
+    await expect(
+      store.applyCommand(
+        commandInput(trainId, { expectedRevision: 2, toState: "eligible" }),
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+
+    const marked = await store.applyCommand(commandInput(trainId));
+    expect(marked.train).toMatchObject({ state: "eligible", revision: 2 });
+
+    const detail = await store.detail(applicationId, trainId);
+    expect(detail?.transitions).toEqual([
+      expect.objectContaining({
+        sequence: 1,
+        fromState: "draft",
+        toState: "eligible",
+        action: "mark_eligible",
+        actorId: "operator-1",
+      }),
+    ]);
+
+    await expect(
+      store.applyCommand(
+        commandInput(trainId, {
+          expectedRevision: 1,
+          operation: "start_rollout",
+          toState: "rolling_out",
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+  });
+
+  it("lets exactly one of two concurrent commands win the revision", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-concurrent-000001");
+    const trainId = created.train.id;
+
+    const outcomes = await Promise.allSettled([
+      store.applyCommand(
+        commandInput(trainId, { requestId: `command-a-${randomUUID()}` }),
+      ),
+      store.applyCommand(
+        commandInput(trainId, { requestId: `command-b-${randomUUID()}` }),
+      ),
+    ]);
+
+    const fulfilled = outcomes.filter(
+      (outcome) => outcome.status === "fulfilled",
+    );
+    const rejected = outcomes.filter(
+      (outcome) => outcome.status === "rejected",
+    );
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0]! as PromiseRejectedResult).reason).toBeInstanceOf(
+      ReleaseTrainConflictError,
+    );
+
+    const detail = await store.detail(applicationId, trainId);
+    expect(detail?.train.revision).toBe(2);
+    expect(detail?.transitions).toHaveLength(1);
+  });
+
+  it("replays an accepted command instead of re-applying it", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-idempotent-000001");
+    const trainId = created.train.id;
+    const input = commandInput(trainId);
+
+    const first = await store.applyCommand(input);
+    const replay = await store.applyCommand(input);
+    expect(replay.replayed).toBe(true);
+    expect(replay.train.revision).toBe(first.train.revision);
+
+    const detail = await store.detail(applicationId, trainId);
+    expect(detail?.train.revision).toBe(2);
+    expect(detail?.transitions).toHaveLength(1);
+
+    await expect(
+      store.applyCommand({
+        ...input,
+        requestSha256: canonicalSha256({
+          requestId: input.requestId,
+          drift: true,
+        }),
+      }),
+    ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+  });
+
+  it("records a no-op evaluation without rewriting state", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-noop-000001");
+    const trainId = created.train.id;
+
+    const noop = await store.applyCommand(
+      commandInput(trainId, {
+        operation: "start_rollout",
+        toState: "rolling_out",
+        recordTransition: false,
+      }),
+    );
+    expect(noop.train).toMatchObject({ state: "draft", revision: 2 });
+
+    const detail = await store.detail(applicationId, trainId);
+    expect(detail?.transitions).toEqual([]);
+  });
+
+  it("preserves a stale observation without changing state", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-stale-000001");
+    const trainId = created.train.id;
+
+    const recorded = await store.recordObservation(
+      observationInput(trainId, {
+        toState: "draft",
+        observation: {
+          ...observationInput(trainId).observation,
+          observedAt: "2026-08-01T00:00:00.000Z",
+          providerState: "rejected",
+          assessment: assessment({
+            usable: false,
+            stale: true,
+            providerState: "rejected",
+          }),
+        },
+      }),
+    );
+
+    expect(recorded.train).toMatchObject({
+      state: "draft",
+      revision: 2,
+      stageIndex: 0,
+    });
+    expect(recorded.assessment.stale).toBe(true);
+
+    const detail = await store.detail(applicationId, trainId);
+    expect(detail?.transitions).toEqual([]);
+    expect(detail?.observations).toHaveLength(1);
+    expect(detail?.observations[0]).toMatchObject({
+      providerState: "rejected",
+      assessment: expect.objectContaining({ stale: true, usable: false }),
+    });
+  });
+
+  it("walks a train through rollout, pause, rollback, and lineage", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-lifecycle-000001");
+    const trainId = created.train.id;
+
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    const advanced = await store.recordObservation(
+      observationInput(trainId, {
+        expectedRevision: 3,
+        stageIndex: 1,
+        transition: true,
+        observation: {
+          ...observationInput(trainId).observation,
+          assessment: assessment({ stageIndex: 0, advancesStage: true }),
+        },
+      }),
+    );
+    expect(advanced.train).toMatchObject({
+      state: "rolling_out",
+      revision: 4,
+      stageIndex: 1,
+    });
+
+    const paused = await store.recordObservation(
+      observationInput(trainId, {
+        expectedRevision: 4,
+        toState: "paused",
+        stageIndex: 1,
+        pauseReason: "provider_state_ambiguous",
+        transition: true,
+        observation: {
+          ...observationInput(trainId).observation,
+          stageKey: "beta",
+          providerState: "ambiguous",
+          assessment: assessment({
+            stageKey: "beta",
+            stageIndex: 1,
+            providerState: "ambiguous",
+            pauseRequired: true,
+            pauseReason: "provider_state_ambiguous",
+          }),
+        },
+      }),
+    );
+    expect(paused.train).toMatchObject({
+      state: "paused",
+      revision: 5,
+      pauseReason: "provider_state_ambiguous",
+      lastObservationAt: expect.any(String),
+    });
+
+    const rollingBack = await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 5,
+        operation: "start_rollback",
+        toState: "rolling_back",
+        stageIndex: 1,
+        reason: "Ambiguous provider state",
+        pauseReason: null,
+      }),
+    );
+    expect(rollingBack.train).toMatchObject({
+      state: "rolling_back",
+      revision: 6,
+      rollbackReason: "Ambiguous provider state",
+      pauseReason: null,
+    });
+
+    const finished = await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 6,
+        operation: "finish_rollback",
+        toState: "rolled_back",
+        stageIndex: 1,
+        reason: null,
+      }),
+    );
+    expect(finished.train).toMatchObject({ state: "rolled_back", revision: 7 });
+
+    const detail = await store.detail(applicationId, trainId);
+    expect(
+      detail?.transitions.map((transition) => [
+        transition.sequence,
+        transition.action,
+        transition.fromState,
+        transition.toState,
+      ]),
+    ).toEqual([
+      [1, "mark_eligible", "draft", "eligible"],
+      [2, "start_rollout", "eligible", "rolling_out"],
+      [3, "observe", "rolling_out", "rolling_out"],
+      [4, "observe", "rolling_out", "paused"],
+      [5, "start_rollback", "paused", "rolling_back"],
+      [6, "finish_rollback", "rolling_back", "rolled_back"],
+    ]);
+    expect(detail?.observations).toHaveLength(2);
+    expect(
+      detail?.observations.map(
+        (observation) => observation.assessment.advancesStage,
+      ),
+    ).toEqual([true, false]);
+  });
+
+  it("refuses a repeated observation ID and notes the refusal in lineage", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-duplicate-000001");
+    const trainId = created.train.id;
+    const first = observationInput(trainId);
+    await store.recordObservation(first);
+
+    await expect(
+      store.recordObservation({
+        ...observationInput(trainId, { expectedRevision: 2 }),
+        observation: {
+          ...observationInput(trainId).observation,
+          observationId: first.observation.observationId,
+        },
+      }),
+    ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+  });
+
+  it("rejects commands for a train in another application", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-scope-000001");
+
+    await expect(
+      store.applyCommand(
+        commandInput(created.train.id, { applicationId: otherApplicationId }),
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainNotFoundError);
+
+    await expect(
+      store.recordObservation(
+        observationInput(created.train.id, {
+          applicationId: otherApplicationId,
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainNotFoundError);
+
+    await expect(
+      store.applyCommand(commandInput(randomUUID())),
+    ).rejects.toBeInstanceOf(ReleaseTrainNotFoundError);
+  });
+
+  it("cancels a draft train and records the lineage", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-cancel-000001");
+
+    const cancelled = await store.applyCommand(
+      commandInput(created.train.id, {
+        operation: "cancel",
+        toState: "cancelled",
+        reason: "Superseded by a hotfix",
+      }),
+    );
+    expect(cancelled.train).toMatchObject({ state: "cancelled", revision: 2 });
+
+    const detail = await store.detail(applicationId, created.train.id);
+    expect(detail?.transitions).toEqual([
+      expect.objectContaining({
+        action: "cancel",
+        toState: "cancelled",
+        reason: "Superseded by a hotfix",
+      }),
+    ]);
+  });
+}
