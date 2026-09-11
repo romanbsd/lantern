@@ -452,6 +452,58 @@ describe("Social publisher (Mastodon) external action", () => {
     });
   });
 
+  it("reconciles a timeout against HTML-escaped provider content", async () => {
+    const entityRevision = {
+      ...revision,
+      copy: "Spore & Friends now! \"great\" 'day' > big launch",
+    };
+    const request = SocialPublicationActionRequestSchema.parse({
+      connectionId,
+      accountIdentity,
+      packageId,
+      revision: entityRevision,
+      revisionSha256: entityRevision.sha256,
+      scheduledAt: null,
+    });
+    const action = buildAction({
+      request: request as unknown as JsonValue,
+      requestSha256: canonicalSha256(request),
+    });
+    const postStatus = vi.fn(async () => {
+      throw new DOMException("The operation timed out", "TimeoutError");
+    });
+    const recentStatuses = vi.fn(async () => [
+      {
+        id: "status-recovered",
+        url: "https://mastodon.social/@spore/status-recovered",
+        uri: "https://mastodon.social/@spore/status-recovered",
+        content:
+          "<p>Spore &amp; Friends now! &quot;great&quot; &#39;day&#39; &gt; big launch</p>",
+        created_at: new Date().toISOString(),
+        account: {
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        },
+      },
+    ]);
+    const test = harness({
+      action,
+      currentRevision: entityRevision,
+      postStatus,
+      recentStatuses,
+    });
+    await expect(run(test)).resolves.toMatchObject({
+      response: {
+        publication: {
+          statusId: "status-recovered",
+          recoveredViaReconciliation: true,
+        },
+      },
+    });
+  });
+
   it("fails closed as outcome-unknown when a timeout cannot be reconciled", async () => {
     const postStatus = vi.fn(async () => {
       throw new DOMException("The operation timed out", "TimeoutError");

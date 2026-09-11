@@ -186,9 +186,17 @@ export class MastodonClient {
   ): Promise<Response> {
     const fetchImpl = this.options.fetchImpl ?? fetch;
     const url = `https://${this.host}${path}`;
-    const signal =
-      init.signal ??
-      AbortSignal.timeout(this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    // Combine (rather than replace) a caller-supplied signal with our own
+    // timeout: without this, a caller signal that never times out (e.g. the
+    // action adapter's execution-lease signal) lets a hung request run past
+    // this client's configured timeout, and the caller's original signal is
+    // left untouched so it can still be reused for reconciliation afterward.
+    const timeoutSignal = AbortSignal.timeout(
+      this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    );
+    const signal = init.signal
+      ? AbortSignal.any([init.signal, timeoutSignal])
+      : timeoutSignal;
     let response: Response;
     try {
       response = await fetchImpl(url, {
