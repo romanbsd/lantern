@@ -184,6 +184,7 @@ function harness(
   const action = externalAction(request);
   const recordedEvidence: Evidence[] = [];
   const recordedObservations: unknown[] = [];
+  const recordedRevisions: unknown[] = [];
   const proposedObservations: ExternalAction[] = [];
   const proposeObservation = vi.fn(
     async (observationAction: ExternalAction) => {
@@ -300,6 +301,10 @@ function harness(
         recordedObservations.push(input);
         return {} as LifecycleDeliveryObservationRecord;
       }),
+      recordRevision: vi.fn(async (input: unknown) => {
+        recordedRevisions.push(input);
+        return input;
+      }),
       actionClaimExists: vi.fn(async () => overrides.claimExists !== false),
     },
     loadSecret: () =>
@@ -317,6 +322,7 @@ function harness(
     action,
     recordedEvidence,
     recordedObservations,
+    recordedRevisions,
     proposedObservations,
     request,
   };
@@ -324,8 +330,13 @@ function harness(
 
 describe("lifecycle delivery action adapter", () => {
   it("executes a create and persists aggregate observation evidence", async () => {
-    const { adapter, action, recordedEvidence, recordedObservations } =
-      harness();
+    const {
+      adapter,
+      action,
+      recordedEvidence,
+      recordedObservations,
+      recordedRevisions,
+    } = harness();
     const result = await adapter.execute({
       action,
       idempotencyKey: action.idempotencyKey,
@@ -336,10 +347,12 @@ describe("lifecycle delivery action adapter", () => {
     expect(recordedEvidence[0]?.source).toBe("lifecycle:delivery_observation");
     expect(recordedEvidence[0]?.sensitivity).toBe("internal");
     expect(recordedObservations).toHaveLength(1);
+    expect(recordedRevisions).toHaveLength(1);
   });
 
   it("fails closed when the journey revision changed after approval", async () => {
     const { adapter, action, recordedObservations } = harness({
+      command: { kind: "pause_journey" },
       latestRevision: {
         id: "r1111111-1111-4111-8111-111111111112",
         applicationId,
@@ -731,5 +744,70 @@ describe("lifecycle delivery observation adapter", () => {
     );
     expect(recordedObservations).toHaveLength(1);
     expect(result.providerReference).toBe(`${connectionId}:onboarding-day-1`);
+  });
+
+  it("retries while provider aggregates are not yet available", async () => {
+    const noData = {
+      ...observation(),
+      status: "no_data" as const,
+      counts: {
+        accepted: 0,
+        delivered: 0,
+        failed: 0,
+        unsubscribed: 0,
+        suppressed: 0,
+        paused: 0,
+      },
+    };
+    const adapter = createLifecycleDeliveryObservationActionAdapter({
+      connections: {
+        get: vi.fn(async () => ({
+          id: connectionId,
+          companyId,
+          applicationId,
+          scope: "application",
+          provider: lifecycleDeliveryProvider,
+          enabled: true,
+          health: { status: "healthy" },
+          capabilities: [lifecycleDeliveryCapability],
+          grantedScopes: ["lifecycle.delivery.write"],
+          manifestRevision: dittofeedAdapterRevision,
+          secretRef: "DITTOFEED_CREDENTIAL",
+        })) as never,
+      },
+      loadApplication: vi.fn(async () => ({
+        id: applicationId,
+        companyId,
+        status: "active" as const,
+        controls: {
+          externalActionsEnabled: true,
+          modelActionsEnabled: true,
+          publishingEnabled: true,
+        },
+        configuration: {} as never,
+      })),
+      evidence: { record: vi.fn(async (evidence: Evidence) => evidence) },
+      lifecycleDelivery: {
+        recordObservation: vi.fn(async () => ({}) as never),
+      },
+      loadSecret: () =>
+        JSON.stringify({
+          baseUrl: "https://dittofeed.example.com",
+          apiKey: "api-key-12345678",
+        }),
+      port: { ...port(), fetchObservation: vi.fn(async () => noData) },
+      now: () => new Date("2026-09-12T12:00:00.000Z"),
+    });
+    const action = observationAction();
+    await expect(
+      adapter.execute({
+        action,
+        idempotencyKey: action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({
+      code: "lifecycle_delivery_observation_pending",
+      retryable: true,
+    });
   });
 });
