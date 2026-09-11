@@ -125,6 +125,16 @@ function normalizeStatusText(html: string): string {
     .trim();
 }
 
+// The text submitted to Mastodon is plain, not HTML: running it through
+// normalizeStatusText's tag-stripping regex would treat literal
+// angle-bracket content (e.g. a status containing "<launch>") as a tag and
+// drop it, while Mastodon's returned content has already HTML-escaped that
+// same text to "&lt;launch&gt;" (preserved correctly by normalizeStatusText
+// via decodeHtmlEntities). Only whitespace needs normalizing here.
+function normalizePlainStatusText(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
 // Tolerance for clock skew between this process and the Mastodon server
 // clock stamping created_at on the candidate status, not a general lookback
 // window: candidates are bounded to the current publish attempt's own start
@@ -414,61 +424,16 @@ export function createSocialPublisherActionAdapter(dependencies: {
           // fail-fast snapshot taken before the lock was acquired. Reload
           // and re-validate everything here, as close as possible to the
           // external write, since current state is authoritative.
-          const authorizedConnection = await loadAuthorizedConnection(
+          let authorizedConnection = await loadAuthorizedConnection(
             action,
             request,
           );
           await loadRevisionBinding(action, request);
 
-          let accessToken: string;
-          try {
-            accessToken = dependencies.loadSecret(
-              authorizedConnection.secretRef,
-            );
-          } catch (error) {
-            if (error instanceof SecretResolutionError) {
-              throw permanent(
-                "credential_unavailable",
-                "Mastodon credential is unavailable",
-              );
-            }
-            throw error;
-          }
-          let client = dependencies.createClient(host, accessToken);
-
-          // Re-verify the credential immediately before publishing: if
-          // secretRef was rotated to a different account's token after the
-          // last health check, posting now would publish as, and record
-          // evidence attributed to, the wrong account.
-          const verified = await verifyAccountIdentity(client, signal);
-          if (verified.id !== accountId) {
-            throw permanent(
-              "social_publication_account_mismatch",
-              "Mastodon credential no longer matches the connection's configured account",
-            );
-          }
-
-          // verifyAccountIdentity can itself take up to the client timeout,
-          // during which a kill switch, revision, or the secretRef can
-          // change. Re-check authority one more time, as close as possible
-          // to the external write, and reload the credential if it rotated
-          // out from under the client built above — otherwise the publish
-          // below would still run with the secret authoritative config just
-          // moved away from.
-          const finalAuthorizedConnection = await loadAuthorizedConnection(
-            action,
-            request,
-          );
-          await loadRevisionBinding(action, request);
-          if (
-            finalAuthorizedConnection.secretRef !==
-            authorizedConnection.secretRef
-          ) {
-            let rotatedAccessToken: string;
+          const loadClientFor = (secretRef: string) => {
+            let secret: string;
             try {
-              rotatedAccessToken = dependencies.loadSecret(
-                finalAuthorizedConnection.secretRef,
-              );
+              secret = dependencies.loadSecret(secretRef);
             } catch (error) {
               if (error instanceof SecretResolutionError) {
                 throw permanent(
@@ -478,9 +443,60 @@ export function createSocialPublisherActionAdapter(dependencies: {
               }
               throw error;
             }
-            client = dependencies.createClient(host, rotatedAccessToken);
-            const reverified = await verifyAccountIdentity(client, signal);
-            if (reverified.id !== accountId) {
+            return dependencies.createClient(host, secret);
+          };
+
+          let client = loadClientFor(authorizedConnection.secretRef);
+
+          // Re-verify the credential immediately before publishing: if
+          // secretRef was rotated to a different account's token after the
+          // last health check, posting now would publish as, and record
+          // evidence attributed to, the wrong account.
+          let verified = await verifyAccountIdentity(client, signal);
+          if (verified.id !== accountId) {
+            throw permanent(
+              "social_publication_account_mismatch",
+              "Mastodon credential no longer matches the connection's configured account",
+            );
+          }
+
+          // verifyAccountIdentity is itself a network call of unbounded-but-
+          // timeout-bounded duration, during which a kill switch, revision,
+          // or the secretRef can change again — including a second rotation
+          // landing during the re-verification triggered by the first one.
+          // Keep re-checking authority and re-verifying the credential until
+          // two consecutive checks agree that the secretRef is stable,
+          // rather than stopping after a single re-check; if it never
+          // stabilizes, fail closed instead of publishing with a client that
+          // was already stale by the time it was built.
+          const MAX_AUTHORITY_STABILIZATION_ATTEMPTS = 3;
+          for (
+            let attempt = 0;
+            attempt < MAX_AUTHORITY_STABILIZATION_ATTEMPTS;
+            attempt += 1
+          ) {
+            const reloadedConnection = await loadAuthorizedConnection(
+              action,
+              request,
+            );
+            await loadRevisionBinding(action, request);
+            const stable =
+              reloadedConnection.secretRef === authorizedConnection.secretRef;
+            authorizedConnection = reloadedConnection;
+            if (stable) {
+              break;
+            }
+            if (attempt === MAX_AUTHORITY_STABILIZATION_ATTEMPTS - 1) {
+              throw new ExternalActionExecutionError(
+                "Mastodon connection credential kept rotating and authority could not be stabilized before publishing",
+                "social_publication_authority_unstable",
+                true,
+                false,
+              );
+            }
+            client = loadClientFor(authorizedConnection.secretRef);
+            verified = await verifyAccountIdentity(client, signal);
+            if (verified.id !== accountId) {
               throw permanent(
                 "social_publication_account_mismatch",
                 "Mastodon credential no longer matches the connection's configured account",
@@ -674,7 +690,7 @@ async function recoverViaReconciliation(
   statusText: string,
   publishAt: Date,
 ) {
-  const target = normalizeStatusText(statusText);
+  const target = normalizePlainStatusText(statusText);
   // Deliberately does not reuse the caller's execution signal: if postStatus
   // failed ambiguously because the overall execution timeout was already
   // firing, that signal may already be aborted, and reconciliation would
