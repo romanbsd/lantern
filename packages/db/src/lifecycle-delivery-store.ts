@@ -140,6 +140,10 @@ export interface LifecycleDeliveryStore {
   recordRevision(
     input: RecordLifecycleJourneyRevisionInput,
   ): Promise<LifecycleJourneyRevision>;
+  recordRevisionInTransaction(
+    transaction: Sql,
+    input: RecordLifecycleJourneyRevisionInput,
+  ): Promise<LifecycleJourneyRevision>;
   getRevision(
     applicationId: string,
     revisionId: string,
@@ -172,60 +176,14 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
   async recordRevision(
     input: RecordLifecycleJourneyRevisionInput,
   ): Promise<LifecycleJourneyRevision> {
-    const id = input.id ?? randomUUID();
-    const journey = LifecycleJourneyDraftSchema.parse(input.journey);
-    const inserted = await this.sql<RevisionRow[]>`
-      INSERT INTO lifecycle_journey_revisions (
-        application_id, id, connection_id, journey_key, revision,
-        selection_policy_sha256, audience_evidence_id, journey, request_id,
-        request_sha256, created_by
-      ) VALUES (
-        ${input.applicationId}, ${id}, ${input.connectionId},
-        ${input.journeyKey}, ${input.revision},
-        ${input.selectionPolicySha256}, ${input.audienceEvidenceId},
-        ${this.sql.json(journey)}, ${input.requestId},
-        ${input.requestSha256}, ${input.createdBy}
-      )
-      ON CONFLICT DO NOTHING
-      RETURNING id, application_id, connection_id, journey_key, revision,
-                selection_policy_sha256, audience_evidence_id, journey,
-                request_id, request_sha256, created_by, created_at
-    `;
-    if (inserted[0]) return mapRevision(inserted[0]);
+    return recordRevisionWithSql(this.sql, input);
+  }
 
-    const existingByRevision = await this.sql<RevisionRow[]>`
-      SELECT id, application_id, connection_id, journey_key, revision,
-             selection_policy_sha256, audience_evidence_id, journey,
-             request_id, request_sha256, created_by, created_at
-        FROM lifecycle_journey_revisions
-       WHERE application_id = ${input.applicationId}
-         AND connection_id = ${input.connectionId}
-         AND journey_key = ${input.journeyKey}
-         AND revision = ${input.revision}
-    `;
-    const existing =
-      existingByRevision[0] ??
-      (
-        await this.sql<RevisionRow[]>`
-          SELECT id, application_id, connection_id, journey_key, revision,
-                 selection_policy_sha256, audience_evidence_id, journey,
-                 request_id, request_sha256, created_by, created_at
-            FROM lifecycle_journey_revisions
-           WHERE application_id = ${input.applicationId}
-             AND request_id = ${input.requestId}
-        `
-      )[0];
-    if (!existing) {
-      throw new LifecycleDeliveryRevisionConflictError(
-        "Lifecycle journey revision conflicted without a resolvable existing row",
-      );
-    }
-    if (existing.request_sha256 !== input.requestSha256) {
-      throw new LifecycleDeliveryRevisionConflictError(
-        "Lifecycle journey revision already exists with different content",
-      );
-    }
-    return mapRevision(existing);
+  async recordRevisionInTransaction(
+    transaction: Sql,
+    input: RecordLifecycleJourneyRevisionInput,
+  ): Promise<LifecycleJourneyRevision> {
+    return recordRevisionWithSql(transaction, input);
   }
 
   async getRevision(
@@ -407,6 +365,66 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
          AND command_kind = ${input.commandKind}
     `;
   }
+}
+
+export async function recordRevisionWithSql(
+  sql: Sql,
+  input: RecordLifecycleJourneyRevisionInput,
+): Promise<LifecycleJourneyRevision> {
+  const id = input.id ?? randomUUID();
+  const journey = LifecycleJourneyDraftSchema.parse(input.journey);
+  const inserted = await sql<RevisionRow[]>`
+      INSERT INTO lifecycle_journey_revisions (
+        application_id, id, connection_id, journey_key, revision,
+        selection_policy_sha256, audience_evidence_id, journey, request_id,
+        request_sha256, created_by
+      ) VALUES (
+        ${input.applicationId}, ${id}, ${input.connectionId},
+        ${input.journeyKey}, ${input.revision},
+        ${input.selectionPolicySha256}, ${input.audienceEvidenceId},
+        ${sql.json(journey)}, ${input.requestId},
+        ${input.requestSha256}, ${input.createdBy}
+      )
+      ON CONFLICT DO NOTHING
+      RETURNING id, application_id, connection_id, journey_key, revision,
+                selection_policy_sha256, audience_evidence_id, journey,
+                request_id, request_sha256, created_by, created_at
+    `;
+  if (inserted[0]) return mapRevision(inserted[0]);
+
+  const existingByRevision = await sql<RevisionRow[]>`
+      SELECT id, application_id, connection_id, journey_key, revision,
+             selection_policy_sha256, audience_evidence_id, journey,
+             request_id, request_sha256, created_by, created_at
+        FROM lifecycle_journey_revisions
+       WHERE application_id = ${input.applicationId}
+         AND connection_id = ${input.connectionId}
+         AND journey_key = ${input.journeyKey}
+         AND revision = ${input.revision}
+    `;
+  const existing =
+    existingByRevision[0] ??
+    (
+      await sql<RevisionRow[]>`
+          SELECT id, application_id, connection_id, journey_key, revision,
+                 selection_policy_sha256, audience_evidence_id, journey,
+                 request_id, request_sha256, created_by, created_at
+            FROM lifecycle_journey_revisions
+           WHERE application_id = ${input.applicationId}
+             AND request_id = ${input.requestId}
+        `
+    )[0];
+  if (!existing) {
+    throw new LifecycleDeliveryRevisionConflictError(
+      "Lifecycle journey revision conflicted without a resolvable existing row",
+    );
+  }
+  if (existing.request_sha256 !== input.requestSha256) {
+    throw new LifecycleDeliveryRevisionConflictError(
+      "Lifecycle journey revision already exists with different content",
+    );
+  }
+  return mapRevision(existing);
 }
 
 function mapRevision(row: RevisionRow): LifecycleJourneyRevision {

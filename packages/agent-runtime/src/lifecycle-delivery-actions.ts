@@ -667,6 +667,18 @@ async function requireApprovedAudience(
   }
   if (request.command.kind === "schedule_cohort") {
     const scheduledAtMs = Date.parse(request.command.scheduledAt);
+    // The approved snapshot must still be within the frequency-cap window at
+    // the time the cohort actually sends, not just at execution time.
+    if (
+      Number.isFinite(scheduledAtMs) &&
+      Number.isFinite(observedAtMs) &&
+      scheduledAtMs - observedAtMs > staleWindowMs
+    ) {
+      throw permanent(
+        "stale_lifecycle_delivery_audience",
+        "Approved audience snapshot expires before the scheduled send",
+      );
+    }
     if (
       Number.isFinite(scheduledAtMs) &&
       Number.isFinite(evaluatedAtMs) &&

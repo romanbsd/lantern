@@ -179,6 +179,26 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     });
   });
 
+  it("treats an unparseable write response as an ambiguous outcome", async () => {
+    const { fetch } = fakeFetch((call) =>
+      call.method === "GET"
+        ? jsonResponse({ error: "not found" }, 404)
+        : jsonResponse({}, 201),
+    );
+    await expect(
+      new DittofeedLifecycleDeliveryClient(1_000, fetch).createJourney({
+        request: actionRequest(),
+        credential,
+        idempotencyKey: "idem-1",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({
+      kind: "invalid_response",
+      retryable: false,
+      outcomeUnknown: true,
+    });
+  });
+
   it("retries a rate limit but reconciles an ambiguous write failure", async () => {
     const rateLimited = fakeFetch((call) =>
       call.url.includes("/by-external-id/")
