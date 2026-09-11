@@ -66,6 +66,9 @@ export type StoreListingProposalId = z.infer<
 export const ReleaseArtifactIdSchema = z.uuid().brand<"ReleaseArtifactId">();
 export type ReleaseArtifactId = z.infer<typeof ReleaseArtifactIdSchema>;
 
+export const ReleaseTrainIdSchema = z.uuid().brand<"ReleaseTrainId">();
+export type ReleaseTrainId = z.infer<typeof ReleaseTrainIdSchema>;
+
 export const IntegrationConnectionIdSchema = z
   .uuid()
   .brand<"IntegrationConnectionId">();

@@ -45,6 +45,9 @@ import {
   BilledToolCallStateError,
   ReleaseArtifactConflictError,
   ReleaseArtifactNotFoundError,
+  ReleaseTrainConflictError,
+  ReleaseTrainNotFoundError,
+  ReleaseTrainPolicyError,
   SocialExportConflictError,
   SocialConstraintPackNotFoundError,
   SocialExportNotFoundError,
@@ -152,6 +155,7 @@ export function classifyHttpError(
     error instanceof ProductFeedbackNotFoundError ||
     error instanceof BilledToolCallNotFoundError ||
     error instanceof ReleaseArtifactNotFoundError ||
+    error instanceof ReleaseTrainNotFoundError ||
     error instanceof SocialExportNotFoundError
   ) {
     return knownError(
@@ -194,6 +198,7 @@ export function classifyHttpError(
     error instanceof BilledToolCostOverrunError ||
     error instanceof BilledToolPolicyError ||
     error instanceof ReleaseArtifactConflictError ||
+    error instanceof ReleaseTrainConflictError ||
     error instanceof SocialExportConflictError ||
     error instanceof SocialConstraintPackNotFoundError ||
     error instanceof EvidenceIdempotencyConflictError
@@ -211,6 +216,19 @@ export function classifyHttpError(
       eventType: "http.request.invalid",
       logMessage: "Evidence content exceeded the maximum stored size",
       body: { error: error.name, message: error.message },
+    };
+  }
+  if (error instanceof ReleaseTrainPolicyError) {
+    return {
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      logMessage: "HTTP request was rejected by release train policy",
+      body: {
+        error: error.name,
+        code: error.code,
+        message: error.message,
+        issues: error.issues,
+      },
     };
   }
   if (error instanceof SocialExportValidationError) {

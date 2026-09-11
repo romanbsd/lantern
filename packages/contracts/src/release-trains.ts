@@ -1,0 +1,523 @@
+import { z } from "zod";
+import { IsoDateTimeSchema } from "./common.js";
+import {
+  ApplicationIdSchema,
+  CampaignIdSchema,
+  EvidenceIdSchema,
+  IdempotencyKeySchema,
+  ReleaseArtifactIdSchema,
+  ReleaseTrainIdSchema,
+  ObservationIdSchema,
+} from "./identifiers.js";
+import { ReleasePlatformSchema } from "./release-artifacts.js";
+
+const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+const TokenSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9._:-]+$/);
+
+export const RELEASE_TRAIN_SCHEMA_VERSION = "1.0.0" as const;
+export const RELEASE_TRAIN_EVALUATOR_VERSION = "1.0.0" as const;
+
+/**
+ * Provider-neutral rollout states. The transition graph is intentionally
+ * small: every edge is either an operator command or a deterministic reaction
+ * to an observation, and nothing mutates a provider from inside this model.
+ */
+export const ReleaseTrainStateSchema = z.enum([
+  "draft",
+  "eligible",
+  "rolling_out",
+  "paused",
+  "completed",
+  "rolling_back",
+  "rolled_back",
+  "cancelled",
+]);
+export type ReleaseTrainState = z.infer<typeof ReleaseTrainStateSchema>;
+
+export const RELEASE_TRAIN_TERMINAL_STATES = Object.freeze([
+  "completed",
+  "rolled_back",
+  "cancelled",
+] as const satisfies readonly ReleaseTrainState[]);
+
+export const ReleaseTrainCommandActionSchema = z.enum([
+  "mark_eligible",
+  "start_rollout",
+  "pause",
+  "resume",
+  "complete",
+  "start_rollback",
+  "finish_rollback",
+  "cancel",
+]);
+export type ReleaseTrainCommandAction = z.infer<
+  typeof ReleaseTrainCommandActionSchema
+>;
+
+/** `observe` records a deterministic reaction to a submitted observation. */
+export const ReleaseTrainTransitionActionSchema = z.enum([
+  ...ReleaseTrainCommandActionSchema.options,
+  "observe",
+]);
+export type ReleaseTrainTransitionAction = z.infer<
+  typeof ReleaseTrainTransitionActionSchema
+>;
+
+export const ReleaseTrainPauseReasonSchema = z.enum([
+  "operator_request",
+  "guardrail_breach",
+  "guardrail_unconfirmed",
+  "provider_state_ambiguous",
+  "provider_state_rejected",
+]);
+export type ReleaseTrainPauseReason = z.infer<
+  typeof ReleaseTrainPauseReasonSchema
+>;
+
+export const ReleaseTrainProviderStateSchema = z.enum([
+  "not_applied",
+  "applying",
+  "applied",
+  "reconciled",
+  "ambiguous",
+  "rejected",
+  "unknown",
+]);
+export type ReleaseTrainProviderState = z.infer<
+  typeof ReleaseTrainProviderStateSchema
+>;
+
+export const ReleaseTrainGuardrailComparisonSchema = z.enum([
+  "at_least",
+  "at_most",
+]);
+export type ReleaseTrainGuardrailComparison = z.infer<
+  typeof ReleaseTrainGuardrailComparisonSchema
+>;
+
+export const ReleaseTrainGuardrailSchema = z
+  .object({
+    metricKey: TokenSchema,
+    /** `at_least` breaches below the threshold; `at_most` breaches above it. */
+    comparison: ReleaseTrainGuardrailComparisonSchema,
+    threshold: z.number(),
+  })
+  .strict();
+export type ReleaseTrainGuardrail = z.infer<typeof ReleaseTrainGuardrailSchema>;
+
+export const ReleaseTrainRolloutStageSchema = z
+  .object({
+    stageKey: TokenSchema,
+    track: z.string().trim().min(1).max(200),
+    rolloutPercentage: z.number().int().min(1).max(100),
+  })
+  .strict();
+export type ReleaseTrainRolloutStage = z.infer<
+  typeof ReleaseTrainRolloutStageSchema
+>;
+
+export const ReleaseTrainOwnerSchema = z
+  .object({
+    kind: z.enum(["human", "agent"]),
+    id: z.string().trim().min(1).max(300),
+  })
+  .strict();
+export type ReleaseTrainOwner = z.infer<typeof ReleaseTrainOwnerSchema>;
+
+export const ReleaseTrainGateReferenceSchema = z
+  .object({
+    evidenceId: EvidenceIdSchema,
+    decisionSha256: Sha256Schema,
+    maxAgeSeconds: z.number().int().positive().max(31_536_000),
+  })
+  .strict();
+export type ReleaseTrainGateReference = z.infer<
+  typeof ReleaseTrainGateReferenceSchema
+>;
+
+export const ReleaseTrainRollbackCriteriaSchema = z
+  .object({
+    requiresApproval: z.boolean(),
+    /**
+     * Provider states that prove the remote release track was reverted. A
+     * rollback cannot finish until a fresh observation reports one of these.
+     */
+    reconciledProviderStates: z
+      .array(ReleaseTrainProviderStateSchema)
+      .min(1)
+      .max(3),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (
+      new Set(value.reconciledProviderStates).size !==
+      value.reconciledProviderStates.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["reconciledProviderStates"],
+        message: "reconciledProviderStates must be unique",
+      });
+    }
+    if (
+      value.reconciledProviderStates.some(
+        (state) => state !== "reconciled" && state !== "not_applied",
+      )
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["reconciledProviderStates"],
+        message: "Only reconciled or not_applied prove a completed rollback",
+      });
+    }
+  });
+export type ReleaseTrainRollbackCriteria = z.infer<
+  typeof ReleaseTrainRollbackCriteriaSchema
+>;
+
+/** Immutable train intent captured once and never rewritten. */
+export const ReleaseTrainIntentSchema = z
+  .object({
+    applicationId: ApplicationIdSchema,
+    campaignId: CampaignIdSchema,
+    artifactId: ReleaseArtifactIdSchema,
+    artifactRevision: z.number().int().positive(),
+    artifactSha256: Sha256Schema,
+    platform: ReleasePlatformSchema,
+    owner: ReleaseTrainOwnerSchema,
+    gate: ReleaseTrainGateReferenceSchema,
+    /**
+     * Approved external action that authorizes the provider mutation. The
+     * train only records intent; the existing external-action adapter applies
+     * and reconciles it.
+     */
+    externalActionId: z.uuid(),
+    rolloutStages: z.array(ReleaseTrainRolloutStageSchema).min(1).max(10),
+    guardrails: z.array(ReleaseTrainGuardrailSchema).min(1).max(20),
+    rollback: ReleaseTrainRollbackCriteriaSchema,
+    observationMaxAgeSeconds: z.number().int().positive().max(86_400),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    const stageKeys = value.rolloutStages.map((stage) => stage.stageKey);
+    if (new Set(stageKeys).size !== stageKeys.length) {
+      context.addIssue({
+        code: "custom",
+        path: ["rolloutStages"],
+        message: "Rollout stage keys must be unique",
+      });
+    }
+    for (let index = 1; index < value.rolloutStages.length; index += 1) {
+      const previous = value.rolloutStages[index - 1];
+      const current = value.rolloutStages[index];
+      if (
+        previous &&
+        current &&
+        current.rolloutPercentage < previous.rolloutPercentage
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["rolloutStages", index, "rolloutPercentage"],
+          message: "Rollout percentages must not decrease across stages",
+        });
+      }
+    }
+    const metricKeys = value.guardrails.map((guardrail) => guardrail.metricKey);
+    if (new Set(metricKeys).size !== metricKeys.length) {
+      context.addIssue({
+        code: "custom",
+        path: ["guardrails"],
+        message: "Guardrail metric keys must be unique",
+      });
+    }
+  });
+export type ReleaseTrainIntent = z.infer<typeof ReleaseTrainIntentSchema>;
+
+export const CreateReleaseTrainRequestSchema = z
+  .object({
+    requestId: IdempotencyKeySchema,
+    campaignId: CampaignIdSchema,
+    artifactId: ReleaseArtifactIdSchema,
+    owner: ReleaseTrainOwnerSchema,
+    gate: ReleaseTrainGateReferenceSchema,
+    externalActionId: z.uuid(),
+    rolloutStages: z.array(ReleaseTrainRolloutStageSchema).min(1).max(10),
+    guardrails: z.array(ReleaseTrainGuardrailSchema).min(1).max(20),
+    rollback: ReleaseTrainRollbackCriteriaSchema,
+    observationMaxAgeSeconds: z.number().int().positive().max(86_400),
+  })
+  .strict();
+export type CreateReleaseTrainRequest = z.infer<
+  typeof CreateReleaseTrainRequestSchema
+>;
+
+export const ReleaseTrainTransitionSchema = z
+  .object({
+    sequence: z.number().int().positive(),
+    fromState: ReleaseTrainStateSchema,
+    toState: ReleaseTrainStateSchema,
+    action: ReleaseTrainTransitionActionSchema,
+    reason: z.string().trim().min(1).max(500).nullable(),
+    pauseReason: ReleaseTrainPauseReasonSchema.nullable(),
+    stageIndex: z.number().int().nonnegative(),
+    actorId: z.string().trim().min(1).max(300),
+    requestId: z.string().trim().min(1).max(200),
+    occurredAt: IsoDateTimeSchema,
+  })
+  .strict();
+export type ReleaseTrainTransition = z.infer<
+  typeof ReleaseTrainTransitionSchema
+>;
+
+export const ReleaseTrainMetricSampleSchema = z
+  .object({
+    metricKey: TokenSchema,
+    value: z.number(),
+  })
+  .strict();
+export type ReleaseTrainMetricSample = z.infer<
+  typeof ReleaseTrainMetricSampleSchema
+>;
+
+export const ReleaseTrainObservationSourceSchema = z
+  .object({
+    kind: z.enum(["operator", "provider", "external_action"]),
+    reference: z.string().trim().min(1).max(300),
+    externalActionId: z.uuid().nullable(),
+  })
+  .strict();
+export type ReleaseTrainObservationSource = z.infer<
+  typeof ReleaseTrainObservationSourceSchema
+>;
+
+/** Metric keys identify a sample within one observation, so they repeat-free. */
+const ReleaseTrainObservationFieldsSchema = z
+  .object({
+    observationId: ObservationIdSchema,
+    observedAt: IsoDateTimeSchema,
+    stageKey: z.string().trim().min(1).max(200),
+    source: ReleaseTrainObservationSourceSchema,
+    providerState: ReleaseTrainProviderStateSchema,
+    providerReference: z.string().trim().min(1).max(500).nullable(),
+    metrics: z.array(ReleaseTrainMetricSampleSchema).max(50),
+  })
+  .strict();
+
+function refineUniqueObservationMetrics(
+  value: { metrics: readonly { metricKey: string }[] },
+  context: z.RefinementCtx,
+): void {
+  const metricKeys = value.metrics.map((sample) => sample.metricKey);
+  if (new Set(metricKeys).size !== metricKeys.length) {
+    context.addIssue({
+      code: "custom",
+      path: ["metrics"],
+      message: "Metric keys must be unique per observation",
+    });
+  }
+}
+
+export const ReleaseTrainObservationRequestSchema =
+  ReleaseTrainObservationFieldsSchema.extend({
+    requestId: IdempotencyKeySchema,
+    expectedRevision: z.number().int().positive(),
+  })
+    .strict()
+    .superRefine(refineUniqueObservationMetrics);
+export type ReleaseTrainObservationRequest = z.infer<
+  typeof ReleaseTrainObservationRequestSchema
+>;
+
+export const ReleaseTrainGuardrailBreachSchema = z
+  .object({
+    metricKey: TokenSchema,
+    comparison: ReleaseTrainGuardrailComparisonSchema,
+    threshold: z.number(),
+    observedValue: z.number(),
+  })
+  .strict();
+export type ReleaseTrainGuardrailBreach = z.infer<
+  typeof ReleaseTrainGuardrailBreachSchema
+>;
+
+/**
+ * Deterministic reaction to one observation. A stale observation is preserved
+ * but never drives a state change.
+ */
+export const ReleaseTrainObservationAssessmentSchema = z
+  .object({
+    usable: z.boolean(),
+    stale: z.boolean(),
+    stageKey: z.string().trim().min(1).max(200),
+    stageIndex: z.number().int().nonnegative().nullable(),
+    providerState: ReleaseTrainProviderStateSchema,
+    breaches: z.array(ReleaseTrainGuardrailBreachSchema),
+    unconfirmedMetrics: z.array(TokenSchema),
+    pauseRequired: z.boolean(),
+    pauseReason: ReleaseTrainPauseReasonSchema.nullable(),
+    advancesStage: z.boolean(),
+  })
+  .strict();
+export type ReleaseTrainObservationAssessment = z.infer<
+  typeof ReleaseTrainObservationAssessmentSchema
+>;
+
+export const ReleaseTrainObservationSchema =
+  ReleaseTrainObservationFieldsSchema.extend({
+    assessment: ReleaseTrainObservationAssessmentSchema,
+    actorId: z.string().trim().min(1).max(300),
+    createdAt: IsoDateTimeSchema,
+  }).strict();
+export type ReleaseTrainObservation = z.infer<
+  typeof ReleaseTrainObservationSchema
+>;
+
+export const ReleaseTrainSchema = z
+  .object({
+    id: ReleaseTrainIdSchema,
+    applicationId: ApplicationIdSchema,
+    state: ReleaseTrainStateSchema,
+    revision: z.number().int().positive(),
+    stageIndex: z.number().int().nonnegative(),
+    intent: ReleaseTrainIntentSchema,
+    pauseReason: ReleaseTrainPauseReasonSchema.nullable(),
+    rollbackReason: z.string().trim().min(1).max(500).nullable(),
+    lastObservationAt: IsoDateTimeSchema.nullable(),
+    createdBy: z.string().trim().min(1).max(300),
+    createdAt: IsoDateTimeSchema,
+    updatedAt: IsoDateTimeSchema,
+  })
+  .strict();
+export type ReleaseTrain = z.infer<typeof ReleaseTrainSchema>;
+
+export const ReleaseTrainDetailSchema = z
+  .object({
+    train: ReleaseTrainSchema,
+    transitions: z.array(ReleaseTrainTransitionSchema),
+    observations: z.array(ReleaseTrainObservationSchema),
+  })
+  .strict();
+export type ReleaseTrainDetail = z.infer<typeof ReleaseTrainDetailSchema>;
+
+export const ReleaseTrainIssueCodeSchema = z.enum([
+  // Intent resolution and eligibility.
+  "artifact_missing",
+  "artifact_not_verified",
+  "artifact_revision_changed",
+  "artifact_checksum_changed",
+  "artifact_campaign_mismatch",
+  "artifact_platform_mismatch",
+  "gate_evidence_missing",
+  "gate_evidence_not_passed",
+  "gate_evidence_digest_mismatch",
+  "gate_evidence_stale",
+  "gate_evidence_expired",
+  "gate_commit_mismatch",
+  "external_action_missing",
+  "external_action_not_approved",
+  // Command preconditions.
+  "transition_illegal",
+  "eligibility_lost",
+  "kill_switch_engaged",
+  "rollback_approval_missing",
+  "rollback_approval_not_approved",
+  "resume_guardrail_breach_unresolved",
+  "resume_provider_state_ambiguous",
+  "resume_provider_state_rejected",
+  "observation_stale",
+  "observation_stage_unknown",
+  "reconciliation_missing",
+  "reconciliation_stale",
+  "reconciliation_stage_mismatch",
+  "reconciliation_provider_state",
+]);
+export type ReleaseTrainIssueCode = z.infer<typeof ReleaseTrainIssueCodeSchema>;
+
+export const ReleaseTrainIssueSchema = z
+  .object({
+    code: ReleaseTrainIssueCodeSchema,
+    message: z.string().trim().min(1).max(500),
+  })
+  .strict();
+export type ReleaseTrainIssue = z.infer<typeof ReleaseTrainIssueSchema>;
+
+export const ReleaseTrainEligibilitySchema = z
+  .object({
+    eligible: z.boolean(),
+    issues: z.array(ReleaseTrainIssueSchema),
+    evaluatedAt: IsoDateTimeSchema,
+  })
+  .strict();
+export type ReleaseTrainEligibility = z.infer<
+  typeof ReleaseTrainEligibilitySchema
+>;
+
+const ReleaseTrainCommandBaseSchema = z
+  .object({
+    requestId: IdempotencyKeySchema,
+    expectedRevision: z.number().int().positive(),
+  })
+  .strict();
+
+export const ReleaseTrainCommandRequestSchema = z.discriminatedUnion("action", [
+  ReleaseTrainCommandBaseSchema.extend({
+    action: z.literal("mark_eligible"),
+  }).strict(),
+  ReleaseTrainCommandBaseSchema.extend({
+    action: z.literal("start_rollout"),
+  }).strict(),
+  ReleaseTrainCommandBaseSchema.extend({
+    action: z.literal("pause"),
+    reason: z.string().trim().min(1).max(500),
+  }).strict(),
+  ReleaseTrainCommandBaseSchema.extend({
+    action: z.literal("resume"),
+    reason: z.string().trim().min(1).max(500),
+  }).strict(),
+  ReleaseTrainCommandBaseSchema.extend({
+    action: z.literal("complete"),
+  }).strict(),
+  ReleaseTrainCommandBaseSchema.extend({
+    action: z.literal("start_rollback"),
+    reason: z.string().trim().min(1).max(500),
+    externalActionId: z.uuid().nullable().default(null),
+  }).strict(),
+  ReleaseTrainCommandBaseSchema.extend({
+    action: z.literal("finish_rollback"),
+  }).strict(),
+  ReleaseTrainCommandBaseSchema.extend({
+    action: z.literal("cancel"),
+    reason: z.string().trim().min(1).max(500),
+  }).strict(),
+]);
+export type ReleaseTrainCommandRequest = z.infer<
+  typeof ReleaseTrainCommandRequestSchema
+>;
+
+export const ReleaseTrainCommandResultSchema = z
+  .object({
+    train: ReleaseTrainSchema,
+    eligibility: ReleaseTrainEligibilitySchema.nullable(),
+    replayed: z.boolean(),
+  })
+  .strict();
+export type ReleaseTrainCommandResult = z.infer<
+  typeof ReleaseTrainCommandResultSchema
+>;
+
+export const ReleaseTrainObservationResultSchema = z
+  .object({
+    train: ReleaseTrainSchema,
+    assessment: ReleaseTrainObservationAssessmentSchema,
+    issues: z.array(ReleaseTrainIssueSchema),
+    replayed: z.boolean(),
+  })
+  .strict();
+export type ReleaseTrainObservationResult = z.infer<
+  typeof ReleaseTrainObservationResultSchema
+>;

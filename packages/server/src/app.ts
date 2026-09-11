@@ -40,6 +40,7 @@ import {
   PostgresStoreListingStore,
   PostgresProductFeedbackStore,
   PostgresReleaseArtifactStore,
+  PostgresReleaseTrainStore,
   PostgresSocialExportStore,
   PostgresEveRunBindingStore,
   PostgresEvidenceStore,
@@ -59,6 +60,7 @@ import {
   type StoreListingStore,
   type ProductFeedbackStore,
   type ReleaseArtifactStore,
+  type ReleaseTrainStore,
   type SocialExportStore,
 } from "@lantern/db";
 import {
@@ -116,6 +118,7 @@ import { createContentDraftsRouter } from "./routes/content-drafts.js";
 import { createCreativeVariantsRouter } from "./routes/creative-variants.js";
 import { createStoreListingsRouter } from "./routes/store-listings.js";
 import { createReleaseArtifactsRouter } from "./routes/release-artifacts.js";
+import { createReleaseTrainsRouter } from "./routes/release-trains.js";
 import { createDeliveryGatesRouter } from "./routes/delivery-gates.js";
 import {
   createCampaignSocialExportsRouter,
@@ -167,6 +170,7 @@ export function createApp(options: {
   storeListingStore?: StoreListingStore;
   productFeedbackStore?: ProductFeedbackStore;
   releaseArtifactStore?: ReleaseArtifactStore;
+  releaseTrainStore?: ReleaseTrainStore;
   socialExportStore?: SocialExportStore;
   trustedOrigins: readonly string[];
   eveFleetStore?: EveFleetStore;
@@ -241,6 +245,9 @@ export function createApp(options: {
   const releaseArtifactStore =
     options.releaseArtifactStore ??
     new PostgresReleaseArtifactStore(options.database.sql);
+  const releaseTrainStore =
+    options.releaseTrainStore ??
+    new PostgresReleaseTrainStore(options.database.sql);
   const socialExportStore =
     options.socialExportStore ??
     new PostgresSocialExportStore(options.database.sql);
@@ -337,6 +344,7 @@ export function createApp(options: {
     evidence,
     evidence,
     supportEventStore,
+    releaseTrainStore,
   );
 
   if (options.payloadCommandSecrets?.length) {
@@ -525,6 +533,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/delivery-gate-evaluations",
     createDeliveryGatesRouter(commands),
+  );
+  app.use(
+    "/api/applications/:applicationId/release-trains",
+    createReleaseTrainsRouter(commands),
   );
   app.use(
     "/api/applications/:applicationId/external-actions",

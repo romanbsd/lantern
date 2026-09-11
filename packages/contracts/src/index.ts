@@ -26,6 +26,7 @@ export * from "./publishing.js";
 export * from "./product-feedback.js";
 export * from "./release-artifacts.js";
 export * from "./release-readiness.js";
+export * from "./release-trains.js";
 export * from "./search-console.js";
 export * from "./schedules.js";
 export * from "./social-exports.js";

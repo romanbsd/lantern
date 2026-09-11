@@ -174,6 +174,20 @@ import {
   type DeliveryGateBaseline,
   type DeliveryGateEvaluationRequest,
   type DeliveryGateEvaluationResult,
+  CreateReleaseTrainRequestSchema,
+  ReleaseTrainCommandRequestSchema,
+  ReleaseTrainEligibilitySchema,
+  ReleaseTrainIdSchema,
+  ReleaseTrainObservationRequestSchema,
+  type CreateReleaseTrainRequest,
+  type ReleaseTrain,
+  type ReleaseTrainCommandRequest,
+  type ReleaseTrainCommandResult,
+  type ReleaseTrainDetail,
+  type ReleaseTrainEligibility,
+  type ReleaseTrainIssue,
+  type ReleaseTrainObservationRequest,
+  type ReleaseTrainObservationResult,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -201,6 +215,9 @@ import {
   type SocialExportStore,
   deriveIdempotentEvidenceId,
   EvidenceIdempotencyConflictError,
+  ReleaseTrainNotFoundError,
+  ReleaseTrainPolicyError,
+  type ReleaseTrainStore,
   type PostgresEvidenceStore,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
@@ -215,11 +232,18 @@ import {
   buildDeliveryGateEvidenceContent,
   buildLifecycleAudienceDryRunEvidenceContent,
   canonicalJson,
+  assessReleaseTrainObservation,
   evaluateDeliveryGate,
   evaluateLifecycleDryRun,
   evaluateReleaseCampaignReadiness,
+  evaluateReleaseTrainEligibility,
+  evaluateReleaseTrainReconciliation,
+  evaluateReleaseTrainResume,
   finalizeLifecycleDryRunDecision,
+  isReleaseTrainObservationFresh,
+  releaseTrainActionAllowed,
   validateScheduleInput,
+  type ReleaseTrainEligibilityGate,
 } from "@lantern/core";
 import {
   contentEvidenceCitations,
@@ -306,6 +330,7 @@ export class OperatorCommandService {
       "record" | "get"
     >,
     private readonly supportEvents?: SupportEventStore,
+    private readonly releaseTrains?: ReleaseTrainStore,
   ) {}
 
   async execute(
@@ -3686,10 +3711,519 @@ export class OperatorCommandService {
       findingFingerprints: parsed.data.findingFingerprints,
     };
   }
+
+  async createReleaseTrain(
+    rawApplicationId: string,
+    rawRequest: CreateReleaseTrainRequest,
+    actorId: string,
+  ): Promise<ReleaseTrainCommandResult> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    await this.requireApplication(applicationId);
+    const request = CreateReleaseTrainRequestSchema.parse(rawRequest);
+    const result = await this.releaseTrainStore().create(
+      applicationId,
+      request,
+      actorId,
+    );
+    await this.audit({
+      eventType: "release.train.created",
+      message: "Release train was created",
+      companyId: await this.applications.companyId(applicationId),
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        requestId: request.requestId,
+        trainId: result.train.id,
+        artifactId: result.train.intent.artifactId,
+        campaignId: request.campaignId,
+        gateEvidenceId: request.gate.evidenceId,
+        externalActionId: request.externalActionId,
+        replayed: result.replayed,
+      },
+    });
+    return result;
+  }
+
+  async listReleaseTrains(
+    rawApplicationId: string,
+  ): Promise<readonly ReleaseTrain[]> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    await this.requireApplication(applicationId);
+    return this.releaseTrainStore().list(applicationId);
+  }
+
+  async getReleaseTrain(
+    rawApplicationId: string,
+    rawTrainId: string,
+  ): Promise<ReleaseTrainDetail | null> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    await this.requireApplication(applicationId);
+    const trainId = ReleaseTrainIdSchema.parse(rawTrainId);
+    return this.releaseTrainStore().detail(applicationId, trainId);
+  }
+
+  async commandReleaseTrain(
+    rawApplicationId: string,
+    rawTrainId: string,
+    rawCommand: ReleaseTrainCommandRequest,
+    actorId: string,
+  ): Promise<ReleaseTrainCommandResult> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const trainId = ReleaseTrainIdSchema.parse(rawTrainId);
+    const command = ReleaseTrainCommandRequestSchema.parse(rawCommand);
+    const application = await this.requireApplication(applicationId);
+    const store = this.releaseTrainStore();
+    const detail = await store.detail(applicationId, trainId);
+    if (!detail) {
+      throw new ReleaseTrainNotFoundError("Release train was not found");
+    }
+    const train = detail.train;
+    if (!releaseTrainActionAllowed(train.state, command.action)) {
+      throw new ReleaseTrainPolicyError(
+        "transition_illegal",
+        `Release train cannot ${command.action} from ${train.state}`,
+      );
+    }
+    const requestSha256 = canonicalSha256({
+      applicationId,
+      trainId,
+      ...command,
+    });
+    const now = new Date().toISOString();
+    const result = await this.dispatchReleaseTrainCommand({
+      application,
+      train,
+      detail,
+      command,
+      applicationId,
+      trainId,
+      requestSha256,
+      now,
+      actorId,
+    });
+    await this.audit({
+      eventType: `release.train.${command.action}`,
+      message: `Release train ${command.action} was recorded`,
+      companyId: await this.applications.companyId(applicationId),
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        requestId: command.requestId,
+        trainId,
+        state: result.train.state,
+        revision: result.train.revision,
+        replayed: result.replayed,
+      },
+    });
+    return result;
+  }
+
+  private async dispatchReleaseTrainCommand(input: {
+    application: OperatorApplication;
+    train: ReleaseTrain;
+    detail: ReleaseTrainDetail;
+    command: ReleaseTrainCommandRequest;
+    applicationId: string;
+    trainId: string;
+    requestSha256: string;
+    now: string;
+    actorId: string;
+  }): Promise<ReleaseTrainCommandResult> {
+    const { application, train, command, applicationId, trainId } = input;
+    const store = this.releaseTrainStore();
+    const base = {
+      applicationId,
+      trainId,
+      requestId: command.requestId,
+      expectedRevision: command.expectedRevision,
+      requestSha256: input.requestSha256,
+      stageIndex: train.stageIndex,
+      actorId: input.actorId,
+    } as const;
+
+    switch (command.action) {
+      case "mark_eligible": {
+        const eligibility = await this.evaluateReleaseTrainEligibility(
+          train,
+          input.now,
+        );
+        const toState = eligibility.eligible ? "eligible" : "draft";
+        return store.applyCommand({
+          ...base,
+          operation: "mark_eligible",
+          toState,
+          reason: null,
+          pauseReason: null,
+          eligibility,
+          recordTransition: toState !== train.state,
+        });
+      }
+      case "start_rollout": {
+        if (
+          application.status !== "active" ||
+          !application.controls.externalActionsEnabled ||
+          !application.controls.publishingEnabled
+        ) {
+          throw new ReleaseTrainPolicyError(
+            "kill_switch_engaged",
+            "Release rollout is disabled by the application kill switch",
+          );
+        }
+        const eligibility = await this.evaluateReleaseTrainEligibility(
+          train,
+          input.now,
+        );
+        if (!eligibility.eligible) {
+          throw new ReleaseTrainPolicyError(
+            "eligibility_lost",
+            "Release train is no longer eligible to roll out",
+            eligibility.issues,
+          );
+        }
+        return store.applyCommand({
+          ...base,
+          operation: "start_rollout",
+          toState: "rolling_out",
+          reason: null,
+          pauseReason: null,
+          eligibility,
+          recordTransition: true,
+        });
+      }
+      case "pause":
+        return store.applyCommand({
+          ...base,
+          operation: "pause",
+          toState: "paused",
+          reason: command.reason,
+          pauseReason: "operator_request",
+          eligibility: null,
+          recordTransition: true,
+        });
+      case "resume": {
+        const latest = input.detail.observations.at(-1) ?? null;
+        const evaluation = evaluateReleaseTrainResume({
+          pauseReason: train.pauseReason,
+          latestObservation: latest
+            ? {
+                observedAt: latest.observedAt,
+                providerState: latest.providerState,
+                stale: !isReleaseTrainObservationFresh(
+                  train.intent,
+                  latest.observedAt,
+                  input.now,
+                ),
+                breaches: latest.assessment.breaches,
+                unconfirmedMetrics: latest.assessment.unconfirmedMetrics,
+              }
+            : null,
+        });
+        if (!evaluation.allowed) {
+          throw new ReleaseTrainPolicyError(
+            evaluation.issues[0]?.code ?? "transition_illegal",
+            evaluation.issues[0]?.message ?? "Release train cannot resume",
+            evaluation.issues,
+          );
+        }
+        return store.applyCommand({
+          ...base,
+          operation: "resume",
+          toState: "rolling_out",
+          reason: command.reason,
+          pauseReason: null,
+          eligibility: null,
+          recordTransition: true,
+        });
+      }
+      case "complete": {
+        const evaluation = evaluateReleaseTrainReconciliation({
+          action: "complete",
+          intent: train.intent,
+          observations: input.detail.observations,
+          now: input.now,
+        });
+        if (!evaluation.reconciled) {
+          throw new ReleaseTrainPolicyError(
+            evaluation.issues[0]?.code ?? "reconciliation_missing",
+            evaluation.issues[0]?.message ??
+              "Release train target was not reconciled",
+            evaluation.issues,
+          );
+        }
+        return store.applyCommand({
+          ...base,
+          operation: "complete",
+          toState: "completed",
+          reason: null,
+          pauseReason: null,
+          stageIndex: train.intent.rolloutStages.length - 1,
+          eligibility: null,
+          recordTransition: true,
+        });
+      }
+      case "start_rollback": {
+        if (train.intent.rollback.requiresApproval) {
+          if (!command.externalActionId) {
+            throw new ReleaseTrainPolicyError(
+              "rollback_approval_missing",
+              "Rollback requires an approving external action",
+            );
+          }
+          const approval = (
+            await this.externalActions.list(applicationId)
+          ).find((action) => action.id === command.externalActionId);
+          if (!approval) {
+            throw new ReleaseTrainPolicyError(
+              "rollback_approval_missing",
+              "Approving external action was not found in this application",
+            );
+          }
+          if (approval.status !== "approved") {
+            throw new ReleaseTrainPolicyError(
+              "rollback_approval_not_approved",
+              `Approving external action is ${approval.status}`,
+            );
+          }
+        }
+        return store.applyCommand({
+          ...base,
+          operation: "start_rollback",
+          toState: "rolling_back",
+          reason: command.reason,
+          pauseReason: null,
+          eligibility: null,
+          recordTransition: true,
+        });
+      }
+      case "finish_rollback": {
+        const evaluation = evaluateReleaseTrainReconciliation({
+          action: "finish_rollback",
+          intent: train.intent,
+          observations: input.detail.observations,
+          now: input.now,
+        });
+        if (!evaluation.reconciled) {
+          throw new ReleaseTrainPolicyError(
+            evaluation.issues[0]?.code ?? "reconciliation_missing",
+            evaluation.issues[0]?.message ?? "Rollback was not reconciled",
+            evaluation.issues,
+          );
+        }
+        return store.applyCommand({
+          ...base,
+          operation: "finish_rollback",
+          toState: "rolled_back",
+          reason: null,
+          pauseReason: null,
+          eligibility: null,
+          recordTransition: true,
+        });
+      }
+      case "cancel":
+        return store.applyCommand({
+          ...base,
+          operation: "cancel",
+          toState: "cancelled",
+          reason: command.reason,
+          pauseReason: null,
+          eligibility: null,
+          recordTransition: true,
+        });
+    }
+  }
+
+  async recordReleaseTrainObservation(
+    rawApplicationId: string,
+    rawTrainId: string,
+    rawRequest: ReleaseTrainObservationRequest,
+    actorId: string,
+  ): Promise<ReleaseTrainObservationResult> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const trainId = ReleaseTrainIdSchema.parse(rawTrainId);
+    const request = ReleaseTrainObservationRequestSchema.parse(rawRequest);
+    await this.requireApplication(applicationId);
+    const store = this.releaseTrainStore();
+    const detail = await store.detail(applicationId, trainId);
+    if (!detail) {
+      throw new ReleaseTrainNotFoundError("Release train was not found");
+    }
+    const train = detail.train;
+    if (request.source.externalActionId) {
+      const known = (await this.externalActions.list(applicationId)).some(
+        (action) => action.id === request.source.externalActionId,
+      );
+      if (!known) {
+        throw new ReleaseTrainPolicyError(
+          "external_action_missing",
+          "Observation references an external action outside this application",
+        );
+      }
+    }
+    const now = new Date().toISOString();
+    const assessment = assessReleaseTrainObservation({
+      intent: train.intent,
+      currentStageIndex: train.stageIndex,
+      observation: {
+        stageKey: request.stageKey,
+        providerState: request.providerState,
+        metrics: request.metrics,
+      },
+      observedAt: request.observedAt,
+      now,
+    });
+    const issues: ReleaseTrainIssue[] = [];
+    if (assessment.stale) {
+      issues.push({
+        code: "observation_stale",
+        message: "Observation is older than the train allows",
+      });
+    }
+    if (assessment.stageIndex === null) {
+      issues.push({
+        code: "observation_stage_unknown",
+        message: "Observation stage does not match any rollout stage",
+      });
+    }
+
+    let toState = train.state;
+    let pauseReason = train.pauseReason;
+    let stageIndex = train.stageIndex;
+    let transition = false;
+    if (train.state === "rolling_out") {
+      if (assessment.pauseRequired) {
+        toState = "paused";
+        pauseReason = assessment.pauseReason;
+        transition = true;
+      } else if (assessment.advancesStage) {
+        stageIndex = train.stageIndex + 1;
+        transition = true;
+      }
+    }
+
+    const result = await store.recordObservation({
+      applicationId,
+      trainId,
+      requestId: request.requestId,
+      expectedRevision: request.expectedRevision,
+      requestSha256: canonicalSha256({ applicationId, trainId, ...request }),
+      observation: {
+        observationId: request.observationId,
+        observedAt: request.observedAt,
+        stageKey: request.stageKey,
+        source: request.source,
+        providerState: request.providerState,
+        providerReference: request.providerReference,
+        metrics: request.metrics,
+        assessment,
+      },
+      toState,
+      stageIndex,
+      pauseReason,
+      transition,
+      reason: transition
+        ? (assessment.pauseReason ?? "Rollout stage advanced")
+        : null,
+      issues,
+      actorId,
+    });
+    await this.audit({
+      eventType: "release.train.observation_recorded",
+      message: "Release train observation was recorded",
+      companyId: await this.applications.companyId(applicationId),
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        requestId: request.requestId,
+        trainId,
+        observationId: request.observationId,
+        state: result.train.state,
+        revision: result.train.revision,
+        revisionAtObservation: request.expectedRevision,
+        providerState: request.providerState,
+        pauseReason: result.train.pauseReason,
+        stale: assessment.stale,
+        replayed: result.replayed,
+      },
+    });
+    return result;
+  }
+
+  private async evaluateReleaseTrainEligibility(
+    train: ReleaseTrain,
+    now: string,
+  ): Promise<ReleaseTrainEligibility> {
+    if (!this.releaseArtifacts || !this.deliveryGateEvidence) {
+      throw new Error("Release train eligibility stores are not configured");
+    }
+    const { intent } = train;
+    const [artifact, gateEvidence, actions] = await Promise.all([
+      this.releaseArtifacts.get(intent.applicationId, intent.artifactId),
+      this.deliveryGateEvidence.get(
+        intent.applicationId,
+        intent.gate.evidenceId,
+      ),
+      this.externalActions.list(intent.applicationId),
+    ]);
+    const gate = releaseTrainGateReference(gateEvidence);
+    const action =
+      actions.find((candidate) => candidate.id === intent.externalActionId) ??
+      null;
+    const evaluation = evaluateReleaseTrainEligibility({
+      intent,
+      artifact: artifact
+        ? {
+            id: artifact.id,
+            applicationId: artifact.applicationId,
+            campaignId: artifact.campaignId,
+            platform: artifact.platform,
+            revision: artifact.revision,
+            sha256: artifact.sha256,
+            status: artifact.status,
+            ciCommitSha: artifact.ci.commitSha,
+          }
+        : null,
+      gate,
+      externalAction: action ? { id: action.id, status: action.status } : null,
+      now,
+    });
+    return ReleaseTrainEligibilitySchema.parse({
+      ...evaluation,
+      evaluatedAt: now,
+    });
+  }
+
+  private releaseTrainStore(): ReleaseTrainStore {
+    if (!this.releaseTrains) {
+      throw new Error("Release train store is not configured");
+    }
+    return this.releaseTrains;
+  }
 }
 
 function missingApplication(applicationId: string): ApplicationNotFoundError {
   return new ApplicationNotFoundError(`Application ${applicationId} not found`);
+}
+
+/**
+ * Gate evidence is consumed read-only: only a parsed decision from the
+ * canonical delivery-gate evidence source can authorize a train.
+ */
+function releaseTrainGateReference(
+  evidence: Evidence | null,
+): ReleaseTrainEligibilityGate | null {
+  if (evidence?.source !== "engineering:delivery_gate") {
+    return null;
+  }
+  const parsed = DeliveryGateEvidenceContentSchema.safeParse(evidence.content);
+  if (!parsed.success) return null;
+  return {
+    evidenceId: evidence.id,
+    decisionSha256: canonicalSha256(parsed.data.decision),
+    decisionStatus: parsed.data.decision.status,
+    evaluatedAt: parsed.data.decision.evaluatedAt,
+    expiresAt: evidence.expiresAt ?? null,
+    reportCommitSha: parsed.data.report.commitSha,
+  };
 }
 
 function safeGooglePlayPackage(accountIdentity: string): string | null {
