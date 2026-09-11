@@ -39,6 +39,17 @@ function journey(
     revision: 1,
     purpose: "onboarding" as const,
     channel: "email" as const,
+    audience: {
+      segmentKey: "eligible-users",
+      segmentRevision: 1,
+      criteriaSha256: "b".repeat(64),
+    },
+    consentPolicy: {
+      purposeKey: "product-growth",
+      legalBasis: "explicit_consent" as const,
+      policyVersion: "1",
+      policySha256: "c".repeat(64),
+    },
     localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
     frequencyCap: { max: 3, windowHours: 168 },
     suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
@@ -60,9 +71,10 @@ function audienceContent() {
     connectionId,
     journey: journey(),
     dryRun: {
-      providerSnapshotId: "snapshot-1",
+      providerSnapshotId: "e".repeat(64),
       observedAt: "2026-09-11T00:00:00.000Z",
       sourceSha256: "a".repeat(64),
+      selectionPolicySha256: "f".repeat(64),
       totalCandidates: 100,
       selected: 60,
       excluded: {
@@ -88,7 +100,7 @@ function actionRequest(
     selectionPolicySha256: lifecycleDeliverySelectionPolicySha256(journey()),
     audienceEvidenceId,
     audienceEvidenceSha256: canonicalSha256(audienceContent()),
-    audienceProviderSnapshotId: "snapshot-1",
+    audienceProviderSnapshotId: "e".repeat(64),
     audienceSelected: 60,
     command,
   };
@@ -501,7 +513,7 @@ describe("lifecycle delivery action adapter", () => {
     const { adapter, action } = harness({
       command: {
         kind: "schedule_cohort",
-        cohortKey: "snapshot-1",
+        cohortKey: "e".repeat(64),
         cohortSize: 5,
         scheduledAt: "2026-09-11T00:00:00.000Z",
       },
@@ -533,7 +545,7 @@ describe("lifecycle delivery action adapter", () => {
     const { adapter, action } = harness({
       command: {
         kind: "schedule_cohort",
-        cohortKey: "snapshot-1",
+        cohortKey: "e".repeat(64),
         cohortSize: 5,
         scheduledAt: "2026-09-12T00:00:00.000Z",
       },
@@ -555,7 +567,7 @@ describe("lifecycle delivery action adapter", () => {
     const { adapter, action, proposedObservations } = harness({
       command: {
         kind: "schedule_cohort",
-        cohortKey: "snapshot-1",
+        cohortKey: "e".repeat(64),
         cohortSize: 5,
         scheduledAt: "2026-09-12T00:00:00.000Z",
       },
@@ -579,7 +591,7 @@ describe("lifecycle delivery action adapter", () => {
     const { adapter, action } = harness({
       command: {
         kind: "schedule_cohort",
-        cohortKey: "snapshot-1",
+        cohortKey: "e".repeat(64),
         cohortSize: 5,
         scheduledAt: "2026-09-12T00:00:00.000Z",
       },
@@ -602,7 +614,7 @@ describe("lifecycle delivery action adapter", () => {
     const { adapter, action } = harness({
       command: {
         kind: "schedule_cohort",
-        cohortKey: "snapshot-1",
+        cohortKey: "e".repeat(64),
         cohortSize: 5,
         scheduledAt: "2026-10-01T00:00:00.000Z",
       },

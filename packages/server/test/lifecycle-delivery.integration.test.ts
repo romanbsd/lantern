@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dittofeedAdapterRevision } from "@lantern/contracts";
+import { lifecycleSelectionPolicySha256 } from "@lantern/core";
 import {
   IntegrationConnectionStateError,
   PostgresApplicationStore,
@@ -48,6 +49,17 @@ if (!databaseUrl) {
       revision,
       purpose: "onboarding" as const,
       channel: "email" as const,
+      audience: {
+        segmentKey: "eligible-users",
+        segmentRevision: 1,
+        criteriaSha256: "b".repeat(64),
+      },
+      consentPolicy: {
+        purposeKey: "product-growth",
+        legalBasis: "explicit_consent" as const,
+        policyVersion: "1",
+        policySha256: "c".repeat(64),
+      },
       localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
       frequencyCap: { max: 3, windowHours: 168 },
       suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
@@ -61,11 +73,12 @@ if (!databaseUrl) {
     };
   }
 
-  function dryRun(selected = 60) {
+  function dryRun(journeyDraft: ReturnType<typeof journey>, selected = 60) {
     return {
-      providerSnapshotId: "snapshot-001",
+      providerSnapshotId: "d".repeat(64),
       observedAt: new Date().toISOString(),
       sourceSha256: "a".repeat(64),
+      selectionPolicySha256: lifecycleSelectionPolicySha256(journeyDraft),
       totalCandidates: 100,
       selected,
       excluded: {
@@ -115,12 +128,13 @@ if (!databaseUrl) {
     connectionId: string,
     options: { key?: string; selected?: number } = {},
   ): Promise<string> {
+    const journeyDraft = journey(connectionId, 1, options.key);
     const result = await commands.evaluateLifecycleAudienceDryRun(
       applicationId,
       {
         idempotencyKey: `lifecycle-audience-${randomBytes(4).toString("hex")}`,
-        journey: journey(connectionId, 1, options.key),
-        dryRun: dryRun(options.selected ?? 60),
+        journey: journeyDraft,
+        dryRun: dryRun(journeyDraft, options.selected ?? 60),
       },
       "operator-1",
     );
@@ -318,7 +332,7 @@ if (!databaseUrl) {
           idempotencyKey: "lifecycle-cmd-conflict-0002",
           command: {
             kind: "schedule_cohort",
-            cohortKey: "snapshot-001",
+            cohortKey: "d".repeat(64),
             cohortSize: 5,
             scheduledAt: new Date(
               Date.now() + 24 * 60 * 60 * 1_000,
@@ -414,7 +428,7 @@ if (!databaseUrl) {
         idempotencyKey: "lifecycle-audience-empty-0001",
         journey: journey(connectionId, 1, key),
         dryRun: {
-          ...dryRun(0),
+          ...dryRun(journey(connectionId, 1, key), 0),
           excluded: {
             noConsent: 40,
             suppressed: 20,
@@ -450,7 +464,7 @@ if (!databaseUrl) {
       {
         idempotencyKey: "lifecycle-audience-rev1-00001",
         journey: journey(connectionId, 1, key),
-        dryRun: dryRun(),
+        dryRun: dryRun(journey(connectionId, 1, key)),
       },
       "operator-1",
     );
@@ -471,7 +485,7 @@ if (!databaseUrl) {
       {
         idempotencyKey: "lifecycle-audience-rev2-00001",
         journey: journey(connectionId, 2, key),
-        dryRun: dryRun(),
+        dryRun: dryRun(journey(connectionId, 2, key)),
       },
       "operator-1",
     );

@@ -32,6 +32,8 @@ export function lifecycleDeliverySelectionPolicySha256(
     connectionId: journey.connectionId,
     purpose: journey.purpose,
     channel: journey.channel,
+    audience: journey.audience,
+    consentPolicy: journey.consentPolicy,
     localePolicy: journey.localePolicy,
     frequencyCap: journey.frequencyCap,
     suppressionClasses: journey.suppressionClasses,
