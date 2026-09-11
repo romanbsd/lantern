@@ -40,9 +40,10 @@ import {
   buildDeliveryGateEvidenceContent,
   evaluateDeliveryGate,
 } from "@lantern/core";
-import type {
-  DeliveryGatePolicy,
-  DeliveryGateReport,
+import {
+  RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
+  type DeliveryGatePolicy,
+  type DeliveryGateReport,
 } from "@lantern/contracts";
 import type { Evidence, ExternalAction } from "@lantern/company-model";
 import { OperatorCommandService } from "../src/operator-command-service.js";
@@ -58,7 +59,8 @@ const approvedActionId = "88888888-8888-4888-8888-888888888888";
 const proposedActionId = "99999999-9999-4999-8999-999999999999";
 const artifactSha256 = "a".repeat(64);
 const actionRequestSha256 = "c".repeat(64);
-const rollbackApprovalCapability = "release.rollback.google_play";
+const rollbackApprovalCapability =
+  RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY;
 const rollbackApprovalRequestSha256 = "b".repeat(64);
 const rollbackApprovedActionId = "1a1a1a1a-1a1a-4a1a-8a1a-1a1a1a1a1a1a";
 const rollbackProposedActionId = "2b2b2b2b-2b2b-4b2b-8b2b-2b2b2b2b2b2b";
@@ -135,7 +137,6 @@ function train(overrides: Partial<ReleaseTrain> = {}): ReleaseTrain {
       ],
       rollback: {
         requiresApproval: true,
-        approvalCapability: rollbackApprovalCapability,
         reconciledProviderStates: ["not_applied"],
       },
       observationMaxAgeSeconds: 600,
@@ -557,7 +558,6 @@ function createRequest(
     ],
     rollback: {
       requiresApproval: true,
-      approvalCapability: rollbackApprovalCapability,
       reconciledProviderStates: ["not_applied"],
     },
     observationMaxAgeSeconds: 600,
@@ -655,6 +655,17 @@ function fakeStore(
       state = { ...state, train: next };
       return { train: next, eligibility: input.eligibility, replayed: false };
     },
+    assertPauseCurrent: async (_transaction, _applicationId, id, revision) => {
+      if (
+        id !== state.train.id ||
+        state.train.state !== "paused" ||
+        state.train.revision !== revision
+      ) {
+        throw new ReleaseTrainConflictError(
+          "Release train pause changed before the write it authorized",
+        );
+      }
+    },
     replayObservation: async (_applicationId, id, requestId) => {
       const mutation = replayableObservations.find(
         (candidate) => candidate.requestId === requestId,
@@ -745,6 +756,11 @@ function commands(
     replayObservations?: readonly ReplayableObservation[];
     replayCreate?: ReleaseTrainCommandResult | null;
     /**
+     * Runs after the caller read the train and before the proposal's own write,
+     * which is where another command can move the train under it.
+     */
+    raceBeforeProposal?: () => void;
+    /**
      * The action a racing request committed for the same key. The lookup does
      * not see it — it was not committed yet — and the proposal then finds it,
      * which is how the store reports a lost insert race.
@@ -811,7 +827,13 @@ function commands(
     {
       list: async () => storedActions(),
       get: async () => null,
-      propose: async (action: ExternalAction) => {
+      propose: async (
+        action: ExternalAction,
+        _notBefore?: string | null,
+        guard?: (transaction: unknown) => Promise<void>,
+      ) => {
+        options.raceBeforeProposal?.();
+        if (guard) await guard({});
         const raced = options.racedProposal;
         if (
           raced?.idempotencyKey === action.idempotencyKey &&
@@ -3488,6 +3510,52 @@ describe("release train rollback authorization", () => {
       ),
     ).rejects.toMatchObject({ code: "rollback_approval_binding_mismatch" });
     expect(recorded.apply).toEqual([]);
+  });
+
+  it("mints an authorization the external-action runtime cannot dispatch", async () => {
+    // The approval is the evidence the state machine reads; a runtime that
+    // claimed it by capability would hand the payload to a provider adapter.
+    const { service, proposed } = commands({ detail: pausedTrain() });
+
+    const minted = await service.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      authorizationRequest,
+      "operator-1",
+    );
+
+    expect(minted.capability).toBe(
+      RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
+    );
+    expect(proposed[0]?.capability).toBe(
+      RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
+    );
+  });
+
+  it("refuses to mint when the pause is gone by the time it is recorded", async () => {
+    const paused = pausedTrain();
+    const { service, proposed, setDetail } = commands({
+      detail: paused,
+      // A resume commits after the mint read the paused train and before its
+      // approval is written.
+      raceBeforeProposal: () =>
+        setDetail({
+          ...paused,
+          train: { ...paused.train, state: "rolling_out", revision: 4 },
+        }),
+    });
+
+    await expect(
+      service.requestReleaseTrainRollbackAuthorization(
+        applicationId,
+        trainId,
+        authorizationRequest,
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+    // The pause is validated inside the proposal, so no approval for the pause
+    // that is gone is left for an operator to resolve.
+    expect(proposed).toEqual([]);
   });
 
   it("authorizes nothing until the minted approval is resolved", async () => {

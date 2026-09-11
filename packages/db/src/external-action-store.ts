@@ -82,6 +82,12 @@ export class PostgresExternalActionStore {
   async propose(
     raw: ExternalAction,
     notBefore: string | null = null,
+    /**
+     * Runs inside this transaction, before the row is written, so a caller's
+     * precondition cannot be invalidated between its check and the insert
+     * committing. Throwing refuses the proposal.
+     */
+    guard?: (transaction: Sql) => Promise<void>,
   ): Promise<ExternalAction> {
     const action = parseCompanyDefinition<ExternalAction>(
       "ExternalAction",
@@ -94,6 +100,7 @@ export class PostgresExternalActionStore {
     try {
       return await this.sql.begin(async (rawTransaction) => {
         const transaction = rawTransaction as unknown as Sql;
+        if (guard) await guard(transaction);
         const rows = await transaction<ExternalActionRow[]>`
         INSERT INTO external_actions (
           application_id, id, company_id, run_id, approval_id, action_type,

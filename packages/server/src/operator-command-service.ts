@@ -190,6 +190,7 @@ import {
   ReleaseTrainGuardrailSampleEvidenceContentSchema,
   ReleaseTrainIdSchema,
   ReleaseTrainObservationRequestSchema,
+  RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
   ReleaseTrainRollbackAuthorizationSchema,
   RecordReleaseTrainGuardrailSampleRequestSchema,
   RecordReleaseTrainGuardrailSampleResultSchema,
@@ -311,6 +312,12 @@ export interface ExternalActionCommandStore {
   propose(
     action: ExternalAction,
     notBefore?: string | null,
+    /**
+     * Runs inside the proposal's transaction, before the row is written, so a
+     * state the caller checked cannot change between its check and the
+     * proposal becoming durable. Throwing refuses the proposal.
+     */
+    guard?: (transaction: Sql) => Promise<void>,
   ): Promise<ExternalAction>;
   list(applicationId: string): Promise<readonly ExternalAction[]>;
   pendingApprovals(
@@ -4267,12 +4274,6 @@ export class OperatorCommandService {
         "This train's rollback does not require an approval",
       );
     }
-    if (!rollback.approvalCapability) {
-      throw new ReleaseTrainPolicyError(
-        "rollback_approval_capability_mismatch",
-        "Rollback is gated but declares no approval capability",
-      );
-    }
     // The approval authorizes the transition out of a pause, so it is minted
     // only while the train is paused: an approval granted with no rollback
     // pending would stay live until some later pause consumed it.
@@ -4323,7 +4324,9 @@ export class OperatorCommandService {
         },
       ],
       runId: null,
-      capability: rollback.approvalCapability,
+      // The approval is read as the rollback's authorization, never dispatched:
+      // the runtime registers no adapter for this capability.
+      capability: RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
       riskClass: 3,
       status: "pending_approval",
       request: authorization,
@@ -4332,7 +4335,17 @@ export class OperatorCommandService {
       approvalId: randomUUID(),
       providerReference: null,
     });
-    const stored = await this.externalActions.propose(action);
+    // The pause this authorization names was read before this write, so the
+    // write carries that read into the proposal's own transaction: a resume
+    // that committed in between leaves no approval for a pause that is gone.
+    const stored = await this.externalActions.propose(action, null, (tx) =>
+      this.releaseTrainStore().assertPauseCurrent(
+        tx,
+        applicationId,
+        train.id,
+        train.revision,
+      ),
+    );
     if (!stored.approvalId) {
       throw new Error("Rollback authorization approval was not recorded");
     }
@@ -5357,10 +5370,12 @@ export class OperatorCommandService {
         "Approving external action was not found in this application",
       );
     }
-    if (approval.capability !== train.intent.rollback.approvalCapability) {
+    if (
+      approval.capability !== RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY
+    ) {
       throw new ReleaseTrainPolicyError(
         "rollback_approval_capability_mismatch",
-        "Approving external action does not carry the declared rollback capability",
+        "Approving external action is not a rollback authorization",
       );
     }
     if (!isReleaseTrainApprovalStatus(approval.status)) {

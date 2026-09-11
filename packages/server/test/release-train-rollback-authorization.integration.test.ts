@@ -9,6 +9,7 @@ import {
   ReleaseTrainConflictError,
 } from "@lantern/db";
 import { canonicalSha256 } from "@lantern/core";
+import { RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY } from "@lantern/contracts";
 import { OperatorCommandService } from "../src/operator-command-service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -61,9 +62,6 @@ if (!databaseUrl) {
       ],
       rollback: {
         requiresApproval,
-        approvalCapability: requiresApproval
-          ? "release.rollback.google_play"
-          : null,
         reconciledProviderStates: ["not_applied"],
       },
       observationMaxAgeSeconds: 600,
@@ -316,7 +314,7 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND id = ${minted.actionId}
     `;
     expect(rows[0]).toMatchObject({
-      action_type: "release.rollback.google_play",
+      action_type: RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
       status: "pending_approval",
       risk_class: 3,
       idempotency_key: rollbackKey(trainId, requestId),
@@ -341,7 +339,7 @@ if (!databaseUrl) {
     const keyed = await sql<{ count: string }[]>`
       SELECT count(*)::text AS count FROM external_actions
        WHERE application_id = ${applicationId}
-         AND action_type = 'release.rollback.google_play'
+         AND action_type = ${RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY}
          AND idempotency_key = ${rollbackKey(trainId, requestId)}
     `;
     expect(keyed[0]?.count).toBe("1");
@@ -361,7 +359,7 @@ if (!databaseUrl) {
     const rows = await sql<{ count: string }[]>`
       SELECT count(*)::text AS count FROM external_actions
        WHERE application_id = ${applicationId}
-         AND action_type = 'release.rollback.google_play'
+         AND action_type = ${RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY}
          AND idempotency_key LIKE ${`release-train-rollback:${trainId}:%`}
     `;
     expect(rows[0]?.count).toBe("0");
@@ -383,7 +381,7 @@ if (!databaseUrl) {
     const rows = await sql<{ count: string }[]>`
       SELECT count(*)::text AS count FROM external_actions
        WHERE application_id = ${applicationId}
-         AND action_type = 'release.rollback.google_play'
+         AND action_type = ${RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY}
          AND idempotency_key LIKE ${`release-train-rollback:${trainId}:%`}
     `;
     expect(rows[0]?.count).toBe("0");
@@ -525,7 +523,7 @@ if (!databaseUrl) {
     expect(transitions[0]?.to_state).toBe("rolling_back");
     expect(transitions[0]?.rollback_approval).toEqual({
       actionId: minted.actionId,
-      capability: "release.rollback.google_play",
+      capability: RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
       requestSha256: minted.requestSha256,
       authorization: minted.authorization,
     });
@@ -622,7 +620,7 @@ if (!databaseUrl) {
           eligibility: null,
           rollbackApproval: {
             actionId: minted.actionId,
-            capability: "release.rollback.google_play",
+            capability: RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
             requestSha256: minted.requestSha256,
             authorization: minted.authorization,
           },
