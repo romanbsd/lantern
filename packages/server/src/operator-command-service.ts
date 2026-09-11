@@ -230,6 +230,8 @@ import {
   evaluateReleaseCampaignReadiness,
   evaluateSocialPublishFrequency,
   finalizeLifecycleDryRunDecision,
+  socialScheduleBeforeDeliverableDue,
+  socialScheduleOutsideCampaignWindow,
   validateScheduleInput,
 } from "@lantern/core";
 import {
@@ -2300,13 +2302,38 @@ export class OperatorCommandService {
     // check (which only enforces schedule drift when scheduledAt is
     // non-null) treat the publication as immediately executable, bypassing
     // the schedule the package was authored and approved against.
-    if (
-      revision.scheduledAt !== null &&
-      input.scheduledAt !== revision.scheduledAt
-    ) {
-      throw new IntegrationConnectionStateError(
-        "Requested schedule does not match the package's approved schedule",
+    if (revision.scheduledAt !== null) {
+      if (input.scheduledAt !== revision.scheduledAt) {
+        throw new IntegrationConnectionStateError(
+          "Requested schedule does not match the package's approved schedule",
+        );
+      }
+    } else if (input.scheduledAt !== null) {
+      // The package itself was approved unscheduled, so nothing upstream
+      // has checked this caller-supplied schedule against the campaign
+      // window or deliverable due date the way package creation does
+      // (see validateSocialExportPackage). Without this, an approved but
+      // unscheduled post could be scheduled before its deliverable is due
+      // or after the campaign window — the execution-time check only
+      // enforces drift once a schedule already exists.
+      const campaignSnapshot =
+        await this.campaignStore().snapshot(applicationId);
+      const campaign = campaignSnapshot.campaigns.find(
+        (candidate) => candidate.id === revision.campaignId,
       );
+      const deliverable = campaign?.deliverables.find(
+        (candidate) => candidate.id === revision.deliverableId,
+      );
+      if (
+        !campaign ||
+        !deliverable ||
+        socialScheduleOutsideCampaignWindow(input.scheduledAt, campaign) ||
+        socialScheduleBeforeDeliverableDue(input.scheduledAt, deliverable)
+      ) {
+        throw new IntegrationConnectionStateError(
+          "Requested schedule is outside the campaign window or before the deliverable is due",
+        );
+      }
     }
 
     const request = SocialPublicationActionRequestSchema.parse({

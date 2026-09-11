@@ -17,6 +17,7 @@ import {
 import type {
   ApplicationStore,
   AssetApprovalStore,
+  CampaignStore,
   IntegrationConnectionStore,
   SocialExportStore,
 } from "@lantern/db";
@@ -136,12 +137,26 @@ function buildConnection(
   };
 }
 
+// Permissive by default (no startsAt/endsAt/dueAt restriction) so tests that
+// don't care about the campaign-window check aren't forced to configure one.
+const defaultCampaignSnapshot = {
+  campaigns: [
+    {
+      id: campaignId,
+      startsAt: null as string | null,
+      endsAt: null as string | null,
+      deliverables: [{ id: deliverableId, dueAt: null as string | null }],
+    },
+  ],
+};
+
 function service(
   options: {
     application?: OperatorApplication | null;
     connection?: IntegrationConnection | null;
     existingActions?: readonly ExternalAction[];
     revision?: typeof revision;
+    campaignSnapshot?: typeof defaultCampaignSnapshot;
   } = {},
 ) {
   const application = options.application ?? buildApplication();
@@ -149,6 +164,7 @@ function service(
     options.connection === undefined ? buildConnection() : options.connection;
   const existingActions = options.existingActions ?? [];
   const packageRevision = options.revision ?? revision;
+  const campaignSnapshot = options.campaignSnapshot ?? defaultCampaignSnapshot;
 
   const propose = vi.fn(async (action: ExternalAction) => action);
   const findByIdempotencyKey = vi.fn(async () => null);
@@ -167,6 +183,9 @@ function service(
   const packages = {
     getRevision: vi.fn(async () => packageRevision),
   } as unknown as SocialExportStore;
+  const campaigns = {
+    snapshot: vi.fn(async () => campaignSnapshot),
+  } as unknown as CampaignStore;
 
   return {
     propose,
@@ -183,7 +202,7 @@ function service(
       undefined, // customerVoicePrivacy
       undefined, // opportunityPlanning
       undefined, // assetReviews
-      undefined, // campaigns
+      campaigns, // campaigns
       undefined, // payloadDrafts
       undefined, // payloadPublications
       undefined, // eveFleet
@@ -249,6 +268,70 @@ describe("Social publication propose command", () => {
       expect.anything(),
       "2026-10-01T09:00:00.000Z",
     );
+  });
+
+  it("rejects a schedule outside the campaign window for an unscheduled package", async () => {
+    const test = service({
+      campaignSnapshot: {
+        campaigns: [
+          {
+            id: campaignId,
+            startsAt: "2026-10-01T00:00:00.000Z",
+            endsAt: "2026-10-31T00:00:00.000Z",
+            deliverables: [{ id: deliverableId, dueAt: null }],
+          },
+        ],
+      },
+    });
+    await expect(
+      test.commands.proposeSocialPublication(
+        applicationId,
+        {
+          connectionId,
+          packageId,
+          revision: 1,
+          scheduledAt: "2026-11-15T09:00:00.000Z",
+          requestId: "unscheduled-window-request-1",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(
+      "Requested schedule is outside the campaign window or before the deliverable is due",
+    );
+    expect(test.propose).not.toHaveBeenCalled();
+  });
+
+  it("rejects a schedule before the deliverable's due date for an unscheduled package", async () => {
+    const test = service({
+      campaignSnapshot: {
+        campaigns: [
+          {
+            id: campaignId,
+            startsAt: null,
+            endsAt: null,
+            deliverables: [
+              { id: deliverableId, dueAt: "2026-11-01T00:00:00.000Z" },
+            ],
+          },
+        ],
+      },
+    });
+    await expect(
+      test.commands.proposeSocialPublication(
+        applicationId,
+        {
+          connectionId,
+          packageId,
+          revision: 1,
+          scheduledAt: "2026-10-15T09:00:00.000Z",
+          requestId: "unscheduled-due-request-1",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(
+      "Requested schedule is outside the campaign window or before the deliverable is due",
+    );
+    expect(test.propose).not.toHaveBeenCalled();
   });
 
   it("rejects a proposal whose schedule does not match the package's approved schedule", async () => {

@@ -38,9 +38,24 @@ export class MastodonError extends Error {
     readonly retryable: boolean,
     readonly statusCode: number | null,
     options?: ErrorOptions,
+    // Only ever set for a 429 that carried a `Retry-After` header; null means
+    // "no provider-supplied wait window", not "wait zero".
+    readonly retryAfterMs: number | null = null,
   ) {
     super(message, options);
   }
+}
+
+// Mastodon (like the wider HTTP ecosystem) sends `Retry-After` as either
+// delta-seconds or an HTTP-date (RFC 7231 7.1.3) — parse both, and fail closed
+// (null) rather than guess at a malformed or missing header.
+function parseRetryAfterMs(header: string | null): number | null {
+  if (header === null) return null;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1_000);
+  const dateMs = Date.parse(header);
+  if (Number.isNaN(dateMs)) return null;
+  return Math.max(0, dateMs - Date.now());
 }
 
 const MastodonAccountSchema = z.looseObject({
@@ -691,6 +706,10 @@ export class MastodonClient {
         kind,
         retryable,
         response.status,
+        undefined,
+        kind === "rate_limit"
+          ? parseRetryAfterMs(response.headers.get("Retry-After"))
+          : null,
       );
     }
     return response;

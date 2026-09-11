@@ -122,6 +122,78 @@ describe("MastodonClient", () => {
     },
   );
 
+  it("parses a delta-seconds Retry-After header on a 429 into retryAfterMs", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response("slow down", {
+          status: 429,
+          headers: { "Retry-After": "5" },
+        }),
+    );
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "rate_limit",
+      retryAfterMs: 5_000,
+    });
+  });
+
+  it("parses an HTTP-date Retry-After header on a 429 into retryAfterMs", async () => {
+    const retryAt = new Date(Date.now() + 10_000);
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response("slow down", {
+          status: 429,
+          headers: { "Retry-After": retryAt.toUTCString() },
+        }),
+    );
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    const error = await client
+      .verifyCredentials()
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ kind: "rate_limit" });
+    const retryAfterMs = (error as { retryAfterMs: number }).retryAfterMs;
+    expect(retryAfterMs).toBeGreaterThan(8_000);
+    expect(retryAfterMs).toBeLessThanOrEqual(10_000);
+  });
+
+  it("leaves retryAfterMs null when a 429 carries no Retry-After header", async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response("slow down", { status: 429 }),
+    );
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "rate_limit",
+      retryAfterMs: null,
+    });
+  });
+
+  it("leaves retryAfterMs null for non-rate-limit statuses even with a stray Retry-After header", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response("down for maintenance", {
+          status: 503,
+          headers: { "Retry-After": "5" },
+        }),
+    );
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "outage",
+      retryAfterMs: null,
+    });
+  });
+
   it("wraps a network failure (not a timeout) as a retryable network error", async () => {
     const fetchImpl = vi.fn(async () => {
       throw new TypeError("fetch failed");
