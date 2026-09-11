@@ -42,6 +42,7 @@ export type LifecycleDeliveryConnectionState = {
   id: string;
   provider: string;
   enabled: boolean;
+  scope: "application" | "portfolio";
   capabilities: readonly string[];
   grantedScopes: readonly string[];
   manifestRevision: string;
@@ -132,6 +133,15 @@ export function evaluateLifecycleDeliveryPreview(input: {
         "connection.scope_mismatch",
         "connectionId",
         "Connection is not the journey connection",
+      ),
+    );
+  }
+  if (connection.scope !== "application") {
+    issues.push(
+      issue(
+        "connection.scope_mismatch",
+        "connectionId",
+        "Connection must be application-scoped for lifecycle delivery",
       ),
     );
   }
@@ -355,4 +365,18 @@ export function lifecycleDeliveryActionRequestSha256(
   request: LifecycleDeliveryActionRequest,
 ): string {
   return canonicalSha256(request);
+}
+
+/** Earliest time a scheduled cohort's aggregate outcome should be read back. */
+export function lifecycleDeliveryObservationDueAt(
+  journey: LifecycleJourneyDraft,
+  scheduledAt: string,
+): string {
+  const scheduledAtMs = Date.parse(scheduledAt);
+  if (!Number.isFinite(scheduledAtMs)) return scheduledAt;
+  const windowHours = Math.min(
+    journey.measurement.attributionWindowHours,
+    24 * 30,
+  );
+  return new Date(scheduledAtMs + windowHours * 60 * 60 * 1_000).toISOString();
 }

@@ -59,6 +59,15 @@ type RecordedCall = {
   headers: Record<string, string>;
 };
 
+function journeyLookup() {
+  return {
+    id: "journey-internal",
+    externalId: `${connectionId}:onboarding-day-1`,
+    revision: 1,
+    selectionPolicySha256: "a".repeat(64),
+  };
+}
+
 function fakeFetch(
   responder: (call: RecordedCall) => Response | Promise<Response>,
 ): { fetch: typeof fetch; calls: RecordedCall[] } {
@@ -171,7 +180,11 @@ describe("DittofeedLifecycleDeliveryClient", () => {
   });
 
   it("retries a rate limit but reconciles an ambiguous write failure", async () => {
-    const rateLimited = fakeFetch(() => jsonResponse({ error: "busy" }, 429));
+    const rateLimited = fakeFetch((call) =>
+      call.url.includes("/by-external-id/")
+        ? jsonResponse(journeyLookup())
+        : jsonResponse({ error: "busy" }, 429),
+    );
     await expect(
       new DittofeedLifecycleDeliveryClient(
         1_000,
@@ -186,7 +199,11 @@ describe("DittofeedLifecycleDeliveryClient", () => {
       }),
     ).rejects.toMatchObject({ retryable: true, outcomeUnknown: false });
 
-    const ambiguous = fakeFetch(() => jsonResponse({ error: "boom" }, 500));
+    const ambiguous = fakeFetch((call) =>
+      call.url.includes("/by-external-id/")
+        ? jsonResponse(journeyLookup())
+        : jsonResponse({ error: "boom" }, 500),
+    );
     await expect(
       new DittofeedLifecycleDeliveryClient(
         1_000,
@@ -232,24 +249,27 @@ describe("DittofeedLifecycleDeliveryClient", () => {
   });
 
   it("maps observed aggregates and never reports no-data as zero", async () => {
-    const observed = fakeFetch(() =>
-      jsonResponse({
-        status: "observed",
-        snapshotId: "snapshot-1",
-        observedAt: "2026-09-11T00:00:00.000Z",
-        counts: {
-          accepted: 5,
-          delivered: 4,
-          failed: 1,
-          unsubscribed: 0,
-          suppressed: 1,
-          paused: 0,
-        },
-      }),
+    const observed = fakeFetch((call) =>
+      call.url.includes("/by-external-id/")
+        ? jsonResponse(journeyLookup())
+        : jsonResponse({
+            status: "observed",
+            snapshotId: "snapshot-1",
+            observedAt: "2026-09-11T00:00:00.000Z",
+            counts: {
+              accepted: 5,
+              delivered: 4,
+              failed: 1,
+              unsubscribed: 0,
+              suppressed: 1,
+              paused: 0,
+            },
+          }),
     );
     const client = new DittofeedLifecycleDeliveryClient(1_000, observed.fetch);
     const observation = await client.fetchObservation({
-      request: actionRequest(),
+      connectionId,
+      journeyKey: "onboarding-day-1",
       credential,
       signal: new AbortController().signal,
     });
@@ -257,10 +277,15 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     expect(observation.counts.delivered).toBe(4);
     expect(observation.providerSnapshotId).toMatch(/^[a-f0-9]{64}$/);
 
-    const none = fakeFetch(() => jsonResponse({ status: "no_data" }));
+    const none = fakeFetch((call) =>
+      call.url.includes("/by-external-id/")
+        ? jsonResponse(journeyLookup())
+        : jsonResponse({ status: "no_data" }),
+    );
     const clientNone = new DittofeedLifecycleDeliveryClient(1_000, none.fetch);
     const noData = await clientNone.fetchObservation({
-      request: actionRequest(),
+      connectionId,
+      journeyKey: "onboarding-day-1",
       credential,
       signal: new AbortController().signal,
     });
@@ -269,11 +294,15 @@ describe("DittofeedLifecycleDeliveryClient", () => {
   });
 
   it("does not log the opaque test recipient reference", async () => {
-    const { fetch, calls } = fakeFetch((call) =>
-      call.method === "POST"
-        ? jsonResponse({ id: "journey-new" }, 200)
-        : jsonResponse({ status: "no_data" }),
-    );
+    const { fetch, calls } = fakeFetch((call) => {
+      if (call.url.includes("/by-external-id/")) {
+        return jsonResponse(journeyLookup());
+      }
+      if (call.url.endsWith("/observations")) {
+        return jsonResponse({ status: "no_data" });
+      }
+      return jsonResponse({ id: "journey-internal" }, 200);
+    });
     const logs: unknown[] = [];
     const logger = {
       info: (context: unknown) => logs.push(context),
@@ -296,7 +325,11 @@ describe("DittofeedLifecycleDeliveryClient", () => {
   });
 
   it("reports a 4xx invalid request as permanent", async () => {
-    const { fetch } = fakeFetch(() => jsonResponse({ error: "bad" }, 422));
+    const { fetch } = fakeFetch((call) =>
+      call.url.includes("/by-external-id/")
+        ? jsonResponse(journeyLookup())
+        : jsonResponse({ error: "bad" }, 422),
+    );
     const client = new DittofeedLifecycleDeliveryClient(1_000, fetch);
     await expect(
       client.scheduleCohort({
@@ -411,11 +444,15 @@ describe("DittofeedLifecycleDeliveryClient", () => {
   });
 
   it("forwards the idempotency key and never replays an accepted send", async () => {
-    const { fetch, calls } = fakeFetch((call) =>
-      call.method === "POST"
-        ? jsonResponse({ id: "journey-new" }, 200)
-        : jsonResponse({ error: "down" }, 500),
-    );
+    const { fetch, calls } = fakeFetch((call) => {
+      if (call.url.includes("/by-external-id/")) {
+        return jsonResponse(journeyLookup());
+      }
+      if (call.url.endsWith("/observations")) {
+        return jsonResponse({ error: "down" }, 500);
+      }
+      return jsonResponse({ id: "journey-internal" }, 200);
+    });
     const client = new DittofeedLifecycleDeliveryClient(1_000, fetch);
     await expect(
       client.sendTest({

@@ -45,6 +45,7 @@ function connection(
     id: connectionId,
     provider: lifecycleDeliveryProvider,
     enabled: true,
+    scope: "application",
     capabilities: [lifecycleDeliveryCapability],
     grantedScopes: [lifecycleDeliveryScope],
     manifestRevision: dittofeedAdapterRevision,
@@ -126,6 +127,10 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       {
         connection: connection({ secretRef: null }),
         code: "connection.secret_missing",
+      },
+      {
+        connection: connection({ scope: "portfolio" }),
+        code: "connection.scope_mismatch",
       },
     ];
     for (const testCase of cases) {

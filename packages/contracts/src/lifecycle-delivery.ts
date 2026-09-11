@@ -18,6 +18,7 @@ const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
  * request, evidence record, log line, or model prompt.
  */
 export const lifecycleDeliveryCapability = "lifecycle.delivery";
+export const lifecycleDeliveryObserveCapability = "lifecycle.delivery.observe";
 export const lifecycleDeliveryScope = "lifecycle.delivery.write";
 export const lifecycleDeliveryProvider = "dittofeed";
 export const dittofeedAdapterRevision = "dittofeed@2026.09.11";
@@ -191,6 +192,23 @@ export const LifecycleDeliveryActionRequestSchema = z
   });
 export type LifecycleDeliveryActionRequest = z.infer<
   typeof LifecycleDeliveryActionRequestSchema
+>;
+
+/**
+ * Deferred aggregate-observation read. After a scheduled cohort, the adapter
+ * proposes this as a zero-risk auto-approved action so delivery outcomes are
+ * collected once the schedule window has elapsed.
+ */
+export const LifecycleDeliveryObservationRequestSchema = z
+  .object({
+    connectionId: IntegrationConnectionIdSchema,
+    journeyKey: LifecycleJourneyKeySchema,
+    journeyRevision: z.number().int().positive().max(1_000_000),
+    providerReference: LifecycleProviderReferenceSchema,
+  })
+  .strict();
+export type LifecycleDeliveryObservationRequest = z.infer<
+  typeof LifecycleDeliveryObservationRequestSchema
 >;
 
 export const LifecycleDeliveryIssueSchema = z

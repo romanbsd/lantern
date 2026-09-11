@@ -3553,6 +3553,7 @@ export class OperatorCommandService {
       id: connection.id,
       provider: connection.provider,
       enabled: connection.enabled,
+      scope: connection.scope,
       capabilities: connection.capabilities,
       grantedScopes: connection.grantedScopes,
       manifestRevision: connection.manifestRevision,

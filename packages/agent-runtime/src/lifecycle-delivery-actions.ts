@@ -9,6 +9,7 @@ import { resolveSecret, SecretResolutionError } from "@lantern/config";
 import {
   parseCompanyDefinition,
   type Evidence,
+  type ExternalAction,
   type IntegrationConnection,
   type JsonValue,
 } from "@lantern/company-model";
@@ -18,16 +19,20 @@ import {
   LifecycleAudienceDryRunEvidenceContentSchema,
   LifecycleDeliveryActionRequestSchema,
   LifecycleDeliveryObservationEvidenceContentSchema,
+  LifecycleDeliveryObservationRequestSchema,
   dittofeedAdapterRevision,
   lifecycleDeliveryCapability,
+  lifecycleDeliveryObserveCapability,
   lifecycleDeliveryProvider,
   type ApplicationConfiguration,
   type ApplicationControls,
   type LifecycleDeliveryActionRequest,
   type LifecycleDeliveryObservation,
+  type LifecycleDeliveryObservationRequest,
 } from "@lantern/contracts";
 import {
   buildLifecycleDeliveryObservationEvidenceContent,
+  lifecycleDeliveryObservationDueAt,
   lifecycleDeliverySelectionPolicySha256,
 } from "@lantern/core";
 import {
@@ -66,6 +71,10 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
   >;
   loadSecret(reference: string): string;
   port: LifecycleDeliveryPort;
+  proposeObservation(
+    action: ExternalAction,
+    notBefore: string,
+  ): Promise<ExternalAction>;
   now?: () => Date;
 }): ExternalActionAdapter {
   const now = dependencies.now ?? ((): Date => new Date());
@@ -171,8 +180,10 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
         throw error;
       }
 
-      const evidenceId = outcome.observation
-        ? await persistObservationEvidence(dependencies.evidence, {
+      let evidenceId: string | null = null;
+      if (outcome.observation) {
+        try {
+          evidenceId = await persistObservationEvidence(dependencies.evidence, {
             actionId: action.id,
             companyId: action.companyId,
             applicationId: action.applicationId,
@@ -181,10 +192,7 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
             revision: request.journey.revision,
             observation: outcome.observation,
             createdAt: now().toISOString(),
-          })
-        : null;
-      if (outcome.observation) {
-        try {
+          });
           await dependencies.lifecycleDelivery.recordObservation({
             applicationId: action.applicationId,
             actionId: action.id,
@@ -192,12 +200,32 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
             journeyRevision: request.journey.revision,
             commandKind: request.kind,
             observation: outcome.observation,
-            evidenceId: evidenceId ?? action.id,
+            evidenceId,
           });
         } catch (error) {
           throw new ExternalActionExecutionError(
             "Dittofeed accepted the lifecycle command but Lantern could not persist its observation",
             "lifecycle_delivery_observation_persistence_failed",
+            false,
+            true,
+            { cause: error },
+          );
+        }
+      }
+
+      if (request.command.kind === "schedule_cohort") {
+        try {
+          await dependencies.proposeObservation(
+            buildObservationAction(action, request, now().toISOString()),
+            lifecycleDeliveryObservationDueAt(
+              request.journey,
+              request.command.scheduledAt,
+            ),
+          );
+        } catch (error) {
+          throw new ExternalActionExecutionError(
+            "Dittofeed accepted the scheduled cohort but Lantern could not schedule its outcome observation",
+            "lifecycle_delivery_observation_schedule_failed",
             false,
             true,
             { cause: error },
@@ -222,62 +250,261 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
   };
 }
 
+function buildObservationAction(
+  action: ExternalAction,
+  request: LifecycleDeliveryActionRequest,
+  createdAt: string,
+): ExternalAction {
+  const observeRequest: LifecycleDeliveryObservationRequest = {
+    connectionId: request.connectionId,
+    journeyKey: request.journey.journeyKey,
+    journeyRevision: request.journey.revision,
+    providerReference: providerReference(request),
+  };
+  const requestSha256 = canonicalSha256(observeRequest);
+  return parseCompanyDefinition<ExternalAction>("ExternalAction", {
+    id: deterministicUuid(`lifecycle-delivery-observe:${action.id}`),
+    type: "external_action",
+    schemaVersion: "1.0.0",
+    companyId: action.companyId,
+    applicationId: action.applicationId,
+    createdAt,
+    createdBy: { kind: "service", id: "lifecycle-delivery" },
+    traceId: action.traceId,
+    causationId: action.id,
+    correlationId: action.correlationId ?? action.id,
+    provenance: [
+      {
+        kind: "tool",
+        source: lifecycleDeliveryProvider,
+        observedAt: createdAt,
+        contentSha256: requestSha256,
+      },
+    ],
+    runId: action.runId,
+    capability: lifecycleDeliveryObserveCapability,
+    riskClass: 0,
+    status: "approved",
+    request: observeRequest as JsonValue,
+    requestSha256,
+    idempotencyKey: `${action.idempotencyKey}:observe`,
+    approvalId: null,
+    providerReference: null,
+  });
+}
+
+export function createLifecycleDeliveryObservationActionAdapter(dependencies: {
+  connections: Pick<IntegrationConnectionStore, "get">;
+  loadApplication(
+    applicationId: string,
+  ): Promise<ApplicationExecutionState | null>;
+  evidence: Pick<PostgresEvidenceStore, "record">;
+  lifecycleDelivery: Pick<LifecycleDeliveryStore, "recordObservation">;
+  loadSecret(reference: string): string;
+  port: LifecycleDeliveryPort;
+  now?: () => Date;
+}): ExternalActionAdapter {
+  const now = dependencies.now ?? ((): Date => new Date());
+  return {
+    execute: async ({ action, signal }) => {
+      const parsed = LifecycleDeliveryObservationRequestSchema.safeParse(
+        action.request,
+      );
+      if (
+        !parsed.success ||
+        canonicalSha256(parsed.data) !== action.requestSha256
+      ) {
+        throw permanent(
+          "invalid_lifecycle_delivery_observation_request",
+          "Lifecycle delivery observation request digest is invalid",
+        );
+      }
+      const request = parsed.data;
+      if (action.capability !== lifecycleDeliveryObserveCapability) {
+        throw permanent(
+          "lifecycle_delivery_scope_mismatch",
+          "Lifecycle delivery observation is outside its approved scope",
+        );
+      }
+      const [application, connection] = await Promise.all([
+        dependencies.loadApplication(action.applicationId),
+        dependencies.connections.get(
+          action.applicationId,
+          request.connectionId,
+        ),
+      ]);
+      if (!application) {
+        throw permanent(
+          "lifecycle_delivery_unauthorized",
+          "Application is not authorized for lifecycle delivery",
+        );
+      }
+      const authorizedConnection = requireExecutionAuthority(
+        action,
+        application,
+        connection,
+      );
+      let credential;
+      try {
+        credential = parseDittofeedCredential(
+          dependencies.loadSecret(authorizedConnection.secretRef),
+        );
+      } catch (error) {
+        if (
+          error instanceof SecretResolutionError ||
+          error instanceof DittofeedCredentialError
+        ) {
+          throw permanent(
+            "credential_unavailable",
+            "Dittofeed credential is unavailable",
+          );
+        }
+        throw error;
+      }
+
+      let observation: LifecycleDeliveryObservation;
+      try {
+        observation = await dependencies.port.fetchObservation({
+          connectionId: request.connectionId,
+          journeyKey: request.journeyKey,
+          credential,
+          signal,
+        });
+      } catch (error) {
+        if (error instanceof DittofeedApiError) {
+          throw new ExternalActionExecutionError(
+            error.message,
+            `dittofeed_${error.kind}`,
+            error.retryable,
+            error.outcomeUnknown,
+            { cause: error },
+          );
+        }
+        throw error;
+      }
+
+      try {
+        const evidenceId = await persistObservationEvidence(
+          dependencies.evidence,
+          {
+            actionId: action.id,
+            companyId: action.companyId,
+            applicationId: action.applicationId,
+            traceId: action.traceId,
+            correlationId: action.correlationId ?? action.id,
+            revision: request.journeyRevision,
+            observation,
+            createdAt: now().toISOString(),
+          },
+        );
+        await dependencies.lifecycleDelivery.recordObservation({
+          applicationId: action.applicationId,
+          actionId: action.id,
+          journeyKey: request.journeyKey,
+          journeyRevision: request.journeyRevision,
+          commandKind: "schedule_cohort",
+          observation,
+          evidenceId,
+        });
+      } catch (error) {
+        throw new ExternalActionExecutionError(
+          "Lantern read the provider observation but could not persist it",
+          "lifecycle_delivery_observation_persistence_failed",
+          false,
+          true,
+          { cause: error },
+        );
+      }
+
+      return {
+        response: {
+          provider: lifecycleDeliveryProvider,
+          kind: "observe",
+          providerReference: request.providerReference,
+          observedAt: observation.observedAt,
+          reconciled: true,
+          observationStatus: observation.status,
+        },
+        providerReference: request.providerReference,
+      };
+    },
+  };
+}
+
 export function registerLifecycleDeliveryActionAdapter(
   registry: ExternalActionAdapterRegistry,
   database: DatabaseClient,
   environment: NodeJS.ProcessEnv,
   port: LifecycleDeliveryPort,
+  proposeObservation: (
+    action: ExternalAction,
+    notBefore: string,
+  ) => Promise<ExternalAction>,
 ): void {
   const connections = new PostgresIntegrationConnectionStore(database.sql);
+  const loadApplication = async (
+    applicationId: string,
+  ): Promise<ApplicationExecutionState | null> => {
+    const rows = await database.sql<
+      Array<{
+        id: string;
+        company_id: string;
+        status: ApplicationExecutionState["status"];
+        controls: unknown;
+        configuration: unknown;
+      }>
+    >`
+      SELECT app.id::text,
+             app.company_id::text,
+             app.status,
+             jsonb_build_object(
+               'externalActionsEnabled', controls.external_actions_enabled,
+               'modelActionsEnabled', controls.model_actions_enabled,
+               'publishingEnabled', controls.publishing_enabled
+             ) AS controls,
+             configuration.configuration
+        FROM applications app
+        JOIN application_controls controls ON controls.application_id = app.id
+        JOIN application_configurations configuration ON configuration.application_id = app.id
+       WHERE app.id = ${applicationId}
+       LIMIT 1
+    `;
+    const row = rows[0];
+    return row
+      ? {
+          id: row.id,
+          companyId: row.company_id,
+          status: row.status,
+          controls: ApplicationControlsSchema.parse(row.controls),
+          configuration: ApplicationConfigurationSchema.parse(
+            row.configuration,
+          ),
+        }
+      : null;
+  };
+  const loadSecret = (reference: string): string =>
+    resolveSecret(environment, { name: reference, maxBytes: 65_536 }).reveal();
+
   registry.register(
     lifecycleDeliveryCapability,
     createLifecycleDeliveryActionAdapter({
       connections,
-      loadApplication: async (applicationId) => {
-        const rows = await database.sql<
-          Array<{
-            id: string;
-            company_id: string;
-            status: ApplicationExecutionState["status"];
-            controls: unknown;
-            configuration: unknown;
-          }>
-        >`
-          SELECT app.id::text,
-                 app.company_id::text,
-                 app.status,
-                 jsonb_build_object(
-                   'externalActionsEnabled', controls.external_actions_enabled,
-                   'modelActionsEnabled', controls.model_actions_enabled,
-                   'publishingEnabled', controls.publishing_enabled
-                 ) AS controls,
-                 configuration.configuration
-            FROM applications app
-            JOIN application_controls controls ON controls.application_id = app.id
-            JOIN application_configurations configuration ON configuration.application_id = app.id
-           WHERE app.id = ${applicationId}
-           LIMIT 1
-        `;
-        const row = rows[0];
-        return row
-          ? {
-              id: row.id,
-              companyId: row.company_id,
-              status: row.status,
-              controls: ApplicationControlsSchema.parse(row.controls),
-              configuration: ApplicationConfigurationSchema.parse(
-                row.configuration,
-              ),
-            }
-          : null;
-      },
+      loadApplication,
       evidence: new PostgresEvidenceStore(database.sql),
       lifecycleDelivery: new PostgresLifecycleDeliveryStore(database.sql),
-      loadSecret: (reference) =>
-        resolveSecret(environment, {
-          name: reference,
-          maxBytes: 65_536,
-        }).reveal(),
+      loadSecret,
+      port,
+      proposeObservation,
+    }),
+  );
+  registry.register(
+    lifecycleDeliveryObserveCapability,
+    createLifecycleDeliveryObservationActionAdapter({
+      connections,
+      loadApplication,
+      evidence: new PostgresEvidenceStore(database.sql),
+      lifecycleDelivery: new PostgresLifecycleDeliveryStore(database.sql),
+      loadSecret,
       port,
     }),
   );
