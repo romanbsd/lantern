@@ -178,7 +178,7 @@ export const LifecycleDeliveryActionRequestSchema = z
     selectionPolicySha256: Sha256Schema,
     audienceEvidenceId: z.uuid(),
     audienceEvidenceSha256: Sha256Schema,
-    audienceProviderSnapshotId: z.string().trim().min(1).max(200),
+    audienceProviderSnapshotId: LifecycleProviderIdentifierSchema,
     audienceSelected: z.number().int().positive(),
     command: LifecycleDeliveryCommandSchema,
   })

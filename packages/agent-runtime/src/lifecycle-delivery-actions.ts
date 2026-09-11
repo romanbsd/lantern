@@ -534,10 +534,13 @@ export function registerLifecycleDeliveryActionAdapter(
     port,
     proposeObservation,
   });
-  registry.register(lifecycleDeliveryCapability, deliveryAdapter);
+  registry.register(lifecycleDeliveryCapability, deliveryAdapter, {
+    retryAfterExpiredLease: true,
+  });
   // Pausing stays claimable while the application is paused or publishing is
   // disabled so an approved shutdown can always stop a running provider journey.
   registry.register(lifecycleDeliveryPauseCapability, deliveryAdapter, {
+    retryAfterExpiredLease: true,
     shutdownSafe: true,
   });
   registry.register(

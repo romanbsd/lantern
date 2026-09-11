@@ -119,6 +119,23 @@ describe("LifecycleDeliveryActionRequestSchema", () => {
     ).toThrow(/kind/);
   });
 
+  it("rejects a recipient-shaped audience snapshot id", () => {
+    const request = {
+      kind: "create_journey" as const,
+      connectionId,
+      journey: journey(),
+      selectionPolicySha256: "c".repeat(64),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
+      audienceEvidenceSha256: "d".repeat(64),
+      audienceProviderSnapshotId: "person@example.com",
+      audienceSelected: 60,
+      command: { kind: "create_journey" as const },
+    };
+    expect(() => LifecycleDeliveryActionRequestSchema.parse(request)).toThrow(
+      /audienceProviderSnapshotId/,
+    );
+  });
+
   it("binds a scheduled cohort to the approved provider snapshot", () => {
     const base = {
       kind: "schedule_cohort" as const,
