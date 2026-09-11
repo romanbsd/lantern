@@ -288,7 +288,9 @@ if (!databaseUrl) {
         {
           ...base,
           command: {
-            kind: "pause_journey",
+            kind: "test_send",
+            templateKey: "welcome",
+            testRecipientRef: "a1111111-1111-4111-8111-111111111111",
           },
         },
         "operator-1",
@@ -471,7 +473,7 @@ if (!databaseUrl) {
     });
     expect(stale.ready).toBe(false);
     expect(stale.issues.map((issue) => issue.code)).toContain(
-      "journey.superseded",
+      "journey.not_current",
     );
   });
 

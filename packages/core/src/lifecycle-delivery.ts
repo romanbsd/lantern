@@ -154,7 +154,22 @@ export function evaluateLifecycleDeliveryPreview(input: {
     );
   }
 
-  if (
+  if (shutdownSafe) {
+    // A pause only makes sense against the exact approved revision the worker
+    // will verify, otherwise the shutdown action can never execute.
+    if (
+      input.latestApprovedRevision === null ||
+      journey.revision !== input.latestApprovedRevision
+    ) {
+      issues.push(
+        issue(
+          "journey.not_current",
+          "journey.revision",
+          "Pause must target the current approved journey revision",
+        ),
+      );
+    }
+  } else if (
     input.latestApprovedRevision !== null &&
     journey.revision < input.latestApprovedRevision
   ) {

@@ -337,5 +337,6 @@ if (!databaseUrl) {
     });
     const reloaded = await store.claimCommand(claimInput);
     expect(reloaded.claim?.actionId).toBe(action.id);
+    expect(await store.actionClaimExists(applicationId, action.id)).toBe(true);
   });
 }

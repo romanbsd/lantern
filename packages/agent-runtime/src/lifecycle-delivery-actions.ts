@@ -69,7 +69,7 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
   evidence: Pick<PostgresEvidenceStore, "record" | "get">;
   lifecycleDelivery: Pick<
     LifecycleDeliveryStore,
-    "latestRevision" | "recordObservation"
+    "latestRevision" | "recordObservation" | "actionClaimExists"
   >;
   loadSecret(reference: string): string;
   port: LifecycleDeliveryPort;
@@ -135,6 +135,21 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
         !isPause,
         isPause,
       );
+
+      // A delivery action can only exist if the authoritative command service
+      // created it together with a command claim, so dynamic proposals that
+      // bypass readiness and idempotency controls are refused here.
+      if (
+        !(await dependencies.lifecycleDelivery.actionClaimExists(
+          action.applicationId,
+          action.id,
+        ))
+      ) {
+        throw permanent(
+          "lifecycle_delivery_unclaimed",
+          "Lifecycle delivery action has no command-service claim",
+        );
+      }
 
       await requireCurrentRevision(
         dependencies.lifecycleDelivery,
