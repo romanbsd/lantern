@@ -5535,13 +5535,16 @@ function releaseTrainRecordedObservations(
 /**
  * One rollback-authorization mint per train and caller request ID. The key is
  * what a retry looks the committed approval up by, instead of re-deriving a
- * stage-bound request the store would reject as a different one.
+ * stage-bound request the store would reject as a different one. The caller's
+ * request ID is hashed rather than embedded: it may run to the full
+ * `IdempotencyKey` length, and the composed key must still fit the
+ * external-action key limit for every request the contract accepts.
  */
 function releaseTrainRollbackIdempotencyKey(
   trainId: string,
   requestId: string,
 ): string {
-  return `release-train-rollback:${trainId}:${requestId}`;
+  return `release-train-rollback:${trainId}:${canonicalSha256(requestId)}`;
 }
 
 /**

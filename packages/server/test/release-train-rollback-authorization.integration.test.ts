@@ -70,6 +70,14 @@ if (!databaseUrl) {
   }
 
   /**
+   * The caller's request ID is hashed into the key, so the key stays inside the
+   * external-action limit however long the request ID is.
+   */
+  function rollbackKey(trainId: string, requestId: string): string {
+    return `release-train-rollback:${trainId}:${canonicalSha256(requestId)}`;
+  }
+
+  /**
    * Creates a train and parks it where a rollback is legal. The rollout walk
    * itself belongs to the store suite; this one only needs a paused train.
    */
@@ -265,7 +273,7 @@ if (!databaseUrl) {
       action_type: "release.rollback.google_play",
       status: "pending_approval",
       risk_class: 3,
-      idempotency_key: `release-train-rollback:${trainId}:${requestId}`,
+      idempotency_key: rollbackKey(trainId, requestId),
       request_sha256: canonicalSha256(minted.authorization),
       approval_id: minted.approvalId,
     });
@@ -288,7 +296,7 @@ if (!databaseUrl) {
       SELECT count(*)::text AS count FROM external_actions
        WHERE application_id = ${applicationId}
          AND action_type = 'release.rollback.google_play'
-         AND idempotency_key = ${`release-train-rollback:${trainId}:${requestId}`}
+         AND idempotency_key = ${rollbackKey(trainId, requestId)}
     `;
     expect(keyed[0]?.count).toBe("1");
   });
@@ -345,7 +353,7 @@ if (!databaseUrl) {
     const rows = await sql<{ count: string }[]>`
       SELECT count(*)::text AS count FROM external_actions
        WHERE application_id = ${applicationId}
-         AND idempotency_key = ${`release-train-rollback:${trainId}:${requestId}`}
+         AND idempotency_key = ${rollbackKey(trainId, requestId)}
     `;
     expect(rows[0]?.count).toBe("1");
   });
@@ -412,5 +420,27 @@ if (!databaseUrl) {
       requestSha256: minted.requestSha256,
       authorization: minted.authorization,
     });
+  });
+
+  it("mints for a request ID at the contract's maximum length", async () => {
+    const trainId = await pausedTrain("rollback-authorization-create-5");
+    // The composed key is what the external action stores, so the longest
+    // request ID the contract accepts must still land an acceptable key.
+    const requestId = `r${"a".repeat(199)}`;
+
+    const minted = await commands.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      { requestId },
+      "operator-1",
+    );
+
+    const key = rollbackKey(trainId, requestId);
+    expect(key.length).toBeLessThanOrEqual(200);
+    const rows = await sql<{ idempotency_key: string }[]>`
+      SELECT idempotency_key FROM external_actions
+       WHERE application_id = ${applicationId} AND id = ${minted.actionId}
+    `;
+    expect(rows.map((row) => row.idempotency_key)).toEqual([key]);
   });
 }
