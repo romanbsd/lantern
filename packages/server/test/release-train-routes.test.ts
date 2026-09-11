@@ -515,6 +515,56 @@ describe("release train routes", () => {
       operator.id,
     );
   });
+
+  it("requests a rollback authorization and returns 201", async () => {
+    const authorization = {
+      trainId,
+      campaignId: "66666666-6666-4666-8666-666666666666",
+      artifactId: "77777777-7777-4777-8777-777777777777",
+      artifactSha256: "b".repeat(64),
+      stageKey: "internal",
+    };
+    const requestReleaseTrainRollbackAuthorization = vi.fn(async () => ({
+      actionId: externalActionId,
+      approvalId: "88888888-8888-4888-8888-888888888888",
+      capability: "release.rollback.google_play",
+      requestSha256: "e".repeat(64),
+      authorization,
+    }));
+    const app = releaseTrainApp({ requestReleaseTrainRollbackAuthorization });
+
+    const response = await request(app)
+      .post(
+        `/api/applications/${applicationId}/release-trains/${trainId}/rollback-authorization`,
+      )
+      .send({ requestId: "rollback-authorization-0001" });
+
+    expect(response.status).toBe(201);
+    expect(response.body).toMatchObject({
+      actionId: externalActionId,
+      authorization,
+    });
+    expect(requestReleaseTrainRollbackAuthorization).toHaveBeenCalledWith(
+      applicationId,
+      trainId,
+      { requestId: "rollback-authorization-0001" },
+      operator.id,
+    );
+  });
+
+  it("rejects a rollback-authorization request with no request ID", async () => {
+    const requestReleaseTrainRollbackAuthorization = vi.fn();
+    const app = releaseTrainApp({ requestReleaseTrainRollbackAuthorization });
+
+    const response = await request(app)
+      .post(
+        `/api/applications/${applicationId}/release-trains/${trainId}/rollback-authorization`,
+      )
+      .send({ reason: "because" });
+
+    expect(response.status).toBe(400);
+    expect(requestReleaseTrainRollbackAuthorization).not.toHaveBeenCalled();
+  });
 });
 
 function releaseTrainApp(
@@ -526,6 +576,7 @@ function releaseTrainApp(
       | "getReleaseTrain"
       | "commandReleaseTrain"
       | "recordReleaseTrainObservation"
+      | "requestReleaseTrainRollbackAuthorization"
     >
   >,
 ) {

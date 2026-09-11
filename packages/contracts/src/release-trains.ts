@@ -313,6 +313,33 @@ export type ReleaseTrainRollbackApproval = z.infer<
 >;
 
 /**
+ * Asks the release service to mint the approving external action a gated
+ * rollback needs. The train supplies every binding the approval will carry, so
+ * a caller cannot request authorization for a release, campaign, or rollout
+ * stage it did not pin. The resulting action is resolved through the existing
+ * external-action approval path; until it is approved it authorizes nothing.
+ */
+export const RequestReleaseTrainRollbackAuthorizationRequestSchema = z
+  .object({ requestId: IdempotencyKeySchema })
+  .strict();
+export type RequestReleaseTrainRollbackAuthorizationRequest = z.infer<
+  typeof RequestReleaseTrainRollbackAuthorizationRequestSchema
+>;
+
+export const RequestReleaseTrainRollbackAuthorizationResultSchema = z
+  .object({
+    actionId: z.uuid(),
+    approvalId: z.uuid(),
+    capability: z.string().trim().min(1).max(200),
+    requestSha256: Sha256Schema,
+    authorization: ReleaseTrainRollbackAuthorizationSchema,
+  })
+  .strict();
+export type RequestReleaseTrainRollbackAuthorizationResult = z.infer<
+  typeof RequestReleaseTrainRollbackAuthorizationResultSchema
+>;
+
+/**
  * Server-resolved pin of the external action that authorizes the provider
  * mutation. The capability and request digest are recorded so eligibility can
  * re-check the exact approved action instead of trusting any approved action
@@ -663,6 +690,7 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "rollback_approval_not_approved",
   "rollback_approval_capability_mismatch",
   "rollback_approval_binding_mismatch",
+  "rollback_approval_not_required",
   "completion_stage_incomplete",
   "resume_guardrail_breach_unresolved",
   "resume_provider_state_ambiguous",

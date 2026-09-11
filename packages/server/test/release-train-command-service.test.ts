@@ -43,7 +43,7 @@ import type {
   DeliveryGatePolicy,
   DeliveryGateReport,
 } from "@lantern/contracts";
-import type { Evidence } from "@lantern/company-model";
+import type { Evidence, ExternalAction } from "@lantern/company-model";
 import { OperatorCommandService } from "../src/operator-command-service.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
@@ -765,6 +765,11 @@ function commands(
     providerReference: null,
     ...action,
   }));
+  // Roughly the real store: a proposal lands once per capability + idempotency
+  // key, and an approval flips the action in place. The list hands both back.
+  const proposed: ExternalAction[] = [];
+  const storedActions = (): readonly ExternalAction[] =>
+    [...actions, ...proposed] as readonly ExternalAction[];
   const audits: Recorded["audits"] = fake.recorded.audits;
   const audit = vi.fn(
     async (event: {
@@ -779,8 +784,28 @@ function commands(
     applicationStore(options.controls),
     {} as never,
     {
-      list: async () => actions,
+      list: async () => storedActions(),
       get: async () => null,
+      propose: async (action: ExternalAction) => {
+        const existing = storedActions().find(
+          (candidate) =>
+            candidate.capability === action.capability &&
+            candidate.idempotencyKey === action.idempotencyKey,
+        );
+        if (existing) return existing;
+        proposed.push(action);
+        return action;
+      },
+      resolve: async (
+        _applicationId: string,
+        id: string,
+        status: "approved" | "rejected",
+      ) => {
+        const action = proposed.find((candidate) => candidate.id === id);
+        if (!action) throw new Error("External action was not found");
+        action.status = status;
+        return action;
+      },
     } as never,
     audit as never,
     undefined,
@@ -881,7 +906,13 @@ function commands(
       },
     } as never,
   );
-  return { service, recorded: fake.recorded, audit, state: fake.current };
+  return {
+    service,
+    recorded: fake.recorded,
+    audit,
+    state: fake.current,
+    proposed,
+  };
 }
 
 function command(overrides: Record<string, unknown>) {
@@ -3035,5 +3066,188 @@ describe("release train command service", () => {
     await expect(
       service.listReleaseTrains(applicationId),
     ).resolves.toHaveLength(1);
+  });
+});
+
+describe("release train rollback authorization", () => {
+  // The rollout position an approval binds: the last stage a paused train
+  // reverts from.
+  const pausedTrain = () =>
+    detail({ state: "paused", pauseReason: "guardrail_breach", stageIndex: 2 });
+  const authorizationRequest = { requestId: "rollback-authorization-0001" };
+
+  it("mints a pending approval bound to the train's own rollout position", async () => {
+    const { service, proposed, audit } = commands({ detail: pausedTrain() });
+
+    const result = await service.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      authorizationRequest,
+      "operator-1",
+    );
+
+    const authorization = rollbackAuthorization();
+    expect(result).toMatchObject({
+      capability: rollbackApprovalCapability,
+      requestSha256: canonicalSha256(authorization),
+      authorization,
+    });
+    expect(proposed).toHaveLength(1);
+    const action = proposed[0];
+    expect(action).toMatchObject({
+      applicationId,
+      companyId,
+      capability: rollbackApprovalCapability,
+      riskClass: 3,
+      status: "pending_approval",
+      request: authorization,
+      requestSha256: canonicalSha256(authorization),
+      idempotencyKey: `release-train-rollback:${trainId}:${authorizationRequest.requestId}`,
+      createdBy: { kind: "human", id: "operator-1" },
+    });
+    expect(result.actionId).toBe(action?.id);
+    expect(result.approvalId).toBe(action?.approvalId);
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "release.train.rollback_authorization_requested",
+        applicationId,
+        metadata: expect.objectContaining({
+          trainId,
+          actionId: result.actionId,
+          approvalId: result.approvalId,
+          capability: rollbackApprovalCapability,
+          stageKey: "beta-100",
+        }),
+      }),
+    );
+  });
+
+  it("mints nothing for a rollback the train does not gate", async () => {
+    const base = train();
+    const { service, proposed } = commands({
+      detail: detail({
+        state: "paused",
+        pauseReason: "operator_request",
+        stageIndex: 2,
+        intent: {
+          ...base.intent,
+          rollback: { ...base.intent.rollback, requiresApproval: false },
+        },
+      }),
+    });
+
+    await expect(
+      service.requestReleaseTrainRollbackAuthorization(
+        applicationId,
+        trainId,
+        authorizationRequest,
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_not_required" });
+    expect(proposed).toEqual([]);
+  });
+
+  it("replays the minted approval for a retried request ID", async () => {
+    const { service, proposed } = commands({ detail: pausedTrain() });
+
+    const first = await service.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      authorizationRequest,
+      "operator-1",
+    );
+    const retried = await service.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      authorizationRequest,
+      "operator-1",
+    );
+
+    expect(retried.actionId).toBe(first.actionId);
+    expect(retried.approvalId).toBe(first.approvalId);
+    expect(proposed).toHaveLength(1);
+  });
+
+  it("refuses a train outside the application and an unknown train", async () => {
+    const { service, proposed } = commands({ detail: pausedTrain() });
+
+    await expect(
+      service.requestReleaseTrainRollbackAuthorization(
+        otherApplicationId,
+        trainId,
+        authorizationRequest,
+        "operator-1",
+      ),
+    ).rejects.toThrow();
+
+    await expect(
+      service.requestReleaseTrainRollbackAuthorization(
+        applicationId,
+        "3f3f3f3f-3f3f-4f3f-8f3f-3f3f3f3f3f3f",
+        authorizationRequest,
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainNotFoundError);
+    expect(proposed).toEqual([]);
+  });
+
+  it("authorizes nothing until the minted approval is resolved", async () => {
+    const { service, proposed } = commands({ detail: pausedTrain() });
+    const minted = await service.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      authorizationRequest,
+      "operator-1",
+    );
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({
+          action: "start_rollback",
+          reason: "Crash-free rate breached",
+          externalActionId: minted.actionId,
+        }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_not_approved" });
+    expect(proposed).toHaveLength(1);
+  });
+
+  it("records the minted approval as the rollback's lineage", async () => {
+    const { service, recorded, proposed } = commands({ detail: pausedTrain() });
+    const minted = await service.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      authorizationRequest,
+      "operator-1",
+    );
+    await service.resolveExternalAction(
+      applicationId,
+      minted.actionId,
+      { status: "approved", reason: "Rollback authorized" },
+      "approver-1",
+    );
+
+    const result = await service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({
+        action: "start_rollback",
+        reason: "Crash-free rate breached",
+        externalActionId: minted.actionId,
+      }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("rolling_back");
+    expect(proposed).toHaveLength(1);
+    expect(recorded.apply[0]?.rollbackApproval).toEqual({
+      actionId: minted.actionId,
+      capability: rollbackApprovalCapability,
+      requestSha256: minted.requestSha256,
+      authorization: rollbackAuthorization(),
+    });
   });
 });

@@ -184,9 +184,12 @@ import {
   ReleaseTrainRollbackAuthorizationSchema,
   RecordReleaseTrainGuardrailSampleRequestSchema,
   RecordReleaseTrainGuardrailSampleResultSchema,
+  RequestReleaseTrainRollbackAuthorizationRequestSchema,
   type CreateReleaseTrainRequest,
   type RecordReleaseTrainGuardrailSampleRequest,
   type RecordReleaseTrainGuardrailSampleResult,
+  type RequestReleaseTrainRollbackAuthorizationRequest,
+  type RequestReleaseTrainRollbackAuthorizationResult,
   type ReleaseArtifact,
   type ReleaseTrain,
   type ReleaseTrainCommandRequest,
@@ -3828,6 +3831,129 @@ export class OperatorCommandService {
     await this.requireApplication(applicationId);
     const trainId = ReleaseTrainIdSchema.parse(rawTrainId);
     return this.releaseTrainStore().detail(applicationId, trainId);
+  }
+
+  /**
+   * Mints the approving external action a gated rollback needs, so the
+   * transition out of `paused` has a producer instead of waiting on a hand-made
+   * record. The repo models no rollback provider call yet, so the approval this
+   * returns is the authorization the rollback command records in its lineage;
+   * it authorizes nothing until an operator resolves it through the existing
+   * external-action approval path. Every binding is taken from the train's own
+   * intent, never from the caller.
+   */
+  async requestReleaseTrainRollbackAuthorization(
+    rawApplicationId: string,
+    rawTrainId: string,
+    rawRequest: RequestReleaseTrainRollbackAuthorizationRequest,
+    actorId: string,
+  ): Promise<RequestReleaseTrainRollbackAuthorizationResult> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const trainId = ReleaseTrainIdSchema.parse(rawTrainId);
+    const request =
+      RequestReleaseTrainRollbackAuthorizationRequestSchema.parse(rawRequest);
+    await this.requireApplication(applicationId);
+    const detail = await this.releaseTrainStore().detail(
+      applicationId,
+      trainId,
+    );
+    if (!detail) {
+      throw new ReleaseTrainNotFoundError("Release train was not found");
+    }
+    const train = detail.train;
+    const { rollback } = train.intent;
+    // A rollback the train did not gate must not collect an approval: minting
+    // one would suggest an authorization the state machine never reads.
+    if (!rollback.requiresApproval) {
+      throw new ReleaseTrainPolicyError(
+        "rollback_approval_not_required",
+        "This train's rollback does not require an approval",
+      );
+    }
+    if (!rollback.approvalCapability) {
+      throw new ReleaseTrainPolicyError(
+        "rollback_approval_capability_mismatch",
+        "Rollback is gated but declares no approval capability",
+      );
+    }
+    // The approval binds the stage being reverted, so it is only mintable while
+    // the train still points at a declared stage.
+    const stageKey = train.intent.rolloutStages[train.stageIndex]?.stageKey;
+    if (stageKey === undefined) {
+      throw new ReleaseTrainPolicyError(
+        "rollback_approval_binding_mismatch",
+        "Rollout stage being reverted is not part of this train's intent",
+      );
+    }
+    const companyId = await this.applications.companyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+    const authorization = ReleaseTrainRollbackAuthorizationSchema.parse({
+      trainId: train.id,
+      campaignId: train.intent.campaignId,
+      artifactId: train.intent.artifactId,
+      artifactSha256: train.intent.artifactSha256,
+      stageKey,
+    });
+    const requestSha256 = canonicalSha256(authorization);
+    const observedAt = new Date().toISOString();
+    const action = parseCompanyDefinition<ExternalAction>("ExternalAction", {
+      id: randomUUID(),
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: observedAt,
+      createdBy: { kind: "human", id: actorId },
+      traceId: randomUUID(),
+      causationId: train.intent.externalAction.actionId,
+      correlationId: train.intent.campaignId,
+      provenance: [
+        {
+          kind: "human",
+          source: "payload-dashboard",
+          observedAt,
+          contentSha256: requestSha256,
+        },
+      ],
+      runId: null,
+      capability: rollback.approvalCapability,
+      riskClass: 3,
+      status: "pending_approval",
+      request: authorization,
+      requestSha256,
+      // The train and the caller's request ID make the mint idempotent: a retry
+      // returns the action the first attempt recorded.
+      idempotencyKey: `release-train-rollback:${train.id}:${request.requestId}`,
+      approvalId: randomUUID(),
+      providerReference: null,
+    });
+    const stored = await this.externalActions.propose(action);
+    if (!stored.approvalId) {
+      throw new Error("Rollback authorization approval was not recorded");
+    }
+    await this.audit({
+      eventType: "release.train.rollback_authorization_requested",
+      message: "Release train rollback authorization requested",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        requestId: request.requestId,
+        trainId: train.id,
+        actionId: stored.id,
+        approvalId: stored.approvalId,
+        capability: stored.capability,
+        stageKey,
+        requestSha256: stored.requestSha256,
+      },
+    });
+    return {
+      actionId: stored.id,
+      approvalId: stored.approvalId,
+      capability: stored.capability,
+      requestSha256: stored.requestSha256,
+      authorization,
+    };
   }
 
   async commandReleaseTrain(

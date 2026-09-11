@@ -5,6 +5,7 @@ import {
   ReleaseTrainCommandRequestSchema,
   ReleaseTrainIdSchema,
   ReleaseTrainObservationRequestSchema,
+  RequestReleaseTrainRollbackAuthorizationRequestSchema,
 } from "@lantern/contracts";
 import { Router } from "express";
 import { operatorFrom } from "../http.js";
@@ -97,6 +98,25 @@ export function createReleaseTrainsRouter(
         applicationId,
         trainId,
         RecordReleaseTrainGuardrailSampleRequestSchema.parse(request.body),
+        operatorFrom(response).id,
+      );
+      response.status(201).json(result);
+    },
+  );
+
+  router.post<{ applicationId: string; trainId: string }>(
+    "/:trainId/rollback-authorization",
+    async (request, response) => {
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      );
+      const trainId = ReleaseTrainIdSchema.parse(request.params.trainId);
+      const result = await commands.requestReleaseTrainRollbackAuthorization(
+        applicationId,
+        trainId,
+        RequestReleaseTrainRollbackAuthorizationRequestSchema.parse(
+          request.body,
+        ),
         operatorFrom(response).id,
       );
       response.status(201).json(result);
