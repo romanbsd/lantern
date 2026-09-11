@@ -23,6 +23,7 @@ import {
 } from "@lantern/contracts";
 import {
   EvidenceIdempotencyConflictError,
+  ExternalActionConflictError,
   ReleaseTrainConflictError,
   ReleaseTrainNotFoundError,
   ReleaseTrainPolicyError,
@@ -592,6 +593,8 @@ function fakeStore(
   store: ReleaseTrainStore;
   recorded: Recorded;
   current: () => ReleaseTrainDetail;
+  /** Moves the stored train, so a retry sees the state that changed. */
+  set: (next: ReleaseTrainDetail) => void;
   evidence: Map<string, Evidence>;
 } {
   const recorded: Recorded = {
@@ -713,7 +716,15 @@ function fakeStore(
       return { evidence: input.evidence, recorded: true };
     },
   };
-  return { store, recorded, current: () => state, evidence: recordedEvidence };
+  return {
+    store,
+    recorded,
+    current: () => state,
+    set: (next) => {
+      state = next;
+    },
+    evidence: recordedEvidence,
+  };
 }
 
 function commands(
@@ -792,7 +803,15 @@ function commands(
             candidate.capability === action.capability &&
             candidate.idempotencyKey === action.idempotencyKey,
         );
-        if (existing) return existing;
+        if (existing) {
+          // The real store refuses a key that committed a different request.
+          if (existing.requestSha256 !== action.requestSha256) {
+            throw new ExternalActionConflictError(
+              "External-action idempotency key was reused for a different request",
+            );
+          }
+          return existing;
+        }
         proposed.push(action);
         return action;
       },
@@ -913,6 +932,7 @@ function commands(
     recorded: fake.recorded,
     audit,
     state: fake.current,
+    setDetail: fake.set,
     proposed,
   };
 }
@@ -3165,8 +3185,46 @@ describe("release train rollback authorization", () => {
       "operator-1",
     );
 
+    expect(first.replayed).toBe(false);
     expect(retried.actionId).toBe(first.actionId);
     expect(retried.approvalId).toBe(first.approvalId);
+    expect(retried.authorization).toEqual(first.authorization);
+    expect(retried.replayed).toBe(true);
+    expect(proposed).toHaveLength(1);
+  });
+
+  it("replays the recorded approval after the train moved to another stage", async () => {
+    const { service, proposed, setDetail } = commands({
+      detail: pausedTrain(),
+    });
+    const first = await service.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      authorizationRequest,
+      "operator-1",
+    );
+    expect(first.authorization.stageKey).toBe("beta-100");
+
+    // The train resumed, advanced, and paused again on an earlier stage. The
+    // retry must return the approval already committed, not a re-derived one
+    // the store would reject as a different request for the same key.
+    setDetail(
+      detail({
+        state: "paused",
+        pauseReason: "guardrail_breach",
+        stageIndex: 0,
+      }),
+    );
+    const retried = await service.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      authorizationRequest,
+      "operator-1",
+    );
+
+    expect(retried.actionId).toBe(first.actionId);
+    expect(retried.authorization).toEqual(first.authorization);
+    expect(retried.replayed).toBe(true);
     expect(proposed).toHaveLength(1);
   });
 

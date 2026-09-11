@@ -313,6 +313,43 @@ if (!databaseUrl) {
     expect(rows[0]?.count).toBe("0");
   });
 
+  it("replays the minted approval after the train moved to another stage", async () => {
+    const trainId = await pausedTrain("rollback-authorization-create-4");
+    const requestId = "rollback-authorization-request-4";
+    const first = await commands.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      { requestId },
+      "operator-1",
+    );
+    expect(first.authorization.stageKey).toBe("production");
+    expect(first.replayed).toBe(false);
+
+    // The train resumed and advanced, so a re-derived authorization would name
+    // another stage and the store would reject the retry as a different
+    // request for a key that already committed.
+    await sql`
+      UPDATE release_trains SET stage_index = 1
+       WHERE application_id = ${applicationId} AND id = ${trainId}
+    `;
+    const retried = await commands.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      { requestId },
+      "operator-1",
+    );
+
+    expect(retried.replayed).toBe(true);
+    expect(retried.actionId).toBe(first.actionId);
+    expect(retried.authorization).toEqual(first.authorization);
+    const rows = await sql<{ count: string }[]>`
+      SELECT count(*)::text AS count FROM external_actions
+       WHERE application_id = ${applicationId}
+         AND idempotency_key = ${`release-train-rollback:${trainId}:${requestId}`}
+    `;
+    expect(rows[0]?.count).toBe("1");
+  });
+
   it("records the resolved approval as the rollback's lineage", async () => {
     const trainId = await pausedTrain("rollback-authorization-create-3");
     const minted = await commands.requestReleaseTrainRollbackAuthorization(

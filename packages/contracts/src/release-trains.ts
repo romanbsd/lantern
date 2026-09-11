@@ -333,6 +333,11 @@ export const RequestReleaseTrainRollbackAuthorizationResultSchema = z
     capability: z.string().trim().min(1).max(200),
     requestSha256: Sha256Schema,
     authorization: ReleaseTrainRollbackAuthorizationSchema,
+    /**
+     * Whether this call minted the approval, as opposed to replaying the one an
+     * earlier call with the same request ID recorded.
+     */
+    replayed: z.boolean(),
   })
   .strict();
 export type RequestReleaseTrainRollbackAuthorizationResult = z.infer<

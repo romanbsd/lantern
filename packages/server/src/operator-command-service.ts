@@ -4195,6 +4195,51 @@ export class OperatorCommandService {
     const request =
       RequestReleaseTrainRollbackAuthorizationRequestSchema.parse(rawRequest);
     await this.requireApplication(applicationId);
+    // The mint is one logical operation identified by the caller's request ID,
+    // so an ambiguous retry replays the committed approval before any check
+    // that reads current state: the stage it was minted for may have moved
+    // since — a retry that recomputed it would be rejected as a different
+    // request for a key that already committed.
+    const idempotencyKey = releaseTrainRollbackIdempotencyKey(
+      trainId,
+      request.requestId,
+    );
+    const recorded = (await this.externalActions.list(applicationId)).find(
+      (action) => action.idempotencyKey === idempotencyKey,
+    );
+    if (recorded) {
+      const authorization = ReleaseTrainRollbackAuthorizationSchema.safeParse(
+        recorded.request,
+      );
+      if (!authorization.success || !recorded.approvalId) {
+        throw new Error("Recorded rollback authorization is not readable");
+      }
+      await this.audit({
+        eventType: "release.train.rollback_authorization_requested",
+        message: "Release train rollback authorization requested",
+        companyId: await this.applications.companyId(applicationId),
+        applicationId,
+        actor: { kind: "human", id: actorId },
+        metadata: {
+          requestId: request.requestId,
+          trainId,
+          actionId: recorded.id,
+          approvalId: recorded.approvalId,
+          capability: recorded.capability,
+          stageKey: authorization.data.stageKey,
+          requestSha256: recorded.requestSha256,
+          replayed: true,
+        },
+      });
+      return {
+        actionId: recorded.id,
+        approvalId: recorded.approvalId,
+        capability: recorded.capability,
+        requestSha256: recorded.requestSha256,
+        authorization: authorization.data,
+        replayed: true,
+      };
+    }
     const detail = await this.releaseTrainStore().detail(
       applicationId,
       trainId,
@@ -4263,9 +4308,7 @@ export class OperatorCommandService {
       status: "pending_approval",
       request: authorization,
       requestSha256,
-      // The train and the caller's request ID make the mint idempotent: a retry
-      // returns the action the first attempt recorded.
-      idempotencyKey: `release-train-rollback:${train.id}:${request.requestId}`,
+      idempotencyKey,
       approvalId: randomUUID(),
       providerReference: null,
     });
@@ -4287,6 +4330,7 @@ export class OperatorCommandService {
         capability: stored.capability,
         stageKey,
         requestSha256: stored.requestSha256,
+        replayed: false,
       },
     });
     return {
@@ -4295,6 +4339,7 @@ export class OperatorCommandService {
       capability: stored.capability,
       requestSha256: stored.requestSha256,
       authorization,
+      replayed: false,
     };
   }
 
@@ -5472,6 +5517,18 @@ function releaseTrainRecordedObservations(
         : [],
     ),
   }));
+}
+
+/**
+ * One rollback-authorization mint per train and caller request ID. The key is
+ * what a retry looks the committed approval up by, instead of re-deriving a
+ * stage-bound request the store would reject as a different one.
+ */
+function releaseTrainRollbackIdempotencyKey(
+  trainId: string,
+  requestId: string,
+): string {
+  return `release-train-rollback:${trainId}:${requestId}`;
 }
 
 /**
