@@ -135,6 +135,32 @@ const ScheduleResponseSchema = z
   .object({ id: z.string().trim().min(1).max(200) })
   .strict();
 
+/**
+ * Writes that were dispatched but returned an unparseable body are ambiguous:
+ * the provider may have applied the mutation, so they must reconcile rather
+ * than be treated as known failures.
+ */
+function invalidWriteResponse(kind: string): DittofeedApiError {
+  return new DittofeedApiError(
+    `Dittofeed returned an invalid ${kind} write response`,
+    "invalid_response",
+    false,
+    true,
+  );
+}
+
+function parseJourneyResponse(raw: unknown): { id: string } {
+  const parsed = JourneyResponseSchema.safeParse(raw);
+  if (!parsed.success) throw invalidWriteResponse("journey");
+  return parsed.data;
+}
+
+function parseScheduleResponse(raw: unknown): { id: string } {
+  const parsed = ScheduleResponseSchema.safeParse(raw);
+  if (!parsed.success) throw invalidWriteResponse("schedule");
+  return parsed.data;
+}
+
 const ObservationCountsSchema = z
   .object({
     accepted: z.number().int().nonnegative(),
@@ -192,7 +218,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         observation: null,
       };
     }
-    const response = JourneyResponseSchema.parse(
+    const response = parseJourneyResponse(
       await this.request(
         input.credential,
         "POST",
@@ -238,7 +264,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       input,
       false,
     );
-    const response = JourneyResponseSchema.parse(
+    const response = parseJourneyResponse(
       await this.request(
         input.credential,
         "PATCH",
@@ -274,7 +300,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       input,
       true,
     );
-    const response = JourneyResponseSchema.parse(
+    const response = parseJourneyResponse(
       await this.request(
         input.credential,
         "POST",
@@ -346,7 +372,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       input,
       true,
     );
-    const schedule = ScheduleResponseSchema.parse(
+    const schedule = parseScheduleResponse(
       await this.request(
         input.credential,
         "POST",

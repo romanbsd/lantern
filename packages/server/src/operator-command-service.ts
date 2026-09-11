@@ -238,6 +238,7 @@ import {
   evaluateContentReview,
 } from "@lantern/product-policies";
 import { z } from "zod";
+import type { Sql } from "postgres";
 import type { RunControl } from "./routes/runs.js";
 import type {
   PayloadDraftService,
@@ -264,6 +265,7 @@ export interface ExternalActionCommandStore {
     status: "approved" | "rejected",
     actorId: string,
     reason: string | null,
+    onApproved?: (transaction: Sql, action: ExternalAction) => Promise<void>,
   ): Promise<ExternalAction>;
 }
 
@@ -3057,37 +3059,43 @@ export class OperatorCommandService {
     const lifecycleRequest = existing
       ? LifecycleDeliveryActionRequestSchema.safeParse(existing.request)
       : null;
-    // Persist the approved revision before the action can be claimed, so a
-    // worker can never execute the action before its revision exists.
-    if (
+    const lifecycleDelivery =
+      existing !== undefined &&
       resolution.status === "approved" &&
-      existing?.status === "pending_approval" &&
+      existing.status === "pending_approval" &&
       existing.capability === lifecycleDeliveryCapability &&
-      lifecycleRequest?.success &&
-      this.lifecycleDelivery
-    ) {
-      await this.lifecycleDelivery.recordRevision({
-        applicationId,
-        connectionId: lifecycleRequest.data.connectionId,
-        journeyKey: lifecycleRequest.data.journey.journeyKey,
-        revision: lifecycleRequest.data.journey.revision,
-        selectionPolicySha256: lifecycleRequest.data.selectionPolicySha256,
-        audienceEvidenceId: lifecycleRequest.data.audienceEvidenceId,
-        journey: lifecycleRequest.data.journey,
-        requestId: `lifecycle-revision:${lifecycleRequest.data.connectionId}:${lifecycleRequest.data.journey.journeyKey}:${String(lifecycleRequest.data.journey.revision)}`,
-        requestSha256: canonicalSha256({
-          journey: lifecycleRequest.data.journey,
-          selectionPolicySha256: lifecycleRequest.data.selectionPolicySha256,
-        }),
-        createdBy: actorId,
-      });
-    }
+      lifecycleRequest?.success
+        ? this.lifecycleDelivery
+        : undefined;
+    // The approved revision commits in the same transaction as the approval, so
+    // a claimable action can never be missing its authoritative revision.
     const action = await this.externalActions.resolve(
       applicationId,
       actionId,
       resolution.status,
       actorId,
       resolution.reason ?? null,
+      lifecycleDelivery && lifecycleRequest?.success
+        ? async (transaction) => {
+            await lifecycleDelivery.recordRevisionInTransaction(transaction, {
+              applicationId,
+              connectionId: lifecycleRequest.data.connectionId,
+              journeyKey: lifecycleRequest.data.journey.journeyKey,
+              revision: lifecycleRequest.data.journey.revision,
+              selectionPolicySha256:
+                lifecycleRequest.data.selectionPolicySha256,
+              audienceEvidenceId: lifecycleRequest.data.audienceEvidenceId,
+              journey: lifecycleRequest.data.journey,
+              requestId: `lifecycle-revision:${lifecycleRequest.data.connectionId}:${lifecycleRequest.data.journey.journeyKey}:${String(lifecycleRequest.data.journey.revision)}`,
+              requestSha256: canonicalSha256({
+                journey: lifecycleRequest.data.journey,
+                selectionPolicySha256:
+                  lifecycleRequest.data.selectionPolicySha256,
+              }),
+              createdBy: actorId,
+            });
+          }
+        : undefined,
     );
     // A rejected command frees its claim so a corrected submission can be made.
     if (

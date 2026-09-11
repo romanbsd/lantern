@@ -554,6 +554,27 @@ describe("lifecycle delivery action adapter", () => {
     });
   });
 
+  it("refuses to send a cohort after the approved snapshot expires", async () => {
+    const { adapter, action } = harness({
+      command: {
+        kind: "schedule_cohort",
+        cohortKey: "snapshot-1",
+        cohortSize: 5,
+        scheduledAt: "2026-10-01T00:00:00.000Z",
+      },
+    });
+    await expect(
+      adapter.execute({
+        action,
+        idempotencyKey: action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({
+      code: "stale_lifecycle_delivery_audience",
+      retryable: false,
+    });
+  });
+
   it("never carries recipient-shaped data in the request or evidence", async () => {
     const { adapter, action, recordedEvidence, request } = harness();
     expect(JSON.stringify(request)).not.toContain("@");
