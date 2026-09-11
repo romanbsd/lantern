@@ -24,6 +24,7 @@ import {
   dittofeedAdapterRevision,
   lifecycleDeliveryCapability,
   lifecycleDeliveryObserveCapability,
+  lifecycleDeliveryPauseCapability,
   lifecycleDeliveryProvider,
   type ApplicationConfiguration,
   type ApplicationControls,
@@ -94,7 +95,11 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
         );
       }
       const request = parsed.data;
-      if (action.capability !== lifecycleDeliveryCapability) {
+      const isPause = request.command.kind === "pause_journey";
+      const expectedCapability = isPause
+        ? lifecycleDeliveryPauseCapability
+        : lifecycleDeliveryCapability;
+      if (action.capability !== expectedCapability) {
         throw permanent(
           "lifecycle_delivery_scope_mismatch",
           "Lifecycle delivery request is outside its approved scope",
@@ -127,7 +132,8 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
         action,
         application,
         connection,
-        true,
+        !isPause,
+        isPause,
       );
 
       await requireCurrentRevision(
@@ -375,6 +381,7 @@ export function createLifecycleDeliveryObservationActionAdapter(dependencies: {
         application,
         connection,
         false,
+        true,
       );
       let credential;
       try {
@@ -518,18 +525,21 @@ export function registerLifecycleDeliveryActionAdapter(
   const loadSecret = (reference: string): string =>
     resolveSecret(environment, { name: reference, maxBytes: 65_536 }).reveal();
 
-  registry.register(
-    lifecycleDeliveryCapability,
-    createLifecycleDeliveryActionAdapter({
-      connections,
-      loadApplication,
-      evidence: new PostgresEvidenceStore(database.sql),
-      lifecycleDelivery: new PostgresLifecycleDeliveryStore(database.sql),
-      loadSecret,
-      port,
-      proposeObservation,
-    }),
-  );
+  const deliveryAdapter = createLifecycleDeliveryActionAdapter({
+    connections,
+    loadApplication,
+    evidence: new PostgresEvidenceStore(database.sql),
+    lifecycleDelivery: new PostgresLifecycleDeliveryStore(database.sql),
+    loadSecret,
+    port,
+    proposeObservation,
+  });
+  registry.register(lifecycleDeliveryCapability, deliveryAdapter);
+  // Pausing stays claimable while the application is paused or publishing is
+  // disabled so an approved shutdown can always stop a running provider journey.
+  registry.register(lifecycleDeliveryPauseCapability, deliveryAdapter, {
+    shutdownSafe: true,
+  });
   registry.register(
     lifecycleDeliveryObserveCapability,
     createLifecycleDeliveryObservationActionAdapter({
@@ -540,7 +550,7 @@ export function registerLifecycleDeliveryActionAdapter(
       loadSecret,
       port,
     }),
-    { retryAfterExpiredLease: true },
+    { retryAfterExpiredLease: true, shutdownSafe: true },
   );
 }
 
@@ -723,12 +733,14 @@ function requireExecutionAuthority(
   application: ApplicationExecutionState,
   connection: IntegrationConnection | null,
   requirePublishing: boolean,
+  allowInactiveApplication: boolean,
 ): IntegrationConnection & { secretRef: string } {
   if (
     !connection ||
     application.companyId !== action.companyId ||
-    application.status !== "active" ||
-    !application.controls.externalActionsEnabled ||
+    (!allowInactiveApplication && application.status !== "active") ||
+    (!allowInactiveApplication &&
+      !application.controls.externalActionsEnabled) ||
     (requirePublishing && !application.controls.publishingEnabled) ||
     connection.companyId !== action.companyId ||
     connection.applicationId !== action.applicationId ||

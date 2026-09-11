@@ -122,8 +122,11 @@ export function evaluateLifecycleDeliveryPreview(input: {
   const issues: LifecycleDeliveryIssue[] = [];
 
   const selectionPolicySha256 = lifecycleDeliverySelectionPolicySha256(journey);
+  // Pausing must remain possible while an application is paused or publishing
+  // is disabled, so the shutdown path is never blocked by its own kill switch.
+  const shutdownSafe = command.kind === "pause_journey";
 
-  if (input.application.status !== "active") {
+  if (!shutdownSafe && input.application.status !== "active") {
     issues.push(
       issue(
         "application.not_active",
@@ -132,7 +135,7 @@ export function evaluateLifecycleDeliveryPreview(input: {
       ),
     );
   }
-  if (!input.application.externalActionsEnabled) {
+  if (!shutdownSafe && !input.application.externalActionsEnabled) {
     issues.push(
       issue(
         "application.external_actions_disabled",
@@ -141,7 +144,7 @@ export function evaluateLifecycleDeliveryPreview(input: {
       ),
     );
   }
-  if (!input.application.publishingEnabled) {
+  if (!shutdownSafe && !input.application.publishingEnabled) {
     issues.push(
       issue(
         "application.publishing_disabled",

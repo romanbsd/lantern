@@ -93,7 +93,9 @@ CREATE INDEX lifecycle_delivery_observations_action_idx
 
 -- Atomic per-command claim. The primary key makes the list-then-insert duplicate
 -- check in the application service race-free: concurrent proposals for the same
--- journey revision and command kind can only ever be inserted once.
+-- logical journey operation can only ever be inserted once. The operation key
+-- distinguishes repeatable kinds (test sends, cohort schedules) from the
+-- single-per-revision journey mutations.
 CREATE TABLE lifecycle_delivery_command_claims (
   application_id uuid NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
   connection_id uuid NOT NULL,
@@ -108,11 +110,12 @@ CREATE TABLE lifecycle_delivery_command_claims (
       'schedule_cohort'
     )
   ),
+  operation_key text NOT NULL CHECK (length(operation_key) BETWEEN 2 AND 300),
   idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 16 AND 300),
   request_sha256 text NOT NULL CHECK (request_sha256 ~ '^[a-f0-9]{64}$'),
   action_id uuid,
   created_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (application_id, connection_id, journey_key, revision, command_kind),
+  PRIMARY KEY (application_id, connection_id, journey_key, revision, operation_key),
   CONSTRAINT lifecycle_delivery_command_claims_idempotency_unique
     UNIQUE (application_id, idempotency_key),
   CONSTRAINT lifecycle_delivery_command_claims_action_fk

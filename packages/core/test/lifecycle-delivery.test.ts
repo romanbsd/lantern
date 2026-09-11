@@ -227,6 +227,25 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     }
   });
 
+  it("keeps pause available while the application is paused", () => {
+    const preview = evaluateLifecycleDeliveryPreview({
+      journey: journey(),
+      application: {
+        ...applicationState(),
+        status: "paused",
+        externalActionsEnabled: false,
+        publishingEnabled: false,
+      },
+      connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
+      audience: audience(),
+      command: { kind: "pause_journey" },
+      latestApprovedRevision: null,
+      evaluatedAt,
+    });
+    expect(preview.ready).toBe(true);
+  });
+
   it("treats zero selected as no_data rather than a successful empty send", () => {
     const preview = evaluateLifecycleDeliveryPreview({
       journey: journey(),

@@ -171,6 +171,8 @@ import {
   LifecycleDeliveryActionRequestSchema,
   LifecycleDeliveryProposalInputSchema,
   lifecycleDeliveryCapability,
+  lifecycleDeliveryOperationKey,
+  lifecycleDeliveryPauseCapability,
   type LifecycleDeliveryActionRequest,
   type LifecycleDeliveryIssue,
   type LifecycleDeliveryPreview,
@@ -3076,16 +3078,19 @@ export class OperatorCommandService {
       | undefined;
     if (
       existing?.status === "pending_approval" &&
-      existing.capability === lifecycleDeliveryCapability &&
+      (existing.capability === lifecycleDeliveryCapability ||
+        existing.capability === lifecycleDeliveryPauseCapability) &&
       approvedRequest &&
       lifecycleDeliveryStore
     ) {
       const request = approvedRequest;
       const store = lifecycleDeliveryStore;
+      const recordsRevision =
+        existing.capability === lifecycleDeliveryCapability;
       // The revision (approval) or claim release (rejection) commits in the same
       // transaction as the resolution so external state can never diverge.
       onResolved = async (transaction, resolved, status) => {
-        if (status === "approved") {
+        if (status === "approved" && recordsRevision) {
           await store.recordRevisionInTransaction(transaction, {
             applicationId,
             connectionId: request.connectionId,
@@ -3103,12 +3108,14 @@ export class OperatorCommandService {
           });
           return;
         }
+        if (status === "approved") return;
         await store.releaseCommandInTransaction(transaction, {
           applicationId,
           connectionId: request.connectionId,
           journeyKey: request.journey.journeyKey,
           revision: request.journey.revision,
           commandKind: request.kind,
+          operationKey: lifecycleDeliveryOperationKey(request.command),
           idempotencyKey: resolved.idempotencyKey,
           requestSha256: resolved.requestSha256,
         });
@@ -3723,6 +3730,7 @@ export class OperatorCommandService {
       journeyKey: input.journey.journeyKey,
       revision: input.journey.revision,
       commandKind: input.command.kind,
+      operationKey: lifecycleDeliveryOperationKey(input.command),
       idempotencyKey,
       requestSha256,
     };
@@ -3749,7 +3757,10 @@ export class OperatorCommandService {
         },
       ],
       runId: null,
-      capability: lifecycleDeliveryCapability,
+      capability:
+        input.command.kind === "pause_journey"
+          ? lifecycleDeliveryPauseCapability
+          : lifecycleDeliveryCapability,
       riskClass: 3,
       status: "pending_approval",
       request,
@@ -3768,7 +3779,12 @@ export class OperatorCommandService {
       // A terminal prior action (for example an ambiguous write left in
       // reconciliation) must not block a corrected submission forever.
       if (prior && ["failed", "rejected", "cancelled"].includes(prior.status)) {
-        await this.lifecycleDeliveryStore().releaseCommand(claimInput);
+        await this.lifecycleDeliveryStore().releaseCommand({
+          ...claimInput,
+          operationKey: claim.claim.operationKey,
+          idempotencyKey: claim.claim.idempotencyKey,
+          requestSha256: claim.claim.requestSha256,
+        });
         claim = await this.lifecycleDeliveryStore().claimCommand(claimInput);
       }
     }
