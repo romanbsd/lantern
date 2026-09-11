@@ -84,7 +84,7 @@ CREATE TABLE support_event_receipts (
   evidence_id uuid,
   reason_code text
     CHECK (reason_code IS NULL OR length(reason_code) BETWEEN 1 AND 80),
-  retention_deadline timestamptz,
+  retention_deadline timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY (application_id, id),
   CONSTRAINT support_event_receipts_application_fk
@@ -107,8 +107,7 @@ CREATE TABLE support_event_receipts (
     OR (lifecycle <> 'recorded' AND evidence_id IS NULL)
   ),
   CONSTRAINT support_event_receipts_retention_check CHECK (
-    (content_state = 'redacted' AND retention_deadline IS NOT NULL)
-    OR (content_state <> 'redacted' AND retention_deadline IS NULL)
+    retention_deadline > received_at
   )
 );
 

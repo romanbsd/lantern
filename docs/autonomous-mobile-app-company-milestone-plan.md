@@ -1474,6 +1474,8 @@ recipient data never enters Lantern logs, prompts, or Mnemon.
 
 ### M09-S02 — First lifecycle delivery adapter
 
+Parallel handoff: [M09-S02a implementation plan](parallel-slice-m09-s02a-lifecycle-delivery-port.md).
+
 Build: pin Dittofeed as the default first adapter when no ESP already exists
 (MIT, self-hostable journeys across email/push/SMS; optional Compose profile,
 not default VPS). If an application already runs Customer.io, OneSignal, or
@@ -1556,6 +1558,8 @@ Exit: complete enabled-channel packages require no credential or automatic
 write.
 
 ### M11-S02 — First official publishing adapter
+
+Parallel handoff: [M11-S02a implementation plan](parallel-slice-m11-s02a-official-social-publisher.md).
 
 Build: choose one platform by business/API viability as the canary; least-
 privilege OAuth and account binding; staged media/preview; exact publish and
@@ -1725,6 +1729,8 @@ failures are classified and never called passes.
 
 ### M15-S04 — Release and rollback
 
+Parallel handoff: [M15-S04a implementation plan](parallel-slice-m15-s04a-release-rollback-state-machine.md).
+
 Build: environments, trains, gates, phased rollout, monitoring, rollback;
 signed/checksummed CI artifacts; M08 store submission and M06 promotion
 coordination; provider reconciliation and guardrail stop; production action-time
@@ -1777,7 +1783,11 @@ Exit: duplicate delivery creates one application-scoped event and evidence
 lineage; unknown inboxes, bad credentials, oversized bodies, and malformed
 events create no customer-voice evidence.
 
-**M16-S01b — Read-only support investigation.** Introduce the provider-neutral
+**M16-S01b — Read-only support investigation.**
+
+Parallel handoff: [M16-S01b implementation plan](parallel-slice-m16-s01b-support-investigation.md).
+
+Introduce the provider-neutral
 read side of `SupportProvider`: get/list/search conversations and retrieve the
 minimum customer context. Bind every reference to the resolved support endpoint
 and application before provider access. Correlate authorized cases with release,

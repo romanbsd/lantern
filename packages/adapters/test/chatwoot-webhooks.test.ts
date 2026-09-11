@@ -90,7 +90,7 @@ describe("Chatwoot webhook authentication", () => {
 });
 
 describe("Chatwoot webhook normalization", () => {
-  it("normalizes a supported incoming message and redacts sensitive text", () => {
+  it("normalizes a supported incoming message without retaining customer text or raw ids", () => {
     const payload = parseChatwootWebhook(fixture);
     assertChatwootWebhookBinding(payload, binding);
     const result = normalizeChatwootWebhookEvent(
@@ -105,20 +105,16 @@ describe("Chatwoot webhook normalization", () => {
       kind: "message_created",
       direction: "incoming",
       isPrivate: false,
-      providerConversationId: "555",
-      providerMessageId: "90210",
       status: "open",
       priority: "high",
       labels: ["chatwoot:billing", "chatwoot:vip-customer"],
-      contentState: "redacted",
+      contentState: "withheld",
       attachmentCount: 0,
       untrusted: true,
     });
-    expect(result.normalized?.text).not.toContain("jane.doe@example.com");
-    expect(result.normalized?.text).not.toContain("555");
-    expect(result.normalized?.text).toContain("[redacted-email]");
-    expect(result.normalized?.text).toContain("[redacted-phone]");
-    expect(result.normalized?.text).toContain("?[redacted]");
+    expect(result.normalized?.text).toBeNull();
+    expect(result.normalized?.providerConversationId).toMatch(/^[a-f0-9]{64}$/);
+    expect(result.normalized?.providerMessageId).toMatch(/^[a-f0-9]{64}$/);
     expect(result.normalized?.redactions).toMatchObject({
       email: 1,
       phone: 1,
@@ -128,7 +124,7 @@ describe("Chatwoot webhook normalization", () => {
     expect(result.normalizedContentSha256).toMatch(/^[a-f0-9]{64}$/);
   });
 
-  it("prefers the authenticated delivery id for the replay fingerprint", () => {
+  it("ignores the unsigned delivery id for replay identity", () => {
     const payload = parseChatwootWebhook(fixture);
     const withDelivery = normalizeChatwootWebhookEvent(
       fixture,
@@ -145,8 +141,11 @@ describe("Chatwoot webhook normalization", () => {
       payload,
       null,
     );
-    expect(withDelivery.replayFingerprintSha256).not.toBe(
+    expect(withDelivery.replayFingerprintSha256).toBe(
       withOtherDelivery.replayFingerprintSha256,
+    );
+    expect(withDelivery.replayFingerprintSha256).toBe(
+      withoutDelivery.replayFingerprintSha256,
     );
     expect(withoutDelivery.replayFingerprintSha256).toMatch(/^[a-f0-9]{64}$/);
   });
@@ -263,7 +262,9 @@ describe("Chatwoot webhook normalization", () => {
       null,
     );
     expect(created.supported).toBe(true);
-    expect(created.normalized?.providerConversationId).toBe("555");
+    expect(created.normalized?.providerConversationId).toMatch(
+      /^[a-f0-9]{64}$/,
+    );
 
     const message = Buffer.from(
       JSON.stringify({
@@ -283,7 +284,9 @@ describe("Chatwoot webhook normalization", () => {
       null,
     );
     expect(normalizedMessage.supported).toBe(true);
-    expect(normalizedMessage.normalized?.providerConversationId).toBe("555");
+    expect(normalizedMessage.normalized?.providerConversationId).toMatch(
+      /^[a-f0-9]{64}$/,
+    );
   });
 
   it("ignores unsupported and unverifiable events", () => {

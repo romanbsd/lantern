@@ -45,16 +45,17 @@ export class EvidenceIdempotencyConflictError extends Error {
 }
 
 /**
- * Derives a stable evidence ID from (applicationId, idempotencyKey) so repeated calls with an
+ * Derives a stable evidence ID from (applicationId, operation, idempotencyKey) so repeated calls with an
  * unchanged idempotency key collide on the same row via the existing (application_id, id)
  * primary key, without an `idempotency_key` column migration.
  */
 export function deriveIdempotentEvidenceId(
   applicationId: string,
+  operation: string,
   idempotencyKey: string,
 ): string {
   const digest = createHash("sha256")
-    .update(`${applicationId}:${idempotencyKey}`)
+    .update(`${applicationId}:${operation}:${idempotencyKey}`)
     .digest();
   const bytes = digest.subarray(0, 16);
   bytes.writeUInt8((bytes.readUInt8(6) & 0x0f) | 0x50, 6);
@@ -84,8 +85,9 @@ export class PostgresEvidenceStore {
              content_sha256, confidence, sensitivity, artifact_id, expires_at,
              provenance, trace_id, causation_id, correlation_id,
              created_by_kind, created_by_id, created_at
-        FROM evidence_records
-       WHERE application_id = ${applicationId}
+      FROM evidence_records
+      WHERE application_id = ${applicationId}
+        AND (expires_at IS NULL OR expires_at > clock_timestamp())
        ORDER BY observed_at DESC, id
        LIMIT ${Math.min(Math.max(limit, 1), 500)}
     `;
@@ -104,8 +106,9 @@ export class PostgresEvidenceStore {
              evidence.provenance, evidence.trace_id, evidence.causation_id,
              evidence.correlation_id, evidence.created_by_kind,
              evidence.created_by_id, evidence.created_at
-        FROM evidence_records evidence
-       WHERE evidence.application_id = ${applicationId}
+      FROM evidence_records evidence
+      WHERE evidence.application_id = ${applicationId}
+        AND (evidence.expires_at IS NULL OR evidence.expires_at > clock_timestamp())
          AND (
            evidence.source NOT LIKE 'customer_voice:%'
            OR EXISTS (
@@ -135,9 +138,10 @@ export class PostgresEvidenceStore {
              evidence.provenance, evidence.trace_id, evidence.causation_id,
              evidence.correlation_id, evidence.created_by_kind,
              evidence.created_by_id, evidence.created_at
-        FROM evidence_records evidence
-       WHERE evidence.application_id = ${applicationId}
-         AND evidence.id = ANY(${uniqueIds}::uuid[])
+      FROM evidence_records evidence
+      WHERE evidence.application_id = ${applicationId}
+        AND evidence.id = ANY(${uniqueIds}::uuid[])
+        AND (evidence.expires_at IS NULL OR evidence.expires_at > clock_timestamp())
          AND evidence.sensitivity IN ('public', 'internal')
          AND (
            evidence.source NOT LIKE 'customer_voice:%'
@@ -159,8 +163,10 @@ export class PostgresEvidenceStore {
              content_sha256, confidence, sensitivity, artifact_id, expires_at,
              provenance, trace_id, causation_id, correlation_id,
              created_by_kind, created_by_id, created_at
-        FROM evidence_records
-       WHERE application_id = ${applicationId} AND id = ${id}
+      FROM evidence_records
+      WHERE application_id = ${applicationId}
+        AND id = ${id}
+        AND (expires_at IS NULL OR expires_at > clock_timestamp())
     `;
     return rows[0] ? mapEvidence(rows[0]) : null;
   }
@@ -172,7 +178,8 @@ export class PostgresEvidenceStore {
     if (evidenceIds.length === 0) return;
     const rows = await this.sql<Array<{ id: string }>>`
       SELECT id FROM evidence_records
-       WHERE application_id = ${applicationId} AND id = ANY(${this.sql.array([...evidenceIds])}::uuid[])
+      WHERE application_id = ${applicationId} AND id = ANY(${this.sql.array([...evidenceIds])}::uuid[])
+        AND (expires_at IS NULL OR expires_at > clock_timestamp())
     `;
     const found = new Set(rows.map((row) => row.id));
     const missing = [...new Set(evidenceIds)].filter((id) => !found.has(id));

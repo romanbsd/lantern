@@ -207,9 +207,12 @@ export function createChatwootWebhookRouter(
         return;
       }
 
-      const providerDeliveryId = normalizeDeliveryId(
-        request.header("x-chatwoot-delivery"),
-      );
+      const rawProviderDeliveryId = request.header("x-chatwoot-delivery");
+      if (rawProviderDeliveryId && rawProviderDeliveryId.trim().length > 200) {
+        response.status(400).json({ error: "invalid_delivery_id" });
+        return;
+      }
+      const providerDeliveryId = normalizeDeliveryId(rawProviderDeliveryId);
       let payload: ChatwootWebhookEnvelope;
       try {
         payload = parseChatwootWebhook(rawBody);
@@ -252,11 +255,18 @@ export function createChatwootWebhookRouter(
         payload,
         providerDeliveryId,
       );
+      // Chatwoot does not sign X-Chatwoot-Delivery. Replay identity must be
+      // derived exclusively from authenticated bytes and the locked endpoint.
+      const replayFingerprintSha256 = createHash("sha256")
+        .update(
+          `event:${endpoint.id}:${String(endpoint.revision)}:${normalization.rawBodySha256}`,
+        )
+        .digest("hex");
       const input: SupportEventReceiptInput = {
         endpoint,
         traceId,
         providerDeliveryId,
-        replayFingerprintSha256: normalization.replayFingerprintSha256,
+        replayFingerprintSha256,
         rawBodySha256: normalization.rawBodySha256,
         providerEventType: normalization.providerEventType,
         normalizedKind: normalization.kind,
@@ -326,7 +336,10 @@ async function persist(
         connectionId: input.endpoint.connectionId,
         endpointId: input.endpoint.id,
         endpointRevision: input.endpoint.revision,
-        inboxId: input.endpoint.externalEndpointId,
+        inboxRef: createHash("sha256")
+          .update(input.endpoint.externalEndpointId)
+          .digest("hex")
+          .slice(0, 12),
         providerEventType: input.providerEventType,
         fingerprintPrefix: input.replayFingerprintSha256.slice(0, 12),
         receiptId: result.receiptId,
@@ -374,13 +387,11 @@ async function respondToQuarantine(
   const rawBodySha256 = createHash("sha256")
     .update(input.rawBody)
     .digest("hex");
-  const replayFingerprintSha256 = input.providerDeliveryId
-    ? createHash("sha256")
-        .update(`delivery:${input.providerDeliveryId}`)
-        .digest("hex")
-    : createHash("sha256")
-        .update(`quarantine:${endpoint.id}:${rawBodySha256}`)
-        .digest("hex");
+  const replayFingerprintSha256 = createHash("sha256")
+    .update(
+      `quarantine:${endpoint.id}:${String(endpoint.revision)}:${rawBodySha256}`,
+    )
+    .digest("hex");
   try {
     const result = await dependencies.store.recordReceipt({
       endpoint,
@@ -471,5 +482,5 @@ function resolveEndpointSecret(
 function normalizeDeliveryId(raw: string | undefined): string | null {
   const value = raw?.trim();
   if (!value) return null;
-  return value.length <= 200 ? value : value.slice(0, 200);
+  return value;
 }

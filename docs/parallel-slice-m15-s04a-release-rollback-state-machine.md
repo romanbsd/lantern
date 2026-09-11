@@ -1,0 +1,28 @@
+# Parallel implementation plan: M15-S04a release rollback state machine
+
+## Outcome and ownership
+
+Implement a provider-neutral, deterministic release-train and rollback decision model. Own new release-train contracts/core/store/route files and narrowly extend the release application service. Do not edit lifecycle, social, or support modules; consume delivery-gate evidence read-only.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Draft
+  Draft --> Eligible: artifact + gate + approval
+  Eligible --> RollingOut
+  RollingOut --> Paused: guardrail breach or uncertainty
+  RollingOut --> Completed: reconciled target reached
+  Paused --> RollingBack: approved rollback
+  RollingBack --> RolledBack: remote state reconciled
+```
+
+## Slice
+
+- Define immutable train intent linking application, release artifact, store submission, delivery-gate evidence, rollout stages, guardrails, owner, and rollback criteria.
+- Persist versioned state transitions with compare-and-set semantics and one command service.
+- Treat stale, missing, expired, cross-application, or non-passing gate evidence as ineligible.
+- Model pause and rollback intent now; provider mutation remains behind existing approved external-action adapters.
+- Preserve every observation and decision without rewriting earlier evidence.
+
+## Tests and done
+
+Prove legal/illegal transitions, stale observations, concurrent commands, idempotent retry, cross-application references, cancellation, ambiguous provider state, kill switch, and rollback audit lineage. Run migrations serially, real PostgreSQL concurrency tests, build, and quality. Do not deploy or alter a live store track in this slice.
