@@ -380,7 +380,11 @@ export class PostgresExternalActionStore {
     status: "approved" | "rejected",
     actorId: string,
     reason: string | null,
-    onApproved?: (transaction: Sql, action: ExternalAction) => Promise<void>,
+    onResolved?: (
+      transaction: Sql,
+      action: ExternalAction,
+      status: "approved" | "rejected",
+    ) => Promise<void>,
   ): Promise<ExternalAction> {
     return this.sql.begin(async (rawTransaction) => {
       const transaction = rawTransaction as unknown as Sql;
@@ -430,8 +434,8 @@ export class PostgresExternalActionStore {
       const resolved = updated[0];
       if (!resolved)
         throw new Error("External action resolution returned no record");
-      if (status === "approved" && onApproved) {
-        await onApproved(transaction, mapAction(resolved));
+      if (onResolved) {
+        await onResolved(transaction, mapAction(resolved), status);
       }
       await insertCompanyEvent(transaction, {
         companyId: action.company_id,

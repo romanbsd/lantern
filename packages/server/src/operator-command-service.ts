@@ -265,7 +265,11 @@ export interface ExternalActionCommandStore {
     status: "approved" | "rejected",
     actorId: string,
     reason: string | null,
-    onApproved?: (transaction: Sql, action: ExternalAction) => Promise<void>,
+    onResolved?: (
+      transaction: Sql,
+      action: ExternalAction,
+      status: "approved" | "rejected",
+    ) => Promise<void>,
   ): Promise<ExternalAction>;
 }
 
@@ -3059,60 +3063,65 @@ export class OperatorCommandService {
     const lifecycleRequest = existing
       ? LifecycleDeliveryActionRequestSchema.safeParse(existing.request)
       : null;
-    const lifecycleDelivery =
-      existing !== undefined &&
-      resolution.status === "approved" &&
-      existing.status === "pending_approval" &&
+    const approvedRequest = lifecycleRequest?.success
+      ? lifecycleRequest.data
+      : null;
+    const lifecycleDeliveryStore = this.lifecycleDelivery;
+    let onResolved:
+      | ((
+          transaction: Sql,
+          action: ExternalAction,
+          status: "approved" | "rejected",
+        ) => Promise<void>)
+      | undefined;
+    if (
+      existing?.status === "pending_approval" &&
       existing.capability === lifecycleDeliveryCapability &&
-      lifecycleRequest?.success
-        ? this.lifecycleDelivery
-        : undefined;
-    // The approved revision commits in the same transaction as the approval, so
-    // a claimable action can never be missing its authoritative revision.
+      approvedRequest &&
+      lifecycleDeliveryStore
+    ) {
+      const request = approvedRequest;
+      const store = lifecycleDeliveryStore;
+      // The revision (approval) or claim release (rejection) commits in the same
+      // transaction as the resolution so external state can never diverge.
+      onResolved = async (transaction, resolved, status) => {
+        if (status === "approved") {
+          await store.recordRevisionInTransaction(transaction, {
+            applicationId,
+            connectionId: request.connectionId,
+            journeyKey: request.journey.journeyKey,
+            revision: request.journey.revision,
+            selectionPolicySha256: request.selectionPolicySha256,
+            audienceEvidenceId: request.audienceEvidenceId,
+            journey: request.journey,
+            requestId: `lifecycle-revision:${request.connectionId}:${request.journey.journeyKey}:${String(request.journey.revision)}`,
+            requestSha256: canonicalSha256({
+              journey: request.journey,
+              selectionPolicySha256: request.selectionPolicySha256,
+            }),
+            createdBy: actorId,
+          });
+          return;
+        }
+        await store.releaseCommandInTransaction(transaction, {
+          applicationId,
+          connectionId: request.connectionId,
+          journeyKey: request.journey.journeyKey,
+          revision: request.journey.revision,
+          commandKind: request.kind,
+          idempotencyKey: resolved.idempotencyKey,
+          requestSha256: resolved.requestSha256,
+        });
+      };
+    }
     const action = await this.externalActions.resolve(
       applicationId,
       actionId,
       resolution.status,
       actorId,
       resolution.reason ?? null,
-      lifecycleDelivery && lifecycleRequest?.success
-        ? async (transaction) => {
-            await lifecycleDelivery.recordRevisionInTransaction(transaction, {
-              applicationId,
-              connectionId: lifecycleRequest.data.connectionId,
-              journeyKey: lifecycleRequest.data.journey.journeyKey,
-              revision: lifecycleRequest.data.journey.revision,
-              selectionPolicySha256:
-                lifecycleRequest.data.selectionPolicySha256,
-              audienceEvidenceId: lifecycleRequest.data.audienceEvidenceId,
-              journey: lifecycleRequest.data.journey,
-              requestId: `lifecycle-revision:${lifecycleRequest.data.connectionId}:${lifecycleRequest.data.journey.journeyKey}:${String(lifecycleRequest.data.journey.revision)}`,
-              requestSha256: canonicalSha256({
-                journey: lifecycleRequest.data.journey,
-                selectionPolicySha256:
-                  lifecycleRequest.data.selectionPolicySha256,
-              }),
-              createdBy: actorId,
-            });
-          }
-        : undefined,
+      onResolved,
     );
-    // A rejected command frees its claim so a corrected submission can be made.
-    if (
-      resolution.status === "rejected" &&
-      lifecycleRequest?.success &&
-      this.lifecycleDelivery
-    ) {
-      await this.lifecycleDelivery.releaseCommand({
-        applicationId,
-        connectionId: lifecycleRequest.data.connectionId,
-        journeyKey: lifecycleRequest.data.journey.journeyKey,
-        revision: lifecycleRequest.data.journey.revision,
-        commandKind: lifecycleRequest.data.kind,
-        idempotencyKey: action.idempotencyKey,
-        requestSha256: action.requestSha256,
-      });
-    }
     await this.audit({
       eventType: `external_action.${resolution.status}`,
       message: `External action ${resolution.status}`,

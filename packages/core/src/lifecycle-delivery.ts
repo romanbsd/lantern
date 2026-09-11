@@ -415,9 +415,6 @@ export function lifecycleDeliveryObservationDueAt(
 ): string {
   const scheduledAtMs = Date.parse(scheduledAt);
   if (!Number.isFinite(scheduledAtMs)) return scheduledAt;
-  const windowHours = Math.min(
-    journey.measurement.attributionWindowHours,
-    24 * 30,
-  );
+  const windowHours = journey.measurement.attributionWindowHours;
   return new Date(scheduledAtMs + windowHours * 60 * 60 * 1_000).toISOString();
 }
