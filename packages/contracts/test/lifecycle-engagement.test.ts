@@ -12,6 +12,17 @@ function journey(connectionId: string) {
     revision: 1,
     purpose: "onboarding" as const,
     channel: "email" as const,
+    audience: {
+      segmentKey: "eligible-users",
+      segmentRevision: 1,
+      criteriaSha256: "b".repeat(64),
+    },
+    consentPolicy: {
+      purposeKey: "product-growth",
+      legalBasis: "explicit_consent" as const,
+      policyVersion: "1",
+      policySha256: "c".repeat(64),
+    },
     localePolicy: {
       primaryLocale: "en-US",
       allowedLocales: ["en-US", "en-GB"],
@@ -30,9 +41,10 @@ function journey(connectionId: string) {
 
 function dryRun() {
   return {
-    providerSnapshotId: "snapshot-001",
+    providerSnapshotId: "d".repeat(64),
     observedAt: "2026-09-09T00:00:00.000Z",
     sourceSha256: "a".repeat(64),
+    selectionPolicySha256: "e".repeat(64),
     totalCandidates: 100,
     selected: 60,
     excluded: {
@@ -142,7 +154,7 @@ describe("lifecycle engagement contracts", () => {
   it("distinguishes deleted, not-found, and failed deletion counts without identities", () => {
     expect(
       LifecycleDeletionReconciliationSchema.safeParse({
-        providerSnapshotId: "snapshot-001",
+        providerSnapshotId: "d".repeat(64),
         observedAt: "2026-09-09T00:00:00.000Z",
         digest: "a".repeat(64),
         requested: 10,
@@ -153,7 +165,7 @@ describe("lifecycle engagement contracts", () => {
     ).toBe(true);
     expect(
       LifecycleDeletionReconciliationSchema.safeParse({
-        providerSnapshotId: "snapshot-001",
+        providerSnapshotId: "d".repeat(64),
         observedAt: "2026-09-09T00:00:00.000Z",
         digest: "a".repeat(64),
         requested: 10,

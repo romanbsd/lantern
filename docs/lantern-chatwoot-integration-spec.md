@@ -150,9 +150,10 @@ packages/adapters/src/chatwoot/
 Raw Chatwoot payloads must not leak outside this package. When operational or
 legal requirements justify retention, store the encrypted payload as a
 restricted, short-retention artifact with explicit application scope and
-provenance. Canonical evidence receives only the redacted normalized content and
-an external/artifact reference; raw payloads never enter general agent prompts
-or Mnemon.
+provenance. Passive canonical evidence receives hashed provider references and
+bounded derived metadata only. Free-form customer text is withheld until a
+later policy-authorized extractor can prove stronger PII handling than
+heuristic redaction. Raw payloads never enter general agent prompts or Mnemon.
 
 ## 7. Provider-neutral interface
 

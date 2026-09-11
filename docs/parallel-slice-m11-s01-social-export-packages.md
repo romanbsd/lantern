@@ -1,5 +1,9 @@
 # Parallel implementation plan: M11-S01 social export packages
 
+Status: implemented and reconciled on the integration branch; no social provider write authority is included.
+
+Review reconciliation: PostgreSQL now binds package, campaign, deliverable, revision, and package digest exactly. Manual publication time cannot predate the package revision or exceed the clock-skew window. Idempotent retry audit wording remains a follow-up for M11-S02.
+
 Implement deterministic, versioned social-channel export packages and an evidence-backed archive for manual publication, without social credentials or automatic provider writes.
 
 > **Parallel-work boundary:** this slice can be built before the formal M10 → M11 autonomy gate because it produces operator-reviewed export artifacts only. It must not publish, authenticate to social networks, listen for replies, or infer campaign outcomes. At dispatch, branch from the latest clean integration commit and record it in the handoff; `d018553` is the planning baseline.

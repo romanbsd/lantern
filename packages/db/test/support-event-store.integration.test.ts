@@ -419,9 +419,17 @@ if (!databaseUrl) {
       "8008",
       "42",
     );
-    expect(await store.resolveEndpoint(endpoint.id)).not.toBeNull();
+    const resolved = await resolveEndpoint(store, endpoint.id);
     await sql`UPDATE integration_connections SET enabled = false WHERE id = ${sporeConnectionId}`;
     expect(await store.resolveEndpoint(endpoint.id)).toBeNull();
+    await expect(
+      store.recordReceipt(
+        receiptInput(resolved, {
+          replayFingerprintSha256: "9".repeat(64),
+          rawBodySha256: "8".repeat(64),
+        }),
+      ),
+    ).rejects.toBeInstanceOf(SupportEventEndpointStateError);
     await sql`UPDATE integration_connections SET enabled = true WHERE id = ${sporeConnectionId}`;
     expect(await store.resolveEndpoint(endpoint.id)).not.toBeNull();
   });

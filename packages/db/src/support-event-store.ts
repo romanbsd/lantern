@@ -320,6 +320,42 @@ export async function recordSupportEventReceiptInTransaction(
       "Recorded support receipts require a normalized event",
     );
   const endpoint = input.endpoint;
+  // Authorization is revalidated and locked in the same transaction that
+  // commits the receipt. A route-level resolve may be stale after disable,
+  // scope revocation, endpoint rebinding, or secret rotation.
+  const authorized = await transaction<Array<{ id: string }>>`
+    SELECT endpoint.id
+      FROM integration_connection_endpoints endpoint
+      JOIN integration_connections connection
+        ON connection.id = endpoint.connection_id
+       AND connection.application_id = endpoint.application_id
+       AND connection.company_id = endpoint.company_id
+     WHERE endpoint.id = ${endpoint.id}
+       AND endpoint.company_id = ${endpoint.companyId}
+       AND endpoint.application_id = ${endpoint.applicationId}
+       AND endpoint.connection_id = ${endpoint.connectionId}
+       AND endpoint.provider = ${endpoint.provider}
+       AND endpoint.external_account_id = ${endpoint.externalAccountId}
+       AND endpoint.external_endpoint_id = ${endpoint.externalEndpointId}
+       AND endpoint.authentication_scheme = ${endpoint.authenticationScheme}
+       AND endpoint.authentication_secret_ref = ${endpoint.authenticationSecretRef}
+       AND endpoint.revision = ${endpoint.revision}
+       AND endpoint.enabled
+       AND connection.enabled
+       AND connection.provider = endpoint.provider
+       AND connection.capabilities @> ${transaction.json([
+         chatwootWebhookSigningCapability,
+       ])}
+       AND connection.granted_scopes @> ${transaction.json([
+         chatwootWebhookReadScope,
+       ])}
+     FOR UPDATE OF endpoint, connection
+  `;
+  if (!authorized[0]) {
+    throw new SupportEventEndpointStateError(
+      "Support endpoint authorization changed before receipt commit",
+    );
+  }
   // Serialize concurrent deliveries that share a replay key so the second
   // transaction observes the winner's committed receipt instead of racing the
   // unique constraint and surfacing a spurious 503.
@@ -352,13 +388,10 @@ export async function recordSupportEventReceiptInTransaction(
     return quarantineCollision(transaction, input, current);
   }
 
-  const retentionDeadline =
-    input.lifecycle === "recorded" && input.contentState === "redacted"
-      ? new Date(
-          new Date(input.receivedAt).getTime() +
-            SUPPORT_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1_000,
-        ).toISOString()
-      : null;
+  const retentionDeadline = new Date(
+    new Date(input.receivedAt).getTime() +
+      SUPPORT_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1_000,
+  ).toISOString();
 
   let evidenceId: string | null = null;
   if (input.lifecycle === "recorded") {
@@ -501,6 +534,10 @@ async function quarantineCollision(
     rawBodySha256: input.rawBodySha256,
     normalizedContentSha256: input.normalizedContentSha256,
   });
+  const retentionDeadline = new Date(
+    new Date(input.receivedAt).getTime() +
+      SUPPORT_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1_000,
+  ).toISOString();
   const receiptId = randomUUID();
   const rows = await transaction<ReceiptRow[]>`
     INSERT INTO support_event_receipts (
@@ -521,7 +558,7 @@ async function quarantineCollision(
       ${input.providerMessageId}, ${input.occurredAt},
       ${input.providerUpdatedAt}, ${input.receivedAt}, ${input.rawBodySha256},
       ${input.normalizedContentSha256}, 'quarantined', 'not_applicable',
-      NULL, 'replay_collision', NULL
+      NULL, 'replay_collision', ${retentionDeadline}
     )
     ON CONFLICT (application_id, provider, replay_fingerprint_sha256)
     DO NOTHING
@@ -599,7 +636,10 @@ function isEquivalent(
     current.normalized_content_sha256 !== null ||
     input.normalizedContentSha256 !== null
   )
-    return current.normalized_content_sha256 === input.normalizedContentSha256;
+    return (
+      current.normalized_content_sha256 === input.normalizedContentSha256 &&
+      current.raw_body_sha256 === input.rawBodySha256
+    );
   return current.raw_body_sha256 === input.rawBodySha256;
 }
 

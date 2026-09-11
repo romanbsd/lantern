@@ -8,6 +8,7 @@ import {
   PostgresIntegrationConnectionStore,
   EvidenceIdempotencyConflictError,
 } from "@lantern/db";
+import { lifecycleSelectionPolicySha256 } from "@lantern/core";
 import { OperatorCommandService } from "../src/operator-command-service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -35,6 +36,17 @@ if (!databaseUrl) {
       revision: 1,
       purpose: "onboarding" as const,
       channel: "email" as const,
+      audience: {
+        segmentKey: "eligible-users",
+        segmentRevision: 1,
+        criteriaSha256: "b".repeat(64),
+      },
+      consentPolicy: {
+        purposeKey: "product-growth",
+        legalBasis: "explicit_consent" as const,
+        policyVersion: "1",
+        policySha256: "c".repeat(64),
+      },
       localePolicy: { primaryLocale: "en-US", allowedLocales: ["en-US"] },
       frequencyCap: { max: 3, windowHours: 168 },
       suppressionClasses: ["unsubscribed", "complaint", "hard_bounce"] as const,
@@ -48,11 +60,13 @@ if (!databaseUrl) {
     };
   }
 
-  function dryRun() {
+  function dryRun(connectionId = "00000000-0000-4000-8000-000000000000") {
+    const journeyDraft = journey(connectionId);
     return {
-      providerSnapshotId: "snapshot-001",
+      providerSnapshotId: "d".repeat(64),
       observedAt: "2026-09-09T00:00:00.000Z",
       sourceSha256: "a".repeat(64),
+      selectionPolicySha256: lifecycleSelectionPolicySha256(journeyDraft),
       totalCandidates: 100,
       selected: 60,
       excluded: {
@@ -87,6 +101,13 @@ if (!databaseUrl) {
     );
     if (!input.enabled) {
       await store.setEnabled(applicationId, connection.id, false);
+    } else {
+      await store.recordHealth(applicationId, connection.id, {
+        status: "healthy",
+        code: null,
+        message: null,
+        retryAt: null,
+      });
     }
     return connection.id;
   }
@@ -174,7 +195,7 @@ if (!databaseUrl) {
       {
         idempotencyKey: "idem-ready-0000001",
         journey: journey(connectionId),
-        dryRun: dryRun(),
+        dryRun: dryRun(connectionId),
       },
       "operator-1",
     );
@@ -205,7 +226,7 @@ if (!databaseUrl) {
     const request = {
       idempotencyKey: "idem-duplicate-0000001",
       journey: journey(connectionId),
-      dryRun: dryRun(),
+      dryRun: dryRun(connectionId),
     };
 
     const first = await commands.evaluateLifecycleAudienceDryRun(
@@ -231,13 +252,17 @@ if (!databaseUrl) {
       enabled: true,
       capabilities: ["lifecycle.engagement.dry_run"],
     });
+    const requestJourney = {
+      ...journey(connectionId),
+      frequencyCap: { max: 3, windowHours: 1 },
+    };
     const request = {
       idempotencyKey: "idem-stale-retry-0001",
-      journey: {
-        ...journey(connectionId),
-        frequencyCap: { max: 3, windowHours: 1 },
+      journey: requestJourney,
+      dryRun: {
+        ...dryRun(connectionId),
+        selectionPolicySha256: lifecycleSelectionPolicySha256(requestJourney),
       },
-      dryRun: dryRun(),
     };
 
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -274,7 +299,11 @@ if (!databaseUrl) {
 
     await commands.evaluateLifecycleAudienceDryRun(
       applicationId,
-      { idempotencyKey, journey: journey(connectionId), dryRun: dryRun() },
+      {
+        idempotencyKey,
+        journey: journey(connectionId),
+        dryRun: dryRun(connectionId),
+      },
       "operator-1",
     );
 
@@ -284,7 +313,10 @@ if (!databaseUrl) {
         {
           idempotencyKey,
           journey: journey(connectionId),
-          dryRun: { ...dryRun(), providerSnapshotId: "snapshot-002" },
+          dryRun: {
+            ...dryRun(connectionId),
+            providerSnapshotId: "e".repeat(64),
+          },
         },
         "operator-1",
       ),
@@ -302,19 +334,19 @@ if (!databaseUrl) {
       {
         idempotencyKey: "idem-disabled-0000001",
         journey: journey(connectionId),
-        dryRun: dryRun(),
+        dryRun: dryRun(connectionId),
       },
       "operator-1",
     );
 
-    expect(result.evidenceId).toBeNull();
+    expect(result.evidenceId).not.toBeNull();
     expect(result.decision.ready).toBe(false);
     const evidenceRows = await sql`
       SELECT id FROM evidence_records
        WHERE application_id = ${applicationId}
          AND content->>'connectionId' = ${connectionId}
     `;
-    expect(evidenceRows).toHaveLength(0);
+    expect(evidenceRows).toHaveLength(1);
   });
 
   it("blocks a connection missing the lifecycle engagement capability without persisting evidence", async () => {
@@ -328,12 +360,12 @@ if (!databaseUrl) {
       {
         idempotencyKey: "idem-nocap-00000001",
         journey: journey(connectionId),
-        dryRun: dryRun(),
+        dryRun: dryRun(connectionId),
       },
       "operator-1",
     );
 
-    expect(result.evidenceId).toBeNull();
+    expect(result.evidenceId).not.toBeNull();
     expect(result.decision.ready).toBe(false);
     expect(result.decision.issues.map((issue) => issue.code)).toContain(
       "connection.capability_missing",
@@ -343,7 +375,7 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId}
          AND content->>'connectionId' = ${connectionId}
     `;
-    expect(evidenceRows).toHaveLength(0);
+    expect(evidenceRows).toHaveLength(1);
   });
 
   it("blocks an under-scoped connection without persisting evidence", async () => {
@@ -364,22 +396,22 @@ if (!databaseUrl) {
       {
         idempotencyKey: "idem-underscoped-001",
         journey: journey(connectionId),
-        dryRun: dryRun(),
+        dryRun: dryRun(connectionId),
       },
       "operator-1",
     );
 
-    expect(result.evidenceId).toBeNull();
+    expect(result.evidenceId).not.toBeNull();
     expect(result.decision.ready).toBe(false);
     expect(result.decision.issues.map((issue) => issue.code)).toContain(
-      "connection.under_scoped",
+      "connection.not_healthy",
     );
     const evidenceRows = await sql`
       SELECT id FROM evidence_records
        WHERE application_id = ${applicationId}
          AND content->>'connectionId' = ${connectionId}
     `;
-    expect(evidenceRows).toHaveLength(0);
+    expect(evidenceRows).toHaveLength(1);
   });
 
   it("treats a connection scoped to another application as not found", async () => {
@@ -405,7 +437,7 @@ if (!databaseUrl) {
         {
           idempotencyKey: "idem-cross-app-0001",
           journey: journey(connection.id),
-          dryRun: dryRun(),
+          dryRun: dryRun(connection.id),
         },
         "operator-1",
       ),

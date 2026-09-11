@@ -139,8 +139,8 @@ describe("Chatwoot webhook route", () => {
     expect(input.endpoint.applicationId).toBe(applicationId);
     expect(input.lifecycle).toBe("recorded");
     expect(input.providerDeliveryId).toBe("delivery-1");
-    expect(input.normalized?.contentState).toBe("redacted");
-    expect(input.normalized?.text).not.toContain("jane.doe@example.com");
+    expect(input.normalized?.contentState).toBe("withheld");
+    expect(input.normalized?.text).toBeNull();
     // The raw payload is never handed to persistence.
     expect(JSON.stringify(input)).not.toContain('"content":"Hello');
   });

@@ -10,6 +10,7 @@ import {
   type DeliveryGateReport,
   type DeliveryGateSeverity,
 } from "@lantern/contracts";
+import { createHash } from "node:crypto";
 import { canonicalSha256 } from "./canonical-json.js";
 
 export const DELIVERY_GATE_EVALUATOR_VERSION = "1.0.0";
@@ -49,8 +50,11 @@ function coverageBasisPoints(counts: {
   return Math.floor((counts.covered * 10_000) / counts.total);
 }
 
-/** Compares dot-separated version segments numerically, falling back to a lexical compare. */
-function compareVersions(a: string, b: string): number {
+/** Compares strict numeric dotted versions. Unknown schemes fail closed. */
+function compareVersions(a: string, b: string): number | null {
+  if (!/^\d+(?:\.\d+)*$/.test(a) || !/^\d+(?:\.\d+)*$/.test(b)) {
+    return null;
+  }
   const left = a.split(".");
   const right = b.split(".");
   const length = Math.max(left.length, right.length);
@@ -59,17 +63,29 @@ function compareVersions(a: string, b: string): number {
     const rightPart = right[index] ?? "0";
     const leftNumber = Number(leftPart);
     const rightNumber = Number(rightPart);
-    if (Number.isFinite(leftNumber) && Number.isFinite(rightNumber)) {
-      if (leftNumber !== rightNumber) return leftNumber - rightNumber;
-      continue;
-    }
-    if (leftPart !== rightPart) return leftPart < rightPart ? -1 : 1;
+    if (leftNumber !== rightNumber) return leftNumber - rightNumber;
   }
   return 0;
 }
 
 function zeroSeverityCounts(): Record<DeliveryGateSeverity, number> {
   return { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 };
+}
+
+/** Recomputes the identity used for baseline comparison; provider fingerprints are never trusted. */
+export function deriveDeliveryGateFindingFingerprint(
+  finding: Omit<DeliveryGateFinding, "fingerprint">,
+): string {
+  const parts = [
+    finding.tool,
+    finding.ruleId,
+    finding.path,
+    finding.location,
+    finding.packageIdentity,
+  ];
+  return createHash("sha256")
+    .update(parts.map((part) => part ?? "\u0000").join("\u0001"))
+    .digest("hex");
 }
 
 export function evaluateDeliveryGate(
@@ -271,7 +287,43 @@ export function evaluateDeliveryGate(
   const allFindings: DeliveryGateFinding[] = [];
   for (const kind of ["static_analysis", "dependencies"] as const) {
     const source = sourcesByKind.get(kind);
-    if (source?.kind === kind) allFindings.push(...source.findings);
+    if (source?.kind !== kind) continue;
+    const actualCounts = zeroSeverityCounts();
+    for (const finding of source.findings) {
+      actualCounts[finding.severity] += 1;
+      const { fingerprint: suppliedFingerprint, ...identity } = finding;
+      const fingerprint = deriveDeliveryGateFindingFingerprint(identity);
+      if (suppliedFingerprint !== fingerprint) {
+        unclear(
+          "finding.fingerprint_mismatch",
+          `report.sources.${kind}.findings`,
+          "Finding fingerprint does not match its canonical identity",
+        );
+      }
+      allFindings.push({ ...finding, fingerprint });
+    }
+    if (
+      SEVERITIES.some(
+        (severity) =>
+          source.severityCounts[severity] !== actualCounts[severity],
+      )
+    ) {
+      unclear(
+        "finding.severity_counts_mismatch",
+        `report.sources.${kind}.severityCounts`,
+        "Reported severity counts do not match the submitted findings",
+      );
+    }
+  }
+  if (
+    new Set(allFindings.map((finding) => finding.fingerprint)).size !==
+    allFindings.length
+  ) {
+    unclear(
+      "finding.duplicate_identity",
+      "report.sources",
+      "Duplicate canonical finding identities make the report inconclusive",
+    );
   }
   const currentFingerprints = new Set(
     allFindings.map((finding) => finding.fingerprint),
@@ -359,10 +411,20 @@ export function evaluateDeliveryGate(
         );
         continue;
       }
-      if (
+      const versionComparison =
+        allowed.minVersion && usage.version
+          ? compareVersions(usage.version, allowed.minVersion)
+          : null;
+      if (allowed.minVersion && versionComparison === null) {
+        unclear(
+          "tool.version_unverifiable",
+          usage.path,
+          `Tool ${usage.tool} version is missing or does not use the required numeric dotted scheme`,
+        );
+      } else if (
         allowed.minVersion &&
-        (!usage.version ||
-          compareVersions(usage.version, allowed.minVersion) < 0)
+        versionComparison !== null &&
+        versionComparison < 0
       ) {
         fail(
           "tool.version_below_minimum",
@@ -403,6 +465,7 @@ export function buildDeliveryGateEvidenceContent(input: {
   applicationId: ApplicationId;
   requestId: string;
   report: DeliveryGateReport;
+  policy: DeliveryGatePolicy;
   baseline: DeliveryGateBaseline | null;
   decision: DeliveryGateDecision;
 }): DeliveryGateEvidenceContent {
@@ -411,6 +474,8 @@ export function buildDeliveryGateEvidenceContent(input: {
     evaluatorVersion: DELIVERY_GATE_EVALUATOR_VERSION,
     applicationId: input.applicationId,
     requestId: input.requestId,
+    report: input.report,
+    policy: input.policy,
     findingFingerprints: findingFingerprintsOf(input.report),
     baseline: input.baseline,
     decision: input.decision,
@@ -423,5 +488,16 @@ function findingFingerprintsOf(report: DeliveryGateReport): string[] {
       (source) =>
         source.kind === "static_analysis" || source.kind === "dependencies",
     )
-    .flatMap((source) => source.findings.map((finding) => finding.fingerprint));
+    .flatMap((source) =>
+      source.findings.map((finding) =>
+        deriveDeliveryGateFindingFingerprint({
+          tool: finding.tool,
+          ruleId: finding.ruleId,
+          severity: finding.severity,
+          path: finding.path,
+          location: finding.location,
+          packageIdentity: finding.packageIdentity,
+        }),
+      ),
+    );
 }

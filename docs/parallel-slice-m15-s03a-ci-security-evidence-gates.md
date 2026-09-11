@@ -1,5 +1,9 @@
 # Parallel implementation plan: M15-S03a CI and security evidence gates
 
+Status: implemented and reconciled on the integration branch. The result is advisory until repository/CI identity binding exists.
+
+Reconciliation makes parser truncation `unsupported`, recomputes finding fingerprints from canonical fields, validates severity totals, rejects unverifiable version schemes, namespaces evidence idempotency, retains bounded canonical report/policy preimages, and disallows unhydrated artifact-evidence references. Oversized evidence fails closed at the evidence-store boundary.
+
 Implement bounded CI/security report normalization, deterministic delivery-gate evaluation, and immutable application-scoped evidence without granting repository, pull-request, deployment, or code-execution authority.
 
 > **Parallel-work boundary:** this is the read-only evidence and policy foundation of M15-S03, not the complete engineering milestone. It can be built before repository adapters and sandboxed coding agents because a CI job submits already-produced reports. At dispatch, branch from the latest clean integration commit and record it in the handoff; `d018553` is the planning baseline.
