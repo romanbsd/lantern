@@ -459,7 +459,13 @@ export function assessReleaseTrainObservation(
 
   let pauseReason: ReleaseTrainPauseReason | null = null;
   if (!stale) {
-    if (observation.providerState === "ambiguous") {
+    // An unrecognized lifecycle state is not a healthy release. It pauses
+    // exactly like an ambiguous poll and needs a proven state to resume, since
+    // a rollout may not continue on a state the provider never confirmed.
+    if (
+      observation.providerState === "ambiguous" ||
+      observation.providerState === "unknown"
+    ) {
       pauseReason = "provider_state_ambiguous";
     } else if (observation.providerState === "rejected") {
       pauseReason = "provider_state_rejected";
@@ -807,7 +813,10 @@ export function evaluateReleaseTrainResume(input: ReleaseTrainResumeInput): {
         ],
       };
     }
-    if (latestObservation.providerState === "ambiguous") {
+    if (
+      latestObservation.providerState === "ambiguous" ||
+      latestObservation.providerState === "unknown"
+    ) {
       return {
         allowed: false,
         issues: [

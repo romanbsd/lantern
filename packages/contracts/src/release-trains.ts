@@ -635,6 +635,7 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "observation_precedes_stage",
   "provider_evidence_missing",
   "provider_evidence_mismatch",
+  "provider_evidence_unattributed",
   "provider_evidence_superseded",
   "provider_state_unproven",
   "guardrail_evidence_missing",

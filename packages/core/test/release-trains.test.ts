@@ -540,6 +540,25 @@ describe("release train observation assessment", () => {
     expect(assessment.advancesStage).toBe(false);
   });
 
+  it("pauses a rollout whose provider state was never recognized", () => {
+    // An unrecognized lifecycle state is not a healthy release: it fails closed
+    // exactly like an ambiguous poll, even when every guardrail is healthy.
+    const assessment = assess({
+      observation: {
+        stageKey: "internal",
+        providerState: "unknown",
+        metrics: [
+          sample("crash_free_rate", 0.999),
+          sample("support_tickets", 3),
+        ],
+      },
+    });
+    expect(assessment.usable).toBe(true);
+    expect(assessment.pauseRequired).toBe(true);
+    expect(assessment.pauseReason).toBe("provider_state_ambiguous");
+    expect(assessment.advancesStage).toBe(false);
+  });
+
   it("never advances on a record captured before the stage began", () => {
     // Fresh, healthy, attested, and on the current stage — but it and the
     // samples it carries describe the previous stage, so neither can confirm
@@ -1119,6 +1138,16 @@ describe("release train resume", () => {
       });
       expect(ambiguous.allowed).toBe(false);
       expect(codes(ambiguous.issues)).toEqual([
+        "resume_provider_state_ambiguous",
+      ]);
+
+      // An unrecognized state is no more resolved than an ambiguous one.
+      const unknown = evaluateReleaseTrainResume({
+        pauseReason,
+        latestObservation: { ...healthy, providerState: "unknown" as const },
+      });
+      expect(unknown.allowed).toBe(false);
+      expect(codes(unknown.issues)).toEqual([
         "resume_provider_state_ambiguous",
       ]);
     }

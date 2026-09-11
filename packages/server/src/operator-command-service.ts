@@ -3747,7 +3747,15 @@ export class OperatorCommandService {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
     await this.requireApplication(applicationId);
     const request = CreateReleaseTrainRequestSchema.parse(rawRequest);
-    if (this.releaseArtifacts) {
+    // An ambiguous retry replays the committed create before any current-state
+    // check: a superseded artifact or a re-bound approval would otherwise
+    // reject the very create the request ID already recorded.
+    const recorded = await this.releaseTrainStore().replayCreate(
+      applicationId,
+      request.requestId,
+      canonicalSha256({ applicationId, ...request }),
+    );
+    if (!recorded && this.releaseArtifacts) {
       const artifact = await this.releaseArtifacts.get(
         applicationId,
         request.artifactId,
@@ -4313,8 +4321,9 @@ export class OperatorCommandService {
       };
     }
 
-    const action = await this.requireReleaseTrainObservationDispatch(
-      applicationId,
+    const actions = await this.externalActions.list(applicationId);
+    const action = this.requireReleaseTrainObservationDispatch(
+      actions,
       train,
       request.source.externalActionId,
     );
@@ -4372,6 +4381,31 @@ export class OperatorCommandService {
       throw new ReleaseTrainPolicyError(
         "provider_evidence_mismatch",
         "Cited provider record is not the current observation of this train's release and stage",
+      );
+    }
+
+    // A poll of some other promotion of the same release reports that release's
+    // state, but not that this train's approved submission produced it. The
+    // record must come from a promotion performed on top of the submission the
+    // train pinned, either by naming that action or by carrying its request
+    // digest, and from the promotion the record itself names.
+    const promotion = actions.find(
+      (candidate) => candidate.id === content.data.promotionActionId,
+    );
+    const promotionRequest = GooglePlayOpenTestingActionRequestSchema.safeParse(
+      promotion?.request,
+    );
+    if (
+      promotion?.requestSha256 !== content.data.promotionRequestSha256 ||
+      !promotionRequest.success ||
+      (promotionRequest.data.sourceSubmission.actionId !==
+        train.intent.externalAction.actionId &&
+        promotionRequest.data.sourceSubmission.requestSha256 !==
+          train.intent.externalAction.requestSha256)
+    ) {
+      throw new ReleaseTrainPolicyError(
+        "provider_evidence_unattributed",
+        "Cited provider record was not captured for this train's pinned submission",
       );
     }
 
@@ -4492,12 +4526,12 @@ export class OperatorCommandService {
    * merely approved never reached the provider, so it cannot vouch for any
    * provider state.
    */
-  private async requireReleaseTrainObservationDispatch(
-    applicationId: string,
+  private requireReleaseTrainObservationDispatch(
+    actions: readonly ExternalAction[],
     train: ReleaseTrain,
     externalActionId: string | null,
-  ): Promise<ExternalAction> {
-    const action = (await this.externalActions.list(applicationId)).find(
+  ): ExternalAction {
+    const action = actions.find(
       (candidate) => candidate.id === externalActionId,
     );
     if (!action) {

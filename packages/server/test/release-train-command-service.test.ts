@@ -2,13 +2,16 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ApplicationConfigurationSchema,
   CampaignSchema,
+  GooglePlayOpenTestingActionRequestSchema,
   GooglePlayReleaseSubmissionActionRequestSchema,
   OperatorApplicationSchema,
   ReleaseArtifactSchema,
   ReleaseCampaignReadinessSchema,
   ReleaseTrainRollbackAuthorizationSchema,
+  googlePlayOpenTestingPromotionCapability,
   googlePlayReleaseSubmissionCapability,
   type CreateReleaseTrainRequest,
+  type GooglePlayOpenTestingActionRequest,
   type GooglePlayReleaseSubmissionActionRequest,
   type ReleaseTrain,
   type ReleaseTrainCommandAction,
@@ -443,6 +446,55 @@ const submissionVersionCode = Number(submissionArtifact.build);
 /** Provider release identity the submission adapter records on success. */
 const submissionProviderReference = `${submissionPackageName}:beta:${String(submissionVersionCode)}`;
 
+const promotionActionId = "41414141-4141-4141-8141-414141414141";
+
+/**
+ * The open-testing promotion a lifecycle poll cites. It promotes the submission
+ * the train pins, which is what attributes the recorded release state to that
+ * train's approved action.
+ */
+function promotionRequest(
+  overrides: Record<string, unknown> = {},
+): GooglePlayOpenTestingActionRequest {
+  return GooglePlayOpenTestingActionRequestSchema.parse({
+    connectionId: submissionConnectionId,
+    packageName: submissionPackageName,
+    campaign: submissionCampaign,
+    campaignSha256: canonicalSha256(submissionCampaign),
+    artifact: submissionArtifact,
+    artifactSha256: canonicalSha256(submissionArtifact),
+    readiness: submissionReadiness,
+    readinessSha256: canonicalSha256(submissionReadiness),
+    sourceSubmission: {
+      actionId: approvedActionId,
+      requestSha256: actionRequestSha256,
+      providerReference: submissionProviderReference,
+      track: "beta",
+      versionCode: submissionVersionCode,
+    },
+    track: "beta",
+    releaseName: "2.5.0 (250)",
+    releaseStatus: "completed",
+    releaseNotes: [{ language: "en-US", text: "Staged rollout." }],
+    changesInReviewBehavior: "ERROR_IF_IN_REVIEW",
+    ...overrides,
+  });
+}
+
+let promotionRequestOverrides: Record<string, unknown> | null = null;
+
+/** Names another promotion as the source of the cited record in this test. */
+function rememberPromotionRequest(
+  overrides: Record<string, unknown> | null,
+): void {
+  promotionRequestOverrides = overrides;
+}
+
+/** The promotion the cited record names in this test. */
+function currentPromotionRequest(): GooglePlayOpenTestingActionRequest {
+  return promotionRequest(promotionRequestOverrides ?? {});
+}
+
 /**
  * The request an approving rollback action carries. The train under test sits
  * on the final rollout stage, so that is the stage a valid approval names.
@@ -519,6 +571,7 @@ function fakeStore(
   initial: ReleaseTrainDetail,
   replayable: readonly ReplayableCommand[] = [],
   replayableObservations: readonly ReplayableObservation[] = [],
+  replayableCreate: ReleaseTrainCommandResult | null = null,
 ): {
   store: ReleaseTrainStore;
   recorded: Recorded;
@@ -532,11 +585,13 @@ function fakeStore(
       id === state.train.id ? state.train : null,
     detail: async (_applicationId, id) =>
       id === state.train.id ? state : null,
-    create: async () => ({
-      train: state.train,
-      eligibility: null,
-      replayed: false,
-    }),
+    create: async () =>
+      replayableCreate ?? {
+        train: state.train,
+        eligibility: null,
+        replayed: false,
+      },
+    replayCreate: async () => replayableCreate,
     replayCommand: async (_applicationId, id, requestId, _sha, action) => {
       const mutation = replayable.find(
         (candidate) => candidate.requestId === requestId,
@@ -617,6 +672,7 @@ function commands(
     }[];
     replay?: readonly ReplayableCommand[];
     replayObservations?: readonly ReplayableObservation[];
+    replayCreate?: ReleaseTrainCommandResult | null;
     artifact?: Record<string, unknown> | null;
     gate?: unknown;
   } = {},
@@ -625,6 +681,7 @@ function commands(
     options.detail ?? detail(),
     options.replay ?? [],
     options.replayObservations ?? [],
+    options.replayCreate ?? null,
   );
   const actions = (
     options.actions ?? [
@@ -635,6 +692,14 @@ function commands(
         providerReference: submissionProviderReference,
       },
       { id: proposedActionId, status: "proposed" },
+      {
+        id: promotionActionId,
+        status: "succeeded",
+        capability: googlePlayOpenTestingPromotionCapability,
+        request: currentPromotionRequest(),
+        requestSha256: canonicalSha256(currentPromotionRequest()),
+        providerReference: `${submissionPackageName}:beta:${String(submissionVersionCode)}:in_review`,
+      },
     ]
   ).map((action) => ({
     capability: googlePlayReleaseSubmissionCapability,
@@ -823,8 +888,8 @@ function providerEvidence(): Evidence {
     epistemicStatus: "source_claim",
     captureMethod: "google_play_mcp",
     untrusted: true,
-    promotionActionId: "41414141-4141-4141-8141-414141414141",
-    promotionRequestSha256: "d".repeat(64),
+    promotionActionId,
+    promotionRequestSha256: canonicalSha256(currentPromotionRequest()),
     artifactId,
     supersedesEvidenceId: null,
     currentAtCapture: true,
@@ -2103,6 +2168,50 @@ describe("release train command service", () => {
     }
   });
 
+  it("refuses a provider record captured by a promotion of another submission", async () => {
+    // The same citation is accepted while the record names a promotion of the
+    // pinned submission, so only the attribution changes below.
+    const accepted = commands({ detail: detail({ state: "rolling_out" }) });
+    await expect(
+      accepted.service.recordReleaseTrainObservation(
+        applicationId,
+        trainId,
+        observation(),
+        "operator-1",
+      ),
+    ).resolves.toMatchObject({ train: { state: "rolling_out" } });
+
+    // The release identity is the same, but the poll came from a promotion of a
+    // different submission action, so the record does not attribute the state to
+    // this train's approved submission.
+    rememberPromotionRequest({
+      sourceSubmission: {
+        actionId: "5c5c5c5c-5c5c-4c5c-8c5c-5c5c5c5c5c5c",
+        requestSha256: "f".repeat(64),
+        providerReference: submissionProviderReference,
+        track: "beta",
+        versionCode: submissionVersionCode,
+      },
+    });
+    try {
+      const { service, recorded } = commands({
+        detail: detail({ state: "rolling_out" }),
+      });
+
+      await expect(
+        service.recordReleaseTrainObservation(
+          applicationId,
+          trainId,
+          observation(),
+          "operator-1",
+        ),
+      ).rejects.toMatchObject({ code: "provider_evidence_unattributed" });
+      expect(recorded.observe).toEqual([]);
+    } finally {
+      rememberPromotionRequest(null);
+    }
+  });
+
   it("refuses a guardrail sample that cites no recorded sample", async () => {
     const { service, recorded } = commands({
       detail: detail({ state: "rolling_out" }),
@@ -2540,6 +2649,38 @@ describe("release train command service", () => {
     await expect(
       service.createReleaseTrain(applicationId, createRequest(), "operator-1"),
     ).rejects.toMatchObject({ code: "external_action_binding_mismatch" });
+  });
+
+  it("replays a committed create before revalidating the artifact binding", async () => {
+    // The artifact was superseded after the create committed, so the binding no
+    // longer matches: without the recorded create the same request is refused.
+    const stale = commands({ artifact: { sha256: "f".repeat(64) } });
+    await expect(
+      stale.service.createReleaseTrain(
+        applicationId,
+        createRequest(),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "external_action_binding_mismatch" });
+
+    // An ambiguous retry must still learn the recorded outcome of the create its
+    // request ID already performed.
+    const recorded = {
+      train: detail().train,
+      eligibility: null,
+      replayed: true,
+    };
+    const { service, audit } = commands({
+      artifact: { sha256: "f".repeat(64) },
+      replayCreate: recorded,
+    });
+
+    await expect(
+      service.createReleaseTrain(applicationId, createRequest(), "operator-1"),
+    ).resolves.toMatchObject({ train: { id: trainId }, replayed: true });
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: "release.train.created" }),
+    );
   });
 
   it("scopes every read and write to the requested application", async () => {
