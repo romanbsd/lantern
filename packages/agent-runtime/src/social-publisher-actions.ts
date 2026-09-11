@@ -662,54 +662,58 @@ export function createSocialPublisherActionAdapter(dependencies: {
             contentDigestSha256: canonicalSha256(statusText),
             recoveredViaReconciliation,
           };
-          const content = SocialPublicationEvidenceContentSchema.parse({
-            ...publication,
-            schemaVersion: "1.0.0",
-            epistemicStatus: "source_claim",
-            captureMethod: "mastodon_rest_api",
-            untrusted: true,
-          });
-          const contentSha256 = canonicalSha256(content);
-          const evidenceId = deterministicUuid(
-            `social-publisher:${action.id}:${contentSha256}`,
-          );
-          const evidence = parseCompanyDefinition<Evidence>("Evidence", {
-            id: evidenceId,
-            type: "evidence",
-            schemaVersion: "1.0.0",
-            companyId: action.companyId,
-            applicationId: action.applicationId,
-            createdAt: publishAt.toISOString(),
-            createdBy: { kind: "service", id: "social-publisher" },
-            traceId: action.traceId,
-            causationId: action.id,
-            correlationId: action.correlationId ?? action.id,
-            provenance: [
-              {
-                kind: "tool",
-                source: mastodonProvider,
-                observedAt,
-                contentSha256: canonicalSha256(publication),
-                revision: mastodonAdapterRevision,
-              },
-            ],
-            source: SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
-            observedAt,
-            content: content as JsonValue,
-            contentSha256,
-            confidence: 1,
-            sensitivity: "internal",
-            artifactId: null,
-            expiresAt: null,
-          });
 
+          // Mastodon already accepted the post by this point. Everything
+          // below — building the evidence content/envelope and persisting
+          // it — must be treated as one post-write operation: a schema
+          // failure while building the envelope is exactly as unsafe as
+          // evidence.record() itself failing (classifying either as a
+          // normal failure would let the runtime retry and double-post),
+          // so both are forced into reconciliation the same way.
+          let evidence: Evidence;
           try {
+            const content = SocialPublicationEvidenceContentSchema.parse({
+              ...publication,
+              schemaVersion: "1.0.0",
+              epistemicStatus: "source_claim",
+              captureMethod: "mastodon_rest_api",
+              untrusted: true,
+            });
+            const contentSha256 = canonicalSha256(content);
+            const evidenceId = deterministicUuid(
+              `social-publisher:${action.id}:${contentSha256}`,
+            );
+            evidence = parseCompanyDefinition<Evidence>("Evidence", {
+              id: evidenceId,
+              type: "evidence",
+              schemaVersion: "1.0.0",
+              companyId: action.companyId,
+              applicationId: action.applicationId,
+              createdAt: publishAt.toISOString(),
+              createdBy: { kind: "service", id: "social-publisher" },
+              traceId: action.traceId,
+              causationId: action.id,
+              correlationId: action.correlationId ?? action.id,
+              provenance: [
+                {
+                  kind: "tool",
+                  source: mastodonProvider,
+                  observedAt,
+                  contentSha256: canonicalSha256(publication),
+                  revision: mastodonAdapterRevision,
+                },
+              ],
+              source: SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
+              observedAt,
+              content: content as JsonValue,
+              contentSha256,
+              confidence: 1,
+              sensitivity: "internal",
+              artifactId: null,
+              expiresAt: null,
+            });
             await dependencies.evidence.record(evidence);
           } catch (error) {
-            // Mastodon already accepted the post. Classifying this as a
-            // normal failure would let the runtime retry and double-post;
-            // force it into reconciliation instead so an operator confirms
-            // the outcome before another publish on this connection.
             throw new ExternalActionExecutionError(
               "Mastodon status was published but recording evidence failed",
               "social_publication_evidence_unrecorded",
@@ -818,7 +822,17 @@ async function postStatusHonoringRateLimit(
     )) {
       throw error;
     }
-    await delay(error.retryAfterMs, signal);
+    try {
+      await delay(error.retryAfterMs, signal);
+    } catch {
+      // The wait was cut short by an abort (e.g. the execution lease's own
+      // timeout firing first), not by anything Mastodon did — no second
+      // request was ever sent. Re-throw the original 429 instead of the
+      // abort reason so the caller sees a definite, retryable rate-limit
+      // rejection rather than an ambiguous timeout that would force
+      // reconciliation for a request that provably never landed.
+      throw error;
+    }
     return client.postStatus({ status: statusText, idempotencyKey }, signal);
   }
 }
