@@ -4847,7 +4847,7 @@ export class OperatorCommandService {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
     const trainId = ReleaseTrainIdSchema.parse(rawTrainId);
     const request = ReleaseTrainObservationRequestSchema.parse(rawRequest);
-    await this.requireApplication(applicationId);
+    const application = await this.requireApplication(applicationId);
     const store = this.releaseTrainStore();
     // An ambiguous retry returns the recorded observation before any check that
     // reads provider state the observation itself may have moved.
@@ -4919,6 +4919,19 @@ export class OperatorCommandService {
         // plus evidenced guardrails. The adapter reports no rollout fraction,
         // so the planned percentage is intent, not proof; proving it needs the
         // staged-rollout adapter that this slice defers with provider mutation.
+        // The switch is checked again, FOR SHARE, in the write that makes the
+        // advance durable; refusing here keeps the answer at the command that
+        // asked for the advance.
+        if (
+          application.status !== "active" ||
+          !application.controls.externalActionsEnabled ||
+          !application.controls.publishingEnabled
+        ) {
+          throw new ReleaseTrainPolicyError(
+            "kill_switch_engaged",
+            "Release rollout is disabled by the application kill switch",
+          );
+        }
         stageIndex = train.stageIndex + 1;
         transition = true;
       }

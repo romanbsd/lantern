@@ -1112,6 +1112,140 @@ if (!databaseUrl) {
     }
   });
 
+  it("refuses a stage advance once the kill switch is engaged", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-kill-switch-advance-000001");
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    // The same request is replayed after the switch clears, so the refusal has
+    // to leave nothing behind for the retry to collide with.
+    const requestId = "observe-kill-switch-advance-000001";
+    const advance = observationInput(trainId, {
+      requestId,
+      requestSha256: canonicalSha256({ requestId }),
+      expectedRevision: 3,
+      stageIndex: 1,
+      transition: true,
+      observation: {
+        ...observationInput(trainId).observation,
+        stageKey: "beta",
+        assessment: assessment({
+          stageKey: "beta",
+          stageIndex: 1,
+          advancesStage: true,
+        }),
+      },
+    });
+
+    await sql`
+      UPDATE application_controls
+         SET publishing_enabled = false
+       WHERE application_id = ${applicationId}
+    `;
+    try {
+      await expect(store.recordObservation(advance)).rejects.toMatchObject({
+        code: "kill_switch_engaged",
+      });
+    } finally {
+      await sql`
+        UPDATE application_controls
+           SET external_actions_enabled = true, publishing_enabled = true
+         WHERE application_id = ${applicationId}
+      `;
+    }
+
+    const blocked = await store.detail(applicationId, trainId);
+    expect(blocked?.train).toMatchObject({
+      state: "rolling_out",
+      revision: 3,
+      stageIndex: 0,
+    });
+    expect(blocked?.observations).toHaveLength(0);
+
+    const advanced = await store.recordObservation(advance);
+    expect(advanced.replayed).toBe(false);
+    expect(advanced.train).toMatchObject({
+      state: "rolling_out",
+      revision: 4,
+      stageIndex: 1,
+    });
+  });
+
+  it("records a pause behind the kill switch without advancing a stage", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-kill-switch-pause-000001");
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    await sql`
+      UPDATE applications SET status = 'paused' WHERE id = ${applicationId}
+    `;
+    try {
+      // A breaching observation is still recorded: the switch freezes the
+      // rollout, and stopping it is the direction the switch asks for, so its
+      // evidence must never be dropped.
+      const paused = await store.recordObservation(
+        observationInput(trainId, {
+          expectedRevision: 3,
+          toState: "paused",
+          stageIndex: 0,
+          pauseReason: "guardrail_breach",
+          reason: "Guardrail breached",
+          transition: true,
+          observation: {
+            ...observationInput(trainId).observation,
+            assessment: assessment({
+              breaches: [
+                {
+                  metricKey: "crash_free_rate",
+                  comparison: "at_least",
+                  threshold: 0.995,
+                  observedValue: 0.9,
+                },
+              ],
+              pauseRequired: true,
+              pauseReason: "guardrail_breach",
+            }),
+          },
+        }),
+      );
+      expect(paused.train).toMatchObject({
+        state: "paused",
+        revision: 4,
+        stageIndex: 0,
+        pauseReason: "guardrail_breach",
+      });
+    } finally {
+      await sql`
+        UPDATE applications SET status = 'active' WHERE id = ${applicationId}
+      `;
+    }
+
+    const detail = await store.detail(applicationId, trainId);
+    expect(detail?.observations).toHaveLength(1);
+    expect(detail?.transitions.at(-1)).toMatchObject({
+      fromState: "rolling_out",
+      toState: "paused",
+      pauseReason: "guardrail_breach",
+      stageIndex: 0,
+    });
+  });
+
   it("refuses to enter a rollout once eligibility was lost under it", async () => {
     const store = new PostgresReleaseTrainStore(sql);
     const eligible = async (requestId: string) => {
