@@ -46,6 +46,7 @@ function actionRequest(
     selectionPolicySha256: "a".repeat(64),
     audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
     audienceEvidenceSha256: "b".repeat(64),
+    audienceProviderSnapshotId: "snapshot-1",
     audienceSelected: 60,
     command,
   };
@@ -110,7 +111,12 @@ describe("parseDittofeedCredential", () => {
 describe("DittofeedLifecycleDeliveryClient", () => {
   it("reconciles a create that already landed instead of posting twice", async () => {
     const { fetch, calls } = fakeFetch(() =>
-      jsonResponse({ id: "journey-existing" }),
+      jsonResponse({
+        id: "journey-existing",
+        externalId: "onboarding-day-1",
+        revision: 1,
+        selectionPolicySha256: "a".repeat(64),
+      }),
     );
     const client = new DittofeedLifecycleDeliveryClient(1_000, fetch);
     const outcome = await client.createJourney({
@@ -121,6 +127,26 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     });
     expect(outcome.providerJourneyId).toBe("journey-existing");
     expect(calls.map((call) => call.method)).toEqual(["GET"]);
+  });
+
+  it("fails closed when an existing external id holds a different revision", async () => {
+    const { fetch } = fakeFetch(() =>
+      jsonResponse({
+        id: "journey-existing",
+        externalId: "onboarding-day-1",
+        revision: 99,
+        selectionPolicySha256: "a".repeat(64),
+      }),
+    );
+    const client = new DittofeedLifecycleDeliveryClient(1_000, fetch);
+    await expect(
+      client.createJourney({
+        request: actionRequest(),
+        credential,
+        idempotencyKey: "idem-1",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ kind: "conflict", retryable: false });
   });
 
   it("creates a journey and sends the external idempotency identity", async () => {
@@ -144,24 +170,42 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     });
   });
 
-  it("classifies 429 and 500 as retryable", async () => {
-    for (const status of [429, 500]) {
-      const { fetch } = fakeFetch(() =>
-        jsonResponse({ error: "busy" }, status),
-      );
-      const client = new DittofeedLifecycleDeliveryClient(1_000, fetch);
-      await expect(
-        client.updateJourney({
-          request: actionRequest({
-            kind: "update_journey",
-            providerJourneyId: "onboarding-day-1",
-          }),
-          credential,
-          idempotencyKey: "idem-1",
-          signal: new AbortController().signal,
+  it("retries a rate limit but reconciles an ambiguous write failure", async () => {
+    const rateLimited = fakeFetch(() => jsonResponse({ error: "busy" }, 429));
+    await expect(
+      new DittofeedLifecycleDeliveryClient(
+        1_000,
+        rateLimited.fetch,
+      ).updateJourney({
+        request: actionRequest({
+          kind: "update_journey",
+          providerJourneyId: "onboarding-day-1",
         }),
-      ).rejects.toMatchObject({ retryable: true, outcomeUnknown: false });
-    }
+        credential,
+        idempotencyKey: "idem-1",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ retryable: true, outcomeUnknown: false });
+
+    const ambiguous = fakeFetch(() => jsonResponse({ error: "boom" }, 500));
+    await expect(
+      new DittofeedLifecycleDeliveryClient(
+        1_000,
+        ambiguous.fetch,
+      ).updateJourney({
+        request: actionRequest({
+          kind: "update_journey",
+          providerJourneyId: "onboarding-day-1",
+        }),
+        credential,
+        idempotencyKey: "idem-1",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({
+      kind: "server_error",
+      retryable: false,
+      outcomeUnknown: true,
+    });
   });
 
   it("marks a timeout after dispatch as an unknown provider outcome", async () => {
@@ -244,14 +288,14 @@ describe("DittofeedLifecycleDeliveryClient", () => {
         kind: "test_send",
         providerJourneyId: "onboarding-day-1",
         templateKey: "welcome",
-        testRecipientRef: "operator-seed-1",
+        testRecipientRef: "ref:operator-seed-1",
       }),
       credential,
       idempotencyKey: "idem-1",
       signal: new AbortController().signal,
     });
     expect(calls.some((call) => call.method === "POST")).toBe(true);
-    expect(JSON.stringify(logs)).not.toContain("operator-seed-1");
+    expect(JSON.stringify(logs)).not.toContain("ref:operator-seed-1");
   });
 
   it("reports a 4xx invalid request as permanent", async () => {
@@ -262,7 +306,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
         request: actionRequest({
           kind: "schedule_cohort",
           providerJourneyId: "onboarding-day-1",
-          cohortKey: "cohort-a",
+          cohortKey: "snapshot-1",
           cohortSize: 5,
           scheduledAt: "2026-09-12T00:00:00.000Z",
         }),
@@ -383,7 +427,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
           kind: "test_send",
           providerJourneyId: "onboarding-day-1",
           templateKey: "welcome",
-          testRecipientRef: "operator-seed-1",
+          testRecipientRef: "ref:operator-seed-1",
         }),
         credential,
         idempotencyKey: "lifecycle-delivery:idem-42",

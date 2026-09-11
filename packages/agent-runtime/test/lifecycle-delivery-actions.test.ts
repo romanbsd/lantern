@@ -83,6 +83,7 @@ function actionRequest(
     selectionPolicySha256: lifecycleDeliverySelectionPolicySha256(journey()),
     audienceEvidenceId,
     audienceEvidenceSha256: canonicalSha256(audienceContent()),
+    audienceProviderSnapshotId: "snapshot-1",
     audienceSelected: 60,
     command,
   };
@@ -465,7 +466,7 @@ describe("lifecycle delivery action adapter", () => {
       command: {
         kind: "schedule_cohort",
         providerJourneyId: "onboarding-day-1",
-        cohortKey: "cohort-a",
+        cohortKey: "snapshot-1",
         cohortSize: 5,
         scheduledAt: "2026-09-12T00:00:00.000Z",
       },

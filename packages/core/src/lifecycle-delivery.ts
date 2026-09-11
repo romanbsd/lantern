@@ -52,6 +52,7 @@ export type LifecycleDeliveryConnectionState = {
 export type LifecycleDeliveryAudienceState = {
   evidenceId: string;
   evidenceContentSha256: string;
+  providerSnapshotId: string;
   ready: boolean;
   selected: number;
   journey: LifecycleJourneyDraft;
@@ -277,6 +278,15 @@ export function evaluateLifecycleDeliveryPreview(input: {
         ),
       );
     }
+    if (audience && command.cohortKey !== audience.providerSnapshotId) {
+      issues.push(
+        issue(
+          "cohort.snapshot_mismatch",
+          "command.cohortKey",
+          "Cohort must be the exact provider snapshot approved by the dry run",
+        ),
+      );
+    }
     const scheduledAtMs = Date.parse(command.scheduledAt);
     const evaluatedAtMs = Date.parse(input.evaluatedAt);
     if (
@@ -337,6 +347,7 @@ export function buildLifecycleDeliveryActionRequest(input: {
     ),
     audienceEvidenceId: input.audience.evidenceId,
     audienceEvidenceSha256: input.audience.evidenceContentSha256,
+    audienceProviderSnapshotId: input.audience.providerSnapshotId,
     audienceSelected: input.audience.selected,
     command: input.command,
   };

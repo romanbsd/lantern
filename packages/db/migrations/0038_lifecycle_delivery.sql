@@ -52,7 +52,7 @@ CREATE TABLE lifecycle_delivery_observations (
   ),
   provider text NOT NULL CHECK (length(provider) BETWEEN 1 AND 80),
   provider_reference text NOT NULL CHECK (
-    provider_reference ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{2,199}$'
+    provider_reference ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{1,199}$'
   ),
   provider_snapshot_id text NOT NULL
     CHECK (provider_snapshot_id ~ '^[a-f0-9]{64}$'),
@@ -90,3 +90,32 @@ CREATE TABLE lifecycle_delivery_observations (
 
 CREATE INDEX lifecycle_delivery_observations_action_idx
   ON lifecycle_delivery_observations (application_id, action_id, observed_at DESC);
+
+-- Atomic per-command claim. The primary key makes the list-then-insert duplicate
+-- check in the application service race-free: concurrent proposals for the same
+-- journey revision and command kind can only ever be inserted once.
+CREATE TABLE lifecycle_delivery_command_claims (
+  application_id uuid NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+  connection_id uuid NOT NULL,
+  journey_key text NOT NULL CHECK (
+    length(journey_key) BETWEEN 2 AND 80
+    AND journey_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+  ),
+  revision integer NOT NULL CHECK (revision > 0),
+  command_kind text NOT NULL CHECK (
+    command_kind IN (
+      'create_journey', 'update_journey', 'pause_journey', 'test_send',
+      'schedule_cohort'
+    )
+  ),
+  idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 16 AND 300),
+  request_sha256 text NOT NULL CHECK (request_sha256 ~ '^[a-f0-9]{64}$'),
+  action_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (application_id, connection_id, journey_key, revision, command_kind),
+  CONSTRAINT lifecycle_delivery_command_claims_idempotency_unique
+    UNIQUE (application_id, idempotency_key),
+  CONSTRAINT lifecycle_delivery_command_claims_action_fk
+    FOREIGN KEY (application_id, action_id)
+    REFERENCES external_actions(application_id, id) ON DELETE RESTRICT
+);

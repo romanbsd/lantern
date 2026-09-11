@@ -4,7 +4,6 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dittofeedAdapterRevision } from "@lantern/contracts";
 import {
-  ExternalActionConflictError,
   IntegrationConnectionStateError,
   PostgresApplicationStore,
   PostgresEvidenceStore,
@@ -273,8 +272,8 @@ if (!databaseUrl) {
       ),
     ).rejects.toThrow(IntegrationConnectionStateError);
 
-    // Reusing an idempotency key for a different capability request is rejected
-    // by the external-action store's digest guard.
+    // Reusing an idempotency key for a different command is rejected by the
+    // per-command claim's idempotency uniqueness.
     await expect(
       commands.proposeLifecycleDelivery(
         applicationId,
@@ -287,7 +286,7 @@ if (!databaseUrl) {
         },
         "operator-1",
       ),
-    ).rejects.toThrow(ExternalActionConflictError);
+    ).rejects.toThrow(IntegrationConnectionStateError);
   });
 
   it("fails closed when the connection is disabled or degraded after approval", async () => {

@@ -39,6 +39,28 @@ export type LifecycleDeliveryObservationRecord = {
   createdAt: string;
 };
 
+export type LifecycleDeliveryCommandClaim = {
+  applicationId: string;
+  connectionId: string;
+  journeyKey: string;
+  revision: number;
+  commandKind: LifecycleDeliveryCommandKind;
+  idempotencyKey: string;
+  requestSha256: string;
+  actionId: string | null;
+  createdAt: string;
+};
+
+export interface ClaimLifecycleDeliveryCommandInput {
+  applicationId: string;
+  connectionId: string;
+  journeyKey: string;
+  revision: number;
+  commandKind: LifecycleDeliveryCommandKind;
+  idempotencyKey: string;
+  requestSha256: string;
+}
+
 export interface RecordLifecycleJourneyRevisionInput {
   id?: string;
   applicationId: string;
@@ -76,6 +98,18 @@ type RevisionRow = {
   request_id: string;
   request_sha256: string;
   created_by: string;
+  created_at: Date;
+};
+
+type ClaimRow = {
+  application_id: string;
+  connection_id: string;
+  journey_key: string;
+  revision: number;
+  command_kind: LifecycleDeliveryCommandKind;
+  idempotency_key: string;
+  request_sha256: string;
+  action_id: string | null;
   created_at: Date;
 };
 
@@ -122,6 +156,14 @@ export interface LifecycleDeliveryStore {
     applicationId: string,
     limit?: number,
   ): Promise<readonly LifecycleDeliveryObservationRecord[]>;
+  claimCommand(input: ClaimLifecycleDeliveryCommandInput): Promise<{
+    claimed: boolean;
+    claim: LifecycleDeliveryCommandClaim | null;
+  }>;
+  attachCommandAction(
+    input: ClaimLifecycleDeliveryCommandInput & { actionId: string },
+  ): Promise<void>;
+  releaseCommand(input: ClaimLifecycleDeliveryCommandInput): Promise<void>;
 }
 
 export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
@@ -289,6 +331,82 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
     `;
     return rows.map(mapObservation);
   }
+
+  async claimCommand(input: ClaimLifecycleDeliveryCommandInput): Promise<{
+    claimed: boolean;
+    claim: LifecycleDeliveryCommandClaim | null;
+  }> {
+    const inserted = await this.sql<ClaimRow[]>`
+      INSERT INTO lifecycle_delivery_command_claims (
+        application_id, connection_id, journey_key, revision, command_kind,
+        idempotency_key, request_sha256
+      ) VALUES (
+        ${input.applicationId}, ${input.connectionId}, ${input.journeyKey},
+        ${input.revision}, ${input.commandKind}, ${input.idempotencyKey},
+        ${input.requestSha256}
+      )
+      ON CONFLICT DO NOTHING
+      RETURNING application_id, connection_id, journey_key, revision,
+                command_kind, idempotency_key, request_sha256, action_id,
+                created_at
+    `;
+    if (inserted[0]) {
+      return { claimed: true, claim: mapClaim(inserted[0]) };
+    }
+    const byTuple = await this.sql<ClaimRow[]>`
+      SELECT application_id, connection_id, journey_key, revision,
+             command_kind, idempotency_key, request_sha256, action_id,
+             created_at
+        FROM lifecycle_delivery_command_claims
+       WHERE application_id = ${input.applicationId}
+         AND connection_id = ${input.connectionId}
+         AND journey_key = ${input.journeyKey}
+         AND revision = ${input.revision}
+         AND command_kind = ${input.commandKind}
+    `;
+    if (byTuple[0]) {
+      return { claimed: false, claim: mapClaim(byTuple[0]) };
+    }
+    const byKey = await this.sql<ClaimRow[]>`
+      SELECT application_id, connection_id, journey_key, revision,
+             command_kind, idempotency_key, request_sha256, action_id,
+             created_at
+        FROM lifecycle_delivery_command_claims
+       WHERE application_id = ${input.applicationId}
+         AND idempotency_key = ${input.idempotencyKey}
+    `;
+    return {
+      claimed: false,
+      claim: byKey[0] ? mapClaim(byKey[0]) : null,
+    };
+  }
+
+  async attachCommandAction(
+    input: ClaimLifecycleDeliveryCommandInput & { actionId: string },
+  ): Promise<void> {
+    await this.sql`
+      UPDATE lifecycle_delivery_command_claims
+         SET action_id = ${input.actionId}
+       WHERE application_id = ${input.applicationId}
+         AND connection_id = ${input.connectionId}
+         AND journey_key = ${input.journeyKey}
+         AND revision = ${input.revision}
+         AND command_kind = ${input.commandKind}
+    `;
+  }
+
+  async releaseCommand(
+    input: ClaimLifecycleDeliveryCommandInput,
+  ): Promise<void> {
+    await this.sql`
+      DELETE FROM lifecycle_delivery_command_claims
+       WHERE application_id = ${input.applicationId}
+         AND connection_id = ${input.connectionId}
+         AND journey_key = ${input.journeyKey}
+         AND revision = ${input.revision}
+         AND command_kind = ${input.commandKind}
+    `;
+  }
 }
 
 function mapRevision(row: RevisionRow): LifecycleJourneyRevision {
@@ -335,6 +453,20 @@ function mapObservation(
       },
     }),
     evidenceId: row.evidence_id,
+    createdAt: row.created_at.toISOString(),
+  };
+}
+
+function mapClaim(row: ClaimRow): LifecycleDeliveryCommandClaim {
+  return {
+    applicationId: row.application_id,
+    connectionId: row.connection_id,
+    journeyKey: row.journey_key,
+    revision: row.revision,
+    commandKind: row.command_kind,
+    idempotencyKey: row.idempotency_key,
+    requestSha256: row.request_sha256,
+    actionId: row.action_id,
     createdAt: row.created_at.toISOString(),
   };
 }

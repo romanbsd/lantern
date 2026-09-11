@@ -61,6 +61,7 @@ function audience(
   return {
     evidenceId: "e1111111-1111-4111-8111-111111111111",
     evidenceContentSha256: "a".repeat(64),
+    providerSnapshotId: "snapshot-1",
     ready: true,
     selected: 60,
     journey: journey(),
@@ -233,7 +234,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     const valid: LifecycleDeliveryCommand = {
       kind: "schedule_cohort",
       providerJourneyId: lifecycleDeliveryProviderJourneyId(journey()),
-      cohortKey: "cohort-a",
+      cohortKey: "snapshot-1",
       cohortSize: 5,
       scheduledAt: "2026-09-11T02:00:00.000Z",
     };
@@ -299,7 +300,7 @@ describe("buildLifecycleDeliveryActionRequest", () => {
         kind: "test_send",
         providerJourneyId: lifecycleDeliveryProviderJourneyId(journey()),
         templateKey: "welcome-email",
-        testRecipientRef: "operator-seed-1",
+        testRecipientRef: "ref:operator-seed-1",
       },
     });
     expect(request.kind).toBe("test_send");

@@ -168,7 +168,6 @@ import {
   type LifecycleAudienceDryRunResult,
   type LifecycleDryRunIssue,
   lifecycleEngagementCapability,
-  LifecycleDeliveryActionRequestSchema,
   LifecycleDeliveryProposalInputSchema,
   lifecycleDeliveryCapability,
   type LifecycleDeliveryActionRequest,
@@ -3520,6 +3519,7 @@ export class OperatorCommandService {
     return {
       evidenceId: evidence.id,
       evidenceContentSha256: evidence.contentSha256,
+      providerSnapshotId: content.data.dryRun.providerSnapshotId,
       ready: content.data.decision.ready,
       selected: content.data.decision.selected,
       journey: content.data.journey,
@@ -3642,42 +3642,15 @@ export class OperatorCommandService {
       });
     const requestSha256 = canonicalSha256(request);
     const idempotencyKey = `lifecycle-delivery:${connection.id}:${input.idempotencyKey}`;
-
-    const existingActions = await this.externalActions.list(applicationId);
-    const duplicate = existingActions.find((candidate) => {
-      if (
-        candidate.capability !== lifecycleDeliveryCapability ||
-        ![
-          "pending_approval",
-          "approved",
-          "executing",
-          "succeeded",
-          "reconciling",
-        ].includes(candidate.status)
-      ) {
-        return false;
-      }
-      const candidateRequest = LifecycleDeliveryActionRequestSchema.safeParse(
-        candidate.request,
-      );
-      return (
-        candidateRequest.success &&
-        candidateRequest.data.journey.journeyKey === input.journey.journeyKey &&
-        candidateRequest.data.journey.revision === input.journey.revision &&
-        candidateRequest.data.kind === input.command.kind
-      );
-    });
-    if (duplicate) {
-      if (
-        duplicate.idempotencyKey === idempotencyKey &&
-        duplicate.requestSha256 === requestSha256
-      ) {
-        return duplicate;
-      }
-      throw new IntegrationConnectionStateError(
-        "This lifecycle delivery command already has an active or completed action",
-      );
-    }
+    const claimInput = {
+      applicationId,
+      connectionId: connection.id,
+      journeyKey: input.journey.journeyKey,
+      revision: input.journey.revision,
+      commandKind: input.command.kind,
+      idempotencyKey,
+      requestSha256,
+    };
 
     await this.lifecycleDeliveryStore().recordRevision({
       applicationId,
@@ -3692,7 +3665,9 @@ export class OperatorCommandService {
       requestId: `lifecycle-revision:${connection.id}:${input.journey.journeyKey}:${String(input.journey.revision)}`,
       requestSha256: canonicalSha256({
         journey: input.journey,
-        audienceEvidenceId: audience.evidenceId,
+        selectionPolicySha256: lifecycleDeliverySelectionPolicySha256(
+          input.journey,
+        ),
       }),
       createdBy: actorId,
     });
@@ -3728,7 +3703,34 @@ export class OperatorCommandService {
       approvalId: randomUUID(),
       providerReference: null,
     });
+
+    const claim = await this.lifecycleDeliveryStore().claimCommand(claimInput);
+    const claimIdempotencyKey = claim.claim?.idempotencyKey ?? null;
+    const claimRequestSha256 = claim.claim?.requestSha256 ?? null;
+    const claimActionId = claim.claim?.actionId ?? null;
+    if (!claim.claimed) {
+      if (
+        claimIdempotencyKey !== idempotencyKey ||
+        claimRequestSha256 !== requestSha256
+      ) {
+        throw new IntegrationConnectionStateError(
+          "This lifecycle delivery command already has an active or completed action",
+        );
+      }
+      if (claimActionId) {
+        const actions = await this.externalActions.list(applicationId);
+        const found = actions.find(
+          (candidate) => candidate.id === claimActionId,
+        );
+        if (found) return found;
+      }
+    }
+
     const stored = await this.externalActions.propose(action);
+    await this.lifecycleDeliveryStore().attachCommandAction({
+      ...claimInput,
+      actionId: stored.id,
+    });
     await this.audit({
       eventType: "lifecycle.delivery_proposed",
       message: "Lifecycle delivery command proposed",
