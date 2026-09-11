@@ -154,13 +154,11 @@ export function evaluateLifecycleDeliveryPreview(input: {
     );
   }
 
+  const latest = input.latestApprovedRevision;
   if (shutdownSafe) {
     // A pause only makes sense against the exact approved revision the worker
     // will verify, otherwise the shutdown action can never execute.
-    if (
-      input.latestApprovedRevision === null ||
-      journey.revision !== input.latestApprovedRevision
-    ) {
+    if (latest === null || journey.revision !== latest) {
       issues.push(
         issue(
           "journey.not_current",
@@ -169,17 +167,49 @@ export function evaluateLifecycleDeliveryPreview(input: {
         ),
       );
     }
-  } else if (
-    input.latestApprovedRevision !== null &&
-    journey.revision < input.latestApprovedRevision
-  ) {
-    issues.push(
-      issue(
-        "journey.superseded",
-        "journey.revision",
-        "A newer journey revision is already recorded for this connection",
-      ),
-    );
+  } else {
+    if (command.kind === "create_journey" && latest !== null) {
+      issues.push(
+        issue(
+          "journey.already_exists",
+          "journey.revision",
+          "Journey already exists; use an update for a new revision",
+        ),
+      );
+    }
+    if (
+      command.kind === "update_journey" &&
+      (latest === null || journey.revision < latest)
+    ) {
+      issues.push(
+        issue(
+          "journey.not_approved",
+          "journey.revision",
+          "Update requires an existing approved revision",
+        ),
+      );
+    }
+    if (
+      (command.kind === "test_send" || command.kind === "schedule_cohort") &&
+      (latest === null || journey.revision !== latest)
+    ) {
+      issues.push(
+        issue(
+          "journey.not_current",
+          "journey.revision",
+          "Command must target the current approved journey revision",
+        ),
+      );
+    }
+    if (latest !== null && journey.revision < latest) {
+      issues.push(
+        issue(
+          "journey.superseded",
+          "journey.revision",
+          "A newer journey revision is already recorded for this connection",
+        ),
+      );
+    }
   }
 
   if (connection.id !== journey.connectionId) {

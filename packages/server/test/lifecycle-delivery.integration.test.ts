@@ -245,52 +245,70 @@ if (!databaseUrl) {
     expect(revisions).toHaveLength(1);
   });
 
-  it("rejects reusing an idempotency key for a different command", async () => {
+  it("rejects duplicate and conflicting delivery commands", async () => {
     const applicationId = applications.conflict;
     const connectionId = await createConnection(applicationId);
     const evidenceId = await approvedAudience(applicationId, connectionId, {
       key: "retention-week-1",
     });
-    const base = {
+    const journeyDraft = journey(connectionId, 1, "retention-week-1");
+    const create = await commands.proposeLifecycleDelivery(
+      applicationId,
+      {
+        connectionId,
+        journey: journeyDraft,
+        audienceEvidenceId: evidenceId,
+        idempotencyKey: "lifecycle-cmd-conflict-0001",
+        command: { kind: "create_journey" },
+      },
+      "operator-1",
+    );
+    await commands.resolveExternalAction(
+      applicationId,
+      create.id,
+      { status: "approved" },
+      "operator-1",
+    );
+
+    const testSend = {
       connectionId,
-      journey: journey(connectionId, 1, "retention-week-1"),
+      journey: journeyDraft,
       audienceEvidenceId: evidenceId,
-      idempotencyKey: "lifecycle-cmd-conflict-0001",
+      command: {
+        kind: "test_send" as const,
+        templateKey: "welcome",
+        testRecipientRef: "a1111111-1111-4111-8111-111111111111",
+      },
     };
     await commands.proposeLifecycleDelivery(
       applicationId,
-      { ...base, command: { kind: "create_journey" } },
+      { ...testSend, idempotencyKey: "lifecycle-cmd-conflict-0002" },
       "operator-1",
     );
-    // A second create for the same journey revision is a conflicting duplicate,
-    // even under a fresh idempotency key and a re-run audience snapshot.
-    const secondEvidence = await approvedAudience(applicationId, connectionId, {
-      key: "retention-week-1",
-    });
+
+    // A duplicate of the same logical test send under a fresh key conflicts.
     await expect(
       commands.proposeLifecycleDelivery(
         applicationId,
-        {
-          ...base,
-          audienceEvidenceId: secondEvidence,
-          idempotencyKey: "lifecycle-cmd-conflict-0002",
-          command: { kind: "create_journey" },
-        },
+        { ...testSend, idempotencyKey: "lifecycle-cmd-conflict-0003" },
         "operator-1",
       ),
     ).rejects.toThrow(IntegrationConnectionStateError);
 
-    // Reusing an idempotency key for a different command is rejected by the
-    // per-command claim's idempotency uniqueness.
+    // Reusing an idempotency key across different commands is rejected.
     await expect(
       commands.proposeLifecycleDelivery(
         applicationId,
         {
-          ...base,
+          ...testSend,
+          idempotencyKey: "lifecycle-cmd-conflict-0002",
           command: {
-            kind: "test_send",
-            templateKey: "welcome",
-            testRecipientRef: "a1111111-1111-4111-8111-111111111111",
+            kind: "schedule_cohort",
+            cohortKey: "snapshot-001",
+            cohortSize: 5,
+            scheduledAt: new Date(
+              Date.now() + 24 * 60 * 60 * 1_000,
+            ).toISOString(),
           },
         },
         "operator-1",

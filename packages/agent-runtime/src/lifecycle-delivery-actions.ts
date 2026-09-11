@@ -240,11 +240,14 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
             evidenceId,
           });
         } catch (error) {
+          // The provider mutation is known to have succeeded; a local write
+          // failure is retryable and safe to re-run under the forwarded
+          // provider idempotency key.
           throw new ExternalActionExecutionError(
             "Dittofeed accepted the lifecycle command but Lantern could not persist its observation",
             "lifecycle_delivery_observation_persistence_failed",
-            false,
             true,
+            false,
             { cause: error },
           );
         }
