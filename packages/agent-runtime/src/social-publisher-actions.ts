@@ -129,19 +129,19 @@ export function createSocialPublisherActionAdapter(dependencies: {
     sinceIso: string,
   ): Promise<readonly string[]>;
   /**
-   * True when a prior publication on this connection ended in an unresolved
-   * (ambiguous) outcome, or another action on the same connection is still
-   * executing under a live lease. Sending another status without ruling
-   * that out first could double-post, so execution must fail closed until
-   * an operator reconciles it or the other action's lease resolves.
-   * excludeActionId is the current action's own id, so an action never
-   * blocks on its own in-flight execution row.
+   * "unresolved" when a prior publication on this connection ended in an
+   * unresolved (ambiguous) outcome that only an operator can reconcile.
+   * "in_flight" when another action on the same connection is still
+   * executing under a live lease — a transient state that resolves on its
+   * own shortly, so it should be retried rather than permanently failed.
+   * "clear" otherwise. excludeActionId is the current action's own id, so
+   * an action never blocks on its own in-flight execution row.
    */
   hasUnresolvedPublication(
     applicationId: string,
     connectionId: string,
     excludeActionId: string,
-  ): Promise<boolean>;
+  ): Promise<"clear" | "unresolved" | "in_flight">;
   /**
    * Serializes the frequency check and publish for a single connection so
    * two workers claiming different approved actions for the same
@@ -280,16 +280,28 @@ export function createSocialPublisherActionAdapter(dependencies: {
         action.applicationId,
         request.connectionId,
         async () => {
-          if (
-            await dependencies.hasUnresolvedPublication(
-              action.applicationId,
-              request.connectionId,
-              action.id,
-            )
-          ) {
+          const unresolvedState = await dependencies.hasUnresolvedPublication(
+            action.applicationId,
+            request.connectionId,
+            action.id,
+          );
+          if (unresolvedState === "unresolved") {
             throw permanent(
               "social_publication_unresolved_prior_outcome",
               "A prior Mastodon publication on this connection has an unresolved outcome and must be reconciled before another can be sent",
+            );
+          }
+          if (unresolvedState === "in_flight") {
+            // Another worker's action on this connection is between
+            // releasing the lock and the runtime flipping its row off
+            // 'executing' — a transient window, not a real conflict. Retry
+            // rather than permanently failing a queued action that never
+            // got a chance to run.
+            throw new ExternalActionExecutionError(
+              "Another Mastodon publication on this connection is still executing",
+              "social_publication_prior_execution_in_progress",
+              true,
+              false,
             );
           }
 
@@ -330,6 +342,25 @@ export function createSocialPublisherActionAdapter(dependencies: {
             );
           }
 
+          // Re-check kill switches immediately before publishing: the
+          // authorization snapshot taken before acquiring the lock can go
+          // stale while this action was queued behind another connection
+          // holder (application paused, connection disabled/unhealthy, or
+          // manifest rotated out from under it).
+          const [freshApplication, freshConnection] = await Promise.all([
+            dependencies.loadApplication(action.applicationId),
+            dependencies.connections.get(
+              action.applicationId,
+              request.connectionId,
+            ),
+          ]);
+          requireExecutionAuthority(
+            action,
+            request,
+            freshApplication,
+            freshConnection,
+          );
+
           let observedAt: string;
           let statusId: string;
           let statusUrl: string;
@@ -348,7 +379,16 @@ export function createSocialPublisherActionAdapter(dependencies: {
             const ambiguous =
               (error instanceof DOMException &&
                 error.name === "TimeoutError") ||
-              (error instanceof MastodonError && error.kind === "network");
+              (error instanceof MastodonError && error.kind === "network") ||
+              // A 2xx response with an unparsable/invalid body: the HTTP
+              // call itself succeeded, so the status may have actually been
+              // created — only the confirmation could not be read. Do not
+              // treat this the same as a definite non-2xx rejection.
+              (error instanceof MastodonError &&
+                error.kind === "integrity" &&
+                error.statusCode !== null &&
+                error.statusCode >= 200 &&
+                error.statusCode < 300);
             if (!ambiguous) {
               if (error instanceof MastodonError) {
                 throw sanitizedMastodonFailure(error);
@@ -582,7 +622,8 @@ export function registerSocialPublisherActionAdapter(
         // it releases, so it's always visible to the next lock holder.
         const rows = await database.sql<Array<{ observed_at: Date }>>`
           SELECT er.observed_at FROM evidence_records er
-          JOIN external_actions ea ON ea.id = er.causation_id
+          JOIN external_actions ea
+            ON ea.id = er.causation_id AND ea.application_id = er.application_id
           WHERE er.application_id = ${applicationId}
             AND er.source = ${SOCIAL_OFFICIAL_PUBLICATION_SOURCE}
             AND ea.request->>'connectionId' = ${connectionId}
@@ -601,9 +642,12 @@ export function registerSocialPublisherActionAdapter(
         // lease: the runtime only flips an ambiguous outcome to
         // 'reconciling' after the adapter's promise resolves, which is
         // strictly after this lock has already released, so a status
-        // check limited to 'reconciling' alone would miss that gap.
-        const rows = await database.sql<Array<{ found: boolean }>>`
-          SELECT true AS found FROM external_actions
+        // check limited to 'reconciling' alone would miss that gap. An
+        // 'executing' row is merely in-flight (retryable), while a
+        // 'reconciling' row is a genuinely unresolved outcome (permanent);
+        // order reconciling first so it wins when both are present.
+        const rows = await database.sql<Array<{ status: string }>>`
+          SELECT status FROM external_actions
           WHERE application_id = ${applicationId}
             AND action_type = ${mastodonPublicationCapability}
             AND request->>'connectionId' = ${connectionId}
@@ -612,9 +656,12 @@ export function registerSocialPublisherActionAdapter(
               status = 'reconciling'
               OR (status = 'executing' AND execution_lease_expires_at > now())
             )
+          ORDER BY (status = 'reconciling') DESC
           LIMIT 1
         `;
-        return rows.length > 0;
+        const row = rows[0];
+        if (!row) return "clear";
+        return row.status === "reconciling" ? "unresolved" : "in_flight";
       },
       withPublicationLock: async <T>(
         applicationId: string,

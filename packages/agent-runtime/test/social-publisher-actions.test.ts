@@ -155,7 +155,9 @@ function harness(
     recentStatuses?: MastodonClientLike["recentStatuses"];
     loadSecret?: () => string;
     loadRecentPublishTimestamps?: () => Promise<readonly string[]>;
-    hasUnresolvedPublication?: () => Promise<boolean>;
+    hasUnresolvedPublication?: () => Promise<
+      "clear" | "unresolved" | "in_flight"
+    >;
     recordEvidence?: (evidence: Evidence) => Promise<Evidence>;
     now?: () => Date;
   } = {},
@@ -225,7 +227,7 @@ function harness(
       overrides.loadRecentPublishTimestamps ?? (async () => []),
     ),
     hasUnresolvedPublication: vi.fn(
-      overrides.hasUnresolvedPublication ?? (async () => false),
+      overrides.hasUnresolvedPublication ?? (async () => "clear" as const),
     ),
     withPublicationLock: vi.fn(
       async (
@@ -594,6 +596,55 @@ describe("Social publisher (Mastodon) external action", () => {
     expect(recentStatuses).toHaveBeenCalledOnce();
   });
 
+  it("reconciles instead of failing when the response was 2xx but the body was unparsable", async () => {
+    const postStatus = vi.fn(async () => {
+      throw new MastodonError(
+        "response did not match the expected schema",
+        "integrity",
+        false,
+        200,
+      );
+    });
+    const recentStatuses = vi.fn(async () => [
+      {
+        id: "status-recovered",
+        url: "https://mastodon.social/@spore/status-recovered",
+        uri: "https://mastodon.social/@spore/status-recovered",
+        content: "<p>Spore makes the first grow calm.</p>",
+        created_at: "2026-09-09T12:05:01.000Z",
+        account: {
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        },
+      },
+    ]);
+    const test = harness({ postStatus, recentStatuses });
+    await expect(run(test)).resolves.toMatchObject({
+      response: {
+        publication: {
+          statusId: "status-recovered",
+          recoveredViaReconciliation: true,
+        },
+      },
+    });
+  });
+
+  it("does not treat a non-2xx integrity rejection as ambiguous", async () => {
+    const postStatus = vi.fn(async () => {
+      throw new MastodonError("unprocessable entity", "integrity", false, 422);
+    });
+    const recentStatuses = vi.fn(async () => []);
+    const test = harness({ postStatus, recentStatuses });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "mastodon_integrity",
+      retryable: false,
+      outcomeUnknown: false,
+    });
+    expect(recentStatuses).not.toHaveBeenCalled();
+  });
+
   it("maps a non-retryable provider rejection (4xx) straight through", async () => {
     const postStatus = vi.fn(async () => {
       throw new MastodonError("forbidden", "authorization_scope", false, 403);
@@ -664,10 +715,23 @@ describe("Social publisher (Mastodon) external action", () => {
 
   it("refuses to publish while a prior outcome on the connection is unresolved", async () => {
     const test = harness({
-      hasUnresolvedPublication: async () => true,
+      hasUnresolvedPublication: async () => "unresolved",
     });
     await expect(run(test)).rejects.toMatchObject({
       code: "social_publication_unresolved_prior_outcome",
+      retryable: false,
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("retries rather than permanently fails when another action on the connection is still executing", async () => {
+    const test = harness({
+      hasUnresolvedPublication: async () => "in_flight",
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_prior_execution_in_progress",
+      retryable: true,
+      outcomeUnknown: false,
     });
     expect(test.postStatus).not.toHaveBeenCalled();
   });
@@ -682,6 +746,36 @@ describe("Social publisher (Mastodon) external action", () => {
       connectionId,
       test.action.id,
     );
+  });
+
+  it("re-checks kill switches inside the lock and fails closed if the connection was disabled while queued", async () => {
+    const test = harness();
+    test.dependencies.connections.get
+      .mockResolvedValueOnce(connection)
+      .mockResolvedValueOnce({ ...connection, enabled: false });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "publication_connection_unauthorized",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("re-checks application kill switches inside the lock and fails closed if publishing was disabled while queued", async () => {
+    const test = harness();
+    test.dependencies.loadApplication
+      .mockResolvedValueOnce({
+        companyId,
+        status: "active",
+        controls: { externalActionsEnabled: true, publishingEnabled: true },
+      })
+      .mockResolvedValueOnce({
+        companyId,
+        status: "active",
+        controls: { externalActionsEnabled: true, publishingEnabled: false },
+      });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "publication_disabled",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
   });
 
   it("runs the frequency check and publish under the per-connection lock", async () => {
