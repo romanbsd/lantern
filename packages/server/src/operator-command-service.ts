@@ -253,6 +253,7 @@ import {
   releaseTrainActionAllowed,
   releaseTrainFinalStageKey,
   releaseTrainProviderStateFromLifecycle,
+  releaseTrainStageEnteredAt,
   releaseTrainStageKeyEnteredAt,
   releaseTrainStateEnteredAt,
   selectReleaseTrainResumeObservation,
@@ -3930,6 +3931,9 @@ export class OperatorCommandService {
         });
       }
       case "start_rollout": {
+        // Provider mutation for this rollout is performed by the pinned
+        // external action's adapter. The state machine records intent, and only
+        // advances a stage on attested provider evidence for that stage.
         if (
           application.status !== "active" ||
           !application.controls.externalActionsEnabled ||
@@ -4006,6 +4010,7 @@ export class OperatorCommandService {
                   latest.observedAt,
                   input.now,
                 ),
+                attested: latest.assessment.attested,
                 breaches: latest.assessment.breaches,
                 unconfirmedMetrics: latest.assessment.unconfirmedMetrics,
               }
@@ -4172,6 +4177,10 @@ export class OperatorCommandService {
       },
       attested: attestation.attested,
       observedAt: attestation.observedAt,
+      stageEnteredAt: releaseTrainStageEnteredAt(
+        detail.transitions,
+        train.stageIndex,
+      ),
       now,
     });
     const issues: ReleaseTrainIssue[] = [];
@@ -4179,6 +4188,12 @@ export class OperatorCommandService {
       issues.push({
         code: "observation_stale",
         message: "Observation is older than the train allows",
+      });
+    }
+    if (assessment.beforeStage) {
+      issues.push({
+        code: "observation_precedes_stage",
+        message: "Observation was recorded before the train entered this stage",
       });
     }
     if (assessment.stageIndex === null) {

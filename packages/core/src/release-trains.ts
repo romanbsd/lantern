@@ -362,6 +362,11 @@ export type ReleaseTrainObservationAssessmentInput = {
    */
   attested: boolean;
   observedAt: string;
+  /**
+   * When the train entered the rollout stage it is on now, from its transition
+   * lineage. A record captured before that describes an earlier stage.
+   */
+  stageEnteredAt: string | null;
   now: string;
 };
 
@@ -385,6 +390,13 @@ export function assessReleaseTrainObservation(
     intent,
     observation.stageKey,
   );
+  // Causal ordering: a record captured before this stage began cannot prove
+  // anything about it, however fresh it is.
+  const stageEnteredAtMs =
+    input.stageEnteredAt === null ? null : milliseconds(input.stageEnteredAt);
+  const beforeStage =
+    stageEnteredAtMs !== null &&
+    (observedAtMs === null || observedAtMs < stageEnteredAtMs);
 
   const breaches: ReleaseTrainGuardrailBreach[] = [];
   const unconfirmedMetrics: string[] = [];
@@ -423,6 +435,7 @@ export function assessReleaseTrainObservation(
   const advancesStage =
     input.attested &&
     !stale &&
+    !beforeStage &&
     pauseReason === null &&
     stageIndex !== null &&
     stageIndex === input.currentStageIndex &&
@@ -433,6 +446,7 @@ export function assessReleaseTrainObservation(
   return {
     usable: !stale,
     stale,
+    beforeStage,
     attested: input.attested,
     stageKey: observation.stageKey,
     stageIndex,
@@ -659,6 +673,30 @@ export function releaseTrainStageKeyEnteredAt(
     : (intent.rolloutStages[stageIndex]?.stageKey ?? null);
 }
 
+/**
+ * When the train last entered the rollout stage at `stageIndex`. An observation
+ * recorded before that belongs to an earlier stage and cannot advance this one.
+ */
+export function releaseTrainStageEnteredAt(
+  transitions: readonly {
+    toState: ReleaseTrainState;
+    stageIndex: number;
+    occurredAt: string;
+  }[],
+  stageIndex: number,
+): string | null {
+  let enteredAt: string | null = null;
+  for (const transition of transitions) {
+    if (
+      transition.toState === "rolling_out" &&
+      transition.stageIndex === stageIndex
+    ) {
+      enteredAt = transition.occurredAt;
+    }
+  }
+  return enteredAt;
+}
+
 /** Provider states that prove an ambiguous rollout outcome was resolved. */
 export const RELEASE_TRAIN_RESUMABLE_PROVIDER_STATES = Object.freeze([
   "applied",
@@ -704,6 +742,8 @@ export type ReleaseTrainResumeInput = {
     observedAt: string;
     providerState: ReleaseTrainProviderState;
     stale: boolean;
+    /** Recorded provider evidence, not an operator claim. */
+    attested: boolean;
     breaches: readonly ReleaseTrainGuardrailBreach[];
     unconfirmedMetrics: readonly string[];
   } | null;
@@ -740,6 +780,28 @@ export function evaluateReleaseTrainResume(input: ReleaseTrainResumeInput): {
         ],
       };
     }
+  }
+
+  // Clearing a safety pause takes recorded provider evidence, and the check is
+  // a denial list so a new pause reason fails closed too. A claim that
+  // guardrails recovered, or that an ambiguous state resolved, is preserved for
+  // audit but cannot overrule the reason the train stopped; only an explicit
+  // operator request may be cleared by a claim.
+  if (
+    latestObservation !== null &&
+    !latestObservation.stale &&
+    !latestObservation.attested &&
+    pauseReason !== "operator_request"
+  ) {
+    return {
+      allowed: false,
+      issues: [
+        issue(
+          "resume_evidence_unattested",
+          "Only recorded provider evidence can clear a safety pause",
+        ),
+      ],
+    };
   }
 
   if (pauseReason === "provider_state_rejected") {

@@ -127,7 +127,7 @@ function train(overrides: Partial<ReleaseTrain> = {}): ReleaseTrain {
       rollback: {
         requiresApproval: true,
         approvalCapability: rollbackApprovalCapability,
-        reconciledProviderStates: ["reconciled"],
+        reconciledProviderStates: ["not_applied"],
       },
       observationMaxAgeSeconds: 600,
     },
@@ -166,6 +166,7 @@ function detail(
         assessment: {
           usable: true,
           stale: false,
+          beforeStage: false,
           attested: true,
           stageKey: "beta-100",
           stageIndex: 2,
@@ -476,7 +477,7 @@ function createRequest(
     rollback: {
       requiresApproval: true,
       approvalCapability: rollbackApprovalCapability,
-      reconciledProviderStates: ["reconciled"],
+      reconciledProviderStates: ["not_applied"],
     },
     observationMaxAgeSeconds: 600,
     ...overrides,
@@ -1441,6 +1442,40 @@ describe("release train command service", () => {
     expect(recorded.apply).toEqual([]);
   });
 
+  it("refuses to resume a safety pause on an unattested claim", async () => {
+    const base = detail({
+      state: "paused",
+      pauseReason: "guardrail_breach",
+      stageIndex: 2,
+    });
+    const { service, recorded } = commands({
+      detail: {
+        ...base,
+        // Healthy metrics, but stated by an operator rather than read from the
+        // provider, so they cannot clear the guardrail pause.
+        observations: [
+          {
+            ...base.observations[0]!,
+            assessment: {
+              ...base.observations[0]!.assessment,
+              attested: false,
+            },
+          },
+        ],
+      },
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "resume", reason: "Error budget restored" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "resume_evidence_unattested" });
+    expect(recorded.apply).toEqual([]);
+  });
+
   it("refuses to resume an ambiguous release until the state is resolved", async () => {
     const base = detail({
       state: "paused",
@@ -1568,7 +1603,7 @@ describe("release train command service", () => {
       {
         ...base.observations[0]!,
         observedAt: new Date(Date.now() - 90_000).toISOString(),
-        providerState: "reconciled" as const,
+        providerState: "not_applied" as const,
       },
       {
         ...base.observations[0]!,
@@ -1609,14 +1644,61 @@ describe("release train command service", () => {
     expect(recorded.apply).toEqual([]);
   });
 
-  it("finishes a rollback only after the provider confirms the revert", async () => {
+  it("refuses to call a still-published release rolled back", async () => {
+    const base = detail({
+      state: "rolling_back",
+      rollbackReason: "Breach",
+      stageIndex: 2,
+    });
     const { service, recorded } = commands({
       detail: {
-        ...detail({
-          state: "rolling_back",
-          rollbackReason: "Breach",
-          stageIndex: 2,
-        }),
+        ...base,
+        // `reconciled` is what a live Play release reports, so it is the target
+        // of a completion and never proof that the release was reverted.
+        observations: [
+          { ...base.observations[0]!, providerState: "reconciled" as const },
+        ],
+        transitions: [
+          {
+            sequence: 1,
+            fromState: "paused",
+            toState: "rolling_back",
+            action: "start_rollback",
+            reason: "Breach",
+            pauseReason: null,
+            stageIndex: 2,
+            actorId: "operator-1",
+            requestId: "command-request-000002",
+            occurredAt: new Date(Date.now() - 60_000).toISOString(),
+            rollbackApproval: null,
+          },
+        ],
+      },
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "finish_rollback" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "reconciliation_provider_state" });
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("finishes a rollback only after the provider confirms the revert", async () => {
+    const base = detail({
+      state: "rolling_back",
+      rollbackReason: "Breach",
+      stageIndex: 2,
+    });
+    const { service, recorded } = commands({
+      detail: {
+        ...base,
+        observations: [
+          { ...base.observations[0]!, providerState: "not_applied" as const },
+        ],
         transitions: [
           {
             sequence: 1,
@@ -1742,6 +1824,7 @@ describe("release train command service", () => {
       assessment: {
         usable: true,
         stale: false,
+        beforeStage: false,
         attested: true,
         stageKey: "beta-5",
         stageIndex: 0,
@@ -2069,6 +2152,48 @@ describe("release train command service", () => {
       transition: false,
       stageIndex: 0,
     });
+  });
+
+  it("never advances on a record captured before the stage began", async () => {
+    const observedAt = new Date(Date.now() - 120_000).toISOString();
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }, observedAt, [
+        {
+          sequence: 1,
+          fromState: "eligible",
+          toState: "rolling_out",
+          action: "start_rollout",
+          reason: null,
+          pauseReason: null,
+          stageIndex: 0,
+          actorId: "operator-1",
+          requestId: "command-request-000001",
+          occurredAt: new Date(Date.now() - 60_000).toISOString(),
+          rollbackApproval: null,
+        },
+      ]),
+    });
+    // Fresh, healthy, attested, and on the current stage, but captured before
+    // the train entered it, so it proves nothing about this stage.
+    rememberProviderEvidence({ observedAt });
+    try {
+      const result = await service.recordReleaseTrainObservation(
+        applicationId,
+        trainId,
+        observation(),
+        "operator-1",
+      );
+
+      expect(result.issues.map((issue) => issue.code)).toEqual([
+        "observation_precedes_stage",
+      ]);
+      expect(recorded.observe[0]).toMatchObject({
+        transition: false,
+        stageIndex: 0,
+      });
+    } finally {
+      rememberProviderEvidence(null);
+    }
   });
 
   it("rejects an observation from outside this application", async () => {

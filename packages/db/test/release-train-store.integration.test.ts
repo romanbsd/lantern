@@ -3,10 +3,18 @@ import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type {
+  ApplicationId,
   CreateReleaseTrainRequest,
+  DeliveryGatePolicy,
+  DeliveryGateReport,
   ReleaseTrainCommandResult,
   ReleaseTrainObservationAssessment,
+  ReleaseTrainRollbackApproval,
 } from "@lantern/contracts";
+import {
+  buildDeliveryGateEvidenceContent,
+  evaluateDeliveryGate,
+} from "@lantern/core";
 import { canonicalSha256 } from "../src/canonical-json.js";
 import {
   PostgresReleaseTrainStore,
@@ -37,10 +45,93 @@ if (!databaseUrl) {
   const foreignArtifactEvidenceId = "a4744444-4444-4444-8444-444444444444";
   const gateEvidenceId = "a5555555-5555-4555-8555-555555555555";
   const externalActionId = "a6666666-6666-4666-8666-666666666666";
+  const rollbackActionId = "a6777777-7777-4777-8777-777777777777";
   const artifactSha256 = "1".repeat(64);
-  const decisionSha256 = "2".repeat(64);
   const externalActionRequestSha256 = "6".repeat(64);
+  const rollbackActionRequestSha256 = "9".repeat(64);
+  const artifactCommitSha = "abcdef1234567890abcdef1234567890abcdef12";
   let sql: ReturnType<typeof postgres>;
+
+  /**
+   * The delivery gate the trains pin. A rollout re-reads the evidence row and
+   * re-derives the decision digest, so this has to be a real gate document
+   * whose report names the artifact's CI commit.
+   */
+  const gateReport = {
+    requestId: "bbbbbbbb-5555-4555-8555-555555555555",
+    repository: { url: "https://github.com/example/repo", path: null },
+    commitSha: artifactCommitSha,
+    ref: "refs/heads/main",
+    ci: {
+      provider: "github",
+      runId: "1",
+      runUrl: "https://github.com/example/repo/actions/runs/1",
+      workflow: "ci",
+      attempt: 1,
+      startedAt: "2026-09-10T23:40:00.000Z",
+      completedAt: "2026-09-10T23:50:00.000Z",
+    },
+    producer: { kind: "bot", id: "ci" },
+    reviewer: null,
+    sources: [
+      {
+        kind: "tests",
+        status: "passed",
+        passed: 1,
+        failed: 0,
+        skipped: 0,
+        errored: 0,
+        durationMs: 1,
+        suiteCount: 1,
+      },
+    ],
+    sourceArtifacts: [],
+    completedAt: "2026-09-10T23:50:00.000Z",
+  } as unknown as DeliveryGateReport;
+  const gatePolicy = {
+    policyKey: "default",
+    revision: 1,
+    maxReportAgeSeconds: 31_536_000,
+    requiredSourceKinds: ["tests"],
+    requireIndependentReview: false,
+    minTestCount: 1,
+    minLineCoverageBps: 0,
+    minBranchCoverageBps: 0,
+    maxNewFindingsBySeverity: {
+      critical: 0,
+      high: 0,
+      medium: 0,
+      low: 0,
+      unknown: 0,
+    },
+    alwaysBlockSeverities: [],
+    nonPassingSourceHandling: {
+      skipped: "inconclusive",
+      cancelled: "inconclusive",
+      error: "inconclusive",
+      unsupported: "inconclusive",
+    },
+    baselineEvidenceId: null,
+    baselineContentSha256: null,
+    allowedTools: [],
+  } as unknown as DeliveryGatePolicy;
+  // Evaluated when the suite loads, then read back by rollouts that run within
+  // the train's own maximum age; the report itself is old by policy design.
+  const gateDecision = evaluateDeliveryGate(
+    gateReport,
+    gatePolicy,
+    null,
+    new Date().toISOString(),
+  );
+  const decisionSha256 = canonicalSha256(gateDecision);
+  const gateContent = buildDeliveryGateEvidenceContent({
+    applicationId: applicationId as ApplicationId,
+    requestId: "cccccccc-5555-4555-8555-555555555555",
+    report: gateReport,
+    policy: gatePolicy,
+    baseline: null,
+    decision: gateDecision,
+  });
 
   beforeAll(async () => {
     const setup = postgres(databaseUrl, { max: 1, prepare: false });
@@ -104,9 +195,10 @@ if (!databaseUrl) {
          content_sha256, confidence, sensitivity, trace_id, created_by_kind,
          created_by_id)
       VALUES
-        (${applicationId}, ${gateEvidenceId}, ${companyId}, 'delivery_gate',
-         '2026-09-09T00:00:00.000Z', ${setup.json({ kind: "release_delivery_gate", decision: "pass" })},
-         ${decisionSha256}, 1, 'internal', ${randomUUID()}, 'service', 'release-gate')
+        (${applicationId}, ${gateEvidenceId}, ${companyId},
+         'engineering:delivery_gate',
+         '2026-09-09T00:00:00.000Z', ${setup.json(gateContent)},
+         ${canonicalSha256(gateContent)}, 1, 'internal', ${randomUUID()}, 'service', 'release-gate')
     `;
     for (const [appId, campaign, id, version, evidenceId] of [
       [applicationId, campaignId, artifactId, "2.5.0", artifactEvidenceId],
@@ -134,7 +226,7 @@ if (!databaseUrl) {
              workflow: "release",
              runId: "250",
              runUrl: "https://github.com/roman/spore/actions/runs/250",
-             commitSha: "abcdef1234567",
+             commitSha: artifactCommitSha,
              ref: "refs/tags/v2.5.0",
            })},
            'verified', 2, ${evidenceId}, ARRAY[${evidenceId}]::uuid[],
@@ -150,6 +242,10 @@ if (!databaseUrl) {
         (${applicationId}, ${externalActionId}, ${companyId},
          'release.submit.google_play', 'release-submission-2.5.0',
          ${setup.json({ track: "internal" })}, ${externalActionRequestSha256},
+         'approved', ${randomUUID()}),
+        (${applicationId}, ${rollbackActionId}, ${companyId},
+         'release.rollback.google_play', 'release-rollback-2.5.0',
+         ${setup.json({ track: "internal" })}, ${rollbackActionRequestSha256},
          'approved', ${randomUUID()})
     `;
     await setup`
@@ -198,7 +294,7 @@ if (!databaseUrl) {
       rollback: {
         requiresApproval: true,
         approvalCapability: "release.rollback.google_play",
-        reconciledProviderStates: ["reconciled", "not_applied"],
+        reconciledProviderStates: ["not_applied"],
       },
       observationMaxAgeSeconds: 600,
     };
@@ -243,6 +339,7 @@ if (!databaseUrl) {
     return {
       usable: true,
       stale: false,
+      beforeStage: false,
       attested: true,
       stageKey: "internal",
       stageIndex: 0,
@@ -714,14 +811,11 @@ if (!databaseUrl) {
     ).toEqual([true, false]);
   });
 
-  it("persists the rollback approval with the transition that used it", async () => {
-    const store = new PostgresReleaseTrainStore(sql);
-    const created = await newTrain("train-rollback-approval-000001");
-    const trainId = created.train.id;
-    const approval = {
-      actionId: externalActionId,
+  function rollbackApproval(trainId: string): ReleaseTrainRollbackApproval {
+    return {
+      actionId: rollbackActionId,
       capability: "release.rollback.google_play",
-      requestSha256: "9".repeat(64),
+      requestSha256: rollbackActionRequestSha256,
       authorization: {
         trainId,
         campaignId,
@@ -730,6 +824,13 @@ if (!databaseUrl) {
         stageKey: "internal",
       },
     };
+  }
+
+  it("persists the rollback approval with the transition that used it", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-rollback-approval-000001");
+    const trainId = created.train.id;
+    const approval = rollbackApproval(trainId);
 
     await store.applyCommand(commandInput(trainId));
     await store.applyCommand(
@@ -780,6 +881,57 @@ if (!databaseUrl) {
          AND event_type = 'release_train.start_rollback'
     `;
     expect(events[0]?.payload.rollbackApproval).toEqual(approval);
+  });
+
+  it("refuses a rollback whose approving action left its approved status", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-stale-rollback-approval-000001");
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 3,
+        operation: "pause",
+        toState: "paused",
+        reason: "Operator decision",
+        pauseReason: "operator_request",
+      }),
+    );
+
+    // The service read this approval before the command; it failed in between.
+    await sql`
+      UPDATE external_actions SET status = 'failed'
+       WHERE application_id = ${applicationId} AND id = ${rollbackActionId}
+    `;
+    try {
+      await expect(
+        store.applyCommand(
+          commandInput(trainId, {
+            expectedRevision: 4,
+            operation: "start_rollback",
+            toState: "rolling_back",
+            reason: "Breach",
+            rollbackApproval: rollbackApproval(trainId),
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "rollback_approval_not_approved" });
+
+      const detail = await store.detail(applicationId, trainId);
+      expect(detail?.train).toMatchObject({ state: "paused", revision: 4 });
+      expect(detail?.transitions).toHaveLength(3);
+    } finally {
+      await sql`
+        UPDATE external_actions SET status = 'approved'
+         WHERE application_id = ${applicationId} AND id = ${rollbackActionId}
+      `;
+    }
   });
 
   it("rejects a rollback approval recorded on a transition that is not a rollback", async () => {
@@ -941,6 +1093,85 @@ if (!databaseUrl) {
       const detail = await store.detail(applicationId, trainId);
       expect(detail?.train).toMatchObject({ state: "eligible", revision: 2 });
       expect(detail?.transitions).toHaveLength(1);
+    }
+  });
+
+  it("refuses to resume on a gate whose decision aged out", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-resume-gate-age-000001");
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 3,
+        operation: "pause",
+        toState: "paused",
+        reason: "Operator decision",
+        pauseReason: "operator_request",
+      }),
+    );
+
+    // The evidence row keeps no expiry and the decision digest the train
+    // pinned is kept consistent, so only the intent's maximum age can reject
+    // this resume.
+    const agedDecision = {
+      ...gateDecision,
+      evaluatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const agedSha256 = canonicalSha256(agedDecision);
+    await sql`
+      UPDATE evidence_records
+         SET content = ${sql.json({ ...gateContent, decision: agedDecision })}
+       WHERE application_id = ${applicationId} AND id = ${gateEvidenceId}
+    `;
+    await sql`
+      UPDATE release_trains
+         SET intent = jsonb_set(intent, '{gate,decisionSha256}',
+                                to_jsonb(${agedSha256}::text))
+       WHERE application_id = ${applicationId} AND id = ${trainId}
+    `;
+    try {
+      await expect(
+        store.applyCommand(
+          commandInput(trainId, {
+            expectedRevision: 4,
+            operation: "resume",
+            toState: "rolling_out",
+            reason: "Guardrails recovered",
+          }),
+        ),
+      ).rejects.toMatchObject({
+        code: "eligibility_lost",
+        issues: [
+          {
+            code: "gate_evidence_stale",
+            message: expect.any(String) as string,
+          },
+        ],
+      });
+
+      const detail = await store.detail(applicationId, trainId);
+      expect(detail?.train).toMatchObject({ state: "paused", revision: 4 });
+      expect(detail?.transitions).toHaveLength(3);
+    } finally {
+      await sql`
+        UPDATE evidence_records
+           SET content = ${sql.json(gateContent)}
+         WHERE application_id = ${applicationId} AND id = ${gateEvidenceId}
+      `;
+      await sql`
+        UPDATE release_trains
+           SET intent = jsonb_set(intent, '{gate,decisionSha256}',
+                                  to_jsonb(${decisionSha256}::text))
+         WHERE application_id = ${applicationId} AND id = ${trainId}
+      `;
     }
   });
 

@@ -62,7 +62,7 @@ function train(overrides: Partial<ReleaseTrain> = {}): ReleaseTrain {
       rollback: {
         requiresApproval: true,
         approvalCapability: "release.rollback.google_play",
-        reconciledProviderStates: ["reconciled"],
+        reconciledProviderStates: ["not_applied"],
       },
       observationMaxAgeSeconds: 600,
     },
@@ -90,6 +90,7 @@ function observationResult(): ReleaseTrainObservationResult {
     assessment: {
       usable: true,
       stale: false,
+      beforeStage: false,
       attested: true,
       stageKey: "internal",
       stageIndex: 0,
@@ -127,7 +128,7 @@ function createBody(overrides: Record<string, unknown> = {}) {
     rollback: {
       requiresApproval: true,
       approvalCapability: "release.rollback.google_play",
-      reconciledProviderStates: ["reconciled"],
+      reconciledProviderStates: ["not_applied"],
     },
     observationMaxAgeSeconds: 600,
     ...overrides,

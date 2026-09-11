@@ -45,7 +45,7 @@ const intent = {
   rollback: {
     requiresApproval: true,
     approvalCapability: "release.rollback.google_play",
-    reconciledProviderStates: ["reconciled", "not_applied"],
+    reconciledProviderStates: ["not_applied"],
   },
   observationMaxAgeSeconds: 900,
 };
@@ -118,6 +118,17 @@ describe("release train contracts", () => {
         },
       }).success,
     ).toBe(false);
+    // A published release reports `reconciled`, which is the target of a
+    // completion; accepting it would let a live release prove its own revert.
+    expect(
+      ReleaseTrainIntentSchema.safeParse({
+        ...intent,
+        rollback: {
+          requiresApproval: false,
+          reconciledProviderStates: ["reconciled"],
+        },
+      }).success,
+    ).toBe(false);
     expect(
       ReleaseTrainIntentSchema.safeParse({
         ...intent,
@@ -135,7 +146,7 @@ describe("release train contracts", () => {
         ...intent,
         rollback: {
           requiresApproval: true,
-          reconciledProviderStates: ["reconciled"],
+          reconciledProviderStates: ["not_applied"],
         },
       }).success,
     ).toBe(false);
@@ -144,7 +155,7 @@ describe("release train contracts", () => {
         ...intent,
         rollback: {
           requiresApproval: false,
-          reconciledProviderStates: ["reconciled"],
+          reconciledProviderStates: ["not_applied"],
         },
       }).success,
     ).toBe(true);

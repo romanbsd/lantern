@@ -79,7 +79,7 @@ function intent(
     rollback: {
       requiresApproval: true,
       approvalCapability: "release.rollback.google_play",
-      reconciledProviderStates: ["reconciled", "not_applied"],
+      reconciledProviderStates: ["not_applied"],
     },
     observationMaxAgeSeconds: 600,
     ...overrides,
@@ -504,6 +504,7 @@ describe("release train observation assessment", () => {
       },
       attested: true,
       observedAt: "2026-09-10T23:59:00.000Z",
+      stageEnteredAt: null,
       now,
       ...overrides,
     });
@@ -526,6 +527,23 @@ describe("release train observation assessment", () => {
     expect(assessment.attested).toBe(false);
     expect(assessment.pauseRequired).toBe(false);
     expect(assessment.advancesStage).toBe(false);
+  });
+
+  it("never advances on a record captured before the stage began", () => {
+    // Fresh, healthy, attested, and on the current stage — but it describes
+    // the previous stage, so it cannot advance this one.
+    const assessment = assess({ stageEnteredAt: now });
+    expect(assessment.beforeStage).toBe(true);
+    expect(assessment.usable).toBe(true);
+    expect(assessment.stale).toBe(false);
+    expect(assessment.pauseRequired).toBe(false);
+    expect(assessment.advancesStage).toBe(false);
+  });
+
+  it("advances once a record postdates the stage it reports on", () => {
+    const assessment = assess({ stageEnteredAt: "2026-09-10T23:00:00.000Z" });
+    expect(assessment.beforeStage).toBe(false);
+    expect(assessment.advancesStage).toBe(true);
   });
 
   it("only treats a dispatched provider call as attesting evidence", () => {
@@ -860,19 +878,32 @@ describe("release train reconciliation", () => {
     expect(codes(result.issues)).toEqual(["reconciliation_stage_mismatch"]);
   });
 
-  it("accepts either configured rollback state for finish_rollback", () => {
-    for (const providerState of ["reconciled", "not_applied"] as const) {
-      expect(
-        evaluateReleaseTrainReconciliation({
-          action: "finish_rollback",
-          requiredStageKey: "production",
-          intent: intent(),
-          observations: [{ ...observations[0]!, providerState }],
-          notBefore: phaseStartedAt,
-          now,
-        }),
-      ).toEqual({ reconciled: true, issues: [] });
-    }
+  it("accepts the configured reverted state for finish_rollback", () => {
+    expect(
+      evaluateReleaseTrainReconciliation({
+        action: "finish_rollback",
+        requiredStageKey: "production",
+        intent: intent(),
+        observations: [{ ...observations[0]!, providerState: "not_applied" }],
+        notBefore: phaseStartedAt,
+        now,
+      }),
+    ).toEqual({ reconciled: true, issues: [] });
+  });
+
+  it("refuses to call a still-published release rolled back", () => {
+    // `reconciled` is what a live Play release reports, so it is the target of
+    // a completion and never proof that the release was reverted.
+    const result = evaluateReleaseTrainReconciliation({
+      action: "finish_rollback",
+      requiredStageKey: "production",
+      intent: intent(),
+      observations: [{ ...observations[0]!, providerState: "reconciled" }],
+      notBefore: phaseStartedAt,
+      now,
+    });
+    expect(result.reconciled).toBe(false);
+    expect(codes(result.issues)).toEqual(["reconciliation_provider_state"]);
   });
 
   it("requires the rollback proof on the stage being reverted", () => {
@@ -885,7 +916,7 @@ describe("release train reconciliation", () => {
           {
             ...observations[0]!,
             stageKey: "internal",
-            providerState: "reconciled",
+            providerState: "not_applied",
           },
         ],
         notBefore: phaseStartedAt,
@@ -897,7 +928,7 @@ describe("release train reconciliation", () => {
       action: "finish_rollback",
       requiredStageKey: "internal",
       intent: intent(),
-      observations: [{ ...observations[0]!, providerState: "reconciled" }],
+      observations: [{ ...observations[0]!, providerState: "not_applied" }],
       notBefore: phaseStartedAt,
       now,
     });
@@ -959,6 +990,7 @@ describe("release train resume", () => {
     observedAt: "2026-09-10T23:59:30.000Z",
     providerState: "reconciled" as const,
     stale: false,
+    attested: true,
     breaches: [],
     unconfirmedMetrics: [],
   };
@@ -1023,6 +1055,32 @@ describe("release train resume", () => {
         evaluateReleaseTrainResume({
           pauseReason: "provider_state_ambiguous",
           latestObservation: { ...healthy, providerState },
+        }),
+      ).toEqual({ allowed: true, issues: [] });
+    }
+  });
+
+  it("refuses to clear a safety pause from an unattested claim", () => {
+    for (const pauseReason of [
+      "guardrail_breach",
+      "guardrail_unconfirmed",
+      "provider_state_ambiguous",
+    ] as const) {
+      const result = evaluateReleaseTrainResume({
+        pauseReason,
+        latestObservation: { ...healthy, attested: false },
+      });
+      expect(result.allowed).toBe(false);
+      expect(codes(result.issues)).toEqual(["resume_evidence_unattested"]);
+    }
+  });
+
+  it("clears an operator pause on either a claim or recorded evidence", () => {
+    for (const attested of [true, false] as const) {
+      expect(
+        evaluateReleaseTrainResume({
+          pauseReason: "operator_request",
+          latestObservation: { ...healthy, attested },
         }),
       ).toEqual({ allowed: true, issues: [] });
     }
