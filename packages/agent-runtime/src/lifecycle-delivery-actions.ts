@@ -141,12 +141,16 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
         action.applicationId,
         request,
       );
-      await requireApprovedAudience(
-        dependencies.evidence,
-        action.applicationId,
-        request,
-        now().toISOString(),
-      );
+      // Pausing selects no recipients, so audience readiness and freshness must
+      // not block a shutdown.
+      if (!isPause) {
+        await requireApprovedAudience(
+          dependencies.evidence,
+          action.applicationId,
+          request,
+          now().toISOString(),
+        );
+      }
 
       let credential;
       try {

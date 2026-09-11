@@ -390,14 +390,16 @@ describe("DittofeedLifecycleDeliveryClient", () => {
       request: actionRequest({
         kind: "test_send",
         templateKey: "welcome",
-        testRecipientRef: "ref:operator-seed-1",
+        testRecipientRef: "a1111111-1111-4111-8111-111111111111",
       }),
       credential,
       idempotencyKey: "idem-1",
       signal: new AbortController().signal,
     });
     expect(calls.some((call) => call.method === "POST")).toBe(true);
-    expect(JSON.stringify(logs)).not.toContain("ref:operator-seed-1");
+    expect(JSON.stringify(logs)).not.toContain(
+      "a1111111-1111-4111-8111-111111111111",
+    );
   });
 
   it("reports a 4xx invalid request as permanent", async () => {
@@ -613,7 +615,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
         request: actionRequest({
           kind: "test_send",
           templateKey: "welcome",
-          testRecipientRef: "ref:operator-seed-1",
+          testRecipientRef: "a1111111-1111-4111-8111-111111111111",
         }),
         credential,
         idempotencyKey: "lifecycle-delivery:idem-42",

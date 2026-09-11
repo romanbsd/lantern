@@ -249,83 +249,85 @@ export function evaluateLifecycleDeliveryPreview(input: {
     );
   }
 
-  if (!audience) {
-    issues.push(
-      issue(
-        "audience.evidence_missing",
-        "audienceEvidenceId",
-        "Approved audience dry-run evidence was not found for this application",
-      ),
-    );
-  } else {
-    if (!audience.ready) {
+  if (!shutdownSafe) {
+    if (!audience) {
       issues.push(
         issue(
-          "audience.evidence_not_ready",
+          "audience.evidence_missing",
           "audienceEvidenceId",
-          "Audience dry-run evidence is not a ready decision",
+          "Approved audience dry-run evidence was not found for this application",
         ),
       );
-    }
-    if (audience.selected <= 0) {
-      issues.push(
-        issue(
-          "audience.no_data",
-          "audienceEvidenceId",
-          "Ready audience evidence reports no selected recipients",
-        ),
-      );
-    }
-    if (audience.journey.connectionId !== journey.connectionId) {
-      issues.push(
-        issue(
-          "audience.connection_mismatch",
-          "audienceEvidenceId",
-          "Audience evidence was produced for a different connection",
-        ),
-      );
-    }
-    if (
-      lifecycleDeliverySelectionPolicySha256(audience.journey) !==
-      selectionPolicySha256
-    ) {
-      issues.push(
-        issue(
-          "audience.selection_policy_mismatch",
-          "audienceEvidenceId",
-          "Audience evidence was produced from a different journey selection policy",
-        ),
-      );
-    }
-    const observedAtMs = Date.parse(audience.observedAt);
-    const evaluatedAtMs = Date.parse(input.evaluatedAt);
-    const staleWindowMs = journey.frequencyCap.windowHours * 60 * 60 * 1_000;
-    if (
-      Number.isFinite(observedAtMs) &&
-      Number.isFinite(evaluatedAtMs) &&
-      evaluatedAtMs - observedAtMs > staleWindowMs
-    ) {
-      issues.push(
-        issue(
-          "audience.snapshot_stale",
-          "audienceEvidenceId",
-          "Audience snapshot is stale for the frequency-cap window",
-        ),
-      );
-    }
-    if (
-      command.kind === "schedule_cohort" &&
-      Number.isFinite(observedAtMs) &&
-      Number.isFinite(Date.parse(command.scheduledAt)) &&
-      Date.parse(command.scheduledAt) - observedAtMs > staleWindowMs
-    ) {
-      issues.push(
-        issue(
-          "audience.snapshot_stale",
-          "command.scheduledAt",
-          "Audience snapshot expires before the scheduled send",
-        ),
-      );
+    } else {
+      if (!audience.ready) {
+        issues.push(
+          issue(
+            "audience.evidence_not_ready",
+            "audienceEvidenceId",
+            "Audience dry-run evidence is not a ready decision",
+          ),
+        );
+      }
+      if (audience.selected <= 0) {
+        issues.push(
+          issue(
+            "audience.no_data",
+            "audienceEvidenceId",
+            "Ready audience evidence reports no selected recipients",
+          ),
+        );
+      }
+      if (audience.journey.connectionId !== journey.connectionId) {
+        issues.push(
+          issue(
+            "audience.connection_mismatch",
+            "audienceEvidenceId",
+            "Audience evidence was produced for a different connection",
+          ),
+        );
+      }
+      if (
+        lifecycleDeliverySelectionPolicySha256(audience.journey) !==
+        selectionPolicySha256
+      ) {
+        issues.push(
+          issue(
+            "audience.selection_policy_mismatch",
+            "audienceEvidenceId",
+            "Audience evidence was produced from a different journey selection policy",
+          ),
+        );
+      }
+      const observedAtMs = Date.parse(audience.observedAt);
+      const evaluatedAtMs = Date.parse(input.evaluatedAt);
+      const staleWindowMs = journey.frequencyCap.windowHours * 60 * 60 * 1_000;
+      if (
+        Number.isFinite(observedAtMs) &&
+        Number.isFinite(evaluatedAtMs) &&
+        evaluatedAtMs - observedAtMs > staleWindowMs
+      ) {
+        issues.push(
+          issue(
+            "audience.snapshot_stale",
+            "audienceEvidenceId",
+            "Audience snapshot is stale for the frequency-cap window",
+          ),
+        );
+      }
+      if (
+        command.kind === "schedule_cohort" &&
+        Number.isFinite(observedAtMs) &&
+        Number.isFinite(Date.parse(command.scheduledAt)) &&
+        Date.parse(command.scheduledAt) - observedAtMs > staleWindowMs
+      ) {
+        issues.push(
+          issue(
+            "audience.snapshot_stale",
+            "command.scheduledAt",
+            "Audience snapshot expires before the scheduled send",
+          ),
+        );
+      }
     }
   }
 
