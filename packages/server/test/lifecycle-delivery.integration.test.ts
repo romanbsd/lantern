@@ -30,6 +30,7 @@ if (!databaseUrl) {
     revision: "85555555-5555-4555-8555-555555555554",
     cross: "85555555-5555-4555-8555-555555555555",
     other: "86666666-6666-4666-8666-666666666666",
+    release: "85555555-5555-4555-8555-555555555556",
   };
   let sql: ReturnType<typeof postgres>;
   let commands: OperatorCommandService;
@@ -293,6 +294,38 @@ if (!databaseUrl) {
         "operator-1",
       ),
     ).rejects.toThrow(IntegrationConnectionStateError);
+  });
+
+  it("releases the command claim when a proposal is rejected", async () => {
+    const applicationId = applications.release;
+    const connectionId = await createConnection(applicationId);
+    const evidenceId = await approvedAudience(applicationId, connectionId, {
+      key: "rejection-day-1",
+    });
+    const base = {
+      connectionId,
+      journey: journey(connectionId, 1, "rejection-day-1"),
+      audienceEvidenceId: evidenceId,
+      command: { kind: "create_journey" as const },
+    };
+    const first = await commands.proposeLifecycleDelivery(
+      applicationId,
+      { ...base, idempotencyKey: "lifecycle-cmd-reject-00001" },
+      "operator-1",
+    );
+    await commands.resolveExternalAction(
+      applicationId,
+      first.id,
+      { status: "rejected", reason: "not now" },
+      "operator-1",
+    );
+    const second = await commands.proposeLifecycleDelivery(
+      applicationId,
+      { ...base, idempotencyKey: "lifecycle-cmd-reject-00002" },
+      "operator-1",
+    );
+    expect(second.status).toBe("pending_approval");
+    expect(second.id).not.toBe(first.id);
   });
 
   it("fails closed when the connection is disabled or degraded after approval", async () => {

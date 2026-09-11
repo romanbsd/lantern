@@ -231,8 +231,8 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
           throw new ExternalActionExecutionError(
             "Dittofeed accepted the scheduled cohort but Lantern could not schedule its outcome observation",
             "lifecycle_delivery_observation_schedule_failed",
-            false,
             true,
+            false,
             { cause: error },
           );
         }
