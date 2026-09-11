@@ -3642,7 +3642,10 @@ export class OperatorCommandService {
         command: input.command,
       });
     const requestSha256 = canonicalSha256(request);
-    const idempotencyKey = `lifecycle-delivery:${connection.id}:${input.idempotencyKey}`;
+    const idempotencyKey = `lifecycle-delivery:${createHash("sha256")
+      .update(`${connection.id}:${input.idempotencyKey}`)
+      .digest("hex")
+      .slice(0, 40)}`;
     const claimInput = {
       applicationId,
       connectionId: connection.id,
