@@ -58,8 +58,9 @@ stateDiagram-v2
   collector refuses a non-active application (`authorize()` in
   `packages/agent-runtime/src/google-play-release-lifecycle.ts` and
   `observeGooglePlayReleaseLifecycle` in the operator command service). The kill
-  switch enforced here stops only a transition into `rolling_out`, so a rollback
-  may be started and recorded while the application is paused and then wait.
+  switch enforced here stops a transition into `rolling_out` and a stage advance
+  within it, so a rollback may be started and recorded while the application is
+  paused and then wait.
   Admitting a paused application to lifecycle collection is a lifecycle-slice
   decision; this slice does not weaken the attested-evidence requirement for
   `finish_rollback` to work around it.

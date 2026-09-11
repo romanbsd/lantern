@@ -2163,6 +2163,47 @@ describe("release train command service", () => {
     ]);
   });
 
+  it("refuses a stage advance while the kill switch is engaged", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+      controls: { externalActionsEnabled: false, publishingEnabled: true },
+    });
+
+    await expect(
+      service.recordReleaseTrainObservation(
+        applicationId,
+        trainId,
+        observation(),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "kill_switch_engaged" });
+    expect(recorded.observe).toEqual([]);
+  });
+
+  it("still records a pausing observation while the kill switch is engaged", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+      controls: { externalActionsEnabled: false, publishingEnabled: false },
+    });
+
+    // Stopping the rollout is the direction the switch asks for, so a breach
+    // is recorded rather than refused.
+    const result = await service.recordReleaseTrainObservation(
+      applicationId,
+      trainId,
+      claim({ providerState: "ambiguous" }),
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("paused");
+    expect(result.train.pauseReason).toBe("provider_state_ambiguous");
+    expect(recorded.observe[0]).toMatchObject({
+      toState: "paused",
+      stageIndex: 0,
+      transition: true,
+    });
+  });
+
   it("records a guardrail sample for a metric the train actually guards", async () => {
     const { service, recorded } = commands({
       detail: detail({ state: "rolling_out" }),

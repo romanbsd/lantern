@@ -837,6 +837,14 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
       // advance is never committed on evidence that has since been replaced or
       // fallen out of the train's freshness window.
       const intent = mapReleaseTrain(current).intent;
+      // Moving to the next stage widens the rollout, so it passes the same
+      // kill switch a start or resume does. The control rows are read FOR SHARE
+      // here, so a rollout cannot step forward behind a switch that was engaged
+      // after the decision, and a refusal writes nothing for the caller to
+      // retry against once the switch clears.
+      if (input.stageIndex > current.stage_index) {
+        await assertReleaseTrainKillSwitchClear(tx, input.applicationId);
+      }
       if (input.providerEvidenceGuard !== null) {
         await assertReleaseTrainProviderEvidenceCurrent(
           tx,
