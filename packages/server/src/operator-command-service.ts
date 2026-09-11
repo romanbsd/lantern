@@ -252,6 +252,11 @@ export interface ExternalActionCommandStore {
     action: ExternalAction,
     notBefore?: string | null,
   ): Promise<ExternalAction>;
+  findByIdempotencyKey(
+    applicationId: string,
+    actionType: string,
+    idempotencyKey: string,
+  ): Promise<ExternalAction | null>;
   list(applicationId: string): Promise<readonly ExternalAction[]>;
   pendingApprovals(
     applicationId: string,
@@ -2271,27 +2276,6 @@ export class OperatorCommandService {
       );
     }
 
-    // ponytail: propose-side check is a fail-fast approximation keyed off
-    // ExternalAction.createdAt (the domain model has no completedAt). The
-    // adapter's execute() re-checks against the authoritative
-    // external_actions.completed_at column and is what actually enforces
-    // the policy.
-    const candidateAt = input.scheduledAt ?? new Date().toISOString();
-    const recentTimestamps = await this.recentSocialPublishTimestamps(
-      applicationId,
-      connection.id,
-    );
-    const frequency = evaluateSocialPublishFrequency(
-      recentTimestamps,
-      DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
-      candidateAt,
-    );
-    if (!frequency.allowed) {
-      throw new IntegrationConnectionStateError(
-        `Social publication rejected by frequency policy: ${frequency.reason}`,
-      );
-    }
-
     const request = SocialPublicationActionRequestSchema.parse({
       connectionId: connection.id,
       accountIdentity: connection.accountIdentity,
@@ -2301,6 +2285,48 @@ export class OperatorCommandService {
       scheduledAt: input.scheduledAt,
     });
     const requestSha256 = canonicalSha256(request);
+    const idempotencyKey = `social-publication:${connection.id}:${input.requestId}`;
+
+    // An ambiguous HTTP retry replays the same idempotency key and request.
+    // externalActions.propose() itself is idempotent for that case (it
+    // returns the already-stored action instead of inserting a duplicate),
+    // but only if it's reached: checking the frequency policy first would
+    // incorrectly reject the retry once the original publish already counts
+    // toward the window. Resolve the idempotency key before gating on
+    // frequency so a genuine retry always short-circuits straight to
+    // propose().
+    const existingByIdempotencyKey =
+      await this.externalActions.findByIdempotencyKey(
+        applicationId,
+        mastodonPublicationCapability,
+        idempotencyKey,
+      );
+    const isRetryOfExisting =
+      existingByIdempotencyKey?.requestSha256 === requestSha256;
+
+    if (!isRetryOfExisting) {
+      // ponytail: propose-side check is a fail-fast approximation keyed off
+      // ExternalAction.createdAt (the domain model has no completedAt). The
+      // adapter's execute() re-checks against evidence recorded for
+      // actually-published statuses and is what actually enforces the
+      // policy.
+      const candidateAt = input.scheduledAt ?? new Date().toISOString();
+      const recentTimestamps = await this.recentSocialPublishTimestamps(
+        applicationId,
+        connection.id,
+      );
+      const frequency = evaluateSocialPublishFrequency(
+        recentTimestamps,
+        DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
+        candidateAt,
+      );
+      if (!frequency.allowed) {
+        throw new IntegrationConnectionStateError(
+          `Social publication rejected by frequency policy: ${frequency.reason}`,
+        );
+      }
+    }
+
     const now = new Date().toISOString();
     const action = parseCompanyDefinition<ExternalAction>("ExternalAction", {
       id: randomUUID(),
@@ -2327,7 +2353,7 @@ export class OperatorCommandService {
       status: "pending_approval",
       request,
       requestSha256,
-      idempotencyKey: `social-publication:${connection.id}:${input.requestId}`,
+      idempotencyKey,
       approvalId: randomUUID(),
       providerReference: null,
     });

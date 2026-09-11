@@ -149,8 +149,10 @@ function service(
   const existingActions = options.existingActions ?? [];
 
   const propose = vi.fn(async (action: ExternalAction) => action);
+  const findByIdempotencyKey = vi.fn(async () => null);
   const externalActions = {
     propose,
+    findByIdempotencyKey,
     list: vi.fn(async () => existingActions),
   } as unknown as ExternalActionCommandStore;
   const applications = {
@@ -166,6 +168,7 @@ function service(
 
   return {
     propose,
+    findByIdempotencyKey,
     commands: new OperatorCommandService(
       applications,
       {} as AssetApprovalStore,
