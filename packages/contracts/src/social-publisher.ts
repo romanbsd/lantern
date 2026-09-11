@@ -101,6 +101,22 @@ export const SocialPublicationActionRequestSchema = z
           "Official Mastodon publication does not yet support media attachments",
       });
     }
+    if (value.revision.thread.length > 0) {
+      context.addIssue({
+        code: "custom",
+        path: ["revision", "thread"],
+        message:
+          "Official Mastodon publication does not yet support threaded replies",
+      });
+    }
+    if (value.revision.constraintPack.platform !== mastodonProvider) {
+      context.addIssue({
+        code: "custom",
+        path: ["revision", "constraintPack", "platform"],
+        message:
+          "Official Mastodon publication requires a Mastodon constraint pack",
+      });
+    }
   });
 export type SocialPublicationActionRequest = z.infer<
   typeof SocialPublicationActionRequestSchema

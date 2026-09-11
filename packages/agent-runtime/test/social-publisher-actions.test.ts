@@ -150,14 +150,24 @@ function harness(
       controls: { externalActionsEnabled: boolean; publishingEnabled: boolean };
     };
     connection?: IntegrationConnection | null;
+    verifyCredentials?: MastodonClientLike["verifyCredentials"];
     postStatus?: MastodonClientLike["postStatus"];
     recentStatuses?: MastodonClientLike["recentStatuses"];
     loadSecret?: () => string;
     loadRecentPublishTimestamps?: () => Promise<readonly string[]>;
+    hasUnresolvedPublication?: () => Promise<boolean>;
     now?: () => Date;
   } = {},
 ) {
   const recorded: unknown[] = [];
+  const verifiedAccount = {
+    id: "42",
+    username: "spore",
+    acct: "spore",
+    url: "https://mastodon.social/@spore",
+  };
+  const verifyCredentials =
+    overrides.verifyCredentials ?? vi.fn(async () => verifiedAccount);
   const postStatus =
     overrides.postStatus ??
     vi.fn(async () => ({
@@ -174,7 +184,11 @@ function harness(
       },
     }));
   const recentStatuses = overrides.recentStatuses ?? vi.fn(async () => []);
-  const client: MastodonClientLike = { postStatus, recentStatuses };
+  const client: MastodonClientLike = {
+    verifyCredentials,
+    postStatus,
+    recentStatuses,
+  };
   const dependencies = {
     connections: {
       get: vi.fn(async () =>
@@ -206,6 +220,16 @@ function harness(
     loadRecentPublishTimestamps: vi.fn(
       overrides.loadRecentPublishTimestamps ?? (async () => []),
     ),
+    hasUnresolvedPublication: vi.fn(
+      overrides.hasUnresolvedPublication ?? (async () => false),
+    ),
+    withPublicationLock: vi.fn(
+      async (
+        _applicationId: string,
+        _connectionId: string,
+        fn: () => Promise<unknown>,
+      ) => fn(),
+    ),
     createClient: vi.fn(() => client),
     now: overrides.now ?? (() => new Date("2026-09-09T12:05:01.000Z")),
   };
@@ -214,6 +238,7 @@ function harness(
     adapter: createSocialPublisherActionAdapter(dependencies),
     dependencies,
     recorded,
+    verifyCredentials,
     postStatus,
     recentStatuses,
   };
@@ -574,11 +599,61 @@ describe("Social publisher (Mastodon) external action", () => {
     }
     expect(caught).toBeInstanceOf(ExternalActionExecutionError);
     expect(JSON.stringify(caught)).not.toContain(secretToken);
-    expect((caught as Error).message).toContain(secretToken);
+    // The provider can echo arbitrary (possibly sensitive) request/response
+    // content into its error text; the wrapped error's own .message must
+    // never forward that raw text, since it flows into logs/alerts
+    // unchanged.
+    expect((caught as Error).message).not.toContain(secretToken);
     expect(
       test.recorded.every(
         (entry) => !JSON.stringify(entry).includes(secretToken),
       ),
     ).toBe(true);
+  });
+
+  it("re-verifies the credential before publishing and refuses on account mismatch", async () => {
+    const verifyCredentials = vi.fn(async () => ({
+      id: "999",
+      username: "someone-else",
+      acct: "someone-else",
+      url: "https://mastodon.social/@someone-else",
+    }));
+    const test = harness({ verifyCredentials });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_account_mismatch",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses to publish while a prior outcome on the connection is unresolved", async () => {
+    const test = harness({
+      hasUnresolvedPublication: async () => true,
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_unresolved_prior_outcome",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("runs the frequency check and publish under the per-connection lock", async () => {
+    const test = harness();
+    await run(test);
+    expect(
+      test.dependencies.withPublicationLock,
+    ).toHaveBeenCalledExactlyOnceWith(
+      applicationId,
+      connectionId,
+      expect.any(Function),
+    );
+    const lockCall =
+      test.dependencies.withPublicationLock.mock.invocationCallOrder[0]!;
+    const loadTimestampsCall =
+      test.dependencies.loadRecentPublishTimestamps.mock
+        .invocationCallOrder[0]!;
+    const postStatusCall = (
+      test.postStatus as unknown as { mock: { invocationCallOrder: number[] } }
+    ).mock.invocationCallOrder[0]!;
+    expect(loadTimestampsCall).toBeGreaterThan(lockCall);
+    expect(postStatusCall).toBeGreaterThan(loadTimestampsCall);
   });
 });
