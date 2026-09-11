@@ -288,6 +288,11 @@ export const ReleaseTrainRollbackAuthorizationSchema = z
     artifactSha256: Sha256Schema,
     /** Rollout stage being reverted, so a stale approval cannot cover a later stage. */
     stageKey: TokenSchema,
+    /**
+     * The train revision the pause being reverted left, so an approval cannot
+     * survive a resume and authorize the rollback of a later pause.
+     */
+    trainRevision: z.number().int().positive(),
   })
   .strict();
 export type ReleaseTrainRollbackAuthorization = z.infer<
@@ -696,6 +701,7 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "rollback_approval_capability_mismatch",
   "rollback_approval_binding_mismatch",
   "rollback_approval_not_required",
+  "rollback_approval_not_pending",
   "completion_stage_incomplete",
   "resume_guardrail_breach_unresolved",
   "resume_provider_state_ambiguous",
@@ -708,10 +714,12 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "provider_evidence_mismatch",
   "provider_evidence_unattributed",
   "provider_evidence_superseded",
+  "provider_evidence_ambiguous",
   "provider_state_unproven",
   "guardrail_evidence_missing",
   "guardrail_evidence_mismatch",
   "guardrail_evidence_superseded",
+  "guardrail_evidence_ambiguous",
   "guardrail_evidence_stale",
   "reconciliation_missing",
   "reconciliation_stale",

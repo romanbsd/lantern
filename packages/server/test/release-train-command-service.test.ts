@@ -523,6 +523,8 @@ function rollbackAuthorization(
     artifactId,
     artifactSha256,
     stageKey: "beta-100",
+    // The revision the paused train the approval is minted from carries.
+    trainRevision: 3,
     ...overrides,
   });
 }
@@ -3438,6 +3440,54 @@ describe("release train rollback authorization", () => {
       ),
     ).rejects.toBeInstanceOf(ReleaseTrainNotFoundError);
     expect(proposed).toEqual([]);
+  });
+
+  it("refuses to mint while no rollback is pending", async () => {
+    // The approval authorizes the transition out of a pause, so minting one for
+    // a train that is not paused would leave it live until a later pause.
+    const { service, proposed } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    await expect(
+      service.requestReleaseTrainRollbackAuthorization(
+        applicationId,
+        trainId,
+        authorizationRequest,
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_not_pending" });
+    expect(proposed).toEqual([]);
+  });
+
+  it("refuses an approval minted for another pause", async () => {
+    const paused = rollbackAuthorization({ trainRevision: 2 });
+    const { service, recorded } = commands({
+      detail: pausedTrain(),
+      actions: [
+        {
+          id: rollbackApprovedActionId,
+          status: "approved",
+          capability: rollbackApprovalCapability,
+          request: paused,
+          requestSha256: canonicalSha256(paused),
+        },
+      ],
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({
+          action: "start_rollback",
+          reason: "Crash-free rate breached",
+          externalActionId: rollbackApprovedActionId,
+        }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_binding_mismatch" });
+    expect(recorded.apply).toEqual([]);
   });
 
   it("authorizes nothing until the minted approval is resolved", async () => {
