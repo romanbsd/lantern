@@ -8,6 +8,7 @@ import {
   ReleaseTrainObservationAssessmentSchema,
   ReleaseTrainObservationResultSchema,
   ReleaseTrainObservationSourceSchema,
+  ReleaseTrainRollbackApprovalSchema,
   ReleaseTrainSchema,
   type CreateReleaseTrainRequest,
   type ReleaseTrain,
@@ -21,6 +22,7 @@ import {
   type ReleaseTrainObservationSource,
   type ReleaseTrainPauseReason,
   type ReleaseTrainProviderState,
+  type ReleaseTrainRollbackApproval,
   type ReleaseTrainState,
   type ReleaseTrainTransitionAction,
 } from "@lantern/contracts";
@@ -82,6 +84,7 @@ type TransitionRow = {
   actor_id: string;
   request_id: string;
   occurred_at: Date | string;
+  rollback_approval: unknown;
 };
 
 type ObservationRow = {
@@ -129,6 +132,12 @@ export type ReleaseTrainCommandStoreInput = {
   pauseReason: ReleaseTrainPauseReason | null;
   stageIndex: number;
   eligibility: ReleaseTrainEligibility | null;
+  /**
+   * Approval that authorizes a `start_rollback`. Persisted with the transition
+   * so a rollback cannot enter the state machine without a durable record of
+   * what approved it.
+   */
+  rollbackApproval: ReleaseTrainRollbackApproval | null;
   /** No-op evaluations record the decision without rewriting state. */
   recordTransition: boolean;
   actorId: string;
@@ -225,7 +234,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
     if (!train) return null;
     const transitions = await this.sql<TransitionRow[]>`
       SELECT sequence, from_state, to_state, action, reason, pause_reason,
-             stage_index, actor_id, request_id, occurred_at
+             stage_index, actor_id, request_id, occurred_at, rollback_approval
         FROM release_train_transitions
        WHERE application_id = ${applicationId} AND train_id = ${trainId}
        ORDER BY sequence
@@ -250,6 +259,10 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
         actorId: row.actor_id,
         requestId: row.request_id,
         occurredAt: toIso(row.occurred_at),
+        rollbackApproval:
+          row.rollback_approval === null
+            ? null
+            : ReleaseTrainRollbackApprovalSchema.parse(row.rollback_approval),
       })),
       observations: observations.map((row) => ({
         observationId: row.observation_id,
@@ -464,16 +477,24 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
         );
       }
       const now = new Date().toISOString();
+      // A rollout must not start or resume behind a kill switch that was
+      // engaged after the service checked it, so the predicate is re-read under
+      // a lock that a concurrent control update has to wait behind.
+      if (input.recordTransition && input.toState === "rolling_out") {
+        await assertReleaseTrainKillSwitchClear(tx, input.applicationId);
+      }
       if (input.recordTransition) {
         await tx`
           INSERT INTO release_train_transitions (
             application_id, train_id, sequence, from_state, to_state, action,
-            reason, pause_reason, stage_index, actor_id, request_id, occurred_at
+            reason, pause_reason, stage_index, actor_id, request_id, occurred_at,
+            rollback_approval
           ) VALUES (
             ${input.applicationId}, ${input.trainId}, ${await nextSequence(tx, input.applicationId, input.trainId)},
             ${current.state}, ${input.toState}, ${input.operation},
             ${input.reason}, ${input.pauseReason}, ${input.stageIndex},
-            ${input.actorId}, ${input.requestId}, ${now}
+            ${input.actorId}, ${input.requestId}, ${now},
+            ${input.rollbackApproval === null ? null : tx.json(toJsonValue(ReleaseTrainRollbackApprovalSchema.parse(input.rollbackApproval)))}
           )
         `;
       }
@@ -530,6 +551,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
           pauseReason: input.pauseReason,
           stageIndex: input.stageIndex,
           eligibility: input.eligibility,
+          rollbackApproval: input.rollbackApproval,
         },
       });
       return result;
@@ -721,6 +743,49 @@ async function nextSequence(
      WHERE application_id = ${applicationId} AND train_id = ${trainId}
   `;
   return rows[0]?.next ?? 1;
+}
+
+/**
+ * Re-reads the kill switch inside the transition's own transaction. The share
+ * locks serialise this write against a concurrent control update, so a rollout
+ * either commits while the switch was still clear or fails closed here.
+ */
+async function assertReleaseTrainKillSwitchClear(
+  tx: Sql,
+  applicationId: string,
+): Promise<void> {
+  const applications = await tx<Array<{ status: string }>>`
+    SELECT status FROM applications WHERE id = ${applicationId} FOR SHARE
+  `;
+  const controls = await tx<
+    Array<{
+      external_actions_enabled: boolean;
+      publishing_enabled: boolean;
+    }>
+  >`
+    SELECT external_actions_enabled, publishing_enabled
+      FROM application_controls
+     WHERE application_id = ${applicationId}
+     FOR SHARE
+  `;
+  const application = applications[0];
+  const control = controls[0];
+  if (!application || !control) {
+    throw new ReleaseTrainPolicyError(
+      "kill_switch_engaged",
+      "Release rollout is disabled by the application kill switch",
+    );
+  }
+  if (
+    application.status !== "active" ||
+    !control.external_actions_enabled ||
+    !control.publishing_enabled
+  ) {
+    throw new ReleaseTrainPolicyError(
+      "kill_switch_engaged",
+      "Release rollout is disabled by the application kill switch",
+    );
+  }
 }
 
 async function insertMutation(

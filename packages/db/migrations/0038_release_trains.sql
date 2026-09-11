@@ -60,10 +60,15 @@ CREATE TABLE release_train_transitions (
   actor_id text NOT NULL,
   request_id text NOT NULL,
   occurred_at timestamptz NOT NULL,
+  -- The approval that authorized a rollback, written in the same transaction as
+  -- the transition so the lineage survives without an audit sink.
+  rollback_approval jsonb,
   PRIMARY KEY (application_id, train_id, sequence),
   CONSTRAINT release_train_transitions_train_fk
     FOREIGN KEY (application_id, train_id)
-    REFERENCES release_trains(application_id, id) ON DELETE CASCADE
+    REFERENCES release_trains(application_id, id) ON DELETE CASCADE,
+  CONSTRAINT release_train_transitions_rollback_approval_check
+    CHECK (rollback_approval IS NULL OR action = 'start_rollback')
 );
 
 -- Every observation is preserved, including stale ones that changed nothing.
