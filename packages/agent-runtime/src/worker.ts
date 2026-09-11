@@ -21,7 +21,11 @@ import {
   PostgresPayloadDraftRepository,
   PostgresPayloadPublicationRepository,
 } from "@lantern/publishing";
-import { PageSpeedCollector, S3ArtifactBlobStore } from "@lantern/adapters";
+import {
+  DittofeedLifecycleDeliveryClient,
+  PageSpeedCollector,
+  S3ArtifactBlobStore,
+} from "@lantern/adapters";
 import {
   closeHttpServer,
   createAuditRecorder,
@@ -70,6 +74,7 @@ import { registerAsoConnectPublicationActionAdapter } from "./aso-connect-public
 import { registerGooglePlayPublicationActionAdapter } from "./google-play-publication-actions.js";
 import { registerGooglePlayReleaseSubmissionActionAdapter } from "./google-play-release-submission-actions.js";
 import { registerGooglePlayOpenTestingActionAdapter } from "./google-play-open-testing-actions.js";
+import { registerLifecycleDeliveryActionAdapter } from "./lifecycle-delivery-actions.js";
 import { registerGooglePlayReleaseLifecycleCapability } from "./google-play-release-lifecycle.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
@@ -275,6 +280,16 @@ async function main(): Promise<void> {
       },
     );
   }
+  const lifecycleDeliveryActions = new PostgresExternalActionStore(
+    database.sql,
+  );
+  registerLifecycleDeliveryActionAdapter(
+    actionRegistry,
+    database,
+    environment,
+    new DittofeedLifecycleDeliveryClient(config.dittofeedTimeoutMs),
+    (action, notBefore) => lifecycleDeliveryActions.propose(action, notBefore),
+  );
   const actionRuntime = new ExternalActionRuntime(
     new PostgresExternalActionStore(database.sql),
     actionRegistry,
@@ -493,6 +508,7 @@ async function main(): Promise<void> {
     config.googlePlayMcpConfigPath,
     config.googlePlayTimeoutMs,
     config.googlePlayExportTimeoutMs,
+    config.dittofeedTimeoutMs,
     logger.child({ component: "integration-health" }),
   );
 

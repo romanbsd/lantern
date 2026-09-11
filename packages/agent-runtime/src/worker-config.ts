@@ -184,6 +184,12 @@ const EnvironmentSchema = z
       .min(1_000)
       .max(120_000)
       .default(30_000),
+    LANTERN_DITTOFEED_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(120_000)
+      .default(30_000),
     LANTERN_GOOGLE_PLAY_MCP_COMMAND: z.preprocess(
       (value) => (value === "" ? undefined : value),
       z.string().trim().min(1).optional(),
@@ -330,6 +336,7 @@ export type WorkerConfig = {
   googlePlayMcpConfigPath?: string;
   googlePlayMcpManifestRevision: string;
   googlePlayExportTimeoutMs: number;
+  dittofeedTimeoutMs: number;
   artifactS3Uri?: string;
   artifactS3Endpoint?: string;
   artifactS3Region: string;
@@ -412,6 +419,7 @@ export function loadWorkerConfig(
     googlePlayMcpManifestRevision:
       value.LANTERN_GOOGLE_PLAY_MCP_MANIFEST_REVISION,
     googlePlayExportTimeoutMs: value.LANTERN_GOOGLE_PLAY_EXPORT_TIMEOUT_MS,
+    dittofeedTimeoutMs: value.LANTERN_DITTOFEED_TIMEOUT_MS,
     ...(value.LANTERN_ARTIFACT_S3_URI
       ? { artifactS3Uri: value.LANTERN_ARTIFACT_S3_URI }
       : {}),

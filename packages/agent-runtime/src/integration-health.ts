@@ -35,6 +35,11 @@ import {
   withStdioAsoConnect,
   GooglePlayMcpError,
   withStdioGooglePlayMcp,
+  DittofeedApiError,
+  DittofeedLifecycleDeliveryClient,
+  DittofeedCredentialError,
+  parseDittofeedCredential,
+  type DittofeedCredential,
 } from "@lantern/adapters";
 import type { IntegrationConnection } from "@lantern/company-model";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
@@ -86,6 +91,10 @@ import {
   googlePlayBundleUploadScope,
   googlePlayReleaseSubmissionCapability,
   googlePlayTrackWriteScope,
+  dittofeedAdapterRevision,
+  lifecycleDeliveryCapability,
+  lifecycleDeliveryProvider,
+  lifecycleDeliveryScope,
 } from "@lantern/contracts";
 import {
   PostgresIntegrationConnectionStore,
@@ -231,6 +240,71 @@ export function createIntegrationHealthHandler(dependencies: {
   };
 }
 
+export function createDittofeedIntegrationHealthChecker(dependencies: {
+  environment: NodeJS.ProcessEnv;
+  timeoutMs: number;
+  logger?: LanternLogger;
+  verify?: (
+    credential: DittofeedCredential,
+    signal: AbortSignal,
+  ) => Promise<void>;
+}): IntegrationHealthChecker {
+  const verify =
+    dependencies.verify ??
+    ((credential, signal) =>
+      new DittofeedLifecycleDeliveryClient(dependencies.timeoutMs).verify(
+        credential,
+        signal,
+      ));
+  return async (connection, applicationId) => {
+    if (
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      connection.provider !== lifecycleDeliveryProvider ||
+      connection.manifestRevision !== dittofeedAdapterRevision ||
+      !connection.capabilities.includes(lifecycleDeliveryCapability) ||
+      !connection.grantedScopes.includes(lifecycleDeliveryScope) ||
+      !connection.secretRef
+    ) {
+      throw new IntegrationHealthCheckError("configuration");
+    }
+    let credential;
+    try {
+      credential = parseDittofeedCredential(
+        resolveSecret(dependencies.environment, {
+          name: connection.secretRef,
+        }).reveal(),
+      );
+    } catch (error) {
+      if (
+        error instanceof SecretResolutionError ||
+        error instanceof DittofeedCredentialError
+      ) {
+        throw new IntegrationHealthCheckError("configuration", null, {
+          cause: error,
+        });
+      }
+      throw error;
+    }
+    try {
+      await verify(credential, AbortSignal.timeout(dependencies.timeoutMs));
+    } catch (error) {
+      if (!(error instanceof DittofeedApiError)) throw error;
+      throw new IntegrationHealthCheckError(
+        error.kind === "unauthorized"
+          ? "authentication"
+          : error.kind === "rate_limited"
+            ? "rate_limit"
+            : error.kind === "timeout" || error.kind === "network"
+              ? "outage"
+              : "configuration",
+        null,
+        { cause: error },
+      );
+    }
+  };
+}
+
 export function registerIntegrationHealthCapabilities(
   runtime: AgentWorkerRuntime,
   database: DatabaseClient,
@@ -249,6 +323,7 @@ export function registerIntegrationHealthCapabilities(
   googlePlayMcpConfigPath: string | undefined,
   googlePlayTimeoutMs: number,
   googlePlayExportTimeoutMs: number,
+  dittofeedTimeoutMs: number,
   logger: LanternLogger,
 ): void {
   const store = new PostgresIntegrationConnectionStore(database.sql);
@@ -378,6 +453,14 @@ export function registerIntegrationHealthCapabilities(
         `;
         return rows[0]?.configuration;
       },
+    }),
+  );
+  registry.register(
+    lifecycleDeliveryProvider,
+    createDittofeedIntegrationHealthChecker({
+      environment,
+      timeoutMs: dittofeedTimeoutMs,
+      logger,
     }),
   );
   runtime.register(

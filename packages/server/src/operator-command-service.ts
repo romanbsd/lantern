@@ -169,6 +169,15 @@ import {
   type LifecycleAudienceDryRunResult,
   type LifecycleDryRunIssue,
   lifecycleEngagementCapability,
+  LifecycleDeliveryActionRequestSchema,
+  LifecycleDeliveryProposalInputSchema,
+  lifecycleDeliveryCapability,
+  lifecycleDeliveryOperationKey,
+  lifecycleDeliveryPauseCapability,
+  type LifecycleDeliveryActionRequest,
+  type LifecycleDeliveryIssue,
+  type LifecycleDeliveryPreview,
+  type LifecycleDeliveryProposalInput,
   DeliveryGateEvaluationRequestSchema,
   DeliveryGateEvidenceContentSchema,
   EvidenceIdSchema,
@@ -237,6 +246,7 @@ import {
   type ReleaseTrainProviderEvidenceGuard,
   type ReleaseTrainStore,
   type PostgresEvidenceStore,
+  type LifecycleDeliveryStore,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
@@ -249,10 +259,12 @@ import {
 import {
   buildDeliveryGateEvidenceContent,
   buildLifecycleAudienceDryRunEvidenceContent,
+  buildLifecycleDeliveryActionRequest,
   canonicalJson,
   assessReleaseTrainObservation,
   DELIVERY_GATE_EVIDENCE_SOURCE,
   evaluateDeliveryGate,
+  evaluateLifecycleDeliveryPreview,
   evaluateLifecycleDryRun,
   evaluateReleaseCampaignReadiness,
   evaluateReleaseTrainEligibility,
@@ -274,12 +286,15 @@ import {
   validateScheduleInput,
   type ReleaseTrainEligibilityGate,
   type ReleaseTrainRecordedObservation,
+  type LifecycleDeliveryAudienceState,
+  type LifecycleDeliveryConnectionState,
 } from "@lantern/core";
 import {
   contentEvidenceCitations,
   evaluateContentReview,
 } from "@lantern/product-policies";
 import { z } from "zod";
+import type { Sql } from "postgres";
 import type { RunControl } from "./routes/runs.js";
 import type {
   PayloadDraftService,
@@ -306,6 +321,11 @@ export interface ExternalActionCommandStore {
     status: "approved" | "rejected",
     actorId: string,
     reason: string | null,
+    onResolved?: (
+      transaction: Sql,
+      action: ExternalAction,
+      status: "approved" | "rejected",
+    ) => Promise<void>,
   ): Promise<ExternalAction>;
 }
 
@@ -360,6 +380,7 @@ export class OperatorCommandService {
       "record" | "get"
     >,
     private readonly supportEvents?: SupportEventStore,
+    private readonly lifecycleDelivery?: LifecycleDeliveryStore,
     private readonly releaseTrains?: ReleaseTrainStore,
     /**
      * Immutable records a release-train observation may cite: the adapter's
@@ -3109,12 +3130,56 @@ export class OperatorCommandService {
   ): Promise<ExternalAction> {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
     const resolution = ApprovalResolutionSchema.parse(rawResolution);
+    const existing = (await this.externalActions.list(applicationId)).find(
+      (candidate) => candidate.id === actionId,
+    );
+    const lifecycleRequest = existing
+      ? LifecycleDeliveryActionRequestSchema.safeParse(existing.request)
+      : null;
+    const approvedRequest = lifecycleRequest?.success
+      ? lifecycleRequest.data
+      : null;
+    const lifecycleDeliveryStore = this.lifecycleDelivery;
+    let onResolved:
+      | ((
+          transaction: Sql,
+          action: ExternalAction,
+          status: "approved" | "rejected",
+        ) => Promise<void>)
+      | undefined;
+    if (
+      existing?.status === "pending_approval" &&
+      (existing.capability === lifecycleDeliveryCapability ||
+        existing.capability === lifecycleDeliveryPauseCapability) &&
+      approvedRequest &&
+      lifecycleDeliveryStore
+    ) {
+      const request = approvedRequest;
+      const store = lifecycleDeliveryStore;
+      // A rejected command frees its claim in the same transaction as the
+      // resolution; approved revisions are established only after the provider
+      // mutation succeeds.
+      onResolved = async (transaction, resolved, status) => {
+        if (status === "approved") return;
+        await store.releaseCommandInTransaction(transaction, {
+          applicationId,
+          connectionId: request.connectionId,
+          journeyKey: request.journey.journeyKey,
+          revision: request.journey.revision,
+          commandKind: request.kind,
+          operationKey: lifecycleDeliveryOperationKey(request.command),
+          idempotencyKey: resolved.idempotencyKey,
+          requestSha256: resolved.requestSha256,
+        });
+      };
+    }
     const action = await this.externalActions.resolve(
       applicationId,
       actionId,
       resolution.status,
       actorId,
       resolution.reason ?? null,
+      onResolved,
     );
     await this.audit({
       eventType: `external_action.${resolution.status}`,
@@ -3554,6 +3619,283 @@ export class OperatorCommandService {
     });
 
     return { evidenceId: stored.id, decision };
+  }
+
+  private lifecycleDeliveryStore(): LifecycleDeliveryStore {
+    if (!this.lifecycleDelivery) {
+      throw new Error("Lifecycle delivery store is not configured");
+    }
+    return this.lifecycleDelivery;
+  }
+
+  private async loadLifecycleDeliveryAudience(
+    applicationId: string,
+    audienceEvidenceId: string,
+  ): Promise<LifecycleDeliveryAudienceState | null> {
+    const evidenceStore = this.lifecycleEngagementEvidence;
+    if (!evidenceStore) {
+      throw new Error("Lifecycle engagement evidence store is not configured");
+    }
+    const evidence = await evidenceStore.get(applicationId, audienceEvidenceId);
+    if (!evidence) return null;
+    if (evidence.source !== "lifecycle:audience_dry_run") return null;
+    const content = LifecycleAudienceDryRunEvidenceContentSchema.safeParse(
+      evidence.content,
+    );
+    if (!content.success) return null;
+    return {
+      evidenceId: evidence.id,
+      evidenceContentSha256: evidence.contentSha256,
+      providerSnapshotId: content.data.dryRun.providerSnapshotId,
+      observedAt: content.data.dryRun.observedAt,
+      ready: content.data.decision.ready,
+      selected: content.data.decision.selected,
+      journey: content.data.journey,
+    };
+  }
+
+  private async evaluateLifecycleDelivery(
+    application: OperatorApplication,
+    input: LifecycleDeliveryProposalInput,
+    evaluatedAt: string,
+  ): Promise<LifecycleDeliveryPreview> {
+    const applicationId = application.id;
+    const connection = await this.integrationStore().get(
+      applicationId,
+      input.connectionId,
+    );
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        `Integration connection ${input.connectionId} was not found for application ${applicationId}`,
+      );
+    }
+    const audience =
+      input.audienceEvidenceId === null
+        ? null
+        : await this.loadLifecycleDeliveryAudience(
+            applicationId,
+            input.audienceEvidenceId,
+          );
+    const latest = await this.lifecycleDeliveryStore().latestRevision(
+      applicationId,
+      input.connectionId,
+      input.journey.journeyKey,
+    );
+    const connectionState: LifecycleDeliveryConnectionState = {
+      id: connection.id,
+      provider: connection.provider,
+      enabled: connection.enabled,
+      scope: connection.scope,
+      capabilities: connection.capabilities,
+      grantedScopes: connection.grantedScopes,
+      manifestRevision: connection.manifestRevision,
+      secretRef: connection.secretRef,
+      health: { status: connection.health.status },
+    };
+    return evaluateLifecycleDeliveryPreview({
+      journey: input.journey,
+      application: {
+        status: application.status,
+        externalActionsEnabled: application.controls.externalActionsEnabled,
+        publishingEnabled: application.controls.publishingEnabled,
+      },
+      connection: connectionState,
+      audience,
+      audienceEvidenceId: input.audienceEvidenceId,
+      command: input.command,
+      latestApprovedRevision: latest?.revision ?? null,
+      evaluatedAt,
+    });
+  }
+
+  async previewLifecycleDelivery(
+    rawApplicationId: string,
+    rawInput: LifecycleDeliveryProposalInput,
+  ): Promise<LifecycleDeliveryPreview> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const application = await this.requireApplication(applicationId);
+    const input = LifecycleDeliveryProposalInputSchema.parse(rawInput);
+    return this.evaluateLifecycleDelivery(
+      application,
+      input,
+      new Date().toISOString(),
+    );
+  }
+
+  async proposeLifecycleDelivery(
+    rawApplicationId: string,
+    rawInput: LifecycleDeliveryProposalInput,
+    actorId: string,
+  ): Promise<ExternalAction> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const application = await this.requireApplication(applicationId);
+    const input = LifecycleDeliveryProposalInputSchema.parse(rawInput);
+    const companyId = await this.applications.companyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+
+    const preview = await this.evaluateLifecycleDelivery(
+      application,
+      input,
+      new Date().toISOString(),
+    );
+    if (!preview.ready) {
+      throw new LifecycleDeliveryNotReadyError(
+        `Lifecycle delivery is not ready: ${preview.issues
+          .map((issue) => issue.code)
+          .join(", ")}`,
+        preview.issues,
+      );
+    }
+    const connection = await this.integrationStore().get(
+      applicationId,
+      input.connectionId,
+    );
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        `Integration connection ${input.connectionId} was not found for application ${applicationId}`,
+      );
+    }
+    const audience =
+      input.command.kind === "pause_journey" ||
+      input.audienceEvidenceId === null
+        ? null
+        : await this.loadLifecycleDeliveryAudience(
+            applicationId,
+            input.audienceEvidenceId,
+          );
+    if (input.command.kind !== "pause_journey" && !audience) {
+      throw new LifecycleDeliveryNotReadyError(
+        "Lifecycle delivery requires approved audience dry-run evidence",
+        [
+          {
+            code: "audience.evidence_missing",
+            path: "audienceEvidenceId",
+            message: "Approved audience dry-run evidence was not found",
+          },
+        ],
+      );
+    }
+
+    const request: LifecycleDeliveryActionRequest =
+      buildLifecycleDeliveryActionRequest({
+        journey: input.journey,
+        audience,
+        command: input.command,
+      });
+    const requestSha256 = canonicalSha256(request);
+    const idempotencyKey = `lifecycle-delivery:${createHash("sha256")
+      .update(`${connection.id}:${input.idempotencyKey}`)
+      .digest("hex")
+      .slice(0, 40)}`;
+    const claimInput = {
+      applicationId,
+      connectionId: connection.id,
+      journeyKey: input.journey.journeyKey,
+      revision: input.journey.revision,
+      commandKind: input.command.kind,
+      operationKey: lifecycleDeliveryOperationKey(input.command),
+      idempotencyKey,
+      requestSha256,
+    };
+
+    const observedAt = new Date().toISOString();
+    const action = parseCompanyDefinition<ExternalAction>("ExternalAction", {
+      id: randomUUID(),
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: observedAt,
+      createdBy: { kind: "human", id: actorId },
+      traceId: input.traceId ?? randomUUID(),
+      causationId: input.causationId ?? null,
+      correlationId: input.correlationId ?? null,
+      provenance: [
+        {
+          kind: "human",
+          source: "operator-api",
+          observedAt,
+          contentSha256: requestSha256,
+          revision: String(input.journey.revision),
+        },
+      ],
+      runId: null,
+      capability:
+        input.command.kind === "pause_journey"
+          ? lifecycleDeliveryPauseCapability
+          : lifecycleDeliveryCapability,
+      riskClass: 3,
+      status: "pending_approval",
+      request,
+      requestSha256,
+      idempotencyKey,
+      approvalId: randomUUID(),
+      providerReference: null,
+    });
+
+    let claim = await this.lifecycleDeliveryStore().claimCommand(claimInput);
+    if (!claim.claimed && claim.claim?.actionId) {
+      const existingActions = await this.externalActions.list(applicationId);
+      const prior = existingActions.find(
+        (candidate) => candidate.id === claim.claim?.actionId,
+      );
+      // A terminal prior action (for example an ambiguous write left in
+      // reconciliation) must not block a corrected submission forever.
+      if (prior && ["failed", "rejected", "cancelled"].includes(prior.status)) {
+        await this.lifecycleDeliveryStore().releaseCommand({
+          ...claimInput,
+          operationKey: claim.claim.operationKey,
+          idempotencyKey: claim.claim.idempotencyKey,
+          requestSha256: claim.claim.requestSha256,
+        });
+        claim = await this.lifecycleDeliveryStore().claimCommand(claimInput);
+      }
+    }
+    const claimIdempotencyKey = claim.claim?.idempotencyKey ?? null;
+    const claimRequestSha256 = claim.claim?.requestSha256 ?? null;
+    const claimActionId = claim.claim?.actionId ?? null;
+    if (!claim.claimed) {
+      if (
+        claimIdempotencyKey !== idempotencyKey ||
+        claimRequestSha256 !== requestSha256
+      ) {
+        throw new IntegrationConnectionStateError(
+          "This lifecycle delivery command already has an active or completed action",
+        );
+      }
+      if (claimActionId) {
+        const actions = await this.externalActions.list(applicationId);
+        const found = actions.find(
+          (candidate) => candidate.id === claimActionId,
+        );
+        if (found) return found;
+      }
+    }
+
+    const stored = await this.externalActions.propose(action);
+    await this.lifecycleDeliveryStore().attachCommandAction({
+      ...claimInput,
+      actionId: stored.id,
+    });
+    await this.audit({
+      eventType: "lifecycle.delivery_proposed",
+      message: "Lifecycle delivery command proposed",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        actionId: stored.id,
+        approvalId: stored.approvalId,
+        connectionId: connection.id,
+        commandKind: input.command.kind,
+        journeyKey: input.journey.journeyKey,
+        revision: input.journey.revision,
+        selectionPolicySha256: request.selectionPolicySha256,
+        audienceEvidenceId: audience?.evidenceId ?? null,
+        requestSha256: stored.requestSha256,
+      },
+    });
+    return stored;
   }
 
   async evaluateDeliveryGateReport(
@@ -5068,6 +5410,17 @@ export class OperatorCommandService {
       throw new Error("Release train evidence store is not configured");
     }
     return this.releaseTrainEvidence;
+  }
+}
+
+export class LifecycleDeliveryNotReadyError extends Error {
+  override readonly name = "LifecycleDeliveryNotReadyError";
+
+  constructor(
+    message: string,
+    readonly issues: readonly LifecycleDeliveryIssue[],
+  ) {
+    super(message);
   }
 }
 
