@@ -37,6 +37,8 @@ const evidenceId = EvidenceIdSchema.parse(
   "44444444-4444-4444-8444-444444444444",
 );
 const externalActionId = "55555555-5555-4555-8555-555555555555";
+const actionCapability = "release.submit.google_play";
+const actionRequestSha256 = "d".repeat(64);
 const commitSha = "a".repeat(40);
 const sha256 = "b".repeat(64);
 const decisionSha256 = "c".repeat(64);
@@ -53,7 +55,11 @@ function intent(
     platform: "apple_app_store",
     owner: { kind: "agent", id: "aso-release-manager" },
     gate: { evidenceId, decisionSha256, maxAgeSeconds: 3600 },
-    externalActionId,
+    externalAction: {
+      actionId: externalActionId,
+      capability: actionCapability,
+      requestSha256: actionRequestSha256,
+    },
     rolloutStages: [
       { stageKey: "internal", track: "internal", rolloutPercentage: 5 },
       { stageKey: "beta", track: "beta", rolloutPercentage: 25 },
@@ -69,6 +75,7 @@ function intent(
     ],
     rollback: {
       requiresApproval: true,
+      approvalCapability: "release.rollback.google_play",
       reconciledProviderStates: ["reconciled", "not_applied"],
     },
     observationMaxAgeSeconds: 600,
@@ -105,7 +112,12 @@ function eligibilityInput(
     intent: intent(),
     artifact,
     gate,
-    externalAction: { id: externalActionId, status: "approved" },
+    externalAction: {
+      id: externalActionId,
+      capability: actionCapability,
+      requestSha256: actionRequestSha256,
+      status: "approved",
+    },
     now,
     ...overrides,
   };
@@ -358,17 +370,92 @@ describe("release train eligibility", () => {
       ),
     ).toEqual(["external_action_missing"]);
 
-    for (const status of ["proposed", "rejected", "expired"]) {
+    for (const status of ["proposed", "rejected", "cancelled", "failed"]) {
       expect(
         codes(
           evaluateReleaseTrainEligibility(
             eligibilityInput({
-              externalAction: { id: externalActionId, status },
+              externalAction: {
+                id: externalActionId,
+                capability: actionCapability,
+                requestSha256: actionRequestSha256,
+                status,
+              },
             }),
           ).issues,
         ),
       ).toEqual(["external_action_not_approved"]);
     }
+  });
+
+  it("keeps eligibility while an approved action is being executed", () => {
+    for (const status of [
+      "approved",
+      "executing",
+      "reconciling",
+      "succeeded",
+    ]) {
+      expect(
+        evaluateReleaseTrainEligibility(
+          eligibilityInput({
+            externalAction: {
+              id: externalActionId,
+              capability: actionCapability,
+              requestSha256: actionRequestSha256,
+              status,
+            },
+          }),
+        ).eligible,
+      ).toBe(true);
+    }
+  });
+
+  it("rejects an approval that is not the pinned action for this train", () => {
+    const other = "66666666-6666-4666-8666-666666666666";
+    expect(
+      codes(
+        evaluateReleaseTrainEligibility(
+          eligibilityInput({
+            externalAction: {
+              id: other,
+              capability: actionCapability,
+              requestSha256: actionRequestSha256,
+              status: "approved",
+            },
+          }),
+        ).issues,
+      ),
+    ).toEqual(["external_action_missing"]);
+
+    expect(
+      codes(
+        evaluateReleaseTrainEligibility(
+          eligibilityInput({
+            externalAction: {
+              id: externalActionId,
+              capability: "lifecycle.engagement.dry_run",
+              requestSha256: actionRequestSha256,
+              status: "approved",
+            },
+          }),
+        ).issues,
+      ),
+    ).toEqual(["external_action_capability_mismatch"]);
+
+    expect(
+      codes(
+        evaluateReleaseTrainEligibility(
+          eligibilityInput({
+            externalAction: {
+              id: externalActionId,
+              capability: actionCapability,
+              requestSha256: "e".repeat(64),
+              status: "approved",
+            },
+          }),
+        ).issues,
+      ),
+    ).toEqual(["external_action_request_changed"]);
   });
 
   it("accumulates every blocking issue instead of stopping at the first", () => {
@@ -602,6 +689,7 @@ describe("release train observation assessment", () => {
 });
 
 describe("release train reconciliation", () => {
+  const phaseStartedAt = "2026-09-10T23:58:00.000Z";
   const observations = [
     {
       observedAt: "2026-09-10T23:59:30.000Z",
@@ -616,6 +704,7 @@ describe("release train reconciliation", () => {
         action: "complete",
         intent: intent(),
         observations,
+        notBefore: phaseStartedAt,
         now,
       }),
     ).toEqual({ reconciled: true, issues: [] });
@@ -626,6 +715,7 @@ describe("release train reconciliation", () => {
       action: "complete",
       intent: intent(),
       observations: [],
+      notBefore: phaseStartedAt,
       now,
     });
     expect(result.reconciled).toBe(false);
@@ -639,10 +729,31 @@ describe("release train reconciliation", () => {
       observations: [
         { ...observations[0]!, observedAt: "2026-09-10T20:00:00.000Z" },
       ],
+      notBefore: phaseStartedAt,
       now,
     });
     expect(result.reconciled).toBe(false);
     expect(codes(result.issues)).toEqual(["reconciliation_stale"]);
+  });
+
+  it("refuses proof recorded before the transition being reconciled", () => {
+    const result = evaluateReleaseTrainReconciliation({
+      action: "finish_rollback",
+      intent: intent(),
+      observations: [
+        {
+          ...observations[0]!,
+          observedAt: "2026-09-10T23:57:00.000Z",
+          providerState: "not_applied",
+        },
+      ],
+      notBefore: phaseStartedAt,
+      now,
+    });
+    expect(result.reconciled).toBe(false);
+    expect(codes(result.issues)).toEqual([
+      "reconciliation_precedes_transition",
+    ]);
   });
 
   it("refuses to complete from a pristine but not-yet-reconciled track", () => {
@@ -650,6 +761,7 @@ describe("release train reconciliation", () => {
       action: "complete",
       intent: intent(),
       observations: [{ ...observations[0]!, providerState: "applied" }],
+      notBefore: phaseStartedAt,
       now,
     });
     expect(result.reconciled).toBe(false);
@@ -661,6 +773,7 @@ describe("release train reconciliation", () => {
       action: "complete",
       intent: intent(),
       observations: [{ ...observations[0]!, stageKey: "beta" }],
+      notBefore: phaseStartedAt,
       now,
     });
     expect(result.reconciled).toBe(false);
@@ -674,6 +787,7 @@ describe("release train reconciliation", () => {
           action: "finish_rollback",
           intent: intent(),
           observations: [{ ...observations[0]!, providerState }],
+          notBefore: phaseStartedAt,
           now,
         }),
       ).toEqual({ reconciled: true, issues: [] });
@@ -692,6 +806,7 @@ describe("release train reconciliation", () => {
             providerState: "reconciled",
           },
         ],
+        notBefore: phaseStartedAt,
         now,
       }),
     ).toEqual({ reconciled: true, issues: [] });
@@ -700,8 +815,32 @@ describe("release train reconciliation", () => {
       action: "finish_rollback",
       intent: intent(),
       observations: [{ ...observations[0]!, providerState: "applying" }],
+      notBefore: phaseStartedAt,
       now,
     });
+    expect(codes(result.issues)).toEqual(["reconciliation_provider_state"]);
+  });
+
+  it("lets the newest proof win over an older qualifying observation", () => {
+    const result = evaluateReleaseTrainReconciliation({
+      action: "finish_rollback",
+      intent: intent(),
+      observations: [
+        {
+          ...observations[0]!,
+          observedAt: "2026-09-10T23:52:00.000Z",
+          providerState: "not_applied",
+        },
+        {
+          ...observations[0]!,
+          observedAt: "2026-09-10T23:59:00.000Z",
+          providerState: "applying",
+        },
+      ],
+      notBefore: "2026-09-10T23:50:00.000Z",
+      now,
+    });
+    expect(result.reconciled).toBe(false);
     expect(codes(result.issues)).toEqual(["reconciliation_provider_state"]);
   });
 
@@ -737,12 +876,38 @@ describe("release train resume", () => {
     ).toEqual({ allowed: true, issues: [] });
   });
 
+  it("rejects an unsafe provider state no matter why the train paused", () => {
+    for (const pauseReason of [
+      "operator_request",
+      "guardrail_breach",
+      "guardrail_unconfirmed",
+      "provider_state_ambiguous",
+    ] as const) {
+      const rejected = evaluateReleaseTrainResume({
+        pauseReason,
+        latestObservation: { ...healthy, providerState: "rejected" as const },
+      });
+      expect(rejected.allowed).toBe(false);
+      expect(codes(rejected.issues)).toEqual([
+        "resume_provider_state_rejected",
+      ]);
+
+      const ambiguous = evaluateReleaseTrainResume({
+        pauseReason,
+        latestObservation: { ...healthy, providerState: "ambiguous" as const },
+      });
+      expect(ambiguous.allowed).toBe(false);
+      expect(codes(ambiguous.issues)).toEqual([
+        "resume_provider_state_ambiguous",
+      ]);
+    }
+  });
+
   it("blocks resume while the provider state is still ambiguous", () => {
     for (const latestObservation of [
       null,
       { ...healthy, providerState: "ambiguous" as const },
       { ...healthy, stale: true },
-      { ...healthy, providerState: "rejected" as const },
     ]) {
       const result = evaluateReleaseTrainResume({
         pauseReason: "provider_state_ambiguous",
@@ -782,6 +947,8 @@ describe("release train resume", () => {
       null,
       { ...healthy, stale: true },
       { ...healthy, breaches: [breach] },
+      // A newly unconfirmed metric is not proof the breach cleared.
+      { ...healthy, unconfirmedMetrics: ["crash_free_rate"] },
     ]) {
       const result = evaluateReleaseTrainResume({
         pauseReason: "guardrail_breach",

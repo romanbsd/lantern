@@ -1,11 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ApplicationConfigurationSchema,
+  CampaignSchema,
+  GooglePlayReleaseSubmissionActionRequestSchema,
   OperatorApplicationSchema,
+  ReleaseArtifactSchema,
+  ReleaseCampaignReadinessSchema,
+  googlePlayReleaseSubmissionCapability,
+  type CreateReleaseTrainRequest,
+  type GooglePlayReleaseSubmissionActionRequest,
   type ReleaseTrain,
+  type ReleaseTrainCommandAction,
+  type ReleaseTrainCommandResult,
   type ReleaseTrainDetail,
 } from "@lantern/contracts";
 import {
+  ReleaseTrainConflictError,
   ReleaseTrainNotFoundError,
   ReleaseTrainPolicyError,
   canonicalSha256,
@@ -35,6 +45,8 @@ const gateEvidenceId = "77777777-7777-4777-8777-777777777777";
 const approvedActionId = "88888888-8888-4888-8888-888888888888";
 const proposedActionId = "99999999-9999-4999-8999-999999999999";
 const artifactSha256 = "a".repeat(64);
+const actionRequestSha256 = "c".repeat(64);
+const rollbackApprovalCapability = "release.rollback.google_play";
 
 function application(
   id: string,
@@ -89,7 +101,11 @@ function train(overrides: Partial<ReleaseTrain> = {}): ReleaseTrain {
         decisionSha256: gateDecisionSha256,
         maxAgeSeconds: 31_536_000,
       },
-      externalActionId: approvedActionId,
+      externalAction: {
+        actionId: approvedActionId,
+        capability: googlePlayReleaseSubmissionCapability,
+        requestSha256: actionRequestSha256,
+      },
       rolloutStages: [
         { stageKey: "internal", track: "internal", rolloutPercentage: 5 },
         { stageKey: "beta", track: "beta", rolloutPercentage: 25 },
@@ -104,6 +120,7 @@ function train(overrides: Partial<ReleaseTrain> = {}): ReleaseTrain {
       ],
       rollback: {
         requiresApproval: true,
+        approvalCapability: rollbackApprovalCapability,
         reconciledProviderStates: ["reconciled"],
       },
       observationMaxAgeSeconds: 600,
@@ -121,11 +138,12 @@ function train(overrides: Partial<ReleaseTrain> = {}): ReleaseTrain {
 function detail(
   overrides: Partial<ReleaseTrain> = {},
   observedAt = new Date().toISOString(),
+  transitions: ReleaseTrainDetail["transitions"] = [],
 ): ReleaseTrainDetail {
   const base = train(overrides);
   return {
     train: base,
-    transitions: [],
+    transitions,
     observations: [
       {
         observationId: "aaaaaaaa-1111-4111-8111-111111111111",
@@ -265,13 +283,193 @@ function gateEvidence(): Evidence {
   );
 }
 
+const submissionConnectionId = "12121212-1212-4212-8212-121212121212";
+const submissionPackageName = "com.example.fixture";
+
+const submissionCampaign = CampaignSchema.parse({
+  id: campaignId,
+  applicationId,
+  name: "Release 2.5",
+  status: "active",
+  version: 1,
+  brief: {
+    objective: "Ship a measured release",
+    audience: "Active users",
+    message: "A more reliable app",
+    offer: null,
+    constraints: [],
+  },
+  opportunityIds: ["13131313-1313-4313-8313-131313131313"],
+  hypothesisIds: ["14141414-1414-4414-8414-141414141414"],
+  experimentIds: [],
+  startsAt: null,
+  endsAt: null,
+  deliverables: [
+    {
+      id: "15151515-1515-4515-8515-151515151515",
+      applicationId,
+      campaignId,
+      name: "Store release",
+      channel: "store",
+      format: "release",
+      brief: "Approved store release",
+      risk: "high",
+      distribution: {
+        destination: "google-play:internal",
+        locale: "en-US",
+        scheduledAt: null,
+        notes: "",
+      },
+      targetMetric: {
+        metricKey: "activation",
+        direction: "increase",
+        baseline: 0.2,
+        target: 0.23,
+        unit: "ratio",
+      },
+      dueAt: null,
+      assetId: "16161616-1616-4616-8616-161616161616",
+      assetRevisionId: "17171717-1717-4717-8717-171717171717",
+      runId: null,
+      externalActionId: null,
+      version: 1,
+      readiness: {
+        state: "approved",
+        issues: [],
+        assetStatus: "approved",
+        currentContentSha256: "d".repeat(64),
+        linkedContentSha256: "d".repeat(64),
+        approvalStatus: "approved",
+        externalActionStatus: null,
+      },
+      createdAt: "2026-09-10T00:00:00.000Z",
+      updatedAt: "2026-09-10T00:00:00.000Z",
+    },
+  ],
+  templateSource: null,
+  createdBy: "operator-1",
+  createdAt: "2026-09-10T00:00:00.000Z",
+  updatedAt: "2026-09-10T00:00:00.000Z",
+});
+
+/** Artifact exactly matching what the artifact store reports for this train. */
+const submissionArtifact = ReleaseArtifactSchema.parse({
+  id: artifactId,
+  applicationId,
+  campaignId,
+  platform: "google_play",
+  kind: "aab",
+  version: "2.5.0",
+  build: "250",
+  downloadUrl: "https://ci.example/app.aab",
+  sha256: artifactSha256,
+  byteSize: 1024,
+  ci: {
+    provider: "github-actions",
+    repository: "example/app",
+    workflow: "release",
+    runId: "1",
+    runUrl: "https://github.com/example/app/actions/runs/1",
+    commitSha: "abcdef1234567890abcdef1234567890abcdef12",
+    ref: "refs/tags/v2.5.0",
+  },
+  status: "verified",
+  revision: 2,
+  verification: null,
+  createdBy: "ci",
+  createdAt: "2026-09-10T00:00:00.000Z",
+  updatedAt: "2026-09-10T00:01:00.000Z",
+});
+
+const submissionReadiness = ReleaseCampaignReadinessSchema.parse({
+  applicationId,
+  campaignId,
+  artifactId,
+  artifactRevision: 2,
+  artifactSha256,
+  platform: "google_play",
+  target: {
+    externalAppId: submissionPackageName,
+    packageIdentifier: submissionPackageName,
+  },
+  submission: { ready: true, issues: [] },
+  promotion: { ready: true, issues: [] },
+  channels: [],
+});
+
+/** The approved external action request a train may legitimately pin. */
+function submissionRequest(
+  overrides: Record<string, unknown> = {},
+): GooglePlayReleaseSubmissionActionRequest {
+  return GooglePlayReleaseSubmissionActionRequestSchema.parse({
+    connectionId: submissionConnectionId,
+    packageName: submissionPackageName,
+    campaign: submissionCampaign,
+    campaignSha256: canonicalSha256(submissionCampaign),
+    artifact: submissionArtifact,
+    artifactSha256: canonicalSha256(submissionArtifact),
+    readiness: submissionReadiness,
+    readinessSha256: canonicalSha256(submissionReadiness),
+    track: "internal",
+    releaseName: "2.5.0 (250)",
+    releaseStatus: "draft",
+    ...overrides,
+  });
+}
+
+function createRequest(
+  overrides: Record<string, unknown> = {},
+): CreateReleaseTrainRequest {
+  return {
+    requestId: "train-create-000001",
+    campaignId,
+    artifactId,
+    owner: { kind: "agent", id: "aso-release-manager" },
+    gate: {
+      evidenceId: gateEvidenceId,
+      decisionSha256: gateDecisionSha256,
+      maxAgeSeconds: 31_536_000,
+    },
+    externalActionId: approvedActionId,
+    rolloutStages: [
+      { stageKey: "internal", track: "internal", rolloutPercentage: 5 },
+      { stageKey: "beta", track: "beta", rolloutPercentage: 25 },
+      { stageKey: "production", track: "production", rolloutPercentage: 100 },
+    ],
+    guardrails: [
+      {
+        metricKey: "crash_free_rate",
+        comparison: "at_least",
+        threshold: 0.995,
+      },
+    ],
+    rollback: {
+      requiresApproval: true,
+      approvalCapability: rollbackApprovalCapability,
+      reconciledProviderStates: ["reconciled"],
+    },
+    observationMaxAgeSeconds: 600,
+    ...overrides,
+  } as CreateReleaseTrainRequest;
+}
+
 type Recorded = {
   apply: ReleaseTrainCommandStoreInput[];
   observe: ReleaseTrainObservationStoreInput[];
   audits: { eventType: string; metadata?: Record<string, unknown> }[];
 };
 
-function fakeStore(initial: ReleaseTrainDetail): {
+type ReplayableCommand = {
+  requestId: string;
+  trainId: string;
+  action: ReleaseTrainCommandAction;
+  result: ReleaseTrainCommandResult;
+};
+
+function fakeStore(
+  initial: ReleaseTrainDetail,
+  replayable: readonly ReplayableCommand[] = [],
+): {
   store: ReleaseTrainStore;
   recorded: Recorded;
   current: () => ReleaseTrainDetail;
@@ -289,6 +487,18 @@ function fakeStore(initial: ReleaseTrainDetail): {
       eligibility: null,
       replayed: false,
     }),
+    replayCommand: async (_applicationId, id, requestId, _sha, action) => {
+      const mutation = replayable.find(
+        (candidate) => candidate.requestId === requestId,
+      );
+      if (!mutation) return null;
+      if (mutation.trainId !== id || mutation.action !== action) {
+        throw new ReleaseTrainConflictError(
+          "Release train request ID was already used for a different command",
+        );
+      }
+      return { ...mutation.result, replayed: true };
+    },
     applyCommand: async (input) => {
       recorded.apply.push(input);
       const next: ReleaseTrain = {
@@ -335,16 +545,29 @@ function commands(
   options: {
     detail?: ReleaseTrainDetail;
     controls?: { externalActionsEnabled: boolean; publishingEnabled: boolean };
-    actions?: { id: string; status: string }[];
+    actions?: {
+      id: string;
+      status: string;
+      capability?: string;
+      requestSha256?: string;
+      request?: unknown;
+    }[];
+    replay?: readonly ReplayableCommand[];
     artifact?: Record<string, unknown> | null;
     gate?: unknown;
   } = {},
 ) {
-  const fake = fakeStore(options.detail ?? detail());
-  const actions = options.actions ?? [
-    { id: approvedActionId, status: "approved" },
-    { id: proposedActionId, status: "proposed" },
-  ];
+  const fake = fakeStore(options.detail ?? detail(), options.replay ?? []);
+  const actions = (
+    options.actions ?? [
+      { id: approvedActionId, status: "approved" },
+      { id: proposedActionId, status: "proposed" },
+    ]
+  ).map((action) => ({
+    capability: googlePlayReleaseSubmissionCapability,
+    requestSha256: actionRequestSha256,
+    ...action,
+  }));
   const audits: Recorded["audits"] = fake.recorded.audits;
   const audit = vi.fn(
     async (event: {
@@ -503,6 +726,63 @@ describe("release train command service", () => {
     expect(recorded.apply).toEqual([]);
   });
 
+  it("replays a committed command before rejecting it as illegal now", async () => {
+    const stored: ReleaseTrainCommandResult = {
+      train: detail({ state: "rolling_out" }).train,
+      eligibility: null,
+      replayed: false,
+    };
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+      replay: [
+        {
+          requestId: "command-request-000001",
+          trainId,
+          action: "start_rollout",
+          result: stored,
+        },
+      ],
+    });
+
+    const result = await service.commandReleaseTrain(
+      applicationId,
+      trainId,
+      command({ action: "start_rollout" }),
+      "operator-1",
+    );
+
+    expect(result.replayed).toBe(true);
+    expect(result.train.state).toBe("rolling_out");
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("rejects a replayed request ID used for a different command", async () => {
+    const { service } = commands({
+      detail: detail({ state: "rolling_out" }),
+      replay: [
+        {
+          requestId: "command-request-000001",
+          trainId,
+          action: "start_rollout",
+          result: {
+            train: detail({ state: "rolling_out" }).train,
+            eligibility: null,
+            replayed: false,
+          },
+        },
+      ],
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "pause", reason: "Hold" }),
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+  });
+
   it("rolls out only with a verified artifact, fresh gate, and approved action", async () => {
     const { service, recorded } = commands({
       detail: detail({ state: "eligible" }),
@@ -629,6 +909,18 @@ describe("release train command service", () => {
 
   it("requires an approved external action before starting a rollback", async () => {
     const paused = detail({ state: "paused", pauseReason: "guardrail_breach" });
+    const rollbackActions = [
+      {
+        id: approvedActionId,
+        status: "approved",
+        capability: rollbackApprovalCapability,
+      },
+      {
+        id: proposedActionId,
+        status: "proposed",
+        capability: rollbackApprovalCapability,
+      },
+    ];
 
     const missing = commands({ detail: paused });
     await expect(
@@ -640,7 +932,7 @@ describe("release train command service", () => {
       ),
     ).rejects.toMatchObject({ code: "rollback_approval_missing" });
 
-    const unapproved = commands({ detail: paused });
+    const unapproved = commands({ detail: paused, actions: rollbackActions });
     await expect(
       unapproved.service.commandReleaseTrain(
         applicationId,
@@ -654,7 +946,24 @@ describe("release train command service", () => {
       ),
     ).rejects.toMatchObject({ code: "rollback_approval_not_approved" });
 
-    const approved = commands({ detail: paused });
+    // An approved action for something else never authorizes a rollback.
+    const unrelated = commands({ detail: paused });
+    await expect(
+      unrelated.service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({
+          action: "start_rollback",
+          reason: "Breach",
+          externalActionId: approvedActionId,
+        }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({
+      code: "rollback_approval_capability_mismatch",
+    });
+
+    const approved = commands({ detail: paused, actions: rollbackActions });
     const result = await approved.service.commandReleaseTrain(
       applicationId,
       trainId,
@@ -670,6 +979,131 @@ describe("release train command service", () => {
       operation: "start_rollback",
       reason: "Breach",
     });
+  });
+
+  it("refuses to resume when the newest observation reports a rejected release", async () => {
+    const base = detail({
+      state: "paused",
+      pauseReason: "operator_request",
+    });
+    const rejected = {
+      ...base.observations[0]!,
+      providerState: "rejected" as const,
+    };
+    const { service, recorded } = commands({
+      detail: { ...base, observations: [rejected] },
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "resume", reason: "Operator decision" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "resume_provider_state_rejected" });
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("refuses to resume a breach on an observation that omits the metric", async () => {
+    const base = detail({ state: "paused", pauseReason: "guardrail_breach" });
+    const omitted = {
+      ...base.observations[0]!,
+      assessment: {
+        ...base.observations[0]!.assessment,
+        unconfirmedMetrics: ["crash_free_rate"],
+      },
+    };
+    const { service, recorded } = commands({
+      detail: { ...base, observations: [omitted] },
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "resume", reason: "Error budget restored" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "resume_guardrail_breach_unresolved" });
+    expect(recorded.apply).toEqual([]);
+  });
+
+  it("requires completion proof recorded after the train entered rollout", async () => {
+    const observedAt = new Date(Date.now() - 60_000).toISOString();
+    const enteredAt = new Date(Date.now() - 30_000).toISOString();
+    const { service } = commands({
+      detail: detail({ state: "rolling_out" }, observedAt, [
+        {
+          sequence: 1,
+          fromState: "eligible",
+          toState: "rolling_out",
+          action: "start_rollout",
+          reason: null,
+          pauseReason: null,
+          stageIndex: 0,
+          actorId: "operator-1",
+          requestId: "command-request-000001",
+          occurredAt: enteredAt,
+        },
+      ]),
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "complete" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "reconciliation_precedes_transition" });
+  });
+
+  it("refuses to finish a rollback on a superseded revert observation", async () => {
+    const base = detail({ state: "rolling_back", rollbackReason: "Breach" });
+    const enteredAt = new Date(Date.now() - 120_000).toISOString();
+    const observations = [
+      {
+        ...base.observations[0]!,
+        observedAt: new Date(Date.now() - 90_000).toISOString(),
+        providerState: "reconciled" as const,
+      },
+      {
+        ...base.observations[0]!,
+        observedAt: new Date(Date.now() - 10_000).toISOString(),
+        providerState: "applying" as const,
+      },
+    ];
+    const { service, recorded } = commands({
+      detail: {
+        ...base,
+        observations,
+        transitions: [
+          {
+            sequence: 1,
+            fromState: "paused",
+            toState: "rolling_back",
+            action: "start_rollback",
+            reason: "Breach",
+            pauseReason: null,
+            stageIndex: 0,
+            actorId: "operator-1",
+            requestId: "command-request-000002",
+            occurredAt: enteredAt,
+          },
+        ],
+      },
+    });
+
+    await expect(
+      service.commandReleaseTrain(
+        applicationId,
+        trainId,
+        command({ action: "finish_rollback" }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "reconciliation_provider_state" });
+    expect(recorded.apply).toEqual([]);
   });
 
   it("finishes a rollback only after the provider confirms the revert", async () => {
@@ -833,6 +1267,75 @@ describe("release train command service", () => {
       ),
     ).rejects.toMatchObject({ code: "external_action_missing" });
     expect(recorded.observe).toEqual([]);
+  });
+
+  it("creates a train bound to the approved release submission", async () => {
+    const { service, audit } = commands({
+      actions: [
+        {
+          id: approvedActionId,
+          status: "approved",
+          request: submissionRequest(),
+        },
+      ],
+    });
+
+    await expect(
+      service.createReleaseTrain(applicationId, createRequest(), "operator-1"),
+    ).resolves.toMatchObject({ train: { id: trainId }, replayed: false });
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: "release.train.created" }),
+    );
+  });
+
+  it("refuses to pin an action that is not a release submission", async () => {
+    const { service, recorded } = commands({
+      actions: [
+        {
+          id: approvedActionId,
+          status: "approved",
+          capability: rollbackApprovalCapability,
+          request: submissionRequest(),
+        },
+      ],
+    });
+
+    await expect(
+      service.createReleaseTrain(applicationId, createRequest(), "operator-1"),
+    ).rejects.toMatchObject({ code: "external_action_capability_mismatch" });
+    expect(recorded.audits).toEqual([]);
+  });
+
+  it("refuses to pin a submission that authorizes a different track", async () => {
+    const { service } = commands({
+      actions: [
+        {
+          id: approvedActionId,
+          status: "approved",
+          request: submissionRequest({ track: "beta" }),
+        },
+      ],
+    });
+
+    await expect(
+      service.createReleaseTrain(applicationId, createRequest(), "operator-1"),
+    ).rejects.toMatchObject({ code: "external_action_binding_mismatch" });
+  });
+
+  it("refuses to pin an approved action whose request is not a submission", async () => {
+    const { service } = commands({
+      actions: [
+        {
+          id: approvedActionId,
+          status: "approved",
+          request: { track: "internal" },
+        },
+      ],
+    });
+
+    await expect(
+      service.createReleaseTrain(applicationId, createRequest(), "operator-1"),
+    ).rejects.toMatchObject({ code: "external_action_binding_mismatch" });
   });
 
   it("scopes every read and write to the requested application", async () => {

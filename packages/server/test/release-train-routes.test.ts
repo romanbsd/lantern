@@ -43,7 +43,11 @@ function train(overrides: Partial<ReleaseTrain> = {}): ReleaseTrain {
       platform: "google_play",
       owner: { kind: "agent", id: "aso-release-manager" },
       gate: { evidenceId, decisionSha256: "c".repeat(64), maxAgeSeconds: 3600 },
-      externalActionId,
+      externalAction: {
+        actionId: externalActionId,
+        capability: "release.submit.google_play",
+        requestSha256: "d".repeat(64),
+      },
       rolloutStages: [
         { stageKey: "internal", track: "internal", rolloutPercentage: 5 },
         { stageKey: "production", track: "production", rolloutPercentage: 100 },
@@ -57,6 +61,7 @@ function train(overrides: Partial<ReleaseTrain> = {}): ReleaseTrain {
       ],
       rollback: {
         requiresApproval: true,
+        approvalCapability: "release.rollback.google_play",
         reconciledProviderStates: ["reconciled"],
       },
       observationMaxAgeSeconds: 600,
@@ -120,6 +125,7 @@ function createBody(overrides: Record<string, unknown> = {}) {
     ],
     rollback: {
       requiresApproval: true,
+      approvalCapability: "release.rollback.google_play",
       reconciledProviderStates: ["reconciled"],
     },
     observationMaxAgeSeconds: 600,
