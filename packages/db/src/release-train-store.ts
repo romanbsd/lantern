@@ -841,6 +841,11 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
       await lockReleaseTrainRequest(tx, input.applicationId, input.requestId);
+      // Observation IDs are unique for the application, but observations for
+      // different trains lock different rows. Holding the ID itself makes the
+      // duplicate check below exclusive, so a second command claiming an ID in
+      // use is refused as a conflict instead of failing the insert on the key.
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`release-train-observation:${input.applicationId}:${input.observation.observationId}`}, 0))`;
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`release-train:${input.applicationId}:${input.trainId}`}, 0))`;
       const replayed = await replayMutation(
         tx,

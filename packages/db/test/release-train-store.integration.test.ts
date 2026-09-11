@@ -1653,6 +1653,76 @@ if (!databaseUrl) {
     );
   });
 
+  it("holds the observation ID so two trains cannot claim it at once", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const first = await newTrain(`train-observation-id-${randomUUID()}`);
+    const second = await newTrain(`train-observation-id-${randomUUID()}`);
+    // Observation IDs are unique for the application, but observations for
+    // different trains lock different rows. Only a lock on the ID itself keeps
+    // a second command from passing the duplicate check and then failing the
+    // insert on the key, which is not a conflict the domain classifies.
+    const observationId = randomUUID();
+    const holder = postgres(databaseUrl, {
+      max: 1,
+      prepare: false,
+      connection: { search_path: `${schema},public` },
+    });
+    let locked!: () => void;
+    const acquired = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const holding = holder.begin(async (transaction) => {
+      await transaction`
+        SELECT pg_advisory_xact_lock(hashtextextended(${`release-train-observation:${applicationId}:${observationId}`}, 0))
+      `;
+      locked();
+      await held;
+    });
+    await acquired;
+    const claiming = (trainId: string) =>
+      store.recordObservation(
+        observationInput(trainId, {
+          observation: {
+            ...observationInput(trainId).observation,
+            observationId,
+          },
+        }),
+      );
+    try {
+      let settled = 0;
+      const contended = [first.train.id, second.train.id].map((trainId) =>
+        claiming(trainId)
+          .finally(() => {
+            settled += 1;
+          })
+          .then(
+            (result) => ({ ok: true as const, result }),
+            (error: unknown) => ({ ok: false as const, error }),
+          ),
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(settled).toBe(0);
+
+      release();
+      const outcomes = await Promise.all(contended);
+      expect(outcomes.filter((outcome) => outcome.ok)).toHaveLength(1);
+      const refusals = outcomes.flatMap((outcome) =>
+        outcome.ok ? [] : [outcome.error],
+      );
+      expect(refusals).toHaveLength(1);
+      expect(refusals[0]).toBeInstanceOf(ReleaseTrainConflictError);
+    } finally {
+      release();
+      await holding;
+      await holder.end({ timeout: 5 });
+    }
+  }, 15_000);
+
   it("rejects commands for a train in another application", async () => {
     const store = new PostgresReleaseTrainStore(sql);
     const created = await newTrain("train-scope-000001");

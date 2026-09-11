@@ -85,7 +85,9 @@ export class PostgresExternalActionStore {
     /**
      * Runs inside this transaction, before the row is written, so a caller's
      * precondition cannot be invalidated between its check and the insert
-     * committing. Throwing refuses the proposal.
+     * committing. Throwing refuses the proposal. A proposal that replays a
+     * committed row does not evaluate it: the row is the caller's result, and
+     * the precondition it was proposed under has already been consumed.
      */
     guard?: (transaction: Sql) => Promise<void>,
   ): Promise<ExternalAction> {
@@ -100,6 +102,14 @@ export class PostgresExternalActionStore {
     try {
       return await this.sql.begin(async (rawTransaction) => {
         const transaction = rawTransaction as unknown as Sql;
+        // Same-key proposals are serialized, so the lookup below reads what a
+        // racing proposal committed instead of missing an uncommitted row and
+        // then refusing the request the winner already recorded.
+        await transaction`
+          SELECT pg_advisory_xact_lock(hashtextextended(${`external-action:${action.applicationId}:${action.capability}:${action.idempotencyKey}`}, 0))
+        `;
+        const recorded = await this.readProposed(transaction, action);
+        if (recorded) return recorded;
         if (guard) await guard(transaction);
         const rows = await transaction<ExternalActionRow[]>`
         INSERT INTO external_actions (
@@ -126,24 +136,15 @@ export class PostgresExternalActionStore {
       `;
         let stored = rows[0];
         if (!stored) {
-          const existing = await transaction<ExternalActionRow[]>`
-          SELECT id, company_id, application_id, run_id, approval_id,
-                 action_type, risk_class, request, idempotency_key,
-                 request_sha256, status, created_at, trace_id, causation_id,
-                 correlation_id, provenance, created_by_kind, created_by_id,
-                 provider_reference
-            FROM external_actions
-           WHERE application_id = ${action.applicationId}
-             AND action_type = ${action.capability}
-             AND idempotency_key = ${action.idempotencyKey}
-        `;
-          stored = existing[0];
-          if (stored?.request_sha256 !== action.requestSha256) {
-            throw new ExternalActionConflictError(
-              "External-action idempotency key was reused for a different request",
+          // The key committed between the lookup and this insert: the insert
+          // wrote nothing and the row it collided with is the caller's result.
+          const winner = await this.readProposed(transaction, action);
+          if (!winner) {
+            throw new Error(
+              "External action conflicted on its idempotency key without a stored record",
             );
           }
-          return mapAction(stored);
+          return winner;
         }
 
         if (action.approvalId) {
@@ -217,6 +218,35 @@ export class PostgresExternalActionStore {
       }
       throw error;
     }
+  }
+
+  /**
+   * The row this proposal's key already committed, if any. A key reused for a
+   * different request is a conflict rather than a replay.
+   */
+  private async readProposed(
+    transaction: Sql,
+    action: ExternalAction,
+  ): Promise<ExternalAction | null> {
+    const rows = await transaction<ExternalActionRow[]>`
+      SELECT id, company_id, application_id, run_id, approval_id,
+             action_type, risk_class, request, idempotency_key,
+             request_sha256, status, created_at, trace_id, causation_id,
+             correlation_id, provenance, created_by_kind, created_by_id,
+             provider_reference
+        FROM external_actions
+       WHERE application_id = ${action.applicationId}
+         AND action_type = ${action.capability}
+         AND idempotency_key = ${action.idempotencyKey}
+    `;
+    const stored = rows[0];
+    if (!stored) return null;
+    if (stored.request_sha256 !== action.requestSha256) {
+      throw new ExternalActionConflictError(
+        "External-action idempotency key was reused for a different request",
+      );
+    }
+    return mapAction(stored);
   }
 
   async list(applicationId: string): Promise<readonly ExternalAction[]> {
