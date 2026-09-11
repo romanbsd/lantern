@@ -258,6 +258,7 @@ import {
   finalizeLifecycleDryRunDecision,
   isReleaseTrainApprovalStatus,
   isReleaseTrainDispatchedStatus,
+  isReleaseTrainGuardrailSampleTrusted,
   isReleaseTrainObservationFresh,
   RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
   RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
@@ -4078,10 +4079,20 @@ export class OperatorCommandService {
               : null,
           ),
           // The same observation carried the guardrail samples that cleared the
-          // pause, so each of them is re-checked too.
-          guardrailEvidenceGuards: releaseTrainGuardrailEvidenceGuards(
-            latest?.metrics ?? [],
-          ),
+          // pause, so each of them is re-checked too. Resuming is only allowed
+          // once every guarded metric was confirmed, so the samples the
+          // assessment did not leave unconfirmed are the ones it measured.
+          guardrailEvidenceGuards: latest
+            ? releaseTrainGuardrailEvidenceGuards(
+                latest.metrics.map((sample) => ({
+                  ...sample,
+                  evidenceTrusted:
+                    !latest.assessment.unconfirmedMetrics.includes(
+                      sample.metricKey,
+                    ),
+                })),
+              )
+            : [],
           recordTransition: true,
         });
       }
@@ -4199,11 +4210,12 @@ export class OperatorCommandService {
   }
 
   /**
-   * Records one captured guardrail metric. A guardrail is only confirmed by
-   * samples that cite an immutable record, so this is the sanctioned writer of
-   * that record: the capture is attributed to the method that observed it and
-   * is refused unless the train actually guards the metric and rolls out on the
-   * track. The number stays a claim the consumer treats as untrusted.
+   * Records one captured guardrail metric through the train's own capture
+   * command. The capture is attributed to the operator who reported it and to
+   * the method they name, and is refused unless the train actually guards the
+   * metric and rolls out on the track. A reported number stays a claim: it can
+   * report a breach and stop a rollout, but only a pinned tool measurement
+   * clears a guardrail, so this path never authorizes a stage advance.
    */
   async recordReleaseTrainGuardrailSample(
     rawApplicationId: string,
@@ -4221,25 +4233,6 @@ export class OperatorCommandService {
     if (!train) {
       throw new ReleaseTrainNotFoundError("Release train was not found");
     }
-    if (
-      !train.intent.guardrails.some(
-        (guardrail) => guardrail.metricKey === request.metricKey,
-      )
-    ) {
-      throw new ReleaseTrainPolicyError(
-        "guardrail_evidence_mismatch",
-        "Guardrail sample reports a metric this train does not guard",
-      );
-    }
-    if (
-      !train.intent.rolloutStages.some((stage) => stage.track === request.track)
-    ) {
-      throw new ReleaseTrainPolicyError(
-        "guardrail_evidence_mismatch",
-        "Guardrail sample reports a track this train does not roll out on",
-      );
-    }
-    const evidence = this.requireReleaseTrainEvidence();
     const evidenceId = deriveIdempotentEvidenceId(
       applicationId,
       RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
@@ -4258,20 +4251,6 @@ export class OperatorCommandService {
       untrusted: true,
     });
     const contentSha256 = canonicalSha256(content);
-    const existing = await evidence.get(applicationId, evidenceId);
-    if (existing) {
-      if (existing.contentSha256 !== contentSha256) {
-        throw new EvidenceIdempotencyConflictError(
-          `Guardrail sample ${evidenceId} already exists with different content`,
-        );
-      }
-      return RecordReleaseTrainGuardrailSampleResultSchema.parse({
-        evidenceId,
-        trainId,
-        metricKey: request.metricKey,
-        recorded: false,
-      });
-    }
     const companyId = await this.applications.companyId(applicationId);
     if (!companyId) throw missingApplication(applicationId);
     const now = new Date().toISOString();
@@ -4288,7 +4267,10 @@ export class OperatorCommandService {
       correlationId: null,
       provenance: [
         {
-          kind: "tool",
+          // A reported number is an observation by the operator who submitted
+          // it, not a tool measurement. Saying so is what keeps it from ever
+          // clearing the guardrail it describes.
+          kind: "human",
           source: request.captureMethod,
           observedAt: request.observedAt,
           contentSha256,
@@ -4299,35 +4281,49 @@ export class OperatorCommandService {
       observedAt: request.observedAt,
       content,
       contentSha256,
-      // A captured number is a measurement, not a fact: consumers require a
-      // citation either way, and any sample may pause a rollout.
+      // A reported number is a measurement claim, not a fact: consumers require
+      // a citation either way, and any sample may pause a rollout.
       confidence: 0.5,
       sensitivity: "internal",
-      artifactId: train.intent.artifactId,
+      // The release this sample describes lives in the content, which is where
+      // every reader resolves it. The record is not derived from a raw artifact,
+      // and the column is a foreign key to `raw_artifacts`, not to the release
+      // artifact the train pinned.
+      artifactId: null,
       expiresAt: null,
     });
-    const stored = await evidence.record(record);
-    await this.audit({
-      eventType: "release.train.guardrail_sample_recorded",
-      message: "Guardrail sample was recorded",
-      companyId,
+    // The store owns the write so the request-ID retry is serialized against
+    // the record it addresses: only the call that created the sample audits it.
+    const stored = await store.recordGuardrailSample({
       applicationId,
-      actor: { kind: "human", id: actorId },
-      metadata: {
-        requestId: request.requestId,
-        trainId,
-        evidenceId: stored.id,
-        metricKey: request.metricKey,
-        track: request.track,
-        versionCode: request.versionCode,
-        captureMethod: request.captureMethod,
-      },
+      trainId,
+      evidence: record,
+      metricKey: request.metricKey,
+      track: request.track,
     });
+    if (stored.recorded) {
+      await this.audit({
+        eventType: "release.train.guardrail_sample_recorded",
+        message: "Guardrail sample was recorded",
+        companyId,
+        applicationId,
+        actor: { kind: "human", id: actorId },
+        metadata: {
+          requestId: request.requestId,
+          trainId,
+          evidenceId: stored.evidence.id,
+          metricKey: request.metricKey,
+          track: request.track,
+          versionCode: request.versionCode,
+          captureMethod: request.captureMethod,
+        },
+      });
+    }
     return RecordReleaseTrainGuardrailSampleResultSchema.parse({
-      evidenceId: EvidenceIdSchema.parse(stored.id),
+      evidenceId: EvidenceIdSchema.parse(stored.evidence.id),
       trainId,
       metricKey: request.metricKey,
-      recorded: true,
+      recorded: stored.recorded,
     });
   }
 
@@ -4510,8 +4506,10 @@ export class OperatorCommandService {
           metricKey: sample.metricKey,
           value: sample.value,
           evidenceObservedAt: null,
-          // A claim resolves no citation, so there is nothing to re-read.
+          // A claim resolves no citation, so there is nothing to re-read and
+          // nothing a person asserted that could clear a guardrail.
           evidenceId: null,
+          evidenceTrusted: false,
         })),
       };
     }
@@ -4670,6 +4668,7 @@ export class OperatorCommandService {
       value: number;
       evidenceObservedAt: string | null;
       evidenceId: string | null;
+      evidenceTrusted: boolean;
     }[] = [];
     for (const sample of request.metrics) {
       if (sample.evidenceId === null) {
@@ -4678,6 +4677,7 @@ export class OperatorCommandService {
           value: sample.value,
           evidenceObservedAt: null,
           evidenceId: null,
+          evidenceTrusted: false,
         });
         continue;
       }
@@ -4691,7 +4691,7 @@ export class OperatorCommandService {
               record.content,
             )
           : null;
-      if (!content?.success) {
+      if (!record || !content?.success) {
         throw new ReleaseTrainPolicyError(
           "guardrail_evidence_missing",
           "Guardrail sample does not cite a recorded guardrail-sample observation",
@@ -4715,6 +4715,7 @@ export class OperatorCommandService {
         value: sample.value,
         evidenceObservedAt: content.data.observedAt,
         evidenceId: citedId,
+        evidenceTrusted: isReleaseTrainGuardrailSampleTrusted(record),
       });
     }
     return samples;
@@ -5009,10 +5010,17 @@ function releaseTrainProviderEvidenceGuard(
 
 /**
  * The guardrail samples a continued rollout rests on. Only samples that cited
- * an immutable record carry a guard; a caller claim has nothing to re-read.
+ * an immutable record carry a guard; a caller claim has nothing to re-read. The
+ * recorded trust travels with the guard so the store re-derives it from the
+ * record and refuses a transition that rested on a claim dressed as a
+ * measurement.
  */
 function releaseTrainGuardrailEvidenceGuards(
-  metrics: readonly { metricKey: string; evidenceId?: string | null }[],
+  metrics: readonly {
+    metricKey: string;
+    evidenceId?: string | null;
+    evidenceTrusted?: boolean;
+  }[],
 ): readonly ReleaseTrainGuardrailEvidenceGuard[] {
   const guards: ReleaseTrainGuardrailEvidenceGuard[] = [];
   for (const sample of metrics) {
@@ -5020,6 +5028,7 @@ function releaseTrainGuardrailEvidenceGuards(
       guards.push({
         metricKey: sample.metricKey,
         evidenceId: sample.evidenceId,
+        trusted: sample.evidenceTrusted === true,
       });
     }
   }
@@ -5044,6 +5053,8 @@ type ReleaseTrainObservationAttestation = {
     evidenceObservedAt: string | null;
     /** The record itself, so a transition can re-read what it cited. */
     evidenceId: string | null;
+    /** Whether that record is a pinned tool measurement, not a claim. */
+    evidenceTrusted: boolean;
   }[];
 };
 

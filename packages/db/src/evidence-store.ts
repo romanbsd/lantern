@@ -163,17 +163,7 @@ export class PostgresEvidenceStore {
   }
 
   async get(applicationId: string, id: string): Promise<Evidence | null> {
-    const rows = await this.sql<EvidenceRow[]>`
-      SELECT id, company_id, application_id, source, observed_at, content,
-             content_sha256, confidence, sensitivity, artifact_id, expires_at,
-             provenance, trace_id, causation_id, correlation_id,
-             created_by_kind, created_by_id, created_at
-      FROM evidence_records
-      WHERE application_id = ${applicationId}
-        AND id = ${id}
-        AND (expires_at IS NULL OR expires_at > clock_timestamp())
-    `;
-    return rows[0] ? mapEvidence(rows[0]) : null;
+    return readEvidenceInTransaction(this.sql, applicationId, id);
   }
 
   /**
@@ -222,6 +212,29 @@ export class PostgresEvidenceStore {
       );
     }
   }
+}
+
+/**
+ * Reads one unexpired record inside a caller's transaction, so a writer can
+ * check what it is about to insert against what is already committed without
+ * leaving the transaction that serialises it.
+ */
+export async function readEvidenceInTransaction(
+  transaction: Sql,
+  applicationId: string,
+  id: string,
+): Promise<Evidence | null> {
+  const rows = await transaction<EvidenceRow[]>`
+    SELECT id, company_id, application_id, source, observed_at, content,
+           content_sha256, confidence, sensitivity, artifact_id, expires_at,
+           provenance, trace_id, causation_id, correlation_id,
+           created_by_kind, created_by_id, created_at
+    FROM evidence_records
+    WHERE application_id = ${applicationId}
+      AND id = ${id}
+      AND (expires_at IS NULL OR expires_at > clock_timestamp())
+  `;
+  return rows[0] ? mapEvidence(rows[0]) : null;
 }
 
 export async function recordEvidenceInTransaction(

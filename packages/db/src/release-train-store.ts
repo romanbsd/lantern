@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Evidence } from "@lantern/company-model";
 import type { Sql } from "postgres";
 import {
   CreateReleaseTrainRequestSchema,
@@ -6,6 +7,7 @@ import {
   ReleaseCiProvenanceSchema,
   ReleaseTrainCommandResultSchema,
   ReleaseTrainDetailSchema,
+  ReleaseTrainGuardrailSampleEvidenceContentSchema,
   ReleaseTrainIntentSchema,
   ReleaseTrainObservationAssessmentSchema,
   ReleaseTrainObservationResultSchema,
@@ -32,10 +34,16 @@ import {
 import { canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
 import {
+  EvidenceIdempotencyConflictError,
+  readEvidenceInTransaction,
+  recordEvidenceInTransaction,
+} from "./evidence-store.js";
+import {
   DELIVERY_GATE_EVIDENCE_SOURCE,
   RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
   evaluateReleaseTrainEligibility,
   isReleaseTrainApprovalStatus,
+  isReleaseTrainGuardrailSampleTrusted,
 } from "@lantern/core";
 import { lockReleaseObjectEvidence } from "./release-object-locks.js";
 
@@ -187,11 +195,36 @@ export type ReleaseTrainArtifactBinding = {
 /**
  * A guardrail sample a continued rollout rests on. The store re-reads the
  * record in the write transaction and fails closed when a later sample of the
- * same metric — a breach included — superseded the citation.
+ * same metric — a breach included — superseded the citation. `trusted` records
+ * whether the decision treated the sample as a measurement; the store
+ * re-derives that from the record rather than believing the caller, so a claim
+ * can never be dressed up as the measurement that cleared a guardrail.
  */
 export type ReleaseTrainGuardrailEvidenceGuard = {
   metricKey: string;
   evidenceId: string;
+  trusted: boolean;
+};
+
+/**
+ * One captured guardrail sample to store. The record carries the sample's own
+ * identity: it is derived from the request ID, so a retried request addresses
+ * the same row instead of recording the metric twice.
+ */
+export type ReleaseTrainGuardrailSampleStoreInput = {
+  applicationId: string;
+  trainId: string;
+  evidence: Evidence;
+  /** Metric the sample reports; the train must actually guard it. */
+  metricKey: string;
+  /** Track the sample was captured on; the train must roll out on it. */
+  track: string;
+};
+
+export type ReleaseTrainGuardrailSampleStoreResult = {
+  evidence: Evidence;
+  /** False when this call replayed a sample an earlier call stored. */
+  recorded: boolean;
 };
 
 export type ReleaseTrainObservationStoreInput = {
@@ -289,6 +322,14 @@ export interface ReleaseTrainStore {
   recordObservation(
     input: ReleaseTrainObservationStoreInput,
   ): Promise<ReleaseTrainObservationResult>;
+  /**
+   * Stores one captured guardrail sample. The check-then-insert runs under the
+   * sample's own lock, so two identical retries cannot both report that they
+   * recorded it.
+   */
+  recordGuardrailSample(
+    input: ReleaseTrainGuardrailSampleStoreInput,
+  ): Promise<ReleaseTrainGuardrailSampleStoreResult>;
 }
 
 export class PostgresReleaseTrainStore implements ReleaseTrainStore {
@@ -895,6 +936,88 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
       return result;
     });
   }
+
+  async recordGuardrailSample(
+    input: ReleaseTrainGuardrailSampleStoreInput,
+  ): Promise<ReleaseTrainGuardrailSampleStoreResult> {
+    return this.sql.begin(async (rawTransaction) => {
+      const tx = rawTransaction as unknown as Sql;
+      // The record ID is derived from the request ID, so retries address the
+      // same row. The lock makes the check-then-insert exclusive: exactly one
+      // caller creates the sample and reports that it did, and the others
+      // replay it instead of duplicating the audit trail.
+      await tx`
+        SELECT pg_advisory_xact_lock(
+          hashtextextended(${`release-train-guardrail-sample:${input.applicationId}:${input.evidence.id}`}, 0)
+        )
+      `;
+      const train = await readReleaseTrain(
+        tx,
+        input.applicationId,
+        input.trainId,
+      );
+      if (!train) {
+        throw new ReleaseTrainNotFoundError("Release train was not found");
+      }
+      // Readers resolve a sample from the record's own content, so the identity
+      // validated here has to be the identity the record carries: a caller must
+      // not be able to file a record that reads as a different metric or track
+      // than the one this check cleared.
+      const content =
+        ReleaseTrainGuardrailSampleEvidenceContentSchema.safeParse(
+          input.evidence.content,
+        );
+      if (
+        !content.success ||
+        content.data.applicationId !== input.applicationId ||
+        content.data.metricKey !== input.metricKey ||
+        content.data.track !== input.track
+      ) {
+        throw new ReleaseTrainPolicyError(
+          "guardrail_evidence_mismatch",
+          "Guardrail sample content does not describe the sample it is filed as",
+        );
+      }
+      // A sample is only ever captured for a metric the train guards and on a
+      // track it rolls out on, read here so a sample cannot be filed against a
+      // train from the caller's description of it.
+      if (
+        !train.intent.guardrails.some(
+          (guardrail) => guardrail.metricKey === input.metricKey,
+        )
+      ) {
+        throw new ReleaseTrainPolicyError(
+          "guardrail_evidence_mismatch",
+          "Guardrail sample reports a metric this train does not guard",
+        );
+      }
+      if (
+        !train.intent.rolloutStages.some((stage) => stage.track === input.track)
+      ) {
+        throw new ReleaseTrainPolicyError(
+          "guardrail_evidence_mismatch",
+          "Guardrail sample reports a track this train does not roll out on",
+        );
+      }
+      const existing = await readEvidenceInTransaction(
+        tx,
+        input.applicationId,
+        input.evidence.id,
+      );
+      if (existing) {
+        if (existing.contentSha256 !== input.evidence.contentSha256) {
+          throw new EvidenceIdempotencyConflictError(
+            `Evidence ${input.evidence.id} already exists with different content`,
+          );
+        }
+        return { evidence: existing, recorded: false };
+      }
+      return {
+        evidence: await recordEvidenceInTransaction(tx, input.evidence),
+        recorded: true,
+      };
+    });
+  }
 }
 
 async function replayMutation(
@@ -1183,12 +1306,16 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
         track: string | null;
         version_code: string | null;
         metric_key: string | null;
+        created_by_kind: string;
+        provenance: Array<{ kind: string; revision?: string | null }>;
       }>
     >`
       SELECT id,
              content ->> 'track' AS track,
              content ->> 'versionCode' AS version_code,
-             content ->> 'metricKey' AS metric_key
+             content ->> 'metricKey' AS metric_key,
+             created_by_kind,
+             provenance
         FROM evidence_records
        WHERE application_id = ${applicationId}
          AND id = ${guard.evidenceId}
@@ -1201,6 +1328,18 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
       throw new ReleaseTrainPolicyError(
         "guardrail_evidence_missing",
         "Cited guardrail sample is not a sample of this train's release",
+      );
+    }
+    if (
+      guard.trusted &&
+      !isReleaseTrainGuardrailSampleTrusted({
+        createdBy: { kind: record.created_by_kind },
+        provenance: record.provenance,
+      })
+    ) {
+      throw new ReleaseTrainPolicyError(
+        "guardrail_evidence_unattested",
+        `Guardrail sample for ${guard.metricKey} is an operator claim, not a pinned tool measurement`,
       );
     }
     const release = {
