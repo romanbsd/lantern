@@ -169,6 +169,16 @@ export type ReleaseTrainProviderEvidenceGuard = {
   evidenceId: string;
 };
 
+/**
+ * The artifact revision the caller's approval was validated against. Creation
+ * pins the intent from a fresh read of the artifact row, so the store refuses
+ * to pin a revision that moved between that authorization and this write.
+ */
+export type ReleaseTrainArtifactBinding = {
+  revision: number;
+  sha256: string;
+};
+
 export type ReleaseTrainObservationStoreInput = {
   applicationId: string;
   trainId: string;
@@ -213,6 +223,12 @@ export interface ReleaseTrainStore {
     applicationId: string,
     request: CreateReleaseTrainRequest,
     actorId: string,
+    /**
+     * Artifact revision the approving action was validated against, or null
+     * when the caller could not read the artifact to validate one. A row that
+     * moved since must not be pinned as if it had been authorized.
+     */
+    artifactBinding: ReleaseTrainArtifactBinding | null,
   ): Promise<ReleaseTrainCommandResult>;
   /**
    * The create counterpart of `replayCommand`: an ambiguous retry of a
@@ -332,6 +348,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
     applicationId: string,
     rawRequest: CreateReleaseTrainRequest,
     actorId: string,
+    artifactBinding: ReleaseTrainArtifactBinding | null,
   ): Promise<ReleaseTrainCommandResult> {
     const request = CreateReleaseTrainRequestSchema.parse(rawRequest);
     const requestSha256 = canonicalSha256({ applicationId, ...request });
@@ -367,6 +384,22 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
         throw new ReleaseTrainNotFoundError(
           "Release artifact was not found in this application",
         );
+      }
+      // The approval authorizes one revision of this artifact. A re-verification
+      // that landed since would otherwise be pinned as if it were authorized.
+      if (artifactBinding !== null) {
+        if (artifact.revision !== artifactBinding.revision) {
+          throw new ReleaseTrainPolicyError(
+            "artifact_revision_changed",
+            "Release artifact revision changed after its approval was validated",
+          );
+        }
+        if (artifact.sha256 !== artifactBinding.sha256) {
+          throw new ReleaseTrainPolicyError(
+            "artifact_checksum_changed",
+            "Release artifact checksum changed after its approval was validated",
+          );
+        }
       }
       if (artifact.campaign_id !== request.campaignId) {
         throw new ReleaseTrainPolicyError(

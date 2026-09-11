@@ -302,6 +302,9 @@ if (!databaseUrl) {
     };
   }
 
+  /** The artifact revision the fixture's approving submission names. */
+  const artifactBinding = { revision: 2, sha256: artifactSha256 };
+
   async function newTrain(
     requestId: string,
   ): Promise<ReleaseTrainCommandResult> {
@@ -309,6 +312,7 @@ if (!databaseUrl) {
       applicationId,
       createRequest(requestId),
       "operator-1",
+      artifactBinding,
     );
   }
 
@@ -443,8 +447,18 @@ if (!databaseUrl) {
   it("replays a create with the same request ID and rejects a changed payload", async () => {
     const store = new PostgresReleaseTrainStore(sql);
     const request = createRequest("train-create-000002");
-    const first = await store.create(applicationId, request, "operator-1");
-    const replay = await store.create(applicationId, request, "operator-1");
+    const first = await store.create(
+      applicationId,
+      request,
+      "operator-1",
+      artifactBinding,
+    );
+    const replay = await store.create(
+      applicationId,
+      request,
+      "operator-1",
+      artifactBinding,
+    );
 
     expect(replay.replayed).toBe(true);
     expect(replay.train.id).toBe(first.train.id);
@@ -460,6 +474,7 @@ if (!databaseUrl) {
         applicationId,
         { ...request, observationMaxAgeSeconds: 601 },
         "operator-1",
+        artifactBinding,
       ),
     ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
   });
@@ -467,7 +482,12 @@ if (!databaseUrl) {
   it("reads a recorded create before revalidating moved state", async () => {
     const store = new PostgresReleaseTrainStore(sql);
     const request = createRequest("train-create-000010");
-    const first = await store.create(applicationId, request, "operator-1");
+    const first = await store.create(
+      applicationId,
+      request,
+      "operator-1",
+      artifactBinding,
+    );
     const requestSha256 = canonicalSha256({ applicationId, ...request });
 
     // The pinned artifact is superseded after the create committed, so any
@@ -510,7 +530,7 @@ if (!databaseUrl) {
         ),
       ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
       await expect(
-        store.create(applicationId, request, "operator-1"),
+        store.create(applicationId, request, "operator-1", artifactBinding),
       ).resolves.toMatchObject({
         replayed: true,
         train: { id: first.train.id },
@@ -531,6 +551,7 @@ if (!databaseUrl) {
         applicationId,
         createRequest("train-create-000003", foreignArtifactId),
         "operator-1",
+        artifactBinding,
       ),
     ).rejects.toBeInstanceOf(ReleaseTrainNotFoundError);
 
@@ -542,6 +563,7 @@ if (!databaseUrl) {
           campaignId: otherCampaignId,
         },
         "operator-1",
+        artifactBinding,
       ),
     ).rejects.toBeInstanceOf(ReleaseTrainPolicyError);
   });
@@ -705,6 +727,7 @@ if (!databaseUrl) {
           campaignId: otherCampaignId,
         },
         "operator-1",
+        artifactBinding,
       ),
     ).rejects.toMatchObject({ code: "external_action_missing" });
   });
@@ -1422,6 +1445,35 @@ if (!databaseUrl) {
         expect(last.stageIndex).toBe(detail.train.stageIndex);
       }
     }
+  });
+
+  it("refuses to pin an artifact revision that moved after the approval", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+
+    await expect(
+      store.create(
+        applicationId,
+        createRequest(`train-binding-${randomUUID()}`),
+        "operator-1",
+        { revision: 1, sha256: artifactSha256 },
+      ),
+    ).rejects.toMatchObject({ code: "artifact_revision_changed" });
+
+    await expect(
+      store.create(
+        applicationId,
+        createRequest(`train-binding-${randomUUID()}`),
+        "operator-1",
+        { revision: 2, sha256: "f".repeat(64) },
+      ),
+    ).rejects.toMatchObject({ code: "artifact_checksum_changed" });
+
+    // The revision the approval was validated against is the one pinned.
+    const created = await newTrain(`train-binding-${randomUUID()}`);
+    expect(created.train.intent).toMatchObject({
+      artifactRevision: 2,
+      artifactSha256,
+    });
   });
 
   /** One provider lifecycle record for the release the guards below cite. */
