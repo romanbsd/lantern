@@ -52,6 +52,17 @@ stateDiagram-v2
   attested provider state plus evidenced guardrails, and the percentage is
   intent. Binding a percentage change to its own approved action needs the
   staged-rollout adapter slice.
+- Rollback completion waits on a lifecycle collection this slice must not widen:
+  `finish_rollback` reconciles a post-transition observation, the only writer of
+  the reserved release-lifecycle record is the Google Play collector, and that
+  collector refuses a non-active application (`authorize()` in
+  `packages/agent-runtime/src/google-play-release-lifecycle.ts` and
+  `observeGooglePlayReleaseLifecycle` in the operator command service). The kill
+  switch enforced here stops only a transition into `rolling_out`, so a rollback
+  may be started and recorded while the application is paused and then wait.
+  Admitting a paused application to lifecycle collection is a lifecycle-slice
+  decision; this slice does not weaken the attested-evidence requirement for
+  `finish_rollback` to work around it.
 
 ## Tests and done
 
