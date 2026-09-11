@@ -2224,6 +2224,89 @@ if (!databaseUrl) {
     });
   });
 
+  it("keeps another train's guardrail sample from superseding this train's", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    // Two trains roll out the same release, so both capture samples of the same
+    // artifact, track, version, and metric.
+    const versionCode = 271;
+    const lifecycleId = "cd111111-1111-4111-8111-111111111111";
+    await recordReleaseLifecycle(
+      lifecycleId,
+      "published",
+      secondsAgo(200),
+      artifactId,
+      versionCode,
+    );
+    const first = await newTrain(`train-guard-owner-first-${randomUUID()}`);
+    const second = await newTrain(`train-guard-owner-second-${randomUUID()}`);
+    const ownSample = "cd222222-2222-4222-8222-222222222222";
+    const otherSample = "cd333333-3333-4333-8333-333333333333";
+    await recordGuardrailSample(
+      first.train.id,
+      ownSample,
+      0.999,
+      secondsAgo(500),
+      versionCode,
+    );
+    // The second train's sample is the newest of the release, but it reports
+    // that train's rollout and is the only sample a citation of it may name.
+    await recordGuardrailSample(
+      second.train.id,
+      otherSample,
+      0.9,
+      secondsAgo(300),
+      versionCode,
+    );
+    for (const created of [first, second]) {
+      await store.applyCommand(commandInput(created.train.id));
+      await store.applyCommand(
+        commandInput(created.train.id, {
+          expectedRevision: 2,
+          operation: "start_rollout",
+          toState: "rolling_out",
+        }),
+      );
+    }
+
+    const advanced = await store.recordObservation(
+      observationInput(first.train.id, {
+        expectedRevision: 3,
+        stageIndex: 1,
+        transition: true,
+        providerEvidenceGuard: lifecycleGuard(lifecycleId),
+        guardrailEvidenceGuards: [
+          { metricKey: "crash_free_rate", evidenceId: ownSample },
+        ],
+        observation: {
+          ...observationInput(first.train.id).observation,
+          assessment: assessment(),
+        },
+      }),
+    );
+    expect(advanced.train).toMatchObject({ stageIndex: 1, revision: 4 });
+
+    // The other train's sample is not this train's to cite.
+    await expect(
+      store.recordObservation(
+        observationInput(second.train.id, {
+          expectedRevision: 3,
+          stageIndex: 1,
+          transition: true,
+          providerEvidenceGuard: lifecycleGuard(lifecycleId),
+          guardrailEvidenceGuards: [
+            { metricKey: "crash_free_rate", evidenceId: ownSample },
+          ],
+          observation: {
+            ...observationInput(second.train.id).observation,
+            assessment: assessment(),
+          },
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_missing" });
+    const refused = await store.detail(applicationId, second.train.id);
+    expect(refused?.train).toMatchObject({ stageIndex: 0, revision: 3 });
+  });
+
   it("refuses a stage advance on a guardrail sample older than the train allows", async () => {
     const store = new PostgresReleaseTrainStore(sql);
     // Recorded at a release identity of their own: the guards below resolve the

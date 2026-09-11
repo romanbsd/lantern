@@ -4379,17 +4379,6 @@ export class OperatorCommandService {
       throw new ReleaseTrainNotFoundError("Release train was not found");
     }
     const train = detail.train;
-    // Every branch below decides from this snapshot, so the write is bound to
-    // the revision the snapshot carries rather than to the precondition the
-    // caller supplied. A caller that names a revision this read did not observe
-    // is a conflict even when the store's own comparison would have accepted
-    // it, which keeps a decision computed from an older state from being
-    // committed against a newer one.
-    if (command.expectedRevision !== train.revision) {
-      throw new ReleaseTrainConflictError(
-        "Release train revision changed since it was read",
-      );
-    }
     const now = new Date().toISOString();
     let result: ReleaseTrainCommandResult;
     let rollbackApproval: ReleaseTrainRollbackApproval | null = null;
@@ -4404,6 +4393,18 @@ export class OperatorCommandService {
             transition.requestId === command.requestId,
         )?.rollbackApproval ?? null;
     } else {
+      // The decision below is derived from this snapshot, so the write is bound
+      // to the revision the snapshot carries rather than to the precondition
+      // the caller supplied. A caller that names a revision this read did not
+      // observe is a conflict even when the store's own comparison would have
+      // accepted it, which keeps a decision computed from an older state from
+      // being committed against a newer one. A retry is answered above from the
+      // ledger, because the command it retries is what last moved the train.
+      if (command.expectedRevision !== train.revision) {
+        throw new ReleaseTrainConflictError(
+          "Release train revision changed since it was read",
+        );
+      }
       if (!releaseTrainActionAllowed(train.state, command.action)) {
         throw new ReleaseTrainPolicyError(
           "transition_illegal",

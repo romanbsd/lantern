@@ -450,6 +450,57 @@ if (!databaseUrl) {
     });
   });
 
+  it("replays a committed command from the revision the retry names", async () => {
+    const trainId = await pausedTrain("rollback-authorization-retry-1");
+    const minted = await commands.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      { requestId: "rollback-authorization-retry-request-1" },
+      "operator-1",
+    );
+    await commands.resolveExternalAction(
+      applicationId,
+      minted.actionId,
+      { status: "approved", reason: "Rollback authorized" },
+      "approver-1",
+    );
+    const request = {
+      requestId: "rollback-command-retry-1",
+      expectedRevision: 2,
+      action: "start_rollback",
+      reason: "Crash-free rate breached",
+      externalActionId: minted.actionId,
+    } as const;
+
+    const first = await commands.commandReleaseTrain(
+      applicationId,
+      trainId,
+      request,
+      "operator-1",
+    );
+    expect(first.replayed).toBe(false);
+    expect(first.train).toMatchObject({ state: "rolling_back", revision: 3 });
+
+    // The command being retried is the one that moved the train past the
+    // revision the retry names, so the ledger has to answer before the
+    // revision is compared.
+    const retry = await commands.commandReleaseTrain(
+      applicationId,
+      trainId,
+      request,
+      "operator-1",
+    );
+    expect(retry.replayed).toBe(true);
+    expect(retry.train).toEqual(first.train);
+
+    const transitions = await sql<{ count: string }[]>`
+      SELECT count(*)::text AS count FROM release_train_transitions
+       WHERE application_id = ${applicationId} AND train_id = ${trainId}
+         AND action = 'start_rollback'
+    `;
+    expect(transitions[0]?.count).toBe("1");
+  });
+
   it("binds a rollback decision to the revision the service read", async () => {
     const trainId = await pausedTrain("rollback-authorization-binding-1");
     const minted = await commands.requestReleaseTrainRollbackAuthorization(
