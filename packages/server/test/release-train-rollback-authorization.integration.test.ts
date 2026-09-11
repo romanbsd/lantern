@@ -1,0 +1,379 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  PostgresApplicationStore,
+  PostgresExternalActionStore,
+  PostgresReleaseTrainStore,
+} from "@lantern/db";
+import { canonicalSha256 } from "@lantern/core";
+import { OperatorCommandService } from "../src/operator-command-service.js";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+if (!databaseUrl) {
+  describe.skip("release train rollback authorization PostgreSQL", () => {
+    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+  });
+} else {
+  const schema = `lantern_release_rollback_${randomBytes(6).toString("hex")}`;
+  const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const companyId = "fccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const applicationId = "85555555-5555-4555-8555-555555555555";
+  const campaignId = "95555555-5555-4555-8555-555555555556";
+  const artifactId = "97777777-7777-4777-8777-777777777778";
+  const artifactEvidenceId = "a4444444-4444-4444-8444-444444444445";
+  const submissionActionId = "a6666666-6666-4666-8666-666666666667";
+  const artifactSha256 = "2".repeat(64);
+  const submissionRequestSha256 = "7".repeat(64);
+  let sql: ReturnType<typeof postgres>;
+  let commands: OperatorCommandService;
+  let trains: PostgresReleaseTrainStore;
+
+  function createRequest(
+    requestId: string,
+    requiresApproval = true,
+  ): Parameters<PostgresReleaseTrainStore["create"]>[1] {
+    return {
+      requestId,
+      campaignId,
+      artifactId,
+      owner: { kind: "agent", id: "aso-release-manager" },
+      gate: {
+        evidenceId: artifactEvidenceId,
+        decisionSha256: "8".repeat(64),
+        maxAgeSeconds: 3600,
+      },
+      externalActionId: submissionActionId,
+      rolloutStages: [
+        { stageKey: "internal", track: "internal", rolloutPercentage: 5 },
+        { stageKey: "beta", track: "beta", rolloutPercentage: 25 },
+        { stageKey: "production", track: "production", rolloutPercentage: 100 },
+      ],
+      guardrails: [
+        {
+          metricKey: "crash_free_rate",
+          comparison: "at_least",
+          threshold: 0.995,
+        },
+      ],
+      rollback: {
+        requiresApproval,
+        approvalCapability: requiresApproval
+          ? "release.rollback.google_play"
+          : null,
+        reconciledProviderStates: ["not_applied"],
+      },
+      observationMaxAgeSeconds: 600,
+    };
+  }
+
+  /**
+   * Creates a train and parks it where a rollback is legal. The rollout walk
+   * itself belongs to the store suite; this one only needs a paused train.
+   */
+  async function pausedTrain(
+    requestId: string,
+    requiresApproval = true,
+  ): Promise<string> {
+    const created = await trains.create(
+      applicationId,
+      createRequest(requestId, requiresApproval),
+      "operator-1",
+      { revision: 2, sha256: artifactSha256 },
+    );
+    await sql`
+      UPDATE release_trains
+         SET state = 'paused', pause_reason = 'guardrail_breach',
+             stage_index = 2, revision = 2, updated_at = now()
+       WHERE application_id = ${applicationId} AND id = ${created.train.id}
+    `;
+    return created.train.id;
+  }
+
+  beforeAll(async () => {
+    const setup = postgres(databaseUrl, { max: 1, prepare: false });
+    await setup.unsafe(`CREATE SCHEMA ${quote(schema)}`);
+    await setup.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    const source = readdirSync(new URL("../../db/migrations/", import.meta.url))
+      .filter((name) => /^\d+.*\.sql$/.test(name))
+      .sort()
+      .map((name) =>
+        readFileSync(
+          new URL(`../../db/migrations/${name}`, import.meta.url),
+          "utf8",
+        ),
+      )
+      .join("\n");
+    await setup.unsafe(source);
+    await setup`
+      INSERT INTO companies (id, slug, name, status)
+      VALUES (${companyId}, 'rollback-company', 'Rollback Company', 'active')
+    `;
+    await setup`
+      INSERT INTO applications
+        (id, company_id, slug, name, status, default_monthly_budget_micros)
+      VALUES
+        (${applicationId}, ${companyId}, 'rollback-app', 'Rollback App', 'active', 1000000)
+    `;
+    await setup`
+      INSERT INTO application_controls
+        (application_id, external_actions_enabled, publishing_enabled)
+      VALUES (${applicationId}, true, true)
+    `;
+    await setup`
+      INSERT INTO application_configurations (application_id, configuration)
+      VALUES (${applicationId}, ${setup.json({ productSummary: "Rollback app" })})
+    `;
+    await setup`
+      INSERT INTO campaigns (application_id, id, name, status, brief, created_by)
+      VALUES (${applicationId}, ${campaignId}, '2.5 launch', 'active',
+        ${setup.json({
+          objective: "Ship safely",
+          audience: "Growers",
+          message: "Reliable release",
+          offer: null,
+          constraints: [],
+        })}, 'operator-1')
+    `;
+    await setup`
+      INSERT INTO evidence_records
+        (application_id, id, company_id, source, observed_at, content,
+         content_sha256, confidence, sensitivity, trace_id, created_by_kind,
+         created_by_id)
+      VALUES
+        (${applicationId}, ${artifactEvidenceId}, ${companyId}, 'ci',
+         '2026-09-09T00:00:00.000Z',
+         ${setup.json({ kind: "release_artifact_attestation" })},
+         ${"3".repeat(64)}, 1, 'internal', ${randomUUID()}, 'service', 'ci')
+    `;
+    await setup`
+      INSERT INTO release_artifacts
+        (application_id, id, campaign_id, platform, kind, version_name,
+         build_number, download_url, sha256, byte_size, ci_provenance, status,
+         revision, artifact_evidence_id, test_evidence_ids, observed_sha256,
+         observed_byte_size, verified_at, verified_by, request_id,
+         request_sha256, created_by)
+      VALUES
+        (${applicationId}, ${artifactId}, ${campaignId}, 'google_play', 'aab',
+         '2.5.0', '250', 'https://ci.example/artifacts/2.5.0.aab',
+         ${artifactSha256}, 1024,
+         ${setup.json({
+           provider: "github-actions",
+           repository: "roman/spore",
+           workflow: "release",
+           runId: "250",
+           runUrl: "https://github.com/roman/spore/actions/runs/250",
+           commitSha: "abcdef1234567890abcdef1234567890abcdef12",
+           ref: "refs/tags/v2.5.0",
+         })},
+         'verified', 2, ${artifactEvidenceId},
+         ARRAY[${artifactEvidenceId}]::uuid[], ${artifactSha256}, 1024, now(),
+         'operator-1', 'artifact-2.5.0', ${"4".repeat(64)}, 'operator-1')
+    `;
+    await setup`
+      INSERT INTO external_actions
+        (application_id, id, company_id, action_type, idempotency_key, request,
+         request_sha256, status, trace_id)
+      VALUES
+        (${applicationId}, ${submissionActionId}, ${companyId},
+         'release.submit.google_play', 'release-submission-2.5.0',
+         ${setup.json({ track: "internal" })}, ${submissionRequestSha256},
+         'approved', ${randomUUID()})
+    `;
+    await setup.end({ timeout: 5 });
+    sql = postgres(databaseUrl, {
+      max: 4,
+      prepare: false,
+      connection: { search_path: `${schema},public` },
+    });
+
+    trains = new PostgresReleaseTrainStore(sql);
+    const evidence = new PostgresExternalActionStore(sql);
+    const noop = { list: async () => [] };
+    commands = new OperatorCommandService(
+      new PostgresApplicationStore(sql),
+      noop as never,
+      evidence,
+      async () => undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      // Lifecycle delivery and release-train evidence are not this suite's
+      // dependencies; the release-train store is.
+      undefined,
+      trains,
+      undefined,
+    );
+  });
+
+  afterAll(async () => {
+    await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
+    await sql.end({ timeout: 5 });
+  });
+
+  it("mints one pending approval per request ID against the real store", async () => {
+    const trainId = await pausedTrain("rollback-authorization-create-1");
+    const requestId = "rollback-authorization-request-1";
+
+    const minted = await commands.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      { requestId },
+      "operator-1",
+    );
+
+    expect(minted.authorization).toEqual({
+      trainId,
+      campaignId,
+      artifactId,
+      artifactSha256,
+      stageKey: "production",
+    });
+    const rows = await sql<
+      {
+        action_type: string;
+        status: string;
+        risk_class: number;
+        idempotency_key: string;
+        request_sha256: string;
+        approval_id: string | null;
+      }[]
+    >`
+      SELECT action_type, status, risk_class, idempotency_key, request_sha256,
+             approval_id
+        FROM external_actions
+       WHERE application_id = ${applicationId} AND id = ${minted.actionId}
+    `;
+    expect(rows[0]).toMatchObject({
+      action_type: "release.rollback.google_play",
+      status: "pending_approval",
+      risk_class: 3,
+      idempotency_key: `release-train-rollback:${trainId}:${requestId}`,
+      request_sha256: canonicalSha256(minted.authorization),
+      approval_id: minted.approvalId,
+    });
+    const approvals = await sql<{ status: string }[]>`
+      SELECT status FROM external_action_approvals
+       WHERE application_id = ${applicationId} AND id = ${minted.approvalId}
+    `;
+    expect(approvals.map((row) => row.status)).toEqual(["pending"]);
+
+    // The same logical request must not mint a second approval, and the
+    // provider-side row count is what proves it.
+    const retried = await commands.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      { requestId },
+      "operator-1",
+    );
+    expect(retried.actionId).toBe(minted.actionId);
+    const keyed = await sql<{ count: string }[]>`
+      SELECT count(*)::text AS count FROM external_actions
+       WHERE application_id = ${applicationId}
+         AND action_type = 'release.rollback.google_play'
+         AND idempotency_key = ${`release-train-rollback:${trainId}:${requestId}`}
+    `;
+    expect(keyed[0]?.count).toBe("1");
+  });
+
+  it("refuses to mint for a train whose rollback is not gated", async () => {
+    const trainId = await pausedTrain("rollback-authorization-create-2", false);
+
+    await expect(
+      commands.requestReleaseTrainRollbackAuthorization(
+        applicationId,
+        trainId,
+        { requestId: "rollback-authorization-request-2" },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_not_required" });
+    const rows = await sql<{ count: string }[]>`
+      SELECT count(*)::text AS count FROM external_actions
+       WHERE application_id = ${applicationId}
+         AND action_type = 'release.rollback.google_play'
+         AND idempotency_key LIKE ${`release-train-rollback:${trainId}:%`}
+    `;
+    expect(rows[0]?.count).toBe("0");
+  });
+
+  it("records the resolved approval as the rollback's lineage", async () => {
+    const trainId = await pausedTrain("rollback-authorization-create-3");
+    const minted = await commands.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      { requestId: "rollback-authorization-request-3" },
+      "operator-1",
+    );
+
+    // An unresolved approval authorizes nothing, so the transition fails
+    // before any state change is written.
+    await expect(
+      commands.commandReleaseTrain(
+        applicationId,
+        trainId,
+        {
+          requestId: "rollback-command-unapproved",
+          expectedRevision: 2,
+          action: "start_rollback",
+          reason: "Crash-free rate breached",
+          externalActionId: minted.actionId,
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_not_approved" });
+
+    await commands.resolveExternalAction(
+      applicationId,
+      minted.actionId,
+      { status: "approved", reason: "Rollback authorized" },
+      "approver-1",
+    );
+    const result = await commands.commandReleaseTrain(
+      applicationId,
+      trainId,
+      {
+        requestId: "rollback-command-approved",
+        expectedRevision: 2,
+        action: "start_rollback",
+        reason: "Crash-free rate breached",
+        externalActionId: minted.actionId,
+      },
+      "operator-1",
+    );
+
+    expect(result.train.state).toBe("rolling_back");
+    const transitions = await sql<
+      { rollback_approval: unknown; to_state: string }[]
+    >`
+      SELECT rollback_approval, to_state
+        FROM release_train_transitions
+       WHERE application_id = ${applicationId} AND train_id = ${trainId}
+         AND action = 'start_rollback'
+    `;
+    expect(transitions).toHaveLength(1);
+    expect(transitions[0]?.to_state).toBe("rolling_back");
+    expect(transitions[0]?.rollback_approval).toEqual({
+      actionId: minted.actionId,
+      capability: "release.rollback.google_play",
+      requestSha256: minted.requestSha256,
+      authorization: minted.authorization,
+    });
+  });
+}
