@@ -4205,14 +4205,23 @@ export class OperatorCommandService {
       trainId,
       request.requestId,
     );
+    // The authorization that committed is the one the stored action carries;
+    // a caller cannot be handed a different one under the same action ID.
+    const requireRecordedAuthorization = (candidate: ExternalAction) => {
+      const authorization = ReleaseTrainRollbackAuthorizationSchema.safeParse(
+        candidate.request,
+      );
+      if (!authorization.success) {
+        throw new Error("Recorded rollback authorization is not readable");
+      }
+      return authorization.data;
+    };
     const recorded = (await this.externalActions.list(applicationId)).find(
       (action) => action.idempotencyKey === idempotencyKey,
     );
     if (recorded) {
-      const authorization = ReleaseTrainRollbackAuthorizationSchema.safeParse(
-        recorded.request,
-      );
-      if (!authorization.success || !recorded.approvalId) {
+      const authorization = requireRecordedAuthorization(recorded);
+      if (!recorded.approvalId) {
         throw new Error("Recorded rollback authorization is not readable");
       }
       await this.audit({
@@ -4227,7 +4236,7 @@ export class OperatorCommandService {
           actionId: recorded.id,
           approvalId: recorded.approvalId,
           capability: recorded.capability,
-          stageKey: authorization.data.stageKey,
+          stageKey: authorization.stageKey,
           requestSha256: recorded.requestSha256,
           replayed: true,
         },
@@ -4237,7 +4246,7 @@ export class OperatorCommandService {
         approvalId: recorded.approvalId,
         capability: recorded.capability,
         requestSha256: recorded.requestSha256,
-        authorization: authorization.data,
+        authorization,
         replayed: true,
       };
     }
@@ -4264,6 +4273,15 @@ export class OperatorCommandService {
         "Rollback is gated but declares no approval capability",
       );
     }
+    // The approval authorizes the transition out of a pause, so it is minted
+    // only while the train is paused: an approval granted with no rollback
+    // pending would stay live until some later pause consumed it.
+    if (train.state !== "paused") {
+      throw new ReleaseTrainPolicyError(
+        "rollback_approval_not_pending",
+        "Rollback authorization can only be requested for a paused train",
+      );
+    }
     // The approval binds the stage being reverted, so it is only mintable while
     // the train still points at a declared stage.
     const stageKey = train.intent.rolloutStages[train.stageIndex]?.stageKey;
@@ -4281,6 +4299,7 @@ export class OperatorCommandService {
       artifactId: train.intent.artifactId,
       artifactSha256: train.intent.artifactSha256,
       stageKey,
+      trainRevision: train.revision,
     });
     const requestSha256 = canonicalSha256(authorization);
     const observedAt = new Date().toISOString();
@@ -4319,8 +4338,10 @@ export class OperatorCommandService {
     }
     // A racing request can win the insert after this one's lookup missed it.
     // The store then hands back that winner's row, so this mint — and its
-    // audit — is the replay it actually was.
+    // audit — is the replay it actually was, and the winner's authorization is
+    // the one that committed.
     const replayed = stored.id !== action.id;
+    const committed = requireRecordedAuthorization(stored);
     await this.audit({
       eventType: "release.train.rollback_authorization_requested",
       message: "Release train rollback authorization requested",
@@ -4333,7 +4354,7 @@ export class OperatorCommandService {
         actionId: stored.id,
         approvalId: stored.approvalId,
         capability: stored.capability,
-        stageKey,
+        stageKey: committed.stageKey,
         requestSha256: stored.requestSha256,
         replayed,
       },
@@ -4343,7 +4364,7 @@ export class OperatorCommandService {
       approvalId: stored.approvalId,
       capability: stored.capability,
       requestSha256: stored.requestSha256,
-      authorization,
+      authorization: committed,
       replayed,
     };
   }
@@ -5366,7 +5387,8 @@ export class OperatorCommandService {
       authorization.data.campaignId !== train.intent.campaignId ||
       authorization.data.artifactId !== train.intent.artifactId ||
       authorization.data.artifactSha256 !== train.intent.artifactSha256 ||
-      authorization.data.stageKey !== stageKey
+      authorization.data.stageKey !== stageKey ||
+      authorization.data.trainRevision !== train.revision
     ) {
       throw bindingMismatch();
     }

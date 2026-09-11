@@ -101,6 +101,23 @@ if (!databaseUrl) {
     return created.train.id;
   }
 
+  /** Creates a train parked mid-rollout, where no pause is pending. */
+  async function rollingOutTrain(requestId: string): Promise<string> {
+    const created = await trains.create(
+      applicationId,
+      createRequest(requestId),
+      "operator-1",
+      { revision: 2, sha256: artifactSha256 },
+    );
+    await sql`
+      UPDATE release_trains
+         SET state = 'rolling_out', stage_index = 1, revision = 2,
+             updated_at = now()
+       WHERE application_id = ${applicationId} AND id = ${created.train.id}
+    `;
+    return created.train.id;
+  }
+
   /** Wires the service under test to a release-train store. */
   function buildCommands(
     releaseTrains: PostgresReleaseTrainStore,
@@ -281,6 +298,7 @@ if (!databaseUrl) {
       artifactId,
       artifactSha256,
       stageKey: "production",
+      trainRevision: 2,
     });
     const rows = await sql<
       {
@@ -347,6 +365,69 @@ if (!databaseUrl) {
          AND idempotency_key LIKE ${`release-train-rollback:${trainId}:%`}
     `;
     expect(rows[0]?.count).toBe("0");
+  });
+
+  it("refuses to mint while the train has no pause to revert", async () => {
+    const trainId = await rollingOutTrain("rollback-authorization-create-7");
+
+    // An approval is the authorization to leave a pause, so minting one for a
+    // rolling train would leave it live until some later pause consumed it.
+    await expect(
+      commands.requestReleaseTrainRollbackAuthorization(
+        applicationId,
+        trainId,
+        { requestId: "rollback-authorization-request-7" },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_not_pending" });
+    const rows = await sql<{ count: string }[]>`
+      SELECT count(*)::text AS count FROM external_actions
+       WHERE application_id = ${applicationId}
+         AND action_type = 'release.rollback.google_play'
+         AND idempotency_key LIKE ${`release-train-rollback:${trainId}:%`}
+    `;
+    expect(rows[0]?.count).toBe("0");
+  });
+
+  it("refuses a rollback approval minted for an earlier pause", async () => {
+    const trainId = await pausedTrain("rollback-authorization-create-8");
+    const minted = await commands.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      { requestId: "rollback-authorization-request-8" },
+      "operator-1",
+    );
+    await commands.resolveExternalAction(
+      applicationId,
+      minted.actionId,
+      { status: "approved", reason: "Rollback authorized" },
+      "approver-1",
+    );
+
+    // The pause the approval was minted for was resumed, so the train stands on
+    // a later revision: the same approval must not authorize it.
+    await sql`
+      UPDATE release_trains SET revision = 5, updated_at = now()
+       WHERE application_id = ${applicationId} AND id = ${trainId}
+    `;
+
+    await expect(
+      commands.commandReleaseTrain(
+        applicationId,
+        trainId,
+        {
+          requestId: "rollback-command-later-pause-1",
+          expectedRevision: 5,
+          action: "start_rollback",
+          reason: "Crash-free rate breached",
+          externalActionId: minted.actionId,
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_binding_mismatch" });
+
+    const after = await trains.get(applicationId, trainId);
+    expect(after).toMatchObject({ state: "paused", revision: 5 });
   });
 
   it("replays the minted approval after the train moved to another stage", async () => {

@@ -909,7 +909,10 @@ if (!databaseUrl) {
     ).toEqual([true, false]);
   });
 
-  function rollbackApproval(trainId: string): ReleaseTrainRollbackApproval {
+  function rollbackApproval(
+    trainId: string,
+    trainRevision: number,
+  ): ReleaseTrainRollbackApproval {
     return {
       actionId: rollbackActionId,
       capability: "release.rollback.google_play",
@@ -920,6 +923,7 @@ if (!databaseUrl) {
         artifactId,
         artifactSha256,
         stageKey: "internal",
+        trainRevision,
       },
     };
   }
@@ -928,7 +932,7 @@ if (!databaseUrl) {
     const store = new PostgresReleaseTrainStore(sql);
     const created = await newTrain("train-rollback-approval-000001");
     const trainId = created.train.id;
-    const approval = rollbackApproval(trainId);
+    const approval = rollbackApproval(trainId, 4);
 
     await store.applyCommand(commandInput(trainId));
     await store.applyCommand(
@@ -1016,7 +1020,7 @@ if (!databaseUrl) {
             operation: "start_rollback",
             toState: "rolling_back",
             reason: "Breach",
-            rollbackApproval: rollbackApproval(trainId),
+            rollbackApproval: rollbackApproval(trainId, 4),
           }),
         ),
       ).rejects.toMatchObject({ code: "rollback_approval_not_approved" });
@@ -1052,6 +1056,47 @@ if (!databaseUrl) {
         )
       `,
     ).rejects.toThrow(/release_train_transitions_rollback_approval_check/);
+  });
+
+  it("rejects a rollback approval minted for the pause a resume already left", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-stale-pause-approval-000001");
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 3,
+        operation: "pause",
+        toState: "paused",
+        reason: "Operator decision",
+        pauseReason: "operator_request",
+      }),
+    );
+
+    // The service read this approval while the train was paused at revision 3;
+    // the pause was resumed and re-entered, so revision 4 is a later pause.
+    await expect(
+      store.applyCommand(
+        commandInput(trainId, {
+          expectedRevision: 4,
+          operation: "start_rollback",
+          toState: "rolling_back",
+          reason: "Breach",
+          rollbackApproval: rollbackApproval(trainId, 3),
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "rollback_approval_binding_mismatch" });
+
+    const detail = await store.detail(applicationId, trainId);
+    expect(detail?.train).toMatchObject({ state: "paused", revision: 4 });
+    expect(detail?.transitions).toHaveLength(3);
   });
 
   it("refuses to enter a rollout once the kill switch is engaged", async () => {
@@ -1973,6 +2018,49 @@ if (!databaseUrl) {
     });
   });
 
+  it("refuses a stage advance citing one of two records sharing an observation time", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    // A poll and a rejection reported for the same instant. The IDs are
+    // arbitrary, so neither record can be ordered after the other and the
+    // citation must not pick whichever sorts first.
+    const rejectedId = "ce111111-1111-4111-8111-111111111111";
+    const publishedId = "ce999999-9999-4999-8999-999999999999";
+    const observedAt = secondsAgo(300);
+    await recordReleaseLifecycle(publishedId, "published", observedAt);
+    await recordReleaseLifecycle(rejectedId, "rejected", observedAt);
+
+    const created = await newTrain(`train-guard-tied-provider-${randomUUID()}`);
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    await expect(
+      store.recordObservation(
+        observationInput(trainId, {
+          expectedRevision: 3,
+          stageIndex: 1,
+          transition: true,
+          providerEvidenceGuard: lifecycleGuard(publishedId),
+          guardrailEvidenceGuards: [],
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "provider_evidence_ambiguous" });
+
+    const refused = await store.detail(applicationId, trainId);
+    expect(refused?.train).toMatchObject({
+      state: "rolling_out",
+      revision: 3,
+      stageIndex: 0,
+    });
+    expect(refused?.observations).toEqual([]);
+  });
+
   it("refuses a stage advance on a provider record older than the train allows", async () => {
     const store = new PostgresReleaseTrainStore(sql);
     const agedId = "cb666666-6666-4666-8666-666666666666";
@@ -2222,6 +2310,53 @@ if (!databaseUrl) {
       revision: 4,
       stageIndex: 1,
     });
+  });
+
+  it("refuses a stage advance citing one of two samples sharing an observation time", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const lifecycleId = "c6666666-6666-4666-8666-666666666668";
+    await recordReleaseLifecycle(lifecycleId, "published", secondsAgo(200));
+    // A breach and a healthy reading reported for the same instant, so neither
+    // can be shown to be the newer sample of the metric.
+    const breachingSample = "cf111111-1111-4111-8111-111111111111";
+    const healthySample = "cf999999-9999-4999-8999-999999999999";
+    const observedAt = secondsAgo(300);
+
+    const created = await newTrain(`train-guard-tied-sample-${randomUUID()}`);
+    const trainId = created.train.id;
+    await recordGuardrailSample(trainId, healthySample, 0.999, observedAt);
+    await recordGuardrailSample(trainId, breachingSample, 0.9, observedAt);
+
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    await expect(
+      store.recordObservation(
+        observationInput(trainId, {
+          expectedRevision: 3,
+          stageIndex: 1,
+          transition: true,
+          providerEvidenceGuard: lifecycleGuard(lifecycleId),
+          guardrailEvidenceGuards: [
+            { metricKey: "crash_free_rate", evidenceId: healthySample },
+          ],
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_ambiguous" });
+
+    const refused = await store.detail(applicationId, trainId);
+    expect(refused?.train).toMatchObject({
+      state: "rolling_out",
+      revision: 3,
+      stageIndex: 0,
+    });
+    expect(refused?.observations).toEqual([]);
   });
 
   it("keeps another train's guardrail sample from superseding this train's", async () => {

@@ -673,6 +673,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
         await assertReleaseTrainRollbackApprovalCurrent(
           tx,
           input.applicationId,
+          current.revision,
           input.rollbackApproval,
         );
       }
@@ -1319,13 +1320,31 @@ async function assertReleaseTrainProviderEvidenceCurrent(
   await lockReleaseObjectEvidence(tx, applicationId, release);
   // A record the database's clock has not reached yet is not fresh, so it can
   // never be cited; it must not supersede one that can, or a future timestamp
-  // would wedge the rollout until it arrived.
-  const rows = await tx<Array<{ id: string; fresh: boolean }>>`
+  // would wedge the rollout until it arrived. Capture order breaks an
+  // observation-time tie, and a conflicting record sharing the observation time
+  // is refused below rather than ordered arbitrarily.
+  const rows = await tx<
+    Array<{ id: string; fresh: boolean; ambiguous: boolean }>
+  >`
     SELECT e.id,
            e.observed_at <= clock_timestamp()
              AND e.observed_at
                >= clock_timestamp() - make_interval(secs => ${maxAgeSeconds})
-             AS fresh
+             AS fresh,
+           EXISTS (
+             SELECT 1
+               FROM evidence_records other
+              WHERE other.application_id = e.application_id
+                AND other.source = e.source
+                AND other.id <> e.id
+                AND other.observed_at = e.observed_at
+                AND other.content_sha256 <> e.content_sha256
+                AND other.content ->> 'artifactId' = ${release.artifactId}
+                AND other.content ->> 'track' = ${release.track}
+                AND other.content ->> 'versionCode' = ${release.versionCode}
+                AND (other.expires_at IS NULL
+                     OR other.expires_at > clock_timestamp())
+           ) AS ambiguous
       FROM evidence_records e
      WHERE e.application_id = ${applicationId}
        AND e.source = ${guard.source}
@@ -1334,10 +1353,18 @@ async function assertReleaseTrainProviderEvidenceCurrent(
        AND e.content ->> 'versionCode' = ${release.versionCode}
        AND e.observed_at <= clock_timestamp()
        AND (e.expires_at IS NULL OR e.expires_at > clock_timestamp())
-     ORDER BY e.observed_at DESC, e.id DESC
+     ORDER BY e.observed_at DESC, e.created_at DESC, e.id DESC
      LIMIT 1
   `;
   const newest = rows[0];
+  // Two live records of one release at one observation time could describe
+  // different states, so neither can be shown to be the current one.
+  if (newest?.ambiguous) {
+    throw new ReleaseTrainPolicyError(
+      "provider_evidence_ambiguous",
+      "Cited provider record shares its observation time with a conflicting record of the release",
+    );
+  }
   if (newest?.id !== guard.evidenceId) {
     throw new ReleaseTrainPolicyError(
       "provider_evidence_superseded",
@@ -1413,13 +1440,32 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
     await lockReleaseObjectEvidence(tx, applicationId, release);
     // As with the provider record, a sample the database's clock has not
     // reached yet is not fresh and cannot confirm a guardrail, so it is not
-    // allowed to supersede the sample that can.
-    const rows = await tx<Array<{ id: string; fresh: boolean }>>`
+    // allowed to supersede the sample that can; capture order breaks a tie, and
+    // a conflicting sample sharing the observation time is refused below.
+    const rows = await tx<
+      Array<{ id: string; fresh: boolean; ambiguous: boolean }>
+    >`
       SELECT e.id,
              e.observed_at <= clock_timestamp()
                AND e.observed_at
                  >= clock_timestamp() - make_interval(secs => ${maxAgeSeconds})
-               AS fresh
+               AS fresh,
+             EXISTS (
+               SELECT 1
+                 FROM evidence_records other
+                WHERE other.application_id = e.application_id
+                  AND other.source = e.source
+                  AND other.id <> e.id
+                  AND other.observed_at = e.observed_at
+                  AND other.content_sha256 <> e.content_sha256
+                  AND other.content ->> 'artifactId' = ${release.artifactId}
+                  AND other.content ->> 'track' = ${release.track}
+                  AND other.content ->> 'versionCode' = ${release.versionCode}
+                  AND other.content ->> 'metricKey' = ${guard.metricKey}
+                  AND other.content ->> 'trainId' = ${trainId}
+                  AND (other.expires_at IS NULL
+                       OR other.expires_at > clock_timestamp())
+             ) AS ambiguous
         FROM evidence_records e
        WHERE e.application_id = ${applicationId}
          AND e.source = ${RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE}
@@ -1430,10 +1476,18 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
          AND e.content ->> 'trainId' = ${trainId}
          AND e.observed_at <= clock_timestamp()
          AND (e.expires_at IS NULL OR e.expires_at > clock_timestamp())
-       ORDER BY e.observed_at DESC, e.id DESC
+       ORDER BY e.observed_at DESC, e.created_at DESC, e.id DESC
        LIMIT 1
     `;
     const newest = rows[0];
+    // A breach reported at the same instant as a healthier reading cannot be
+    // ordered after it, so the rollout must not continue on either.
+    if (newest?.ambiguous) {
+      throw new ReleaseTrainPolicyError(
+        "guardrail_evidence_ambiguous",
+        `Cited guardrail sample for ${guard.metricKey} shares its observation time with a conflicting sample`,
+      );
+    }
     if (newest?.id !== guard.evidenceId) {
       throw new ReleaseTrainPolicyError(
         "guardrail_evidence_superseded",
@@ -1455,13 +1509,22 @@ async function assertReleaseTrainGuardrailSamplesCurrent(
  * Re-reads the action that authorizes a rollback inside the transition's own
  * transaction. The approval was validated before this transaction, so the row
  * is locked and re-checked here: an action that left its approved status in
- * between must not leave a durable rollback on the audit trail.
+ * between must not leave a durable rollback on the audit trail. The revision it
+ * was minted for is re-checked for the same reason, so the approval cannot
+ * authorize a pause other than the one it was granted for.
  */
 async function assertReleaseTrainRollbackApprovalCurrent(
   tx: Sql,
   applicationId: string,
+  revision: number,
   approval: ReleaseTrainRollbackApproval,
 ): Promise<void> {
+  if (approval.authorization.trainRevision !== revision) {
+    throw new ReleaseTrainPolicyError(
+      "rollback_approval_binding_mismatch",
+      "Approving external action was not minted for the pause being rolled back",
+    );
+  }
   const actions = await tx<
     Array<{ action_type: string; request_sha256: string; status: string }>
   >`

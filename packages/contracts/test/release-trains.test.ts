@@ -366,6 +366,7 @@ describe("release train contracts", () => {
         artifactId,
         artifactSha256: "d".repeat(64),
         stageKey: "internal",
+        trainRevision: 4,
       },
       replayed: false,
     };
