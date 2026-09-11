@@ -2293,6 +2293,22 @@ export class OperatorCommandService {
       );
     }
 
+    // revision.scheduledAt is the schedule baked into the approved package
+    // content itself. If it's set, this proposal must carry that exact
+    // schedule through: silently accepting a caller-omitted (null) or
+    // different scheduledAt here would let the execution-time binding
+    // check (which only enforces schedule drift when scheduledAt is
+    // non-null) treat the publication as immediately executable, bypassing
+    // the schedule the package was authored and approved against.
+    if (
+      revision.scheduledAt !== null &&
+      input.scheduledAt !== revision.scheduledAt
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Requested schedule does not match the package's approved schedule",
+      );
+    }
+
     const request = SocialPublicationActionRequestSchema.parse({
       connectionId: connection.id,
       accountIdentity: connection.accountIdentity,
