@@ -216,9 +216,7 @@ function evidence(
     sensitivity: "internal",
     traceId: "trace-1",
     createdBy: { kind: "service", id: "ci" },
-    // The records these fixtures model are written by pinned adapters. A
-    // record without a pinned tool revision is a human claim instead, which
-    // can never clear a guardrail.
+    // The records these fixtures model are written by pinned adapters.
     provenance: [
       {
         kind: "tool",
@@ -1326,7 +1324,6 @@ describe("release train command service", () => {
       {
         metricKey: "crash_free_rate",
         evidenceId: guardrailSampleEvidenceId,
-        trusted: true,
       },
     ]);
   });
@@ -2100,7 +2097,6 @@ describe("release train command service", () => {
       {
         metricKey: "crash_free_rate",
         evidenceId: guardrailSampleEvidenceId,
-        trusted: true,
       },
     ]);
   });
@@ -2172,8 +2168,8 @@ describe("release train command service", () => {
     });
 
     // The recorded sample is what an observation citing that id resolves to,
-    // but a number the operator reported is a claim: it cannot confirm the
-    // guardrail, so the rollout stays paused instead of advancing.
+    // and the train's own capture command is the producer of that source, so
+    // the guardrail is confirmed and the stage advances.
     const cited = await service.recordReleaseTrainObservation(
       applicationId,
       trainId,
@@ -2188,9 +2184,9 @@ describe("release train command service", () => {
       }),
       "operator-1",
     );
-    expect(cited.train.stageIndex).toBe(0);
-    expect(cited.assessment.pauseReason).toBe("guardrail_unconfirmed");
-    expect(cited.assessment.advancesStage).toBe(false);
+    expect(cited.train.stageIndex).toBe(1);
+    expect(cited.assessment.pauseReason).toBeNull();
+    expect(cited.assessment.advancesStage).toBe(true);
   });
 
   it("refuses a guardrail sample the train does not guard or roll out on", async () => {

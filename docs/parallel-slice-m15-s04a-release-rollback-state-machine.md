@@ -28,6 +28,17 @@ stateDiagram-v2
   the delivery gate, the provider lifecycle observation, and the guardrail
   sample — are reserved: the generic evidence endpoint refuses them, so each is
   only ever written by its own producer.
+- The guardrail sample's producer is that command, so a cited sample is what
+  confirms a guardrail. The record stays honest about itself — the reporter's
+  identity, the method they named, and a `human` provenance entry rather than a
+  tool revision no tool produced — and every citation is re-checked against the
+  record: the application, the train's artifact, the stage's track, the
+  delivered version code, the metric, the value, freshness, and the newest
+  sample of that release. This is how the delivery gate already authorizes
+  eligibility: a reserved source, written by its own command, read as the
+  authorization it records. Attribution is the control, so nobody can report a
+  number anonymously, and a number that breaches a guardrail stops the rollout
+  whether or not a tool measured it.
 - Deferred with the provider mutation: proving each stage's planned rollout
   percentage. The Play submission adapter publishes one release per track and
   reports no rollout fraction, so a stage advance is proven by that release's

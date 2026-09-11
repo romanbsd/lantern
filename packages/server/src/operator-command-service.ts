@@ -258,7 +258,6 @@ import {
   finalizeLifecycleDryRunDecision,
   isReleaseTrainApprovalStatus,
   isReleaseTrainDispatchedStatus,
-  isReleaseTrainGuardrailSampleTrusted,
   isReleaseTrainObservationFresh,
   RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
   RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
@@ -4079,19 +4078,9 @@ export class OperatorCommandService {
               : null,
           ),
           // The same observation carried the guardrail samples that cleared the
-          // pause, so each of them is re-checked too. Resuming is only allowed
-          // once every guarded metric was confirmed, so the samples the
-          // assessment did not leave unconfirmed are the ones it measured.
+          // pause, so each of them is re-checked too.
           guardrailEvidenceGuards: latest
-            ? releaseTrainGuardrailEvidenceGuards(
-                latest.metrics.map((sample) => ({
-                  ...sample,
-                  evidenceTrusted:
-                    !latest.assessment.unconfirmedMetrics.includes(
-                      sample.metricKey,
-                    ),
-                })),
-              )
+            ? releaseTrainGuardrailEvidenceGuards(latest.metrics)
             : [],
           recordTransition: true,
         });
@@ -4211,11 +4200,13 @@ export class OperatorCommandService {
 
   /**
    * Records one captured guardrail metric through the train's own capture
-   * command. The capture is attributed to the operator who reported it and to
-   * the method they name, and is refused unless the train actually guards the
-   * metric and rolls out on the track. A reported number stays a claim: it can
-   * report a breach and stop a rollout, but only a pinned tool measurement
-   * clears a guardrail, so this path never authorizes a stage advance.
+   * command. The capture is attributed to whoever reported it and to the method
+   * they name, refused unless the train actually guards the metric and rolls
+   * out on the track, and written under a reserved source that no other path
+   * may write. It is therefore the producer of the sample a decision cites to
+   * confirm a guardrail; the record says in its own provenance that a reporter
+   * supplied the number rather than a pinned tool, and a breach of it stops a
+   * rollout just as a measurement would.
    */
   async recordReleaseTrainGuardrailSample(
     rawApplicationId: string,
@@ -4506,10 +4497,9 @@ export class OperatorCommandService {
           metricKey: sample.metricKey,
           value: sample.value,
           evidenceObservedAt: null,
-          // A claim resolves no citation, so there is nothing to re-read and
-          // nothing a person asserted that could clear a guardrail.
+          // A claim cites no record, so there is nothing for a transition to
+          // re-read and nothing that could clear a guardrail.
           evidenceId: null,
-          evidenceTrusted: false,
         })),
       };
     }
@@ -4668,7 +4658,6 @@ export class OperatorCommandService {
       value: number;
       evidenceObservedAt: string | null;
       evidenceId: string | null;
-      evidenceTrusted: boolean;
     }[] = [];
     for (const sample of request.metrics) {
       if (sample.evidenceId === null) {
@@ -4677,7 +4666,6 @@ export class OperatorCommandService {
           value: sample.value,
           evidenceObservedAt: null,
           evidenceId: null,
-          evidenceTrusted: false,
         });
         continue;
       }
@@ -4715,7 +4703,6 @@ export class OperatorCommandService {
         value: sample.value,
         evidenceObservedAt: content.data.observedAt,
         evidenceId: citedId,
-        evidenceTrusted: isReleaseTrainGuardrailSampleTrusted(record),
       });
     }
     return samples;
@@ -5010,16 +4997,12 @@ function releaseTrainProviderEvidenceGuard(
 
 /**
  * The guardrail samples a continued rollout rests on. Only samples that cited
- * an immutable record carry a guard; a caller claim has nothing to re-read. The
- * recorded trust travels with the guard so the store re-derives it from the
- * record and refuses a transition that rested on a claim dressed as a
- * measurement.
+ * an immutable record carry a guard; a caller claim has nothing to re-read.
  */
 function releaseTrainGuardrailEvidenceGuards(
   metrics: readonly {
     metricKey: string;
     evidenceId?: string | null;
-    evidenceTrusted?: boolean;
   }[],
 ): readonly ReleaseTrainGuardrailEvidenceGuard[] {
   const guards: ReleaseTrainGuardrailEvidenceGuard[] = [];
@@ -5028,7 +5011,6 @@ function releaseTrainGuardrailEvidenceGuards(
       guards.push({
         metricKey: sample.metricKey,
         evidenceId: sample.evidenceId,
-        trusted: sample.evidenceTrusted === true,
       });
     }
   }
@@ -5053,8 +5035,6 @@ type ReleaseTrainObservationAttestation = {
     evidenceObservedAt: string | null;
     /** The record itself, so a transition can re-read what it cited. */
     evidenceId: string | null;
-    /** Whether that record is a pinned tool measurement, not a claim. */
-    evidenceTrusted: boolean;
   }[];
 };
 

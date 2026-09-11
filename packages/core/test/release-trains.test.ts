@@ -489,17 +489,16 @@ describe("release train observation assessment", () => {
   const sampleObservedAt = "2026-09-10T23:59:00.000Z";
 
   /**
-   * A tool-measured, evidence-backed sample: a pinned tool record captured at
-   * `observedAt` vouches for it. A sample without a capture time, or one an
-   * operator reported, is a claim that can only stop a rollout.
+   * An evidence-backed sample: a record captured at `observedAt` vouches for
+   * it. A sample without a capture time is a claim that can only stop a
+   * rollout.
    */
   function sample(
     metricKey: string,
     value: number,
     evidenceObservedAt: string | null = sampleObservedAt,
-    evidenceTrusted = true,
   ) {
-    return { metricKey, value, evidenceObservedAt, evidenceTrusted };
+    return { metricKey, value, evidenceObservedAt };
   }
 
   function assess(
@@ -789,34 +788,14 @@ describe("release train observation assessment", () => {
     expect(assessment.advancesStage).toBe(false);
   });
 
-  it("does not let an operator-reported sample clear a guardrail", () => {
+  it("still stops a rollout on a breach an uncited claim reported", () => {
     const assessment = assess({
       observation: {
         stageKey: "internal",
         providerState: "applied",
         metrics: [
-          sample("crash_free_rate", 0.999, sampleObservedAt, false),
-          sample("support_tickets", 3, sampleObservedAt, false),
-        ],
-      },
-    });
-    expect(assessment.pauseRequired).toBe(true);
-    expect(assessment.pauseReason).toBe("guardrail_unconfirmed");
-    expect(assessment.unconfirmedMetrics).toEqual([
-      "crash_free_rate",
-      "support_tickets",
-    ]);
-    expect(assessment.advancesStage).toBe(false);
-  });
-
-  it("still stops a rollout on an operator-reported breach", () => {
-    const assessment = assess({
-      observation: {
-        stageKey: "internal",
-        providerState: "applied",
-        metrics: [
-          sample("crash_free_rate", 0.1, sampleObservedAt, false),
-          sample("support_tickets", 3, sampleObservedAt, false),
+          sample("crash_free_rate", 0.1, null),
+          sample("support_tickets", 3, null),
         ],
       },
     });
