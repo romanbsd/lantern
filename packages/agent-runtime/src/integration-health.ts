@@ -37,6 +37,7 @@ import {
   withStdioGooglePlayMcp,
   MastodonClient,
   MastodonError,
+  type MastodonClientOptions,
 } from "@lantern/adapters";
 import type { IntegrationConnection } from "@lantern/company-model";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
@@ -409,6 +410,7 @@ export function createMastodonIntegrationHealthChecker(dependencies: {
   mastodonTimeoutMs: number;
   logger?: LanternLogger;
   fetchImplementation?: typeof fetch;
+  dnsLookup?: MastodonClientOptions["dnsLookup"];
 }): IntegrationHealthChecker {
   return async (connection, applicationId) => {
     if (
@@ -452,6 +454,9 @@ export function createMastodonIntegrationHealthChecker(dependencies: {
         ...(dependencies.fetchImplementation
           ? { fetchImpl: dependencies.fetchImplementation }
           : {}),
+        ...(dependencies.dnsLookup
+          ? { dnsLookup: dependencies.dnsLookup }
+          : {}),
       }).verifyCredentials();
       if (account.id !== identity.accountId)
         throw new IntegrationHealthCheckError("configuration");
@@ -459,7 +464,7 @@ export function createMastodonIntegrationHealthChecker(dependencies: {
       if (error instanceof IntegrationHealthCheckError) throw error;
       if (error instanceof MastodonError) {
         const kind =
-          error.kind === "network"
+          error.kind === "network" || error.kind === "dns"
             ? "outage"
             : error.kind === "integrity"
               ? "configuration"

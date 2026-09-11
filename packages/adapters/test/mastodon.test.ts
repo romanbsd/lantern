@@ -28,7 +28,7 @@ const account = {
 // network, so tests don't depend on real DNS resolution for
 // "mastodon.social" succeeding in the test environment.
 const safeDnsLookup = vi.fn(async () => [
-  { address: "203.0.113.10", family: 4 },
+  { address: "93.184.216.34", family: 4 },
 ]);
 
 describe("MastodonClient", () => {
@@ -290,10 +290,11 @@ describe("MastodonClient", () => {
 });
 
 describe("pinnedLookup", () => {
-  // 203.0.113.0/24 (TEST-NET-3, RFC 5737) is neither unsafe nor a real
-  // routable host; dns.lookup() resolves an IP-literal hostname to itself
-  // without a network round trip, so this is deterministic and offline.
-  const literalHost = "203.0.113.5";
+  // A globally-routable IPv4 literal (not a hostname): dns.lookup()
+  // resolves an IP-literal to itself without a network round trip, so this
+  // is deterministic and offline, and passes the SSRF unsafe-range checks
+  // (unlike documentation/test-net ranges, which pinnedLookup now rejects).
+  const literalHost = "93.184.216.34";
 
   it("returns the array form when called with options.all (Node's happy-eyeballs connect)", () => {
     return new Promise<void>((resolve, reject) => {
