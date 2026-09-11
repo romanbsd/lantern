@@ -17,6 +17,7 @@ import { z } from "zod";
  */
 export type LifecycleDeliveryProviderOutcome = {
   providerJourneyId: string;
+  scheduleReference: string | null;
   observedAt: string;
   observation: LifecycleDeliveryObservation | null;
 };
@@ -47,6 +48,7 @@ export interface LifecycleDeliveryPort {
   fetchObservation(input: {
     connectionId: string;
     journeyKey: string;
+    scheduleReference: string | null;
     credential: DittofeedCredential;
     signal: AbortSignal;
   }): Promise<LifecycleDeliveryObservation>;
@@ -130,10 +132,7 @@ const JourneyLookupSchema = z
   .strict();
 
 const ScheduleResponseSchema = z
-  .object({
-    id: z.string().trim().min(1).max(200).optional(),
-    providerReference: z.string().trim().min(1).max(200).optional(),
-  })
+  .object({ id: z.string().trim().min(1).max(200) })
   .strict();
 
 const ObservationCountsSchema = z
@@ -188,6 +187,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       }
       return {
         providerJourneyId: existing.id,
+        scheduleReference: null,
         observedAt: new Date().toISOString(),
         observation: null,
       };
@@ -222,6 +222,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     );
     return {
       providerJourneyId: response.id,
+      scheduleReference: null,
       observedAt: new Date().toISOString(),
       observation: null,
     };
@@ -235,6 +236,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       input.credential,
       request,
       input,
+      false,
     );
     const response = JourneyResponseSchema.parse(
       await this.request(
@@ -256,6 +258,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     );
     return {
       providerJourneyId: response.id,
+      scheduleReference: null,
       observedAt: new Date().toISOString(),
       observation: null,
     };
@@ -269,6 +272,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       input.credential,
       request,
       input,
+      true,
     );
     const response = JourneyResponseSchema.parse(
       await this.request(
@@ -281,6 +285,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     );
     return {
       providerJourneyId: response.id,
+      scheduleReference: null,
       observedAt: new Date().toISOString(),
       observation: null,
     };
@@ -302,6 +307,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       input.credential,
       request,
       input,
+      true,
     );
     await this.request(
       input.credential,
@@ -316,6 +322,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     const observation = await this.observeAfterWrite(input);
     return {
       providerJourneyId: journeyId,
+      scheduleReference: null,
       observedAt: observation.observedAt,
       observation,
     };
@@ -337,8 +344,9 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       input.credential,
       request,
       input,
+      true,
     );
-    ScheduleResponseSchema.parse(
+    const schedule = ScheduleResponseSchema.parse(
       await this.request(
         input.credential,
         "POST",
@@ -351,9 +359,10 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         input,
       ),
     );
-    const observation = await this.observeAfterWrite(input);
+    const observation = await this.observeAfterWrite(input, schedule.id);
     return {
       providerJourneyId: journeyId,
+      scheduleReference: schedule.id,
       observedAt: observation.observedAt,
       observation,
     };
@@ -366,11 +375,13 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
    */
   private async observeAfterWrite(
     input: LifecycleDeliveryPortInput,
+    scheduleReference: string | null = null,
   ): Promise<LifecycleDeliveryObservation> {
     try {
       return await this.fetchObservation({
         connectionId: input.request.connectionId,
         journeyKey: input.request.journey.journeyKey,
+        scheduleReference,
         credential: input.credential,
         signal: input.signal,
       });
@@ -392,22 +403,20 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
   async fetchObservation(input: {
     connectionId: string;
     journeyKey: string;
+    scheduleReference: string | null;
     credential: DittofeedCredential;
     signal: AbortSignal;
   }): Promise<LifecycleDeliveryObservation> {
     const journeyId = `${input.connectionId}:${input.journeyKey}`;
-    const providerReference = journeyId;
+    const providerReference = input.scheduleReference ?? journeyId;
     const existing = await this.getJourney(input.credential, journeyId, input);
     if (!existing) return noDataObservation(providerReference);
+    const path = input.scheduleReference
+      ? `/api/v1/journeys/${encodeURIComponent(existing.id)}/schedules/${encodeURIComponent(input.scheduleReference)}/observations`
+      : `/api/v1/journeys/${encodeURIComponent(existing.id)}/observations`;
     let raw: unknown;
     try {
-      raw = await this.request(
-        input.credential,
-        "GET",
-        `/api/v1/journeys/${encodeURIComponent(existing.id)}/observations`,
-        undefined,
-        input,
-      );
+      raw = await this.request(input.credential, "GET", path, undefined, input);
     } catch (error) {
       if (error instanceof DittofeedApiError && error.kind === "not_found") {
         return noDataObservation(providerReference);
@@ -438,12 +447,15 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
 
   /**
    * Resolves the provider's internal journey id from our stable external id
-   * before a follow-up write, since Dittofeed distinguishes the two.
+   * before a follow-up write, since Dittofeed distinguishes the two. Non-update
+   * operations fail closed unless the provider journey still matches the
+   * approved revision and selection policy.
    */
   private async resolveJourneyId(
     credential: DittofeedCredential,
     request: LifecycleDeliveryActionRequest,
     input: { signal: AbortSignal },
+    requireMatch: boolean,
   ): Promise<string> {
     const externalId = providerJourneyId(request);
     const existing = await this.getJourney(credential, externalId, input);
@@ -454,6 +466,19 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         false,
         false,
         404,
+      );
+    }
+    if (
+      requireMatch &&
+      (existing.revision !== request.journey.revision ||
+        existing.selectionPolicySha256 !== request.selectionPolicySha256)
+    ) {
+      throw new DittofeedApiError(
+        "Dittofeed journey does not match the approved revision",
+        "conflict",
+        false,
+        false,
+        409,
       );
     }
     return existing.id;
@@ -513,6 +538,14 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     body: unknown,
     input: { signal: AbortSignal; idempotencyKey?: string },
   ): Promise<unknown> {
+    if (input.signal.aborted) {
+      throw new DittofeedApiError(
+        "Dittofeed request was cancelled before dispatch",
+        "timeout",
+        false,
+        false,
+      );
+    }
     const url = new URL(path, ensureTrailingSlash(credential.baseUrl));
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), this.timeoutMs);
@@ -559,17 +592,19 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         error instanceof Error &&
         (error.name === "AbortError" || error.name === "TimeoutError")
       ) {
-        if (input.signal.aborted) {
+        const mutating = method !== "GET";
+        if (isAborted(input.signal)) {
+          // The caller cancelled during dispatch: a mutating request may already
+          // have been applied, so its outcome is ambiguous.
           throw new DittofeedApiError(
-            "Dittofeed request was cancelled",
+            "Dittofeed request was cancelled during dispatch",
             "timeout",
             false,
-            false,
+            mutating,
             undefined,
             { cause: error },
           );
         }
-        const mutating = method !== "GET";
         throw new DittofeedApiError(
           mutating
             ? "Dittofeed request timed out with an unknown provider outcome"
@@ -691,6 +726,10 @@ function providerJourneyId(request: LifecycleDeliveryActionRequest): string {
 
 function ensureTrailingSlash(baseUrl: string): string {
   return baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+}
+
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted;
 }
 
 function sha256(value: string): string {

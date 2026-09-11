@@ -229,6 +229,13 @@ if (!databaseUrl) {
     expect(first.capability).toBe("lifecycle.delivery");
     expect(second.id).toBe(first.id);
 
+    // The revision is only recorded once the operator approves the action.
+    await commands.resolveExternalAction(
+      applicationId,
+      first.id,
+      { status: "approved" },
+      "operator-1",
+    );
     const revisions = await sql`
       SELECT id FROM lifecycle_journey_revisions
        WHERE application_id = ${applicationId}
@@ -401,7 +408,7 @@ if (!databaseUrl) {
       },
       "operator-1",
     );
-    await commands.proposeLifecycleDelivery(
+    const revision2Action = await commands.proposeLifecycleDelivery(
       applicationId,
       {
         connectionId,
@@ -410,6 +417,13 @@ if (!databaseUrl) {
         idempotencyKey: "lifecycle-cmd-rev2-000001",
         command: { kind: "create_journey" },
       },
+      "operator-1",
+    );
+    // Only an approved newer revision supersedes the older approved revision.
+    await commands.resolveExternalAction(
+      applicationId,
+      revision2Action.id,
+      { status: "approved" },
       "operator-1",
     );
 

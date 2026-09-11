@@ -141,6 +141,8 @@ function observation() {
 
 function port(
   outcome: LifecycleDeliveryProviderOutcome = {
+    providerJourneyId: "journey-internal",
+    scheduleReference: "schedule-1",
     observedAt: "2026-09-11T01:00:00.000Z",
     observation: observation(),
   },
@@ -520,6 +522,9 @@ describe("lifecycle delivery action adapter", () => {
       "lifecycle.delivery.observe",
     );
     expect(proposedObservations[0]?.status).toBe("approved");
+    expect(proposedObservations[0]?.request).toMatchObject({
+      scheduleReference: "schedule-1",
+    });
   });
 
   it("never carries recipient-shaped data in the request or evidence", async () => {
@@ -541,6 +546,7 @@ describe("lifecycle delivery observation adapter", () => {
       journeyKey: "onboarding-day-1",
       journeyRevision: 1,
       providerReference: `${connectionId}:onboarding-day-1`,
+      scheduleReference: null,
     };
     return {
       id: "c2222222-2222-4222-8222-222222222222",

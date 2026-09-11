@@ -250,8 +250,8 @@ describe("OperatorCommandService lifecycle delivery", () => {
     ).rejects.toThrow(LifecycleDeliveryNotReadyError);
   });
 
-  it("proposes a pending-approval action and records the revision", async () => {
-    const { service, recordedRevisions, proposed } = createService({});
+  it("proposes a pending-approval action bound to the audience evidence", async () => {
+    const { service, proposed } = createService({});
     const action = await service.proposeLifecycleDelivery(
       applicationId,
       proposal(),
@@ -263,7 +263,6 @@ describe("OperatorCommandService lifecycle delivery", () => {
     expect(request.audienceEvidenceSha256).toBe(
       canonicalSha256(audienceContent()),
     );
-    expect(recordedRevisions).toHaveLength(1);
     expect(proposed).toHaveLength(1);
   });
 

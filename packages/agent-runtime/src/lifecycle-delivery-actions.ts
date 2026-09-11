@@ -216,7 +216,12 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
       if (request.command.kind === "schedule_cohort") {
         try {
           await dependencies.proposeObservation(
-            buildObservationAction(action, request, now().toISOString()),
+            buildObservationAction(
+              action,
+              request,
+              outcome.scheduleReference,
+              now().toISOString(),
+            ),
             lifecycleDeliveryObservationDueAt(
               request.journey,
               request.command.scheduledAt,
@@ -253,13 +258,15 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
 function buildObservationAction(
   action: ExternalAction,
   request: LifecycleDeliveryActionRequest,
+  scheduleReference: string | null,
   createdAt: string,
 ): ExternalAction {
   const observeRequest: LifecycleDeliveryObservationRequest = {
     connectionId: request.connectionId,
     journeyKey: request.journey.journeyKey,
     journeyRevision: request.journey.revision,
-    providerReference: providerReference(request),
+    providerReference: scheduleReference ?? providerReference(request),
+    scheduleReference,
   };
   const requestSha256 = canonicalSha256(observeRequest);
   return parseCompanyDefinition<ExternalAction>("ExternalAction", {
@@ -367,6 +374,7 @@ export function createLifecycleDeliveryObservationActionAdapter(dependencies: {
         observation = await dependencies.port.fetchObservation({
           connectionId: request.connectionId,
           journeyKey: request.journeyKey,
+          scheduleReference: request.scheduleReference,
           credential,
           signal,
         });
