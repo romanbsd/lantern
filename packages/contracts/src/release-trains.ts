@@ -362,6 +362,11 @@ export type ReleaseTrainMetricSample = z.infer<
 export const ReleaseTrainObservationSourceSchema = z
   .object({
     kind: z.enum(["operator", "provider", "external_action"]),
+    /**
+     * Where the observation came from. A `provider` observation must cite the
+     * recorded provider observation it reports, so that `reference` is the ID
+     * of that immutable evidence record rather than a free-form label.
+     */
     reference: z.string().trim().min(1).max(300),
     externalActionId: z.uuid().nullable(),
   })
@@ -397,13 +402,58 @@ function refineUniqueObservationMetrics(
   }
 }
 
-export const ReleaseTrainObservationRequestSchema =
-  ReleaseTrainObservationFieldsSchema.extend({
+/**
+ * A provider observation states a provider fact, so it must cite the provider
+ * record the fact came from. Everything else is an operator claim, which may
+ * pause a rollout but never advance or reconcile one.
+ */
+function refineObservationCitation(
+  value: { source: { kind: string; reference: string } },
+  context: z.RefinementCtx,
+): void {
+  if (value.source.kind !== "provider") return;
+  if (!z.uuid().safeParse(value.source.reference).success) {
+    context.addIssue({
+      code: "custom",
+      path: ["source", "reference"],
+      message:
+        "A provider observation must cite the recorded provider observation it reports",
+    });
+  }
+}
+
+/**
+ * The request may not name the provider release object: the cited record names
+ * it, so a request-supplied reference would be a second, unverified identity.
+ */
+function refineObservationRequest(
+  value: {
+    metrics: readonly { metricKey: string }[];
+    source: { kind: string; reference: string };
+    providerReference: string | null;
+  },
+  context: z.RefinementCtx,
+): void {
+  refineUniqueObservationMetrics(value, context);
+  refineObservationCitation(value, context);
+  if (value.source.kind === "provider" && value.providerReference !== null) {
+    context.addIssue({
+      code: "custom",
+      path: ["providerReference"],
+      message:
+        "A provider observation derives its provider reference from the cited record",
+    });
+  }
+}
+
+export const ReleaseTrainObservationRequestSchema = z
+  .object({
+    ...ReleaseTrainObservationFieldsSchema.shape,
     requestId: IdempotencyKeySchema,
     expectedRevision: z.number().int().positive(),
   })
-    .strict()
-    .superRefine(refineUniqueObservationMetrics);
+  .strict()
+  .superRefine(refineObservationRequest);
 export type ReleaseTrainObservationRequest = z.infer<
   typeof ReleaseTrainObservationRequestSchema
 >;
@@ -448,12 +498,15 @@ export type ReleaseTrainObservationAssessment = z.infer<
   typeof ReleaseTrainObservationAssessmentSchema
 >;
 
-export const ReleaseTrainObservationSchema =
-  ReleaseTrainObservationFieldsSchema.extend({
+export const ReleaseTrainObservationSchema = z
+  .object({
+    ...ReleaseTrainObservationFieldsSchema.shape,
     assessment: ReleaseTrainObservationAssessmentSchema,
     actorId: z.string().trim().min(1).max(300),
     createdAt: IsoDateTimeSchema,
-  }).strict();
+  })
+  .strict()
+  .superRefine(refineObservationCitation);
 export type ReleaseTrainObservation = z.infer<
   typeof ReleaseTrainObservationSchema
 >;
@@ -518,6 +571,9 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "resume_provider_state_rejected",
   "observation_stale",
   "observation_stage_unknown",
+  "provider_evidence_missing",
+  "provider_evidence_mismatch",
+  "provider_state_unproven",
   "reconciliation_missing",
   "reconciliation_stale",
   "reconciliation_precedes_transition",

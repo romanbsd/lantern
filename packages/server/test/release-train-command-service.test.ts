@@ -14,6 +14,7 @@ import {
   type ReleaseTrainCommandAction,
   type ReleaseTrainCommandResult,
   type ReleaseTrainDetail,
+  type ReleaseTrainObservationResult,
   type ReleaseTrainRollbackAuthorization,
 } from "@lantern/contracts";
 import {
@@ -112,9 +113,9 @@ function train(overrides: Partial<ReleaseTrain> = {}): ReleaseTrain {
         requestSha256: actionRequestSha256,
       },
       rolloutStages: [
-        { stageKey: "internal", track: "internal", rolloutPercentage: 5 },
-        { stageKey: "beta", track: "beta", rolloutPercentage: 25 },
-        { stageKey: "production", track: "production", rolloutPercentage: 100 },
+        { stageKey: "beta-5", track: "beta", rolloutPercentage: 5 },
+        { stageKey: "beta-25", track: "beta", rolloutPercentage: 25 },
+        { stageKey: "beta-100", track: "beta", rolloutPercentage: 100 },
       ],
       guardrails: [
         {
@@ -153,7 +154,7 @@ function detail(
       {
         observationId: "aaaaaaaa-1111-4111-8111-111111111111",
         observedAt,
-        stageKey: "production",
+        stageKey: "beta-100",
         source: {
           kind: "provider",
           reference: "poll-1",
@@ -166,7 +167,7 @@ function detail(
           usable: true,
           stale: false,
           attested: true,
-          stageKey: "production",
+          stageKey: "beta-100",
           stageIndex: 2,
           providerState: "reconciled",
           breaches: [],
@@ -416,16 +417,22 @@ function submissionRequest(
     artifactSha256: canonicalSha256(submissionArtifact),
     readiness: submissionReadiness,
     readinessSha256: canonicalSha256(submissionReadiness),
-    track: "internal",
+    track: "beta",
     releaseName: "2.5.0 (250)",
     releaseStatus: "draft",
     ...overrides,
   });
 }
 
+/** Version code the pinned submission recorded with the provider. */
+const submissionVersionCode = Number(submissionArtifact.build);
+
+/** Provider release identity the submission adapter records on success. */
+const submissionProviderReference = `${submissionPackageName}:beta:${String(submissionVersionCode)}`;
+
 /**
  * The request an approving rollback action carries. The train under test sits
- * on the production stage, so that is the stage a valid approval names.
+ * on the final rollout stage, so that is the stage a valid approval names.
  */
 function rollbackAuthorization(
   overrides: Record<string, unknown> = {},
@@ -435,7 +442,7 @@ function rollbackAuthorization(
     campaignId,
     artifactId,
     artifactSha256,
-    stageKey: "production",
+    stageKey: "beta-100",
     ...overrides,
   });
 }
@@ -455,9 +462,9 @@ function createRequest(
     },
     externalActionId: approvedActionId,
     rolloutStages: [
-      { stageKey: "internal", track: "internal", rolloutPercentage: 5 },
-      { stageKey: "beta", track: "beta", rolloutPercentage: 25 },
-      { stageKey: "production", track: "production", rolloutPercentage: 100 },
+      { stageKey: "beta-5", track: "beta", rolloutPercentage: 5 },
+      { stageKey: "beta-25", track: "beta", rolloutPercentage: 25 },
+      { stageKey: "beta-100", track: "beta", rolloutPercentage: 100 },
     ],
     guardrails: [
       {
@@ -489,9 +496,16 @@ type ReplayableCommand = {
   result: ReleaseTrainCommandResult;
 };
 
+type ReplayableObservation = {
+  requestId: string;
+  trainId: string;
+  result: ReleaseTrainObservationResult;
+};
+
 function fakeStore(
   initial: ReleaseTrainDetail,
   replayable: readonly ReplayableCommand[] = [],
+  replayableObservations: readonly ReplayableObservation[] = [],
 ): {
   store: ReleaseTrainStore;
   recorded: Recorded;
@@ -540,6 +554,18 @@ function fakeStore(
       state = { ...state, train: next };
       return { train: next, eligibility: input.eligibility, replayed: false };
     },
+    replayObservation: async (_applicationId, id, requestId) => {
+      const mutation = replayableObservations.find(
+        (candidate) => candidate.requestId === requestId,
+      );
+      if (!mutation) return null;
+      if (mutation.trainId !== id) {
+        throw new ReleaseTrainConflictError(
+          "Release train request ID was already used for a different observation",
+        );
+      }
+      return { ...mutation.result, replayed: true };
+    },
     recordObservation: async (input) => {
       recorded.observe.push(input);
       const next: ReleaseTrain = {
@@ -574,21 +600,33 @@ function commands(
       capability?: string;
       requestSha256?: string;
       request?: unknown;
+      providerReference?: string | null;
     }[];
     replay?: readonly ReplayableCommand[];
+    replayObservations?: readonly ReplayableObservation[];
     artifact?: Record<string, unknown> | null;
     gate?: unknown;
   } = {},
 ) {
-  const fake = fakeStore(options.detail ?? detail(), options.replay ?? []);
+  const fake = fakeStore(
+    options.detail ?? detail(),
+    options.replay ?? [],
+    options.replayObservations ?? [],
+  );
   const actions = (
     options.actions ?? [
-      { id: approvedActionId, status: "succeeded" },
+      {
+        id: approvedActionId,
+        status: "succeeded",
+        request: submissionRequest(),
+        providerReference: submissionProviderReference,
+      },
       { id: proposedActionId, status: "proposed" },
     ]
   ).map((action) => ({
     capability: googlePlayReleaseSubmissionCapability,
     requestSha256: actionRequestSha256,
+    providerReference: null,
     ...action,
   }));
   const audits: Recorded["audits"] = fake.recorded.audits;
@@ -645,6 +683,10 @@ function commands(
     } as never,
     undefined,
     fake.store,
+    {
+      get: async (_applicationId: string, id: string) =>
+        id === providerEvidenceId ? providerEvidence() : null,
+    } as never,
   );
   return { service, recorded: fake.recorded, audit, state: fake.current };
 }
@@ -657,23 +699,82 @@ function command(overrides: Record<string, unknown>) {
   } as never;
 }
 
+const providerEvidenceId = "31313131-3131-4131-8131-313131313131";
+
+/** Observed-at the provider release record carries, overridable per test. */
+const providerObservedAt = new Date().toISOString();
+let providerEvidenceOverride: Record<string, unknown> | null = null;
+
+/** Replaces the cited provider record for the next observation in this test. */
+function rememberProviderEvidence(
+  overrides: Record<string, unknown> | null,
+): void {
+  providerEvidenceOverride = overrides;
+}
+
+/**
+ * The immutable provider record the Google Play adapter writes when it observes
+ * a release track. A provider observation must cite one of these.
+ */
+function providerEvidence(): Evidence {
+  return evidence(providerEvidenceId, "google-play-mcp:release-lifecycle", {
+    schemaVersion: "1.0.0",
+    epistemicStatus: "source_claim",
+    captureMethod: "google_play_mcp",
+    untrusted: true,
+    promotionActionId: "41414141-4141-4141-8141-414141414141",
+    promotionRequestSha256: "d".repeat(64),
+    artifactId,
+    supersedesEvidenceId: null,
+    currentAtCapture: true,
+    provider: "google-play-mcp",
+    observedAt: providerObservedAt,
+    packageName: submissionPackageName,
+    track: "beta",
+    versionCode: submissionVersionCode,
+    releaseName: "2.5.0 (250)",
+    providerLifecycleState: "RELEASE_LIFECYCLE_STATE_PUBLISHED",
+    lifecycleState: "published",
+    dataState: "observed",
+    testerVisible: true,
+    terminal: true,
+    matchingReleaseCount: 1,
+    trackReleaseCount: 1,
+    providerResultSha256: "e".repeat(64),
+    ...(providerEvidenceOverride ?? {}),
+  });
+}
+
 function observation(overrides: Record<string, unknown> = {}) {
   return {
     requestId: "observation-request-01",
     expectedRevision: 3,
     observationId: "dddddddd-1111-4111-8111-111111111111",
-    observedAt: new Date().toISOString(),
-    stageKey: "internal",
+    observedAt: providerObservedAt,
+    stageKey: "beta-5",
     source: {
       kind: "provider",
-      reference: "poll-1",
+      reference: providerEvidenceId,
       externalActionId: approvedActionId,
     },
-    providerState: "applied",
-    providerReference: "track-1",
+    providerState: "reconciled",
+    providerReference: null,
     metrics: [{ metricKey: "crash_free_rate", value: 0.999 }],
     ...overrides,
   } as never;
+}
+
+/** An operator claim: preserved as stated, but never attested. */
+function claim(overrides: Record<string, unknown> = {}) {
+  return observation({
+    source: {
+      kind: "operator",
+      reference: "operator-check-1",
+      externalActionId: null,
+    },
+    providerState: "applied",
+    ...overrides,
+  });
 }
 
 describe("release train command service", () => {
@@ -1288,7 +1389,7 @@ describe("release train command service", () => {
   });
 
   it("refuses to resume on healthy evidence for another rollout stage", async () => {
-    // The train paused on "internal"; the only observation covers "production".
+    // The train paused on the first stage; the observation covers the last.
     const { service, recorded } = commands({
       detail: detail({ state: "paused", pauseReason: "guardrail_breach" }),
     });
@@ -1457,7 +1558,11 @@ describe("release train command service", () => {
   });
 
   it("refuses to finish a rollback on a superseded revert observation", async () => {
-    const base = detail({ state: "rolling_back", rollbackReason: "Breach" });
+    const base = detail({
+      state: "rolling_back",
+      rollbackReason: "Breach",
+      stageIndex: 2,
+    });
     const enteredAt = new Date(Date.now() - 120_000).toISOString();
     const observations = [
       {
@@ -1483,7 +1588,7 @@ describe("release train command service", () => {
             action: "start_rollback",
             reason: "Breach",
             pauseReason: null,
-            stageIndex: 0,
+            stageIndex: 2,
             actorId: "operator-1",
             requestId: "command-request-000002",
             occurredAt: enteredAt,
@@ -1506,7 +1611,28 @@ describe("release train command service", () => {
 
   it("finishes a rollback only after the provider confirms the revert", async () => {
     const { service, recorded } = commands({
-      detail: detail({ state: "rolling_back", rollbackReason: "Breach" }),
+      detail: {
+        ...detail({
+          state: "rolling_back",
+          rollbackReason: "Breach",
+          stageIndex: 2,
+        }),
+        transitions: [
+          {
+            sequence: 1,
+            fromState: "paused",
+            toState: "rolling_back",
+            action: "start_rollback",
+            reason: "Breach",
+            pauseReason: null,
+            stageIndex: 2,
+            actorId: "operator-1",
+            requestId: "command-request-000002",
+            occurredAt: new Date(Date.now() - 60_000).toISOString(),
+            rollbackApproval: null,
+          },
+        ],
+      },
     });
 
     const result = await service.commandReleaseTrain(
@@ -1563,7 +1689,7 @@ describe("release train command service", () => {
     ).rejects.toBeInstanceOf(ReleaseTrainNotFoundError);
   });
 
-  it("pauses a rolling-out train on an ambiguous provider observation", async () => {
+  it("pauses a rolling-out train on an ambiguous provider claim", async () => {
     const { service, recorded } = commands({
       detail: detail({ state: "rolling_out" }),
     });
@@ -1571,11 +1697,12 @@ describe("release train command service", () => {
     const result = await service.recordReleaseTrainObservation(
       applicationId,
       trainId,
-      observation({ stageKey: "internal", providerState: "ambiguous" }),
+      claim({ providerState: "ambiguous" }),
       "operator-1",
     );
 
     expect(result.train.state).toBe("paused");
+    expect(result.assessment.attested).toBe(false);
     expect(recorded.observe[0]).toMatchObject({
       toState: "paused",
       pauseReason: "provider_state_ambiguous",
@@ -1583,7 +1710,7 @@ describe("release train command service", () => {
     });
   });
 
-  it("advances the stage for a healthy observation on the current stage", async () => {
+  it("advances the stage for a provider-confirmed observation on the current stage", async () => {
     const { service, recorded } = commands({
       detail: detail({ state: "rolling_out" }),
     });
@@ -1591,16 +1718,220 @@ describe("release train command service", () => {
     const result = await service.recordReleaseTrainObservation(
       applicationId,
       trainId,
-      observation({ stageKey: "internal", providerState: "applied" }),
+      observation(),
       "operator-1",
     );
 
+    expect(result.assessment.attested).toBe(true);
     expect(result.train.stageIndex).toBe(1);
     expect(result.train.state).toBe("rolling_out");
     expect(recorded.observe[0]).toMatchObject({
       stageIndex: 1,
       transition: true,
+      observation: {
+        providerState: "reconciled",
+        providerReference: submissionProviderReference,
+        observedAt: providerObservedAt,
+      },
     });
+  });
+
+  it("replays a recorded observation instead of re-reading moved provider state", async () => {
+    const recordedResult = {
+      train: train({ state: "rolling_out", revision: 4, stageIndex: 1 }),
+      assessment: {
+        usable: true,
+        stale: false,
+        attested: true,
+        stageKey: "beta-5",
+        stageIndex: 0,
+        providerState: "reconciled" as const,
+        breaches: [],
+        unconfirmedMetrics: [],
+        pauseRequired: false,
+        pauseReason: null,
+        advancesStage: true,
+      },
+      issues: [],
+      replayed: true,
+    };
+    // The pinned action moved out of its dispatched status after the
+    // observation was accepted; the retry must still return the record.
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+      actions: [{ id: approvedActionId, status: "failed" }],
+      replayObservations: [
+        {
+          requestId: "observation-request-01",
+          trainId,
+          result: recordedResult,
+        },
+      ],
+    });
+
+    const result = await service.recordReleaseTrainObservation(
+      applicationId,
+      trainId,
+      observation(),
+      "operator-1",
+    );
+
+    expect(result.replayed).toBe(true);
+    expect(result.train.stageIndex).toBe(1);
+    expect(recorded.observe).toEqual([]);
+  });
+
+  it("refuses a provider observation that cites no recorded provider observation", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    await expect(
+      service.recordReleaseTrainObservation(
+        applicationId,
+        trainId,
+        observation({
+          source: {
+            kind: "provider",
+            reference: "55555555-5555-4555-8555-555555555555",
+            externalActionId: approvedActionId,
+          },
+        }),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "provider_evidence_missing" });
+    expect(recorded.observe).toEqual([]);
+  });
+
+  it("refuses a provider observation whose cited record is another release", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+    rememberProviderEvidence({
+      artifactId: "66666666-6666-4666-8666-666666666666",
+    });
+    try {
+      await expect(
+        service.recordReleaseTrainObservation(
+          applicationId,
+          trainId,
+          observation(),
+          "operator-1",
+        ),
+      ).rejects.toMatchObject({ code: "provider_evidence_mismatch" });
+      expect(recorded.observe).toEqual([]);
+    } finally {
+      rememberProviderEvidence(null);
+    }
+  });
+
+  it("refuses a provider observation whose cited record covers another track", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+    rememberProviderEvidence({ track: "open-beta" });
+    try {
+      await expect(
+        service.recordReleaseTrainObservation(
+          applicationId,
+          trainId,
+          observation(),
+          "operator-1",
+        ),
+      ).rejects.toMatchObject({ code: "provider_evidence_mismatch" });
+      expect(recorded.observe).toEqual([]);
+    } finally {
+      rememberProviderEvidence(null);
+    }
+  });
+
+  it("refuses a provider observation whose cited record is another version code", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+    rememberProviderEvidence({ versionCode: submissionVersionCode + 1 });
+    try {
+      await expect(
+        service.recordReleaseTrainObservation(
+          applicationId,
+          trainId,
+          observation(),
+          "operator-1",
+        ),
+      ).rejects.toMatchObject({ code: "provider_evidence_mismatch" });
+      expect(recorded.observe).toEqual([]);
+    } finally {
+      rememberProviderEvidence(null);
+    }
+  });
+
+  it("refuses a provider observation whose cited record was already superseded", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+    rememberProviderEvidence({ currentAtCapture: false });
+    try {
+      await expect(
+        service.recordReleaseTrainObservation(
+          applicationId,
+          trainId,
+          observation(),
+          "operator-1",
+        ),
+      ).rejects.toMatchObject({ code: "provider_evidence_mismatch" });
+      expect(recorded.observe).toEqual([]);
+    } finally {
+      rememberProviderEvidence(null);
+    }
+  });
+
+  it("refuses a provider observation when the pinned submission never reached the provider", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+      actions: [
+        {
+          id: approvedActionId,
+          status: "succeeded",
+          request: submissionRequest(),
+          providerReference: null,
+        },
+      ],
+    });
+
+    await expect(
+      service.recordReleaseTrainObservation(
+        applicationId,
+        trainId,
+        observation(),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "provider_evidence_missing" });
+    expect(recorded.observe).toEqual([]);
+  });
+
+  it("refuses a provider observation the cited record does not report", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+    rememberProviderEvidence({
+      lifecycleState: "in_review",
+      providerLifecycleState: "RELEASE_LIFECYCLE_STATE_IN_REVIEW",
+      testerVisible: false,
+      terminal: false,
+    });
+    try {
+      await expect(
+        service.recordReleaseTrainObservation(
+          applicationId,
+          trainId,
+          observation(),
+          "operator-1",
+        ),
+      ).rejects.toMatchObject({ code: "provider_state_unproven" });
+      expect(recorded.observe).toEqual([]);
+    } finally {
+      rememberProviderEvidence(null);
+    }
   });
 
   it("records an unattested operator claim without advancing the rollout", async () => {
@@ -1611,15 +1942,7 @@ describe("release train command service", () => {
     const result = await service.recordReleaseTrainObservation(
       applicationId,
       trainId,
-      observation({
-        source: {
-          kind: "operator",
-          reference: "manual-check",
-          externalActionId: null,
-        },
-        stageKey: "internal",
-        providerState: "applied",
-      }),
+      claim(),
       "operator-1",
     );
 
@@ -1646,15 +1969,7 @@ describe("release train command service", () => {
     const result = await service.recordReleaseTrainObservation(
       applicationId,
       trainId,
-      observation({
-        source: {
-          kind: "operator",
-          reference: "manual-check",
-          externalActionId: null,
-        },
-        stageKey: "internal",
-        providerState: "rejected",
-      }),
+      claim({ providerState: "rejected" }),
       "operator-1",
     );
 
@@ -1683,7 +1998,7 @@ describe("release train command service", () => {
         observation({
           source: {
             kind: "provider",
-            reference: "poll-1",
+            reference: providerEvidenceId,
             externalActionId: rollbackApprovedActionId,
           },
         }),
@@ -1718,7 +2033,10 @@ describe("release train command service", () => {
     const result = await service.recordReleaseTrainObservation(
       applicationId,
       trainId,
-      observation({ observedAt: "2026-09-10T20:00:00.000Z" }),
+      claim({
+        observedAt: "2026-09-10T20:00:00.000Z",
+        providerState: "reconciled",
+      }),
       "operator-1",
     );
 
@@ -1740,7 +2058,7 @@ describe("release train command service", () => {
     const result = await service.recordReleaseTrainObservation(
       applicationId,
       trainId,
-      observation({ stageKey: "canary" }),
+      claim({ stageKey: "canary" }),
       "operator-1",
     );
 
@@ -1764,8 +2082,8 @@ describe("release train command service", () => {
         trainId,
         observation({
           source: {
-            kind: "external_action",
-            reference: "action-1",
+            kind: "provider",
+            reference: providerEvidenceId,
             externalActionId: "ffffffff-1111-4111-8111-111111111111",
           },
         }),
@@ -1818,7 +2136,7 @@ describe("release train command service", () => {
         {
           id: approvedActionId,
           status: "approved",
-          request: submissionRequest({ track: "beta" }),
+          request: submissionRequest({ track: "production" }),
         },
       ],
     });
@@ -1834,7 +2152,7 @@ describe("release train command service", () => {
         {
           id: approvedActionId,
           status: "approved",
-          request: { track: "internal" },
+          request: { track: "beta" },
         },
       ],
     });

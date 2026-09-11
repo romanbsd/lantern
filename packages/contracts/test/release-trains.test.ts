@@ -209,11 +209,11 @@ describe("release train contracts", () => {
       stageKey: "internal",
       source: {
         kind: "provider",
-        reference: "google-play",
-        externalActionId: null,
+        reference: "77777777-7777-4777-8777-777777777777",
+        externalActionId: "88888888-8888-4888-8888-888888888888",
       },
       providerState: "applied",
-      providerReference: "edits/1",
+      providerReference: null,
       metrics: [
         { metricKey: "crashes", value: 1 },
         { metricKey: "crashes", value: 2 },

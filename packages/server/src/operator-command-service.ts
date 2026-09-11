@@ -106,6 +106,7 @@ import {
   googlePlayOpenTestingPromotionCapability,
   GooglePlayReleaseLifecycleObservationRequestSchema,
   GooglePlayReleaseLifecycleCollectionInputSchema,
+  GooglePlayReleaseLifecycleEvidenceContentSchema,
   type GooglePlayReleaseLifecycleObservationRequest,
   googlePlayReleaseLifecycleCollectionCapability,
   parseGooglePlayAccountIdentity,
@@ -191,6 +192,7 @@ import {
   type ReleaseTrainObservation,
   type ReleaseTrainObservationRequest,
   type ReleaseTrainObservationResult,
+  type ReleaseTrainProviderState,
   type ReleaseTrainRollbackApproval,
 } from "@lantern/contracts";
 import {
@@ -247,7 +249,11 @@ import {
   isReleaseTrainApprovalStatus,
   isReleaseTrainDispatchedStatus,
   isReleaseTrainObservationFresh,
+  RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
   releaseTrainActionAllowed,
+  releaseTrainFinalStageKey,
+  releaseTrainProviderStateFromLifecycle,
+  releaseTrainStageKeyEnteredAt,
   releaseTrainStateEnteredAt,
   selectReleaseTrainResumeObservation,
   validateScheduleInput,
@@ -340,6 +346,10 @@ export class OperatorCommandService {
     >,
     private readonly supportEvents?: SupportEventStore,
     private readonly releaseTrains?: ReleaseTrainStore,
+    private readonly providerReleaseEvidence?: Pick<
+      PostgresEvidenceStore,
+      "get"
+    >,
   ) {}
 
   async execute(
@@ -4033,6 +4043,7 @@ export class OperatorCommandService {
           observations: releaseTrainRecordedObservations(
             input.detail.observations,
           ),
+          requiredStageKey: releaseTrainFinalStageKey(train.intent),
           notBefore: releaseTrainStateEnteredAt(
             input.detail.transitions,
             "rolling_out",
@@ -4071,11 +4082,18 @@ export class OperatorCommandService {
         });
       }
       case "finish_rollback": {
+        // A rollback reverts the stage it began on, so the provider must
+        // confirm the revert on that stage, not on a stage reached later.
         const evaluation = evaluateReleaseTrainReconciliation({
           action: "finish_rollback",
           intent: train.intent,
           observations: releaseTrainRecordedObservations(
             input.detail.observations,
+          ),
+          requiredStageKey: releaseTrainStageKeyEnteredAt(
+            train.intent,
+            input.detail.transitions,
+            "rolling_back",
           ),
           notBefore: releaseTrainStateEnteredAt(
             input.detail.transitions,
@@ -4124,15 +4142,24 @@ export class OperatorCommandService {
     const request = ReleaseTrainObservationRequestSchema.parse(rawRequest);
     await this.requireApplication(applicationId);
     const store = this.releaseTrainStore();
+    // An ambiguous retry returns the recorded observation before any check that
+    // reads provider state the observation itself may have moved.
+    const replayed = await store.replayObservation(
+      applicationId,
+      trainId,
+      request.requestId,
+      canonicalSha256({ applicationId, trainId, ...request }),
+    );
+    if (replayed) return replayed;
     const detail = await store.detail(applicationId, trainId);
     if (!detail) {
       throw new ReleaseTrainNotFoundError("Release train was not found");
     }
     const train = detail.train;
-    const attested = await this.isReleaseTrainObservationAttested(
+    const attestation = await this.releaseTrainObservationAttestation(
       applicationId,
       train,
-      request.source.externalActionId,
+      request,
     );
     const now = new Date().toISOString();
     const assessment = assessReleaseTrainObservation({
@@ -4140,11 +4167,11 @@ export class OperatorCommandService {
       currentStageIndex: train.stageIndex,
       observation: {
         stageKey: request.stageKey,
-        providerState: request.providerState,
+        providerState: attestation.providerState,
         metrics: request.metrics,
       },
-      attested,
-      observedAt: request.observedAt,
+      attested: attestation.attested,
+      observedAt: attestation.observedAt,
       now,
     });
     const issues: ReleaseTrainIssue[] = [];
@@ -4184,11 +4211,11 @@ export class OperatorCommandService {
       requestSha256: canonicalSha256({ applicationId, trainId, ...request }),
       observation: {
         observationId: request.observationId,
-        observedAt: request.observedAt,
+        observedAt: attestation.observedAt,
         stageKey: request.stageKey,
         source: request.source,
-        providerState: request.providerState,
-        providerReference: request.providerReference,
+        providerState: attestation.providerState,
+        providerReference: attestation.providerReference,
         metrics: request.metrics,
         assessment,
       },
@@ -4215,29 +4242,135 @@ export class OperatorCommandService {
         state: result.train.state,
         revision: result.train.revision,
         revisionAtObservation: request.expectedRevision,
-        providerState: request.providerState,
+        providerState: attestation.providerState,
         pauseReason: result.train.pauseReason,
         stale: assessment.stale,
         attested: assessment.attested,
         replayed: result.replayed,
+        ...(attestation.attested
+          ? { providerEvidenceId: request.source.reference }
+          : {}),
       },
     });
     return result;
   }
 
   /**
-   * A provider observation only carries authority when it is attributable to
-   * the adapter's own dispatch of this train's pinned provider action. Naming
-   * an action that is not the train's, or one that was never dispatched, fails
-   * closed. Naming none records an operator claim, which is preserved but can
-   * only ever pause a rollout, never advance or reconcile one.
+   * Resolves what an observation actually establishes. An operator claim is
+   * preserved as stated but never attested: it can pause a rollout, never
+   * advance or reconcile one. A provider observation instead cites the
+   * immutable provider record the adapter wrote, and that record — not the
+   * request — decides the provider state, the observation time, and the
+   * provider release identity. The citation must be a current observation of
+   * this train's artifact, on the track of the stage it names, at the version
+   * code the pinned submission delivered, and attributable to that pinned
+   * action's dispatch; the caller's own claim must agree with it.
    */
-  private async isReleaseTrainObservationAttested(
+  private async releaseTrainObservationAttestation(
+    applicationId: string,
+    train: ReleaseTrain,
+    request: ReleaseTrainObservationRequest,
+  ): Promise<ReleaseTrainObservationAttestation> {
+    if (request.source.kind !== "provider") {
+      return {
+        attested: false,
+        providerState: request.providerState,
+        providerReference: request.providerReference,
+        observedAt: request.observedAt,
+      };
+    }
+
+    const action = await this.requireReleaseTrainObservationDispatch(
+      applicationId,
+      train,
+      request.source.externalActionId,
+    );
+
+    // The provider release identity comes from the pinned submission's own
+    // recorded provider reference, so a citation can only describe the release
+    // this train actually delivered.
+    const submission = GooglePlayReleaseSubmissionActionRequestSchema.safeParse(
+      action.request,
+    );
+    const providerPrefix = submission.success
+      ? `${submission.data.packageName}:${submission.data.track}:`
+      : null;
+    const deliveredVersionCode =
+      providerPrefix !== null &&
+      action.providerReference?.startsWith(providerPrefix)
+        ? action.providerReference.slice(providerPrefix.length)
+        : null;
+    if (deliveredVersionCode === null) {
+      throw new ReleaseTrainPolicyError(
+        "provider_evidence_missing",
+        "Pinned submission has no recorded provider release to cite",
+      );
+    }
+
+    const record = this.providerReleaseEvidence
+      ? await this.providerReleaseEvidence.get(
+          applicationId,
+          request.source.reference,
+        )
+      : null;
+    const content =
+      record?.source === RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE
+        ? GooglePlayReleaseLifecycleEvidenceContentSchema.safeParse(
+            record.content,
+          )
+        : null;
+    if (!content?.success) {
+      throw new ReleaseTrainPolicyError(
+        "provider_evidence_missing",
+        "Provider observation does not cite a recorded provider release observation",
+      );
+    }
+
+    const stage = train.intent.rolloutStages.find(
+      (candidate) => candidate.stageKey === request.stageKey,
+    );
+    if (
+      stage === undefined ||
+      content.data.artifactId !== train.intent.artifactId ||
+      content.data.track !== stage.track ||
+      String(content.data.versionCode) !== deliveredVersionCode ||
+      !content.data.currentAtCapture
+    ) {
+      throw new ReleaseTrainPolicyError(
+        "provider_evidence_mismatch",
+        "Cited provider record is not the current observation of this train's release and stage",
+      );
+    }
+
+    const providerState = releaseTrainProviderStateFromLifecycle(
+      content.data.lifecycleState,
+    );
+    if (providerState !== request.providerState) {
+      throw new ReleaseTrainPolicyError(
+        "provider_state_unproven",
+        "Cited provider observation does not report the claimed provider state",
+      );
+    }
+
+    return {
+      attested: true,
+      providerState,
+      providerReference: `${content.data.packageName}:${content.data.track}:${String(content.data.versionCode)}`,
+      observedAt: content.data.observedAt,
+    };
+  }
+
+  /**
+   * A provider observation is only attributable to this train when it names the
+   * action the train pinned and that action was dispatched. An action that is
+   * merely approved never reached the provider, so it cannot vouch for any
+   * provider state.
+   */
+  private async requireReleaseTrainObservationDispatch(
     applicationId: string,
     train: ReleaseTrain,
     externalActionId: string | null,
-  ): Promise<boolean> {
-    if (!externalActionId) return false;
+  ): Promise<ExternalAction> {
     const action = (await this.externalActions.list(applicationId)).find(
       (candidate) => candidate.id === externalActionId,
     );
@@ -4259,9 +4392,8 @@ export class OperatorCommandService {
         `Observation names an external action that is ${action.status}`,
       );
     }
-    return true;
+    return action;
   }
-
   /**
    * A rollback may only be authorized by an approved action that is not the
    * release submission this train is rolling out and that names this train, its
@@ -4337,8 +4469,8 @@ export class OperatorCommandService {
   /**
    * A train may only pin an external action that actually authorizes its own
    * provider mutation: the platform's release-submission capability, bound to
-   * this artifact revision and checksum, this campaign, and the first rollout
-   * track. Anything else fails closed.
+   * this artifact revision and checksum, this campaign, and the track every
+   * rollout stage plans. Anything else fails closed.
    */
   private async assertReleaseTrainApprovalBinding(
     applicationId: string,
@@ -4363,20 +4495,23 @@ export class OperatorCommandService {
         "Approving external action is not a release submission for this platform",
       );
     }
-    const [firstStage] = request.rolloutStages;
     const submission = GooglePlayReleaseSubmissionActionRequestSchema.safeParse(
       action.request,
     );
-    if (
-      !firstStage ||
+    // One pinned submission authorizes one track, so a train may only plan
+    // stages on that track. Advancing into a track no approved action covers
+    // would be a provider mutation without an authorization.
+    const unauthorized =
       !submission.success ||
       submission.data.artifact.id !== artifact.id ||
       submission.data.artifact.revision !== artifact.revision ||
       submission.data.artifact.sha256 !== artifact.sha256 ||
       submission.data.artifact.campaignId !== request.campaignId ||
       submission.data.campaign.id !== request.campaignId ||
-      submission.data.track !== firstStage.track
-    ) {
+      request.rolloutStages.some(
+        (stage) => stage.track !== submission.data.track,
+      );
+    if (unauthorized) {
       throw new ReleaseTrainPolicyError(
         "external_action_binding_mismatch",
         "Approving external action does not authorize this artifact, campaign, and track",
@@ -4484,6 +4619,14 @@ function releaseTrainRecordedObservations(
     attested: observation.assessment.attested,
   }));
 }
+
+/** Provider truth an observation establishes, and where it was read from. */
+type ReleaseTrainObservationAttestation = {
+  attested: boolean;
+  providerState: ReleaseTrainProviderState;
+  providerReference: string | null;
+  observedAt: string;
+};
 
 function safeGooglePlayPackage(accountIdentity: string): string | null {
   try {

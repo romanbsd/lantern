@@ -743,6 +743,7 @@ describe("release train reconciliation", () => {
     expect(
       evaluateReleaseTrainReconciliation({
         action: "complete",
+        requiredStageKey: "production",
         intent: intent(),
         observations,
         notBefore: phaseStartedAt,
@@ -754,6 +755,7 @@ describe("release train reconciliation", () => {
   it("refuses to reconcile from an unattested claim", () => {
     const result = evaluateReleaseTrainReconciliation({
       action: "complete",
+      requiredStageKey: "production",
       intent: intent(),
       observations: [{ ...observations[0]!, attested: false }],
       notBefore: phaseStartedAt,
@@ -766,6 +768,7 @@ describe("release train reconciliation", () => {
   it("lets a later unattested claim block older recorded evidence", () => {
     const result = evaluateReleaseTrainReconciliation({
       action: "complete",
+      requiredStageKey: "production",
       intent: intent(),
       observations: [
         observations[0]!,
@@ -785,6 +788,7 @@ describe("release train reconciliation", () => {
   it("refuses to reconcile with no observations", () => {
     const result = evaluateReleaseTrainReconciliation({
       action: "complete",
+      requiredStageKey: "production",
       intent: intent(),
       observations: [],
       notBefore: phaseStartedAt,
@@ -797,6 +801,7 @@ describe("release train reconciliation", () => {
   it("refuses to reconcile from stale observations", () => {
     const result = evaluateReleaseTrainReconciliation({
       action: "complete",
+      requiredStageKey: "production",
       intent: intent(),
       observations: [
         { ...observations[0]!, observedAt: "2026-09-10T20:00:00.000Z" },
@@ -811,6 +816,7 @@ describe("release train reconciliation", () => {
   it("refuses proof recorded before the transition being reconciled", () => {
     const result = evaluateReleaseTrainReconciliation({
       action: "finish_rollback",
+      requiredStageKey: "production",
       intent: intent(),
       observations: [
         {
@@ -831,6 +837,7 @@ describe("release train reconciliation", () => {
   it("refuses to complete from a pristine but not-yet-reconciled track", () => {
     const result = evaluateReleaseTrainReconciliation({
       action: "complete",
+      requiredStageKey: "production",
       intent: intent(),
       observations: [{ ...observations[0]!, providerState: "applied" }],
       notBefore: phaseStartedAt,
@@ -843,6 +850,7 @@ describe("release train reconciliation", () => {
   it("refuses to complete from an observation of an earlier stage", () => {
     const result = evaluateReleaseTrainReconciliation({
       action: "complete",
+      requiredStageKey: "production",
       intent: intent(),
       observations: [{ ...observations[0]!, stageKey: "beta" }],
       notBefore: phaseStartedAt,
@@ -857,6 +865,7 @@ describe("release train reconciliation", () => {
       expect(
         evaluateReleaseTrainReconciliation({
           action: "finish_rollback",
+          requiredStageKey: "production",
           intent: intent(),
           observations: [{ ...observations[0]!, providerState }],
           notBefore: phaseStartedAt,
@@ -866,10 +875,11 @@ describe("release train reconciliation", () => {
     }
   });
 
-  it("requires the rollback proof from any stage but rejects unproven states", () => {
+  it("requires the rollback proof on the stage being reverted", () => {
     expect(
       evaluateReleaseTrainReconciliation({
         action: "finish_rollback",
+        requiredStageKey: "internal",
         intent: intent(),
         observations: [
           {
@@ -883,19 +893,31 @@ describe("release train reconciliation", () => {
       }),
     ).toEqual({ reconciled: true, issues: [] });
 
-    const result = evaluateReleaseTrainReconciliation({
+    const wrongStage = evaluateReleaseTrainReconciliation({
       action: "finish_rollback",
+      requiredStageKey: "internal",
+      intent: intent(),
+      observations: [{ ...observations[0]!, providerState: "reconciled" }],
+      notBefore: phaseStartedAt,
+      now,
+    });
+    expect(codes(wrongStage.issues)).toEqual(["reconciliation_stage_mismatch"]);
+
+    const unproven = evaluateReleaseTrainReconciliation({
+      action: "finish_rollback",
+      requiredStageKey: "production",
       intent: intent(),
       observations: [{ ...observations[0]!, providerState: "applying" }],
       notBefore: phaseStartedAt,
       now,
     });
-    expect(codes(result.issues)).toEqual(["reconciliation_provider_state"]);
+    expect(codes(unproven.issues)).toEqual(["reconciliation_provider_state"]);
   });
 
   it("lets the newest proof win over an older qualifying observation", () => {
     const result = evaluateReleaseTrainReconciliation({
       action: "finish_rollback",
+      requiredStageKey: "production",
       intent: intent(),
       observations: [
         {
@@ -919,11 +941,13 @@ describe("release train reconciliation", () => {
   it("accepts a fresh observation among stale ones", () => {
     const result = evaluateReleaseTrainReconciliation({
       action: "complete",
+      requiredStageKey: "production",
       intent: intent(),
       observations: [
         { ...observations[0]!, observedAt: "2026-09-10T20:00:00.000Z" },
         observations[0]!,
       ],
+      notBefore: null,
       now,
     });
     expect(result.reconciled).toBe(true);

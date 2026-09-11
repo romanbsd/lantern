@@ -39,6 +39,7 @@ import type {
   ReleaseTrainObservationSource,
   ReleaseTrainPauseReason,
   ReleaseTrainProviderState,
+  ReleaseTrainRollbackApproval,
   ReleaseTrainState,
   ReleaseTrainTransitionAction,
   StoreListingContent,
@@ -3739,6 +3740,9 @@ export const releaseTrainTransitions = pgTable(
     actorId: text("actor_id").notNull(),
     requestId: text("request_id").notNull(),
     occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    rollbackApproval: jsonb("rollback_approval")
+      .$type<ReleaseTrainRollbackApproval>()
+      .default(sql`NULL`),
   },
   (table) => [
     primaryKey({
