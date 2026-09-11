@@ -222,6 +222,35 @@ describe("OperatorCommandService lifecycle delivery", () => {
     expect(preview.audienceSelected).toBe(60);
   });
 
+  it("rejects a stale audience snapshot during preview", async () => {
+    const content = {
+      ...audienceContent(),
+      dryRun: {
+        ...audienceContent().dryRun,
+        observedAt: "2020-01-01T00:00:00.000Z",
+      },
+    };
+    const { service } = createService({
+      evidence: {
+        id: audienceEvidenceId,
+        companyId,
+        applicationId,
+        source: "lifecycle:audience_dry_run",
+        content,
+        contentSha256: canonicalSha256(content),
+        sensitivity: "internal",
+      },
+    });
+    const preview = await service.previewLifecycleDelivery(
+      applicationId,
+      proposal(),
+    );
+    expect(preview.ready).toBe(false);
+    expect(preview.issues.map((issue) => issue.code)).toContain(
+      "audience.snapshot_stale",
+    );
+  });
+
   it("fails a preview when the audience evidence is missing", async () => {
     const { service } = createService({ evidence: null });
     const preview = await service.previewLifecycleDelivery(

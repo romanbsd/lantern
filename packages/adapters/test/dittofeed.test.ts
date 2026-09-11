@@ -199,6 +199,26 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     });
   });
 
+  it("rejects an oversized provider response before buffering it", async () => {
+    const huge = `{"id":"${"x".repeat(300_000)}"}`;
+    const { fetch } = fakeFetch((call) =>
+      call.method === "GET"
+        ? jsonResponse({ error: "not found" }, 404)
+        : new Response(huge, { status: 201 }),
+    );
+    await expect(
+      new DittofeedLifecycleDeliveryClient(1_000, fetch).createJourney({
+        request: actionRequest(),
+        credential,
+        idempotencyKey: "idem-1",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({
+      kind: "invalid_response",
+      outcomeUnknown: true,
+    });
+  });
+
   it("retries a rate limit but reconciles an ambiguous write failure", async () => {
     const rateLimited = fakeFetch((call) =>
       call.url.includes("/by-external-id/")

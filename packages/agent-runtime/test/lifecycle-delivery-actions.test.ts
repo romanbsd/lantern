@@ -531,7 +531,7 @@ describe("lifecycle delivery action adapter", () => {
     });
   });
 
-  it("retries a scheduled cohort when the local observation outbox fails", async () => {
+  it("reconciles a scheduled cohort when the local observation outbox fails", async () => {
     const { adapter, action } = harness({
       command: {
         kind: "schedule_cohort",
@@ -549,8 +549,8 @@ describe("lifecycle delivery action adapter", () => {
       }),
     ).rejects.toMatchObject({
       code: "lifecycle_delivery_observation_schedule_failed",
-      retryable: true,
-      outcomeUnknown: false,
+      retryable: false,
+      outcomeUnknown: true,
     });
   });
 

@@ -29,6 +29,7 @@ export function lifecycleDeliverySelectionPolicySha256(
   return canonicalSha256({
     journeyKey: journey.journeyKey,
     revision: journey.revision,
+    connectionId: journey.connectionId,
     purpose: journey.purpose,
     channel: journey.channel,
     localePolicy: journey.localePolicy,
@@ -54,6 +55,7 @@ export type LifecycleDeliveryAudienceState = {
   evidenceId: string;
   evidenceContentSha256: string;
   providerSnapshotId: string;
+  observedAt: string;
   ready: boolean;
   selected: number;
   journey: LifecycleJourneyDraft;
@@ -236,6 +238,15 @@ export function evaluateLifecycleDeliveryPreview(input: {
         ),
       );
     }
+    if (audience.journey.connectionId !== journey.connectionId) {
+      issues.push(
+        issue(
+          "audience.connection_mismatch",
+          "audienceEvidenceId",
+          "Audience evidence was produced for a different connection",
+        ),
+      );
+    }
     if (
       lifecycleDeliverySelectionPolicySha256(audience.journey) !==
       selectionPolicySha256
@@ -245,6 +256,36 @@ export function evaluateLifecycleDeliveryPreview(input: {
           "audience.selection_policy_mismatch",
           "audienceEvidenceId",
           "Audience evidence was produced from a different journey selection policy",
+        ),
+      );
+    }
+    const observedAtMs = Date.parse(audience.observedAt);
+    const evaluatedAtMs = Date.parse(input.evaluatedAt);
+    const staleWindowMs = journey.frequencyCap.windowHours * 60 * 60 * 1_000;
+    if (
+      Number.isFinite(observedAtMs) &&
+      Number.isFinite(evaluatedAtMs) &&
+      evaluatedAtMs - observedAtMs > staleWindowMs
+    ) {
+      issues.push(
+        issue(
+          "audience.snapshot_stale",
+          "audienceEvidenceId",
+          "Audience snapshot is stale for the frequency-cap window",
+        ),
+      );
+    }
+    if (
+      command.kind === "schedule_cohort" &&
+      Number.isFinite(observedAtMs) &&
+      Number.isFinite(Date.parse(command.scheduledAt)) &&
+      Date.parse(command.scheduledAt) - observedAtMs > staleWindowMs
+    ) {
+      issues.push(
+        issue(
+          "audience.snapshot_stale",
+          "command.scheduledAt",
+          "Audience snapshot expires before the scheduled send",
         ),
       );
     }

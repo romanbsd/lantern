@@ -214,26 +214,38 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
       }
 
       if (request.command.kind === "schedule_cohort") {
-        try {
-          await dependencies.proposeObservation(
-            buildObservationAction(
-              action,
-              request,
-              outcome.scheduleReference,
-              now().toISOString(),
-            ),
-            lifecycleDeliveryObservationDueAt(
-              request.journey,
-              request.command.scheduledAt,
-            ),
-          );
-        } catch (error) {
+        const observeAction = buildObservationAction(
+          action,
+          request,
+          outcome.scheduleReference,
+          now().toISOString(),
+        );
+        const notBefore = lifecycleDeliveryObservationDueAt(
+          request.journey,
+          request.command.scheduledAt,
+        );
+        let observationError: unknown;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            await dependencies.proposeObservation(observeAction, notBefore);
+            observationError = undefined;
+            break;
+          } catch (error) {
+            observationError = error;
+            await new Promise((resolve) =>
+              setTimeout(resolve, 50 * (attempt + 1)),
+            );
+          }
+        }
+        if (observationError) {
+          // The cohort was accepted; do not replay it. Reconcile instead so the
+          // accepted provider mutation is never duplicated.
           throw new ExternalActionExecutionError(
             "Dittofeed accepted the scheduled cohort but Lantern could not schedule its outcome observation",
             "lifecycle_delivery_observation_schedule_failed",
-            true,
             false,
-            { cause: error },
+            true,
+            { cause: observationError },
           );
         }
       }
@@ -641,6 +653,7 @@ async function requireApprovedAudience(
     content.data.decision.selected !== request.audienceSelected ||
     content.data.dryRun.providerSnapshotId !==
       request.audienceProviderSnapshotId ||
+    content.data.journey.connectionId !== request.connectionId ||
     lifecycleDeliverySelectionPolicySha256(content.data.journey) !==
       request.selectionPolicySha256 ||
     (request.command.kind === "schedule_cohort" &&
