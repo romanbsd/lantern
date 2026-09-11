@@ -11,7 +11,6 @@ import {
   buildLifecycleDeliveryActionRequest,
   buildLifecycleDeliveryObservationEvidenceContent,
   evaluateLifecycleDeliveryPreview,
-  lifecycleDeliveryProviderJourneyId,
   lifecycleDeliverySelectionPolicySha256,
   type LifecycleDeliveryAudienceState,
   type LifecycleDeliveryConnectionState,
@@ -212,28 +211,9 @@ describe("evaluateLifecycleDeliveryPreview", () => {
     );
   });
 
-  it("rejects a mismatched provider journey target", () => {
-    const preview = evaluateLifecycleDeliveryPreview({
-      journey: journey(),
-      connection: connection(),
-      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
-      audience: audience(),
-      command: {
-        kind: "pause_journey",
-        providerJourneyId: "onboarding-day-1:999",
-      },
-      latestApprovedRevision: null,
-      evaluatedAt,
-    });
-    expect(preview.issues.map((issue) => issue.code)).toContain(
-      "command.provider_journey_mismatch",
-    );
-  });
-
   it("validates a small cohort schedule", () => {
     const valid: LifecycleDeliveryCommand = {
       kind: "schedule_cohort",
-      providerJourneyId: lifecycleDeliveryProviderJourneyId(journey()),
       cohortKey: "snapshot-1",
       cohortSize: 5,
       scheduledAt: "2026-09-11T02:00:00.000Z",
@@ -298,7 +278,6 @@ describe("buildLifecycleDeliveryActionRequest", () => {
       audience: audience(),
       command: {
         kind: "test_send",
-        providerJourneyId: lifecycleDeliveryProviderJourneyId(journey()),
         templateKey: "welcome-email",
         testRecipientRef: "ref:operator-seed-1",
       },

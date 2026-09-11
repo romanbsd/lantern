@@ -91,15 +91,6 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
         );
       }
       if (
-        request.command.kind !== "create_journey" &&
-        request.command.providerJourneyId !== request.journey.journeyKey
-      ) {
-        throw permanent(
-          "lifecycle_delivery_scope_mismatch",
-          "Lifecycle delivery command does not target the stable provider journey",
-        );
-      }
-      if (
         request.selectionPolicySha256 !==
         lifecycleDeliverySelectionPolicySha256(request.journey)
       ) {
@@ -438,6 +429,19 @@ async function requireApprovedAudience(
       "Approved audience snapshot is stale for the schedule window",
     );
   }
+  if (request.command.kind === "schedule_cohort") {
+    const scheduledAtMs = Date.parse(request.command.scheduledAt);
+    if (
+      Number.isFinite(scheduledAtMs) &&
+      Number.isFinite(evaluatedAtMs) &&
+      scheduledAtMs <= evaluatedAtMs
+    ) {
+      throw permanent(
+        "stale_lifecycle_delivery_schedule",
+        "Scheduled cohort start time has already passed",
+      );
+    }
+  }
 }
 
 function requireExecutionAuthority(
@@ -470,7 +474,7 @@ function requireExecutionAuthority(
 }
 
 function providerReference(request: LifecycleDeliveryActionRequest): string {
-  return request.journey.journeyKey;
+  return `${request.connectionId}:${request.journey.journeyKey}`;
 }
 
 function permanent(

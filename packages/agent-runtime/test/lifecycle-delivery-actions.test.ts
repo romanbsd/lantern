@@ -137,7 +137,6 @@ function observation() {
 
 function port(
   outcome: LifecycleDeliveryProviderOutcome = {
-    providerJourneyId: "onboarding-day-1",
     observedAt: "2026-09-11T01:00:00.000Z",
     observation: observation(),
   },
@@ -281,6 +280,7 @@ function harness(
         apiKey: "api-key-12345678",
       }),
     port: overrides.port ?? port(),
+    now: () => new Date("2026-09-11T12:00:00.000Z"),
   });
 
   return {
@@ -301,7 +301,7 @@ describe("lifecycle delivery action adapter", () => {
       idempotencyKey: action.idempotencyKey,
       signal: new AbortController().signal,
     });
-    expect(result.providerReference).toBe("onboarding-day-1");
+    expect(result.providerReference).toBe(`${connectionId}:onboarding-day-1`);
     expect(recordedEvidence).toHaveLength(1);
     expect(recordedEvidence[0]?.source).toBe("lifecycle:delivery_observation");
     expect(recordedEvidence[0]?.sensitivity).toBe("internal");
@@ -434,11 +434,13 @@ describe("lifecycle delivery action adapter", () => {
     });
   });
 
-  it("rejects a follow-up command that targets the wrong provider journey", async () => {
+  it("refuses to dispatch a schedule whose start time has passed", async () => {
     const { adapter, action } = harness({
       command: {
-        kind: "pause_journey",
-        providerJourneyId: "some-other-journey",
+        kind: "schedule_cohort",
+        cohortKey: "snapshot-1",
+        cohortSize: 5,
+        scheduledAt: "2026-09-11T00:00:00.000Z",
       },
     });
     await expect(
@@ -447,7 +449,10 @@ describe("lifecycle delivery action adapter", () => {
         idempotencyKey: action.idempotencyKey,
         signal: new AbortController().signal,
       }),
-    ).rejects.toMatchObject({ code: "lifecycle_delivery_scope_mismatch" });
+    ).rejects.toMatchObject({
+      code: "stale_lifecycle_delivery_schedule",
+      retryable: false,
+    });
   });
 
   it("treats an observation failure after an accepted send as ambiguous", async () => {
@@ -465,7 +470,6 @@ describe("lifecycle delivery action adapter", () => {
     const { adapter, action } = harness({
       command: {
         kind: "schedule_cohort",
-        providerJourneyId: "onboarding-day-1",
         cohortKey: "snapshot-1",
         cohortSize: 5,
         scheduledAt: "2026-09-12T00:00:00.000Z",

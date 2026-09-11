@@ -113,7 +113,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     const { fetch, calls } = fakeFetch(() =>
       jsonResponse({
         id: "journey-existing",
-        externalId: "onboarding-day-1",
+        externalId: `${connectionId}:onboarding-day-1`,
         revision: 1,
         selectionPolicySha256: "a".repeat(64),
       }),
@@ -133,7 +133,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     const { fetch } = fakeFetch(() =>
       jsonResponse({
         id: "journey-existing",
-        externalId: "onboarding-day-1",
+        externalId: `${connectionId}:onboarding-day-1`,
         revision: 99,
         selectionPolicySha256: "a".repeat(64),
       }),
@@ -165,7 +165,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     expect(outcome.providerJourneyId).toBe("journey-new");
     const post = calls.find((call) => call.method === "POST");
     expect(post?.body).toMatchObject({
-      externalId: "onboarding-day-1",
+      externalId: `${connectionId}:onboarding-day-1`,
       selectionPolicySha256: "a".repeat(64),
     });
   });
@@ -179,7 +179,6 @@ describe("DittofeedLifecycleDeliveryClient", () => {
       ).updateJourney({
         request: actionRequest({
           kind: "update_journey",
-          providerJourneyId: "onboarding-day-1",
         }),
         credential,
         idempotencyKey: "idem-1",
@@ -195,7 +194,6 @@ describe("DittofeedLifecycleDeliveryClient", () => {
       ).updateJourney({
         request: actionRequest({
           kind: "update_journey",
-          providerJourneyId: "onboarding-day-1",
         }),
         credential,
         idempotencyKey: "idem-1",
@@ -286,7 +284,6 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     await client.sendTest({
       request: actionRequest({
         kind: "test_send",
-        providerJourneyId: "onboarding-day-1",
         templateKey: "welcome",
         testRecipientRef: "ref:operator-seed-1",
       }),
@@ -305,7 +302,6 @@ describe("DittofeedLifecycleDeliveryClient", () => {
       client.scheduleCohort({
         request: actionRequest({
           kind: "schedule_cohort",
-          providerJourneyId: "onboarding-day-1",
           cohortKey: "snapshot-1",
           cohortSize: 5,
           scheduledAt: "2026-09-12T00:00:00.000Z",
@@ -425,7 +421,6 @@ describe("DittofeedLifecycleDeliveryClient", () => {
       client.sendTest({
         request: actionRequest({
           kind: "test_send",
-          providerJourneyId: "onboarding-day-1",
           templateKey: "welcome",
           testRecipientRef: "ref:operator-seed-1",
         }),
