@@ -32,6 +32,7 @@ if (!databaseUrl) {
   let sql: ReturnType<typeof postgres>;
   let commands: OperatorCommandService;
   let trains: PostgresReleaseTrainStore;
+  let actions: PostgresExternalActionStore;
 
   function createRequest(
     requestId: string,
@@ -119,8 +120,9 @@ if (!databaseUrl) {
   /** Wires the service under test to a release-train store. */
   function buildCommands(
     releaseTrains: PostgresReleaseTrainStore,
+    externalActions: PostgresExternalActionStore = actions,
   ): OperatorCommandService {
-    const evidence = new PostgresExternalActionStore(sql);
+    const evidence = externalActions;
     const noop = { list: async () => [] };
     return new OperatorCommandService(
       new PostgresApplicationStore(sql),
@@ -169,6 +171,26 @@ if (!databaseUrl) {
       const detail = await trains.detail(...args);
       await commit();
       return detail;
+    };
+    return store;
+  }
+
+  /**
+   * Wraps the external-action store so a row another request committed stays
+   * invisible to the first lookup. That is the window a racing request reads
+   * in: the winner has not committed its row yet when the loser looks for it.
+   */
+  function storeMissingFirstLookup(): PostgresExternalActionStore {
+    const store = Object.create(actions) as PostgresExternalActionStore;
+    let first = true;
+    store.list = async (applicationId: string) => {
+      const listed = await actions.list(applicationId);
+      if (!first) return listed;
+      first = false;
+      return listed.filter(
+        (action) =>
+          action.capability !== RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
+      );
     };
     return store;
   }
@@ -271,6 +293,7 @@ if (!databaseUrl) {
     });
 
     trains = new PostgresReleaseTrainStore(sql);
+    actions = new PostgresExternalActionStore(sql);
     commands = buildCommands(trains);
   });
 
@@ -705,6 +728,51 @@ if (!databaseUrl) {
     expect(first.actionId).toBe(second.actionId);
     expect(first.approvalId).toBe(second.approvalId);
     expect([first.replayed, second.replayed].sort()).toEqual([false, true]);
+    const rows = await sql<{ count: string }[]>`
+      SELECT count(*)::text AS count FROM external_actions
+       WHERE application_id = ${applicationId}
+         AND idempotency_key = ${rollbackKey(trainId, requestId)}
+    `;
+    expect(rows[0]?.count).toBe("1");
+  });
+
+  it("replays a committed approval the racing request's lookup missed", async () => {
+    const trainId = await pausedTrain("rollback-authorization-create-7");
+    const requestId = "rollback-authorization-request-7";
+    const committed = await commands.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      { requestId },
+      "operator-1",
+    );
+
+    // The pause this approval authorized is consumed between the racing
+    // request's read of the train and its proposal, so a proposal evaluated now
+    // would refuse the pause it no longer finds. The request is the same
+    // logical operation either way, so it gets the committed approval back
+    // instead of a conflict for the approval's own success.
+    const racing = buildCommands(
+      storeWithCommitAfterRead(async () => {
+        await sql`
+          UPDATE release_trains
+             SET state = 'rolling_out', revision = revision + 1,
+                 updated_at = now()
+           WHERE application_id = ${applicationId} AND id = ${trainId}
+        `;
+      }),
+      storeMissingFirstLookup(),
+    );
+
+    const retried = await racing.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      { requestId },
+      "operator-1",
+    );
+
+    expect(retried.replayed).toBe(true);
+    expect(retried.actionId).toBe(committed.actionId);
+    expect(retried.approvalId).toBe(committed.approvalId);
     const rows = await sql<{ count: string }[]>`
       SELECT count(*)::text AS count FROM external_actions
        WHERE application_id = ${applicationId}
