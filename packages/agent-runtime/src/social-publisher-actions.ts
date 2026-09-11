@@ -245,14 +245,20 @@ export function createSocialPublisherActionAdapter(dependencies: {
         "Social export package is no longer available",
       );
     }
-    // A cancelled campaign or a deliverable revised since this package was
-    // built must block publication even though the package revision itself
-    // still hashes and numbers the same — the package doesn't carry the
-    // campaign's own current status.
+    // A paused/completed/cancelled campaign or a deliverable revised since
+    // this package was built must block publication even though the package
+    // revision itself still hashes and numbers the same — the package
+    // doesn't carry the campaign's own current status. Mirrors the
+    // exportable-status check in validateSocialExportPackage
+    // (packages/core/src/social-exports.ts): only draft/active campaigns may
+    // still produce publications.
     const campaign = campaignSnapshot.campaigns.find(
       (candidate) => candidate.id === request.revision.campaignId,
     );
-    if (!campaign || campaign.status === "cancelled") {
+    if (
+      !campaign ||
+      (campaign.status !== "draft" && campaign.status !== "active")
+    ) {
       throw permanent(
         "social_publication_campaign_unavailable",
         "Campaign is no longer available for publication",
@@ -742,30 +748,35 @@ export function registerSocialPublisherActionAdapter(
         connectionId,
         excludeActionId,
       ) => {
-        // Also blocks on other actions still 'executing' with a live
-        // lease: the runtime only flips an ambiguous outcome to
-        // 'reconciling' after the adapter's promise resolves, which is
-        // strictly after this lock has already released, so a status
-        // check limited to 'reconciling' alone would miss that gap. An
-        // 'executing' row is merely in-flight (retryable), while a
-        // 'reconciling' row is a genuinely unresolved outcome (permanent);
-        // order reconciling first so it wins when both are present.
-        const rows = await database.sql<Array<{ status: string }>>`
-          SELECT status FROM external_actions
+        // Also blocks on other actions still 'executing': the runtime only
+        // flips an ambiguous outcome to 'reconciling' after the adapter's
+        // promise resolves, which is strictly after this lock has already
+        // released, so a status check limited to 'reconciling' alone would
+        // miss that gap. A worker that crashes after sending a status but
+        // before recording evidence leaves the row 'executing' forever —
+        // lease recovery only runs at runtime startup — so an expired lease
+        // must NOT be treated as "clear": that outcome is unknown, not
+        // resolved, until a startup recovery pass reconciles it. Only a
+        // still-live lease is merely in-flight (retryable); order
+        // reconciling/expired first so either wins when both are present.
+        const rows = await database.sql<
+          Array<{ status: string; lease_live: boolean }>
+        >`
+          SELECT status, execution_lease_expires_at > now() AS lease_live
+          FROM external_actions
           WHERE application_id = ${applicationId}
             AND action_type = ${mastodonPublicationCapability}
             AND request->>'connectionId' = ${connectionId}
             AND id <> ${excludeActionId}
-            AND (
-              status = 'reconciling'
-              OR (status = 'executing' AND execution_lease_expires_at > now())
-            )
-          ORDER BY (status = 'reconciling') DESC
+            AND status IN ('reconciling', 'executing')
+          ORDER BY (status = 'reconciling' OR NOT lease_live) DESC
           LIMIT 1
         `;
         const row = rows[0];
         if (!row) return "clear";
-        return row.status === "reconciling" ? "unresolved" : "in_flight";
+        return row.status === "reconciling" || !row.lease_live
+          ? "unresolved"
+          : "in_flight";
       },
       withPublicationLock: async <T>(
         applicationId: string,

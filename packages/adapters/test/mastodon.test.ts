@@ -183,6 +183,18 @@ describe("MastodonClient", () => {
     });
   });
 
+  it("refuses a dotted-decimal IPv4 literal outside the enumerated unsafe patterns (0.0.0.0/8)", async () => {
+    const fetchImpl = vi.fn();
+    const client = new MastodonClient("0.0.0.1", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "integrity",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("refuses a request when the host resolves to a private address", async () => {
     const fetchImpl = vi.fn();
     const dnsLookup = vi.fn(async () => [{ address: "10.0.0.5", family: 4 }]);
