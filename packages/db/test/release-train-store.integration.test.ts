@@ -1190,6 +1190,96 @@ if (!databaseUrl) {
     }
   });
 
+  it("judges gate freshness after the locks a command waits on, not before", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain(`train-gate-clock-${randomUUID()}`);
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+
+    // The gate is valid for two more seconds, so a command that starts inside
+    // that window may roll out. One that then waits on the gate's own row lock
+    // has to be refused when it commits instead of being admitted on the window
+    // that was still open when it started.
+    await sql`
+      UPDATE evidence_records
+         SET expires_at = clock_timestamp() + interval '2 seconds'
+       WHERE application_id = ${applicationId} AND id = ${gateEvidenceId}
+    `;
+    const holder = postgres(databaseUrl, {
+      max: 1,
+      prepare: false,
+      connection: { search_path: `${schema},public` },
+    });
+    let locked!: () => void;
+    const acquired = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const holding = holder.begin(async (transaction) => {
+      await transaction`
+        SELECT id FROM evidence_records
+         WHERE application_id = ${applicationId} AND id = ${gateEvidenceId}
+         FOR UPDATE
+      `;
+      locked();
+      await held;
+    });
+    await acquired;
+    try {
+      let settled = false;
+      const contended = store
+        .applyCommand(
+          commandInput(trainId, {
+            expectedRevision: 2,
+            operation: "start_rollout",
+            toState: "rolling_out",
+          }),
+        )
+        .finally(() => {
+          settled = true;
+        })
+        .then(
+          (result) => ({ ok: true as const, result }),
+          (error: unknown) => ({ ok: false as const, error }),
+        );
+
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(settled).toBe(false);
+      // Let the gate expire while the command waits on its row.
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+
+      release();
+      const outcome = await contended;
+      expect(outcome.ok).toBe(false);
+      if (!outcome.ok) {
+        expect(outcome.error).toMatchObject({
+          code: "eligibility_lost",
+          issues: [
+            {
+              code: "gate_evidence_expired",
+              message: expect.any(String) as string,
+            },
+          ],
+        });
+      }
+
+      const detail = await store.detail(applicationId, trainId);
+      expect(detail?.train).toMatchObject({ state: "eligible", revision: 2 });
+      expect(detail?.transitions).toHaveLength(1);
+    } finally {
+      release();
+      await holding;
+      await holder.end({ timeout: 5 });
+      await sql`
+        UPDATE evidence_records SET expires_at = NULL
+         WHERE application_id = ${applicationId} AND id = ${gateEvidenceId}
+      `;
+    }
+  }, 15_000);
+
   it("refuses to resume on a gate whose decision aged out", async () => {
     const store = new PostgresReleaseTrainStore(sql);
     const created = await newTrain("train-resume-gate-age-000001");
@@ -1483,17 +1573,27 @@ if (!databaseUrl) {
     });
   });
 
+  /**
+   * An instant `seconds` before this run, so a fixture record is inside the
+   * train's freshness window whenever the suite runs instead of only on the
+   * day the timestamp was written.
+   */
+  function secondsAgo(seconds: number): string {
+    return new Date(Date.now() - seconds * 1_000).toISOString();
+  }
+
   /** One provider lifecycle record for the release the guards below cite. */
   async function recordReleaseLifecycle(
     id: string,
     lifecycleState: string,
     observedAt: string,
     releaseArtifactId = artifactId,
+    versionCode = 251,
   ): Promise<void> {
     const content = {
       artifactId: releaseArtifactId,
       track: "internal",
-      versionCode: 251,
+      versionCode,
       lifecycleState,
     };
     await sql`
@@ -1518,16 +1618,8 @@ if (!databaseUrl) {
     const store = new PostgresReleaseTrainStore(sql);
     const supersededId = "c1111111-1111-4111-8111-111111111111";
     const currentId = "c2222222-2222-4222-8222-222222222222";
-    await recordReleaseLifecycle(
-      supersededId,
-      "published",
-      "2026-09-10T23:00:00.000Z",
-    );
-    await recordReleaseLifecycle(
-      currentId,
-      "rejected",
-      "2026-09-10T23:30:00.000Z",
-    );
+    await recordReleaseLifecycle(supersededId, "published", secondsAgo(500));
+    await recordReleaseLifecycle(currentId, "rejected", secondsAgo(300));
 
     const created = await newTrain(`train-guard-command-${randomUUID()}`);
     const trainId = created.train.id;
@@ -1538,7 +1630,7 @@ if (!databaseUrl) {
     await recordReleaseLifecycle(
       foreignReleaseId,
       "published",
-      "2026-09-10T23:40:00.000Z",
+      secondsAgo(100),
       foreignArtifactId,
     );
 
@@ -1601,16 +1693,8 @@ if (!databaseUrl) {
     const store = new PostgresReleaseTrainStore(sql);
     const supersededId = "c3333333-3333-4333-8333-333333333333";
     const currentId = "c4444444-4444-4444-8444-444444444444";
-    await recordReleaseLifecycle(
-      supersededId,
-      "published",
-      "2026-09-10T23:00:00.000Z",
-    );
-    await recordReleaseLifecycle(
-      currentId,
-      "rejected",
-      "2026-09-10T23:30:00.000Z",
-    );
+    await recordReleaseLifecycle(supersededId, "published", secondsAgo(500));
+    await recordReleaseLifecycle(currentId, "rejected", secondsAgo(300));
 
     const created = await newTrain(`train-guard-observe-${randomUUID()}`);
     const trainId = created.train.id;
@@ -1659,6 +1743,51 @@ if (!databaseUrl) {
     });
   });
 
+  it("refuses a stage advance on a provider record older than the train allows", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const agedId = "cb666666-6666-4666-8666-666666666666";
+    await recordReleaseLifecycle(
+      agedId,
+      "published",
+      secondsAgo(700),
+      artifactId,
+      262,
+    );
+    const created = await newTrain(`train-aged-provider-${randomUUID()}`);
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    // The record was inside the window when the advance was decided, and the
+    // advance is judged against it again here: a record the train's window has
+    // since closed cannot prove the provider state the advance rests on.
+    await expect(
+      store.recordObservation(
+        observationInput(trainId, {
+          expectedRevision: 3,
+          stageIndex: 1,
+          transition: true,
+          providerEvidenceGuard: lifecycleGuard(agedId),
+          guardrailEvidenceGuards: [],
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "observation_stale" });
+
+    const refused = await store.detail(applicationId, trainId);
+    expect(refused?.train).toMatchObject({
+      state: "rolling_out",
+      revision: 3,
+      stageIndex: 0,
+    });
+    expect(refused?.observations).toEqual([]);
+  });
+
   /**
    * One captured guardrail sample for the release the guard test cites. The
    * record is written the way a pinned measurement adapter writes one: service
@@ -1670,6 +1799,7 @@ if (!databaseUrl) {
     id: string,
     value: number,
     observedAt: string,
+    versionCode = 251,
   ): Promise<void> {
     const content = {
       schemaVersion: "1.0.0",
@@ -1677,7 +1807,7 @@ if (!databaseUrl) {
       trainId,
       artifactId,
       track: "internal",
-      versionCode: 251,
+      versionCode,
       metricKey: "crash_free_rate",
       value,
       observedAt,
@@ -1789,11 +1919,7 @@ if (!databaseUrl) {
   it("refuses a stage advance whose cited guardrail sample a newer sample replaced", async () => {
     const store = new PostgresReleaseTrainStore(sql);
     const lifecycleId = "c6666666-6666-4666-8666-666666666666";
-    await recordReleaseLifecycle(
-      lifecycleId,
-      "published",
-      "2026-09-11T00:00:00.000Z",
-    );
+    await recordReleaseLifecycle(lifecycleId, "published", secondsAgo(200));
     const supersededSample = "c7777777-7777-4777-8777-777777777777";
     const newestSample = "c8888888-8888-4888-8888-888888888888";
 
@@ -1803,14 +1929,9 @@ if (!databaseUrl) {
       trainId,
       supersededSample,
       0.999,
-      "2026-09-10T23:00:00.000Z",
+      secondsAgo(500),
     );
-    await recordGuardrailSample(
-      trainId,
-      newestSample,
-      0.9,
-      "2026-09-10T23:30:00.000Z",
-    );
+    await recordGuardrailSample(trainId, newestSample, 0.9, secondsAgo(300));
 
     await store.applyCommand(commandInput(trainId));
     await store.applyCommand(
@@ -1873,6 +1994,93 @@ if (!databaseUrl) {
     });
   });
 
+  it("refuses a stage advance on a guardrail sample older than the train allows", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    // Recorded at a release identity of their own: the guards below resolve the
+    // newest record of the release they cite, and the schema is shared with the
+    // samples other cases wrote.
+    const lifecycleId = "cb111111-1111-4111-8111-111111111111";
+    await recordReleaseLifecycle(
+      lifecycleId,
+      "published",
+      secondsAgo(100),
+      artifactId,
+      259,
+    );
+    const created = await newTrain(`train-stale-sample-${randomUUID()}`);
+    const trainId = created.train.id;
+    const agedSample = "cb222222-2222-4222-8222-222222222222";
+    const freshSample = "cb333333-3333-4333-8333-333333333333";
+    await recordGuardrailSample(
+      trainId,
+      agedSample,
+      0.999,
+      secondsAgo(700),
+      259,
+    );
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    const advancing = (evidenceId: string) =>
+      observationInput(trainId, {
+        expectedRevision: 3,
+        stageIndex: 1,
+        transition: true,
+        providerEvidenceGuard: lifecycleGuard(lifecycleId),
+        guardrailEvidenceGuards: [{ metricKey: "crash_free_rate", evidenceId }],
+        observation: {
+          observationId: randomUUID(),
+          observedAt: new Date().toISOString(),
+          stageKey: "internal",
+          source: {
+            kind: "provider",
+            reference: lifecycleId,
+            externalActionId: null,
+          },
+          providerState: "applied",
+          providerReference: "track-1",
+          metrics: [{ metricKey: "crash_free_rate", value: 0.999, evidenceId }],
+          assessment: assessment(),
+        },
+      });
+
+    // The sample was inside the window when the decision was taken, and the
+    // advance is judged against it again here: a sample the train's window has
+    // since closed cannot confirm the guardrail the decision read from it.
+    await expect(
+      store.recordObservation(advancing(agedSample)),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_stale" });
+
+    const refused = await store.detail(applicationId, trainId);
+    expect(refused?.train).toMatchObject({
+      state: "rolling_out",
+      revision: 3,
+      stageIndex: 0,
+    });
+    expect(refused?.observations).toEqual([]);
+
+    // A sample the window still covers is what the advance may rest on.
+    await recordGuardrailSample(
+      trainId,
+      freshSample,
+      0.999,
+      secondsAgo(5),
+      259,
+    );
+    const advanced = await store.recordObservation(advancing(freshSample));
+    expect(advanced.train).toMatchObject({
+      state: "rolling_out",
+      revision: 4,
+      stageIndex: 1,
+    });
+  });
+
   it("refuses to complete a rollout on a guardrail sample a newer sample replaced", async () => {
     const store = new PostgresReleaseTrainStore(sql);
     const created = await newTrain(`train-complete-guard-${randomUUID()}`);
@@ -1888,18 +2096,8 @@ if (!databaseUrl) {
 
     const healthy = "ca111111-1111-4111-8111-111111111111";
     const later = "ca222222-2222-4222-8222-222222222222";
-    await recordGuardrailSample(
-      trainId,
-      healthy,
-      0.999,
-      "2026-09-10T23:00:00.000Z",
-    );
-    await recordGuardrailSample(
-      trainId,
-      later,
-      0.9,
-      "2026-09-10T23:30:00.000Z",
-    );
+    await recordGuardrailSample(trainId, healthy, 0.999, secondsAgo(500));
+    await recordGuardrailSample(trainId, later, 0.9, secondsAgo(300));
 
     // A completion ends the rollout, so the sample it rests on is re-read: the
     // later sample of the same metric supersedes the healthy reading, and the
@@ -1924,6 +2122,75 @@ if (!databaseUrl) {
       revision: 3,
       stageIndex: 0,
     });
+  });
+
+  it("refuses to complete a rollout on a guardrail sample older than the train allows", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain(`train-complete-stale-${randomUUID()}`);
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    const aged = "cb444444-4444-4444-8444-444444444444";
+    await recordGuardrailSample(trainId, aged, 0.999, secondsAgo(700), 260);
+
+    await expect(
+      store.applyCommand(
+        commandInput(trainId, {
+          expectedRevision: 3,
+          operation: "complete",
+          toState: "completed",
+          stageIndex: 2,
+          guardrailEvidenceGuards: [
+            { metricKey: "crash_free_rate", evidenceId: aged },
+          ],
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_stale" });
+
+    const refused = await store.detail(applicationId, trainId);
+    expect(refused?.train).toMatchObject({
+      state: "rolling_out",
+      revision: 3,
+      stageIndex: 0,
+    });
+  });
+
+  it("refuses to complete a rollout on a provider record older than the train allows", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const agedId = "cb555555-5555-4555-8555-555555555555";
+    await recordReleaseLifecycle(
+      agedId,
+      "published",
+      secondsAgo(700),
+      artifactId,
+      261,
+    );
+    const created = await newTrain(`train-complete-aged-${randomUUID()}`);
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+
+    await expect(
+      store.applyCommand(
+        commandInput(trainId, {
+          expectedRevision: 2,
+          operation: "complete",
+          toState: "completed",
+          providerEvidenceGuard: lifecycleGuard(agedId),
+          guardrailEvidenceGuards: [],
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "observation_stale" });
+
+    const refused = await store.detail(applicationId, trainId);
+    expect(refused?.train).toMatchObject({ state: "eligible", revision: 2 });
+    expect(refused?.transitions).toHaveLength(1);
   });
 
   it("refuses a guardrail sample whose request ID another train already used", async () => {
