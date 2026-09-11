@@ -4316,6 +4316,10 @@ export class OperatorCommandService {
     if (!stored.approvalId) {
       throw new Error("Rollback authorization approval was not recorded");
     }
+    // A racing request can win the insert after this one's lookup missed it.
+    // The store then hands back that winner's row, so this mint — and its
+    // audit — is the replay it actually was.
+    const replayed = stored.id !== action.id;
     await this.audit({
       eventType: "release.train.rollback_authorization_requested",
       message: "Release train rollback authorization requested",
@@ -4330,7 +4334,7 @@ export class OperatorCommandService {
         capability: stored.capability,
         stageKey,
         requestSha256: stored.requestSha256,
-        replayed: false,
+        replayed,
       },
     });
     return {
@@ -4339,7 +4343,7 @@ export class OperatorCommandService {
       capability: stored.capability,
       requestSha256: stored.requestSha256,
       authorization,
-      replayed: false,
+      replayed,
     };
   }
 

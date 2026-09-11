@@ -169,7 +169,9 @@ export class PostgresEvidenceStore {
   /**
    * The newest unexpired record of one provider source for one release object.
    * A citation of an older record cannot prove current provider state, so
-   * callers compare the cited record against this row.
+   * callers compare the cited record against this row. A record the database's
+   * clock has not reached yet is excluded: it is not fresh, so it cannot be
+   * cited, and it must not supersede one that can.
    */
   async getNewestReleaseObservation(
     applicationId: string,
@@ -187,6 +189,7 @@ export class PostgresEvidenceStore {
         AND content ->> 'artifactId' = ${release.artifactId}
         AND content ->> 'track' = ${release.track}
         AND content ->> 'versionCode' = ${String(release.versionCode)}
+        AND observed_at <= clock_timestamp()
         AND (expires_at IS NULL OR expires_at > clock_timestamp())
       ORDER BY observed_at DESC, id DESC
       LIMIT 1
