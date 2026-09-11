@@ -1666,6 +1666,7 @@ if (!databaseUrl) {
    * produced the number.
    */
   async function recordGuardrailSample(
+    trainId: string,
     id: string,
     value: number,
     observedAt: string,
@@ -1673,6 +1674,7 @@ if (!databaseUrl) {
     const content = {
       schemaVersion: "1.0.0",
       applicationId,
+      trainId,
       artifactId,
       track: "internal",
       versionCode: 251,
@@ -1718,6 +1720,10 @@ if (!databaseUrl) {
       track?: string;
       /** Files the sample as `metricKey` while its content claims this one. */
       contentMetricKey?: string;
+      /** Files the sample for `artifactId` while its content names this one. */
+      contentArtifactId?: string;
+      /** Files the sample for `trainId` while its content names this one. */
+      contentTrainId?: string;
     } = {},
   ): ReleaseTrainGuardrailSampleStoreInput {
     const observedAt = new Date().toISOString();
@@ -1726,7 +1732,8 @@ if (!databaseUrl) {
     const content = {
       schemaVersion: "1.0.0",
       applicationId,
-      artifactId,
+      trainId: identity.contentTrainId ?? trainId,
+      artifactId: identity.contentArtifactId ?? artifactId,
       track,
       versionCode: 251,
       metricKey: identity.contentMetricKey ?? metricKey,
@@ -1789,15 +1796,22 @@ if (!databaseUrl) {
     );
     const supersededSample = "c7777777-7777-4777-8777-777777777777";
     const newestSample = "c8888888-8888-4888-8888-888888888888";
+
+    const created = await newTrain(`train-guard-sample-${randomUUID()}`);
+    const trainId = created.train.id;
     await recordGuardrailSample(
+      trainId,
       supersededSample,
       0.999,
       "2026-09-10T23:00:00.000Z",
     );
-    await recordGuardrailSample(newestSample, 0.9, "2026-09-10T23:30:00.000Z");
+    await recordGuardrailSample(
+      trainId,
+      newestSample,
+      0.9,
+      "2026-09-10T23:30:00.000Z",
+    );
 
-    const created = await newTrain(`train-guard-sample-${randomUUID()}`);
-    const trainId = created.train.id;
     await store.applyCommand(commandInput(trainId));
     await store.applyCommand(
       commandInput(trainId, {
@@ -1857,6 +1871,80 @@ if (!databaseUrl) {
       revision: 4,
       stageIndex: 1,
     });
+  });
+
+  it("refuses to complete a rollout on a guardrail sample a newer sample replaced", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain(`train-complete-guard-${randomUUID()}`);
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    const healthy = "ca111111-1111-4111-8111-111111111111";
+    const later = "ca222222-2222-4222-8222-222222222222";
+    await recordGuardrailSample(
+      trainId,
+      healthy,
+      0.999,
+      "2026-09-10T23:00:00.000Z",
+    );
+    await recordGuardrailSample(
+      trainId,
+      later,
+      0.9,
+      "2026-09-10T23:30:00.000Z",
+    );
+
+    // A completion ends the rollout, so the sample it rests on is re-read: the
+    // later sample of the same metric supersedes the healthy reading, and the
+    // train is not completed on evidence a capture has already replaced.
+    await expect(
+      store.applyCommand(
+        commandInput(trainId, {
+          expectedRevision: 3,
+          operation: "complete",
+          toState: "completed",
+          stageIndex: 2,
+          guardrailEvidenceGuards: [
+            { metricKey: "crash_free_rate", evidenceId: healthy },
+          ],
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_superseded" });
+
+    const refused = await store.detail(applicationId, trainId);
+    expect(refused?.train).toMatchObject({
+      state: "rolling_out",
+      revision: 3,
+      stageIndex: 0,
+    });
+  });
+
+  it("refuses a guardrail sample whose request ID another train already used", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const first = await newTrain(`train-sample-first-${randomUUID()}`);
+    const second = await newTrain(`train-sample-second-${randomUUID()}`);
+    const requestId = `sample-shared-${randomUUID()}`;
+
+    const recorded = await store.recordGuardrailSample(
+      sampleInput(first.train.id, requestId, 0.999),
+    );
+    expect(recorded.recorded).toBe(true);
+
+    // The request ID addresses the same record for either train, but the sample
+    // it describes names a different train, so it is refused rather than
+    // reported as a replay of the first train's sample.
+    await expect(
+      store.recordGuardrailSample(
+        sampleInput(second.train.id, requestId, 0.999),
+      ),
+    ).rejects.toBeInstanceOf(EvidenceIdempotencyConflictError);
   });
 
   it("records a guardrail sample once per request ID under retries", async () => {
@@ -1928,6 +2016,15 @@ if (!databaseUrl) {
       store.recordGuardrailSample(
         sampleInput(trainId, `sample-${randomUUID()}`, 0.999, {
           contentMetricKey: "anr_rate",
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_mismatch" });
+
+    // Nor a sample that reads as a release this train never pinned.
+    await expect(
+      store.recordGuardrailSample(
+        sampleInput(trainId, `sample-${randomUUID()}`, 0.999, {
+          contentArtifactId: randomUUID(),
         }),
       ),
     ).rejects.toMatchObject({ code: "guardrail_evidence_mismatch" });

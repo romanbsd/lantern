@@ -938,6 +938,7 @@ function guardrailSampleEvidence(): Evidence {
     {
       schemaVersion: "1.0.0",
       applicationId,
+      trainId,
       artifactId,
       track: "beta",
       versionCode: submissionVersionCode,
@@ -1348,6 +1349,14 @@ describe("release train command service", () => {
       source: RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
       evidenceId: "poll-1",
     });
+    // It ends the rollout, so the guardrail samples its observation cited are
+    // re-read too: a sample captured since can supersede them.
+    expect(reconciled.recorded.apply[0]?.guardrailEvidenceGuards).toEqual([
+      {
+        metricKey: "crash_free_rate",
+        evidenceId: guardrailSampleEvidenceId,
+      },
+    ]);
 
     const stale = commands({
       detail: detail(
@@ -2148,6 +2157,7 @@ describe("release train command service", () => {
       content: {
         schemaVersion: "1.0.0",
         applicationId,
+        trainId,
         artifactId,
         track: "beta",
         versionCode: submissionVersionCode,

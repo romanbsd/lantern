@@ -121,14 +121,16 @@ export const ReleaseTrainGuardrailSchema = z
 export type ReleaseTrainGuardrail = z.infer<typeof ReleaseTrainGuardrailSchema>;
 
 /**
- * Evidence an adapter writes when it samples one guarded release metric. A
- * guardrail is only confirmed by samples that cite one of these records: the
- * caller-supplied number is a claim that can pause a rollout, never clear one.
+ * One captured sample of a guarded release metric, written by the train's own
+ * capture command. The train is named alongside the release identity the sample
+ * describes, so a sample is bound to the train that captured it and a request
+ * ID cannot be replayed across trains.
  */
 export const ReleaseTrainGuardrailSampleEvidenceContentSchema = z
   .object({
     schemaVersion: z.literal("1.0.0"),
     applicationId: ApplicationIdSchema,
+    trainId: ReleaseTrainIdSchema,
     artifactId: ReleaseArtifactIdSchema,
     track: z.string().trim().min(1).max(200),
     versionCode: z.number().int().positive(),

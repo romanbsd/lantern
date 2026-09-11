@@ -956,8 +956,8 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
       }
       // Readers resolve a sample from the record's own content, so the identity
       // validated here has to be the identity the record carries: a caller must
-      // not be able to file a record that reads as a different metric or track
-      // than the one this check cleared.
+      // not be able to file a record that reads as another release, metric, or
+      // track than the one this check cleared.
       const content =
         ReleaseTrainGuardrailSampleEvidenceContentSchema.safeParse(
           input.evidence.content,
@@ -965,6 +965,8 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
       if (
         !content.success ||
         content.data.applicationId !== input.applicationId ||
+        content.data.trainId !== input.trainId ||
+        content.data.artifactId !== train.intent.artifactId ||
         content.data.metricKey !== input.metricKey ||
         content.data.track !== input.track
       ) {

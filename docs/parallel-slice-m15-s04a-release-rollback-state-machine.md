@@ -32,9 +32,12 @@ stateDiagram-v2
   confirms a guardrail. The record stays honest about itself — the reporter's
   identity, the method they named, and a `human` provenance entry rather than a
   tool revision no tool produced — and every citation is re-checked against the
-  record: the application, the train's artifact, the stage's track, the
-  delivered version code, the metric, the value, freshness, and the newest
-  sample of that release. This is how the delivery gate already authorizes
+  record: the application, the train that captured it, the train's artifact,
+  the stage's track, the delivered version code, the metric, the value,
+  freshness, and the newest sample of that release. A transition re-reads the
+  samples its decision cited, so a sample captured since — a breach included —
+  supersedes them before the rollout advances or completes. This is how the
+  delivery gate already authorizes
   eligibility: a reserved source, written by its own command, read as the
   authorization it records. Attribution is the control, so nobody can report a
   number anonymously, and a number that breaches a guardrail stops the rollout

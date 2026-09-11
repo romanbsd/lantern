@@ -544,6 +544,15 @@ export type ReleaseTrainRecordedObservation = {
    * the citation travels with the decision instead of being looked up again.
    */
   evidenceId: string | null;
+  /**
+   * Guardrail samples this observation cited, so a caller that acts on the
+   * decision re-reads them too: a newer sample of the same metric — a breach
+   * included — supersedes the reading the decision rested on.
+   */
+  guardrailEvidenceGuards: readonly {
+    metricKey: string;
+    evidenceId: string;
+  }[];
 };
 
 export type ReleaseTrainReconciliationInput = {
