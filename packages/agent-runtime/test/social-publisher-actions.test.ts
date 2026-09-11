@@ -625,6 +625,61 @@ describe("Social publisher (Mastodon) external action", () => {
     expect(postStatus).toHaveBeenCalledOnce();
   });
 
+  it("treats an abort during the honored Retry-After wait as the original rate-limit rejection, not an ambiguous outcome", async () => {
+    const controller = new AbortController();
+    const postStatus = vi.fn(async () => {
+      // Simulates the execution lease's own timeout firing at the same
+      // moment as the 429: the wait is aborted before it can even start, so
+      // no second request was ever sent.
+      controller.abort();
+      throw new MastodonError(
+        "rate limited",
+        "rate_limit",
+        true,
+        429,
+        undefined,
+        5_000,
+      );
+    });
+    const test = harness({ postStatus });
+    await expect(
+      test.adapter.execute({
+        action: test.action,
+        idempotencyKey: test.action.idempotencyKey,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({
+      code: "mastodon_rate_limit",
+      outcomeUnknown: false,
+    });
+    expect(postStatus).toHaveBeenCalledOnce();
+  });
+
+  it("forces reconciliation instead of a plain failure when the publication evidence envelope fails to build after a successful post", async () => {
+    const postStatus = vi.fn(async () => ({
+      id: "status-1",
+      // Empty strings are neither url nor uri, so statusUrl resolves to "",
+      // which fails MastodonPublicationResultSchema's min(1) after the post
+      // already succeeded.
+      url: "",
+      uri: "",
+      content: "<p>Spore makes the first grow calm.</p>",
+      created_at: "2026-09-09T12:05:00.000Z",
+      account: {
+        id: "42",
+        username: "spore",
+        acct: "spore",
+        url: "https://mastodon.social/@spore",
+      },
+    }));
+    const test = harness({ postStatus });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_evidence_unrecorded",
+      retryable: false,
+      outcomeUnknown: true,
+    });
+  });
+
   it("recovers via reconciliation when the publish call times out but actually landed", async () => {
     const postStatus = vi.fn(async () => {
       throw new DOMException("The operation timed out", "TimeoutError");
