@@ -51,6 +51,12 @@ export type LifecycleDeliveryConnectionState = {
   health: { status: string };
 };
 
+export type LifecycleDeliveryApplicationState = {
+  status: string;
+  externalActionsEnabled: boolean;
+  publishingEnabled: boolean;
+};
+
 export type LifecycleDeliveryAudienceState = {
   evidenceId: string;
   evidenceContentSha256: string;
@@ -104,6 +110,7 @@ export function lifecycleDeliveryProviderReference(
  */
 export function evaluateLifecycleDeliveryPreview(input: {
   journey: LifecycleJourneyDraft;
+  application: LifecycleDeliveryApplicationState;
   connection: LifecycleDeliveryConnectionState;
   audience: LifecycleDeliveryAudienceState | null;
   audienceEvidenceId: string;
@@ -115,6 +122,34 @@ export function evaluateLifecycleDeliveryPreview(input: {
   const issues: LifecycleDeliveryIssue[] = [];
 
   const selectionPolicySha256 = lifecycleDeliverySelectionPolicySha256(journey);
+
+  if (input.application.status !== "active") {
+    issues.push(
+      issue(
+        "application.not_active",
+        "application",
+        "Application must be active for lifecycle delivery",
+      ),
+    );
+  }
+  if (!input.application.externalActionsEnabled) {
+    issues.push(
+      issue(
+        "application.external_actions_disabled",
+        "application",
+        "Application external actions are disabled",
+      ),
+    );
+  }
+  if (!input.application.publishingEnabled) {
+    issues.push(
+      issue(
+        "application.publishing_disabled",
+        "application",
+        "Application publishing is disabled",
+      ),
+    );
+  }
 
   if (
     input.latestApprovedRevision !== null &&

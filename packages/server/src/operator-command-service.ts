@@ -3592,10 +3592,11 @@ export class OperatorCommandService {
   }
 
   private async evaluateLifecycleDelivery(
-    applicationId: string,
+    application: OperatorApplication,
     input: LifecycleDeliveryProposalInput,
     evaluatedAt: string,
   ): Promise<LifecycleDeliveryPreview> {
+    const applicationId = application.id;
     const connection = await this.integrationStore().get(
       applicationId,
       input.connectionId,
@@ -3627,6 +3628,11 @@ export class OperatorCommandService {
     };
     return evaluateLifecycleDeliveryPreview({
       journey: input.journey,
+      application: {
+        status: application.status,
+        externalActionsEnabled: application.controls.externalActionsEnabled,
+        publishingEnabled: application.controls.publishingEnabled,
+      },
       connection: connectionState,
       audience,
       audienceEvidenceId: input.audienceEvidenceId,
@@ -3641,10 +3647,10 @@ export class OperatorCommandService {
     rawInput: LifecycleDeliveryProposalInput,
   ): Promise<LifecycleDeliveryPreview> {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
-    await this.requireApplication(applicationId);
+    const application = await this.requireApplication(applicationId);
     const input = LifecycleDeliveryProposalInputSchema.parse(rawInput);
     return this.evaluateLifecycleDelivery(
-      applicationId,
+      application,
       input,
       new Date().toISOString(),
     );
@@ -3656,13 +3662,13 @@ export class OperatorCommandService {
     actorId: string,
   ): Promise<ExternalAction> {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
-    await this.requireApplication(applicationId);
+    const application = await this.requireApplication(applicationId);
     const input = LifecycleDeliveryProposalInputSchema.parse(rawInput);
     const companyId = await this.applications.companyId(applicationId);
     if (!companyId) throw missingApplication(applicationId);
 
     const preview = await this.evaluateLifecycleDelivery(
-      applicationId,
+      application,
       input,
       new Date().toISOString(),
     );
@@ -3753,7 +3759,24 @@ export class OperatorCommandService {
       providerReference: null,
     });
 
-    const claim = await this.lifecycleDeliveryStore().claimCommand(claimInput);
+    let claim = await this.lifecycleDeliveryStore().claimCommand(claimInput);
+    if (!claim.claimed && claim.claim?.actionId) {
+      const existingActions = await this.externalActions.list(applicationId);
+      const prior = existingActions.find(
+        (candidate) => candidate.id === claim.claim?.actionId,
+      );
+      // A terminal prior action (for example an ambiguous write left in
+      // reconciliation) must not block a corrected submission forever.
+      if (
+        prior &&
+        ["reconciling", "failed", "rejected", "cancelled"].includes(
+          prior.status,
+        )
+      ) {
+        await this.lifecycleDeliveryStore().releaseCommand(claimInput);
+        claim = await this.lifecycleDeliveryStore().claimCommand(claimInput);
+      }
+    }
     const claimIdempotencyKey = claim.claim?.idempotencyKey ?? null;
     const claimRequestSha256 = claim.claim?.requestSha256 ?? null;
     const claimActionId = claim.claim?.actionId ?? null;
