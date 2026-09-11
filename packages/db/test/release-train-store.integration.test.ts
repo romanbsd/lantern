@@ -330,6 +330,7 @@ if (!databaseUrl) {
       eligibility: null,
       rollbackApproval: null,
       recordTransition: true,
+      providerEvidenceGuard: null,
       actorId: "operator-1",
       ...overrides,
     };
@@ -384,6 +385,7 @@ if (!databaseUrl) {
       stageIndex: 0,
       pauseReason: null,
       transition: false,
+      providerEvidenceGuard: null,
       reason: null,
       issues: [],
       actorId: "operator-1",
@@ -1419,6 +1421,247 @@ if (!databaseUrl) {
       if (last) {
         expect(last.stageIndex).toBe(detail.train.stageIndex);
       }
+    }
+  });
+
+  /** One provider lifecycle record for the release the guards below cite. */
+  async function recordReleaseLifecycle(
+    id: string,
+    lifecycleState: string,
+    observedAt: string,
+    releaseArtifactId = artifactId,
+  ): Promise<void> {
+    const content = {
+      artifactId: releaseArtifactId,
+      track: "internal",
+      versionCode: 251,
+      lifecycleState,
+    };
+    await sql`
+      INSERT INTO evidence_records
+        (application_id, id, company_id, source, observed_at, content,
+         content_sha256, confidence, sensitivity, trace_id, created_by_kind,
+         created_by_id)
+      VALUES
+        (${applicationId}, ${id}, ${companyId},
+         'google-play-mcp:release-lifecycle', ${observedAt},
+         ${sql.json(content)}, ${canonicalSha256(content)}, 1, 'internal',
+         ${randomUUID()}, 'service', 'release-lifecycle')
+    `;
+  }
+
+  const lifecycleGuard = (evidenceId: string) => ({
+    source: "google-play-mcp:release-lifecycle",
+    evidenceId,
+  });
+
+  it("refuses a command whose cited provider record a newer poll replaced", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const supersededId = "c1111111-1111-4111-8111-111111111111";
+    const currentId = "c2222222-2222-4222-8222-222222222222";
+    await recordReleaseLifecycle(
+      supersededId,
+      "published",
+      "2026-09-10T23:00:00.000Z",
+    );
+    await recordReleaseLifecycle(
+      currentId,
+      "rejected",
+      "2026-09-10T23:30:00.000Z",
+    );
+
+    const created = await newTrain(`train-guard-command-${randomUUID()}`);
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+
+    // The newest record of a release the train did not pin must not stand in.
+    const foreignReleaseId = "c5555555-5555-4555-8555-555555555555";
+    await recordReleaseLifecycle(
+      foreignReleaseId,
+      "published",
+      "2026-09-10T23:40:00.000Z",
+      foreignArtifactId,
+    );
+
+    await expect(
+      store.applyCommand(
+        commandInput(trainId, {
+          expectedRevision: 2,
+          operation: "complete",
+          toState: "completed",
+          providerEvidenceGuard: lifecycleGuard(supersededId),
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "provider_evidence_superseded" });
+
+    // A citation that resolves to no record, or to another release altogether,
+    // fails closed the same way.
+    await expect(
+      store.applyCommand(
+        commandInput(trainId, {
+          expectedRevision: 2,
+          operation: "complete",
+          toState: "completed",
+          providerEvidenceGuard: lifecycleGuard(randomUUID()),
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "provider_evidence_missing" });
+
+    await expect(
+      store.applyCommand(
+        commandInput(trainId, {
+          expectedRevision: 2,
+          operation: "complete",
+          toState: "completed",
+          providerEvidenceGuard: lifecycleGuard(foreignReleaseId),
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "provider_evidence_missing" });
+
+    const refused = await store.detail(applicationId, trainId);
+    expect(refused?.train).toMatchObject({ state: "eligible", revision: 2 });
+    expect(refused?.transitions).toHaveLength(1);
+
+    // The newest record of the release is what the transition may rest on.
+    const completed = await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "complete",
+        toState: "completed",
+        providerEvidenceGuard: lifecycleGuard(currentId),
+      }),
+    );
+    expect(completed.train).toMatchObject({ state: "completed", revision: 3 });
+  });
+
+  it("refuses a stage advance whose cited provider record a newer poll replaced", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const supersededId = "c3333333-3333-4333-8333-333333333333";
+    const currentId = "c4444444-4444-4444-8444-444444444444";
+    await recordReleaseLifecycle(
+      supersededId,
+      "published",
+      "2026-09-10T23:00:00.000Z",
+    );
+    await recordReleaseLifecycle(
+      currentId,
+      "rejected",
+      "2026-09-10T23:30:00.000Z",
+    );
+
+    const created = await newTrain(`train-guard-observe-${randomUUID()}`);
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    await expect(
+      store.recordObservation(
+        observationInput(trainId, {
+          expectedRevision: 3,
+          stageIndex: 1,
+          transition: true,
+          providerEvidenceGuard: lifecycleGuard(supersededId),
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "provider_evidence_superseded" });
+
+    const refused = await store.detail(applicationId, trainId);
+    expect(refused?.train).toMatchObject({
+      state: "rolling_out",
+      revision: 3,
+      stageIndex: 0,
+    });
+    expect(refused?.observations).toEqual([]);
+
+    const advanced = await store.recordObservation(
+      observationInput(trainId, {
+        expectedRevision: 3,
+        stageIndex: 1,
+        transition: true,
+        providerEvidenceGuard: lifecycleGuard(currentId),
+      }),
+    );
+    expect(advanced.train).toMatchObject({
+      state: "rolling_out",
+      revision: 4,
+      stageIndex: 1,
+    });
+  });
+
+  it("serialises commands that reuse one request ID for different trains", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const first = await newTrain(`train-request-lock-1-${randomUUID()}`);
+    const second = await newTrain(`train-request-lock-2-${randomUUID()}`);
+    const sharedRequestId = `command-shared-${randomUUID()}`;
+
+    // The mutation ledger is unique per application, so the request lock has to
+    // reach across trains: hold it from another connection and the command that
+    // reuses the ID must wait rather than race the insert.
+    const holder = postgres(databaseUrl, { max: 1, prepare: false });
+    let locked!: () => void;
+    const acquired = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const holding = holder.begin(async (transaction) => {
+      await transaction`SELECT pg_advisory_xact_lock(hashtextextended(${`release-train-request:${applicationId}:${sharedRequestId}`}, 0))`;
+      locked();
+      await held;
+    });
+    await acquired;
+    try {
+      let settled = false;
+      const contended = store
+        .applyCommand(
+          commandInput(first.train.id, { requestId: sharedRequestId }),
+        )
+        .finally(() => {
+          settled = true;
+        })
+        .then(
+          (result) => ({ ok: true as const, result }),
+          (error: unknown) => ({ ok: false as const, error }),
+        );
+
+      // A different request is not serialised by this lock.
+      await expect(
+        store.applyCommand(
+          commandInput(second.train.id, {
+            requestId: `command-unrelated-${randomUUID()}`,
+          }),
+        ),
+      ).resolves.toMatchObject({ train: { state: "eligible" } });
+
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(settled).toBe(false);
+
+      release();
+      const outcome = await contended;
+      expect(outcome.ok).toBe(true);
+      if (outcome.ok) {
+        expect(outcome.result.train).toMatchObject({ state: "eligible" });
+      }
+
+      // Once the ID is spent, reusing it for another train is the deterministic
+      // conflict rather than a raw unique-constraint failure.
+      await expect(
+        store.applyCommand(
+          commandInput(second.train.id, { requestId: sharedRequestId }),
+        ),
+      ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+    } finally {
+      release();
+      await holding;
+      await holder.end({ timeout: 5 });
     }
   });
 }

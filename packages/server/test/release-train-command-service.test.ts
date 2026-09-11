@@ -32,6 +32,7 @@ import {
 } from "@lantern/db";
 import {
   RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
+  RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
   buildDeliveryGateEvidenceContent,
   evaluateDeliveryGate,
 } from "@lantern/core";
@@ -1240,6 +1241,11 @@ describe("release train command service", () => {
       toState: "rolling_out",
       pauseReason: null,
     });
+    // Resuming rests on the cited record, so it carries the same citation.
+    expect(recorded.apply[0]?.providerEvidenceGuard).toEqual({
+      source: RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
+      evidenceId: "poll-1",
+    });
   });
 
   it("completes only against a fresh reconciled final-stage observation", async () => {
@@ -1256,6 +1262,11 @@ describe("release train command service", () => {
     expect(reconciled.recorded.apply[0]).toMatchObject({
       toState: "completed",
       stageIndex: 2,
+    });
+    // The completion names the record it rests on so the store can re-read it.
+    expect(reconciled.recorded.apply[0]?.providerEvidenceGuard).toEqual({
+      source: RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
+      evidenceId: "poll-1",
     });
 
     const stale = commands({
@@ -1898,6 +1909,10 @@ describe("release train command service", () => {
 
     expect(result.train.state).toBe("rolled_back");
     expect(recorded.apply[0]).toMatchObject({ operation: "finish_rollback" });
+    expect(recorded.apply[0]?.providerEvidenceGuard).toEqual({
+      source: RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
+      evidenceId: "poll-1",
+    });
   });
 
   it("cancels a train and audits the decision", async () => {
@@ -1962,6 +1977,9 @@ describe("release train command service", () => {
       pauseReason: "provider_state_ambiguous",
       transition: true,
     });
+    // A pause stops the rollout whatever a citation says, so it carries no
+    // provider record for the store to re-read.
+    expect(recorded.observe[0]?.providerEvidenceGuard).toBeNull();
   });
 
   it("advances the stage for a provider-confirmed observation on the current stage", async () => {
@@ -1987,6 +2005,11 @@ describe("release train command service", () => {
         providerReference: submissionProviderReference,
         observedAt: providerObservedAt,
       },
+    });
+    // The advance is decided from one record, so the store is told which.
+    expect(recorded.observe[0]?.providerEvidenceGuard).toEqual({
+      source: RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
+      evidenceId: providerEvidenceId,
     });
   });
 

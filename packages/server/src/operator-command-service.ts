@@ -225,6 +225,7 @@ import {
   EvidenceIdempotencyConflictError,
   ReleaseTrainNotFoundError,
   ReleaseTrainPolicyError,
+  type ReleaseTrainProviderEvidenceGuard,
   type ReleaseTrainStore,
   type PostgresEvidenceStore,
 } from "@lantern/db";
@@ -3926,6 +3927,9 @@ export class OperatorCommandService {
       // Only `start_rollback` is authorized by an approval; every other
       // transition records the absence explicitly.
       rollbackApproval: null,
+      // Set by the transitions that rest on a cited provider record, so the
+      // store can re-read that record before making the transition durable.
+      providerEvidenceGuard: null,
     } as const;
 
     switch (command.action) {
@@ -4045,6 +4049,13 @@ export class OperatorCommandService {
           reason: command.reason,
           pauseReason: null,
           eligibility: null,
+          // Resuming re-enters the rollout on the strength of a recorded
+          // observation, so its citation is re-checked inside the write.
+          providerEvidenceGuard: releaseTrainProviderEvidenceGuard(
+            latest !== null && latest.source.kind === "provider"
+              ? latest.source.reference
+              : null,
+          ),
           recordTransition: true,
         });
       }
@@ -4086,6 +4097,11 @@ export class OperatorCommandService {
           pauseReason: null,
           stageIndex: train.intent.rolloutStages.length - 1,
           eligibility: null,
+          // The completion rests on one recorded provider observation, so the
+          // store re-reads that citation rather than the decision's snapshot.
+          providerEvidenceGuard: releaseTrainProviderEvidenceGuard(
+            evaluation.observation?.evidenceId ?? null,
+          ),
           recordTransition: true,
         });
       }
@@ -4135,6 +4151,11 @@ export class OperatorCommandService {
           reason: null,
           pauseReason: null,
           eligibility: null,
+          // The revert rests on a recorded provider observation of the reverted
+          // stage, so the store re-reads that citation before it is durable.
+          providerEvidenceGuard: releaseTrainProviderEvidenceGuard(
+            evaluation.observation?.evidenceId ?? null,
+          ),
           recordTransition: true,
         });
       }
@@ -4236,6 +4257,7 @@ export class OperatorCommandService {
         transition = true;
       }
     }
+    const stageAdvanced = stageIndex > train.stageIndex;
 
     const result = await store.recordObservation({
       applicationId,
@@ -4257,6 +4279,12 @@ export class OperatorCommandService {
       stageIndex,
       pauseReason,
       transition,
+      // A stage advance is decided from an attested provider record, so the
+      // store re-reads that record before the advance is durable. A pause is
+      // recorded without the guard: it stops the rollout either way.
+      providerEvidenceGuard: stageAdvanced
+        ? releaseTrainProviderEvidenceGuard(attestation.evidenceId)
+        : null,
       reason: transition
         ? (assessment.pauseReason ?? "Rollout stage advanced")
         : null,
@@ -4313,6 +4341,7 @@ export class OperatorCommandService {
         providerState: request.providerState,
         providerReference: request.providerReference,
         observedAt: request.observedAt,
+        evidenceId: null,
         metrics: request.metrics.map((sample) => ({
           metricKey: sample.metricKey,
           value: sample.value,
@@ -4445,6 +4474,7 @@ export class OperatorCommandService {
       providerState,
       providerReference: `${content.data.packageName}:${content.data.track}:${String(content.data.versionCode)}`,
       observedAt: content.data.observedAt,
+      evidenceId: record.id,
       metrics: await this.releaseTrainGuardrailSamples(
         applicationId,
         train,
@@ -4777,7 +4807,24 @@ function releaseTrainRecordedObservations(
     stageKey: observation.stageKey,
     providerState: observation.providerState,
     attested: observation.assessment.attested,
+    evidenceId:
+      observation.source.kind === "provider"
+        ? observation.source.reference
+        : null,
   }));
+}
+
+/**
+ * The guard a consequential transition hands the store so it can re-read the
+ * provider record the decision cited. A decision that rested on no record — an
+ * operator claim — yields no guard because there is nothing to re-derive.
+ */
+function releaseTrainProviderEvidenceGuard(
+  evidenceId: string | null,
+): ReleaseTrainProviderEvidenceGuard | null {
+  return evidenceId === null
+    ? null
+    : { source: RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE, evidenceId };
 }
 
 /** Provider truth an observation establishes, and where it was read from. */
@@ -4786,6 +4833,11 @@ type ReleaseTrainObservationAttestation = {
   providerState: ReleaseTrainProviderState;
   providerReference: string | null;
   observedAt: string;
+  /**
+   * Immutable record the attestation was derived from, or null for an operator
+   * claim. A transition taken on this attestation re-derives it from here.
+   */
+  evidenceId: string | null;
   metrics: readonly {
     metricKey: string;
     value: number;
