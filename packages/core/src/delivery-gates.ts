@@ -15,6 +15,13 @@ import { canonicalSha256 } from "./canonical-json.js";
 
 export const DELIVERY_GATE_EVALUATOR_VERSION = "1.0.0";
 
+/**
+ * Evidence source the deterministic delivery-gate evaluation records under.
+ * The decision is derived by code from a submitted report and policy, so no
+ * generic write path may mint a record claiming this source.
+ */
+export const DELIVERY_GATE_EVIDENCE_SOURCE = "engineering:delivery_gate";
+
 const SEVERITIES: readonly DeliveryGateSeverity[] = [
   "critical",
   "high",

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
 import { ApplicationIdSchema } from "@lantern/contracts";
+import { isReservedEvidenceSource } from "@lantern/core";
 import {
   canonicalJson,
   canonicalSha256,
@@ -53,6 +54,13 @@ export function createEvidenceRouter(
       request.params.applicationId,
     );
     const input = EvidenceInput.parse(request.body);
+    // Some sources are read by their consumers as service facts, so a generic
+    // attributed write must not be able to mint one. Each reserved source has a
+    // dedicated producer that establishes its own provenance.
+    if (isReservedEvidenceSource(input.source)) {
+      response.status(403).json({ error: "reserved_evidence_source" });
+      return;
+    }
     const applications = await database.sql<Array<{ company_id: string }>>`
       SELECT company_id FROM applications WHERE id = ${applicationId}
     `;
