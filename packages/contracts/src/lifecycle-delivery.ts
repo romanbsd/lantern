@@ -57,11 +57,18 @@ export const LifecycleProviderTemplateKeySchema =
 export const LifecycleProviderCohortKeySchema =
   LifecycleProviderIdentifierSchema;
 
-/** A provider-side recipient reference. Never an address or device token. */
-export const LifecycleTestRecipientRefSchema =
-  LifecycleProviderIdentifierSchema.refine(
-    (value) => !value.includes("@"),
-    "test recipient reference must be an opaque provider identifier",
+/**
+ * A provider-side recipient reference. It must use the explicit `ref:`
+ * namespace so operator input can never be an email address, phone number, or
+ * device token, and the provider resolves the actual recipient internally.
+ */
+export const LifecycleTestRecipientRefSchema = z
+  .string()
+  .trim()
+  .regex(/^ref:[a-z0-9][a-z0-9._-]{4,200}$/)
+  .refine(
+    (value) => !/^ref:[0-9]+$/.test(value),
+    "test recipient reference must not be a bare numeric identifier",
   );
 
 /**
@@ -159,6 +166,7 @@ export const LifecycleDeliveryActionRequestSchema = z
     selectionPolicySha256: Sha256Schema,
     audienceEvidenceId: z.uuid(),
     audienceEvidenceSha256: Sha256Schema,
+    audienceProviderSnapshotId: z.string().trim().min(1).max(200),
     audienceSelected: z.number().int().positive(),
     command: LifecycleDeliveryCommandSchema,
   })
@@ -176,6 +184,16 @@ export const LifecycleDeliveryActionRequestSchema = z
         code: "custom",
         path: ["connectionId"],
         message: "connectionId must match journey.connectionId",
+      });
+    }
+    if (
+      value.command.kind === "schedule_cohort" &&
+      value.command.cohortKey !== value.audienceProviderSnapshotId
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["command", "cohortKey"],
+        message: "cohortKey must be the approved audience provider snapshot id",
       });
     }
   });

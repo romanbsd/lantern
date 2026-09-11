@@ -183,6 +183,29 @@ function createService(options: {
         recordedRevisions.push(input);
         return input;
       },
+      claimCommand: async (input: {
+        applicationId: string;
+        connectionId: string;
+        journeyKey: string;
+        revision: number;
+        commandKind: string;
+        idempotencyKey: string;
+        requestSha256: string;
+      }) => {
+        const existingAction = (options.existingActions ?? [])[0];
+        if (!existingAction) return { claimed: true, claim: null };
+        return {
+          claimed: false,
+          claim: {
+            ...input,
+            idempotencyKey: existingAction.idempotencyKey,
+            requestSha256: existingAction.requestSha256,
+            actionId: existingAction.id,
+            createdAt: "2026-09-11T00:00:00.000Z",
+          },
+        };
+      },
+      attachCommandAction: async () => undefined,
     } as never,
   );
   return { service, recordedRevisions, proposed };

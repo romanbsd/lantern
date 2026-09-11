@@ -68,6 +68,15 @@ describe("LifecycleDeliveryProposalInputSchema", () => {
     expect(() =>
       LifecycleTestRecipientRefSchema.parse("person@example.com"),
     ).toThrow();
+    expect(() =>
+      LifecycleTestRecipientRefSchema.parse("15555550100"),
+    ).toThrow();
+    expect(() =>
+      LifecycleTestRecipientRefSchema.parse("ref:15555550100"),
+    ).toThrow();
+    expect(LifecycleTestRecipientRefSchema.parse("ref:operator-seed-1")).toBe(
+      "ref:operator-seed-1",
+    );
   });
 
   it("rejects a schedule above the small-cohort ceiling", () => {
@@ -91,6 +100,7 @@ describe("LifecycleDeliveryActionRequestSchema", () => {
       selectionPolicySha256: "c".repeat(64),
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audienceEvidenceSha256: "d".repeat(64),
+      audienceProviderSnapshotId: "snapshot-1",
       audienceSelected: 60,
       command: {
         kind: "pause_journey",
@@ -109,6 +119,35 @@ describe("LifecycleDeliveryActionRequestSchema", () => {
         kind: "create_journey",
       }),
     ).toThrow(/kind/);
+  });
+
+  it("binds a scheduled cohort to the approved provider snapshot", () => {
+    const base = {
+      kind: "schedule_cohort" as const,
+      connectionId,
+      journey: journey(),
+      selectionPolicySha256: "c".repeat(64),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
+      audienceEvidenceSha256: "d".repeat(64),
+      audienceProviderSnapshotId: "snapshot-1",
+      audienceSelected: 60,
+      command: {
+        kind: "schedule_cohort" as const,
+        providerJourneyId: "onboarding-day-1",
+        cohortKey: "snapshot-1",
+        cohortSize: 5,
+        scheduledAt: "2026-09-12T00:00:00.000Z",
+      },
+    };
+    expect(LifecycleDeliveryActionRequestSchema.parse(base).kind).toBe(
+      "schedule_cohort",
+    );
+    expect(() =>
+      LifecycleDeliveryActionRequestSchema.parse({
+        ...base,
+        command: { ...base.command, cohortKey: "unrelated-cohort" },
+      }),
+    ).toThrow(/cohortKey/);
   });
 });
 

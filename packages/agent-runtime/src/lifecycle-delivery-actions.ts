@@ -137,6 +137,7 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
         dependencies.evidence,
         action.applicationId,
         request,
+        now().toISOString(),
       );
 
       let credential;
@@ -379,8 +380,7 @@ async function requireCurrentRevision(
   );
   if (
     latest?.revision !== request.journey.revision ||
-    latest.selectionPolicySha256 !== request.selectionPolicySha256 ||
-    latest.audienceEvidenceId !== request.audienceEvidenceId
+    latest.selectionPolicySha256 !== request.selectionPolicySha256
   ) {
     throw permanent(
       "stale_lifecycle_delivery_revision",
@@ -393,6 +393,7 @@ async function requireApprovedAudience(
   evidenceStore: Pick<PostgresEvidenceStore, "get">,
   applicationId: string,
   request: LifecycleDeliveryActionRequest,
+  evaluatedAt: string,
 ): Promise<void> {
   const evidence = await evidenceStore.get(
     applicationId,
@@ -411,12 +412,30 @@ async function requireApprovedAudience(
     !content.success ||
     !content.data.decision.ready ||
     content.data.decision.selected !== request.audienceSelected ||
+    content.data.dryRun.providerSnapshotId !==
+      request.audienceProviderSnapshotId ||
     lifecycleDeliverySelectionPolicySha256(content.data.journey) !==
-      request.selectionPolicySha256
+      request.selectionPolicySha256 ||
+    (request.command.kind === "schedule_cohort" &&
+      request.command.cohortKey !== request.audienceProviderSnapshotId)
   ) {
     throw permanent(
       "stale_lifecycle_delivery_audience",
       "Approved audience evidence changed after approval",
+    );
+  }
+  const observedAtMs = Date.parse(content.data.dryRun.observedAt);
+  const evaluatedAtMs = Date.parse(evaluatedAt);
+  const staleWindowMs =
+    content.data.journey.frequencyCap.windowHours * 60 * 60 * 1_000;
+  if (
+    Number.isFinite(observedAtMs) &&
+    Number.isFinite(evaluatedAtMs) &&
+    evaluatedAtMs - observedAtMs > staleWindowMs
+  ) {
+    throw permanent(
+      "stale_lifecycle_delivery_audience",
+      "Approved audience snapshot is stale for the schedule window",
     );
   }
 }

@@ -113,6 +113,21 @@ const JourneyResponseSchema = z
   .object({ id: z.string().trim().min(1).max(200) })
   .strict();
 
+/**
+ * Full reconciliation read used before a create is retried. It must prove that
+ * the provider's existing journey is the same approved revision and selection
+ * policy, otherwise an old or independently-created journey would be accepted
+ * as a successful create.
+ */
+const JourneyLookupSchema = z
+  .object({
+    id: z.string().trim().min(1).max(200),
+    externalId: z.string().trim().min(1).max(200),
+    revision: z.number().int().positive().max(1_000_000),
+    selectionPolicySha256: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict();
+
 const ScheduleResponseSchema = z
   .object({
     id: z.string().trim().min(1).max(200).optional(),
@@ -156,11 +171,22 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     const request = LifecycleDeliveryActionRequestSchema.parse(input.request);
     const journeyId = providerJourneyId(request);
     // Get-before-write: reconcile a prior attempt that may have landed before a
-    // timeout, so a retry never creates a duplicate journey.
+    // timeout, so a retry never creates a duplicate journey. The provider must
+    // return the same revision and selection policy or this fails closed.
     const existing = await this.getJourney(input.credential, journeyId, input);
     if (existing) {
+      if (
+        existing.revision !== request.journey.revision ||
+        existing.selectionPolicySha256 !== request.selectionPolicySha256
+      ) {
+        throw new DittofeedApiError(
+          "Dittofeed already has a different journey under this external id",
+          "conflict",
+          false,
+        );
+      }
       return {
-        providerJourneyId: existing,
+        providerJourneyId: existing.id,
         observedAt: new Date().toISOString(),
         observation: null,
       };
@@ -390,9 +416,13 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     credential: DittofeedCredential,
     journeyId: string,
     input: { signal: AbortSignal },
-  ): Promise<string | null> {
+  ): Promise<{
+    id: string;
+    revision: number;
+    selectionPolicySha256: string;
+  } | null> {
     try {
-      const response = JourneyResponseSchema.parse(
+      const response = JourneyLookupSchema.parse(
         await this.request(
           credential,
           "GET",
@@ -401,7 +431,18 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
           input,
         ),
       );
-      return response.id;
+      if (response.externalId !== journeyId) {
+        throw new DittofeedApiError(
+          "Dittofeed returned a mismatched journey external id",
+          "invalid_response",
+          false,
+        );
+      }
+      return {
+        id: response.id,
+        revision: response.revision,
+        selectionPolicySha256: response.selectionPolicySha256,
+      };
     } catch (error) {
       if (error instanceof DittofeedApiError && error.kind === "not_found") {
         return null;
@@ -439,7 +480,7 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       });
       const text = await response.text();
       if (!response.ok) {
-        throw classifyStatus(response.status, text);
+        throw classifyStatus(response.status, text, method);
       }
       if (text.length === 0) return {};
       try {
@@ -472,11 +513,14 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
           { cause: error },
         );
       }
+      const mutating = method !== "GET";
       throw new DittofeedApiError(
-        "Dittofeed request failed before a response was read",
+        mutating
+          ? "Dittofeed request failed after dispatch with an unknown provider outcome"
+          : "Dittofeed request failed before a response was read",
         "network",
-        true,
-        false,
+        !mutating,
+        mutating,
         undefined,
         { cause: error },
       );
@@ -487,8 +531,13 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
   }
 }
 
-function classifyStatus(status: number, body: string): DittofeedApiError {
+function classifyStatus(
+  status: number,
+  body: string,
+  method: "GET" | "POST" | "PATCH",
+): DittofeedApiError {
   const suffix = body.trim().length > 0 ? `: ${truncate(body, 500)}` : "";
+  const mutating = method !== "GET";
   if (status === 404) {
     return new DittofeedApiError(
       `Dittofeed resource was not found${suffix}`,
@@ -516,12 +565,24 @@ function classifyStatus(status: number, body: string): DittofeedApiError {
       status,
     );
   }
-  if (status === 408 || status === 425 || status === 429 || status >= 500) {
+  if (status === 429) {
+    // A rate limit is rejected before the mutation is applied, so a retry is
+    // safe even for writes.
     return new DittofeedApiError(
-      `Dittofeed is temporarily unavailable (status ${String(status)})`,
-      status === 429 ? "rate_limited" : "server_error",
+      `Dittofeed rate limited the request (status 429)`,
+      "rate_limited",
       true,
       false,
+      status,
+    );
+  }
+  if (status === 408 || status === 425 || status >= 500) {
+    // A write that fails after dispatch may have already been applied.
+    return new DittofeedApiError(
+      `Dittofeed is temporarily unavailable (status ${String(status)})`,
+      "server_error",
+      !mutating,
+      mutating,
       status,
     );
   }

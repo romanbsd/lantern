@@ -291,4 +291,38 @@ if (!databaseUrl) {
     const listed = await store.listObservations(applicationId);
     expect(listed.some((row) => row.id === first.id)).toBe(true);
   });
+
+  it("claims a command atomically and attaches the proposed action", async () => {
+    const claimInput = {
+      applicationId,
+      connectionId,
+      journeyKey: "onboarding-day-1",
+      revision: 1,
+      commandKind: "create_journey" as const,
+      idempotencyKey: "lifecycle-delivery:claim-0001",
+      requestSha256: "a".repeat(64),
+    };
+    const first = await store.claimCommand(claimInput);
+    expect(first.claimed).toBe(true);
+
+    const second = await store.claimCommand(claimInput);
+    expect(second.claimed).toBe(false);
+    expect(second.claim?.idempotencyKey).toBe(claimInput.idempotencyKey);
+
+    // A different command kind for the same revision is a separate claim.
+    const otherKind = await store.claimCommand({
+      ...claimInput,
+      commandKind: "pause_journey",
+      idempotencyKey: "lifecycle-delivery:claim-0002",
+    });
+    expect(otherKind.claimed).toBe(true);
+
+    const action = await recordAction();
+    await store.attachCommandAction({
+      ...claimInput,
+      actionId: action.id,
+    });
+    const reloaded = await store.claimCommand(claimInput);
+    expect(reloaded.claim?.actionId).toBe(action.id);
+  });
 }
