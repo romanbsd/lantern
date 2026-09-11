@@ -281,8 +281,7 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
     }
     if (
       !inserted[0] &&
-      canonicalSha256(mapObservation(stored).observation) !==
-        canonicalSha256(observation)
+      !isEquivalentObservation(mapObservation(stored).observation, observation)
     ) {
       throw new LifecycleDeliveryObservationConflictError(
         "Lifecycle delivery observation already exists with different content",
@@ -396,6 +395,8 @@ export async function releaseCommandWithSql(
        AND journey_key = ${input.journeyKey}
        AND revision = ${input.revision}
        AND command_kind = ${input.commandKind}
+       AND idempotency_key = ${input.idempotencyKey}
+       AND request_sha256 = ${input.requestSha256}
   `;
 }
 
@@ -505,6 +506,20 @@ function mapObservation(
     evidenceId: row.evidence_id,
     createdAt: row.created_at.toISOString(),
   };
+}
+
+/**
+ * No-data observations are semantically identical regardless of read time, so
+ * they remain idempotent across retries; observed snapshots must match exactly.
+ */
+function isEquivalentObservation(
+  stored: LifecycleDeliveryObservation,
+  incoming: LifecycleDeliveryObservation,
+): boolean {
+  if (stored.status === "no_data" && incoming.status === "no_data") {
+    return true;
+  }
+  return canonicalSha256(stored) === canonicalSha256(incoming);
 }
 
 function mapClaim(row: ClaimRow): LifecycleDeliveryCommandClaim {
