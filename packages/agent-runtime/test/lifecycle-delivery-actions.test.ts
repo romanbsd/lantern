@@ -163,6 +163,7 @@ function harness(
     command?: LifecycleDeliveryCommand;
     applicationActive?: boolean;
     externalActionsEnabled?: boolean;
+    publishingEnabled?: boolean;
     connection?: Record<string, unknown> | null;
     latestRevision?: Record<string, unknown> | null;
     evidenceContent?: unknown;
@@ -249,7 +250,7 @@ function harness(
       controls: {
         externalActionsEnabled: overrides.externalActionsEnabled !== false,
         modelActionsEnabled: true,
-        publishingEnabled: true,
+        publishingEnabled: overrides.publishingEnabled !== false,
       },
       configuration: {
         stores: {},
@@ -390,6 +391,15 @@ describe("lifecycle delivery action adapter", () => {
       disabled.adapter.execute({
         action: disabled.action,
         idempotencyKey: disabled.action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ code: "lifecycle_delivery_unauthorized" });
+
+    const publishingDisabled = harness({ publishingEnabled: false });
+    await expect(
+      publishingDisabled.adapter.execute({
+        action: publishingDisabled.action,
+        idempotencyKey: publishingDisabled.action.idempotencyKey,
         signal: new AbortController().signal,
       }),
     ).rejects.toMatchObject({ code: "lifecycle_delivery_unauthorized" });

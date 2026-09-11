@@ -38,11 +38,12 @@ function actionRequest(
   command: LifecycleDeliveryActionRequest["command"] = {
     kind: "create_journey",
   },
+  journeyOverrides: Partial<LifecycleDeliveryActionRequest["journey"]> = {},
 ): LifecycleDeliveryActionRequest {
   return {
     kind: command.kind,
     connectionId,
-    journey: journey(),
+    journey: journey(journeyOverrides),
     selectionPolicySha256: "a".repeat(64),
     audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
     audienceEvidenceSha256: "b".repeat(64),
@@ -230,9 +231,12 @@ describe("DittofeedLifecycleDeliveryClient", () => {
         1_000,
         rateLimited.fetch,
       ).updateJourney({
-        request: actionRequest({
-          kind: "update_journey",
-        }),
+        request: actionRequest(
+          {
+            kind: "update_journey",
+          },
+          { revision: 2 },
+        ),
         credential,
         idempotencyKey: "idem-1",
         signal: new AbortController().signal,
@@ -249,9 +253,12 @@ describe("DittofeedLifecycleDeliveryClient", () => {
         1_000,
         ambiguous.fetch,
       ).updateJourney({
-        request: actionRequest({
-          kind: "update_journey",
-        }),
+        request: actionRequest(
+          {
+            kind: "update_journey",
+          },
+          { revision: 2 },
+        ),
         credential,
         idempotencyKey: "idem-1",
         signal: new AbortController().signal,
@@ -303,7 +310,7 @@ describe("DittofeedLifecycleDeliveryClient", () => {
         10,
         writeTimeout.fetch,
       ).updateJourney({
-        request: actionRequest({ kind: "update_journey" }),
+        request: actionRequest({ kind: "update_journey" }, { revision: 2 }),
         credential,
         idempotencyKey: "idem-1",
         signal: new AbortController().signal,
@@ -413,6 +420,50 @@ describe("DittofeedLifecycleDeliveryClient", () => {
         signal: new AbortController().signal,
       }),
     ).rejects.toMatchObject({ kind: "invalid_request", retryable: false });
+  });
+
+  it("keeps the schedule reference when the immediate read fails", async () => {
+    const { fetch, calls } = fakeFetch((call) => {
+      if (call.url.includes("/by-external-id/")) {
+        return jsonResponse(journeyLookup());
+      }
+      if (call.method === "POST") {
+        return jsonResponse({ id: "schedule-9" }, 201);
+      }
+      return jsonResponse({ error: "down" }, 500);
+    });
+    const outcome = await new DittofeedLifecycleDeliveryClient(
+      1_000,
+      fetch,
+    ).scheduleCohort({
+      request: actionRequest({
+        kind: "schedule_cohort",
+        cohortKey: "snapshot-1",
+        cohortSize: 5,
+        scheduledAt: "2026-09-12T00:00:00.000Z",
+      }),
+      credential,
+      idempotencyKey: "idem-1",
+      signal: new AbortController().signal,
+    });
+    expect(outcome.scheduleReference).toBe("schedule-9");
+    expect(outcome.observation).toBeNull();
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+  });
+
+  it("reconciles an update that is already applied", async () => {
+    const { fetch, calls } = fakeFetch(() => jsonResponse(journeyLookup()));
+    const outcome = await new DittofeedLifecycleDeliveryClient(
+      1_000,
+      fetch,
+    ).updateJourney({
+      request: actionRequest({ kind: "update_journey" }),
+      credential,
+      idempotencyKey: "idem-1",
+      signal: new AbortController().signal,
+    });
+    expect(outcome.providerJourneyId).toBe("journey-internal");
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
   });
 
   it("attributes a scheduled cohort to its schedule reference", async () => {

@@ -127,6 +127,7 @@ export function createLifecycleDeliveryActionAdapter(dependencies: {
         action,
         application,
         connection,
+        true,
       );
 
       await requireCurrentRevision(
@@ -364,6 +365,7 @@ export function createLifecycleDeliveryObservationActionAdapter(dependencies: {
         action,
         application,
         connection,
+        false,
       );
       let credential;
       try {
@@ -711,12 +713,14 @@ function requireExecutionAuthority(
   action: Parameters<ExternalActionAdapter["execute"]>[0]["action"],
   application: ApplicationExecutionState,
   connection: IntegrationConnection | null,
+  requirePublishing: boolean,
 ): IntegrationConnection & { secretRef: string } {
   if (
     !connection ||
     application.companyId !== action.companyId ||
     application.status !== "active" ||
     !application.controls.externalActionsEnabled ||
+    (requirePublishing && !application.controls.publishingEnabled) ||
     connection.companyId !== action.companyId ||
     connection.applicationId !== action.applicationId ||
     connection.scope !== "application" ||
