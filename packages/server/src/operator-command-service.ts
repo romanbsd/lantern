@@ -182,7 +182,11 @@ import {
   ReleaseTrainIdSchema,
   ReleaseTrainObservationRequestSchema,
   ReleaseTrainRollbackAuthorizationSchema,
+  RecordReleaseTrainGuardrailSampleRequestSchema,
+  RecordReleaseTrainGuardrailSampleResultSchema,
   type CreateReleaseTrainRequest,
+  type RecordReleaseTrainGuardrailSampleRequest,
+  type RecordReleaseTrainGuardrailSampleResult,
   type ReleaseArtifact,
   type ReleaseTrain,
   type ReleaseTrainCommandRequest,
@@ -226,6 +230,7 @@ import {
   ReleaseTrainNotFoundError,
   ReleaseTrainPolicyError,
   type ReleaseTrainArtifactBinding,
+  type ReleaseTrainGuardrailEvidenceGuard,
   type ReleaseTrainProviderEvidenceGuard,
   type ReleaseTrainStore,
   type PostgresEvidenceStore,
@@ -243,6 +248,7 @@ import {
   buildLifecycleAudienceDryRunEvidenceContent,
   canonicalJson,
   assessReleaseTrainObservation,
+  DELIVERY_GATE_EVIDENCE_SOURCE,
   evaluateDeliveryGate,
   evaluateLifecycleDryRun,
   evaluateReleaseCampaignReadiness,
@@ -354,11 +360,13 @@ export class OperatorCommandService {
     private readonly releaseTrains?: ReleaseTrainStore,
     /**
      * Immutable records a release-train observation may cite: the adapter's
-     * provider release observation and the guardrail metric samples.
+     * provider release observation and the guardrail metric samples. The
+     * `record` half is the sanctioned writer of guardrail samples, which are
+     * reserved to this path rather than the generic evidence endpoint.
      */
     private readonly releaseTrainEvidence?: Pick<
       PostgresEvidenceStore,
-      "get" | "getNewestReleaseObservation"
+      "get" | "getNewestReleaseObservation" | "record"
     >,
   ) {}
 
@@ -3562,7 +3570,7 @@ export class OperatorCommandService {
 
     const evidenceId = deriveIdempotentEvidenceId(
       applicationId,
-      "engineering:delivery_gate",
+      DELIVERY_GATE_EVIDENCE_SOURCE,
       report.requestId,
     );
     const existing = await this.deliveryGateEvidence.get(
@@ -3630,7 +3638,7 @@ export class OperatorCommandService {
           revision: String(policy.revision),
         },
       ],
-      source: "engineering:delivery_gate",
+      source: DELIVERY_GATE_EVIDENCE_SOURCE,
       observedAt: now,
       content,
       contentSha256,
@@ -3704,7 +3712,7 @@ export class OperatorCommandService {
       applicationId,
       evidenceId,
     );
-    if (evidence?.source !== "engineering:delivery_gate") {
+    if (evidence?.source !== DELIVERY_GATE_EVIDENCE_SOURCE) {
       return null;
     }
     const content = DeliveryGateEvidenceContentSchema.safeParse(
@@ -3727,7 +3735,7 @@ export class OperatorCommandService {
       applicationId,
       baselineEvidenceId,
     );
-    if (baselineEvidence?.source !== "engineering:delivery_gate") {
+    if (baselineEvidence?.source !== DELIVERY_GATE_EVIDENCE_SOURCE) {
       return null;
     }
     const parsed = DeliveryGateEvidenceContentSchema.safeParse(
@@ -3939,6 +3947,10 @@ export class OperatorCommandService {
       // Set by the transitions that rest on a cited provider record, so the
       // store can re-read that record before making the transition durable.
       providerEvidenceGuard: null,
+      // Set by the transitions that continue a rollout on cited guardrail
+      // samples, so the store re-reads them for the same reason.
+      guardrailEvidenceGuards:
+        [] as readonly ReleaseTrainGuardrailEvidenceGuard[],
     } as const;
 
     switch (command.action) {
@@ -4065,6 +4077,11 @@ export class OperatorCommandService {
               ? latest.source.reference
               : null,
           ),
+          // The same observation carried the guardrail samples that cleared the
+          // pause, so each of them is re-checked too.
+          guardrailEvidenceGuards: releaseTrainGuardrailEvidenceGuards(
+            latest?.metrics ?? [],
+          ),
           recordTransition: true,
         });
       }
@@ -4181,6 +4198,139 @@ export class OperatorCommandService {
     }
   }
 
+  /**
+   * Records one captured guardrail metric. A guardrail is only confirmed by
+   * samples that cite an immutable record, so this is the sanctioned writer of
+   * that record: the capture is attributed to the method that observed it and
+   * is refused unless the train actually guards the metric and rolls out on the
+   * track. The number stays a claim the consumer treats as untrusted.
+   */
+  async recordReleaseTrainGuardrailSample(
+    rawApplicationId: string,
+    rawTrainId: string,
+    rawRequest: RecordReleaseTrainGuardrailSampleRequest,
+    actorId: string,
+  ): Promise<RecordReleaseTrainGuardrailSampleResult> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const trainId = ReleaseTrainIdSchema.parse(rawTrainId);
+    const request =
+      RecordReleaseTrainGuardrailSampleRequestSchema.parse(rawRequest);
+    await this.requireApplication(applicationId);
+    const store = this.releaseTrainStore();
+    const train = await store.get(applicationId, trainId);
+    if (!train) {
+      throw new ReleaseTrainNotFoundError("Release train was not found");
+    }
+    if (
+      !train.intent.guardrails.some(
+        (guardrail) => guardrail.metricKey === request.metricKey,
+      )
+    ) {
+      throw new ReleaseTrainPolicyError(
+        "guardrail_evidence_mismatch",
+        "Guardrail sample reports a metric this train does not guard",
+      );
+    }
+    if (
+      !train.intent.rolloutStages.some((stage) => stage.track === request.track)
+    ) {
+      throw new ReleaseTrainPolicyError(
+        "guardrail_evidence_mismatch",
+        "Guardrail sample reports a track this train does not roll out on",
+      );
+    }
+    const evidence = this.requireReleaseTrainEvidence();
+    const evidenceId = deriveIdempotentEvidenceId(
+      applicationId,
+      RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
+      request.requestId,
+    );
+    const content = ReleaseTrainGuardrailSampleEvidenceContentSchema.parse({
+      schemaVersion: "1.0.0",
+      applicationId,
+      artifactId: train.intent.artifactId,
+      track: request.track,
+      versionCode: request.versionCode,
+      metricKey: request.metricKey,
+      value: request.value,
+      observedAt: request.observedAt,
+      captureMethod: request.captureMethod,
+      untrusted: true,
+    });
+    const contentSha256 = canonicalSha256(content);
+    const existing = await evidence.get(applicationId, evidenceId);
+    if (existing) {
+      if (existing.contentSha256 !== contentSha256) {
+        throw new EvidenceIdempotencyConflictError(
+          `Guardrail sample ${evidenceId} already exists with different content`,
+        );
+      }
+      return RecordReleaseTrainGuardrailSampleResultSchema.parse({
+        evidenceId,
+        trainId,
+        metricKey: request.metricKey,
+        recorded: false,
+      });
+    }
+    const companyId = await this.applications.companyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+    const now = new Date().toISOString();
+    const record = parseCompanyDefinition<Evidence>("Evidence", {
+      id: evidenceId,
+      type: "evidence",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: now,
+      createdBy: { kind: "human", id: actorId },
+      traceId: randomUUID(),
+      causationId: null,
+      correlationId: null,
+      provenance: [
+        {
+          kind: "tool",
+          source: request.captureMethod,
+          observedAt: request.observedAt,
+          contentSha256,
+          revision: null,
+        },
+      ],
+      source: RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
+      observedAt: request.observedAt,
+      content,
+      contentSha256,
+      // A captured number is a measurement, not a fact: consumers require a
+      // citation either way, and any sample may pause a rollout.
+      confidence: 0.5,
+      sensitivity: "internal",
+      artifactId: train.intent.artifactId,
+      expiresAt: null,
+    });
+    const stored = await evidence.record(record);
+    await this.audit({
+      eventType: "release.train.guardrail_sample_recorded",
+      message: "Guardrail sample was recorded",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        requestId: request.requestId,
+        trainId,
+        evidenceId: stored.id,
+        metricKey: request.metricKey,
+        track: request.track,
+        versionCode: request.versionCode,
+        captureMethod: request.captureMethod,
+      },
+    });
+    return RecordReleaseTrainGuardrailSampleResultSchema.parse({
+      evidenceId: EvidenceIdSchema.parse(stored.id),
+      trainId,
+      metricKey: request.metricKey,
+      recorded: true,
+    });
+  }
+
   async recordReleaseTrainObservation(
     rawApplicationId: string,
     rawTrainId: string,
@@ -4294,6 +4444,11 @@ export class OperatorCommandService {
       providerEvidenceGuard: stageAdvanced
         ? releaseTrainProviderEvidenceGuard(attestation.evidenceId)
         : null,
+      // An advance also rests on the guardrail samples that confirmed every
+      // guarded metric, so they are re-read before the advance is durable.
+      guardrailEvidenceGuards: stageAdvanced
+        ? releaseTrainGuardrailEvidenceGuards(attestation.metrics)
+        : [],
       reason: transition
         ? (assessment.pauseReason ?? "Rollout stage advanced")
         : null,
@@ -4355,6 +4510,8 @@ export class OperatorCommandService {
           metricKey: sample.metricKey,
           value: sample.value,
           evidenceObservedAt: null,
+          // A claim resolves no citation, so there is nothing to re-read.
+          evidenceId: null,
         })),
       };
     }
@@ -4512,6 +4669,7 @@ export class OperatorCommandService {
       metricKey: string;
       value: number;
       evidenceObservedAt: string | null;
+      evidenceId: string | null;
     }[] = [];
     for (const sample of request.metrics) {
       if (sample.evidenceId === null) {
@@ -4519,12 +4677,14 @@ export class OperatorCommandService {
           metricKey: sample.metricKey,
           value: sample.value,
           evidenceObservedAt: null,
+          evidenceId: null,
         });
         continue;
       }
       const record = this.releaseTrainEvidence
         ? await this.releaseTrainEvidence.get(applicationId, sample.evidenceId)
         : null;
+      const citedId = record?.id ?? null;
       const content =
         record?.source === RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE
           ? ReleaseTrainGuardrailSampleEvidenceContentSchema.safeParse(
@@ -4554,6 +4714,7 @@ export class OperatorCommandService {
         metricKey: sample.metricKey,
         value: sample.value,
         evidenceObservedAt: content.data.observedAt,
+        evidenceId: citedId,
       });
     }
     return samples;
@@ -4776,6 +4937,16 @@ export class OperatorCommandService {
     }
     return this.releaseTrains;
   }
+
+  private requireReleaseTrainEvidence(): Pick<
+    PostgresEvidenceStore,
+    "get" | "getNewestReleaseObservation" | "record"
+  > {
+    if (!this.releaseTrainEvidence) {
+      throw new Error("Release train evidence store is not configured");
+    }
+    return this.releaseTrainEvidence;
+  }
 }
 
 function missingApplication(applicationId: string): ApplicationNotFoundError {
@@ -4789,7 +4960,7 @@ function missingApplication(applicationId: string): ApplicationNotFoundError {
 function releaseTrainGateReference(
   evidence: Evidence | null,
 ): ReleaseTrainEligibilityGate | null {
-  if (evidence?.source !== "engineering:delivery_gate") {
+  if (evidence?.source !== DELIVERY_GATE_EVIDENCE_SOURCE) {
     return null;
   }
   const parsed = DeliveryGateEvidenceContentSchema.safeParse(evidence.content);
@@ -4836,6 +5007,25 @@ function releaseTrainProviderEvidenceGuard(
     : { source: RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE, evidenceId };
 }
 
+/**
+ * The guardrail samples a continued rollout rests on. Only samples that cited
+ * an immutable record carry a guard; a caller claim has nothing to re-read.
+ */
+function releaseTrainGuardrailEvidenceGuards(
+  metrics: readonly { metricKey: string; evidenceId?: string | null }[],
+): readonly ReleaseTrainGuardrailEvidenceGuard[] {
+  const guards: ReleaseTrainGuardrailEvidenceGuard[] = [];
+  for (const sample of metrics) {
+    if (typeof sample.evidenceId === "string") {
+      guards.push({
+        metricKey: sample.metricKey,
+        evidenceId: sample.evidenceId,
+      });
+    }
+  }
+  return guards;
+}
+
 /** Provider truth an observation establishes, and where it was read from. */
 type ReleaseTrainObservationAttestation = {
   attested: boolean;
@@ -4852,6 +5042,8 @@ type ReleaseTrainObservationAttestation = {
     value: number;
     /** Capture time of the record that vouches for the sample, else null. */
     evidenceObservedAt: string | null;
+    /** The record itself, so a transition can re-read what it cited. */
+    evidenceId: string | null;
   }[];
 };
 

@@ -143,6 +143,42 @@ export type ReleaseTrainGuardrailSampleEvidenceContent = z.infer<
   typeof ReleaseTrainGuardrailSampleEvidenceContentSchema
 >;
 
+/**
+ * Records one captured guardrail metric through the sanctioned capture path.
+ * The train supplies the release identity a sample must name, so a sample can
+ * only ever be captured for a metric that train declared as a guardrail.
+ */
+export const RecordReleaseTrainGuardrailSampleRequestSchema = z
+  .object({
+    requestId: IdempotencyKeySchema,
+    track: z.string().trim().min(1).max(200),
+    versionCode: z.number().int().positive(),
+    metricKey: TokenSchema,
+    value: z.number(),
+    observedAt: IsoDateTimeSchema,
+    captureMethod: z.string().trim().min(1).max(200),
+  })
+  .strict();
+export type RecordReleaseTrainGuardrailSampleRequest = z.infer<
+  typeof RecordReleaseTrainGuardrailSampleRequestSchema
+>;
+
+export const RecordReleaseTrainGuardrailSampleResultSchema = z
+  .object({
+    evidenceId: EvidenceIdSchema,
+    trainId: ReleaseTrainIdSchema,
+    metricKey: TokenSchema,
+    /**
+     * Whether this call recorded the sample, as opposed to replaying a sample
+     * an earlier call with the same request ID already recorded.
+     */
+    recorded: z.boolean(),
+  })
+  .strict();
+export type RecordReleaseTrainGuardrailSampleResult = z.infer<
+  typeof RecordReleaseTrainGuardrailSampleResultSchema
+>;
+
 export const ReleaseTrainRolloutStageSchema = z
   .object({
     stageKey: TokenSchema,
@@ -640,6 +676,7 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "provider_state_unproven",
   "guardrail_evidence_missing",
   "guardrail_evidence_mismatch",
+  "guardrail_evidence_superseded",
   "reconciliation_missing",
   "reconciliation_stale",
   "reconciliation_precedes_transition",

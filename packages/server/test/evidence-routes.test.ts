@@ -64,6 +64,52 @@ describe("evidence routes", () => {
     expect(response.status).toBe(400);
     expect(inserted).toHaveLength(0);
   });
+
+  it("refuses a source reserved for a deterministic producer", async () => {
+    for (const source of [
+      "engineering:delivery_gate",
+      "google-play-mcp:release-lifecycle",
+      "release-train:guardrail_sample",
+    ]) {
+      const inserted: unknown[][] = [];
+      const audit = vi.fn(async () => undefined);
+      const app = evidenceApp(database(inserted), audit);
+
+      const response = await request(app)
+        .post(`/applications/${applicationId}/evidence`)
+        .send({
+          source,
+          observedAt: "2026-09-03T08:00:00Z",
+          // Content a consumer would read as a passing decision.
+          content: { decision: { status: "passed" } },
+          confidence: 1,
+          sensitivity: "internal",
+        });
+
+      expect(response.status).toBe(403);
+      expect(response.body).toEqual({ error: "reserved_evidence_source" });
+      expect(inserted).toHaveLength(0);
+      expect(audit).not.toHaveBeenCalled();
+    }
+  });
+
+  it("still accepts an ordinary source", async () => {
+    const inserted: unknown[][] = [];
+    const app = evidenceApp(database(inserted), async () => undefined);
+
+    const response = await request(app)
+      .post(`/applications/${applicationId}/evidence`)
+      .send({
+        source: "play-console:vitals",
+        observedAt: "2026-09-03T08:00:00Z",
+        content: { metric: "anr_rate", value: 0.01 },
+        confidence: 0.8,
+        sensitivity: "internal",
+      });
+
+    expect(response.status).toBe(201);
+    expect(inserted).toHaveLength(1);
+  });
 });
 
 function evidenceApp(

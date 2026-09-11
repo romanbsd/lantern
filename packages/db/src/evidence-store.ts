@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto";
 import type { Evidence } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
+import { isReleaseObjectEvidenceSource } from "@lantern/core";
 import type { Sql } from "postgres";
 import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
+import {
+  lockReleaseObjectEvidence,
+  releaseObjectIdentityFromContent,
+} from "./release-object-locks.js";
 
 export const MAX_EVIDENCE_CONTENT_BYTES = 32 * 1_024;
 
@@ -234,6 +239,19 @@ export async function recordEvidenceInTransaction(
     throw new EvidenceDigestMismatchError(
       `Evidence ${evidence.id} content digest does not match contentSha256`,
     );
+  }
+  // A release-object record is ordered against the other records of the same
+  // release, so recording one queues behind a transition that is committing
+  // against the newest record of that release rather than landing inside it.
+  if (isReleaseObjectEvidenceSource(evidence.source)) {
+    const release = releaseObjectIdentityFromContent(evidence.content);
+    if (release) {
+      await lockReleaseObjectEvidence(
+        transaction,
+        evidence.applicationId,
+        release,
+      );
+    }
   }
   const rows = await transaction<EvidenceRow[]>`
     INSERT INTO evidence_records (

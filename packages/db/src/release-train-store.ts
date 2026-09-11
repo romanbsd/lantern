@@ -32,9 +32,12 @@ import {
 import { canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
 import {
+  DELIVERY_GATE_EVIDENCE_SOURCE,
+  RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
   evaluateReleaseTrainEligibility,
   isReleaseTrainApprovalStatus,
 } from "@lantern/core";
+import { lockReleaseObjectEvidence } from "./release-object-locks.js";
 
 export class ReleaseTrainNotFoundError extends Error {
   override readonly name = "ReleaseTrainNotFoundError";
@@ -153,6 +156,8 @@ export type ReleaseTrainCommandStoreInput = {
    * poll of the same release superseded it.
    */
   providerEvidenceGuard: ReleaseTrainProviderEvidenceGuard | null;
+  /** Guardrail samples a continued rollout rests on; see the guard above. */
+  guardrailEvidenceGuards: readonly ReleaseTrainGuardrailEvidenceGuard[];
   actorId: string;
 };
 
@@ -177,6 +182,16 @@ export type ReleaseTrainProviderEvidenceGuard = {
 export type ReleaseTrainArtifactBinding = {
   revision: number;
   sha256: string;
+};
+
+/**
+ * A guardrail sample a continued rollout rests on. The store re-reads the
+ * record in the write transaction and fails closed when a later sample of the
+ * same metric — a breach included — superseded the citation.
+ */
+export type ReleaseTrainGuardrailEvidenceGuard = {
+  metricKey: string;
+  evidenceId: string;
 };
 
 export type ReleaseTrainObservationStoreInput = {
@@ -207,6 +222,11 @@ export type ReleaseTrainObservationStoreInput = {
    * poll of the same release superseded it.
    */
   providerEvidenceGuard: ReleaseTrainProviderEvidenceGuard | null;
+  /**
+   * Guardrail samples a continued rollout rests on. Each cited record must
+   * still be the newest unexpired sample of its metric for this release.
+   */
+  guardrailEvidenceGuards: readonly ReleaseTrainGuardrailEvidenceGuard[];
   reason: string | null;
   issues: readonly { code: ReleaseTrainIssueCode; message: string }[];
   actorId: string;
@@ -378,6 +398,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
           FROM release_artifacts
          WHERE application_id = ${applicationId} AND id = ${request.artifactId}
          LIMIT 1
+         FOR SHARE
       `;
       const artifact = artifacts[0];
       if (!artifact) {
@@ -620,6 +641,17 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
           input.providerEvidenceGuard,
         );
       }
+      // The same holds for the guardrail samples a continued rollout rests on:
+      // a newer sample of the released metric must not be overridden by one the
+      // decision read before it landed.
+      if (input.guardrailEvidenceGuards.length > 0) {
+        await assertReleaseTrainGuardrailSamplesCurrent(
+          tx,
+          input.applicationId,
+          current.artifact_id,
+          input.guardrailEvidenceGuards,
+        );
+      }
       if (input.recordTransition) {
         await tx`
           INSERT INTO release_train_transitions (
@@ -759,15 +791,22 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
           "Observation ID was already recorded for this application",
         );
       }
-      // A stage advance decided from provider evidence re-reads the record it
-      // cited here, so a poll that landed after the decision cannot be
-      // overridden by the attestation the decision was computed from.
+      // A stage-advancing observation re-reads the provider record it cited,
+      // and the guardrail samples it rested on, inside this transaction.
       if (input.providerEvidenceGuard !== null) {
         await assertReleaseTrainProviderEvidenceCurrent(
           tx,
           input.applicationId,
           current.artifact_id,
           input.providerEvidenceGuard,
+        );
+      }
+      if (input.guardrailEvidenceGuards.length > 0) {
+        await assertReleaseTrainGuardrailSamplesCurrent(
+          tx,
+          input.applicationId,
+          current.artifact_id,
+          input.guardrailEvidenceGuards,
         );
       }
 
@@ -1012,7 +1051,7 @@ async function assertReleaseTrainEligibilityCurrent(
   `;
   const gateRow = gates[0];
   const gateContent =
-    gateRow?.source === "engineering:delivery_gate"
+    gateRow?.source === DELIVERY_GATE_EVIDENCE_SOURCE
       ? DeliveryGateEvidenceContentSchema.safeParse(gateRow.content)
       : null;
 
@@ -1077,34 +1116,42 @@ async function assertReleaseTrainProviderEvidenceCurrent(
   artifactId: string,
   guard: ReleaseTrainProviderEvidenceGuard,
 ): Promise<void> {
-  const cited = await tx<Array<{ id: string }>>`
-    SELECT id FROM evidence_records
+  const cited = await tx<
+    Array<{ id: string; track: string | null; version_code: string | null }>
+  >`
+    SELECT id,
+           content ->> 'track' AS track,
+           content ->> 'versionCode' AS version_code
+      FROM evidence_records
      WHERE application_id = ${applicationId}
        AND id = ${guard.evidenceId}
        AND source = ${guard.source}
        AND content ->> 'artifactId' = ${artifactId}
      LIMIT 1
   `;
-  if (!cited[0]) {
+  const record = cited[0];
+  if (!record) {
     throw new ReleaseTrainPolicyError(
       "provider_evidence_missing",
       "Cited provider record is not a record of this train's release",
     );
   }
+  // Recording a record of this release queues behind this transaction, so the
+  // "newest" read below cannot be overtaken before the transition commits.
+  const release = {
+    artifactId,
+    track: record.track ?? "",
+    versionCode: record.version_code ?? "",
+  };
+  await lockReleaseObjectEvidence(tx, applicationId, release);
   const rows = await tx<Array<{ id: string }>>`
-    WITH release AS (
-      SELECT content ->> 'track' AS track,
-             content ->> 'versionCode' AS version_code
-        FROM evidence_records
-       WHERE application_id = ${applicationId} AND id = ${guard.evidenceId}
-    )
     SELECT e.id
-      FROM evidence_records e, release
+      FROM evidence_records e
      WHERE e.application_id = ${applicationId}
        AND e.source = ${guard.source}
-       AND e.content ->> 'artifactId' = ${artifactId}
-       AND e.content ->> 'track' = release.track
-       AND e.content ->> 'versionCode' = release.version_code
+       AND e.content ->> 'artifactId' = ${release.artifactId}
+       AND e.content ->> 'track' = ${release.track}
+       AND e.content ->> 'versionCode' = ${release.versionCode}
        AND (e.expires_at IS NULL OR e.expires_at > clock_timestamp())
      ORDER BY e.observed_at DESC, e.id DESC
      LIMIT 1
@@ -1114,6 +1161,73 @@ async function assertReleaseTrainProviderEvidenceCurrent(
       "provider_evidence_superseded",
       "Cited provider record is no longer the newest observation of its release",
     );
+  }
+}
+
+/**
+ * Re-reads each guardrail sample a continued rollout rests on. A cited sample
+ * must describe this train's release and be the newest unexpired sample of its
+ * metric, so a breach sampled after the decision cannot be cleared by the
+ * healthier reading the decision was computed from.
+ */
+async function assertReleaseTrainGuardrailSamplesCurrent(
+  tx: Sql,
+  applicationId: string,
+  artifactId: string,
+  guards: readonly ReleaseTrainGuardrailEvidenceGuard[],
+): Promise<void> {
+  for (const guard of guards) {
+    const cited = await tx<
+      Array<{
+        id: string;
+        track: string | null;
+        version_code: string | null;
+        metric_key: string | null;
+      }>
+    >`
+      SELECT id,
+             content ->> 'track' AS track,
+             content ->> 'versionCode' AS version_code,
+             content ->> 'metricKey' AS metric_key
+        FROM evidence_records
+       WHERE application_id = ${applicationId}
+         AND id = ${guard.evidenceId}
+         AND source = ${RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE}
+         AND content ->> 'artifactId' = ${artifactId}
+       LIMIT 1
+    `;
+    const record = cited[0];
+    if (record?.metric_key !== guard.metricKey) {
+      throw new ReleaseTrainPolicyError(
+        "guardrail_evidence_missing",
+        "Cited guardrail sample is not a sample of this train's release",
+      );
+    }
+    const release = {
+      artifactId,
+      track: record.track ?? "",
+      versionCode: record.version_code ?? "",
+    };
+    await lockReleaseObjectEvidence(tx, applicationId, release);
+    const rows = await tx<Array<{ id: string }>>`
+      SELECT e.id
+        FROM evidence_records e
+       WHERE e.application_id = ${applicationId}
+         AND e.source = ${RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE}
+         AND e.content ->> 'artifactId' = ${release.artifactId}
+         AND e.content ->> 'track' = ${release.track}
+         AND e.content ->> 'versionCode' = ${release.versionCode}
+         AND e.content ->> 'metricKey' = ${guard.metricKey}
+         AND (e.expires_at IS NULL OR e.expires_at > clock_timestamp())
+       ORDER BY e.observed_at DESC, e.id DESC
+       LIMIT 1
+    `;
+    if (rows[0]?.id !== guard.evidenceId) {
+      throw new ReleaseTrainPolicyError(
+        "guardrail_evidence_superseded",
+        `Cited guardrail sample for ${guard.metricKey} is no longer the newest sample of this release`,
+      );
+    }
   }
 }
 

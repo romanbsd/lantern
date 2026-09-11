@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
 import {
   ApplicationConfigurationSchema,
   CampaignSchema,
@@ -21,6 +22,7 @@ import {
   type ReleaseTrainRollbackAuthorization,
 } from "@lantern/contracts";
 import {
+  EvidenceIdempotencyConflictError,
   ReleaseTrainConflictError,
   ReleaseTrainNotFoundError,
   ReleaseTrainPolicyError,
@@ -555,6 +557,7 @@ type Recorded = {
   observe: ReleaseTrainObservationStoreInput[];
   creates: (ReleaseTrainArtifactBinding | null)[];
   audits: { eventType: string; metadata?: Record<string, unknown> }[];
+  records: Evidence[];
 };
 
 type ReplayableCommand = {
@@ -585,6 +588,7 @@ function fakeStore(
     observe: [],
     creates: [],
     audits: [],
+    records: [],
   };
   let state = initial;
   const store: ReleaseTrainStore = {
@@ -728,6 +732,7 @@ function commands(
       audits.push({ eventType: event.eventType, metadata: event.metadata });
     },
   );
+  const recordedEvidence = new Map<string, Evidence>();
   const service = new OperatorCommandService(
     applicationStore(options.controls),
     {} as never,
@@ -778,7 +783,21 @@ function commands(
         if (requestedApplicationId !== applicationId) return null;
         if (id === providerEvidenceId) return providerEvidence();
         if (id === guardrailSampleEvidenceId) return guardrailSampleEvidence();
-        return null;
+        return recordedEvidence.get(id) ?? null;
+      },
+      record: async (record: Evidence) => {
+        const existing = recordedEvidence.get(record.id);
+        if (existing) {
+          if (existing.contentSha256 !== record.contentSha256) {
+            throw new Error(
+              "Evidence content conflicts with the stored record",
+            );
+          }
+          return existing;
+        }
+        recordedEvidence.set(record.id, record);
+        fake.recorded.records.push(record);
+        return record;
       },
       getNewestReleaseObservation: async (
         requestedApplicationId: string,
@@ -1257,6 +1276,11 @@ describe("release train command service", () => {
       source: RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
       evidenceId: "poll-1",
     });
+    // It also rests on the samples that cleared the guardrail, so those are
+    // re-read too.
+    expect(recorded.apply[0]?.guardrailEvidenceGuards).toEqual([
+      { metricKey: "crash_free_rate", evidenceId: guardrailSampleEvidenceId },
+    ]);
   });
 
   it("completes only against a fresh reconciled final-stage observation", async () => {
@@ -2022,6 +2046,172 @@ describe("release train command service", () => {
       source: RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
       evidenceId: providerEvidenceId,
     });
+    // It is also decided from the guardrail samples, so the store re-reads the
+    // ones the advance rested on before it becomes durable.
+    expect(recorded.observe[0]?.guardrailEvidenceGuards).toEqual([
+      { metricKey: "crash_free_rate", evidenceId: guardrailSampleEvidenceId },
+    ]);
+  });
+
+  it("records a guardrail sample for a metric the train actually guards", async () => {
+    const { service, recorded } = commands({
+      detail: detail({ state: "rolling_out" }),
+    });
+
+    const result = await service.recordReleaseTrainGuardrailSample(
+      applicationId,
+      trainId,
+      {
+        requestId: "guardrail-sample-request-01",
+        track: "beta",
+        versionCode: submissionVersionCode,
+        metricKey: "crash_free_rate",
+        value: 0.9985,
+        observedAt: providerObservedAt,
+        captureMethod: "play-vitals",
+      },
+      "operator-1",
+    );
+
+    expect(result.recorded).toBe(true);
+    expect(result.metricKey).toBe("crash_free_rate");
+    // The sample is what the consumer will cite, so it is written under the
+    // reserved source rather than through the generic evidence endpoint.
+    expect(recorded.records).toHaveLength(1);
+    expect(recorded.records[0]).toMatchObject({
+      id: result.evidenceId,
+      source: RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
+      applicationId,
+      artifactId,
+      observedAt: providerObservedAt,
+      createdBy: { kind: "human", id: "operator-1" },
+      provenance: [
+        {
+          kind: "tool",
+          source: "play-vitals",
+          observedAt: providerObservedAt,
+        },
+      ],
+      content: {
+        schemaVersion: "1.0.0",
+        applicationId,
+        artifactId,
+        track: "beta",
+        versionCode: submissionVersionCode,
+        metricKey: "crash_free_rate",
+        value: 0.9985,
+        observedAt: providerObservedAt,
+        captureMethod: "play-vitals",
+        untrusted: true,
+      },
+    });
+    expect(recorded.audits).toContainEqual({
+      eventType: "release.train.guardrail_sample_recorded",
+      metadata: expect.objectContaining({
+        trainId,
+        evidenceId: result.evidenceId,
+        metricKey: "crash_free_rate",
+      }),
+    });
+
+    // The recorded sample is what an observation citing that id resolves to.
+    const cited = await service.recordReleaseTrainObservation(
+      applicationId,
+      trainId,
+      observation({
+        metrics: [
+          {
+            metricKey: "crash_free_rate",
+            value: 0.9985,
+            evidenceId: result.evidenceId,
+          },
+        ],
+      }),
+      "operator-1",
+    );
+    expect(cited.train.stageIndex).toBe(1);
+  });
+
+  it("refuses a guardrail sample the train does not guard or roll out on", async () => {
+    const { service, recorded } = commands();
+    const sample = {
+      requestId: "guardrail-sample-request-02",
+      track: "beta",
+      versionCode: submissionVersionCode,
+      metricKey: "crash_free_rate",
+      value: 0.9985,
+      observedAt: providerObservedAt,
+      captureMethod: "play-vitals",
+    };
+
+    await expect(
+      service.recordReleaseTrainGuardrailSample(
+        applicationId,
+        trainId,
+        { ...sample, metricKey: "anr_rate" },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_mismatch" });
+
+    await expect(
+      service.recordReleaseTrainGuardrailSample(
+        applicationId,
+        trainId,
+        { ...sample, track: "production" },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_mismatch" });
+
+    await expect(
+      service.recordReleaseTrainGuardrailSample(
+        applicationId,
+        randomUUID(),
+        sample,
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainNotFoundError);
+
+    expect(recorded.records).toEqual([]);
+  });
+
+  it("replays a guardrail sample recorded under the same request ID", async () => {
+    const { service, recorded } = commands();
+    const sample = {
+      requestId: "guardrail-sample-request-03",
+      track: "beta",
+      versionCode: submissionVersionCode,
+      metricKey: "crash_free_rate",
+      value: 0.9985,
+      observedAt: providerObservedAt,
+      captureMethod: "play-vitals",
+    };
+
+    const first = await service.recordReleaseTrainGuardrailSample(
+      applicationId,
+      trainId,
+      sample,
+      "operator-1",
+    );
+    const replay = await service.recordReleaseTrainGuardrailSample(
+      applicationId,
+      trainId,
+      sample,
+      "operator-1",
+    );
+    expect(replay.recorded).toBe(false);
+    expect(replay.evidenceId).toBe(first.evidenceId);
+    expect(recorded.records).toHaveLength(1);
+
+    // An ambiguous retry that changed the measurement must not silently
+    // overwrite the sample the first call recorded.
+    await expect(
+      service.recordReleaseTrainGuardrailSample(
+        applicationId,
+        trainId,
+        { ...sample, value: 0.5 },
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(EvidenceIdempotencyConflictError);
   });
 
   it("replays a recorded observation instead of re-reading moved provider state", async () => {

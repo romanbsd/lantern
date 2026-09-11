@@ -3,6 +3,41 @@ import {
   EvidenceReferenceSchema,
   type EvidenceReference,
 } from "@lantern/contracts";
+import { DELIVERY_GATE_EVIDENCE_SOURCE } from "./delivery-gates.js";
+import {
+  RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
+  RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
+} from "./release-trains.js";
+
+/**
+ * Sources whose records describe one release object. They are ordered against
+ * each other, so a reader that has to commit against the newest record of a
+ * release and the recorder that writes one share that object's lock.
+ */
+export const RELEASE_OBJECT_EVIDENCE_SOURCES: readonly string[] = [
+  RELEASE_TRAIN_PROVIDER_OBSERVATION_SOURCE,
+  RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
+];
+
+/**
+ * Sources whose records are written by a deterministic evaluator or a pinned
+ * provider adapter. Consumers treat these sources as authorization-bearing, so
+ * the generic evidence write path must not mint them: an attributed caller
+ * could otherwise author a record that its consumer reads as a service fact.
+ * Each one has — or must gain — a dedicated producer instead.
+ */
+export const RESERVED_EVIDENCE_SOURCES: readonly string[] = [
+  DELIVERY_GATE_EVIDENCE_SOURCE,
+  ...RELEASE_OBJECT_EVIDENCE_SOURCES,
+];
+
+export function isReservedEvidenceSource(source: string): boolean {
+  return RESERVED_EVIDENCE_SOURCES.includes(source);
+}
+
+export function isReleaseObjectEvidenceSource(source: string): boolean {
+  return RELEASE_OBJECT_EVIDENCE_SOURCES.includes(source);
+}
 
 export type EvidenceInput = {
   sourceUrl: string;

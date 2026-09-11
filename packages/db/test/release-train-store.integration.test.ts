@@ -335,6 +335,7 @@ if (!databaseUrl) {
       rollbackApproval: null,
       recordTransition: true,
       providerEvidenceGuard: null,
+      guardrailEvidenceGuards: [],
       actorId: "operator-1",
       ...overrides,
     };
@@ -390,6 +391,7 @@ if (!databaseUrl) {
       pauseReason: null,
       transition: false,
       providerEvidenceGuard: null,
+      guardrailEvidenceGuards: [],
       reason: null,
       issues: [],
       actorId: "operator-1",
@@ -1542,6 +1544,7 @@ if (!databaseUrl) {
           operation: "complete",
           toState: "completed",
           providerEvidenceGuard: lifecycleGuard(supersededId),
+          guardrailEvidenceGuards: [],
         }),
       ),
     ).rejects.toMatchObject({ code: "provider_evidence_superseded" });
@@ -1555,6 +1558,7 @@ if (!databaseUrl) {
           operation: "complete",
           toState: "completed",
           providerEvidenceGuard: lifecycleGuard(randomUUID()),
+          guardrailEvidenceGuards: [],
         }),
       ),
     ).rejects.toMatchObject({ code: "provider_evidence_missing" });
@@ -1566,6 +1570,7 @@ if (!databaseUrl) {
           operation: "complete",
           toState: "completed",
           providerEvidenceGuard: lifecycleGuard(foreignReleaseId),
+          guardrailEvidenceGuards: [],
         }),
       ),
     ).rejects.toMatchObject({ code: "provider_evidence_missing" });
@@ -1581,6 +1586,7 @@ if (!databaseUrl) {
         operation: "complete",
         toState: "completed",
         providerEvidenceGuard: lifecycleGuard(currentId),
+        guardrailEvidenceGuards: [],
       }),
     );
     expect(completed.train).toMatchObject({ state: "completed", revision: 3 });
@@ -1619,6 +1625,7 @@ if (!databaseUrl) {
           stageIndex: 1,
           transition: true,
           providerEvidenceGuard: lifecycleGuard(supersededId),
+          guardrailEvidenceGuards: [],
         }),
       ),
     ).rejects.toMatchObject({ code: "provider_evidence_superseded" });
@@ -1637,8 +1644,120 @@ if (!databaseUrl) {
         stageIndex: 1,
         transition: true,
         providerEvidenceGuard: lifecycleGuard(currentId),
+        guardrailEvidenceGuards: [],
       }),
     );
+    expect(advanced.train).toMatchObject({
+      state: "rolling_out",
+      revision: 4,
+      stageIndex: 1,
+    });
+  });
+
+  /** One captured guardrail sample for the release the guard test cites. */
+  async function recordGuardrailSample(
+    id: string,
+    value: number,
+    observedAt: string,
+  ): Promise<void> {
+    const content = {
+      schemaVersion: "1.0.0",
+      applicationId,
+      artifactId,
+      track: "internal",
+      versionCode: 251,
+      metricKey: "crash_free_rate",
+      value,
+      observedAt,
+      captureMethod: "test-capture",
+      untrusted: true,
+    };
+    await sql`
+      INSERT INTO evidence_records
+        (application_id, id, company_id, source, observed_at, content,
+         content_sha256, confidence, sensitivity, trace_id, created_by_kind,
+         created_by_id)
+      VALUES
+        (${applicationId}, ${id}, ${companyId},
+         'release-train:guardrail_sample', ${observedAt},
+         ${sql.json(content)}, ${canonicalSha256(content)}, 0.5, 'internal',
+         ${randomUUID()}, 'service', 'guardrail-capture')
+    `;
+  }
+
+  it("refuses a stage advance whose cited guardrail sample a newer sample replaced", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const lifecycleId = "c6666666-6666-4666-8666-666666666666";
+    await recordReleaseLifecycle(
+      lifecycleId,
+      "published",
+      "2026-09-11T00:00:00.000Z",
+    );
+    const supersededSample = "c7777777-7777-4777-8777-777777777777";
+    const newestSample = "c8888888-8888-4888-8888-888888888888";
+    await recordGuardrailSample(
+      supersededSample,
+      0.999,
+      "2026-09-10T23:00:00.000Z",
+    );
+    await recordGuardrailSample(newestSample, 0.9, "2026-09-10T23:30:00.000Z");
+
+    const created = await newTrain(`train-guard-sample-${randomUUID()}`);
+    const trainId = created.train.id;
+    await store.applyCommand(commandInput(trainId));
+    await store.applyCommand(
+      commandInput(trainId, {
+        expectedRevision: 2,
+        operation: "start_rollout",
+        toState: "rolling_out",
+      }),
+    );
+
+    const sample = (evidenceId: string) => ({
+      metricKey: "crash_free_rate",
+      value: 0.999,
+      evidenceId,
+    });
+    const advancing = (evidenceId: string) =>
+      observationInput(trainId, {
+        expectedRevision: 3,
+        stageIndex: 1,
+        transition: true,
+        providerEvidenceGuard: lifecycleGuard(lifecycleId),
+        guardrailEvidenceGuards: [{ metricKey: "crash_free_rate", evidenceId }],
+        observation: {
+          observationId: randomUUID(),
+          observedAt: new Date().toISOString(),
+          stageKey: "internal",
+          source: {
+            kind: "provider",
+            reference: lifecycleId,
+            externalActionId: null,
+          },
+          providerState: "applied",
+          providerReference: "track-1",
+          metrics: [sample(evidenceId)],
+          assessment: assessment(),
+        },
+      });
+
+    // A sample a later capture replaced cannot clear the guardrail it names,
+    // however healthy the earlier value was.
+    await expect(
+      store.recordObservation(advancing(supersededSample)),
+    ).rejects.toMatchObject({ code: "guardrail_evidence_superseded" });
+
+    const refused = await store.detail(applicationId, trainId);
+    expect(refused?.train).toMatchObject({
+      state: "rolling_out",
+      revision: 3,
+      stageIndex: 0,
+    });
+    expect(refused?.observations).toEqual([]);
+
+    // The newest sample of the metric is what the advance may rest on, and the
+    // guard orders samples rather than judging them.
+    const advanced = await store.recordObservation(advancing(newestSample));
     expect(advanced.train).toMatchObject({
       state: "rolling_out",
       revision: 4,

@@ -22,6 +22,12 @@ stateDiagram-v2
 - Treat stale, missing, expired, cross-application, or non-passing gate evidence as ineligible.
 - Model pause and rollback intent now; provider mutation remains behind existing approved external-action adapters.
 - Preserve every observation and decision without rewriting earlier evidence.
+- Capture guardrail metrics through the train's own guardrail-sample command,
+  which refuses a metric the train does not guard and records an attributed,
+  untrusted sample. The sources the decision model reads as authorization —
+  the delivery gate, the provider lifecycle observation, and the guardrail
+  sample — are reserved: the generic evidence endpoint refuses them, so each is
+  only ever written by its own producer.
 - Deferred with the provider mutation: proving each stage's planned rollout
   percentage. The Play submission adapter publishes one release per track and
   reports no rollout fraction, so a stage advance is proven by that release's
