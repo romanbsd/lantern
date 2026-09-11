@@ -177,6 +177,7 @@ function harness(
     evidenceContent?: unknown;
     port?: LifecycleDeliveryPort;
     proposeObservationFails?: boolean;
+    claimExists?: boolean;
   } = {},
 ) {
   const request = actionRequest(overrides.command);
@@ -299,6 +300,7 @@ function harness(
         recordedObservations.push(input);
         return {} as LifecycleDeliveryObservationRecord;
       }),
+      actionClaimExists: vi.fn(async () => overrides.claimExists !== false),
     },
     loadSecret: () =>
       JSON.stringify({
@@ -434,6 +436,17 @@ describe("lifecycle delivery action adapter", () => {
         signal: new AbortController().signal,
       }),
     ).rejects.toMatchObject({ code: "lifecycle_delivery_unauthorized" });
+  });
+
+  it("refuses a delivery action without a command-service claim", async () => {
+    const { adapter, action } = harness({ claimExists: false });
+    await expect(
+      adapter.execute({
+        action,
+        idempotencyKey: action.idempotencyKey,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ code: "lifecycle_delivery_unclaimed" });
   });
 
   it("maps provider 429 to a retry and timeout to reconciliation", async () => {

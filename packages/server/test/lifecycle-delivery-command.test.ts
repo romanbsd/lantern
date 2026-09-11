@@ -296,7 +296,9 @@ describe("OperatorCommandService lifecycle delivery", () => {
   });
 
   it("proposes a pause without audience evidence", async () => {
-    const { service, proposed } = createService({});
+    const { service, proposed } = createService({
+      latestRevision: { revision: 1 },
+    });
     const action = await service.proposeLifecycleDelivery(
       applicationId,
       proposal({

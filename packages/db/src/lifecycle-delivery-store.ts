@@ -172,6 +172,7 @@ export interface LifecycleDeliveryStore {
     claimed: boolean;
     claim: LifecycleDeliveryCommandClaim | null;
   }>;
+  actionClaimExists(applicationId: string, actionId: string): Promise<boolean>;
   attachCommandAction(
     input: ClaimLifecycleDeliveryCommandInput & { actionId: string },
   ): Promise<void>;
@@ -357,6 +358,18 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
       claimed: false,
       claim: byKey[0] ? mapClaim(byKey[0]) : null,
     };
+  }
+
+  async actionClaimExists(
+    applicationId: string,
+    actionId: string,
+  ): Promise<boolean> {
+    const rows = await this.sql<Array<{ action_id: string | null }>>`
+      SELECT action_id FROM lifecycle_delivery_command_claims
+       WHERE application_id = ${applicationId} AND action_id = ${actionId}
+       LIMIT 1
+    `;
+    return rows.length > 0;
   }
 
   async attachCommandAction(

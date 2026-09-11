@@ -240,7 +240,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
       command: { kind: "pause_journey" },
-      latestApprovedRevision: null,
+      latestApprovedRevision: 1,
       evaluatedAt,
     });
     expect(preview.ready).toBe(true);
@@ -253,10 +253,25 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: null,
       command: { kind: "pause_journey" },
-      latestApprovedRevision: null,
+      latestApprovedRevision: 1,
       evaluatedAt,
     });
     expect(withoutAudience.ready).toBe(true);
+
+    // Pause must target the exact current approved revision.
+    const notCurrent = evaluateLifecycleDeliveryPreview({
+      journey: journey({ revision: 2 }),
+      application: applicationState(),
+      connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
+      audience: audience(),
+      command: { kind: "pause_journey" },
+      latestApprovedRevision: 1,
+      evaluatedAt,
+    });
+    expect(notCurrent.issues.map((issue) => issue.code)).toContain(
+      "journey.not_current",
+    );
   });
 
   it("treats zero selected as no_data rather than a successful empty send", () => {
