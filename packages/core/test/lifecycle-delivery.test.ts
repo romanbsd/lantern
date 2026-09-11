@@ -373,7 +373,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
       command: valid,
-      latestApprovedRevision: null,
+      latestApprovedRevision: 1,
       evaluatedAt,
     });
     expect(preview.ready).toBe(true);
@@ -386,7 +386,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience({ selected: 3 }),
       command: { ...valid, cohortSize: 10 },
-      latestApprovedRevision: null,
+      latestApprovedRevision: 1,
       evaluatedAt,
     });
     expect(tooMany.issues.map((issue) => issue.code)).toContain(
@@ -400,7 +400,7 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
       command: { ...valid, scheduledAt: "2026-09-10T00:00:00.000Z" },
-      latestApprovedRevision: null,
+      latestApprovedRevision: 1,
       evaluatedAt,
     });
     expect(past.issues.map((issue) => issue.code)).toContain(
@@ -414,11 +414,53 @@ describe("evaluateLifecycleDeliveryPreview", () => {
       audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
       audience: audience(),
       command: { ...valid, scheduledAt: "2027-09-11T00:00:00.000Z" },
-      latestApprovedRevision: null,
+      latestApprovedRevision: 1,
       evaluatedAt,
     });
     expect(far.issues.map((issue) => issue.code)).toContain(
       "schedule.beyond_horizon",
+    );
+  });
+
+  it("enforces command-specific revision transitions", () => {
+    const base = {
+      journey: journey(),
+      application: applicationState(),
+      connection: connection(),
+      audienceEvidenceId: "e1111111-1111-4111-8111-111111111111",
+      audience: audience(),
+      evaluatedAt,
+    };
+
+    const createExisting = evaluateLifecycleDeliveryPreview({
+      ...base,
+      command: { kind: "create_journey" },
+      latestApprovedRevision: 1,
+    });
+    expect(createExisting.issues.map((issue) => issue.code)).toContain(
+      "journey.already_exists",
+    );
+
+    const updateWithout = evaluateLifecycleDeliveryPreview({
+      ...base,
+      command: { kind: "update_journey" },
+      latestApprovedRevision: null,
+    });
+    expect(updateWithout.issues.map((issue) => issue.code)).toContain(
+      "journey.not_approved",
+    );
+
+    const testWithout = evaluateLifecycleDeliveryPreview({
+      ...base,
+      command: {
+        kind: "test_send",
+        templateKey: "welcome",
+        testRecipientRef: "a1111111-1111-4111-8111-111111111111",
+      },
+      latestApprovedRevision: null,
+    });
+    expect(testWithout.issues.map((issue) => issue.code)).toContain(
+      "journey.not_current",
     );
   });
 });
