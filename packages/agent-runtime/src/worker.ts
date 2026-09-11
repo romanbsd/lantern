@@ -508,6 +508,7 @@ async function main(): Promise<void> {
     config.googlePlayMcpConfigPath,
     config.googlePlayTimeoutMs,
     config.googlePlayExportTimeoutMs,
+    config.dittofeedTimeoutMs,
     logger.child({ component: "integration-health" }),
   );
 
