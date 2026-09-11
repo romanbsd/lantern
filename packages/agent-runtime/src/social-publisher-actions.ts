@@ -361,7 +361,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
             }
             throw error;
           }
-          const client = dependencies.createClient(host, accessToken);
+          let client = dependencies.createClient(host, accessToken);
 
           // Re-verify the credential immediately before publishing: if
           // secretRef was rotated to a different account's token after the
@@ -376,11 +376,44 @@ export function createSocialPublisherActionAdapter(dependencies: {
           }
 
           // verifyAccountIdentity can itself take up to the client timeout,
-          // during which a kill switch or revision could change. Re-check
-          // authority one more time, as close as possible to the external
-          // write that follows.
-          await loadAuthorizedConnection(action, request);
+          // during which a kill switch, revision, or the secretRef can
+          // change. Re-check authority one more time, as close as possible
+          // to the external write, and reload the credential if it rotated
+          // out from under the client built above — otherwise the publish
+          // below would still run with the secret authoritative config just
+          // moved away from.
+          const finalAuthorizedConnection = await loadAuthorizedConnection(
+            action,
+            request,
+          );
           await loadRevisionBinding(action, request);
+          if (
+            finalAuthorizedConnection.secretRef !==
+            authorizedConnection.secretRef
+          ) {
+            let rotatedAccessToken: string;
+            try {
+              rotatedAccessToken = dependencies.loadSecret(
+                finalAuthorizedConnection.secretRef,
+              );
+            } catch (error) {
+              if (error instanceof SecretResolutionError) {
+                throw permanent(
+                  "credential_unavailable",
+                  "Mastodon credential is unavailable",
+                );
+              }
+              throw error;
+            }
+            client = dependencies.createClient(host, rotatedAccessToken);
+            const reverified = await verifyAccountIdentity(client, signal);
+            if (reverified.id !== accountId) {
+              throw permanent(
+                "social_publication_account_mismatch",
+                "Mastodon credential no longer matches the connection's configured account",
+              );
+            }
+          }
 
           let observedAt: string;
           let statusId: string;
