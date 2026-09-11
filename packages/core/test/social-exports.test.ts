@@ -191,7 +191,7 @@ function codes(issues: readonly SocialExportIssue[]): readonly string[] {
 }
 
 describe("constraint pack registry", () => {
-  it("ships the four required packs at revision 1", () => {
+  it("ships the five required packs at revision 1", () => {
     expect(
       SOCIAL_CONSTRAINT_PACKS.map(
         (pack) => `${pack.key}@${String(pack.revision)}`,
@@ -200,6 +200,7 @@ describe("constraint pack registry", () => {
       "generic_post@1",
       "instagram_feed@1",
       "linkedin_post@1",
+      "mastodon_post@1",
       "x_post@1",
     ]);
   });
