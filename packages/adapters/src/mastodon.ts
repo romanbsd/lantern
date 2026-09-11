@@ -1,6 +1,6 @@
 import { isIPv4, isIPv6 } from "node:net";
 import { lookup as nodeDnsLookup } from "node:dns/promises";
-import { lookup as nodeDnsLookupCallback } from "node:dns";
+import { lookup as nodeDnsLookupCallback, type LookupAddress } from "node:dns";
 import { Agent, fetch as undiciFetch } from "undici";
 import { z } from "zod";
 
@@ -9,6 +9,13 @@ type DnsLookup = (
   options: { all: true; verbatim?: boolean },
 ) => Promise<readonly { address: string; family: number }[]>;
 const defaultDnsLookup: DnsLookup = nodeDnsLookup;
+
+// The subset of node:dns's LookupOptions that node:net's LookupFunction
+// contract actually passes through at the connect call site.
+type NodeDnsLookupOptions = {
+  all?: boolean | undefined;
+  family?: number | string | undefined;
+};
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 256 * 1_024;
@@ -19,7 +26,8 @@ export type MastodonErrorKind =
   | "rate_limit"
   | "outage"
   | "integrity"
-  | "network";
+  | "network"
+  | "dns";
 
 export class MastodonError extends Error {
   override readonly name = "MastodonError";
@@ -210,11 +218,16 @@ async function assertSafeResolvedHost(
   } catch (error) {
     // Nothing has been sent to Mastodon yet at this point, so a timeout or
     // abort here is unambiguous (definitely not published) — always a plain
-    // retryable network failure, never the ambiguous-outcome TimeoutError
-    // the post-send path propagates for reconciliation.
+    // retryable failure, never the ambiguous-outcome TimeoutError the
+    // post-send path propagates for reconciliation. A distinct "dns" kind
+    // (rather than "network") matters here: the action runtime treats kind
+    // "network" as an ambiguous mid-request failure worth reconciling
+    // against recent statuses; a pre-send resolution failure is definitely
+    // not ambiguous and reconciling it would be pointless work that also
+    // wrongly blocks the next publication until it resolves.
     throw new MastodonError(
       `Unable to resolve Mastodon host: ${host}`,
-      "network",
+      "dns",
       true,
       null,
       { cause: error },
@@ -238,13 +251,23 @@ async function assertSafeResolvedHost(
 // uses to open the TCP connection (wired in via Agent's connect.lookup
 // below), so the address validated here is guaranteed to be the address
 // actually connected to — no separate check-then-connect race.
-function pinnedLookup(
+//
+// Must satisfy node:net's LookupFunction contract exactly, including the
+// `options.all` branch: Node's happy-eyeballs dual-stack connect (the
+// default on modern Node) calls this with `all: true` and expects the
+// callback's second argument to be the *array* of candidate addresses, not
+// a single one — returning a scalar there breaks every real (non-mocked)
+// request with ERR_INVALID_IP_ADDRESS.
+// Exported only so the `options.all` array-callback branch (exercised by
+// Node's real happy-eyeballs connect, never by the mocked-fetchImpl tests
+// elsewhere in this file) can be unit tested directly.
+export function pinnedLookup(
   hostname: string,
-  _options: unknown,
+  options: NodeDnsLookupOptions,
   callback: (
     error: NodeJS.ErrnoException | null,
-    address: string,
-    family: number,
+    address: string | LookupAddress[],
+    family?: number,
   ) => void,
 ): void {
   nodeDnsLookupCallback(
@@ -273,6 +296,10 @@ function pinnedLookup(
         ) as NodeJS.ErrnoException;
         notFound.code = "ENOTFOUND";
         callback(notFound, "", 4);
+        return;
+      }
+      if (options.all) {
+        callback(null, addresses);
         return;
       }
       callback(null, chosen.address, chosen.family);
