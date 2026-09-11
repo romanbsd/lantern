@@ -310,11 +310,7 @@ function harness(
       overrides.hasUnresolvedPublication ?? (async () => "clear" as const),
     ),
     withPublicationLock: vi.fn(
-      async (
-        _applicationId: string,
-        _connectionId: string,
-        fn: () => Promise<unknown>,
-      ) => fn(),
+      async (_accountIdentity: string, fn: () => Promise<unknown>) => fn(),
     ),
     createClient: vi.fn(() => client),
     now: overrides.now ?? (() => new Date("2026-09-09T12:05:01.000Z")),
@@ -898,6 +894,39 @@ describe("Social publisher (Mastodon) external action", () => {
     expect(test.postStatus).not.toHaveBeenCalled();
   });
 
+  it("counts a URL at Mastodon's fixed weighted length, not its literal length, so a short URL can't undercount toward the limit", async () => {
+    // 480 + "\n\n" (2) + literal "https://a.co/x" (14) = 496: under 500 by a
+    // raw code-point count. Mastodon counts every URL as a fixed 23 chars
+    // regardless of its real length, so the true count is 480 + 2 + 23 =
+    // 505 — over the limit, and this must be rejected before publishing.
+    const destinationRevision = {
+      ...revision,
+      copy: "x".repeat(480),
+      destination: {
+        url: "https://a.co/x",
+        canonicalUrl: "https://a.co/x",
+        utm: { source: "mastodon", medium: "social", campaign: "launch" },
+      },
+    };
+    const request = SocialPublicationActionRequestSchema.parse({
+      connectionId,
+      accountIdentity,
+      packageId,
+      revision: destinationRevision,
+      revisionSha256: destinationRevision.sha256,
+      scheduledAt: null,
+    });
+    const action = buildAction({
+      request: request as unknown as JsonValue,
+      requestSha256: canonicalSha256(request),
+    });
+    const test = harness({ action, currentRevision: destinationRevision });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_status_too_long",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
   it("fails closed as outcome-unknown when a timeout cannot be reconciled", async () => {
     const postStatus = vi.fn(async () => {
       throw new DOMException("The operation timed out", "TimeoutError");
@@ -1071,11 +1100,7 @@ describe("Social publisher (Mastodon) external action", () => {
     await run(test);
     expect(
       test.dependencies.hasUnresolvedPublication,
-    ).toHaveBeenCalledExactlyOnceWith(
-      applicationId,
-      connectionId,
-      test.action.id,
-    );
+    ).toHaveBeenCalledExactlyOnceWith(accountIdentity, test.action.id);
   });
 
   it("re-checks kill switches inside the lock and fails closed if the connection was disabled while queued", async () => {
@@ -1200,16 +1225,12 @@ describe("Social publisher (Mastodon) external action", () => {
     );
   });
 
-  it("runs the frequency check and publish under the per-connection lock", async () => {
+  it("runs the frequency check and publish under the per-account lock", async () => {
     const test = harness();
     await run(test);
     expect(
       test.dependencies.withPublicationLock,
-    ).toHaveBeenCalledExactlyOnceWith(
-      applicationId,
-      connectionId,
-      expect.any(Function),
-    );
+    ).toHaveBeenCalledExactlyOnceWith(accountIdentity, expect.any(Function));
     const lockCall =
       test.dependencies.withPublicationLock.mock.invocationCallOrder[0]!;
     const loadTimestampsCall =

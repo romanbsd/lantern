@@ -80,6 +80,22 @@ function statusTextFor(
   return url ? `${revision.copy}\n\n${url}` : revision.copy;
 }
 
+// Mirrors Mastodon's own status-length counting (StatusLengthValidator in
+// Mastodon's source): every URL counts as this fixed length toward the
+// limit regardless of its real length, so long tracking/UTM URLs don't
+// consume the budget disproportionately compared to what the server itself
+// enforces.
+const MASTODON_URL_PLACEHOLDER_LENGTH = 23;
+
+function mastodonWeightedStatusLength(text: string): number {
+  const urlMatches = [...text.matchAll(/https?:\/\/\S+/gi)];
+  const withoutUrls = text.replace(/https?:\/\/\S+/gi, "");
+  return (
+    socialCodePointLength(withoutUrls) +
+    urlMatches.length * MASTODON_URL_PLACEHOLDER_LENGTH
+  );
+}
+
 // Mastodon HTML-escapes status content on the way back (e.g. `&` -> `&amp;`),
 // so an ambiguous-outcome comparison against the original plaintext must
 // decode entities or every status containing `&`, `<`, `>`, `"`, or `'` is
@@ -152,34 +168,43 @@ export function createSocialPublisherActionAdapter(dependencies: {
     applicationId: string,
   ): Promise<ApplicationExecutionState | null>;
   loadSecret(reference: string): string;
+  /**
+   * Scoped by the real Mastodon account identity, not application/connection:
+   * the same account can be bound to a connection on more than one
+   * application (integration uniqueness is per-connection, not per real
+   * account), so scoping by application/connection would let two
+   * applications publish to the same account concurrently and each pass a
+   * frequency/unresolved-outcome check that never saw the other's activity.
+   */
   loadRecentPublishTimestamps(
-    applicationId: string,
-    connectionId: string,
+    accountIdentity: string,
     sinceIso: string,
   ): Promise<readonly string[]>;
   /**
-   * "unresolved" when a prior publication on this connection ended in an
+   * "unresolved" when a prior publication on this account ended in an
    * unresolved (ambiguous) outcome that only an operator can reconcile.
-   * "in_flight" when another action on the same connection is still
-   * executing under a live lease — a transient state that resolves on its
-   * own shortly, so it should be retried rather than permanently failed.
-   * "clear" otherwise. excludeActionId is the current action's own id, so
-   * an action never blocks on its own in-flight execution row.
+   * "in_flight" when another action on the same account is still executing
+   * under a live lease — a transient state that resolves on its own shortly,
+   * so it should be retried rather than permanently failed. "clear"
+   * otherwise. excludeActionId is the current action's own id, so an action
+   * never blocks on its own in-flight execution row. Scoped by account
+   * identity (see loadRecentPublishTimestamps) rather than
+   * application/connection, so it also catches the same account shared
+   * across applications.
    */
   hasUnresolvedPublication(
-    applicationId: string,
-    connectionId: string,
+    accountIdentity: string,
     excludeActionId: string,
   ): Promise<"clear" | "unresolved" | "in_flight">;
   /**
-   * Serializes the frequency check and publish for a single connection so
-   * two workers claiming different approved actions for the same
-   * connection cannot both read the same "recent publishes" snapshot and
-   * both post, bypassing the rate policy.
+   * Serializes the frequency check and publish for a single Mastodon account
+   * so two workers claiming different approved actions against the same
+   * account — even from different applications/connections — cannot both
+   * read the same "recent publishes" snapshot and both post, bypassing the
+   * rate policy.
    */
   withPublicationLock<T>(
-    applicationId: string,
-    connectionId: string,
+    accountIdentity: string,
     fn: () => Promise<T>,
   ): Promise<T>;
   createClient(host: string, accessToken: string): MastodonClientLike;
@@ -346,7 +371,19 @@ export function createSocialPublisherActionAdapter(dependencies: {
           `Unknown constraint pack ${request.revision.constraintPack.key}@${String(request.revision.constraintPack.revision)}`,
         );
       }
-      if (socialCodePointLength(statusText) > constraintPack.maxPostLength) {
+      // A raw code-point count doesn't match what Mastodon actually enforces:
+      // every URL counts as a fixed MASTODON_URL_PLACEHOLDER_LENGTH toward
+      // the limit, not its literal length, so a long tracking URL doesn't
+      // silently pass this check and then get rejected by the server with a
+      // 422 after operator approval.
+      // ponytail: constraintPack.maxPostLength (500 for mastodon_post) is a
+      // static, versioned assumption, not the connected instance's live
+      // configured limit (Mastodon servers can raise it). Fetch and cache
+      // per-instance config via the instance's /api/v1/instance endpoint if
+      // an operator ever runs against a non-default instance limit.
+      if (
+        mastodonWeightedStatusLength(statusText) > constraintPack.maxPostLength
+      ) {
         throw permanent(
           "social_publication_status_too_long",
           `Rendered status exceeds ${String(constraintPack.maxPostLength)} characters`,
@@ -354,37 +391,37 @@ export function createSocialPublisherActionAdapter(dependencies: {
       }
 
       // The frequency check, unresolved-outcome check, publish call, and
-      // evidence write all run under a per-connection lock: without it, two
-      // workers claiming different approved actions for the same connection
-      // could both read the same "recent publishes" snapshot and both post,
-      // bypassing the rate policy. The evidence write in particular must
-      // land before the lock releases — the next waiter's frequency check
-      // reads recorded evidence, so an unrecorded publish would look like it
-      // never happened and let a second post through despite the minimum
-      // gap.
+      // evidence write all run under a per-account lock (keyed by the real
+      // Mastodon account identity, not application/connection — see
+      // withPublicationLock): without it, two workers claiming different
+      // approved actions against the same account, even from different
+      // applications, could both read the same "recent publishes" snapshot
+      // and both post, bypassing the rate policy. The evidence write in
+      // particular must land before the lock releases — the next waiter's
+      // frequency check reads recorded evidence, so an unrecorded publish
+      // would look like it never happened and let a second post through
+      // despite the minimum gap.
       return dependencies.withPublicationLock(
-        action.applicationId,
-        request.connectionId,
+        request.accountIdentity,
         async () => {
           const unresolvedState = await dependencies.hasUnresolvedPublication(
-            action.applicationId,
-            request.connectionId,
+            request.accountIdentity,
             action.id,
           );
           if (unresolvedState === "unresolved") {
             throw permanent(
               "social_publication_unresolved_prior_outcome",
-              "A prior Mastodon publication on this connection has an unresolved outcome and must be reconciled before another can be sent",
+              "A prior Mastodon publication on this account has an unresolved outcome and must be reconciled before another can be sent",
             );
           }
           if (unresolvedState === "in_flight") {
-            // Another worker's action on this connection is between
-            // releasing the lock and the runtime flipping its row off
-            // 'executing' — a transient window, not a real conflict. Retry
-            // rather than permanently failing a queued action that never
-            // got a chance to run.
+            // Another worker's action on this account is between releasing
+            // the lock and the runtime flipping its row off 'executing' — a
+            // transient window, not a real conflict. Retry rather than
+            // permanently failing a queued action that never got a chance
+            // to run.
             throw new ExternalActionExecutionError(
-              "Another Mastodon publication on this connection is still executing",
+              "Another Mastodon publication on this account is still executing",
               "social_publication_prior_execution_in_progress",
               true,
               false,
@@ -400,8 +437,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
           ).toISOString();
           const recentTimestamps =
             await dependencies.loadRecentPublishTimestamps(
-              action.applicationId,
-              request.connectionId,
+              request.accountIdentity,
               sinceIso,
             );
           const frequency = evaluateSocialPublishFrequency(
@@ -768,35 +804,30 @@ export function registerSocialPublisherActionAdapter(
           name: reference,
           maxBytes: 65_536,
         }).reveal(),
-      loadRecentPublishTimestamps: async (
-        applicationId,
-        connectionId,
-        sinceIso,
-      ) => {
+      loadRecentPublishTimestamps: async (accountIdentity, sinceIso) => {
         // Sourced from recorded evidence, not external_actions.status:
         // the runtime only flips an action to 'succeeded' after the
         // adapter returns and the publication lock has already been
         // released, which would let a queued action miss a publish that
         // just happened. Evidence is written under the same lock, before
         // it releases, so it's always visible to the next lock holder.
+        // Deliberately not scoped by application_id: the same Mastodon
+        // account can be bound to a connection on more than one
+        // application, and the rate policy must see every publish to that
+        // account regardless of which application sent it.
         const rows = await database.sql<Array<{ observed_at: Date }>>`
           SELECT er.observed_at FROM evidence_records er
           JOIN external_actions ea
             ON ea.id = er.causation_id AND ea.application_id = er.application_id
-          WHERE er.application_id = ${applicationId}
-            AND er.source = ${SOCIAL_OFFICIAL_PUBLICATION_SOURCE}
-            AND ea.request->>'connectionId' = ${connectionId}
+          WHERE er.source = ${SOCIAL_OFFICIAL_PUBLICATION_SOURCE}
+            AND ea.request->>'accountIdentity' = ${accountIdentity}
             AND er.observed_at >= ${sinceIso}
           ORDER BY er.observed_at DESC
           LIMIT 200
         `;
         return rows.map((row) => row.observed_at.toISOString());
       },
-      hasUnresolvedPublication: async (
-        applicationId,
-        connectionId,
-        excludeActionId,
-      ) => {
+      hasUnresolvedPublication: async (accountIdentity, excludeActionId) => {
         // Also blocks on other actions still 'executing': the runtime only
         // flips an ambiguous outcome to 'reconciling' after the adapter's
         // promise resolves, which is strictly after this lock has already
@@ -808,14 +839,15 @@ export function registerSocialPublisherActionAdapter(
         // resolved, until a startup recovery pass reconciles it. Only a
         // still-live lease is merely in-flight (retryable); order
         // reconciling/expired first so either wins when both are present.
+        // Not scoped by application_id, for the same cross-application
+        // account-sharing reason as loadRecentPublishTimestamps above.
         const rows = await database.sql<
           Array<{ status: string; lease_live: boolean }>
         >`
           SELECT status, execution_lease_expires_at > now() AS lease_live
           FROM external_actions
-          WHERE application_id = ${applicationId}
-            AND action_type = ${mastodonPublicationCapability}
-            AND request->>'connectionId' = ${connectionId}
+          WHERE action_type = ${mastodonPublicationCapability}
+            AND request->>'accountIdentity' = ${accountIdentity}
             AND id <> ${excludeActionId}
             AND status IN ('reconciling', 'executing')
           ORDER BY (status = 'reconciling' OR NOT lease_live) DESC
@@ -828,16 +860,18 @@ export function registerSocialPublisherActionAdapter(
           : "in_flight";
       },
       withPublicationLock: async <T>(
-        applicationId: string,
-        connectionId: string,
+        accountIdentity: string,
         fn: () => Promise<T>,
       ): Promise<T> => {
-        // Server-wide advisory lock: holding it for the frequency check
+        // Server-wide advisory lock keyed by the real account identity, not
+        // application/connection: holding it for the frequency check
         // through the publish call serializes any concurrent worker
-        // executing another approved action on the same connection, even
-        // though that work itself runs over separate pool connections.
+        // executing another approved action against the same account, even
+        // one submitted through a different application's connection to
+        // the same account, and even though that work itself runs over
+        // separate pool connections.
         const result = await database.sql.begin(async (tx) => {
-          await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`social-publication:${applicationId}:${connectionId}`}, 0))`;
+          await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`social-publication-account:${accountIdentity}`}, 0))`;
           return await fn();
         });
         return result as T;
