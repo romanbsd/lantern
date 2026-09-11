@@ -3165,7 +3165,9 @@ describe("release train rollback authorization", () => {
       status: "pending_approval",
       request: authorization,
       requestSha256: canonicalSha256(authorization),
-      idempotencyKey: `release-train-rollback:${trainId}:${authorizationRequest.requestId}`,
+      idempotencyKey: `release-train-rollback:${trainId}:${canonicalSha256(
+        authorizationRequest.requestId,
+      )}`,
       createdBy: { kind: "human", id: "operator-1" },
     });
     expect(result.actionId).toBe(action?.id);
@@ -3232,6 +3234,26 @@ describe("release train rollback authorization", () => {
     expect(retried.authorization).toEqual(first.authorization);
     expect(retried.replayed).toBe(true);
     expect(proposed).toHaveLength(1);
+  });
+
+  it("mints for a request ID at the contract's maximum length", async () => {
+    const { service, proposed } = commands({ detail: pausedTrain() });
+    // The composed key is what the external action carries, so the longest
+    // request ID the contract accepts must still produce an acceptable key.
+    const requestId = `r${"a".repeat(199)}`;
+
+    const result = await service.requestReleaseTrainRollbackAuthorization(
+      applicationId,
+      trainId,
+      { requestId },
+      "operator-1",
+    );
+
+    const key = `release-train-rollback:${trainId}:${canonicalSha256(requestId)}`;
+    expect(key.length).toBeLessThanOrEqual(200);
+    expect(proposed).toHaveLength(1);
+    expect(proposed[0]?.idempotencyKey).toBe(key);
+    expect(result.actionId).toBe(proposed[0]?.id);
   });
 
   it("replays the recorded approval after the train moved to another stage", async () => {
