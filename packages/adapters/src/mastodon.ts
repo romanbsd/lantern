@@ -52,10 +52,31 @@ export type MastodonStatus = z.infer<typeof MastodonStatusSchema>;
 
 const MastodonStatusListSchema = z.array(MastodonStatusSchema).max(200);
 
+// Blocks loopback, private, link-local (including the cloud metadata IP),
+// and common internal-only suffixes so an operator-entered or
+// attacker-influenced account identity can't point this Bearer-token-bearing
+// client at an internal host. Literal-host based, not DNS-rebinding-proof:
+// ponytail: add resolved-IP validation if this adapter ever proxies
+// operator-supplied hosts through a redirect-following client.
+const UNSAFE_HOST_PATTERNS = [
+  /^localhost$/i,
+  /^127\./,
+  /^10\./,
+  /^172\.(1[6-9]|2\d|3[01])\./,
+  /^192\.168\./,
+  /^169\.254\./,
+  /^0\.0\.0\.0$/,
+  /^\[?::1\]?$/,
+  /\.local$/i,
+  /\.internal$/i,
+  /\.localhost$/i,
+];
+
 function assertSafeHost(host: string): void {
   if (
     !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(host) ||
-    host.includes("..")
+    host.includes("..") ||
+    UNSAFE_HOST_PATTERNS.some((pattern) => pattern.test(host))
   ) {
     throw new MastodonError(
       `Unsafe Mastodon host: ${host}`,

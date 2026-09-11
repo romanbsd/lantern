@@ -778,6 +778,30 @@ describe("Social publisher (Mastodon) external action", () => {
     expect(test.postStatus).not.toHaveBeenCalled();
   });
 
+  it("re-checks the package revision inside the lock and refuses a revision that advanced while queued", async () => {
+    const test = harness();
+    test.dependencies.packages.listByCampaign
+      .mockResolvedValueOnce([headPackage])
+      .mockResolvedValueOnce([{ ...headPackage, revision: 2 }]);
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_stale_revision",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("loads the credential only once, inside the lock, so a rotated secret is used", async () => {
+    const test = harness();
+    test.dependencies.loadSecret.mockImplementationOnce(
+      () => "rotated-secret-token",
+    );
+    await run(test);
+    expect(test.dependencies.loadSecret).toHaveBeenCalledTimes(1);
+    expect(test.dependencies.createClient).toHaveBeenCalledWith(
+      "mastodon.social",
+      "rotated-secret-token",
+    );
+  });
+
   it("runs the frequency check and publish under the per-connection lock", async () => {
     const test = harness();
     await run(test);

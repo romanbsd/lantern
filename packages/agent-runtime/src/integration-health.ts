@@ -89,6 +89,7 @@ import {
   googlePlayReleaseSubmissionCapability,
   googlePlayTrackWriteScope,
   mastodonProvider,
+  mastodonAdapterRevision,
   mastodonPublicationCapability,
   mastodonAccountsReadScope,
   mastodonStatusesReadScope,
@@ -414,6 +415,7 @@ export function createMastodonIntegrationHealthChecker(dependencies: {
       connection.scope !== "application" ||
       connection.applicationId !== applicationId ||
       connection.provider !== mastodonProvider ||
+      connection.manifestRevision !== mastodonAdapterRevision ||
       !connection.secretRef ||
       !connection.capabilities.includes(mastodonPublicationCapability)
     )
