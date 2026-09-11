@@ -391,12 +391,12 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
       },
       input,
     );
-    const observation = await this.observeAfterWrite(input);
+    // A test send is not attributed to the journey's cumulative aggregates.
     return {
       providerJourneyId: journeyId,
       scheduleReference: null,
-      observedAt: observation.observedAt,
-      observation,
+      observedAt: new Date().toISOString(),
+      observation: null,
     };
   }
 
@@ -449,22 +449,6 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
     scheduleReference: string,
   ): Promise<LifecycleDeliveryObservation | null> {
     try {
-      return await this.observeAfterWrite(input, scheduleReference);
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * A failed observation read after an accepted mutation must not be treated as
-   * a retryable mutation failure: the send/schedule already happened, so the
-   * outcome is ambiguous and must be reconciled instead of replayed.
-   */
-  private async observeAfterWrite(
-    input: LifecycleDeliveryPortInput,
-    scheduleReference: string | null = null,
-  ): Promise<LifecycleDeliveryObservation> {
-    try {
       return await this.fetchObservation({
         connectionId: input.request.connectionId,
         journeyKey: input.request.journey.journeyKey,
@@ -472,18 +456,8 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         credential: input.credential,
         signal: input.signal,
       });
-    } catch (error) {
-      if (error instanceof DittofeedApiError) {
-        throw new DittofeedApiError(
-          "Dittofeed accepted the command but the observation could not be read",
-          "observation_after_write",
-          false,
-          true,
-          error.status,
-          { cause: error },
-        );
-      }
-      throw error;
+    } catch {
+      return null;
     }
   }
 
@@ -631,7 +605,10 @@ export class DittofeedLifecycleDeliveryClient implements LifecycleDeliveryPort {
         false,
       );
     }
-    const url = new URL(path, ensureTrailingSlash(credential.baseUrl));
+    const url = new URL(
+      path.replace(/^\/+/, ""),
+      ensureTrailingSlash(credential.baseUrl),
+    );
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), this.timeoutMs);
     const onAbort = () => timeout.abort();

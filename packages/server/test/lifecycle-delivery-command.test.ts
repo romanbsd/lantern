@@ -295,6 +295,20 @@ describe("OperatorCommandService lifecycle delivery", () => {
     expect(proposed).toHaveLength(1);
   });
 
+  it("proposes a pause without audience evidence", async () => {
+    const { service, proposed } = createService({});
+    const action = await service.proposeLifecycleDelivery(
+      applicationId,
+      proposal({
+        audienceEvidenceId: null,
+        command: { kind: "pause_journey" },
+      }),
+      "operator-1",
+    );
+    expect(action.status).toBe("pending_approval");
+    expect(proposed).toHaveLength(1);
+  });
+
   it("returns the existing action on an identical retry", async () => {
     const first = await createService({});
     const created = await first.service.proposeLifecycleDelivery(

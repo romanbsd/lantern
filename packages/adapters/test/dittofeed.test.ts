@@ -599,33 +599,28 @@ describe("DittofeedLifecycleDeliveryClient", () => {
     ).rejects.toMatchObject({ kind: "invalid_response" });
   });
 
-  it("forwards the idempotency key and never replays an accepted send", async () => {
+  it("forwards the idempotency key and omits journey aggregates for a test", async () => {
     const { fetch, calls } = fakeFetch((call) => {
       if (call.url.includes("/by-external-id/")) {
         return jsonResponse(journeyLookup());
       }
-      if (call.url.endsWith("/observations")) {
-        return jsonResponse({ error: "down" }, 500);
-      }
       return jsonResponse({ id: "journey-internal" }, 200);
     });
     const client = new DittofeedLifecycleDeliveryClient(1_000, fetch);
-    await expect(
-      client.sendTest({
-        request: actionRequest({
-          kind: "test_send",
-          templateKey: "welcome",
-          testRecipientRef: "a1111111-1111-4111-8111-111111111111",
-        }),
-        credential,
-        idempotencyKey: "lifecycle-delivery:idem-42",
-        signal: new AbortController().signal,
+    const outcome = await client.sendTest({
+      request: actionRequest({
+        kind: "test_send",
+        templateKey: "welcome",
+        testRecipientRef: "a1111111-1111-4111-8111-111111111111",
       }),
-    ).rejects.toMatchObject({
-      kind: "observation_after_write",
-      retryable: false,
-      outcomeUnknown: true,
+      credential,
+      idempotencyKey: "lifecycle-delivery:idem-42",
+      signal: new AbortController().signal,
     });
+    expect(outcome.observation).toBeNull();
+    expect(calls.some((call) => call.url.endsWith("/observations"))).toBe(
+      false,
+    );
 
     const post = calls.find((call) => call.method === "POST");
     expect(post?.headers["idempotency-key"]).toBe("lifecycle-delivery:idem-42");
