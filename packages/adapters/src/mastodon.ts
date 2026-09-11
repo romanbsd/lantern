@@ -90,20 +90,33 @@ const UNSAFE_HOST_PATTERNS = [
   /\.localhost$/i,
 ];
 
+// Deny-lists only RFC1918/loopback/link-local, so it misses non-global but
+// still shared/reserved ranges (e.g. 100.64.0.0/10 CGNAT, used by carrier
+// NAT and overlay networks like Tailscale) that a pinned connector would
+// still happily send the Bearer token to. Instead of enumerating every
+// gap individually, this allows only globally routable unicast space per
+// IANA's IPv4 Special-Purpose Address Registry.
 function isUnsafeIPv4(host: string): boolean {
   const octets = host.split(".");
   if (octets.length !== 4) return false;
   const parts = octets.map(Number);
   if (parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255))
     return false;
-  const [a = -1, b = -1] = parts;
+  const [a = -1, b = -1, c = -1] = parts;
   return (
-    a === 127 ||
-    a === 10 ||
-    a === 0 ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 169 && b === 254)
+    a === 0 || // 0.0.0.0/8 "this network"
+    a === 10 || // 10.0.0.0/8 private
+    a === 127 || // 127.0.0.0/8 loopback
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 CGNAT / shared address space
+    (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12 private
+    (a === 192 && b === 168) || // 192.168.0.0/16 private
+    (a === 169 && b === 254) || // 169.254.0.0/16 link-local
+    (a === 192 && b === 0 && (c === 0 || c === 2)) || // IETF protocol assignments + TEST-NET-1
+    (a === 192 && b === 88 && c === 99) || // 6to4 relay anycast
+    (a === 198 && (b === 18 || b === 19)) || // benchmarking
+    (a === 198 && b === 51 && c === 100) || // TEST-NET-2
+    (a === 203 && b === 0 && c === 113) || // TEST-NET-3
+    a >= 224 // multicast (224-239), reserved (240-255), broadcast
   );
 }
 
@@ -307,6 +320,29 @@ export function pinnedLookup(
   );
 }
 
+// By the time any caller reads a body, the HTTP status line (and for
+// postStatus, a possible 2xx) has already been received — a stream failure
+// here can't be distinguished from "Mastodon created the status but the
+// connection dropped before we saw the body", so this must be
+// network/ambiguous (worth reconciling) rather than a definite integrity
+// failure.
+async function readNextChunk(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  status: number,
+): ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]> {
+  try {
+    return await reader.read();
+  } catch (error) {
+    throw new MastodonError(
+      "Mastodon response stream failed",
+      "network",
+      true,
+      status,
+      { cause: error },
+    );
+  }
+}
+
 async function readBoundedBytes(
   response: Response,
   limit: number,
@@ -325,7 +361,7 @@ async function readBoundedBytes(
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await readNextChunk(reader, response.status);
     if (done) break;
     size += value.byteLength;
     if (size > limit) {

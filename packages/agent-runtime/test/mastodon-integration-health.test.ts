@@ -33,6 +33,11 @@ const connection: IntegrationConnection = {
   updatedAt: "2026-09-08T10:00:00Z",
 };
 
+// A stand-in for node:dns/promises' lookup() that never touches the
+// network, so tests don't depend on real DNS resolution for
+// "mastodon.example" succeeding in the test environment.
+const safeDnsLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+
 function checker(
   fetchImplementation: typeof fetch,
   environment = { LANTERN_MASTODON_CANARY_TOKEN: "secret-token" },
@@ -41,6 +46,7 @@ function checker(
     environment,
     mastodonTimeoutMs: 1_000,
     fetchImplementation,
+    dnsLookup: safeDnsLookup,
   });
 }
 
