@@ -11,6 +11,11 @@ const campaignId = "22222222-2222-4222-8222-222222222222";
 const artifactId = "33333333-3333-4333-8333-333333333333";
 const evidenceId = "44444444-4444-4444-8444-444444444444";
 const externalActionId = "55555555-5555-4555-8555-555555555555";
+const externalAction = {
+  actionId: externalActionId,
+  capability: "release.submit.google_play",
+  requestSha256: "c".repeat(64),
+};
 
 const intent = {
   applicationId,
@@ -25,7 +30,7 @@ const intent = {
     decisionSha256: "b".repeat(64),
     maxAgeSeconds: 3_600,
   },
-  externalActionId,
+  externalAction,
   rolloutStages: [
     { stageKey: "internal", track: "internal", rolloutPercentage: 100 },
     { stageKey: "production", track: "production", rolloutPercentage: 100 },
@@ -39,6 +44,7 @@ const intent = {
   ],
   rollback: {
     requiresApproval: true,
+    approvalCapability: "release.rollback.google_play",
     reconciledProviderStates: ["reconciled", "not_applied"],
   },
   observationMaxAgeSeconds: 900,
@@ -119,6 +125,49 @@ describe("release train contracts", () => {
           requiresApproval: false,
           reconciledProviderStates: ["not_applied", "not_applied"],
         },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("requires a declared approval capability when rollback is gated", () => {
+    expect(
+      ReleaseTrainIntentSchema.safeParse({
+        ...intent,
+        rollback: {
+          requiresApproval: true,
+          reconciledProviderStates: ["reconciled"],
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      ReleaseTrainIntentSchema.safeParse({
+        ...intent,
+        rollback: {
+          requiresApproval: false,
+          reconciledProviderStates: ["reconciled"],
+        },
+      }).success,
+    ).toBe(true);
+  });
+
+  it("pins the approving action to a capability and request digest", () => {
+    expect(
+      ReleaseTrainIntentSchema.safeParse({
+        ...intent,
+        externalAction: { ...externalAction, requestSha256: "nope" },
+      }).success,
+    ).toBe(false);
+    expect(
+      ReleaseTrainIntentSchema.safeParse({
+        ...intent,
+        externalAction: { ...externalAction, capability: "" },
+      }).success,
+    ).toBe(false);
+    expect(
+      ReleaseTrainIntentSchema.safeParse({
+        ...intent,
+        externalAction: undefined,
+        externalActionId,
       }).success,
     ).toBe(false);
   });

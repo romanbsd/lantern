@@ -39,6 +39,7 @@ if (!databaseUrl) {
   const externalActionId = "a6666666-6666-4666-8666-666666666666";
   const artifactSha256 = "1".repeat(64);
   const decisionSha256 = "2".repeat(64);
+  const externalActionRequestSha256 = "6".repeat(64);
   let sql: ReturnType<typeof postgres>;
 
   beforeAll(async () => {
@@ -129,6 +130,16 @@ if (!databaseUrl) {
            ${"4".repeat(64)}, 'operator-1')
       `;
     }
+    await setup`
+      INSERT INTO external_actions
+        (application_id, id, company_id, action_type, idempotency_key, request,
+         request_sha256, status, trace_id)
+      VALUES
+        (${applicationId}, ${externalActionId}, ${companyId},
+         'release.submit.google_play', 'release-submission-2.5.0',
+         ${setup.json({ track: "internal" })}, ${externalActionRequestSha256},
+         'approved', ${randomUUID()})
+    `;
     await setup.end({ timeout: 5 });
     sql = postgres(databaseUrl, {
       max: 4,
@@ -167,6 +178,7 @@ if (!databaseUrl) {
       ],
       rollback: {
         requiresApproval: true,
+        approvalCapability: "release.rollback.google_play",
         reconciledProviderStates: ["reconciled", "not_applied"],
       },
       observationMaxAgeSeconds: 600,
@@ -281,7 +293,11 @@ if (!databaseUrl) {
       artifactSha256,
       campaignId,
       platform: "google_play",
-      externalActionId,
+      externalAction: {
+        actionId: externalActionId,
+        capability: "release.submit.google_play",
+        requestSha256: externalActionRequestSha256,
+      },
       observationMaxAgeSeconds: 600,
     });
     expect(
@@ -439,6 +455,76 @@ if (!databaseUrl) {
         }),
       }),
     ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+  });
+
+  it("replays a committed command before the current state forbids it", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    const created = await newTrain("train-replay-000001");
+    const trainId = created.train.id;
+    const input = commandInput(trainId, {
+      operation: "start_rollout",
+      toState: "rolling_out",
+    });
+    const applied = await store.applyCommand(input);
+    expect(applied.train.state).toBe("rolling_out");
+
+    const replay = await store.replayCommand(
+      applicationId,
+      trainId,
+      input.requestId,
+      input.requestSha256,
+      "start_rollout",
+    );
+    expect(replay).toMatchObject({
+      replayed: true,
+      train: { state: "rolling_out", revision: applied.train.revision },
+    });
+
+    await expect(
+      store.replayCommand(
+        applicationId,
+        trainId,
+        input.requestId,
+        input.requestSha256,
+        "pause",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+
+    await expect(
+      store.replayCommand(
+        applicationId,
+        trainId,
+        `command-missing-${randomUUID()}`,
+        canonicalSha256({ requestId: "command-missing" }),
+        "start_rollout",
+      ),
+    ).resolves.toBeNull();
+
+    const observation = observationInput(trainId, { expectedRevision: 2 });
+    await store.recordObservation(observation);
+    await expect(
+      store.replayCommand(
+        applicationId,
+        trainId,
+        observation.requestId,
+        observation.requestSha256,
+        "start_rollout",
+      ),
+    ).rejects.toBeInstanceOf(ReleaseTrainConflictError);
+  });
+
+  it("refuses to pin an external action outside the application", async () => {
+    const store = new PostgresReleaseTrainStore(sql);
+    await expect(
+      store.create(
+        otherApplicationId,
+        {
+          ...createRequest("train-create-000005", foreignArtifactId),
+          campaignId: otherCampaignId,
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "external_action_missing" });
   });
 
   it("records a no-op evaluation without rewriting state", async () => {

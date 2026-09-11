@@ -144,6 +144,17 @@ export const ReleaseTrainRollbackCriteriaSchema = z
   .object({
     requiresApproval: z.boolean(),
     /**
+     * Capability the approving external action must carry. Declared up front
+     * so a rollback cannot be authorized by an unrelated approved action.
+     */
+    approvalCapability: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .nullable()
+      .default(null),
+    /**
      * Provider states that prove the remote release track was reverted. A
      * rollback cannot finish until a fresh observation reports one of these.
      */
@@ -175,9 +186,33 @@ export const ReleaseTrainRollbackCriteriaSchema = z
         message: "Only reconciled or not_applied prove a completed rollback",
       });
     }
+    if (value.requiresApproval && value.approvalCapability === null) {
+      context.addIssue({
+        code: "custom",
+        path: ["approvalCapability"],
+        message: "An approval capability is required when rollback is gated",
+      });
+    }
   });
 export type ReleaseTrainRollbackCriteria = z.infer<
   typeof ReleaseTrainRollbackCriteriaSchema
+>;
+
+/**
+ * Server-resolved pin of the external action that authorizes the provider
+ * mutation. The capability and request digest are recorded so eligibility can
+ * re-check the exact approved action instead of trusting any approved action
+ * in the application.
+ */
+export const ReleaseTrainExternalActionReferenceSchema = z
+  .object({
+    actionId: z.uuid(),
+    capability: z.string().trim().min(1).max(200),
+    requestSha256: Sha256Schema,
+  })
+  .strict();
+export type ReleaseTrainExternalActionReference = z.infer<
+  typeof ReleaseTrainExternalActionReferenceSchema
 >;
 
 /** Immutable train intent captured once and never rewritten. */
@@ -196,7 +231,7 @@ export const ReleaseTrainIntentSchema = z
      * train only records intent; the existing external-action adapter applies
      * and reconciles it.
      */
-    externalActionId: z.uuid(),
+    externalAction: ReleaseTrainExternalActionReferenceSchema,
     rolloutStages: z.array(ReleaseTrainRolloutStageSchema).min(1).max(10),
     guardrails: z.array(ReleaseTrainGuardrailSchema).min(1).max(20),
     rollback: ReleaseTrainRollbackCriteriaSchema,
@@ -420,12 +455,16 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "gate_commit_mismatch",
   "external_action_missing",
   "external_action_not_approved",
+  "external_action_capability_mismatch",
+  "external_action_request_changed",
+  "external_action_binding_mismatch",
   // Command preconditions.
   "transition_illegal",
   "eligibility_lost",
   "kill_switch_engaged",
   "rollback_approval_missing",
   "rollback_approval_not_approved",
+  "rollback_approval_capability_mismatch",
   "resume_guardrail_breach_unresolved",
   "resume_provider_state_ambiguous",
   "resume_provider_state_rejected",
@@ -433,6 +472,7 @@ export const ReleaseTrainIssueCodeSchema = z.enum([
   "observation_stage_unknown",
   "reconciliation_missing",
   "reconciliation_stale",
+  "reconciliation_precedes_transition",
   "reconciliation_stage_mismatch",
   "reconciliation_provider_state",
 ]);

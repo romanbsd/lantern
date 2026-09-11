@@ -93,8 +93,28 @@ export type ReleaseTrainEligibilityGate = {
 
 export type ReleaseTrainEligibilityExternalAction = {
   id: string;
+  capability: string;
+  requestSha256: string;
   status: string;
 };
+
+/**
+ * Statuses that still carry a valid approval. The external-action worker moves
+ * an approved action through execution, and that progress must not revoke the
+ * authorization the train decision was built on.
+ */
+export const RELEASE_TRAIN_APPROVAL_STATUSES = Object.freeze([
+  "approved",
+  "executing",
+  "reconciling",
+  "succeeded",
+] as const);
+
+export function isReleaseTrainApprovalStatus(status: string): boolean {
+  return (RELEASE_TRAIN_APPROVAL_STATUSES as readonly string[]).includes(
+    status,
+  );
+}
 
 export type ReleaseTrainEligibilityInput = {
   intent: ReleaseTrainIntent;
@@ -243,7 +263,30 @@ export function evaluateReleaseTrainEligibility(
         "Approving external action was not found in the train application",
       ),
     );
-  } else if (externalAction.status !== "approved") {
+  } else if (externalAction.id !== intent.externalAction.actionId) {
+    issues.push(
+      issue(
+        "external_action_missing",
+        "Approving external action does not match the train intent",
+      ),
+    );
+  } else if (externalAction.capability !== intent.externalAction.capability) {
+    issues.push(
+      issue(
+        "external_action_capability_mismatch",
+        "Approving external action capability no longer matches the train intent",
+      ),
+    );
+  } else if (
+    externalAction.requestSha256 !== intent.externalAction.requestSha256
+  ) {
+    issues.push(
+      issue(
+        "external_action_request_changed",
+        "Approving external action request no longer matches the train intent",
+      ),
+    );
+  } else if (!isReleaseTrainApprovalStatus(externalAction.status)) {
     issues.push(
       issue(
         "external_action_not_approved",
@@ -386,13 +429,20 @@ export type ReleaseTrainReconciliationInput = {
   action: "complete" | "finish_rollback";
   intent: ReleaseTrainIntent;
   observations: readonly ReleaseTrainRecordedObservation[];
+  /**
+   * When the train entered the phase being reconciled, taken from its
+   * transition lineage. Observations recorded before it cannot prove the
+   * outcome of this phase.
+   */
+  notBefore: string | null;
   now: string;
 };
 
 /**
- * Completion and rollback both require a fresh provider observation that
- * proves the remote track reached the intended state; an inference from an
- * older or unrelated observation never counts.
+ * Completion and rollback both require the newest fresh provider observation
+ * recorded after the phase began, and that observation must show the intended
+ * remote state. An older observation never overrides a newer one, and an
+ * observation from before the transition never proves the transition.
  */
 export function evaluateReleaseTrainReconciliation(
   input: ReleaseTrainReconciliationInput,
@@ -418,14 +468,17 @@ export function evaluateReleaseTrainReconciliation(
   }
 
   const nowMs = milliseconds(input.now);
-  const fresh = observations.filter((observation) => {
+  const maxAgeMs = intent.observationMaxAgeSeconds * 1_000;
+  const fresh: {
+    observation: ReleaseTrainRecordedObservation;
+    observedAtMs: number;
+  }[] = [];
+  for (const observation of observations) {
     const observedAtMs = milliseconds(observation.observedAt);
-    if (observedAtMs === null || nowMs === null) return false;
-    return (
-      observedAtMs <= nowMs &&
-      nowMs - observedAtMs <= intent.observationMaxAgeSeconds * 1_000
-    );
-  });
+    if (observedAtMs === null || nowMs === null) continue;
+    if (observedAtMs > nowMs || nowMs - observedAtMs > maxAgeMs) continue;
+    fresh.push({ observation, observedAtMs });
+  }
   if (fresh.length === 0) {
     return {
       reconciled: false,
@@ -438,34 +491,76 @@ export function evaluateReleaseTrainReconciliation(
     };
   }
 
+  const notBeforeMs =
+    input.notBefore === null ? null : milliseconds(input.notBefore);
+  const afterTransition =
+    notBeforeMs === null
+      ? fresh
+      : fresh.filter((entry) => entry.observedAtMs >= notBeforeMs);
+  if (afterTransition.length === 0) {
+    return {
+      reconciled: false,
+      issues: [
+        issue(
+          "reconciliation_precedes_transition",
+          "Every fresh observation predates the transition being reconciled",
+        ),
+      ],
+    };
+  }
+
   const stageMatches = (observation: ReleaseTrainRecordedObservation) =>
     requiredStageKey === null || observation.stageKey === requiredStageKey;
-  const stateMatches = (observation: ReleaseTrainRecordedObservation) =>
-    requiredStates.includes(observation.providerState);
-
-  if (fresh.some((o) => stageMatches(o) && stateMatches(o))) {
-    return { reconciled: true, issues: [] };
+  let latestStageMatch:
+    | { observation: ReleaseTrainRecordedObservation; observedAtMs: number }
+    | undefined;
+  for (const entry of afterTransition) {
+    if (!stageMatches(entry.observation)) continue;
+    if (
+      latestStageMatch === undefined ||
+      entry.observedAtMs >= latestStageMatch.observedAtMs
+    ) {
+      latestStageMatch = entry;
+    }
   }
-  if (fresh.some((o) => stageMatches(o))) {
+  if (latestStageMatch === undefined) {
+    return {
+      reconciled: false,
+      issues: [
+        issue(
+          "reconciliation_stage_mismatch",
+          "No fresh observation covers the required rollout stage",
+        ),
+      ],
+    };
+  }
+  if (!requiredStates.includes(latestStageMatch.observation.providerState)) {
     return {
       reconciled: false,
       issues: [
         issue(
           "reconciliation_provider_state",
-          "The latest provider state does not prove the release reached its target",
+          "The newest provider state does not prove the release reached its target",
         ),
       ],
     };
   }
-  return {
-    reconciled: false,
-    issues: [
-      issue(
-        "reconciliation_stage_mismatch",
-        "No fresh observation covers the required rollout stage",
-      ),
-    ],
-  };
+  return { reconciled: true, issues: [] };
+}
+
+/** When the train last entered `state`, according to its transition lineage. */
+export function releaseTrainStateEnteredAt(
+  transitions: readonly {
+    toState: ReleaseTrainState;
+    occurredAt: string;
+  }[],
+  state: ReleaseTrainState,
+): string | null {
+  let enteredAt: string | null = null;
+  for (const transition of transitions) {
+    if (transition.toState === state) enteredAt = transition.occurredAt;
+  }
+  return enteredAt;
 }
 
 export type ReleaseTrainResumeInput = {
@@ -484,6 +579,34 @@ export function evaluateReleaseTrainResume(input: ReleaseTrainResumeInput): {
   issues: ReleaseTrainIssue[];
 } {
   const { pauseReason, latestObservation } = input;
+
+  // A fresh observation that reports an unsafe provider state blocks resume
+  // no matter why the train paused.
+  if (latestObservation !== null && !latestObservation.stale) {
+    if (latestObservation.providerState === "rejected") {
+      return {
+        allowed: false,
+        issues: [
+          issue(
+            "resume_provider_state_rejected",
+            "A rejected provider release must be rolled back, not resumed",
+          ),
+        ],
+      };
+    }
+    if (latestObservation.providerState === "ambiguous") {
+      return {
+        allowed: false,
+        issues: [
+          issue(
+            "resume_provider_state_ambiguous",
+            "Provider state is still ambiguous; record a reconciled observation first",
+          ),
+        ],
+      };
+    }
+  }
+
   if (pauseReason === "provider_state_rejected") {
     return {
       allowed: false,
@@ -496,11 +619,7 @@ export function evaluateReleaseTrainResume(input: ReleaseTrainResumeInput): {
     };
   }
   if (pauseReason === "provider_state_ambiguous") {
-    const unresolved =
-      latestObservation === null ||
-      latestObservation.stale ||
-      latestObservation.providerState === "ambiguous" ||
-      latestObservation.providerState === "rejected";
+    const unresolved = latestObservation === null || latestObservation.stale;
     if (unresolved) {
       return {
         allowed: false,
@@ -518,19 +637,20 @@ export function evaluateReleaseTrainResume(input: ReleaseTrainResumeInput): {
     pauseReason === "guardrail_breach" ||
     pauseReason === "guardrail_unconfirmed"
   ) {
+    // Missing metrics are unresolved for either guardrail pause: a train that
+    // breached a guardrail cannot resume on evidence that omits it.
     const unresolved =
       latestObservation === null ||
       latestObservation.stale ||
       latestObservation.breaches.length > 0 ||
-      (pauseReason === "guardrail_unconfirmed" &&
-        latestObservation.unconfirmedMetrics.length > 0);
+      latestObservation.unconfirmedMetrics.length > 0;
     if (unresolved) {
       return {
         allowed: false,
         issues: [
           issue(
             "resume_guardrail_breach_unresolved",
-            "A fresh observation must clear the breached guardrails before resuming",
+            "A fresh observation must clear every guarded metric before resuming",
           ),
         ],
       };

@@ -11,6 +11,7 @@ import {
   ReleaseTrainSchema,
   type CreateReleaseTrainRequest,
   type ReleaseTrain,
+  type ReleaseTrainCommandAction,
   type ReleaseTrainCommandResult,
   type ReleaseTrainDetail,
   type ReleaseTrainEligibility,
@@ -98,9 +99,15 @@ type ObservationRow = {
 
 type MutationRow = {
   train_id: string;
+  operation: ReleaseTrainTransitionAction | "create";
   request_sha256: string;
   result: unknown;
   result_revision: number;
+};
+
+type ExternalActionPinRow = {
+  action_type: string;
+  request_sha256: string;
 };
 
 type ArtifactRow = {
@@ -166,6 +173,18 @@ export interface ReleaseTrainStore {
     request: CreateReleaseTrainRequest,
     actorId: string,
   ): Promise<ReleaseTrainCommandResult>;
+  /**
+   * Reads the idempotency ledger before any current-state policy check. An
+   * ambiguous retry of a committed command must return the recorded result
+   * rather than a conflict derived from the state that command produced.
+   */
+  replayCommand(
+    applicationId: string,
+    trainId: string,
+    requestId: string,
+    requestSha256: string,
+    action: ReleaseTrainCommandAction,
+  ): Promise<ReleaseTrainCommandResult | null>;
   applyCommand(
     input: ReleaseTrainCommandStoreInput,
   ): Promise<ReleaseTrainCommandResult>;
@@ -267,7 +286,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
       );
       if (replayed) {
         return ReleaseTrainCommandResultSchema.parse({
-          ...replayed,
+          ...replayed.result,
           replayed: true,
         });
       }
@@ -298,6 +317,24 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
         throw new ReleaseTrainNotFoundError("Application was not found");
       }
 
+      // The approving action is pinned from the stored row, never from the
+      // request, so eligibility can re-check the exact capability and request
+      // digest the approval was granted for.
+      const actions = await tx<ExternalActionPinRow[]>`
+        SELECT action_type, request_sha256
+          FROM external_actions
+         WHERE application_id = ${applicationId}
+           AND id = ${request.externalActionId}
+         LIMIT 1
+      `;
+      const action = actions[0];
+      if (!action) {
+        throw new ReleaseTrainPolicyError(
+          "external_action_missing",
+          "Approving external action was not found in this application",
+        );
+      }
+
       const intent = ReleaseTrainIntentSchema.parse({
         applicationId,
         campaignId: request.campaignId,
@@ -307,7 +344,11 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
         platform: artifact.platform,
         owner: request.owner,
         gate: request.gate,
-        externalActionId: request.externalActionId,
+        externalAction: {
+          actionId: request.externalActionId,
+          capability: action.action_type,
+          requestSha256: action.request_sha256,
+        },
         rolloutStages: request.rolloutStages,
         guardrails: request.guardrails,
         rollback: request.rollback,
@@ -368,6 +409,31 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
     });
   }
 
+  async replayCommand(
+    applicationId: string,
+    trainId: string,
+    requestId: string,
+    requestSha256: string,
+    action: ReleaseTrainCommandAction,
+  ): Promise<ReleaseTrainCommandResult | null> {
+    const replayed = await replayMutation(
+      this.sql,
+      applicationId,
+      requestId,
+      requestSha256,
+    );
+    if (!replayed) return null;
+    if (replayed.operation !== action || replayed.trainId !== trainId) {
+      throw new ReleaseTrainConflictError(
+        "Release train request ID was already used for a different command",
+      );
+    }
+    return ReleaseTrainCommandResultSchema.parse({
+      ...replayed.result,
+      replayed: true,
+    });
+  }
+
   async applyCommand(
     input: ReleaseTrainCommandStoreInput,
   ): Promise<ReleaseTrainCommandResult> {
@@ -382,7 +448,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
       );
       if (replayed) {
         return ReleaseTrainCommandResultSchema.parse({
-          ...replayed,
+          ...replayed.result,
           replayed: true,
         });
       }
@@ -484,7 +550,7 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
       );
       if (replayed) {
         return ReleaseTrainObservationResultSchema.parse({
-          ...replayed,
+          ...replayed.result,
           replayed: true,
         });
       }
@@ -599,9 +665,13 @@ async function replayMutation(
   applicationId: string,
   requestId: string,
   requestSha256: string,
-): Promise<{ train: ReleaseTrain; eligibility?: unknown } | null> {
+): Promise<{
+  operation: ReleaseTrainTransitionAction | "create";
+  trainId: string;
+  result: { train: ReleaseTrain; eligibility?: unknown };
+} | null> {
   const rows = await tx<MutationRow[]>`
-    SELECT train_id, request_sha256, result, result_revision
+    SELECT train_id, operation, request_sha256, result, result_revision
       FROM release_train_mutations
      WHERE application_id = ${applicationId} AND request_id = ${requestId}
   `;
@@ -616,7 +686,11 @@ async function replayMutation(
   if (result === null || typeof result !== "object" || !("train" in result)) {
     throw new Error("Release train mutation result is malformed");
   }
-  return result as { train: ReleaseTrain; eligibility?: unknown };
+  return {
+    operation: mutation.operation,
+    trainId: mutation.train_id,
+    result: result as { train: ReleaseTrain; eligibility?: unknown },
+  };
 }
 
 async function requireTrainForUpdate(

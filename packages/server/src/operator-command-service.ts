@@ -180,6 +180,7 @@ import {
   ReleaseTrainIdSchema,
   ReleaseTrainObservationRequestSchema,
   type CreateReleaseTrainRequest,
+  type ReleaseArtifact,
   type ReleaseTrain,
   type ReleaseTrainCommandRequest,
   type ReleaseTrainCommandResult,
@@ -240,8 +241,10 @@ import {
   evaluateReleaseTrainReconciliation,
   evaluateReleaseTrainResume,
   finalizeLifecycleDryRunDecision,
+  isReleaseTrainApprovalStatus,
   isReleaseTrainObservationFresh,
   releaseTrainActionAllowed,
+  releaseTrainStateEnteredAt,
   validateScheduleInput,
   type ReleaseTrainEligibilityGate,
 } from "@lantern/core";
@@ -3720,6 +3723,21 @@ export class OperatorCommandService {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
     await this.requireApplication(applicationId);
     const request = CreateReleaseTrainRequestSchema.parse(rawRequest);
+    if (this.releaseArtifacts) {
+      const artifact = await this.releaseArtifacts.get(
+        applicationId,
+        request.artifactId,
+      );
+      // A missing artifact is reported by the store; the binding can only be
+      // checked against an artifact the application actually owns.
+      if (artifact) {
+        await this.assertReleaseTrainApprovalBinding(
+          applicationId,
+          artifact,
+          request,
+        );
+      }
+    }
     const result = await this.releaseTrainStore().create(
       applicationId,
       request,
@@ -3773,34 +3791,49 @@ export class OperatorCommandService {
     const command = ReleaseTrainCommandRequestSchema.parse(rawCommand);
     const application = await this.requireApplication(applicationId);
     const store = this.releaseTrainStore();
-    const detail = await store.detail(applicationId, trainId);
-    if (!detail) {
-      throw new ReleaseTrainNotFoundError("Release train was not found");
-    }
-    const train = detail.train;
-    if (!releaseTrainActionAllowed(train.state, command.action)) {
-      throw new ReleaseTrainPolicyError(
-        "transition_illegal",
-        `Release train cannot ${command.action} from ${train.state}`,
-      );
-    }
     const requestSha256 = canonicalSha256({
       applicationId,
       trainId,
       ...command,
     });
-    const now = new Date().toISOString();
-    const result = await this.dispatchReleaseTrainCommand({
-      application,
-      train,
-      detail,
-      command,
+    // An ambiguous retry replays the committed result before any current-state
+    // policy check, which would otherwise reject the command the retry
+    // originally performed.
+    const replayed = await store.replayCommand(
       applicationId,
       trainId,
+      command.requestId,
       requestSha256,
-      now,
-      actorId,
-    });
+      command.action,
+    );
+    const detail = await store.detail(applicationId, trainId);
+    if (!detail) {
+      throw new ReleaseTrainNotFoundError("Release train was not found");
+    }
+    const train = detail.train;
+    const now = new Date().toISOString();
+    let result: ReleaseTrainCommandResult;
+    if (replayed) {
+      result = replayed;
+    } else {
+      if (!releaseTrainActionAllowed(train.state, command.action)) {
+        throw new ReleaseTrainPolicyError(
+          "transition_illegal",
+          `Release train cannot ${command.action} from ${train.state}`,
+        );
+      }
+      result = await this.dispatchReleaseTrainCommand({
+        application,
+        train,
+        detail,
+        command,
+        applicationId,
+        trainId,
+        requestSha256,
+        now,
+        actorId,
+      });
+    }
     await this.audit({
       eventType: `release.train.${command.action}`,
       message: `Release train ${command.action} was recorded`,
@@ -3940,6 +3973,10 @@ export class OperatorCommandService {
           action: "complete",
           intent: train.intent,
           observations: input.detail.observations,
+          notBefore: releaseTrainStateEnteredAt(
+            input.detail.transitions,
+            "rolling_out",
+          ),
           now: input.now,
         });
         if (!evaluation.reconciled) {
@@ -3978,7 +4015,15 @@ export class OperatorCommandService {
               "Approving external action was not found in this application",
             );
           }
-          if (approval.status !== "approved") {
+          if (
+            approval.capability !== train.intent.rollback.approvalCapability
+          ) {
+            throw new ReleaseTrainPolicyError(
+              "rollback_approval_capability_mismatch",
+              "Approving external action does not carry the declared rollback capability",
+            );
+          }
+          if (!isReleaseTrainApprovalStatus(approval.status)) {
             throw new ReleaseTrainPolicyError(
               "rollback_approval_not_approved",
               `Approving external action is ${approval.status}`,
@@ -4000,6 +4045,10 @@ export class OperatorCommandService {
           action: "finish_rollback",
           intent: train.intent,
           observations: input.detail.observations,
+          notBefore: releaseTrainStateEnteredAt(
+            input.detail.transitions,
+            "rolling_back",
+          ),
           now: input.now,
         });
         if (!evaluation.reconciled) {
@@ -4148,6 +4197,56 @@ export class OperatorCommandService {
     return result;
   }
 
+  /**
+   * A train may only pin an external action that actually authorizes its own
+   * provider mutation: the platform's release-submission capability, bound to
+   * this artifact revision and checksum, this campaign, and the first rollout
+   * track. Anything else fails closed.
+   */
+  private async assertReleaseTrainApprovalBinding(
+    applicationId: string,
+    artifact: ReleaseArtifact,
+    request: CreateReleaseTrainRequest,
+  ): Promise<void> {
+    const action = (await this.externalActions.list(applicationId)).find(
+      (candidate) => candidate.id === request.externalActionId,
+    );
+    if (!action) {
+      throw new ReleaseTrainPolicyError(
+        "external_action_missing",
+        "Approving external action was not found in this application",
+      );
+    }
+    if (
+      artifact.platform !== "google_play" ||
+      action.capability !== googlePlayReleaseSubmissionCapability
+    ) {
+      throw new ReleaseTrainPolicyError(
+        "external_action_capability_mismatch",
+        "Approving external action is not a release submission for this platform",
+      );
+    }
+    const [firstStage] = request.rolloutStages;
+    const submission = GooglePlayReleaseSubmissionActionRequestSchema.safeParse(
+      action.request,
+    );
+    if (
+      !firstStage ||
+      !submission.success ||
+      submission.data.artifact.id !== artifact.id ||
+      submission.data.artifact.revision !== artifact.revision ||
+      submission.data.artifact.sha256 !== artifact.sha256 ||
+      submission.data.artifact.campaignId !== request.campaignId ||
+      submission.data.campaign.id !== request.campaignId ||
+      submission.data.track !== firstStage.track
+    ) {
+      throw new ReleaseTrainPolicyError(
+        "external_action_binding_mismatch",
+        "Approving external action does not authorize this artifact, campaign, and track",
+      );
+    }
+  }
+
   private async evaluateReleaseTrainEligibility(
     train: ReleaseTrain,
     now: string,
@@ -4166,8 +4265,9 @@ export class OperatorCommandService {
     ]);
     const gate = releaseTrainGateReference(gateEvidence);
     const action =
-      actions.find((candidate) => candidate.id === intent.externalActionId) ??
-      null;
+      actions.find(
+        (candidate) => candidate.id === intent.externalAction.actionId,
+      ) ?? null;
     const evaluation = evaluateReleaseTrainEligibility({
       intent,
       artifact: artifact
@@ -4183,7 +4283,14 @@ export class OperatorCommandService {
           }
         : null,
       gate,
-      externalAction: action ? { id: action.id, status: action.status } : null,
+      externalAction: action
+        ? {
+            id: action.id,
+            capability: action.capability,
+            requestSha256: action.requestSha256,
+            status: action.status,
+          }
+        : null,
       now,
     });
     return ReleaseTrainEligibilitySchema.parse({
