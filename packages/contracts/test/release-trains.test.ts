@@ -367,6 +367,7 @@ describe("release train contracts", () => {
         artifactSha256: "d".repeat(64),
         stageKey: "internal",
       },
+      replayed: false,
     };
     expect(
       RequestReleaseTrainRollbackAuthorizationResultSchema.parse(result),

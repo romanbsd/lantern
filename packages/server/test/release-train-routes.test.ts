@@ -530,6 +530,7 @@ describe("release train routes", () => {
       capability: "release.rollback.google_play",
       requestSha256: "e".repeat(64),
       authorization,
+      replayed: false,
     }));
     const app = releaseTrainApp({ requestReleaseTrainRollbackAuthorization });
 
