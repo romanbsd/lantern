@@ -281,7 +281,6 @@ if (!databaseUrl) {
           ...base,
           command: {
             kind: "pause_journey",
-            providerJourneyId: "retention-week-1",
           },
         },
         "operator-1",
@@ -421,7 +420,6 @@ if (!databaseUrl) {
       idempotencyKey: "lifecycle-cmd-stale-00001",
       command: {
         kind: "pause_journey",
-        providerJourneyId: key,
       },
     });
     expect(stale.ready).toBe(false);

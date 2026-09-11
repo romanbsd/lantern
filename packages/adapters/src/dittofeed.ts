@@ -536,7 +536,8 @@ function classifyStatus(
   body: string,
   method: "GET" | "POST" | "PATCH",
 ): DittofeedApiError {
-  const suffix = body.trim().length > 0 ? `: ${truncate(body, 500)}` : "";
+  const code = providerErrorCode(body);
+  const suffix = code ? ` (provider code ${code})` : "";
   const mutating = method !== "GET";
   if (status === 404) {
     return new DittofeedApiError(
@@ -617,18 +618,11 @@ function noDataObservation(
 }
 
 function providerJourneyId(request: LifecycleDeliveryActionRequest): string {
-  return request.journey.journeyKey;
+  return `${request.connectionId}:${request.journey.journeyKey}`;
 }
 
 function requireJourneyId(request: LifecycleDeliveryActionRequest): string {
-  if (request.command.kind === "create_journey") {
-    throw new DittofeedApiError(
-      "This command requires an existing provider journey",
-      "invalid_request",
-      false,
-    );
-  }
-  return request.command.providerJourneyId;
+  return providerJourneyId(request);
 }
 
 function ensureTrailingSlash(baseUrl: string): string {
@@ -639,6 +633,24 @@ function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function truncate(value: string, max: number): string {
-  return value.length > max ? value.slice(0, max) : value;
+/**
+ * Extracts only a short, well-formed provider error code from a response body.
+ * Raw provider output is never embedded in an error because it may echo
+ * recipient references or other sensitive diagnostics.
+ */
+function providerErrorCode(body: string): string | null {
+  if (body.length === 0 || body.length > 4_096) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const record = parsed as Record<string, unknown>;
+  const candidate = record.code ?? record.error;
+  return typeof candidate === "string" &&
+    /^[A-Za-z0-9_.-]{1,80}$/.test(candidate)
+    ? candidate
+    : null;
 }

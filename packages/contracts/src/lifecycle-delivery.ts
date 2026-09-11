@@ -88,23 +88,16 @@ const CreateJourneyCommandSchema = z
   .strict();
 
 const UpdateJourneyCommandSchema = z
-  .object({
-    kind: z.literal("update_journey"),
-    providerJourneyId: LifecycleProviderJourneyIdSchema,
-  })
+  .object({ kind: z.literal("update_journey") })
   .strict();
 
 const PauseJourneyCommandSchema = z
-  .object({
-    kind: z.literal("pause_journey"),
-    providerJourneyId: LifecycleProviderJourneyIdSchema,
-  })
+  .object({ kind: z.literal("pause_journey") })
   .strict();
 
 const TestSendCommandSchema = z
   .object({
     kind: z.literal("test_send"),
-    providerJourneyId: LifecycleProviderJourneyIdSchema,
     templateKey: LifecycleProviderTemplateKeySchema,
     testRecipientRef: LifecycleTestRecipientRefSchema,
   })
@@ -113,7 +106,6 @@ const TestSendCommandSchema = z
 const ScheduleCohortCommandSchema = z
   .object({
     kind: z.literal("schedule_cohort"),
-    providerJourneyId: LifecycleProviderJourneyIdSchema,
     cohortKey: LifecycleProviderCohortKeySchema,
     cohortSize: z.number().int().min(1).max(LIFECYCLE_DELIVERY_MAX_COHORT_SIZE),
     scheduledAt: IsoDateTimeSchema,

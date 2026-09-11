@@ -77,24 +77,21 @@ function sortIssues(
 }
 
 /**
- * Stable external provider journey identity. It is the journey key so it
- * survives revisions and addresses the same provider resource from every
- * follow-up command, independent of the provider's internal id.
+ * Stable, application-scoped external provider journey identity. It namespaces
+ * the journey key by the (application-scoped) connection so two applications
+ * sharing a Dittofeed account can never address each other's journeys, and it
+ * survives revisions.
  */
 export function lifecycleDeliveryProviderJourneyId(
   journey: LifecycleJourneyDraft,
 ): string {
-  return journey.journeyKey;
+  return `${journey.connectionId}:${journey.journeyKey}`;
 }
 
 export function lifecycleDeliveryProviderReference(
   journey: LifecycleJourneyDraft,
 ): string {
   return lifecycleDeliveryProviderJourneyId(journey);
-}
-
-function commandJourneyId(command: LifecycleDeliveryCommand): string | null {
-  return command.kind === "create_journey" ? null : command.providerJourneyId;
 }
 
 /**
@@ -241,18 +238,6 @@ export function evaluateLifecycleDeliveryPreview(input: {
         ),
       );
     }
-  }
-
-  const expectedJourneyId = lifecycleDeliveryProviderJourneyId(journey);
-  const requestedJourneyId = commandJourneyId(command);
-  if (requestedJourneyId !== null && requestedJourneyId !== expectedJourneyId) {
-    issues.push(
-      issue(
-        "command.provider_journey_mismatch",
-        "command.providerJourneyId",
-        "Command must target the exact provider journey for this revision",
-      ),
-    );
   }
 
   let cohortSize = 0;
