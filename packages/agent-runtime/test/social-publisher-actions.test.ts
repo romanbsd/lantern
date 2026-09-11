@@ -726,6 +726,61 @@ describe("Social publisher (Mastodon) external action", () => {
     });
   });
 
+  it("reconciles a timeout against literal angle-bracket text instead of stripping it as a tag", async () => {
+    const angleBracketRevision = {
+      ...revision,
+      copy: "Announcing <launch> day",
+    };
+    const request = SocialPublicationActionRequestSchema.parse({
+      connectionId,
+      accountIdentity,
+      packageId,
+      revision: angleBracketRevision,
+      revisionSha256: angleBracketRevision.sha256,
+      scheduledAt: null,
+    });
+    const action = buildAction({
+      request: request as unknown as JsonValue,
+      requestSha256: canonicalSha256(request),
+    });
+    const postStatus = vi.fn(async () => {
+      throw new DOMException("The operation timed out", "TimeoutError");
+    });
+    const recentStatuses = vi.fn(async () => [
+      {
+        id: "status-recovered",
+        url: "https://mastodon.social/@spore/status-recovered",
+        uri: "https://mastodon.social/@spore/status-recovered",
+        // Mastodon HTML-escapes the literal "<launch>" the same way it
+        // would escape an actual tag; recoverViaReconciliation must not
+        // strip the submitted plaintext's literal angle brackets as though
+        // they were HTML, or this would never match.
+        content: "<p>Announcing &lt;launch&gt; day</p>",
+        created_at: "2026-09-09T12:05:01.000Z",
+        account: {
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        },
+      },
+    ]);
+    const test = harness({
+      action,
+      currentRevision: angleBracketRevision,
+      postStatus,
+      recentStatuses,
+    });
+    await expect(run(test)).resolves.toMatchObject({
+      response: {
+        publication: {
+          statusId: "status-recovered",
+          recoveredViaReconciliation: true,
+        },
+      },
+    });
+  });
+
   it("reconciles a timeout against a URL rendered as adjacent inline spans", async () => {
     const destinationRevision = {
       ...revision,
@@ -1098,6 +1153,11 @@ describe("Social publisher (Mastodon) external action", () => {
     test.dependencies.connections.get
       .mockResolvedValueOnce(connection)
       .mockResolvedValueOnce(connection)
+      .mockResolvedValueOnce({ ...connection, secretRef: rotatedSecretRef })
+      // The authority-stabilization loop reloads once more after rebuilding
+      // the client with the rotated secret, to confirm it didn't rotate
+      // again mid-reverification; this second read must agree for the loop
+      // to stop.
       .mockResolvedValueOnce({ ...connection, secretRef: rotatedSecretRef });
     await run(test);
     expect(test.dependencies.createClient).toHaveBeenCalledTimes(2);
@@ -1106,6 +1166,25 @@ describe("Social publisher (Mastodon) external action", () => {
       "rotated-secret-token",
     );
     expect(test.postStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed instead of publishing if the secretRef keeps rotating and authority never stabilizes", async () => {
+    let rotation = 0;
+    const test = harness({
+      loadSecret: () => `rotating-secret-token-${String(rotation)}`,
+    });
+    test.dependencies.connections.get.mockImplementation(async () => {
+      rotation += 1;
+      return {
+        ...connection,
+        secretRef: `MASTODON_ACCESS_TOKEN_V${String(rotation)}`,
+      };
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_authority_unstable",
+      retryable: true,
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
   });
 
   it("loads the credential only once, inside the lock, so a rotated secret is used", async () => {
