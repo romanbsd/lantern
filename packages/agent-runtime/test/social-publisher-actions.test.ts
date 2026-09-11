@@ -153,7 +153,7 @@ function harness(
     verifyCredentials?: MastodonClientLike["verifyCredentials"];
     postStatus?: MastodonClientLike["postStatus"];
     recentStatuses?: MastodonClientLike["recentStatuses"];
-    loadSecret?: () => string;
+    loadSecret?: (reference: string) => string;
     loadRecentPublishTimestamps?: () => Promise<readonly string[]>;
     hasUnresolvedPublication?: () => Promise<
       "clear" | "unresolved" | "in_flight"
@@ -838,6 +838,25 @@ describe("Social publisher (Mastodon) external action", () => {
       code: "publication_connection_unauthorized",
     });
     expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("reloads and re-verifies the credential if secretRef rotates while the prior one was being verified", async () => {
+    const rotatedSecretRef = "MASTODON_ACCESS_TOKEN_V2";
+    const test = harness({
+      loadSecret: (reference: string) =>
+        reference === rotatedSecretRef ? "rotated-secret-token" : secretToken,
+    });
+    test.dependencies.connections.get
+      .mockResolvedValueOnce(connection)
+      .mockResolvedValueOnce(connection)
+      .mockResolvedValueOnce({ ...connection, secretRef: rotatedSecretRef });
+    await run(test);
+    expect(test.dependencies.createClient).toHaveBeenCalledTimes(2);
+    expect(test.dependencies.createClient).toHaveBeenLastCalledWith(
+      "mastodon.social",
+      "rotated-secret-token",
+    );
+    expect(test.postStatus).toHaveBeenCalledTimes(1);
   });
 
   it("loads the credential only once, inside the lock, so a rotated secret is used", async () => {
