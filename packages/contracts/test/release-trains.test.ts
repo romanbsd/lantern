@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CreateReleaseTrainRequestSchema,
+  RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
   ReleaseTrainCommandRequestSchema,
   ReleaseTrainGuardrailSampleEvidenceContentSchema,
   ReleaseTrainIntentSchema,
@@ -48,7 +49,6 @@ const intent = {
   ],
   rollback: {
     requiresApproval: true,
-    approvalCapability: "release.rollback.google_play",
     reconciledProviderStates: ["not_applied"],
   },
   observationMaxAgeSeconds: 900,
@@ -144,12 +144,16 @@ describe("release train contracts", () => {
     ).toBe(false);
   });
 
-  it("requires a declared approval capability when rollback is gated", () => {
+  it("takes no caller-declared approval capability", () => {
+    // The approving action carries the reserved authorization capability, which
+    // the external-action runtime registers no adapter for; a caller that could
+    // name it could make an authorization dispatchable as a provider mutation.
     expect(
       ReleaseTrainIntentSchema.safeParse({
         ...intent,
         rollback: {
           requiresApproval: true,
+          approvalCapability: "release.submit.google_play",
           reconciledProviderStates: ["not_applied"],
         },
       }).success,
@@ -358,7 +362,7 @@ describe("release train contracts", () => {
     const result = {
       actionId: externalAction.actionId,
       approvalId: "88888888-8888-4888-8888-888888888888",
-      capability: "release.rollback.google_play",
+      capability: RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
       requestSha256: "c".repeat(64),
       authorization: {
         trainId,

@@ -1,11 +1,12 @@
 import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
-import type {
-  ReleaseTrain,
-  ReleaseTrainCommandResult,
-  ReleaseTrainDetail,
-  ReleaseTrainObservationResult,
+import {
+  RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
+  type ReleaseTrain,
+  type ReleaseTrainCommandResult,
+  type ReleaseTrainDetail,
+  type ReleaseTrainObservationResult,
 } from "@lantern/contracts";
 import {
   ReleaseTrainConflictError,
@@ -61,7 +62,6 @@ function train(overrides: Partial<ReleaseTrain> = {}): ReleaseTrain {
       ],
       rollback: {
         requiresApproval: true,
-        approvalCapability: "release.rollback.google_play",
         reconciledProviderStates: ["not_applied"],
       },
       observationMaxAgeSeconds: 600,
@@ -127,7 +127,6 @@ function createBody(overrides: Record<string, unknown> = {}) {
     ],
     rollback: {
       requiresApproval: true,
-      approvalCapability: "release.rollback.google_play",
       reconciledProviderStates: ["not_applied"],
     },
     observationMaxAgeSeconds: 600,
@@ -527,7 +526,7 @@ describe("release train routes", () => {
     const requestReleaseTrainRollbackAuthorization = vi.fn(async () => ({
       actionId: externalActionId,
       approvalId: "88888888-8888-4888-8888-888888888888",
-      capability: "release.rollback.google_play",
+      capability: RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
       requestSha256: "e".repeat(64),
       authorization,
       replayed: false,

@@ -325,6 +325,17 @@ export interface ReleaseTrainStore {
   recordGuardrailSample(
     input: ReleaseTrainGuardrailSampleStoreInput,
   ): Promise<ReleaseTrainGuardrailSampleStoreResult>;
+  /**
+   * Re-reads a paused train inside a caller's transaction, locking it until
+   * that transaction ends, so the pause a caller validated cannot be left
+   * between the check and the caller's own write.
+   */
+  assertPauseCurrent(
+    transaction: Sql,
+    applicationId: string,
+    trainId: string,
+    revision: number,
+  ): Promise<void>;
 }
 
 export class PostgresReleaseTrainStore implements ReleaseTrainStore {
@@ -344,6 +355,26 @@ export class PostgresReleaseTrainStore implements ReleaseTrainStore {
     trainId: string,
   ): Promise<ReleaseTrain | null> {
     return readReleaseTrain(this.sql, applicationId, trainId);
+  }
+
+  async assertPauseCurrent(
+    transaction: Sql,
+    applicationId: string,
+    trainId: string,
+    revision: number,
+  ): Promise<void> {
+    const rows = await transaction<Array<{ state: string; revision: number }>>`
+      SELECT state, revision
+        FROM release_trains
+       WHERE application_id = ${applicationId} AND id = ${trainId}
+       FOR SHARE
+    `;
+    const train = rows[0];
+    if (train?.state !== "paused" || train.revision !== revision) {
+      throw new ReleaseTrainConflictError(
+        "Release train pause changed before the write it authorized",
+      );
+    }
   }
 
   async detail(

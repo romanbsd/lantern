@@ -2,15 +2,16 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type {
-  ApplicationId,
-  CreateReleaseTrainRequest,
-  DeliveryGatePolicy,
-  DeliveryGateReport,
-  ReleaseTrainCommandResult,
-  ReleaseTrainDetail,
-  ReleaseTrainObservationAssessment,
-  ReleaseTrainRollbackApproval,
+import {
+  RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
+  type ApplicationId,
+  type CreateReleaseTrainRequest,
+  type DeliveryGatePolicy,
+  type DeliveryGateReport,
+  type ReleaseTrainCommandResult,
+  type ReleaseTrainDetail,
+  type ReleaseTrainObservationAssessment,
+  type ReleaseTrainRollbackApproval,
 } from "@lantern/contracts";
 import {
   buildDeliveryGateEvidenceContent,
@@ -251,7 +252,7 @@ if (!databaseUrl) {
          ${setup.json({ track: "internal" })}, ${externalActionRequestSha256},
          'approved', ${randomUUID()}),
         (${applicationId}, ${rollbackActionId}, ${companyId},
-         'release.rollback.google_play', 'release-rollback-2.5.0',
+         ${RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY}, 'release-rollback-2.5.0',
          ${setup.json({ track: "internal" })}, ${rollbackActionRequestSha256},
          'approved', ${randomUUID()})
     `;
@@ -300,7 +301,6 @@ if (!databaseUrl) {
       ],
       rollback: {
         requiresApproval: true,
-        approvalCapability: "release.rollback.google_play",
         reconciledProviderStates: ["not_applied"],
       },
       observationMaxAgeSeconds: 600,
@@ -915,7 +915,7 @@ if (!databaseUrl) {
   ): ReleaseTrainRollbackApproval {
     return {
       actionId: rollbackActionId,
-      capability: "release.rollback.google_play",
+      capability: RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY,
       requestSha256: rollbackActionRequestSha256,
       authorization: {
         trainId,

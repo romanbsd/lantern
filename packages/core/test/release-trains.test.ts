@@ -78,7 +78,6 @@ function intent(
     ],
     rollback: {
       requiresApproval: true,
-      approvalCapability: "release.rollback.google_play",
       reconciledProviderStates: ["not_applied"],
     },
     observationMaxAgeSeconds: 600,

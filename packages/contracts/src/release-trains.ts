@@ -211,20 +211,25 @@ export type ReleaseTrainGateReference = z.infer<
   typeof ReleaseTrainGateReferenceSchema
 >;
 
+/**
+ * Capability of the record that authorizes a rollback. The approval is the
+ * evidence the state machine reads, not a provider mutation, so no
+ * external-action adapter may register this capability: the runtime claims
+ * approved actions by capability, and claiming this one would hand a
+ * rollback-authorization payload to whichever adapter held it.
+ */
+export const RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY =
+  "release.rollback.authorization";
+
 export const ReleaseTrainRollbackCriteriaSchema = z
   .object({
-    requiresApproval: z.boolean(),
     /**
-     * Capability the approving external action must carry. Declared up front
-     * so a rollback cannot be authorized by an unrelated approved action.
+     * Whether leaving a pause needs an approval. The approving action always
+     * carries `RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY`, which the
+     * external-action runtime registers no adapter for, so an approval can
+     * authorize a rollback but can never be dispatched as a provider mutation.
      */
-    approvalCapability: z
-      .string()
-      .trim()
-      .min(1)
-      .max(200)
-      .nullable()
-      .default(null),
+    requiresApproval: z.boolean(),
     /**
      * Provider states that prove the remote release track was reverted. A
      * rollback cannot finish until a fresh observation reports one of these,
@@ -260,13 +265,6 @@ export const ReleaseTrainRollbackCriteriaSchema = z
         path: ["reconciledProviderStates"],
         message:
           "Only a reverted release (not_applied) proves a completed rollback",
-      });
-    }
-    if (value.requiresApproval && value.approvalCapability === null) {
-      context.addIssue({
-        code: "custom",
-        path: ["approvalCapability"],
-        message: "An approval capability is required when rollback is gated",
       });
     }
   });
