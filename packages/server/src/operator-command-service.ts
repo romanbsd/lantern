@@ -2257,6 +2257,48 @@ export class OperatorCommandService {
       );
     }
 
+    // Hashed, not interpolated directly: SocialPublicationProposalInputSchema
+    // accepts requestId up to 200 chars, but connectionId + requestId
+    // concatenated can exceed the stored ExternalAction idempotencyKey's own
+    // 200-char schema limit, which would wrongly reject an otherwise-valid
+    // proposal. Hashing keeps the key's length fixed regardless of input size
+    // while staying deterministic per (connection, requestId) pair.
+    const idempotencyKey = `social-publication:${canonicalSha256({ connectionId: connection.id, requestId: input.requestId })}`;
+
+    // Resolved from the caller-controlled connectionId + requestId alone, so
+    // this lookup never depends on the connection's own mutable fields (e.g.
+    // accountIdentity changing after a reconnect). A genuine retry must
+    // short-circuit straight to the already-stored action before any of the
+    // mutable-state gating below runs, and before a *new* request — pinned
+    // to whatever the connection's accountIdentity happens to be right now —
+    // gets built and handed to propose(), which would otherwise reject the
+    // retry as an idempotency-key conflict instead of returning what the
+    // first call already produced.
+    const existingByIdempotencyKey =
+      await this.externalActions.findByIdempotencyKey(
+        applicationId,
+        mastodonPublicationCapability,
+        idempotencyKey,
+      );
+    const existingRequest = existingByIdempotencyKey
+      ? SocialPublicationActionRequestSchema.safeParse(
+          existingByIdempotencyKey.request,
+        )
+      : null;
+    // Only fields the caller actually controls decide whether this is the
+    // same logical request; accountIdentity is server-derived and excluded
+    // on purpose.
+    if (
+      existingByIdempotencyKey &&
+      existingRequest?.success === true &&
+      existingRequest.data.connectionId === connection.id &&
+      existingRequest.data.packageId === input.packageId &&
+      existingRequest.data.revision.revision === input.revision &&
+      existingRequest.data.scheduledAt === input.scheduledAt
+    ) {
+      return existingByIdempotencyKey;
+    }
+
     const request = SocialPublicationActionRequestSchema.parse({
       connectionId: connection.id,
       accountIdentity: connection.accountIdentity,
@@ -2266,133 +2308,106 @@ export class OperatorCommandService {
       scheduledAt: input.scheduledAt,
     });
     const requestSha256 = canonicalSha256(request);
-    // Hashed, not interpolated directly: SocialPublicationProposalInputSchema
-    // accepts requestId up to 200 chars, but connectionId + requestId
-    // concatenated can exceed the stored ExternalAction idempotencyKey's own
-    // 200-char schema limit, which would wrongly reject an otherwise-valid
-    // proposal. Hashing keeps the key's length fixed regardless of input size
-    // while staying deterministic per (connection, requestId) pair.
-    const idempotencyKey = `social-publication:${canonicalSha256({ connectionId: connection.id, requestId: input.requestId })}`;
 
-    // A genuine retry (same connection + requestId + resulting request) must
-    // short-circuit straight to propose() — which is itself idempotent for
-    // this case — before any of the mutable-state gating below runs. The
-    // connection's health, scopes, or the package's schedule can legitimately
-    // change between the original proposal and a retry of it (e.g. an
-    // operator rotates credentials right after an ambiguous timeout);
-    // re-validating a retry against that later state would wrongly reject a
-    // proposal that already succeeded against the state at the time it was
-    // made.
-    const existingByIdempotencyKey =
-      await this.externalActions.findByIdempotencyKey(
-        applicationId,
-        mastodonPublicationCapability,
-        idempotencyKey,
+    if (
+      application.status !== "active" ||
+      !application.controls.externalActionsEnabled ||
+      !application.controls.publishingEnabled ||
+      revision.applicationId !== applicationId ||
+      connection.provider !== mastodonProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !companyId ||
+      connection.companyId !== companyId ||
+      !connection.enabled ||
+      connection.health.status !== "healthy" ||
+      connection.manifestRevision !== mastodonAdapterRevision ||
+      !connection.secretRef ||
+      !connection.capabilities.includes(mastodonPublicationCapability) ||
+      !connection.grantedScopes.includes(mastodonAccountsReadScope) ||
+      !connection.grantedScopes.includes(mastodonStatusesReadScope) ||
+      !connection.grantedScopes.includes(mastodonStatusesWriteScope)
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection cannot publish official Mastodon posts for this application",
       );
-    const isRetryOfExisting =
-      existingByIdempotencyKey?.requestSha256 === requestSha256;
+    }
+    // revision.accountRef is the operator-facing account label the package
+    // was authored and approved for (surfaced in the approval preview as
+    // "Account: <ref>" — see packages/core/src/social-exports.ts). Nothing
+    // upstream ties that label to a specific connection, so without this
+    // check any healthy Mastodon connection on the application could
+    // publish a revision prepared for a different account. Pin it to the
+    // connection's own operator-assigned label.
+    if (
+      revision.accountRef !== null &&
+      revision.accountRef !== connection.displayName
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection account does not match the package's approved account",
+      );
+    }
 
-    if (!isRetryOfExisting) {
+    // revision.scheduledAt is the schedule baked into the approved package
+    // content itself. If it's set, this proposal must carry that exact
+    // schedule through: silently accepting a caller-omitted (null) or
+    // different scheduledAt here would let the execution-time binding
+    // check (which only enforces schedule drift when scheduledAt is
+    // non-null) treat the publication as immediately executable, bypassing
+    // the schedule the package was authored and approved against.
+    if (revision.scheduledAt !== null) {
+      if (input.scheduledAt !== revision.scheduledAt) {
+        throw new IntegrationConnectionStateError(
+          "Requested schedule does not match the package's approved schedule",
+        );
+      }
+    } else if (input.scheduledAt !== null) {
+      // The package itself was approved unscheduled, so nothing upstream
+      // has checked this caller-supplied schedule against the campaign
+      // window or deliverable due date the way package creation does
+      // (see validateSocialExportPackage). Without this, an approved but
+      // unscheduled post could be scheduled before its deliverable is due
+      // or after the campaign window — the execution-time check only
+      // enforces drift once a schedule already exists.
+      const campaignSnapshot =
+        await this.campaignStore().snapshot(applicationId);
+      const campaign = campaignSnapshot.campaigns.find(
+        (candidate) => candidate.id === revision.campaignId,
+      );
+      const deliverable = campaign?.deliverables.find(
+        (candidate) => candidate.id === revision.deliverableId,
+      );
       if (
-        application.status !== "active" ||
-        !application.controls.externalActionsEnabled ||
-        !application.controls.publishingEnabled ||
-        revision.applicationId !== applicationId ||
-        connection.provider !== mastodonProvider ||
-        connection.scope !== "application" ||
-        connection.applicationId !== applicationId ||
-        !companyId ||
-        connection.companyId !== companyId ||
-        !connection.enabled ||
-        connection.health.status !== "healthy" ||
-        connection.manifestRevision !== mastodonAdapterRevision ||
-        !connection.secretRef ||
-        !connection.capabilities.includes(mastodonPublicationCapability) ||
-        !connection.grantedScopes.includes(mastodonAccountsReadScope) ||
-        !connection.grantedScopes.includes(mastodonStatusesReadScope) ||
-        !connection.grantedScopes.includes(mastodonStatusesWriteScope)
+        !campaign ||
+        !deliverable ||
+        socialScheduleOutsideCampaignWindow(input.scheduledAt, campaign) ||
+        socialScheduleBeforeDeliverableDue(input.scheduledAt, deliverable)
       ) {
         throw new IntegrationConnectionStateError(
-          "Connection cannot publish official Mastodon posts for this application",
+          "Requested schedule is outside the campaign window or before the deliverable is due",
         );
       }
-      // revision.accountRef is the operator-facing account label the package
-      // was authored and approved for (surfaced in the approval preview as
-      // "Account: <ref>" — see packages/core/src/social-exports.ts). Nothing
-      // upstream ties that label to a specific connection, so without this
-      // check any healthy Mastodon connection on the application could
-      // publish a revision prepared for a different account. Pin it to the
-      // connection's own operator-assigned label.
-      if (
-        revision.accountRef !== null &&
-        revision.accountRef !== connection.displayName
-      ) {
-        throw new IntegrationConnectionStateError(
-          "Connection account does not match the package's approved account",
-        );
-      }
+    }
 
-      // revision.scheduledAt is the schedule baked into the approved package
-      // content itself. If it's set, this proposal must carry that exact
-      // schedule through: silently accepting a caller-omitted (null) or
-      // different scheduledAt here would let the execution-time binding
-      // check (which only enforces schedule drift when scheduledAt is
-      // non-null) treat the publication as immediately executable, bypassing
-      // the schedule the package was authored and approved against.
-      if (revision.scheduledAt !== null) {
-        if (input.scheduledAt !== revision.scheduledAt) {
-          throw new IntegrationConnectionStateError(
-            "Requested schedule does not match the package's approved schedule",
-          );
-        }
-      } else if (input.scheduledAt !== null) {
-        // The package itself was approved unscheduled, so nothing upstream
-        // has checked this caller-supplied schedule against the campaign
-        // window or deliverable due date the way package creation does
-        // (see validateSocialExportPackage). Without this, an approved but
-        // unscheduled post could be scheduled before its deliverable is due
-        // or after the campaign window — the execution-time check only
-        // enforces drift once a schedule already exists.
-        const campaignSnapshot =
-          await this.campaignStore().snapshot(applicationId);
-        const campaign = campaignSnapshot.campaigns.find(
-          (candidate) => candidate.id === revision.campaignId,
-        );
-        const deliverable = campaign?.deliverables.find(
-          (candidate) => candidate.id === revision.deliverableId,
-        );
-        if (
-          !campaign ||
-          !deliverable ||
-          socialScheduleOutsideCampaignWindow(input.scheduledAt, campaign) ||
-          socialScheduleBeforeDeliverableDue(input.scheduledAt, deliverable)
-        ) {
-          throw new IntegrationConnectionStateError(
-            "Requested schedule is outside the campaign window or before the deliverable is due",
-          );
-        }
-      }
-
-      // ponytail: propose-side check is a fail-fast approximation keyed off
-      // ExternalAction.createdAt (the domain model has no completedAt). The
-      // adapter's execute() re-checks against evidence recorded for
-      // actually-published statuses and is what actually enforces the
-      // policy.
-      const candidateAt = input.scheduledAt ?? new Date().toISOString();
-      const recentTimestamps = await this.recentSocialPublishTimestamps(
-        applicationId,
-        connection.id,
+    // ponytail: propose-side check is a fail-fast approximation keyed off
+    // ExternalAction.createdAt (the domain model has no completedAt). The
+    // adapter's execute() re-checks against evidence recorded for
+    // actually-published statuses and is what actually enforces the
+    // policy.
+    const candidateAt = input.scheduledAt ?? new Date().toISOString();
+    const recentTimestamps = await this.recentSocialPublishTimestamps(
+      applicationId,
+      connection.id,
+    );
+    const frequency = evaluateSocialPublishFrequency(
+      recentTimestamps,
+      DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
+      candidateAt,
+    );
+    if (!frequency.allowed) {
+      throw new IntegrationConnectionStateError(
+        `Social publication rejected by frequency policy: ${frequency.reason}`,
       );
-      const frequency = evaluateSocialPublishFrequency(
-        recentTimestamps,
-        DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
-        candidateAt,
-      );
-      if (!frequency.allowed) {
-        throw new IntegrationConnectionStateError(
-          `Social publication rejected by frequency policy: ${frequency.reason}`,
-        );
-      }
     }
 
     const now = new Date().toISOString();
