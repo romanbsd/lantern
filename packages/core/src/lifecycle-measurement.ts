@@ -2,6 +2,7 @@ import {
   LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS,
   LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION,
   LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION,
+  LifecycleMeasurementReadoutAttestationSchema,
   lifecycleMeasurementCapability,
   lifecycleMeasurementScope,
   type LifecycleMeasurementDecision,
@@ -149,8 +150,8 @@ export type LifecycleMeasurementSourceProvenance = {
 /**
  * The cited source record as it rehydrated in this application. A verdict is
  * only as good as the records it cites, so the citation is graded on what the
- * record is — its source, when it was observed, and the provider observations it
- * attests — not merely on whether the id resolves to something.
+ * record is — its source, who wrote it, when it was observed, and the provider
+ * observations it attests — not merely on whether the id resolves to something.
  */
 export type LifecycleMeasurementSourceState = {
   id: string;
@@ -163,6 +164,21 @@ export type LifecycleMeasurementSourceState = {
    * record's own, not against one of the observations the record attests.
    */
   contentSha256: string;
+  /**
+   * Who wrote the record. An operator-authored record is a write, not an
+   * observation: only a record a service or an agent wrote can attest a
+   * normalized readout, so a human with evidence-write access cannot mint the
+   * attestation for numbers they submitted themselves.
+   */
+  authorKind: "human" | "agent" | "service";
+  /**
+   * The record's own content. A readout attestation is a structured claim, so
+   * it has to be rehydrated and parsed rather than inferred from a digest
+   * someone else supplied: the provider, connection, adapter revision, export
+   * digest, and readout digest are read out of this value and compared against
+   * the snapshot and the plan connection.
+   */
+  content: unknown;
   /** Provider observations the record attests in its own provenance. */
   providerProvenance: readonly LifecycleMeasurementSourceProvenance[];
 };
@@ -217,6 +233,62 @@ export function lifecycleMeasurementSnapshotSha256(
   snapshot: LifecycleMeasurementSnapshot,
 ): string {
   return canonicalSha256(snapshot);
+}
+
+/**
+ * The fields a normalized readout is digested over. It deliberately excludes
+ * `resultSha256` — the digest cannot cover the declaration about itself — and
+ * the citations that vouch for it.
+ */
+export type LifecycleMeasurementReadout = Pick<
+  LifecycleMeasurementSnapshot,
+  | "provider"
+  | "adapterRevision"
+  | "providerSnapshotId"
+  | "sourceSha256"
+  | "observedAt"
+  | "status"
+  | "assignmentMethod"
+  | "exposureWindowStart"
+  | "exposureWindowEnd"
+  | "conversionWindowEnd"
+  | "primaryMetricKey"
+  | "eligiblePopulationSha256"
+  | "assignedUnit"
+  | "arms"
+  | "result"
+>;
+
+/**
+ * Canonical digest of the normalized readout a snapshot claims: the aggregate
+ * the pinned adapter normalized out of one provider export, digested without
+ * the citations that vouch for it and without the digest field itself, so the
+ * value is computable from the readout rather than from a declaration about it.
+ * A cited `LifecycleMeasurementReadoutAttestation` record has to bind this
+ * digest before the aggregate can decide anything: a payload digest says which
+ * export was read, not what was normalized out of it, so without this a caller
+ * could cite a genuine export and submit numbers the export never contained.
+ */
+export function lifecycleMeasurementReadoutSha256(
+  snapshot: LifecycleMeasurementReadout,
+): string {
+  return canonicalSha256({
+    provider: snapshot.provider,
+    adapterRevision: snapshot.adapterRevision,
+    providerSnapshotId: snapshot.providerSnapshotId,
+    sourceSha256: snapshot.sourceSha256,
+    observedAt: snapshot.observedAt,
+    status: snapshot.status,
+    assignmentMethod: snapshot.assignmentMethod,
+    exposureWindowStart: snapshot.exposureWindowStart,
+    exposureWindowEnd: snapshot.exposureWindowEnd,
+    conversionWindowEnd: snapshot.conversionWindowEnd,
+    primaryMetricKey: snapshot.primaryMetricKey,
+    eligiblePopulationSha256: snapshot.eligiblePopulationSha256,
+    assignedUnit: snapshot.assignedUnit,
+    arms: snapshot.arms,
+    result: snapshot.result,
+  });
 }
 
 function armExposed(snapshot: LifecycleMeasurementSnapshot): {
@@ -957,6 +1029,58 @@ export function evaluateLifecycleMeasurement(
         "source.before_window_close",
         "snapshot.sourceEvidenceIds",
         "An attesting source observation predates the conversion window it reports on",
+      ),
+    );
+  }
+
+  // The numbers are attested too, not only the export they claim to come from.
+  // One cited record has to carry a structured readout attestation that binds
+  // the connection's provider and connection id, the adapter revision, the
+  // export digest, and this snapshot's readout digest; the record has to be
+  // authored by a service or an agent rather than an operator, its declared
+  // content digest has to be the digest of the content it actually carries, and
+  // the provider has to attest that record's own digest — no later than the
+  // result it vouches for. `resultSha256` has to be the digest of the readout
+  // this snapshot carries, so a caller cannot name a digest some other readout
+  // has. Whether that attestation is fresh enough for the window it reports on
+  // is not this rule's business: the payload rules already require every
+  // provider observation vouching for the export to postdate the conversion
+  // window, and an attestation of the same readout cannot be older than the
+  // export it was normalized out of. Any of those failing is the same defect:
+  // the aggregate is a number no provider record vouches for, so no verdict can
+  // rest on it.
+  const readoutSha256 = lifecycleMeasurementReadoutSha256(snapshot);
+  const readoutAttestations = citedSources.flatMap((source) => {
+    if (source.authorKind === "human") return [];
+    const attestation = LifecycleMeasurementReadoutAttestationSchema.safeParse(
+      source.content,
+    );
+    if (!attestation.success) return [];
+    if (canonicalSha256(source.content) !== source.contentSha256) return [];
+    const value = attestation.data;
+    if (value.provider !== connection.provider) return [];
+    if (value.connectionId !== connection.id) return [];
+    if (value.adapterRevision !== snapshot.adapterRevision) return [];
+    if (value.sourceSha256 !== snapshot.sourceSha256) return [];
+    if (value.resultSha256 !== snapshot.resultSha256) return [];
+    return [
+      source.providerProvenance.filter(
+        (entry) =>
+          entry.source === connection.provider &&
+          entry.contentSha256 === source.contentSha256 &&
+          !observedAfterResult(entry.observedAt),
+      ),
+    ];
+  });
+  if (
+    readoutSha256 !== snapshot.resultSha256 ||
+    !readoutAttestations.some((attestations) => attestations.length > 0)
+  ) {
+    issues.push(
+      issue(
+        "provider.result_unreconciled",
+        "snapshot.resultSha256",
+        "The normalized readout is not the readout a provider observation from the plan connection's provider attests",
       ),
     );
   }

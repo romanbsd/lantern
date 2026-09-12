@@ -8,10 +8,12 @@ import {
   type LifecycleMeasurementProviderResult,
   type LifecycleMeasurementSnapshot,
 } from "@lantern/contracts";
+import { canonicalSha256 } from "../src/canonical-json.js";
 import {
   buildLifecycleMeasurementEvidenceContent,
   evaluateLifecycleMeasurement,
   lifecycleMeasurementPlanSha256,
+  lifecycleMeasurementReadoutSha256,
   lifecycleMeasurementSnapshotSha256,
   type LifecycleMeasurementConnectionState,
   type LifecycleMeasurementEvaluationInput,
@@ -35,14 +37,35 @@ const rawFixture = readFileSync(
   new URL("./fixtures/lifecycle-measurement-goldens.json", import.meta.url),
   "utf8",
 );
+// The readout digest is carried as a sentinel and resolved per case: the digest
+// covers the readout the snapshot itself declares, so a case that patches the
+// readout has to see the sentinel resolve to the patched digest, while a case
+// that declares a concrete digest of its own keeps it — which is how the
+// unreconciled-readout goldens break the attestation.
+const READOUT_SENTINEL = "RESULT_SHA256";
+const READOUT_PLACEHOLDER = "0".repeat(64);
+const ATTESTATION_SENTINEL = "ATTESTATION_SHA256";
+const probe = JSON.parse(rawFixture) as {
+  base: { snapshot: Record<string, unknown> };
+};
 // The replay case asserts that re-admitting the identical snapshot is not a
-// contradiction, which needs the digest of the base snapshot itself.
-const probe = JSON.parse(rawFixture) as { base: { snapshot: unknown } };
+// contradiction, which needs the digest of the base snapshot itself. The readout
+// digest is excluded from its own projection, so it is computed first, on a
+// placeholder declaration, and then declared so the snapshot digest covers it.
+const probeReadoutSha256 = lifecycleMeasurementReadoutSha256(
+  LifecycleMeasurementSnapshotSchema.parse({
+    ...probe.base.snapshot,
+    resultSha256: READOUT_PLACEHOLDER,
+  }),
+);
 const fixture = JSON.parse(
   rawFixture.replaceAll(
     "REPLAYED_SNAPSHOT_SHA256",
     lifecycleMeasurementSnapshotSha256(
-      LifecycleMeasurementSnapshotSchema.parse(probe.base.snapshot),
+      LifecycleMeasurementSnapshotSchema.parse({
+        ...probe.base.snapshot,
+        resultSha256: probeReadoutSha256,
+      }),
     ),
   ),
 ) as {
@@ -82,23 +105,114 @@ function deepMerge(base: unknown, patch: unknown): unknown {
   return merged;
 }
 
+/**
+ * Source patches name the records they override by id, so a case that breaks
+ * one field of one cited record keeps the rest of the citation set — including
+ * the readout attestation — intact. An id the base does not have is appended,
+ * which is how the multi-record cases add a second export.
+ */
+function mergeResolvedSources(
+  base: readonly LifecycleMeasurementSourceState[],
+  overrides: unknown,
+): readonly LifecycleMeasurementSourceState[] {
+  if (!Array.isArray(overrides)) return base;
+  const byId = new Map(base.map((source) => [source.id, source]));
+  const added: LifecycleMeasurementSourceState[] = [];
+  for (const override of overrides) {
+    const id = (override as { id?: unknown }).id;
+    const existing = typeof id === "string" ? byId.get(id) : undefined;
+    if (existing === undefined) {
+      added.push(override as LifecycleMeasurementSourceState);
+      continue;
+    }
+    byId.set(
+      id as string,
+      deepMerge(existing, override) as LifecycleMeasurementSourceState,
+    );
+  }
+  return [...base.map((source) => byId.get(source.id) ?? source), ...added];
+}
+
 function evaluate(casePatch?: Record<string, unknown>) {
   const merged = deepMerge(
     fixture.base,
     casePatch ?? {},
   ) as typeof fixture.base;
+  const declaredSnapshot = merged.snapshot as Record<string, unknown>;
+  const readoutSha256 = lifecycleMeasurementReadoutSha256(
+    LifecycleMeasurementSnapshotSchema.parse({
+      ...declaredSnapshot,
+      resultSha256: READOUT_PLACEHOLDER,
+    }),
+  );
+  const resolveReadout = (value: string) =>
+    value === READOUT_SENTINEL ? readoutSha256 : value;
+  const resolvedSources = mergeResolvedSources(
+    fixture.base.evaluation.resolvedSources,
+    (casePatch?.evaluation as { resolvedSources?: unknown } | undefined)
+      ?.resolvedSources,
+  ).map((source) => {
+    const content =
+      source.content === undefined || source.content === null
+        ? source.content
+        : resolveContentSentinel(source.content, resolveReadout);
+    const contentSha256 =
+      source.contentSha256 === ATTESTATION_SENTINEL
+        ? canonicalSha256(content)
+        : source.contentSha256;
+    return {
+      ...source,
+      content,
+      contentSha256,
+      providerProvenance: source.providerProvenance.map((entry) => ({
+        ...entry,
+        contentSha256:
+          entry.contentSha256 === ATTESTATION_SENTINEL
+            ? contentSha256
+            : resolveReadout(entry.contentSha256),
+      })),
+    };
+  });
   const input: LifecycleMeasurementEvaluationInput = {
     plan: LifecycleMeasurementPlanDraftSchema.parse(merged.plan),
     planDeclaredAt: merged.evaluation.planDeclaredAt,
-    snapshot: LifecycleMeasurementSnapshotSchema.parse(merged.snapshot),
+    snapshot: LifecycleMeasurementSnapshotSchema.parse({
+      ...declaredSnapshot,
+      resultSha256: resolveReadout(declaredSnapshot.resultSha256 as string),
+    }),
     connection: merged.connection,
     journey: merged.evaluation.journey,
     latestPlanRevision: merged.evaluation.latestPlanRevision,
     existingSnapshots: merged.evaluation.existingSnapshots,
-    resolvedSources: merged.evaluation.resolvedSources,
+    resolvedSources,
     evaluatedAt: merged.evaluation.evaluatedAt,
   };
   return { input, decision: evaluateLifecycleMeasurement(input) };
+}
+
+/**
+ * A readout attestation carries the readout digest inside its content, so the
+ * sentinel is resolved there too — a case that patches the readout has to see
+ * the attestation it does not patch follow it.
+ */
+function resolveContentSentinel(
+  content: unknown,
+  resolveReadout: (value: string) => string,
+): unknown {
+  if (
+    content === null ||
+    typeof content !== "object" ||
+    Array.isArray(content)
+  ) {
+    return content;
+  }
+  const record = content as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [
+      key,
+      typeof value === "string" ? resolveReadout(value) : value,
+    ]),
+  );
 }
 
 function summarize(decision: {
@@ -144,7 +258,7 @@ describe("lifecycle holdout measurement evaluation", () => {
       summarize(decision),
     );
     expect(JSON.stringify(input)).toBe(before);
-    expect(decision.evaluatorVersion).toBe("1.3.0");
+    expect(decision.evaluatorVersion).toBe("1.4.0");
   });
 
   it("reports the exposed arm sizes it decided on", () => {
@@ -279,7 +393,7 @@ describe("lifecycle holdout measurement evaluation", () => {
       decision,
     });
     expect(content.epistemicStatus).toBe("inference");
-    expect(content.schemaVersion).toBe("1.3.0");
+    expect(content.schemaVersion).toBe("1.4.0");
     expect(LifecycleMeasurementEvidenceContentSchema.parse(content)).toEqual(
       content,
     );

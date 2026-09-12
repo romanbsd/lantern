@@ -2,6 +2,7 @@ import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { lifecycleMeasurementAdapterRevision } from "@lantern/contracts";
+import { lifecycleMeasurementReadoutSha256 } from "@lantern/core";
 import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
@@ -49,24 +50,24 @@ function plan() {
 }
 
 function snapshot() {
-  return {
+  const readout = {
     provider: "statsig",
     adapterRevision: lifecycleMeasurementAdapterRevision("statsig"),
     providerSnapshotId: "b".repeat(64),
     sourceSha256: "c".repeat(64),
     observedAt: "2026-09-12T00:00:00.000Z",
-    status: "complete",
+    status: "complete" as const,
     planKey: "onboarding-holdout",
     planRevision: 1,
     journeyKey: "onboarding-day-1",
     journeyRevision: 1,
-    assignmentMethod: "deterministic_hash",
+    assignmentMethod: "deterministic_hash" as const,
     exposureWindowStart: "2026-09-01T00:00:00.000Z",
     exposureWindowEnd: "2026-09-08T00:00:00.000Z",
     conversionWindowEnd: "2026-09-11T00:00:00.000Z",
     primaryMetricKey: "activation_rate",
     eligiblePopulationSha256: "a".repeat(64),
-    assignedUnit: "account",
+    assignedUnit: "account" as const,
     arms: {
       treatment: {
         assigned: 9000,
@@ -86,7 +87,7 @@ function snapshot() {
       calculationVersion: "1.4.2",
       computedAt: "2026-09-11T12:00:00.000Z",
       significance: {
-        method: "two_proportion_z_test",
+        method: "two_proportion_z_test" as const,
         confidenceLevel: 0.95,
         significant: true,
         pValue: 0.008,
@@ -99,6 +100,10 @@ function snapshot() {
       guardrails: [],
       stopRuleSatisfied: true,
     },
+  };
+  return {
+    ...readout,
+    resultSha256: lifecycleMeasurementReadoutSha256(readout),
     sourceEvidenceIds: [sourceEvidenceId],
   };
 }

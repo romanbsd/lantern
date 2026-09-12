@@ -5,10 +5,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   LIFECYCLE_MEASUREMENT_ADAPTER_REVISION,
   LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION,
+  LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND,
   LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION,
   lifecycleMeasurementAdapterRevision,
   lifecycleMeasurementCapability,
   lifecycleMeasurementScope,
+  type LifecycleMeasurementSnapshot,
 } from "@lantern/contracts";
 import type { Evidence } from "@lantern/company-model";
 import {
@@ -30,6 +32,7 @@ import {
   canonicalSha256,
 } from "@lantern/db";
 import { createAuditRecorder, createLogger } from "@lantern/observability";
+import { lifecycleMeasurementReadoutSha256 } from "@lantern/core";
 import { OperatorCommandService } from "../src/operator-command-service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -223,7 +226,7 @@ if (!databaseUrl) {
   ) {
     const { computedAt, ...windows } = plannedWindows(plan);
     const { result: resultOverrides, ...rest } = overrides;
-    return {
+    const readout = {
       provider: providerFor(plan.planKey),
       adapterRevision: lifecycleMeasurementAdapterRevision(
         providerFor(plan.planKey),
@@ -272,12 +275,41 @@ if (!databaseUrl) {
         stopRuleSatisfied: true,
         ...((resultOverrides as Record<string, unknown> | undefined) ?? {}),
       },
+      // The records that vouch for the readout: the provider observation the
+      // plan's population digest rests on, and the readout attestation the
+      // ingest helper appends.
+      sourceEvidenceIds: [sourceEvidence(applicationId, plan.planKey)],
       ...windows,
       ...rest,
     };
+    // The digest the readout attestation has to bind, computed from the readout
+    // this request actually carries; a test that declares a digest of its own is
+    // submitting a readout that digest does not cover.
+    const declared = (rest as Record<string, unknown>).resultSha256;
+    return {
+      ...readout,
+      resultSha256:
+        typeof declared === "string"
+          ? declared
+          : lifecycleMeasurementReadoutSha256({
+              ...readout,
+              status: readout.status as LifecycleMeasurementSnapshot["status"],
+              assignmentMethod:
+                readout.assignmentMethod as LifecycleMeasurementSnapshot["assignmentMethod"],
+              assignedUnit:
+                readout.assignedUnit as LifecycleMeasurementSnapshot["assignedUnit"],
+              result: readout.result as LifecycleMeasurementSnapshot["result"],
+            }),
+    };
   }
 
-  function ingestRequest(
+  /**
+   * The request payload alone: the snapshot as the caller submits it, with no
+   * provider attestation seeded. A payload a test expects the contract to
+   * refuse has no readout to attest, and seeding one would put the refused
+   * text into a durable record the test is about to search for it.
+   */
+  function snapshotRequest(
     applicationId: string,
     plan: ReturnType<typeof planDraft>,
     options: {
@@ -288,9 +320,34 @@ if (!databaseUrl) {
     return {
       idempotencyKey: options.key ?? `lifecycle-holdout-${randomUUID()}`,
       snapshot: snapshot(plan, applicationId, {
-        sourceEvidenceIds: [sourceEvidence(applicationId, plan.planKey)],
         ...(options.snapshotPatches ?? {}),
       }),
+    };
+  }
+
+  async function ingestRequest(
+    applicationId: string,
+    plan: ReturnType<typeof planDraft>,
+    options: {
+      key?: string;
+      snapshotPatches?: Record<string, unknown>;
+    } = {},
+  ) {
+    const request = snapshotRequest(applicationId, plan, options);
+    const { snapshot: value } = request;
+    // The provider attests the readout it normalized: the admission path refuses
+    // a result whose numbers no provider record vouches for.
+    const attestation = await recordReadoutAttestation(
+      applicationId,
+      value,
+      plan.connectionId,
+    );
+    return {
+      ...request,
+      snapshot: {
+        ...value,
+        sourceEvidenceIds: [...value.sourceEvidenceIds, attestation],
+      },
     };
   }
 
@@ -454,6 +511,65 @@ if (!databaseUrl) {
       artifactId: null,
       expiresAt: null,
     });
+  }
+
+  /**
+   * The provider-authored attestation of one normalized readout, recorded by a
+   * service and attested in its own provenance by the connection's provider at
+   * the instant the readout was observed. The evaluator refuses a result whose
+   * readout no provider record vouches for, so a snapshot is only admissible
+   * once this record exists and is cited.
+   */
+  async function recordReadoutAttestation(
+    applicationId: string,
+    value: ReturnType<typeof snapshot>,
+    connectionId: string,
+  ): Promise<string> {
+    const id = randomUUID();
+    const content = {
+      kind: LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND,
+      provider: value.provider,
+      connectionId,
+      adapterRevision: value.adapterRevision,
+      sourceSha256: value.sourceSha256,
+      resultSha256: value.resultSha256,
+    };
+    // The instant the readout reports, which the provider attestation shares:
+    // an attestation drawn after the result it vouches for proves nothing.
+    const observedAt = value.observedAt;
+    return (
+      await evidence.record({
+        id,
+        type: "evidence",
+        schemaVersion: "1.0.0",
+        companyId,
+        applicationId,
+        createdAt: observedAt,
+        // A service writes it; an operator-authored record cannot attest a
+        // readout at all.
+        createdBy: { kind: "service", id: "statsig-adapter" },
+        traceId: randomUUID(),
+        causationId: null,
+        correlationId: null,
+        provenance: [
+          {
+            kind: "tool",
+            source: providerFor(value.planKey),
+            observedAt,
+            contentSha256: canonicalSha256(content),
+            revision: null,
+          },
+        ],
+        source: "integration:statsig:normalized_readout",
+        observedAt,
+        content,
+        contentSha256: canonicalSha256(content),
+        confidence: 1,
+        sensitivity: "internal",
+        artifactId: null,
+        expiresAt: null,
+      })
+    ).id;
   }
 
   beforeAll(async () => {
@@ -654,14 +770,15 @@ if (!databaseUrl) {
   const ADAPTER_REVISION_KEYS = ["adapterRevision", "manifestRevision"];
 
   /**
-   * A raised-message frame: an `at` line that carries a code location, either
-   * as `(<path>:<line>:<column>)` or as a bare `<path>:<line>`. Indented text
-   * that names no location — `    at alice@example.com (home)` — is not a frame,
-   * because a parenthesized word is not a place in the code, so it stays
+   * A raised-message frame: an `at` line that ends in a code location,
+   * `:<line>` or `:<line>:<column>`, with or without the parentheses a frame
+   * writes around a path. The path may contain parentheses of its own — a real
+   * checkout path such as `/app/path (old)/x.ts` is a place in the code — so
+   * only the trailing location is required, and indented text that names no
+   * location — `    at alice@example.com (home)` — is not a frame and stays
    * classified instead of being stripped away.
    */
-  const STACK_FRAME_SHAPE =
-    /^\s+at .*(?::\d+(?::\d+)?|\([^()]*:\d+(?::\d+)?\))\s*$/;
+  const STACK_FRAME_SHAPE = /^\s+at .*:\d+(?::\d+)?\)?\s*$/;
 
   /**
    * Classifies a recorded string as recipient data, or `null` when it is not.
@@ -843,6 +960,22 @@ if (!databaseUrl) {
     );
     expect(
       recipientShape(
+        `${canary}\n    at handler (/app/path (old)/x.ts:1:2)`,
+        ["message"],
+        known,
+      ),
+    ).toBe("a mailbox");
+    // A frame that is nothing but a frame stays a frame even when the path
+    // carries parentheses of its own.
+    expect(
+      recipientShape(
+        "    at handler (/app/path (old)/x.ts:1:2)",
+        ["message"],
+        known,
+      ),
+    ).toBeNull();
+    expect(
+      recipientShape(
         "user:1234567890\n    at handler (/app/x.ts:1)",
         ["message"],
         known,
@@ -871,7 +1004,7 @@ if (!databaseUrl) {
     await seedJourneyRevision(applicationId, connectionId);
 
     const plan = await seedPlanRevision(applicationId, connectionId);
-    const request = ingestRequest(applicationId, plan);
+    const request = await ingestRequest(applicationId, plan);
     const result = await commands.ingestLifecycleMeasurementResult(
       applicationId,
       request,
@@ -936,7 +1069,7 @@ if (!databaseUrl) {
     });
     const result = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan),
+      await ingestRequest(applicationId, plan),
       operator.id,
     );
     expect(result.decision.decision).toBe("candidate_win");
@@ -1080,7 +1213,10 @@ if (!databaseUrl) {
       },
     ];
 
-    const durable = await sql<{ record: unknown }[]>`
+    // Read after every attempt rather than once before the loop: a command that
+    // persists the canary and then throws is a leak, and a snapshot taken
+    // before the requests cannot see it.
+    const durableRecords = () => sql<{ record: unknown }[]>`
       SELECT content AS record FROM evidence_records
        WHERE application_id = ${applicationId}
       UNION ALL
@@ -1111,7 +1247,9 @@ if (!databaseUrl) {
         await expect(
           commands.ingestLifecycleMeasurementResult(
             applicationId,
-            ingestRequest(applicationId, plan, { snapshotPatches: patch }),
+            snapshotRequest(applicationId, plan, {
+              snapshotPatches: patch,
+            }),
             operator.id,
           ),
         ).rejects.toThrow();
@@ -1120,7 +1258,7 @@ if (!databaseUrl) {
       // Nothing was recorded for any refused request, and the canary is nowhere
       // in what the seeded revision already committed: not in evidence, not in
       // the audit trail, and not in a plan row.
-      expect(JSON.stringify(durable)).not.toContain(canary);
+      expect(JSON.stringify(await durableRecords())).not.toContain(canary);
     }
     expect(refused).toBe(
       canaries.length * (planPatches("x").length + snapshotPatches("x").length),
@@ -1213,7 +1351,7 @@ if (!databaseUrl) {
     const plan = await seedPlanRevision(applicationId, connectionId, {
       planKey,
     });
-    const request = ingestRequest(applicationId, plan, { key });
+    const request = await ingestRequest(applicationId, plan, { key });
 
     const first = await commands.ingestLifecycleMeasurementResult(
       applicationId,
@@ -1240,7 +1378,7 @@ if (!databaseUrl) {
     expect(afterDisable.evidenceId).toBe(first.evidenceId);
     expect(afterDisable.decision).toEqual(first.decision);
 
-    const changed = ingestRequest(applicationId, plan, { key });
+    const changed = await ingestRequest(applicationId, plan, { key });
     await expect(
       commands.ingestLifecycleMeasurementResult(
         applicationId,
@@ -1260,7 +1398,7 @@ if (!databaseUrl) {
       planKey,
     });
 
-    const request = ingestRequest(applicationId, plan);
+    const request = await ingestRequest(applicationId, plan);
     const first = await commands.ingestLifecycleMeasurementResult(
       applicationId,
       request,
@@ -1321,7 +1459,7 @@ if (!databaseUrl) {
     );
     const authoredResult = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, authoredPlan, {
+      await ingestRequest(applicationId, authoredPlan, {
         snapshotPatches: { sourceEvidenceIds: [authored.id] },
       }),
       operator.id,
@@ -1353,7 +1491,7 @@ if (!databaseUrl) {
     );
     const foreignResult = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, foreignPlan, {
+      await ingestRequest(applicationId, foreignPlan, {
         snapshotPatches: { sourceEvidenceIds: [otherProvider.id] },
       }),
       operator.id,
@@ -1387,7 +1525,7 @@ if (!databaseUrl) {
     );
     const result = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan, {
+      await ingestRequest(applicationId, plan, {
         snapshotPatches: { sourceEvidenceIds: [stale.id] },
       }),
       operator.id,
@@ -1414,7 +1552,7 @@ if (!databaseUrl) {
     });
     const result = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan),
+      await ingestRequest(applicationId, plan),
       operator.id,
     );
     expect(result.decision.decision).toBe("inconclusive");
@@ -1462,7 +1600,7 @@ if (!databaseUrl) {
     const firstPeriod = periodWindows(base - 97 * HOUR_MS, base + MINUTE_MS);
     const first = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan, {
+      await ingestRequest(applicationId, plan, {
         snapshotPatches: {
           ...firstPeriod.windows,
           result: {
@@ -1490,7 +1628,7 @@ if (!databaseUrl) {
     );
     const second = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan, {
+      await ingestRequest(applicationId, plan, {
         snapshotPatches: {
           ...secondPeriod.windows,
           result: { computedAt: secondPeriod.computedAt },
@@ -1522,14 +1660,14 @@ if (!databaseUrl) {
     });
     const first = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan),
+      await ingestRequest(applicationId, plan),
       operator.id,
     );
     expect(first.decision.decision).toBe("candidate_win");
 
     const second = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan, {
+      await ingestRequest(applicationId, plan, {
         snapshotPatches: {
           observedAt: new Date(Date.now() + MINUTE_MS).toISOString(),
         },
@@ -1581,7 +1719,7 @@ if (!databaseUrl) {
     const firstPeriod = periodWindows(base - 97 * HOUR_MS, base + MINUTE_MS);
     const first = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan, {
+      await ingestRequest(applicationId, plan, {
         snapshotPatches: {
           ...firstPeriod.windows,
           result: {
@@ -1611,7 +1749,7 @@ if (!databaseUrl) {
     );
     const second = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan, {
+      await ingestRequest(applicationId, plan, {
         snapshotPatches: {
           ...slidPeriod.windows,
           result: { computedAt: slidPeriod.computedAt },
@@ -1645,7 +1783,7 @@ if (!databaseUrl) {
     const observedAt = Date.now();
     const first = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan, {
+      await ingestRequest(applicationId, plan, {
         snapshotPatches: {
           observedAt: new Date(observedAt).toISOString(),
           result: {
@@ -1665,7 +1803,7 @@ if (!databaseUrl) {
 
     const second = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan, {
+      await ingestRequest(applicationId, plan, {
         snapshotPatches: {
           observedAt: new Date(observedAt - MINUTE_MS).toISOString(),
         },
@@ -1687,7 +1825,7 @@ if (!databaseUrl) {
     const plan = await seedPlanRevision(applicationId, connectionId, {
       planKey,
     });
-    const request = ingestRequest(applicationId, plan);
+    const request = await ingestRequest(applicationId, plan);
     await commands.ingestLifecycleMeasurementResult(
       applicationId,
       request,
@@ -1727,7 +1865,7 @@ if (!databaseUrl) {
     const plan = await seedPlanRevision(applicationId, connectionId, {
       planKey,
     });
-    const request = ingestRequest(applicationId, plan);
+    const request = await ingestRequest(applicationId, plan);
 
     const settled = await Promise.allSettled(
       [0, 1, 2, 3].map(() =>
@@ -1786,12 +1924,12 @@ if (!databaseUrl) {
     const settled = await Promise.allSettled([
       commands.ingestLifecycleMeasurementResult(
         applicationId,
-        ingestRequest(applicationId, plan),
+        await ingestRequest(applicationId, plan),
         operator.id,
       ),
       commands.ingestLifecycleMeasurementResult(
         applicationId,
-        ingestRequest(applicationId, plan),
+        await ingestRequest(applicationId, plan),
         operator.id,
       ),
     ]);
@@ -1828,12 +1966,12 @@ if (!databaseUrl) {
     const settled = await Promise.allSettled([
       commands.ingestLifecycleMeasurementResult(
         applicationId,
-        ingestRequest(applicationId, plan),
+        await ingestRequest(applicationId, plan),
         operator.id,
       ),
       commands.ingestLifecycleMeasurementResult(
         applicationId,
-        ingestRequest(applicationId, plan),
+        await ingestRequest(applicationId, plan),
         operator.id,
       ),
     ]);
@@ -1882,14 +2020,14 @@ if (!databaseUrl) {
 
     const newer = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, second),
+      await ingestRequest(applicationId, second),
       operator.id,
     );
     expect(newer.decision.decision).toBe("candidate_win");
 
     const older = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, first),
+      await ingestRequest(applicationId, first),
       operator.id,
     );
     expect(older.decision.decision).toBe("inconclusive");
@@ -1950,7 +2088,7 @@ if (!databaseUrl) {
     await expect(
       commands.ingestLifecycleMeasurementResult(
         applicationId,
-        ingestRequest(applicationId, foreignPlan),
+        await ingestRequest(applicationId, foreignPlan),
         operator.id,
       ),
     ).rejects.toBeInstanceOf(LifecycleMeasurementPlanNotFoundError);
@@ -1965,7 +2103,7 @@ if (!databaseUrl) {
     });
     const result = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan, {
+      await ingestRequest(applicationId, plan, {
         snapshotPatches: { sourceEvidenceIds: [foreignEvidence.id] },
       }),
       operator.id,
@@ -2042,7 +2180,7 @@ if (!databaseUrl) {
     );
     const result = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, bypassed),
+      await ingestRequest(applicationId, bypassed),
       operator.id,
     );
     expect(result.decision.decision).toBe("inconclusive");
@@ -2092,6 +2230,69 @@ if (!databaseUrl) {
     ).rejects.toBeInstanceOf(LifecycleMeasurementRequestConflictError);
   });
 
+  it("answers a raced request key with its conflict, not a unique violation", async () => {
+    const applicationId = applications.main;
+    // Two plans racing under one request key never take the same advisory lock:
+    // the lock is the plan key, and these keys differ, so the request-key
+    // unique index is what decides between them. The loser has to be answered
+    // with the idempotency conflict the ledger describes rather than the unique
+    // violation the index raised, or the caller sees a storage fault for a
+    // request it can retry.
+    const firstKey = "race-plan-first";
+    const secondKey = "race-plan-second";
+    const firstConnection = await createConnection(applicationId, firstKey);
+    const secondConnection = await createConnection(applicationId, secondKey);
+    await seedJourneyRevision(applicationId, firstConnection);
+    await seedJourneyRevision(applicationId, secondConnection);
+
+    const requestKey = `plan-race-${randomUUID()}`;
+    // Both plans declare a window that has not opened, so the race reaches the
+    // insert rather than being refused as a post-hoc prediction.
+    const declaredAhead = new Date(Date.now() + 24 * HOUR_MS).toISOString();
+    const settled = await Promise.allSettled([
+      commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        {
+          idempotencyKey: requestKey,
+          plan: planDraft(firstConnection, {
+            planKey: firstKey,
+            firstExposureWindowStart: declaredAhead,
+          }),
+        },
+        operator.id,
+      ),
+      commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        {
+          idempotencyKey: requestKey,
+          plan: planDraft(secondConnection, {
+            planKey: secondKey,
+            firstExposureWindowStart: declaredAhead,
+          }),
+        },
+        operator.id,
+      ),
+    ]);
+
+    const fulfilled = settled.filter((entry) => entry.status === "fulfilled");
+    const rejected = settled.filter((entry) => entry.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    for (const entry of rejected) {
+      expect(entry.reason).toBeInstanceOf(
+        LifecycleMeasurementRequestConflictError,
+      );
+    }
+    // One request key commits one plan revision: the row that lost the race is
+    // not written alongside the winner's.
+    const rows = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId}
+         AND plan_key IN (${firstKey}, ${secondKey})
+    `;
+    expect(rows[0]?.count).toBe("1");
+  });
+
   it("records one provenance edge per cited record, carrying its own digest", async () => {
     const applicationId = applications.main;
     const planKey = "provenance-plan";
@@ -2106,33 +2307,42 @@ if (!databaseUrl) {
     // from it: a provenance edge names the record a consumer rehydrates, so it
     // carries that record's own digest rather than one of the observations the
     // record attests.
+    const request = await ingestRequest(applicationId, plan, {
+      snapshotPatches: { sourceEvidenceIds: [cited, cited] },
+    });
     const result = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, plan, {
-        snapshotPatches: { sourceEvidenceIds: [cited, cited] },
-      }),
+      request,
       operator.id,
     );
     expect(result.decision.decision).toBe("candidate_win");
 
-    const [citedRow] = await sql<{ content_sha256: string }[]>`
-      SELECT content_sha256 FROM evidence_records
-       WHERE application_id = ${applicationId} AND id = ${cited}
+    // One edge per cited record, in citation order, carrying that record's own
+    // digest: the record cited twice is one source, and the provider's readout
+    // attestation is another.
+    const citedIds = [...new Set(request.snapshot.sourceEvidenceIds)];
+    const citedRows = await sql<{ id: string; content_sha256: string }[]>`
+      SELECT id, content_sha256 FROM evidence_records
+       WHERE application_id = ${applicationId}
+         AND id = ANY(${sql.array(citedIds)}::uuid[])
     `;
+    const digestById = new Map(
+      citedRows.map((row) => [row.id, row.content_sha256]),
+    );
     const [derivedRow] = await sql<{ provenance: unknown }[]>`
       SELECT provenance
         FROM evidence_records
        WHERE application_id = ${applicationId} AND id = ${result.evidenceId}
     `;
-    expect(derivedRow?.provenance).toEqual([
-      {
+    expect(derivedRow?.provenance).toEqual(
+      citedIds.map((id) => ({
         kind: "evidence",
-        source: cited,
+        source: id,
         observedAt: expect.any(String),
-        contentSha256: citedRow?.content_sha256,
+        contentSha256: digestById.get(id),
         revision: String(plan.revision),
-      },
-    ]);
+      })),
+    );
   });
 
   it("refuses a plan revision written under a schema version this build does not implement", async () => {
@@ -2157,7 +2367,7 @@ if (!databaseUrl) {
     await expect(
       commands.ingestLifecycleMeasurementResult(
         applicationId,
-        ingestRequest(applicationId, plan),
+        await ingestRequest(applicationId, plan),
         operator.id,
       ),
     ).rejects.toBeInstanceOf(LifecycleMeasurementPlanVersionError);
@@ -2171,7 +2381,7 @@ if (!databaseUrl) {
     const plan = await seedPlanRevision(applicationId, connectionId, {
       planKey,
     });
-    const request = ingestRequest(applicationId, plan);
+    const request = await ingestRequest(applicationId, plan);
     const admitted = await commands.ingestLifecycleMeasurementResult(
       applicationId,
       request,

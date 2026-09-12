@@ -17,6 +17,10 @@ CREATE TABLE lifecycle_measurement_plans (
     AND plan_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
     AND plan_key ~ '[a-z]'
     AND NOT (plan_key ~ '^[0-9a-f]{12,}$' AND plan_key ~ '[0-9]')
+    -- The contract's subject-reference refinement, mirrored: a key that
+    -- opens with a subject namespace is recipient-shaped however plausible
+    -- it looks, so a row written directly in SQL cannot carry one either.
+    AND NOT (plan_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[-._:][0-9a-z]+$')
   ),
   revision integer NOT NULL CHECK (revision BETWEEN 1 AND 1000000),
   journey_key text NOT NULL CHECK (
@@ -24,6 +28,10 @@ CREATE TABLE lifecycle_measurement_plans (
     AND journey_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
     AND journey_key ~ '[a-z]'
     AND NOT (journey_key ~ '^[0-9a-f]{12,}$' AND journey_key ~ '[0-9]')
+    -- The contract's subject-reference refinement, mirrored: a key that
+    -- opens with a subject namespace is recipient-shaped however plausible
+    -- it looks, so a row written directly in SQL cannot carry one either.
+    AND NOT (journey_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[-._:][0-9a-z]+$')
   ),
   journey_revision integer NOT NULL
     CHECK (journey_revision BETWEEN 1 AND 1000000),
@@ -60,6 +68,10 @@ CREATE TABLE lifecycle_measurement_snapshots (
     AND plan_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
     AND plan_key ~ '[a-z]'
     AND NOT (plan_key ~ '^[0-9a-f]{12,}$' AND plan_key ~ '[0-9]')
+    -- The contract's subject-reference refinement, mirrored: a key that
+    -- opens with a subject namespace is recipient-shaped however plausible
+    -- it looks, so a row written directly in SQL cannot carry one either.
+    AND NOT (plan_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[-._:][0-9a-z]+$')
   ),
   plan_revision integer NOT NULL CHECK (plan_revision BETWEEN 1 AND 1000000),
   journey_key text NOT NULL CHECK (
@@ -67,6 +79,10 @@ CREATE TABLE lifecycle_measurement_snapshots (
     AND journey_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
     AND journey_key ~ '[a-z]'
     AND NOT (journey_key ~ '^[0-9a-f]{12,}$' AND journey_key ~ '[0-9]')
+    -- The contract's subject-reference refinement, mirrored: a key that
+    -- opens with a subject namespace is recipient-shaped however plausible
+    -- it looks, so a row written directly in SQL cannot carry one either.
+    AND NOT (journey_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[-._:][0-9a-z]+$')
   ),
   journey_revision integer NOT NULL
     CHECK (journey_revision BETWEEN 1 AND 1000000),
@@ -74,6 +90,10 @@ CREATE TABLE lifecycle_measurement_snapshots (
   provider text NOT NULL CHECK (
     length(provider) BETWEEN 1 AND 120
     AND provider ~ '^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$'
+    -- The contract's provider refinement, mirrored: a provider named after a
+    -- subject is recipient data once the snapshot is stored, whatever the
+    -- connection it was submitted through claims.
+    AND NOT (provider ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[-._:][0-9a-z]+$')
   ),
   provider_snapshot_id text NOT NULL
     CHECK (provider_snapshot_id ~ '^[a-f0-9]{64}$'),
