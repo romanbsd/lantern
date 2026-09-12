@@ -12,6 +12,26 @@ import {
 const safeRequestId = /^[A-Za-z0-9._:-]{8,128}$/;
 const traceParent = /^00-([a-f0-9]{32})-([a-f0-9]{16})-([a-f0-9]{2})$/i;
 
+// Mirrors deploy/docker/nginx.conf's $lantern_logged_path map: redacts raw
+// Chatwoot conversation/message ids from a support-investigation path even
+// when Express never matched a route (rejected before routing by
+// requireTrustedOrigin/requireOperator, or a malformed URL), since
+// request.route is only set after successful route matching.
+const supportInvestigationConversationAndMessage =
+  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+\/messages\/[^/]+$/;
+const supportInvestigationConversation =
+  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+$/;
+
+function redactUnmatchedPath(path: string): string {
+  const withMessage = supportInvestigationConversationAndMessage.exec(path);
+  if (withMessage)
+    return `${withMessage[1] ?? ""}/:externalConversationId/messages/:externalMessageId`;
+  const withConversation = supportInvestigationConversation.exec(path);
+  if (withConversation)
+    return `${withConversation[1] ?? ""}/:externalConversationId`;
+  return path;
+}
+
 // Uses the matched route's parameter template (e.g. ".../:externalMessageId")
 // rather than the resolved request path, so raw path segments that carry
 // external/provider identifiers (Chatwoot conversation/message ids, etc.)
@@ -20,7 +40,7 @@ export function templatedPath(request: Parameters<RequestHandler>[0]): string {
   const routePath = (request.route as { path?: string } | undefined)?.path;
   return typeof routePath === "string"
     ? request.baseUrl + routePath
-    : request.path;
+    : redactUnmatchedPath(request.path);
 }
 
 export function requestLogging(logger: LanternLogger): RequestHandler {
