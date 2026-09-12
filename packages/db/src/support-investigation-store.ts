@@ -180,10 +180,21 @@ export class PostgresSupportInvestigationStore implements SupportInvestigationSt
   }
 
   async purgeExpiredReceipts(): Promise<number> {
+    // Retention requires more than a tombstone flag: the hashed provider
+    // references are sha256 of a short numeric id and are brute-forceable,
+    // and requested_by/trace_id/evidence_id identify the operator and the
+    // evidence read. Redact all of them so only non-sensitive audit fields
+    // (kind, timestamps, revision, content_state) survive past expiry.
     const rows = await this.sql<Array<{ count: bigint }>>`
       WITH expired AS (
         UPDATE support_investigation_receipts
-           SET expired_at = clock_timestamp()
+           SET expired_at = clock_timestamp(),
+               requested_by = NULL,
+               trace_id = NULL,
+               provider_conversation_id = NULL,
+               provider_message_id = NULL,
+               evidence_id = NULL,
+               reason_code = NULL
          WHERE expired_at IS NULL
            AND retention_deadline < clock_timestamp()
         RETURNING 1

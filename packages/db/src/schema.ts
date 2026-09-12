@@ -2662,10 +2662,12 @@ export const supportInvestigationReceipts = pgTable(
     investigationKind: text("investigation_kind")
       .$type<"conversation" | "message">()
       .notNull(),
-    providerConversationId: text("provider_conversation_id").notNull(),
+    // Nullable: redacted to a non-sensitive tombstone once the receipt
+    // expires (see purgeExpiredReceipts), though always populated on insert.
+    providerConversationId: text("provider_conversation_id"),
     providerMessageId: text("provider_message_id"),
-    requestedBy: text("requested_by").notNull(),
-    traceId: text("trace_id").notNull(),
+    requestedBy: text("requested_by"),
+    traceId: text("trace_id"),
     occurredAt: timestamp("occurred_at", { withTimezone: true }),
     providerUpdatedAt: timestamp("provider_updated_at", { withTimezone: true }),
     contentState: text("content_state")
@@ -2725,6 +2727,7 @@ export const supportInvestigationMessageState = pgTable(
   {
     applicationId: uuid("application_id").notNull(),
     provider: text("provider").notNull(),
+    externalAccountId: text("external_account_id").notNull(),
     providerConversationId: text("provider_conversation_id").notNull(),
     providerMessageId: text("provider_message_id").notNull(),
     endpointId: uuid("endpoint_id").notNull(),
@@ -2739,7 +2742,12 @@ export const supportInvestigationMessageState = pgTable(
   },
   (table) => [
     primaryKey({
-      columns: [table.applicationId, table.provider, table.providerMessageId],
+      columns: [
+        table.applicationId,
+        table.provider,
+        table.externalAccountId,
+        table.providerMessageId,
+      ],
     }),
     foreignKey({
       name: "support_investigation_message_state_endpoint_fk",

@@ -207,6 +207,42 @@ describe("ChatwootSupportProvider", () => {
     });
   });
 
+  it("rejects a conversation whose id does not match the requested id", async () => {
+    const client = provider(
+      stub({ conversation: conversationBody({ id: 999 }) }),
+    );
+    await expect(client.getConversation("555")).rejects.toMatchObject({
+      reasonCode: "malformed",
+    });
+  });
+
+  it("clamps aggregate attachment bytes to the configured limit", async () => {
+    const client = provider(
+      stub({
+        conversation: conversationBody(),
+        messagePages: [
+          {
+            payload: [
+              {
+                id: 90210,
+                message_type: "incoming",
+                content: "hello",
+                created_at: 1_700_000_000,
+                updated_at: 1_700_000_050,
+                attachments: [
+                  { file_size: 9_000_000_000 },
+                  { file_size: 9_000_000_000 },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const message = await client.getMessage("555", "90210");
+    expect(message.attachmentBytes).toBe(10_000_000_000);
+  });
+
   it("rejects a cardinality collision when Chatwoot returns duplicate message ids", async () => {
     const client = provider(
       stub({

@@ -297,7 +297,7 @@ if (!databaseUrl) {
       SELECT is_correction FROM support_investigation_receipts
        WHERE application_id = ${sporeId}
          AND provider_message_id = ${providerReference("message", "90211")}
-       ORDER BY requested_at`;
+       ORDER BY created_at`;
     // is_correction flags a read that superseded a genuine prior current
     // revision; the first read has no prior state (not a correction), the
     // second read supersedes the first (a correction).
@@ -497,20 +497,33 @@ if (!databaseUrl) {
       "42",
     );
     const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    const providerMessageId = providerReference("message", "90214");
     const view = await store.recordMessageRead(
-      messageInput(endpoint, {
-        providerMessageId: providerReference("message", "90214"),
-      }),
+      messageInput(endpoint, { providerMessageId }),
     );
+    const receiptBefore = await sql`
+      SELECT id FROM support_investigation_receipts
+       WHERE evidence_id = ${view.citedEvidenceId}`;
+    const receiptId = receiptBefore[0]?.id as string;
     await sql`UPDATE support_investigation_receipts
        SET retention_deadline = clock_timestamp() - interval '1 second'
-       WHERE evidence_id = ${view.citedEvidenceId}`;
+       WHERE id = ${receiptId}`;
     const purged = await store.purgeExpiredReceipts();
     expect(purged).toBeGreaterThanOrEqual(1);
     const receipt = await sql`
-      SELECT expired_at FROM support_investigation_receipts
-       WHERE evidence_id = ${view.citedEvidenceId}`;
+      SELECT expired_at, evidence_id, requested_by, trace_id,
+             provider_conversation_id, provider_message_id, reason_code
+        FROM support_investigation_receipts
+       WHERE id = ${receiptId}`;
+    // Once expired, only a non-sensitive tombstone survives: the hashed
+    // provider references, requesting operator, and evidence linkage are
+    // redacted so they cannot be recovered from an expired receipt.
     expect(receipt[0]?.expired_at).not.toBeNull();
+    expect(receipt[0]?.evidence_id).toBeNull();
+    expect(receipt[0]?.requested_by).toBeNull();
+    expect(receipt[0]?.trace_id).toBeNull();
+    expect(receipt[0]?.provider_conversation_id).toBeNull();
+    expect(receipt[0]?.provider_message_id).toBeNull();
     const evidence = await sql`
       SELECT * FROM evidence_records WHERE id = ${view.citedEvidenceId}`;
     expect(evidence).toHaveLength(1);

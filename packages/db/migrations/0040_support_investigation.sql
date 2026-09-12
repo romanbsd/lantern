@@ -10,12 +10,15 @@ CREATE TABLE support_investigation_receipts (
   connection_id uuid NOT NULL,
   provider text NOT NULL,
   investigation_kind text NOT NULL CHECK (investigation_kind IN ('conversation', 'message')),
-  provider_conversation_id text NOT NULL
-    CHECK (provider_conversation_id ~ '^[a-f0-9]{64}$'),
+  -- Nullable so an expired receipt can be redacted down to a non-sensitive
+  -- tombstone (see support_investigation_receipts_message_kind_check and
+  -- purgeExpiredReceipts): these fields are always populated on insert.
+  provider_conversation_id text
+    CHECK (provider_conversation_id IS NULL OR provider_conversation_id ~ '^[a-f0-9]{64}$'),
   provider_message_id text
     CHECK (provider_message_id IS NULL OR provider_message_id ~ '^[a-f0-9]{64}$'),
-  requested_by text NOT NULL CHECK (length(requested_by) BETWEEN 1 AND 200),
-  trace_id text NOT NULL CHECK (length(trace_id) BETWEEN 1 AND 200),
+  requested_by text CHECK (requested_by IS NULL OR length(requested_by) BETWEEN 1 AND 200),
+  trace_id text CHECK (trace_id IS NULL OR length(trace_id) BETWEEN 1 AND 200),
   occurred_at timestamptz,
   provider_updated_at timestamptz,
   content_state text NOT NULL CHECK (
@@ -44,8 +47,17 @@ CREATE TABLE support_investigation_receipts (
     FOREIGN KEY (application_id, evidence_id)
     REFERENCES evidence_records(application_id, id) ON DELETE RESTRICT,
   CONSTRAINT support_investigation_receipts_message_kind_check CHECK (
-    (investigation_kind = 'message' AND provider_message_id IS NOT NULL)
+    expired_at IS NOT NULL
+    OR (investigation_kind = 'message' AND provider_message_id IS NOT NULL)
     OR (investigation_kind = 'conversation' AND provider_message_id IS NULL)
+  ),
+  CONSTRAINT support_investigation_receipts_expiry_redaction_check CHECK (
+    expired_at IS NULL
+    OR (
+      requested_by IS NULL AND trace_id IS NULL
+      AND provider_conversation_id IS NULL AND provider_message_id IS NULL
+      AND evidence_id IS NULL AND reason_code IS NULL
+    )
   ),
   CONSTRAINT support_investigation_receipts_retention_check CHECK (
     retention_deadline > requested_at
