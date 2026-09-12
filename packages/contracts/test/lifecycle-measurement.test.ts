@@ -79,6 +79,10 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     adapterRevision: "statsig@2026.09.12",
     providerSnapshotId: "b".repeat(64),
     sourceSha256: "c".repeat(64),
+    // The digest the normalized readout carries. The contracts layer only
+    // bounds its shape; binding it to the readout is the evaluator's job, so
+    // the tests here use a fixed digest and the core suite recomputes one.
+    resultSha256: "e".repeat(64),
     observedAt: "2026-09-12T00:00:00.000Z",
     status: "complete",
     planKey: "onboarding-holdout",
@@ -214,6 +218,15 @@ describe("lifecycle measurement plan", () => {
       providerResult({ calculationVersion: "1.2.3+5551234567" }),
       providerResult({ calculationVersion: "1.2.3+2026023101" }),
       providerResult({ calculationVersion: "1.2.3+2026130101" }),
+      // A build suffix is where a provider composes a version from whatever it
+      // has to hand, so the suffix is graded the way a key is: a grouped number
+      // written into it is a telephone number, a handle that opens with a
+      // subject namespace is a recipient, and a mixed hex run is the opaque
+      // token an account or device id is. Matching the version shape does not
+      // make any of them a build identifier.
+      providerResult({ calculationVersion: "1.2.3+555.123.4567" }),
+      providerResult({ calculationVersion: "1.2.3+customer-alice" }),
+      providerResult({ calculationVersion: "1.2.3-9f2b7c1d4e5a6b7" }),
       providerResult({
         significance: {
           method: "user:123",
@@ -452,9 +465,9 @@ describe("lifecycle measurement plan", () => {
         ).success,
       ).toBe(true);
     }
-    // A metric key joins its words with underscores, which is not how a handle
-    // is written, so a catalogued metric that begins with one of those words is
-    // not a reference.
+    // A metric key joins its words with underscores and carries more than one
+    // of them, which is not how a handle is written, so a catalogued metric
+    // that begins with one of those words is not a reference.
     for (const metricKey of [
       "customer_voice_followup",
       "account_activation_rate",
@@ -468,6 +481,66 @@ describe("lifecycle measurement plan", () => {
         LifecycleMeasurementIdentifierSchema.safeParse(metricKey).success,
       ).toBe(true);
     }
+  });
+
+  it("rejects a handle in every field a namespace can open", () => {
+    // The subject pattern is the fail-closed edge for the fields no catalogue
+    // resolves, so it has to hold wherever a key, a metric name, or a provider
+    // identity is written: one namespace and one handle is a recipient whoever
+    // the provider is, and joining it with a dot, dash, colon, or underscore
+    // does not change what it names.
+    for (const handle of [
+      "customer_alice",
+      "member-alice",
+      "account.alice",
+      "user:alice",
+      "profile_9f2b",
+    ]) {
+      expect(
+        LifecycleMeasurementIdentifierSchema.safeParse(handle).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ planKey: handle }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ journeyKey: handle }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({
+            primaryMetric: { metricKey: handle, direction: "increase" },
+          }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(
+          snapshot({ provider: handle }),
+        ).success,
+      ).toBe(false);
+    }
+    // A provider is only as safe as the revision it is written with, so the
+    // pair is refused even when the revision is shaped like a real one: the
+    // revision names the adapter for that same provider.
+    expect(
+      LifecycleMeasurementSnapshotSchema.safeParse(
+        snapshot({
+          provider: "customer-alice",
+          adapterRevision: "customer-alice@2026.09.12",
+        }),
+      ).success,
+    ).toBe(false);
+    expect(
+      LifecycleMeasurementSnapshotSchema.safeParse(
+        snapshot({
+          provider: "member_alice",
+          adapterRevision: "member_alice@2026.09.12",
+        }),
+      ).success,
+    ).toBe(false);
   });
 
   it("rejects a metric key that no catalogued metric could have", () => {

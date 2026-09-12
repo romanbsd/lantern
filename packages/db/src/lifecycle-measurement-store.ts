@@ -660,6 +660,11 @@ export async function recordPlanRevisionWithSql(
   }
 
   const id = input.id ?? randomUUID();
+  // Two requests carrying one key but different plan keys take different
+  // plan-key locks, so neither serialises the other and both reach this insert.
+  // The request-key unique index is what decides, and the loser has to read the
+  // row that won rather than surface a raw unique violation: the caller is
+  // owed the typed conflict, not a generic 500.
   const inserted = await sql<PlanRow[]>`
     INSERT INTO lifecycle_measurement_plans (
       application_id, id, connection_id, plan_key, revision, journey_key,
@@ -672,10 +677,49 @@ export async function recordPlanRevisionWithSql(
       ${LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION}, ${input.requestId},
       ${input.planSha256}, ${input.createdBy}
     )
+    ON CONFLICT DO NOTHING
     RETURNING ${sql.unsafe(PLAN_COLUMNS)}
   `;
   const row = inserted[0];
   if (!row) {
+    const recordedAfterInsert = await readMeasurementRequest(
+      sql,
+      input.applicationId,
+      input.requestId,
+    );
+    if (recordedAfterInsert) {
+      assertSameRequest(
+        recordedAfterInsert.requestSha256,
+        input.planSha256,
+        input.requestId,
+      );
+      const target = await loadPlanRevisionByIdWithSql(
+        sql,
+        input.applicationId,
+        recordedAfterInsert.targetId,
+      );
+      if (target) return { revision: target, replayed: true };
+    }
+    const revisionTaken = await loadPlanRevisionWithSql(
+      sql,
+      input.applicationId,
+      plan.planKey,
+      plan.revision,
+    );
+    if (revisionTaken) {
+      assertSameRequest(
+        revisionTaken.planSha256,
+        input.planSha256,
+        input.requestId,
+      );
+      await bindMeasurementRequest(sql, {
+        applicationId: input.applicationId,
+        requestId: input.requestId,
+        targetId: revisionTaken.id,
+        requestSha256: input.planSha256,
+      });
+      return { revision: revisionTaken, replayed: true };
+    }
     throw new LifecycleMeasurementPlanConflictError(
       "Lifecycle measurement plan conflicted without a resolvable existing row",
     );
@@ -831,6 +875,8 @@ export async function admitEvaluatedMeasurementWithSql(
       source: source.source,
       observedAt: source.observedAt,
       contentSha256: source.contentSha256,
+      authorKind: source.createdBy.kind,
+      content: source.content,
       providerProvenance,
     });
   }

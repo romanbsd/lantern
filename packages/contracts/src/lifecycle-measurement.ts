@@ -22,9 +22,9 @@ export const lifecycleMeasurementScope = "lifecycle.measurement.write";
 export const LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE =
   "lifecycle:measurement_result";
 export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.3.0";
-export const LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION = "1.3.0";
-export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.3.0";
-export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.3.0";
+export const LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION = "1.4.0";
+export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.4.0";
+export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.4.0";
 
 /**
  * Revision of the adapter that normalizes one provider's experiment or
@@ -39,11 +39,16 @@ export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.3.0";
  *
  * What this does not do, stated rather than implied: no provider export reader
  * exists in this repository, so nothing here parses the payload a result cites.
- * The numbers a normalized result carries are attested by this revision and by
- * the provider observation the result names, not recomputed from the export.
- * Until a reader exists, a result is a claim by the pinned adapter rather than
- * an independent reconciliation, and a caller citing a genuine observation can
- * still submit numbers that observation does not contain.
+ * What the domain enforces instead is that the readout is not free-floating:
+ * the aggregate declares the digest of the normalized readout it is
+ * (`resultSha256`), and a provider observation from the plan connection's
+ * provider has to attest that digest, made after the conversion window it
+ * reports on closed. A caller can therefore no longer cite a genuine
+ * observation and submit numbers that observation never contained — the
+ * numbers themselves have to be the content of a provider-authored record. The
+ * remaining gap is stated rather than implied: nothing reconciles that record
+ * against the export Lantern's own adapter would have normalized, so an
+ * independent reconciliation still requires the reader that does not exist yet.
  */
 export const LIFECYCLE_MEASUREMENT_ADAPTER_REVISION = "2026.09.12";
 
@@ -82,17 +87,25 @@ const LifecycleMeasurementHexTokenPattern = /^(?=.*\d)[0-9a-f]{12,}$/i;
  * A key that names a recipient rather than a catalogued thing: a namespace that
  * identifies people — `user`, `account`, `customer`, `recipient`, … — followed
  * by the handle it identifies, written the way a handle is. `customer-alice`,
- * `account.alice`, and `user:alice` are durable recipient data once a plan is
- * stored, and the shape cannot tell `account-alice` from a plausible metric
- * called `account-activation`, so an ambiguous key is refused rather than
- * stored: name the key after the journey or metric it measures instead.
- * `_` is not a handle separator here — a catalogued key in this domain joins
- * its words with it (`customer_voice_followup`, `account_activation_rate`) — so
- * a key that merely contains those words is not a reference, and neither is one
- * that does not begin with the namespace.
+ * `account.alice`, `user:alice`, and `customer_alice` are durable recipient
+ * data once a plan is stored, and the shape cannot tell `account-alice` from a
+ * plausible metric called `account-activation`, so an ambiguous key is refused
+ * rather than stored: name the key after the journey or metric it measures
+ * instead.
+ *
+ * A key that merely contains one of these words is not a reference, and neither
+ * is one that does not open with the namespace. The handle has to be one word:
+ * a namespace followed by a single token — `customer_alice` — is a reference,
+ * while the underscore-joined words a metric is named with — the
+ * `customer_voice_followup` a catalogue declares — are not. Metric and
+ * guardrail keys are additionally resolved against the journey revision's
+ * declared measurement — the catalogue, not this pattern, is what makes
+ * `profile_completion_rate` a legitimate key and `profile_alice` not — so the
+ * pattern is the fail-closed edge for the keys no catalogue resolves: plan
+ * keys, journey keys, and the provider identity a snapshot claims.
  */
 const LifecycleMeasurementSubjectReferencePattern =
-  /^(?:user|usr|acct|account|device|subscriber|profile|recipient|customer|contact)[-.:][0-9a-z]/i;
+  /^(?:user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[-._:][0-9a-z]+$/i;
 
 export const LifecycleMeasurementIdentifierSchema = z
   .string()
@@ -158,6 +171,22 @@ function isCalendarDate(
   );
 }
 
+/**
+ * Whether a run of digits is a build stamp rather than an echoed reference.
+ * Shared by the whole-value check and the suffix check so a short stamp such as
+ * `20260912` is judged the same way in both: a version suffix carries a stamp
+ * whether the provider wrote eight digits or ten, and the date is what makes it
+ * a stamp rather than a telephone number.
+ */
+function isBuildStamp(run: string): boolean {
+  if (!LifecycleMeasurementBuildStampPattern.test(run)) return false;
+  return isCalendarDate(
+    Number(run.slice(0, 4)),
+    Number(run.slice(4, 6)),
+    Number(run.slice(6, 8)),
+  );
+}
+
 /** Digits a version carries before any build or pre-release suffix. */
 function versionCoreDigits(value: string): number {
   const [core = value] = value.split(/[+-]/, 1);
@@ -181,6 +210,35 @@ function isDateShapedVersionCore(value: string): boolean {
   );
 }
 
+/** The build or pre-release suffix a version carries, if any. */
+function versionSuffix(value: string): string | null {
+  const match = /[-+]([0-9A-Za-z][0-9A-Za-z.-]*)$/.exec(value);
+  return match?.[1] ?? null;
+}
+
+/**
+ * Whether a version suffix is a recipient reference rather than a build
+ * identifier. A suffix is the part of a version a provider composes from
+ * whatever it has to hand — a build counter, a commit, a group id — so it is
+ * graded component by component the way an identifier is: a grouped telephone
+ * or account number (`555.123.4567`), a handle that opens with a subject
+ * namespace (`customer-alice`), an opaque mixed hex token
+ * (`9f2b7c1d4e5a6b7`), or a bare digit run too long to be a counter is a
+ * reference someone can be identified by once the version is persisted, and
+ * the shape of a version does not make it safe.
+ */
+function isReferenceVersionSuffix(suffix: string): boolean {
+  if (LifecycleMeasurementIdentifierNumberPattern.test(suffix)) return true;
+  if (LifecycleMeasurementSubjectReferencePattern.test(suffix)) return true;
+  return suffix.split(/[.-]/).some((component) => {
+    if (component.length === 0) return true;
+    if (LifecycleMeasurementHexTokenPattern.test(component)) return true;
+    // A run this long is a number the provider echoed, not a counter — unless
+    // it is a build stamp, which a version suffix may carry at any length.
+    return /^\d{7,9}$/.test(component) && !isBuildStamp(component);
+  });
+}
+
 /**
  * Provider calculation version. Version-shaped rather than free text: an
  * optional `v`, a sequence of dotted number segments each bounded to a length
@@ -193,10 +251,12 @@ function isDateShapedVersionCore(value: string): boolean {
  * version is written with a few short groups, and `1234.567.8901` is what that
  * many digits look like without a date to explain them. A suffix may carry a
  * ten-digit build stamp, but only a real one: `1.2.3+2026091201` is a version,
- * while `1.2.3+2026023101` and `1.2.3+5551234567` are not. The durable fix is
- * to resolve the version against an adapter-owned catalogue and keep the raw
- * provider string out of the domain, which no catalogue in this repository
- * provides yet.
+ * while `1.2.3+2026023101` and `1.2.3+5551234567` are not; and a suffix that
+ * is a reference rather than a build identifier — `1.2.3+555.123.4567`,
+ * `1.2.3+customer-alice`, `1.2.3-9f2b7c1d4e5a6b7` — is refused whatever its
+ * digits say. The durable fix is to resolve the version against an
+ * adapter-owned catalogue and keep the raw provider string out of the domain,
+ * which no catalogue in this repository provides yet.
  */
 export const LifecycleMeasurementVersionSchema = z
   .string()
@@ -205,17 +265,17 @@ export const LifecycleMeasurementVersionSchema = z
     /^v?[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}(?:[-+][0-9A-Za-z][0-9A-Za-z.-]{0,15})?$/,
   )
   .refine(
-    (value) =>
-      !LifecycleMeasurementIdentifierNumberPattern.test(value) &&
-      (versionCoreDigits(value) < 10 || isDateShapedVersionCore(value)) &&
-      [...value.matchAll(/\d{10,}/g)].every(([run]) => {
-        if (!LifecycleMeasurementBuildStampPattern.test(run)) return false;
-        return isCalendarDate(
-          Number(run.slice(0, 4)),
-          Number(run.slice(4, 6)),
-          Number(run.slice(6, 8)),
-        );
-      }),
+    (value) => {
+      if (LifecycleMeasurementIdentifierNumberPattern.test(value)) return false;
+      if (versionCoreDigits(value) >= 10 && !isDateShapedVersionCore(value)) {
+        return false;
+      }
+      const suffix = versionSuffix(value);
+      if (suffix !== null && isReferenceVersionSuffix(suffix)) return false;
+      return [...value.matchAll(/\d{10,}/g)].every(([run]) =>
+        isBuildStamp(run),
+      );
+    },
     {
       message:
         "a calculation version must not be shaped like a telephone, account, or subject number",
@@ -251,7 +311,26 @@ export const LifecycleMeasurementKeySchema = LifecycleJourneyKeySchema.refine(
   },
 );
 
-export const LifecycleMeasurementProviderSchema = IntegrationProviderSchema;
+/**
+ * Provider identity a snapshot claims. The shared integration shape bounds the
+ * characters but accepts any lowercase name, so the same hygiene a key gets is
+ * applied here: a provider named `customer-alice` would be persisted with the
+ * snapshot, its calculated adapter revision, and its whole evidence trail, and
+ * nothing else in this domain would notice. The evaluator additionally
+ * requires the plan's connection to name this provider, so the value is graded
+ * against state the caller cannot choose.
+ */
+export const LifecycleMeasurementProviderSchema =
+  IntegrationProviderSchema.refine(
+    (value) =>
+      !LifecycleMeasurementSubjectReferencePattern.test(value) &&
+      !/\d{7}/.test(value) &&
+      !LifecycleMeasurementHexTokenPattern.test(value),
+    {
+      message:
+        "provider must be a provider name, not a recipient reference or an opaque token",
+    },
+  );
 
 export const LifecycleMeasurementAssignedUnitSchema = z.enum([
   "account",
@@ -649,19 +728,30 @@ export const LifecycleMeasurementSnapshotSchema = z
      *
      * Known limitations, stated rather than implied: the digest binds a result
      * to a payload those records attest, not to the population, unit, or
-     * account the payload covers, and the aggregate numbers the result carries
-     * are attested by the pinned adapter revision rather than recomputed from
-     * the payload. Lantern does not parse provider export schemas, so a
-     * provider payload for another population cannot be told apart from the one
-     * the plan names, and a caller who cites a genuine provider observation can
-     * still submit numbers that observation does not contain; what is enforced
-     * is that the plan's population digest is the journey revision's own
-     * recorded audience selection, that some provider observation from the
-     * connection's provider vouches for the payload the result names, and that
-     * a catalogued adapter revision the connection is pinned to produced the
-     * normalized result.
+     * account the payload covers. Lantern does not parse provider export
+     * schemas, so a provider payload for another population cannot be told
+     * apart from the one the plan names; what is enforced is that the plan's
+     * population digest is the journey revision's own recorded audience
+     * selection, that some provider observation from the connection's provider
+     * vouches for the payload the result names, and that a catalogued adapter
+     * revision the connection is pinned to produced the normalized result.
      */
     sourceSha256: Sha256Schema,
+    /**
+     * Canonical digest of the normalized readout this aggregate claims: the
+     * numbers, bounds, and provider metadata below, digested without the
+     * citations that vouch for them. It is graded, not trusted — it has to be
+     * the digest of the readout the snapshot itself carries, and a cited
+     * provider-authored `LifecycleMeasurementReadoutAttestation` record has to
+     * bind this digest to the connection's provider, connection, adapter
+     * revision, and export digest whose own digest that provider attests.
+     * Without this a caller could cite a genuine provider observation and
+     * submit numbers that observation never contained, which the payload digest
+     * alone cannot detect: a payload digest says which export was read, not
+     * what was normalized out of it.
+     * `lifecycleMeasurementReadoutSha256` computes it.
+     */
+    resultSha256: Sha256Schema,
     observedAt: IsoDateTimeSchema,
     status: LifecycleMeasurementSnapshotStatusSchema,
     planKey: LifecycleMeasurementKeySchema,
@@ -751,6 +841,43 @@ export const LifecycleMeasurementSnapshotSchema = z
   });
 export type LifecycleMeasurementSnapshot = z.infer<
   typeof LifecycleMeasurementSnapshotSchema
+>;
+
+/** Content kind of a structured normalized-readout attestation record. */
+export const LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND =
+  "lifecycle.measurement.readout_attestation";
+
+/**
+ * What a provider observation attests about one normalized readout: not that
+ * some export existed, but which provider, connection, adapter revision, export
+ * digest, and normalized-readout digest were observed together. The evaluator
+ * requires one cited record carrying exactly this content, authored by a
+ * service or an agent rather than an operator, and the provider has to attest
+ * that record's own digest — so the aggregate's numbers rest on a record the
+ * provider vouched for rather than on the caller's declaration about its own
+ * result. It binds the connection and adapter revision as values rather than
+ * relying on the surrounding snapshot fields agreeing by luck.
+ *
+ * The residual is stated rather than implied: this content is written through
+ * the generic evidence path, because the pinned adapter reader that would
+ * produce it does not exist in this repository yet. The domain therefore
+ * enforces that a readout is attested, not that the attestation came from a
+ * process Lantern ran.
+ */
+export const LifecycleMeasurementReadoutAttestationSchema = z
+  .object({
+    kind: z.literal(LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND),
+    provider: LifecycleMeasurementProviderSchema,
+    connectionId: IntegrationConnectionIdSchema,
+    adapterRevision: LifecycleMeasurementAdapterRevisionSchema,
+    /** Digest of the provider export the readout was normalized out of. */
+    sourceSha256: Sha256Schema,
+    /** Digest the normalized readout itself carries as `resultSha256`. */
+    resultSha256: Sha256Schema,
+  })
+  .strict();
+export type LifecycleMeasurementReadoutAttestation = z.infer<
+  typeof LifecycleMeasurementReadoutAttestationSchema
 >;
 
 export const LifecycleMeasurementIssueSchema = z

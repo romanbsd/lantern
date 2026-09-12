@@ -42,6 +42,7 @@
       "adapterRevision": "statsig@2026.09.12",
       "providerSnapshotId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "sourceSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "resultSha256": "RESULT_SHA256",
       "observedAt": "2026-09-12T00:00:00.000Z",
       "status": "complete",
       "planKey": "onboarding-holdout",
@@ -94,7 +95,10 @@
         ],
         "stopRuleSatisfied": true
       },
-      "sourceEvidenceIds": ["0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77"],
+      "sourceEvidenceIds": [
+        "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+        "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34"
+      ],
       "eligiblePopulationSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "assignedUnit": "account"
     },
@@ -128,11 +132,34 @@
           "source": "integration:statsig:provider_export",
           "observedAt": "2026-09-11T06:00:00.000Z",
           "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "authorKind": "service",
           "providerProvenance": [
             {
               "source": "statsig",
               "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
               "observedAt": "2026-09-11T06:00:00.000Z"
+            }
+          ]
+        },
+        {
+          "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+          "source": "integration:statsig:normalized_readout",
+          "observedAt": "2026-09-11T11:00:00.000Z",
+          "contentSha256": "ATTESTATION_SHA256",
+          "authorKind": "service",
+          "content": {
+            "kind": "lifecycle.measurement.readout_attestation",
+            "provider": "statsig",
+            "connectionId": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
+            "adapterRevision": "statsig@2026.09.12",
+            "sourceSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "resultSha256": "RESULT_SHA256"
+          },
+          "providerProvenance": [
+            {
+              "source": "statsig",
+              "contentSha256": "ATTESTATION_SHA256",
+              "observedAt": "2026-09-11T11:00:00.000Z"
             }
           ]
         }
@@ -466,6 +493,17 @@
                   "observedAt": "2026-09-10T00:00:00.000Z"
                 }
               ]
+            },
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "observedAt": "2026-09-10T00:00:00.000Z",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "ATTESTATION_SHA256",
+                  "observedAt": "2026-09-10T00:00:00.000Z"
+                }
+              ]
             }
           ]
         }
@@ -566,7 +604,20 @@
           }
         },
         "evaluation": {
-          "evaluatedAt": "2026-09-11T06:00:00.000Z"
+          "evaluatedAt": "2026-09-11T06:00:00.000Z",
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "ATTESTATION_SHA256",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
         }
       },
       "expected": {
@@ -701,6 +752,7 @@
         "snapshot": {
           "sourceEvidenceIds": [
             "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+            "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
             "7c9d4a2b-5e6f-4a1b-8c2d-9e0f1a2b3c4d"
           ]
         }
@@ -893,7 +945,8 @@
         "allowedUses": [],
         "issueCodes": [
           "connection.mismatch",
-          "experiment.inconclusive_at_stop_rule"
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
         ]
       }
     },
@@ -928,6 +981,7 @@
         "issueCodes": [
           "connection.provider_mismatch",
           "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled",
           "source.attestation_not_provider"
         ]
       }
@@ -2036,6 +2090,7 @@
         "snapshot": {
           "sourceEvidenceIds": [
             "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+            "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
             "7c9d4a2b-5e6f-4a1b-8c2d-9e0f1a2b3c4d"
           ]
         },
@@ -2457,6 +2512,221 @@
         "issueCodes": [
           "experiment.inconclusive_at_stop_rule",
           "guardrail.missing"
+        ]
+      }
+    },
+    {
+      "name": "a readout attested by an operator-authored record is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "authorKind": "human"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout attestation that declares another connection is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "content": {
+                "kind": "lifecycle.measurement.readout_attestation",
+                "provider": "statsig",
+                "connectionId": "11111111-2222-4333-8444-555555555555",
+                "adapterRevision": "statsig@2026.09.12",
+                "sourceSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "resultSha256": "RESULT_SHA256"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout attestation that declares another adapter revision is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "content": {
+                "kind": "lifecycle.measurement.readout_attestation",
+                "provider": "statsig",
+                "connectionId": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
+                "adapterRevision": "statsig@2026.09.10",
+                "sourceSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "resultSha256": "RESULT_SHA256"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout attestation that declares another export digest is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "content": {
+                "kind": "lifecycle.measurement.readout_attestation",
+                "provider": "statsig",
+                "connectionId": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
+                "adapterRevision": "statsig@2026.09.12",
+                "sourceSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "resultSha256": "RESULT_SHA256"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout attestation whose declared content digest is not its own is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "contentSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout whose declared digest is not the readout it carries is refused",
+      "patch": {
+        "snapshot": {
+          "resultSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout the citation set does not attest is refused",
+      "patch": {
+        "snapshot": {
+          "sourceEvidenceIds": ["0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77"]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout attestation the provider does not attest is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "providerProvenance": []
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout attestation drawn after the result it reports on is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "ATTESTATION_SHA256",
+                  "observedAt": "2026-09-12T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
         ]
       }
     }
