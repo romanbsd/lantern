@@ -13,10 +13,13 @@ import {
   supportInvestigationEvidenceSource,
   supportInvestigationReceiptRetentionDays,
   type SupportContentState,
+  type SupportInvestigationConversationEvidenceContent,
   type SupportInvestigationConversationView,
+  type SupportInvestigationEvidenceContent,
   type SupportInvestigationMessageView,
 } from "@lantern/contracts";
 import type { Sql } from "postgres";
+import { IdempotencyConflictError } from "./budget-store.js";
 import { canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
 import { recordEvidenceInTransaction } from "./evidence-store.js";
@@ -63,6 +66,12 @@ export type ConversationInvestigationInput = {
   actorId: string;
   traceId: string;
   requestedAt: string;
+  idempotencyKey: string;
+  // The raw path parameter, not snapshot.providerConversationId (the hashed
+  // provider reference): the idempotency digest must match what
+  // findConversationReceipt computes before any upstream call is made, so it
+  // is keyed on the same value available pre-fetch.
+  externalConversationId: string;
   snapshot: {
     providerConversationId: string;
     status: "open" | "resolved" | "pending" | "snoozed" | null;
@@ -83,6 +92,11 @@ export type MessageInvestigationInput = {
   actorId: string;
   traceId: string;
   requestedAt: string;
+  idempotencyKey: string;
+  // Raw path parameters; see the equivalent comment on
+  // ConversationInvestigationInput.
+  externalConversationId: string;
+  externalMessageId: string;
   snapshot: {
     providerConversationId: string;
     providerMessageId: string;
@@ -117,6 +131,23 @@ export interface SupportInvestigationStore {
     applicationId: string,
     endpointId: string,
   ): Promise<ResolvedInvestigationEndpoint | null>;
+  // Called before contacting the upstream provider, so a retry of a
+  // previously-completed request never re-hits Chatwoot or appends a
+  // duplicate evidence/receipt row. Returns null when the key has not been
+  // used against this endpoint before (the caller should proceed with the
+  // read); throws IdempotencyConflictError when the key was already used for
+  // a different conversation/message.
+  findConversationReceipt(
+    endpoint: ResolvedInvestigationEndpoint,
+    externalConversationId: string,
+    idempotencyKey: string,
+  ): Promise<SupportInvestigationConversationView | null>;
+  findMessageReceipt(
+    endpoint: ResolvedInvestigationEndpoint,
+    externalConversationId: string,
+    externalMessageId: string,
+    idempotencyKey: string,
+  ): Promise<SupportInvestigationMessageView | null>;
   recordConversationRead(
     input: ConversationInvestigationInput,
   ): Promise<SupportInvestigationConversationView>;
@@ -175,23 +206,146 @@ export class PostgresSupportInvestigationStore implements SupportInvestigationSt
     return row ? mapResolvedEndpoint(row) : null;
   }
 
+  async findConversationReceipt(
+    endpoint: ResolvedInvestigationEndpoint,
+    externalConversationId: string,
+    idempotencyKey: string,
+  ): Promise<SupportInvestigationConversationView | null> {
+    const requestSha256 = conversationRequestSha256(
+      endpoint,
+      externalConversationId,
+    );
+    return this.sql.begin(async (rawTransaction) => {
+      const transaction = rawTransaction as unknown as Sql;
+      await requireAuthorizedEndpoint(transaction, endpoint);
+      const rows = await transaction<
+        Array<{ evidence_id: string; request_sha256: string; content: unknown }>
+      >`
+        SELECT receipt.evidence_id, receipt.request_sha256, evidence.content
+          FROM support_investigation_receipts receipt
+          JOIN evidence_records evidence
+            ON evidence.application_id = receipt.application_id
+           AND evidence.id = receipt.evidence_id
+         WHERE receipt.application_id = ${endpoint.applicationId}
+           AND receipt.endpoint_id = ${endpoint.id}
+           AND receipt.investigation_kind = 'conversation'
+           AND receipt.idempotency_key = ${idempotencyKey}
+           AND receipt.expired_at IS NULL
+      `;
+      const row = rows[0];
+      if (!row) return null;
+      if (row.request_sha256 !== requestSha256)
+        throw new IdempotencyConflictError(
+          "The idempotency key was already used for a different support investigation read",
+        );
+      const content =
+        SupportInvestigationConversationEvidenceContentSchema.parse(
+          row.content,
+        );
+      return conversationViewFromContent(content, endpoint.id, row.evidence_id);
+    });
+  }
+
+  async findMessageReceipt(
+    endpoint: ResolvedInvestigationEndpoint,
+    externalConversationId: string,
+    externalMessageId: string,
+    idempotencyKey: string,
+  ): Promise<SupportInvestigationMessageView | null> {
+    const requestSha256 = messageRequestSha256(
+      endpoint,
+      externalConversationId,
+      externalMessageId,
+    );
+    return this.sql.begin(async (rawTransaction) => {
+      const transaction = rawTransaction as unknown as Sql;
+      await requireAuthorizedEndpoint(transaction, endpoint);
+      const rows = await transaction<
+        Array<{ evidence_id: string; request_sha256: string; content: unknown }>
+      >`
+        SELECT receipt.evidence_id, receipt.request_sha256, evidence.content
+          FROM support_investigation_receipts receipt
+          JOIN evidence_records evidence
+            ON evidence.application_id = receipt.application_id
+           AND evidence.id = receipt.evidence_id
+         WHERE receipt.application_id = ${endpoint.applicationId}
+           AND receipt.endpoint_id = ${endpoint.id}
+           AND receipt.investigation_kind = 'message'
+           AND receipt.idempotency_key = ${idempotencyKey}
+           AND receipt.expired_at IS NULL
+      `;
+      const row = rows[0];
+      if (!row) return null;
+      if (row.request_sha256 !== requestSha256)
+        throw new IdempotencyConflictError(
+          "The idempotency key was already used for a different support investigation read",
+        );
+      const content = SupportInvestigationEvidenceContentSchema.parse(
+        row.content,
+      );
+      // Recomputed fresh rather than replayed from the original insert: the
+      // cited evidence may since have been superseded by a newer read between
+      // the original request and this retry, and a replay should report
+      // whether its citation is still authoritative right now, not a stale
+      // snapshot of "current" from the first attempt.
+      const state = await transaction<Array<{ evidence_id: string }>>`
+        SELECT evidence_id
+          FROM support_investigation_message_state
+         WHERE application_id = ${endpoint.applicationId}
+           AND provider = ${endpoint.provider}
+           AND external_account_id = ${endpoint.externalAccountId}
+           AND provider_message_id = ${content.providerMessageId}
+      `;
+      const current = state[0]?.evidence_id === row.evidence_id;
+      return messageViewFromContent(
+        content,
+        endpoint.id,
+        row.evidence_id,
+        current,
+      );
+    });
+  }
+
   async recordConversationRead(
     input: ConversationInvestigationInput,
   ): Promise<SupportInvestigationConversationView> {
-    return this.sql.begin((rawTransaction) =>
-      recordConversationReadInTransaction(
-        rawTransaction as unknown as Sql,
-        input,
-      ),
-    );
+    try {
+      return await this.sql.begin((rawTransaction) =>
+        recordConversationReadInTransaction(
+          rawTransaction as unknown as Sql,
+          input,
+        ),
+      );
+    } catch (error) {
+      if (!isSupportInvestigationIdempotencyConflict(error)) throw error;
+      const replay = await this.findConversationReceipt(
+        input.endpoint,
+        input.externalConversationId,
+        input.idempotencyKey,
+      );
+      if (!replay) throw error;
+      return replay;
+    }
   }
 
   async recordMessageRead(
     input: MessageInvestigationInput,
   ): Promise<SupportInvestigationMessageView> {
-    return this.sql.begin((rawTransaction) =>
-      recordMessageReadInTransaction(rawTransaction as unknown as Sql, input),
-    );
+    try {
+      return await this.sql.begin((rawTransaction) =>
+        recordMessageReadInTransaction(rawTransaction as unknown as Sql, input),
+      );
+    } catch (error) {
+      if (!isSupportInvestigationIdempotencyConflict(error)) throw error;
+      const replay = await this.findMessageReceipt(
+        input.endpoint,
+        input.externalConversationId,
+        input.externalMessageId,
+        input.idempotencyKey,
+      );
+      if (!replay) throw error;
+      return replay;
+    }
   }
 
   async purgeExpiredReceipts(): Promise<number> {
@@ -209,7 +363,9 @@ export class PostgresSupportInvestigationStore implements SupportInvestigationSt
                provider_conversation_id = NULL,
                provider_message_id = NULL,
                evidence_id = NULL,
-               reason_code = NULL
+               reason_code = NULL,
+               idempotency_key = NULL,
+               request_sha256 = NULL
          WHERE expired_at IS NULL
            AND retention_deadline < clock_timestamp()
         RETURNING 1
@@ -291,6 +447,94 @@ function retentionDeadline(requestedAt: string): string {
   ).toISOString();
 }
 
+// Identifies "the same logical read" for idempotency purposes: only the
+// path-derived identity, never the upstream response or a per-attempt
+// traceId, so a retry of the exact same request always digests identically.
+function conversationRequestSha256(
+  endpoint: ResolvedInvestigationEndpoint,
+  externalConversationId: string,
+): string {
+  return canonicalSha256({
+    applicationId: endpoint.applicationId,
+    connectionId: endpoint.connectionId,
+    endpointId: endpoint.id,
+    externalConversationId,
+  });
+}
+
+function messageRequestSha256(
+  endpoint: ResolvedInvestigationEndpoint,
+  externalConversationId: string,
+  externalMessageId: string,
+): string {
+  return canonicalSha256({
+    applicationId: endpoint.applicationId,
+    connectionId: endpoint.connectionId,
+    endpointId: endpoint.id,
+    externalConversationId,
+    externalMessageId,
+  });
+}
+
+function isSupportInvestigationIdempotencyConflict(
+  error: unknown,
+): error is { code: string; constraint_name: string } {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "23505" &&
+    "constraint_name" in error &&
+    error.constraint_name ===
+      "support_investigation_receipts_idempotency_unique"
+  );
+}
+
+function conversationViewFromContent(
+  content: SupportInvestigationConversationEvidenceContent,
+  endpointId: string,
+  citedEvidenceId: string,
+): SupportInvestigationConversationView {
+  return {
+    provider: chatwootProvider,
+    endpointId:
+      endpointId as SupportInvestigationConversationView["endpointId"],
+    providerConversationId: content.providerConversationId,
+    status: content.status,
+    priority: content.priority,
+    labels: content.labels,
+    createdAt: content.createdAt,
+    updatedAt: content.updatedAt,
+    embeddedMessageCount: content.embeddedMessageCount,
+    citedEvidenceId,
+  };
+}
+
+function messageViewFromContent(
+  content: SupportInvestigationEvidenceContent,
+  endpointId: string,
+  citedEvidenceId: string,
+  current: boolean,
+): SupportInvestigationMessageView {
+  return {
+    provider: chatwootProvider,
+    endpointId: endpointId as SupportInvestigationMessageView["endpointId"],
+    providerConversationId: content.providerConversationId,
+    providerMessageId: content.providerMessageId,
+    direction: content.direction,
+    isPrivate: content.isPrivate,
+    occurredAt: content.occurredAt,
+    providerUpdatedAt: content.providerUpdatedAt,
+    contentState: content.contentState,
+    excerpt: content.text,
+    redactions: content.redactions,
+    attachmentCount: content.attachmentCount,
+    attachmentBytes: content.attachmentBytes,
+    citedEvidenceId,
+    current,
+  };
+}
+
 async function recordConversationReadInTransaction(
   transaction: Sql,
   input: ConversationInvestigationInput,
@@ -360,7 +604,8 @@ async function recordConversationReadInTransaction(
       connection_id, provider, investigation_kind, provider_conversation_id,
       provider_message_id, requested_by, trace_id, occurred_at,
       provider_updated_at, content_state, is_correction, evidence_id,
-      reason_code, requested_at, retention_deadline
+      reason_code, requested_at, retention_deadline, idempotency_key,
+      request_sha256
     ) VALUES (
       ${endpoint.applicationId}, ${receiptId}, ${endpoint.companyId},
       ${endpoint.id}, ${endpoint.revision}, ${endpoint.connectionId},
@@ -368,7 +613,9 @@ async function recordConversationReadInTransaction(
       ${snapshot.providerConversationId}, NULL, ${input.actorId},
       ${input.traceId}, ${snapshot.createdAt},
       ${snapshot.updatedAt}, 'not_applicable', false, ${stored.id}, NULL,
-      ${input.requestedAt}, ${retentionDeadline(input.requestedAt)}
+      ${input.requestedAt}, ${retentionDeadline(input.requestedAt)},
+      ${input.idempotencyKey},
+      ${conversationRequestSha256(endpoint, input.externalConversationId)}
     )
   `;
   await insertCompanyEvent(transaction, {
@@ -643,7 +890,8 @@ async function recordMessageReadInTransaction(
       connection_id, provider, investigation_kind, provider_conversation_id,
       provider_message_id, requested_by, trace_id, occurred_at,
       provider_updated_at, content_state, is_correction, evidence_id,
-      reason_code, requested_at, retention_deadline
+      reason_code, requested_at, retention_deadline, idempotency_key,
+      request_sha256
     ) VALUES (
       ${endpoint.applicationId}, ${receiptId}, ${endpoint.companyId},
       ${endpoint.id}, ${endpoint.revision}, ${endpoint.connectionId},
@@ -651,7 +899,8 @@ async function recordMessageReadInTransaction(
       ${snapshot.providerMessageId}, ${input.actorId}, ${input.traceId},
       ${snapshot.occurredAt}, ${snapshot.providerUpdatedAt},
       ${snapshot.contentState}, ${isCorrection}, ${citedEvidenceId}, NULL,
-      ${input.requestedAt}, ${receiptRetentionDeadline}
+      ${input.requestedAt}, ${receiptRetentionDeadline}, ${input.idempotencyKey},
+      ${messageRequestSha256(endpoint, input.externalConversationId, input.externalMessageId)}
     )
   `;
   await insertCompanyEvent(transaction, {

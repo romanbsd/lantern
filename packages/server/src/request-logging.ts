@@ -44,11 +44,24 @@ function redactUnmatchedPath(path: string): string {
   return path;
 }
 
+// Express's router resets req.baseUrl to its pre-mount value once a nested
+// router's dispatch unwinds via next()/next(err) (e.g. after an async
+// handler throws, which Express 5 auto-catches into next(err)) but NOT when
+// a terminal handler ends the response without ever calling next(). So
+// `request.baseUrl + request.route.path` is only reliable on the success
+// path; on an error path it silently loses the mount prefix. Capture the
+// full templated path the instant req.route is assigned (still correct at
+// that point, before any later unwind can reset baseUrl) via the route-
+// interception below, and prefer that captured value here.
+const capturedTemplatedPaths = new WeakMap<object, string>();
+
 // Uses the matched route's parameter template (e.g. ".../:externalMessageId")
 // rather than the resolved request path, so raw path segments that carry
 // external/provider identifiers (Chatwoot conversation/message ids, etc.)
 // never reach telemetry spans or logs.
 export function templatedPath(request: Parameters<RequestHandler>[0]): string {
+  const captured = capturedTemplatedPaths.get(request);
+  if (captured) return captured;
   const routePath = (request.route as { path?: string } | undefined)?.path;
   return typeof routePath === "string"
     ? request.baseUrl + routePath
@@ -57,6 +70,21 @@ export function templatedPath(request: Parameters<RequestHandler>[0]): string {
 
 export function requestLogging(logger: LanternLogger): RequestHandler {
   return (request, response, next) => {
+    // Intercept req.route's assignment so the templated path is captured at
+    // the moment Express matches a route, before a nested router's dispatch
+    // can later reset req.baseUrl on an error unwind. See
+    // capturedTemplatedPaths above.
+    let matchedRoute: unknown;
+    Object.defineProperty(request, "route", {
+      configurable: true,
+      enumerable: true,
+      get: () => matchedRoute,
+      set: (value: { path?: string } | undefined) => {
+        matchedRoute = value;
+        if (typeof value?.path === "string")
+          capturedTemplatedPaths.set(request, request.baseUrl + value.path);
+      },
+    });
     const startedAt = process.hrtime.bigint();
     const suppliedRequestId = request.header("x-request-id");
     const requestId =

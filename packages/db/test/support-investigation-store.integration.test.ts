@@ -15,6 +15,7 @@ import {
   type MessageInvestigationInput,
   type ResolvedInvestigationEndpoint,
 } from "../src/support-investigation-store.js";
+import { IdempotencyConflictError } from "../src/budget-store.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -128,6 +129,10 @@ if (!databaseUrl) {
       actorId: "operator-1",
       traceId: randomUUID(),
       requestedAt: "2026-09-01T00:00:00.000Z",
+      // Each call represents a distinct physical request, so it gets its own
+      // idempotency key by default (rather than one shared, colliding key).
+      idempotencyKey: randomUUID(),
+      externalConversationId: "555",
       snapshot: {
         providerConversationId: providerReference("conversation", "555"),
         status: "open",
@@ -153,6 +158,11 @@ if (!databaseUrl) {
       actorId: "operator-1",
       traceId: randomUUID(),
       requestedAt: "2026-09-01T00:00:00.000Z",
+      // Each call represents a distinct physical request, so it gets its own
+      // idempotency key by default (rather than one shared, colliding key).
+      idempotencyKey: randomUUID(),
+      externalConversationId: "555",
+      externalMessageId: "90210",
       snapshot: {
         providerConversationId: providerReference("conversation", "555"),
         providerMessageId: providerReference("message", "90210"),
@@ -270,6 +280,66 @@ if (!databaseUrl) {
     expect(events).toHaveLength(1);
   });
 
+  it("replays a conversation receipt idempotently and rejects key reuse", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "2010",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    const input = {
+      ...conversationInput(endpoint),
+      idempotencyKey: "conversation-replay-key-0001",
+    };
+    const first = await store.recordConversationRead(input);
+
+    await expect(
+      store.findConversationReceipt(
+        endpoint,
+        input.externalConversationId,
+        input.idempotencyKey,
+      ),
+    ).resolves.toEqual(first);
+    await expect(
+      store.recordConversationRead({
+        ...input,
+        traceId: randomUUID(),
+        snapshot: { ...input.snapshot, status: "resolved" },
+      }),
+    ).resolves.toEqual(first);
+    await expect(
+      store.findConversationReceipt(
+        endpoint,
+        "different-conversation",
+        input.idempotencyKey,
+      ),
+    ).rejects.toBeInstanceOf(IdempotencyConflictError);
+
+    const persisted = await sql<Array<{ count: string }>>`
+      SELECT count(*) AS count
+        FROM support_investigation_receipts
+       WHERE application_id = ${sporeId}
+         AND endpoint_id = ${endpointId}
+         AND idempotency_key = ${input.idempotencyKey}`;
+    expect(persisted[0]?.count).toBe("1");
+
+    await sql`UPDATE integration_connection_endpoints
+                 SET enabled = false
+               WHERE id = ${endpointId}`;
+    await expect(
+      store.findConversationReceipt(
+        endpoint,
+        input.externalConversationId,
+        input.idempotencyKey,
+      ),
+    ).rejects.toBeInstanceOf(SupportInvestigationEndpointStateError);
+    await sql`UPDATE integration_connection_endpoints
+                 SET enabled = true
+               WHERE id = ${endpointId}`;
+  });
+
   it("rejects an investigation once the endpoint is revoked mid-request", async () => {
     const store = new PostgresSupportInvestigationStore(sql);
     const endpointId = await insertEndpoint(
@@ -330,6 +400,64 @@ if (!databaseUrl) {
          AND provider_message_id = ${providerReference("message", "90210")}`;
     expect(state).toHaveLength(1);
     expect(state[0]?.evidence_id).toBe(view.citedEvidenceId);
+  });
+
+  it("replays message evidence idempotently with current state recomputed", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3011",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    const providerMessageId = providerReference("message", "90230");
+    const input = {
+      ...messageInput(endpoint, { providerMessageId }),
+      idempotencyKey: "message-replay-key-000001",
+      externalMessageId: "90230",
+    };
+    const first = await store.recordMessageRead(input);
+    expect(first.current).toBe(true);
+
+    await expect(
+      store.findMessageReceipt(
+        endpoint,
+        input.externalConversationId,
+        input.externalMessageId,
+        input.idempotencyKey,
+      ),
+    ).resolves.toEqual(first);
+    await expect(
+      store.findMessageReceipt(
+        endpoint,
+        input.externalConversationId,
+        "different-message",
+        input.idempotencyKey,
+      ),
+    ).rejects.toBeInstanceOf(IdempotencyConflictError);
+
+    await store.recordMessageRead(
+      messageInput(endpoint, {
+        providerMessageId,
+        providerUpdatedAt: "2026-08-30T03:00:00.000Z",
+        text: "newer [redacted-email]",
+      }),
+    );
+    const replay = await store.recordMessageRead({
+      ...input,
+      traceId: randomUUID(),
+    });
+    expect(replay.citedEvidenceId).toBe(first.citedEvidenceId);
+    expect(replay.current).toBe(false);
+
+    const persisted = await sql<Array<{ count: string }>>`
+      SELECT count(*) AS count
+        FROM support_investigation_receipts
+       WHERE application_id = ${sporeId}
+         AND endpoint_id = ${endpointId}
+         AND idempotency_key = ${input.idempotencyKey}`;
+    expect(persisted[0]?.count).toBe("1");
   });
 
   it("projects a newer providerUpdatedAt read as the new current revision", async () => {

@@ -67,6 +67,47 @@ function appRejectingBeforeRouting() {
   return { app, lines };
 }
 
+function appWithNestedRouter() {
+  const lines: string[] = [];
+  const destination = new Writable({
+    write(chunk: unknown, _encoding, callback) {
+      if (!Buffer.isBuffer(chunk) && typeof chunk !== "string") {
+        throw new Error("Unexpected logger output type");
+      }
+      lines.push(Buffer.isBuffer(chunk) ? chunk.toString() : chunk);
+      callback();
+    },
+  });
+  const logger = createLogger({
+    service: "lantern-server",
+    environment: "test",
+    level: "info",
+    destination,
+  });
+  const app = express();
+  app.set("trust proxy", 1);
+  app.use(requestLogging(logger));
+  const router = express.Router();
+  router.get("/ok/:id", (_request, response) => response.json({ ok: true }));
+  router.get("/boom/:id", () => {
+    throw new Error("boom");
+  });
+  app.use("/mounted", router);
+  // Express identifies error middleware by its four-argument signature.
+  app.use(
+    (
+      _error: unknown,
+      _request: express.Request,
+      response: express.Response,
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      _next: express.NextFunction,
+    ) => {
+      response.status(500).json({ error: "internal_error" });
+    },
+  );
+  return { app, lines };
+}
+
 describe("requestLogging", () => {
   it("propagates safe request IDs and records structured completion data", async () => {
     const { app, lines } = appWithCapturedLogs();
@@ -161,6 +202,23 @@ describe("requestLogging", () => {
     expect(JSON.stringify(event)).not.toContain("12345");
     expect(JSON.stringify(event)).not.toContain("67890");
     expect(JSON.stringify(event)).not.toContain("extra");
+  });
+
+  it("logs the full mount-prefixed templated path for a nested router's successful request", async () => {
+    const { app, lines } = appWithNestedRouter();
+    await request(app).get("/mounted/ok/raw-id-1");
+    const event = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+    expect(event.path).toBe("/mounted/ok/:id");
+    expect(JSON.stringify(event)).not.toContain("raw-id-1");
+  });
+
+  it("logs the full mount-prefixed templated path for a nested router's unhandled error, matching the success path", async () => {
+    const { app, lines } = appWithNestedRouter();
+    const response = await request(app).get("/mounted/boom/raw-id-2");
+    expect(response.status).toBe(500);
+    const event = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+    expect(event.path).toBe("/mounted/boom/:id");
+    expect(JSON.stringify(event)).not.toContain("raw-id-2");
   });
 
   it("rejects unsafe correlation input and logs server failures as errors", async () => {
