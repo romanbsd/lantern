@@ -171,7 +171,7 @@ describe("support investigation routes", () => {
     );
     try {
       const response = await request(app)
-        .get(
+        .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
         .set("Origin", trustedOrigin);
@@ -208,7 +208,7 @@ describe("support investigation routes", () => {
     );
     try {
       const response = await request(app)
-        .get(
+        .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}/messages/${externalMessageId}`,
         )
         .set("Origin", trustedOrigin);
@@ -229,7 +229,7 @@ describe("support investigation routes", () => {
     const { app, restoreFetch } = appWith(store, fetchReturning({}));
     try {
       const response = await request(app)
-        .get(
+        .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
         .set("Origin", trustedOrigin);
@@ -247,7 +247,7 @@ describe("support investigation routes", () => {
     const { app, restoreFetch } = appWith(store, fetchReturning({}));
     try {
       const response = await request(app)
-        .get(
+        .post(
           `/api/applications/${applicationId}/support-investigation/connections/${otherConnectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
         .set("Origin", trustedOrigin);
@@ -273,7 +273,7 @@ describe("support investigation routes", () => {
     );
     try {
       const response = await request(app)
-        .get(
+        .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
         .set("Origin", trustedOrigin);
@@ -294,7 +294,7 @@ describe("support investigation routes", () => {
     );
     try {
       const response = await request(app)
-        .get(
+        .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
         .set("Origin", trustedOrigin);
@@ -319,7 +319,7 @@ describe("support investigation routes", () => {
     );
     try {
       const response = await request(app)
-        .get(
+        .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
         .set("Origin", trustedOrigin);
@@ -335,7 +335,7 @@ describe("support investigation routes", () => {
     const { app, restoreFetch } = appWith(store, fetchReturning({}), {});
     try {
       const response = await request(app)
-        .get(
+        .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
         .set("Origin", trustedOrigin);
@@ -346,12 +346,12 @@ describe("support investigation routes", () => {
     }
   });
 
-  it("rejects a conversation read from an untrusted origin even though GET is otherwise CSRF-exempt", async () => {
+  it("rejects a conversation read from an untrusted origin", async () => {
     const store = new FakeStore();
     const { app, restoreFetch } = appWith(store, fetchReturning({}));
     try {
       const response = await request(app)
-        .get(
+        .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
         .set("Origin", "https://attacker.example.com");
@@ -367,7 +367,7 @@ describe("support investigation routes", () => {
     const store = new FakeStore();
     const { app, restoreFetch } = appWith(store, fetchReturning({}));
     try {
-      const response = await request(app).get(
+      const response = await request(app).post(
         `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
       );
       expect(response.status).toBe(403);
