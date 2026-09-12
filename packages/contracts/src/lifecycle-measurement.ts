@@ -78,6 +78,22 @@ export const LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS = 5 * 60 * 1_000;
 /** Mixed hex-and-digit run long enough to be an opaque device or account token. */
 const LifecycleMeasurementHexTokenPattern = /^(?=.*\d)[0-9a-f]{12,}$/i;
 
+/**
+ * A key that names a recipient rather than a catalogued thing: a namespace that
+ * identifies people — `user`, `account`, `customer`, `recipient`, … — followed
+ * by the handle it identifies, written the way a handle is. `customer-alice`,
+ * `account.alice`, and `user:alice` are durable recipient data once a plan is
+ * stored, and the shape cannot tell `account-alice` from a plausible metric
+ * called `account-activation`, so an ambiguous key is refused rather than
+ * stored: name the key after the journey or metric it measures instead.
+ * `_` is not a handle separator here — a catalogued key in this domain joins
+ * its words with it (`customer_voice_followup`, `account_activation_rate`) — so
+ * a key that merely contains those words is not a reference, and neither is one
+ * that does not begin with the namespace.
+ */
+const LifecycleMeasurementSubjectReferencePattern =
+  /^(?:user|usr|acct|account|device|subscriber|profile|recipient|customer|contact)[-.:][0-9a-z]/i;
+
 export const LifecycleMeasurementIdentifierSchema = z
   .string()
   .trim()
@@ -87,6 +103,7 @@ export const LifecycleMeasurementIdentifierSchema = z
   .refine(
     (value) =>
       !/\d{7}/.test(value) &&
+      !LifecycleMeasurementSubjectReferencePattern.test(value) &&
       value
         .split(/[._:-]/)
         .every(
@@ -97,7 +114,7 @@ export const LifecycleMeasurementIdentifierSchema = z
         ),
     {
       message:
-        "identifier segments must contain a letter, must not carry a long digit run, and must not be an opaque token",
+        "identifier segments must contain a letter, must not carry a long digit run, must not be an opaque token, and must not name a recipient",
     },
   );
 
@@ -114,21 +131,54 @@ const LifecycleMeasurementIdentifierNumberPattern =
  * A build stamp a provider appends to a version: a calendar date and an
  * optional counter. The date is what distinguishes the digits from an account
  * or telephone number — `2026091201` is `2026-09-12` plus counter `01`, while
- * `5551234567` carries no such structure and stays refused.
+ * `5551234567` carries no such structure and stays refused. The shape only
+ * bounds the fields; whether the day exists is settled by the calendar, so
+ * `2026023101` is refused where the pattern alone would admit it.
  */
 const LifecycleMeasurementBuildStampPattern =
   /^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{0,2}$/;
 
-/**
- * Digits a version carries before any build or pre-release suffix. A version is
- * written with a few short number groups; a recipient reference written with
- * separators carries at least ten digits in the same field, and the count is
- * what separates `2026.09.12` and `2024.09.12.1` from `1234.567.8901` (a
- * dialable number) without guessing at the grouping.
- */
+/** Whether a year, month, and day name a real calendar date. */
+function isCalendarDate(
+  year: number | undefined,
+  month: number | undefined,
+  day: number | undefined,
+): boolean {
+  if (year === undefined || month === undefined || day === undefined) {
+    return false;
+  }
+  if (year < 1900 || year > 2099) return false;
+  if (month < 1 || month > 12) return false;
+  if (day < 1 || day > 31) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+/** Digits a version carries before any build or pre-release suffix. */
 function versionCoreDigits(value: string): number {
   const [core = value] = value.split(/[+-]/, 1);
   return core.replace(/\D/g, "").length;
+}
+
+/**
+ * Whether a version core as long as a reference number is built from a date:
+ * `2026.09.12.10` is a dated release with a build counter, while
+ * `1234.567.8901` carries the same number of digits with no such structure.
+ * The core's segments are the dot-separated groups a version is written with.
+ */
+function isDateShapedVersionCore(value: string): boolean {
+  const [core = value] = value.split(/[+-]/, 1);
+  const segments = core.replace(/^v/, "").split(".");
+  if (segments.length < 3) return false;
+  return isCalendarDate(
+    Number(segments[0]),
+    Number(segments[1]),
+    Number(segments[2]),
+  );
 }
 
 /**
@@ -136,14 +186,17 @@ function versionCoreDigits(value: string): number {
  * optional `v`, a sequence of dotted number segments each bounded to a length
  * no account or device number reaches, and an optional build or pre-release
  * suffix. Bounded segments reject the long numbers a provider might echo as a
- * customer or device reference, and a value whose groups carry ten or more
- * digits — a grouped `3-3-4`, `3-2-4`, or `4-3-4` number — is refused outright,
- * so a telephone or account number cannot be stored here merely because a
- * version and a dotted number share a shape. A suffix may carry a ten-digit
- * build stamp, but only a date-shaped one: `1.2.3+2026091201` is a version,
- * `1.2.3+5551234567` is a dialable number. The durable fix is to resolve the
- * version against an adapter-owned catalogue and keep the raw provider string
- * out of the domain, which no catalogue in this repository provides yet.
+ * customer or device reference, and a dotted `3-3-4`, `3-2-4`, or `4-3-4`
+ * number is refused outright, so a telephone or account number cannot be
+ * stored here merely because a version and a dotted number share a shape. A
+ * core carrying ten or more digits is admitted only when it is dated — a
+ * version is written with a few short groups, and `1234.567.8901` is what that
+ * many digits look like without a date to explain them. A suffix may carry a
+ * ten-digit build stamp, but only a real one: `1.2.3+2026091201` is a version,
+ * while `1.2.3+2026023101` and `1.2.3+5551234567` are not. The durable fix is
+ * to resolve the version against an adapter-owned catalogue and keep the raw
+ * provider string out of the domain, which no catalogue in this repository
+ * provides yet.
  */
 export const LifecycleMeasurementVersionSchema = z
   .string()
@@ -154,10 +207,15 @@ export const LifecycleMeasurementVersionSchema = z
   .refine(
     (value) =>
       !LifecycleMeasurementIdentifierNumberPattern.test(value) &&
-      versionCoreDigits(value) < 10 &&
-      [...value.matchAll(/\d{10,}/g)].every(([run]) =>
-        LifecycleMeasurementBuildStampPattern.test(run),
-      ),
+      (versionCoreDigits(value) < 10 || isDateShapedVersionCore(value)) &&
+      [...value.matchAll(/\d{10,}/g)].every(([run]) => {
+        if (!LifecycleMeasurementBuildStampPattern.test(run)) return false;
+        return isCalendarDate(
+          Number(run.slice(0, 4)),
+          Number(run.slice(4, 6)),
+          Number(run.slice(6, 8)),
+        );
+      }),
     {
       message:
         "a calculation version must not be shaped like a telephone, account, or subject number",
@@ -184,9 +242,12 @@ export type LifecycleMeasurementSignificanceMethod = z.infer<
 /** Catalogued keys: journey, plan, and metric identities are names, never tokens. */
 export const LifecycleMeasurementKeySchema = LifecycleJourneyKeySchema.refine(
   (value) =>
-    /[a-z]/i.test(value) && !LifecycleMeasurementHexTokenPattern.test(value),
+    /[a-z]/i.test(value) &&
+    !LifecycleMeasurementHexTokenPattern.test(value) &&
+    !LifecycleMeasurementSubjectReferencePattern.test(value),
   {
-    message: "key must contain a letter and must not be an opaque token",
+    message:
+      "key must contain a letter, must not be an opaque token, and must not name a recipient",
   },
 );
 

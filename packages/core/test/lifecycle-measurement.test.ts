@@ -232,7 +232,12 @@ describe("lifecycle holdout measurement evaluation", () => {
       decision: "inconclusive",
       admissible: false,
       allowedUses: [],
-      issueCodes: ["window.exposure_mismatch"],
+      // The refused readout is the plan's only look, so it also closed the
+      // experiment: nothing is left that could produce a verdict.
+      issueCodes: [
+        "experiment.inconclusive_at_stop_rule",
+        "window.exposure_mismatch",
+      ],
     });
 
     // A one-hour provider window cannot stand in for a 336-hour experiment: the

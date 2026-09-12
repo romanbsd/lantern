@@ -294,7 +294,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["guardrail.baseline_zero"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "guardrail.baseline_zero"
+        ]
       }
     },
     {
@@ -310,7 +313,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["guardrail.missing"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "guardrail.missing"
+        ]
       }
     },
     {
@@ -342,6 +348,7 @@
         "issueCodes": [
           "coverage.no_assignment",
           "coverage.no_exposure",
+          "experiment.inconclusive_at_stop_rule",
           "provider.no_data",
           "sample.insufficient"
         ]
@@ -358,7 +365,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["provider.data_incomplete"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.data_incomplete"
+        ]
       }
     },
     {
@@ -390,6 +400,7 @@
           "coverage.no_exposure",
           "effect.inconsistent",
           "effect.relative_baseline_zero",
+          "experiment.inconclusive_at_stop_rule",
           "sample.insufficient"
         ]
       }
@@ -408,7 +419,11 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["result.late_data", "result.late_ingest"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "result.late_data",
+          "result.late_ingest"
+        ]
       }
     },
     {
@@ -422,7 +437,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["result.late_ingest"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "result.late_ingest"
+        ]
       }
     },
     {
@@ -457,6 +475,7 @@
         "admissible": false,
         "allowedUses": [],
         "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
           "provider.result_stale",
           "source.before_window_close",
           "window.not_closed"
@@ -475,7 +494,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["window.exposure_mismatch"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "window.exposure_mismatch"
+        ]
       }
     },
     {
@@ -489,7 +511,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["window.conversion_mismatch"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "window.conversion_mismatch"
+        ]
       }
     },
     {
@@ -506,7 +531,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["result.observed_in_future"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "result.observed_in_future"
+        ]
       }
     },
     {
@@ -522,7 +550,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["provider.result_stale"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_stale"
+        ]
       }
     },
     {
@@ -542,7 +573,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["provider.result_stale"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_stale"
+        ]
       }
     },
     {
@@ -563,7 +597,11 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["coverage.insufficient", "coverage.insufficient"]
+        "issueCodes": [
+          "coverage.insufficient",
+          "coverage.insufficient",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -588,7 +626,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["coverage.insufficient"]
+        "issueCodes": [
+          "coverage.insufficient",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -615,7 +656,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["sample_ratio.mismatch"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "sample_ratio.mismatch"
+        ]
       }
     },
     {
@@ -645,7 +689,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["sample.insufficient"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "sample.insufficient"
+        ]
       }
     },
     {
@@ -662,7 +709,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["citation.unresolved"]
+        "issueCodes": [
+          "citation.unresolved",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -688,7 +738,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["source.contradictory"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.contradictory"
+        ]
       }
     },
     {
@@ -728,7 +781,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["plan.superseded"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "plan.superseded"
+        ]
       }
     },
     {
@@ -744,7 +800,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["journey.superseded"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "journey.superseded"
+        ]
       }
     },
     {
@@ -758,7 +817,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["journey.not_found"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "journey.not_found"
+        ]
       }
     },
     {
@@ -774,7 +836,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["metric.not_catalogued"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "metric.not_catalogued"
+        ]
       }
     },
     {
@@ -790,7 +855,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["metric.guardrail_not_catalogued"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "metric.guardrail_not_catalogued"
+        ]
       }
     },
     {
@@ -806,7 +874,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["metric.attribution_window_mismatch"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "metric.attribution_window_mismatch"
+        ]
       }
     },
     {
@@ -820,7 +891,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["connection.mismatch"]
+        "issueCodes": [
+          "connection.mismatch",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -834,7 +908,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["connection.scope_not_application"]
+        "issueCodes": [
+          "connection.scope_not_application",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -850,6 +927,7 @@
         "allowedUses": [],
         "issueCodes": [
           "connection.provider_mismatch",
+          "experiment.inconclusive_at_stop_rule",
           "source.attestation_not_provider"
         ]
       }
@@ -865,7 +943,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["connection.disabled"]
+        "issueCodes": [
+          "connection.disabled",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -879,7 +960,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["connection.capability_missing"]
+        "issueCodes": [
+          "connection.capability_missing",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -893,7 +977,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["connection.scope_missing"]
+        "issueCodes": [
+          "connection.scope_missing",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -909,7 +996,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["connection.not_healthy"]
+        "issueCodes": [
+          "connection.not_healthy",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -935,7 +1025,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["readout.exhausted"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "readout.exhausted"
+        ]
       }
     },
     {
@@ -951,6 +1044,7 @@
           "minimumConfidenceLevel": 0.9
         },
         "evaluation": {
+          "planDeclaredAt": "2026-08-07T00:00:00.000Z",
           "existingSnapshots": [
             {
               "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
@@ -1113,7 +1207,11 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["effect.zero", "significance.inconsistent"]
+        "issueCodes": [
+          "effect.zero",
+          "experiment.inconclusive_at_stop_rule",
+          "significance.inconsistent"
+        ]
       }
     },
     {
@@ -1134,7 +1232,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["effect.inconsistent"]
+        "issueCodes": [
+          "effect.inconsistent",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -1155,7 +1256,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["effect.inconsistent"]
+        "issueCodes": [
+          "effect.inconsistent",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -1173,7 +1277,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["effect.inconsistent"]
+        "issueCodes": [
+          "effect.inconsistent",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -1201,6 +1308,7 @@
           "connection.disabled",
           "coverage.insufficient",
           "coverage.insufficient",
+          "experiment.inconclusive_at_stop_rule",
           "provider.data_incomplete",
           "result.late_data",
           "result.late_ingest"
@@ -1218,7 +1326,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["plan.not_precommitted"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "plan.not_precommitted"
+        ]
       }
     },
     {
@@ -1232,7 +1343,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["snapshot.journey_mismatch"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "snapshot.journey_mismatch"
+        ]
       }
     },
     {
@@ -1246,7 +1360,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["snapshot.journey_mismatch"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "snapshot.journey_mismatch"
+        ]
       }
     },
     {
@@ -1260,7 +1377,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["snapshot.assignment_method_mismatch"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "snapshot.assignment_method_mismatch"
+        ]
       }
     },
     {
@@ -1274,7 +1394,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["snapshot.primary_metric_mismatch"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "snapshot.primary_metric_mismatch"
+        ]
       }
     },
     {
@@ -1288,7 +1411,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["snapshot.eligible_population_mismatch"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "snapshot.eligible_population_mismatch"
+        ]
       }
     },
     {
@@ -1302,7 +1428,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["snapshot.assigned_unit_mismatch"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "snapshot.assigned_unit_mismatch"
+        ]
       }
     },
     {
@@ -1329,7 +1458,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["guardrail.unplanned"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "guardrail.unplanned"
+        ]
       }
     },
     {
@@ -1357,7 +1489,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["source.reserved"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.reserved"
+        ]
       }
     },
     {
@@ -1385,7 +1520,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["source.after_result"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.after_result"
+        ]
       }
     },
     {
@@ -1413,7 +1551,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["source.attestation_missing"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.attestation_missing"
+        ]
       }
     },
     {
@@ -1435,7 +1576,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["source.attestation_missing"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.attestation_missing"
+        ]
       }
     },
     {
@@ -1463,7 +1607,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["source.attestation_not_provider"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.attestation_not_provider"
+        ]
       }
     },
     {
@@ -1481,7 +1628,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["significance.inconsistent"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "significance.inconsistent"
+        ]
       }
     },
     {
@@ -1502,7 +1652,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["significance.inconsistent"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "significance.inconsistent"
+        ]
       }
     },
     {
@@ -1518,7 +1671,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["population.not_journey_selection"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "population.not_journey_selection"
+        ]
       }
     },
     {
@@ -1546,7 +1702,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["source.before_window_close"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.before_window_close"
+        ]
       }
     },
     {
@@ -1574,7 +1733,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["source.before_window_close"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.before_window_close"
+        ]
       }
     },
     {
@@ -1595,6 +1757,7 @@
         "admissible": false,
         "allowedUses": [],
         "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
           "significance.confidence_below_plan",
           "significance.inconsistent"
         ]
@@ -1639,7 +1802,11 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["effect.inconsistent", "effect.inconsistent"]
+        "issueCodes": [
+          "effect.inconsistent",
+          "effect.inconsistent",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -1677,6 +1844,7 @@
       "name": "a later readout of a period the plan has not measured can win",
       "patch": {
         "evaluation": {
+          "planDeclaredAt": "2026-08-07T00:00:00.000Z",
           "existingSnapshots": [
             {
               "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
@@ -1731,7 +1899,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["experiment.already_decided"]
+        "issueCodes": [
+          "experiment.already_decided",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -1757,13 +1928,17 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["experiment.already_decided"]
+        "issueCodes": [
+          "experiment.already_decided",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
       "name": "a readout of an experiment refused so far can be read again",
       "patch": {
         "evaluation": {
+          "planDeclaredAt": "2026-08-07T00:00:00.000Z",
           "existingSnapshots": [
             {
               "providerSnapshotId": "4444444444444444444444444444444444444444444444444444444444444444",
@@ -1818,7 +1993,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["source.not_newer"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.not_newer"
+        ]
       }
     },
     {
@@ -1846,7 +2024,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["source.after_result"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.after_result"
+        ]
       }
     },
     {
@@ -1893,7 +2074,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["source.before_window_close"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.before_window_close"
+        ]
       }
     },
     {
@@ -1919,7 +2103,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["window.already_measured"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "window.already_measured"
+        ]
       }
     },
     {
@@ -1945,7 +2132,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["window.already_measured"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "window.already_measured"
+        ]
       }
     },
     {
@@ -1982,7 +2172,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["effect.inconsistent"]
+        "issueCodes": [
+          "effect.inconsistent",
+          "experiment.inconclusive_at_stop_rule"
+        ]
       }
     },
     {
@@ -2096,6 +2289,7 @@
           "firstExposureWindowStart": "2026-08-08T00:00:00.000Z"
         },
         "evaluation": {
+          "planDeclaredAt": "2026-08-07T00:00:00.000Z",
           "existingSnapshots": [
             {
               "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
@@ -2120,7 +2314,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["window.off_schedule"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "window.off_schedule"
+        ]
       }
     },
     {
@@ -2136,7 +2333,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["window.off_schedule"]
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "window.off_schedule"
+        ]
       }
     },
     {
@@ -2150,7 +2350,114 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["connection.manifest_revision_mismatch"]
+        "issueCodes": [
+          "connection.manifest_revision_mismatch",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "a final sequential analysis without telemetry closes the experiment",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "firstExposureWindowStart": "2026-08-08T00:00:00.000Z",
+          "minimumConfidenceLevel": 0.9
+        },
+        "evaluation": {
+          "planDeclaredAt": "2026-08-07T00:00:00.000Z",
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
+              "snapshotSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "observedAt": "2026-08-26T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-25T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        },
+        "snapshot": {
+          "status": "no_data",
+          "result": null,
+          "arms": {
+            "treatment": {
+              "assigned": 0,
+              "exposed": 0,
+              "conversions": 0,
+              "metricValue": 0
+            },
+            "holdout": {
+              "assigned": 0,
+              "exposed": 0,
+              "conversions": 0,
+              "metricValue": 0
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "coverage.no_assignment",
+          "coverage.no_exposure",
+          "experiment.inconclusive_at_stop_rule",
+          "provider.no_data",
+          "sample.insufficient"
+        ]
+      }
+    },
+    {
+      "name": "a final sequential analysis missing a guardrail closes the experiment",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "firstExposureWindowStart": "2026-08-08T00:00:00.000Z",
+          "minimumConfidenceLevel": 0.9
+        },
+        "evaluation": {
+          "planDeclaredAt": "2026-08-07T00:00:00.000Z",
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
+              "snapshotSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "observedAt": "2026-08-26T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-25T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        },
+        "snapshot": {
+          "result": {
+            "guardrails": []
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "guardrail.missing"
+        ]
       }
     }
   ]
