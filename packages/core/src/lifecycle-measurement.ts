@@ -10,6 +10,7 @@ import {
   type LifecycleMeasurementIssue,
   type LifecycleMeasurementPlanDraft,
   type LifecycleMeasurementSnapshot,
+  type LifecycleMeasurementStopRule,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "./canonical-json.js";
 
@@ -27,6 +28,18 @@ export type LifecycleMeasurementConnectionState = {
 };
 
 /**
+ * The journey revision the delivery port owns. Its declared measurement is the
+ * application-scoped catalog a plan's metric identity is resolved against, so
+ * a plan cannot name an arbitrary string as the metric it measures.
+ */
+export type LifecycleMeasurementJourneyState = {
+  revision: number;
+  metricKey: string;
+  guardrailKeys: readonly string[];
+  attributionWindowHours: number;
+};
+
+/**
  * An aggregate snapshot already admitted for the same plan revision. A second,
  * different provider result for one plan revision makes the measurement
  * contradictory: neither result can be trusted as the experiment outcome.
@@ -40,8 +53,8 @@ export type LifecycleMeasurementEvaluationInput = {
   plan: LifecycleMeasurementPlanDraft;
   snapshot: LifecycleMeasurementSnapshot;
   connection: LifecycleMeasurementConnectionState;
-  /** Journey revision the delivery port currently considers approved, if any. */
-  currentJourneyRevision: number | null;
+  /** Current approved journey revision for the plan journey, if any. */
+  journey: LifecycleMeasurementJourneyState | null;
   /** Newest persisted plan revision for the same plan key, if any. */
   latestPlanRevision: number | null;
   existingSnapshots: readonly LifecycleMeasurementExistingSnapshot[];
@@ -116,6 +129,37 @@ function guardrailDegradationPercent(input: {
   return input.direction === "increase"
     ? -relativeChangePercent
     : relativeChangePercent;
+}
+
+/**
+ * Whether the snapshot spans the readout point the plan's own stop rule
+ * declares. A fixed horizon is reached when the measured window covers it; a
+ * sequential design reads out on its analysis cadence, so an off-cadence
+ * analysis is a peek rather than a planned readout. `null` means the window is
+ * unusable, which other checks report.
+ */
+function readoutReached(input: {
+  stopRule: LifecycleMeasurementStopRule;
+  snapshot: LifecycleMeasurementSnapshot;
+}): boolean | null {
+  const start = Date.parse(input.snapshot.exposureWindowStart);
+  const end = Date.parse(input.snapshot.conversionWindowEnd);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
+    return null;
+  }
+  const spanHours = (end - start) / HOUR_MS;
+  const rule = input.stopRule;
+  if (rule.kind === "fixed_horizon") return spanHours >= rule.horizonHours;
+  return (
+    spanHours >= rule.analysisIntervalHours &&
+    spanHours % rule.analysisIntervalHours === 0
+  );
+}
+
+function stopRulePath(stopRule: LifecycleMeasurementStopRule): string {
+  return stopRule.kind === "fixed_horizon"
+    ? "plan.stopRule.horizonHours"
+    : "plan.stopRule.analysisIntervalHours";
 }
 
 /**
@@ -196,7 +240,8 @@ export function evaluateLifecycleMeasurement(
   }
 
   // The plan must still measure the journey revision the delivery port owns.
-  if (input.currentJourneyRevision === null) {
+  const journey = input.journey;
+  if (journey === null) {
     issues.push(
       issue(
         "journey.not_found",
@@ -204,14 +249,48 @@ export function evaluateLifecycleMeasurement(
         "No approved journey revision is recorded for the plan journey",
       ),
     );
-  } else if (input.currentJourneyRevision !== plan.journeyRevision) {
-    issues.push(
-      issue(
-        "journey.superseded",
-        "plan.journeyRevision",
-        "Plan measures a journey revision that is no longer current",
-      ),
-    );
+  } else {
+    if (journey.revision !== plan.journeyRevision) {
+      issues.push(
+        issue(
+          "journey.superseded",
+          "plan.journeyRevision",
+          "Plan measures a journey revision that is no longer current",
+        ),
+      );
+    }
+    // Metric identity is resolved against the journey revision's declared
+    // measurement rather than accepted as free text.
+    if (plan.primaryMetric.metricKey !== journey.metricKey) {
+      issues.push(
+        issue(
+          "metric.not_catalogued",
+          "plan.primaryMetric.metricKey",
+          "Plan primary metric is not the metric the journey revision declares",
+        ),
+      );
+    }
+    const declaredGuardrails = new Set(journey.guardrailKeys);
+    for (const guardrail of plan.guardrails) {
+      if (!declaredGuardrails.has(guardrail.metricKey)) {
+        issues.push(
+          issue(
+            "metric.guardrail_not_catalogued",
+            "plan.guardrails",
+            `Guardrail ${guardrail.metricKey} is not declared by the journey revision`,
+          ),
+        );
+      }
+    }
+    if (plan.conversionWindowHours !== journey.attributionWindowHours) {
+      issues.push(
+        issue(
+          "metric.attribution_window_mismatch",
+          "plan.conversionWindowHours",
+          "Plan conversion window is not the journey attribution window",
+        ),
+      );
+    }
   }
 
   // Immutable supersession: a newer plan revision retires this measurement.
@@ -276,7 +355,9 @@ export function evaluateLifecycleMeasurement(
     );
   }
 
-  // Data latency: a result that arrives after the allowance is late data.
+  // Data latency, judged from both sides: a provider that observed the result
+  // long after the window closed, and a result that reached Lantern long after
+  // it was observed. The provider timestamp alone cannot establish freshness.
   if (
     Number.isFinite(observedAtMs) &&
     Number.isFinite(conversionWindowEndMs) &&
@@ -291,9 +372,24 @@ export function evaluateLifecycleMeasurement(
       ),
     );
   }
+  const evaluatedAtMs = Date.parse(input.evaluatedAt);
+  if (
+    Number.isFinite(evaluatedAtMs) &&
+    Number.isFinite(conversionWindowEndMs) &&
+    evaluatedAtMs - conversionWindowEndMs >
+      plan.dataLatencyAllowanceHours * HOUR_MS +
+        LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS
+  ) {
+    issues.push(
+      issue(
+        "result.late_ingest",
+        "snapshot.conversionWindowEnd",
+        "Window closed beyond the plan data-latency allowance before this evaluation",
+      ),
+    );
+  }
 
   // A provider timestamp beyond clock skew cannot be trusted as observed.
-  const evaluatedAtMs = Date.parse(input.evaluatedAt);
   if (
     Number.isFinite(observedAtMs) &&
     Number.isFinite(evaluatedAtMs) &&
@@ -308,20 +404,20 @@ export function evaluateLifecycleMeasurement(
     );
   }
 
-  // A result computed before exposure ended, or after the snapshot was read,
-  // cannot be the outcome of the window it claims to measure.
+  // A result computed before conversions could complete, or after the snapshot
+  // was read, cannot be the outcome of the window it claims to measure.
   if (snapshot.result !== null) {
     const computedAtMs = Date.parse(snapshot.result.computedAt);
     if (
       Number.isFinite(computedAtMs) &&
-      Number.isFinite(exposureWindowEndMs) &&
-      computedAtMs < exposureWindowEndMs
+      Number.isFinite(conversionWindowEndMs) &&
+      computedAtMs < conversionWindowEndMs
     ) {
       issues.push(
         issue(
           "provider.result_stale",
           "snapshot.result.computedAt",
-          "Provider computed the result before the exposure window ended",
+          "Provider computed the result before the conversion window closed",
         ),
       );
     } else if (
@@ -358,34 +454,49 @@ export function evaluateLifecycleMeasurement(
     );
   }
 
-  const counted = armExposed(snapshot);
-  if (counted.assigned === 0) {
-    issues.push(
-      issue(
-        "coverage.no_assignment",
-        "snapshot.arms",
-        "Snapshot assigns no units to either arm",
-      ),
-    );
-  } else {
-    const coveragePercent = (counted.exposed / counted.assigned) * 100;
+  // Exposure coverage is graded per arm: a fully exposed treatment arm cannot
+  // carry a holdout whose telemetry never arrived.
+  const arms = [
+    { name: "treatment", arm: snapshot.arms.treatment },
+    { name: "holdout", arm: snapshot.arms.holdout },
+  ] as const;
+  let armWithoutAssignment = false;
+  for (const { name, arm } of arms) {
+    if (arm.assigned === 0) {
+      armWithoutAssignment = true;
+      continue;
+    }
+    const coveragePercent = (arm.exposed / arm.assigned) * 100;
     if (coveragePercent < plan.minimumExposureCoveragePercent) {
       issues.push(
         issue(
           "coverage.insufficient",
-          "snapshot.arms",
-          "Exposed coverage is below the plan minimum",
+          `snapshot.arms.${name}`,
+          "Arm exposure coverage is below the plan minimum",
         ),
       );
     }
   }
+  if (armWithoutAssignment) {
+    issues.push(
+      issue(
+        "coverage.no_assignment",
+        "snapshot.arms",
+        "Snapshot assigns no units to one of the arms",
+      ),
+    );
+  }
 
-  // Sample-ratio mismatch: the observed treatment share of exposure must stay
-  // within the plan tolerance of the planned allocation.
-  if (counted.exposed > 0) {
-    const treatmentSharePercent = (counted.treatment / counted.exposed) * 100;
+  const counted = armExposed(snapshot);
+
+  // Sample-ratio mismatch: assignment must follow the planned allocation. The
+  // observed split of assigned units is the allocation the plan controls, so a
+  // differential exposure rate cannot hide an assignment imbalance.
+  if (counted.assigned > 0) {
+    const treatmentAssignSharePercent =
+      (snapshot.arms.treatment.assigned / counted.assigned) * 100;
     if (
-      Math.abs(treatmentSharePercent - plan.allocation.treatmentPercent) >
+      Math.abs(treatmentAssignSharePercent - plan.allocation.treatmentPercent) >
       plan.sampleRatioTolerancePercent
     ) {
       issues.push(
@@ -396,7 +507,8 @@ export function evaluateLifecycleMeasurement(
         ),
       );
     }
-  } else {
+  }
+  if (counted.exposed === 0) {
     issues.push(
       issue(
         "coverage.no_exposure",
@@ -447,10 +559,63 @@ export function evaluateLifecycleMeasurement(
     );
   }
 
+  // The provider's effect metadata must be internally consistent with the arm
+  // values it reports. Lantern does not recompute significance, but it refuses
+  // a result whose direction is contradicted by its own numbers, and it never
+  // treats a zero effect as a direction.
+  const result = snapshot.result;
+  if (result !== null) {
+    const effect = result.effect;
+    if (effect.absoluteEffect === 0) {
+      issues.push(
+        issue(
+          "effect.zero",
+          "snapshot.result.effect.absoluteEffect",
+          "A zero absolute effect establishes no direction",
+        ),
+      );
+    }
+    if (
+      effect.confidenceInterval.lower > effect.absoluteEffect ||
+      effect.absoluteEffect > effect.confidenceInterval.upper
+    ) {
+      issues.push(
+        issue(
+          "effect.inconsistent",
+          "snapshot.result.effect.confidenceInterval",
+          "Absolute effect lies outside its own confidence interval",
+        ),
+      );
+    }
+    const armDelta =
+      snapshot.arms.treatment.metricValue - snapshot.arms.holdout.metricValue;
+    if (Math.sign(armDelta) !== Math.sign(effect.absoluteEffect)) {
+      issues.push(
+        issue(
+          "effect.inconsistent",
+          "snapshot.result.effect.absoluteEffect",
+          "Absolute effect disagrees with the reported arm values",
+        ),
+      );
+    }
+    if (
+      effect.relativeEffectPercent !== null &&
+      Math.sign(effect.relativeEffectPercent) !==
+        Math.sign(effect.absoluteEffect)
+    ) {
+      issues.push(
+        issue(
+          "effect.inconsistent",
+          "snapshot.result.effect.relativeEffectPercent",
+          "Relative effect disagrees with the absolute effect",
+        ),
+      );
+    }
+  }
+
   // Guardrail grading is deterministic policy over the provider's per-arm
   // values; an ungradeable guardrail fails closed.
   const breachedGuardrails: string[] = [];
-  const result = snapshot.result;
   if (result !== null && issues.length === 0) {
     for (const guardrail of plan.guardrails) {
       const reported = result.guardrails.find(
@@ -488,16 +653,51 @@ export function evaluateLifecycleMeasurement(
   }
 
   const admissible = issues.length === 0;
+  const readout = readoutReached({ stopRule: plan.stopRule, snapshot });
   let kind: LifecycleMeasurementDecisionKind = "inconclusive";
   if (admissible && result !== null) {
     if (breachedGuardrails.length > 0) {
-      kind = "stop_harm";
+      // A guardrail breach is only a harm finding at a planned readout.
+      if (readout !== false) {
+        kind = "stop_harm";
+      } else {
+        issues.push(
+          issue(
+            "stop_rule.not_reached",
+            stopRulePath(plan.stopRule),
+            "Guardrail breach was read before the plan stop rule was reached",
+          ),
+        );
+      }
     } else if (result.significance.significant) {
-      const improved =
-        plan.primaryMetric.direction === "increase"
-          ? result.effect.absoluteEffect > 0
-          : result.effect.absoluteEffect < 0;
-      kind = improved ? "candidate_win" : "stop_harm";
+      // A provider-significant effect is terminal only when the plan's own
+      // readout point has arrived and the provider agrees its stopping rule is
+      // satisfied; otherwise it is an unplanned peek.
+      if (readout === false) {
+        issues.push(
+          issue(
+            "stop_rule.not_reached",
+            stopRulePath(plan.stopRule),
+            "Significant effect was read before the plan stop rule was reached",
+          ),
+        );
+      } else if (!result.stopRuleSatisfied) {
+        issues.push(
+          issue(
+            "stop_rule.not_satisfied",
+            "snapshot.result.stopRuleSatisfied",
+            "Provider reports its stopping rule is not satisfied",
+          ),
+        );
+      } else {
+        const improved =
+          plan.primaryMetric.direction === "increase"
+            ? result.effect.absoluteEffect > 0
+            : result.effect.absoluteEffect < 0;
+        kind = improved ? "candidate_win" : "stop_harm";
+      }
+    } else if (readout === false) {
+      kind = "continue";
     } else if (result.stopRuleSatisfied) {
       issues.push(
         issue(

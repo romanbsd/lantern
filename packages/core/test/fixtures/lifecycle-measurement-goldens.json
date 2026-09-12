@@ -8,9 +8,12 @@
       "journeyRevision": 1,
       "eligiblePopulationSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "assignedUnit": "account",
-      "allocation": { "treatmentPercent": 90, "holdoutPercent": 10 },
+      "allocation": {
+        "treatmentPercent": 90,
+        "holdoutPercent": 10
+      },
       "assignmentMethod": "deterministic_hash",
-      "exposureWindowHours": 168,
+      "exposureWindowHours": 336,
       "conversionWindowHours": 72,
       "primaryMetric": {
         "metricKey": "activation_rate",
@@ -27,7 +30,10 @@
       "minimumExposureCoveragePercent": 95,
       "sampleRatioTolerancePercent": 5,
       "dataLatencyAllowanceHours": 48,
-      "stopRule": { "kind": "fixed_horizon", "horizonHours": 336 }
+      "stopRule": {
+        "kind": "fixed_horizon",
+        "horizonHours": 336
+      }
     },
     "snapshot": {
       "provider": "statsig",
@@ -40,21 +46,21 @@
       "journeyKey": "onboarding-day-1",
       "journeyRevision": 1,
       "assignmentMethod": "deterministic_hash",
-      "exposureWindowStart": "2026-09-01T00:00:00.000Z",
+      "exposureWindowStart": "2026-08-25T00:00:00.000Z",
       "exposureWindowEnd": "2026-09-08T00:00:00.000Z",
       "conversionWindowEnd": "2026-09-11T00:00:00.000Z",
       "primaryMetricKey": "activation_rate",
       "arms": {
         "treatment": {
           "assigned": 9000,
-          "exposed": 8550,
-          "conversions": 2052,
+          "exposed": 8640,
+          "conversions": 2074,
           "metricValue": 0.24
         },
         "holdout": {
           "assigned": 1000,
-          "exposed": 950,
-          "conversions": 209,
+          "exposed": 960,
+          "conversions": 211,
           "metricValue": 0.22
         }
       },
@@ -71,7 +77,10 @@
         "effect": {
           "absoluteEffect": 0.02,
           "relativeEffectPercent": 9.09,
-          "confidenceInterval": { "lower": 0.005, "upper": 0.035 }
+          "confidenceInterval": {
+            "lower": 0.005,
+            "upper": 0.035
+          }
         },
         "guardrails": [
           {
@@ -91,10 +100,17 @@
       "scope": "application",
       "capabilities": ["lifecycle.measurement.result"],
       "grantedScopes": ["lifecycle.measurement.write"],
-      "health": { "status": "healthy" }
+      "health": {
+        "status": "healthy"
+      }
     },
     "evaluation": {
-      "currentJourneyRevision": 1,
+      "journey": {
+        "revision": 1,
+        "metricKey": "activation_rate",
+        "guardrailKeys": ["unsubscribe_rate"],
+        "attributionWindowHours": 72
+      },
       "latestPlanRevision": 1,
       "existingSnapshots": [],
       "resolvedSourceEvidenceIds": ["0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77"],
@@ -104,6 +120,7 @@
   "cases": [
     {
       "name": "admissible provider-significant lift in the desired direction is a candidate win",
+      "patch": {},
       "expected": {
         "decision": "candidate_win",
         "admissible": true,
@@ -116,7 +133,9 @@
       "patch": {
         "snapshot": {
           "result": {
-            "significance": { "significant": false },
+            "significance": {
+              "significant": false
+            },
             "stopRuleSatisfied": false
           }
         }
@@ -131,7 +150,13 @@
     {
       "name": "reaching the stop rule without a significant effect is inconclusive",
       "patch": {
-        "snapshot": { "result": { "significance": { "significant": false } } }
+        "snapshot": {
+          "result": {
+            "significance": {
+              "significant": false
+            }
+          }
+        }
       },
       "expected": {
         "decision": "inconclusive",
@@ -143,7 +168,26 @@
     {
       "name": "a significant effect against the desired direction stops for harm",
       "patch": {
-        "snapshot": { "result": { "effect": { "absoluteEffect": -0.02 } } }
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "metricValue": 0.22
+            },
+            "holdout": {
+              "metricValue": 0.24
+            }
+          },
+          "result": {
+            "effect": {
+              "absoluteEffect": -0.02,
+              "relativeEffectPercent": -9.09,
+              "confidenceInterval": {
+                "lower": -0.035,
+                "upper": -0.005
+              }
+            }
+          }
+        }
       },
       "expected": {
         "decision": "stop_harm",
@@ -199,7 +243,11 @@
     {
       "name": "a planned guardrail the provider never reported fails closed",
       "patch": {
-        "snapshot": { "result": { "guardrails": [] } }
+        "snapshot": {
+          "result": {
+            "guardrails": []
+          }
+        }
       },
       "expected": {
         "decision": "inconclusive",
@@ -244,7 +292,11 @@
     },
     {
       "name": "incomplete provider data is never a win",
-      "patch": { "snapshot": { "status": "incomplete" } },
+      "patch": {
+        "snapshot": {
+          "status": "incomplete"
+        }
+      },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
@@ -279,6 +331,7 @@
         "issueCodes": [
           "coverage.no_assignment",
           "coverage.no_exposure",
+          "effect.inconsistent",
           "sample.insufficient"
         ]
       }
@@ -286,14 +339,32 @@
     {
       "name": "a result that arrived beyond the data-latency allowance is inconclusive",
       "patch": {
-        "snapshot": { "observedAt": "2026-09-13T01:00:00.000Z" },
-        "evaluation": { "evaluatedAt": "2026-09-13T01:00:00.000Z" }
+        "snapshot": {
+          "observedAt": "2026-09-13T01:00:00.000Z"
+        },
+        "evaluation": {
+          "evaluatedAt": "2026-09-13T01:00:00.000Z"
+        }
       },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["result.late_data"]
+        "issueCodes": ["result.late_data", "result.late_ingest"]
+      }
+    },
+    {
+      "name": "a window that closed long before this evaluation is inconclusive",
+      "patch": {
+        "evaluation": {
+          "evaluatedAt": "2026-09-13T01:00:00.000Z"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["result.late_ingest"]
       }
     },
     {
@@ -301,15 +372,19 @@
       "patch": {
         "snapshot": {
           "observedAt": "2026-09-10T00:00:00.000Z",
-          "result": { "computedAt": "2026-09-10T00:00:00.000Z" }
+          "result": {
+            "computedAt": "2026-09-10T00:00:00.000Z"
+          }
         },
-        "evaluation": { "evaluatedAt": "2026-09-10T00:00:00.000Z" }
+        "evaluation": {
+          "evaluatedAt": "2026-09-10T00:00:00.000Z"
+        }
       },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["window.not_closed"]
+        "issueCodes": ["provider.result_stale", "window.not_closed"]
       }
     },
     {
@@ -330,7 +405,9 @@
     {
       "name": "a conversion window that disagrees with the plan is inconclusive",
       "patch": {
-        "snapshot": { "conversionWindowEnd": "2026-09-10T23:00:00.000Z" }
+        "snapshot": {
+          "conversionWindowEnd": "2026-09-10T23:00:00.000Z"
+        }
       },
       "expected": {
         "decision": "inconclusive",
@@ -342,8 +419,12 @@
     {
       "name": "a provider result observed beyond clock skew is inconclusive",
       "patch": {
-        "plan": { "dataLatencyAllowanceHours": 96 },
-        "snapshot": { "observedAt": "2026-09-12T03:00:00.000Z" }
+        "plan": {
+          "dataLatencyAllowanceHours": 96
+        },
+        "snapshot": {
+          "observedAt": "2026-09-12T03:00:00.000Z"
+        }
       },
       "expected": {
         "decision": "inconclusive",
@@ -353,10 +434,12 @@
       }
     },
     {
-      "name": "a result computed before exposure ended is stale",
+      "name": "a result computed before the conversion window closed is stale",
       "patch": {
         "snapshot": {
-          "result": { "computedAt": "2026-09-05T00:00:00.000Z" }
+          "result": {
+            "computedAt": "2026-09-05T00:00:00.000Z"
+          }
         }
       },
       "expected": {
@@ -371,9 +454,13 @@
       "patch": {
         "snapshot": {
           "observedAt": "2026-09-11T06:00:00.000Z",
-          "result": { "computedAt": "2026-09-11T12:00:00.000Z" }
+          "result": {
+            "computedAt": "2026-09-11T12:00:00.000Z"
+          }
         },
-        "evaluation": { "evaluatedAt": "2026-09-11T06:00:00.000Z" }
+        "evaluation": {
+          "evaluatedAt": "2026-09-11T06:00:00.000Z"
+        }
       },
       "expected": {
         "decision": "inconclusive",
@@ -383,12 +470,41 @@
       }
     },
     {
-      "name": "exposure coverage below the plan minimum is inconclusive",
+      "name": "exposure coverage below the plan minimum is graded per arm",
       "patch": {
         "snapshot": {
           "arms": {
-            "treatment": { "exposed": 8000 },
-            "holdout": { "exposed": 900 }
+            "treatment": {
+              "exposed": 8000
+            },
+            "holdout": {
+              "exposed": 900
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["coverage.insufficient", "coverage.insufficient"]
+      }
+    },
+    {
+      "name": "a fully exposed treatment arm cannot carry an under-covered holdout",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "assigned": 9000,
+              "exposed": 9000,
+              "conversions": 2160
+            },
+            "holdout": {
+              "assigned": 1000,
+              "exposed": 900,
+              "conversions": 198
+            }
           }
         }
       },
@@ -402,11 +518,20 @@
     {
       "name": "a sample-ratio mismatch is inconclusive",
       "patch": {
-        "plan": { "minimumExposureCoveragePercent": 50 },
         "snapshot": {
           "arms": {
-            "treatment": { "exposed": 5000 },
-            "holdout": { "exposed": 1000 }
+            "treatment": {
+              "assigned": 6000,
+              "exposed": 5760,
+              "conversions": 1382,
+              "metricValue": 0.24
+            },
+            "holdout": {
+              "assigned": 4000,
+              "exposed": 3840,
+              "conversions": 806,
+              "metricValue": 0.22
+            }
           }
         }
       },
@@ -420,7 +545,9 @@
     {
       "name": "an arm below the minimum sample is inconclusive",
       "patch": {
-        "plan": { "minimumExposureCoveragePercent": 90 },
+        "plan": {
+          "minimumExposureCoveragePercent": 90
+        },
         "snapshot": {
           "arms": {
             "treatment": {
@@ -502,7 +629,11 @@
     },
     {
       "name": "a superseded plan revision is inconclusive",
-      "patch": { "evaluation": { "latestPlanRevision": 2 } },
+      "patch": {
+        "evaluation": {
+          "latestPlanRevision": 2
+        }
+      },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
@@ -512,7 +643,13 @@
     },
     {
       "name": "a plan measuring a superseded journey revision is inconclusive",
-      "patch": { "evaluation": { "currentJourneyRevision": 2 } },
+      "patch": {
+        "evaluation": {
+          "journey": {
+            "revision": 2
+          }
+        }
+      },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
@@ -522,7 +659,11 @@
     },
     {
       "name": "a plan whose journey has no recorded revision is inconclusive",
-      "patch": { "evaluation": { "currentJourneyRevision": null } },
+      "patch": {
+        "evaluation": {
+          "journey": null
+        }
+      },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
@@ -531,9 +672,59 @@
       }
     },
     {
+      "name": "a plan metric the journey revision does not declare is inconclusive",
+      "patch": {
+        "evaluation": {
+          "journey": {
+            "metricKey": "activation"
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["metric.not_catalogued"]
+      }
+    },
+    {
+      "name": "a plan guardrail the journey revision does not declare is inconclusive",
+      "patch": {
+        "evaluation": {
+          "journey": {
+            "guardrailKeys": []
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["metric.guardrail_not_catalogued"]
+      }
+    },
+    {
+      "name": "a conversion window that is not the journey attribution window is inconclusive",
+      "patch": {
+        "evaluation": {
+          "journey": {
+            "attributionWindowHours": 48
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["metric.attribution_window_mismatch"]
+      }
+    },
+    {
       "name": "a connection from another application is inconclusive",
       "patch": {
-        "connection": { "id": "9a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" }
+        "connection": {
+          "id": "9a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        }
       },
       "expected": {
         "decision": "inconclusive",
@@ -544,7 +735,11 @@
     },
     {
       "name": "a portfolio-scoped connection is inconclusive",
-      "patch": { "connection": { "scope": "portfolio" } },
+      "patch": {
+        "connection": {
+          "scope": "portfolio"
+        }
+      },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
@@ -554,7 +749,11 @@
     },
     {
       "name": "a connection from another provider is inconclusive",
-      "patch": { "connection": { "provider": "amplitude" } },
+      "patch": {
+        "connection": {
+          "provider": "amplitude"
+        }
+      },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
@@ -564,7 +763,11 @@
     },
     {
       "name": "a disabled connection is inconclusive",
-      "patch": { "connection": { "enabled": false } },
+      "patch": {
+        "connection": {
+          "enabled": false
+        }
+      },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
@@ -574,7 +777,11 @@
     },
     {
       "name": "a connection without the measurement capability is inconclusive",
-      "patch": { "connection": { "capabilities": [] } },
+      "patch": {
+        "connection": {
+          "capabilities": []
+        }
+      },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
@@ -584,7 +791,11 @@
     },
     {
       "name": "a connection without the measurement write scope is inconclusive",
-      "patch": { "connection": { "grantedScopes": [] } },
+      "patch": {
+        "connection": {
+          "grantedScopes": []
+        }
+      },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
@@ -594,7 +805,13 @@
     },
     {
       "name": "an unhealthy connection is inconclusive",
-      "patch": { "connection": { "health": { "status": "rate_limited" } } },
+      "patch": {
+        "connection": {
+          "health": {
+            "status": "rate_limited"
+          }
+        }
+      },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
@@ -603,15 +820,229 @@
       }
     },
     {
+      "name": "a significant effect read before the plan horizon is inconclusive",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "horizonHours": 480
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": ["stop_rule.not_reached"]
+      }
+    },
+    {
+      "name": "an early readout without a significant effect continues",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "horizonHours": 480
+          }
+        },
+        "snapshot": {
+          "result": {
+            "significance": {
+              "significant": false
+            },
+            "stopRuleSatisfied": false
+          }
+        }
+      },
+      "expected": {
+        "decision": "continue",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a guardrail breach read before the plan horizon is inconclusive",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "horizonHours": 480
+          }
+        },
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 0.006,
+                "holdoutValue": 0.0042
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": ["stop_rule.not_reached"]
+      }
+    },
+    {
+      "name": "a significant effect the provider's stopping rule rejects is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "stopRuleSatisfied": false
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": ["stop_rule.not_satisfied"]
+      }
+    },
+    {
+      "name": "a sequential readout on the analysis cadence can win",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 24
+          }
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a sequential readout between analysis intervals is inconclusive",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 36
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": ["stop_rule.not_reached"]
+      }
+    },
+    {
+      "name": "a provider-significant zero effect establishes no direction",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "metricValue": 0.24
+            },
+            "holdout": {
+              "metricValue": 0.24
+            }
+          },
+          "result": {
+            "effect": {
+              "absoluteEffect": 0,
+              "relativeEffectPercent": 0,
+              "confidenceInterval": {
+                "lower": -0.01,
+                "upper": 0.01
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["effect.zero"]
+      }
+    },
+    {
+      "name": "an effect outside its own confidence interval is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "effect": {
+              "confidenceInterval": {
+                "lower": 0.03,
+                "upper": 0.05
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["effect.inconsistent"]
+      }
+    },
+    {
+      "name": "an effect that contradicts the reported arm values is inconclusive",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "metricValue": 0.2
+            },
+            "holdout": {
+              "metricValue": 0.22
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["effect.inconsistent"]
+      }
+    },
+    {
+      "name": "an effect that contradicts its own relative effect is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "effect": {
+              "relativeEffectPercent": -9.09
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["effect.inconsistent"]
+      }
+    },
+    {
       "name": "several independent inadmissibilities are all reported",
       "patch": {
-        "plan": { "minimumExposureCoveragePercent": 99 },
+        "plan": {
+          "minimumExposureCoveragePercent": 99
+        },
         "snapshot": {
           "status": "incomplete",
           "observedAt": "2026-09-13T01:00:00.000Z"
         },
-        "connection": { "enabled": false },
-        "evaluation": { "evaluatedAt": "2026-09-13T01:00:00.000Z" }
+        "connection": {
+          "enabled": false
+        },
+        "evaluation": {
+          "evaluatedAt": "2026-09-13T01:00:00.000Z"
+        }
       },
       "expected": {
         "decision": "inconclusive",
@@ -620,8 +1051,10 @@
         "issueCodes": [
           "connection.disabled",
           "coverage.insufficient",
+          "coverage.insufficient",
           "provider.data_incomplete",
-          "result.late_data"
+          "result.late_data",
+          "result.late_ingest"
         ]
       }
     }

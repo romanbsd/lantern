@@ -11,7 +11,14 @@ import {
 import type { Evidence } from "@lantern/company-model";
 import type { Sql } from "postgres";
 import { canonicalSha256 } from "./canonical-json.js";
-import { recordEvidenceInTransaction } from "./evidence-store.js";
+import {
+  readEvidenceInTransaction,
+  recordEvidenceInTransaction,
+} from "./evidence-store.js";
+import {
+  latestRevisionWithSql,
+  type LifecycleJourneyRevision,
+} from "./lifecycle-delivery-store.js";
 
 export class LifecycleMeasurementPlanConflictError extends Error {
   override readonly name = "LifecycleMeasurementPlanConflictError";
@@ -75,13 +82,40 @@ export interface RecordLifecycleMeasurementPlanRevisionInput {
   createdBy: string;
 }
 
-export interface AdmitLifecycleMeasurementSnapshotInput {
-  id?: string;
+/**
+ * Everything a decision depends on, read inside the admission transaction
+ * after the plan's advisory lock is held. The evaluator runs against this
+ * state, so a verdict cannot be computed from state that another admission
+ * commits over in between.
+ */
+export type LifecycleMeasurementAdmissionState = {
+  /** Newest plan revision already recorded for the same plan key, if any. */
+  latestPlanRevision: number | null;
+  /** Newest journey revision for the plan journey, if any. */
+  journeyRevision: LifecycleJourneyRevision | null;
+  /** Snapshots already admitted for the snapshot's plan revision. */
+  existingSnapshots: readonly LifecycleMeasurementAdmittedSnapshot[];
+  /** Snapshot source evidence ids that rehydrate to live records. */
+  resolvedSourceEvidenceIds: readonly string[];
+};
+
+export interface AdmitEvaluatedLifecycleMeasurementInput {
   applicationId: string;
   plan: RecordLifecycleMeasurementPlanRevisionInput;
   snapshot: LifecycleMeasurementSnapshot;
-  decision: LifecycleMeasurementDecision;
-  evidence: Evidence;
+  /**
+   * Produces the decision and its evidence from state read under the lock. Runs
+   * inside the admission transaction; throwing rolls the whole admission back.
+   */
+  evaluate: (state: LifecycleMeasurementAdmissionState) =>
+    | {
+        decision: LifecycleMeasurementDecision;
+        evidence: Evidence;
+      }
+    | Promise<{
+        decision: LifecycleMeasurementDecision;
+        evidence: Evidence;
+      }>;
 }
 
 type PlanRow = {
@@ -136,61 +170,21 @@ const SNAPSHOT_COLUMNS = `
 `;
 
 export interface LifecycleMeasurementStore {
-  recordPlanRevision(
-    input: RecordLifecycleMeasurementPlanRevisionInput,
-  ): Promise<LifecycleMeasurementPlanRevision>;
-  latestPlanRevision(
-    applicationId: string,
-    connectionId: string,
-    planKey: string,
-  ): Promise<LifecycleMeasurementPlanRevision | null>;
   listPlanRevisions(
     applicationId: string,
     limit?: number,
   ): Promise<readonly LifecycleMeasurementPlanRevision[]>;
-  admitMeasurement(
-    input: AdmitLifecycleMeasurementSnapshotInput,
+  admitEvaluatedMeasurement(
+    input: AdmitEvaluatedLifecycleMeasurementInput,
   ): Promise<LifecycleMeasurementRecord>;
   listSnapshots(
     applicationId: string,
     limit?: number,
   ): Promise<readonly LifecycleMeasurementRecord[]>;
-  listAdmittedSnapshots(
-    applicationId: string,
-    planKey: string,
-    planRevision: number,
-  ): Promise<readonly LifecycleMeasurementAdmittedSnapshot[]>;
-  findSnapshotByEvidenceId(
-    applicationId: string,
-    evidenceId: string,
-  ): Promise<LifecycleMeasurementRecord | null>;
 }
 
 export class PostgresLifecycleMeasurementStore implements LifecycleMeasurementStore {
   constructor(private readonly sql: Sql) {}
-
-  async recordPlanRevision(
-    input: RecordLifecycleMeasurementPlanRevisionInput,
-  ): Promise<LifecycleMeasurementPlanRevision> {
-    return recordPlanRevisionWithSql(this.sql, input);
-  }
-
-  async latestPlanRevision(
-    applicationId: string,
-    connectionId: string,
-    planKey: string,
-  ): Promise<LifecycleMeasurementPlanRevision | null> {
-    const rows = await this.sql<PlanRow[]>`
-      SELECT ${this.sql.unsafe(PLAN_COLUMNS)}
-        FROM lifecycle_measurement_plans
-       WHERE application_id = ${applicationId}
-         AND connection_id = ${connectionId}
-         AND plan_key = ${planKey}
-       ORDER BY revision DESC
-       LIMIT 1
-    `;
-    return rows[0] ? mapPlan(rows[0]) : null;
-  }
 
   async listPlanRevisions(
     applicationId: string,
@@ -206,11 +200,14 @@ export class PostgresLifecycleMeasurementStore implements LifecycleMeasurementSt
     return rows.map(mapPlan);
   }
 
-  async admitMeasurement(
-    input: AdmitLifecycleMeasurementSnapshotInput,
+  async admitEvaluatedMeasurement(
+    input: AdmitEvaluatedLifecycleMeasurementInput,
   ): Promise<LifecycleMeasurementRecord> {
     return this.sql.begin(async (rawTransaction) => {
-      return admitMeasurementWithSql(rawTransaction as unknown as Sql, input);
+      return admitEvaluatedMeasurementWithSql(
+        rawTransaction as unknown as Sql,
+        input,
+      );
     });
   }
 
@@ -227,41 +224,66 @@ export class PostgresLifecycleMeasurementStore implements LifecycleMeasurementSt
     `;
     return rows.map(mapSnapshot);
   }
+}
 
-  async listAdmittedSnapshots(
-    applicationId: string,
-    planKey: string,
-    planRevision: number,
-  ): Promise<readonly LifecycleMeasurementAdmittedSnapshot[]> {
-    const rows = await this.sql<
-      Array<{ provider_snapshot_id: string; snapshot_sha256: string }>
-    >`
-      SELECT provider_snapshot_id, snapshot_sha256
-        FROM lifecycle_measurement_snapshots
-       WHERE application_id = ${applicationId}
-         AND plan_key = ${planKey}
-         AND plan_revision = ${planRevision}
-       ORDER BY observed_at DESC, id
-       LIMIT 20
-    `;
-    return rows.map((row) => ({
-      providerSnapshotId: row.provider_snapshot_id,
-      snapshotSha256: row.snapshot_sha256,
-    }));
-  }
+/** Serialises admissions that race for the same application, connection, and plan key. */
+async function lockLifecycleMeasurementPlan(
+  sql: Sql,
+  applicationId: string,
+  connectionId: string,
+  planKey: string,
+): Promise<void> {
+  await sql`
+    SELECT pg_advisory_xact_lock(
+      hashtextextended(
+        ${`lifecycle_measurement:${applicationId}:${connectionId}:${planKey}`},
+        0
+      )
+    )
+  `;
+}
 
-  async findSnapshotByEvidenceId(
-    applicationId: string,
-    evidenceId: string,
-  ): Promise<LifecycleMeasurementRecord | null> {
-    const rows = await this.sql<SnapshotRow[]>`
-      SELECT ${this.sql.unsafe(SNAPSHOT_COLUMNS)}
-        FROM lifecycle_measurement_snapshots
-       WHERE application_id = ${applicationId} AND evidence_id = ${evidenceId}
-       LIMIT 1
-    `;
-    return rows[0] ? mapSnapshot(rows[0]) : null;
-  }
+/** Newest recorded plan revision for one plan key, read through a caller's transaction. */
+export async function latestPlanRevisionWithSql(
+  sql: Sql,
+  applicationId: string,
+  connectionId: string,
+  planKey: string,
+): Promise<LifecycleMeasurementPlanRevision | null> {
+  const rows = await sql<PlanRow[]>`
+    SELECT ${sql.unsafe(PLAN_COLUMNS)}
+      FROM lifecycle_measurement_plans
+     WHERE application_id = ${applicationId}
+       AND connection_id = ${connectionId}
+       AND plan_key = ${planKey}
+     ORDER BY revision DESC
+     LIMIT 1
+  `;
+  return rows[0] ? mapPlan(rows[0]) : null;
+}
+
+/** Admitted snapshots of one plan revision, read through a caller's transaction. */
+export async function listAdmittedSnapshotsWithSql(
+  sql: Sql,
+  applicationId: string,
+  planKey: string,
+  planRevision: number,
+): Promise<readonly LifecycleMeasurementAdmittedSnapshot[]> {
+  const rows = await sql<
+    Array<{ provider_snapshot_id: string; snapshot_sha256: string }>
+  >`
+    SELECT provider_snapshot_id, snapshot_sha256
+      FROM lifecycle_measurement_snapshots
+     WHERE application_id = ${applicationId}
+       AND plan_key = ${planKey}
+       AND plan_revision = ${planRevision}
+     ORDER BY observed_at DESC, id
+     LIMIT 20
+  `;
+  return rows.map((row) => ({
+    providerSnapshotId: row.provider_snapshot_id,
+    snapshotSha256: row.snapshot_sha256,
+  }));
 }
 
 export async function recordPlanRevisionWithSql(
@@ -318,23 +340,74 @@ export async function recordPlanRevisionWithSql(
 }
 
 /**
- * Admits one aggregate provider result: the plan revision, the immutable
- * evidence, and the snapshot land in a single transaction so a restart cannot
- * leave an admitted decision without its cited record. Repeated identical
- * writes return the original row; contradicting writes conflict instead of
+ * Admits one aggregate provider result. The plan revision, the state the
+ * decision was derived from, the immutable evidence, and the snapshot all land
+ * in one transaction under the plan's advisory lock, so a restart cannot leave
+ * an admitted decision without its cited record and two racing admissions
+ * cannot both decide from the same stale state. Repeated identical writes
+ * return the original row; contradicting writes conflict instead of
  * overwriting.
  */
-export async function admitMeasurementWithSql(
+export async function admitEvaluatedMeasurementWithSql(
   sql: Sql,
-  input: AdmitLifecycleMeasurementSnapshotInput,
+  input: AdmitEvaluatedLifecycleMeasurementInput,
 ): Promise<LifecycleMeasurementRecord> {
-  const planRevision = await recordPlanRevisionWithSql(sql, input.plan);
+  const plan = LifecycleMeasurementPlanDraftSchema.parse(input.plan.plan);
   const snapshot = LifecycleMeasurementSnapshotSchema.parse(input.snapshot);
-  const decision = LifecycleMeasurementDecisionSchema.parse(input.decision);
   const snapshotSha256 = canonicalSha256(snapshot);
-  const id = input.id ?? randomUUID();
+  const id = randomUUID();
 
-  const evidence = await recordEvidenceInTransaction(sql, input.evidence);
+  await lockLifecycleMeasurementPlan(
+    sql,
+    input.applicationId,
+    plan.connectionId,
+    plan.planKey,
+  );
+
+  const [latestPlanRevision, journeyRevision, existingSnapshots] =
+    await Promise.all([
+      latestPlanRevisionWithSql(
+        sql,
+        input.applicationId,
+        plan.connectionId,
+        plan.planKey,
+      ),
+      latestRevisionWithSql(
+        sql,
+        input.applicationId,
+        plan.connectionId,
+        plan.journeyKey,
+      ),
+      listAdmittedSnapshotsWithSql(
+        sql,
+        input.applicationId,
+        plan.planKey,
+        plan.revision,
+      ),
+    ]);
+
+  const resolvedSourceEvidenceIds: string[] = [];
+  for (const sourceEvidenceId of snapshot.sourceEvidenceIds) {
+    const source = await readEvidenceInTransaction(
+      sql,
+      input.applicationId,
+      sourceEvidenceId,
+    );
+    if (source) resolvedSourceEvidenceIds.push(source.id);
+  }
+
+  const { decision: rawDecision, evidence: rawEvidence } = await input.evaluate(
+    {
+      latestPlanRevision: latestPlanRevision?.revision ?? null,
+      journeyRevision,
+      existingSnapshots,
+      resolvedSourceEvidenceIds,
+    },
+  );
+  const decision = LifecycleMeasurementDecisionSchema.parse(rawDecision);
+
+  const planRevision = await recordPlanRevisionWithSql(sql, input.plan);
+  const evidence = await recordEvidenceInTransaction(sql, rawEvidence);
 
   const inserted = await sql<SnapshotRow[]>`
     INSERT INTO lifecycle_measurement_snapshots (
@@ -356,30 +429,35 @@ export async function admitMeasurementWithSql(
   `;
   if (inserted[0]) return mapSnapshot(inserted[0]);
 
-  // A concurrent writer won the insert; its row is the admitted result.
-  const existingByProvider = await sql<SnapshotRow[]>`
-    SELECT ${sql.unsafe(SNAPSHOT_COLUMNS)}
-      FROM lifecycle_measurement_snapshots
-     WHERE application_id = ${input.applicationId}
-       AND plan_id = ${planRevision.id}
-       AND provider_snapshot_id = ${snapshot.providerSnapshotId}
-  `;
-  const existing =
-    existingByProvider[0] ??
-    (
-      await sql<SnapshotRow[]>`
-        SELECT ${sql.unsafe(SNAPSHOT_COLUMNS)}
-          FROM lifecycle_measurement_snapshots
-         WHERE application_id = ${input.applicationId}
-           AND evidence_id = ${evidence.id}
-      `
-    )[0];
-  if (!existing) {
+  // A concurrent writer won the insert. A row carrying this request's own
+  // evidence id is this request's committed result, whatever state has moved
+  // since the verdict; a row sharing only the provider snapshot identity must
+  // agree with the content we just evaluated or it is a contradiction.
+  const existingByEvidence = (
+    await sql<SnapshotRow[]>`
+      SELECT ${sql.unsafe(SNAPSHOT_COLUMNS)}
+        FROM lifecycle_measurement_snapshots
+       WHERE application_id = ${input.applicationId}
+         AND evidence_id = ${evidence.id}
+    `
+  )[0];
+  if (existingByEvidence) return mapSnapshot(existingByEvidence);
+
+  const existingByProvider = (
+    await sql<SnapshotRow[]>`
+      SELECT ${sql.unsafe(SNAPSHOT_COLUMNS)}
+        FROM lifecycle_measurement_snapshots
+       WHERE application_id = ${input.applicationId}
+         AND plan_id = ${planRevision.id}
+         AND provider_snapshot_id = ${snapshot.providerSnapshotId}
+    `
+  )[0];
+  if (!existingByProvider) {
     throw new LifecycleMeasurementSnapshotConflictError(
       "Lifecycle measurement snapshot conflicted without a resolvable existing row",
     );
   }
-  return resolveAdmittedSnapshot(existing, snapshotSha256, decision);
+  return resolveAdmittedSnapshot(existingByProvider, snapshotSha256, decision);
 }
 
 /**

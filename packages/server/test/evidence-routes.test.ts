@@ -70,6 +70,7 @@ describe("evidence routes", () => {
       "engineering:delivery_gate",
       "google-play-mcp:release-lifecycle",
       "release-train:guardrail_sample",
+      "lifecycle:measurement_result",
     ]) {
       const inserted: unknown[][] = [];
       const audit = vi.fn(async () => undefined);
