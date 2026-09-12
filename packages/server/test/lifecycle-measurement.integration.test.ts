@@ -298,6 +298,7 @@ if (!databaseUrl) {
     "settled-plan",
     "reread-period-plan",
     "backwards-readout-plan",
+    "privacy-plan",
   ] as const;
 
   /**
@@ -549,6 +550,95 @@ if (!databaseUrl) {
     `;
   }
 
+  /** Shapes of the aggregate identifiers a measurement record legitimately holds. */
+  const AGGREGATE_IDENTIFIER_SHAPES = [
+    /^[0-9a-f]{64}$/i,
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i,
+  ];
+
+  /**
+   * Classifies a recorded string as recipient data, or `null` when it is not.
+   * The classifier is deliberately narrow so it cannot fail on a legitimate
+   * aggregate: digests and UUIDs are excluded before anything else, and only
+   * strings that are unambiguously a mailbox, a dialable number, or a subject
+   * handle are reported. Known limitation: a dot-separated all-numeric string
+   * (`555.123.4567`) is shape-identical to a dotted version (`2026.09.12`), so
+   * period-separated runs are not treated as telephone numbers.
+   */
+  function recipientShape(value: string): string | null {
+    if (value.includes("@")) return "a mailbox";
+    if (AGGREGATE_IDENTIFIER_SHAPES.some((shape) => shape.test(value))) {
+      return null;
+    }
+    const digits = value.replace(/\D/g, "");
+    if (digits.length >= 7 && /^[+(\d][\d\s()+-]*\d$/.test(value)) {
+      return "a dialable number";
+    }
+    if (
+      /^(?:user|usr|acct|account|device|subscriber|profile|recipient|customer|contact)[:_.-][0-9a-z]/i.test(
+        value,
+      )
+    ) {
+      return "a subject handle";
+    }
+    return null;
+  }
+
+  function collectRecordedStrings(value: unknown): {
+    keys: string[];
+    values: string[];
+  } {
+    const keys: string[] = [];
+    const values: string[] = [];
+    const walk = (child: unknown): void => {
+      if (Array.isArray(child)) {
+        for (const item of child) walk(item);
+        return;
+      }
+      if (child === null || typeof child !== "object") {
+        if (typeof child === "string") values.push(child);
+        return;
+      }
+      for (const [key, nested] of Object.entries(child)) {
+        keys.push(key);
+        walk(nested);
+      }
+    };
+    walk(value);
+    return { keys, values };
+  }
+
+  /**
+   * A durable record may hold aggregates and identifiers, never recipient data:
+   * neither the field names nor any string value may name a person, an
+   * address, or a device, at any depth.
+   */
+  function assertNoRecipientData(record: unknown, label: string): void {
+    const { keys, values } = collectRecordedStrings(record);
+    for (const forbidden of [
+      "email",
+      "emailAddress",
+      "address",
+      "phone",
+      "phoneNumber",
+      "msisdn",
+      "userId",
+      "userIds",
+      "recipientId",
+      "subscriberId",
+      "deviceToken",
+      "externalId",
+      "contactId",
+    ]) {
+      expect(keys, `${label} carries a ${forbidden} field`).not.toContain(
+        forbidden,
+      );
+    }
+    for (const value of values) {
+      expect(recipientShape(value), `${label} carries ${value}`).toBeNull();
+    }
+  }
+
   it("admits an admissible candidate win and lists it", async () => {
     const applicationId = applications.main;
     const connectionId = await createConnection(applicationId);
@@ -577,35 +667,148 @@ if (!databaseUrl) {
     expect(portfolio.plans[0]?.eligiblePopulationSha256).toBe("a".repeat(64));
 
     // The admitted evidence is the aggregate record: no recipient-level keys
-    // reached the immutable store.
+    // or values reached the immutable store.
     const rows = await sql<{ content: unknown }[]>`
       SELECT content FROM evidence_records
        WHERE application_id = ${applicationId} AND id = ${result.evidenceId}
     `;
     expect(rows).toHaveLength(1);
-    const keys = new Set<string>();
-    const walk = (value: unknown): void => {
-      if (Array.isArray(value)) {
-        for (const item of value) walk(item);
-        return;
-      }
-      if (value === null || typeof value !== "object") return;
-      for (const [key, child] of Object.entries(value)) {
-        keys.add(key);
-        walk(child);
-      }
-    };
-    walk(rows[0]?.content);
-    for (const forbidden of [
-      "email",
-      "userId",
-      "userIds",
-      "address",
-      "phone",
-      "deviceToken",
-    ]) {
-      expect(keys.has(forbidden)).toBe(false);
+    assertNoRecipientData(rows[0]?.content, "evidence content");
+  });
+
+  it("keeps recipient-shaped data out of evidence, audit metadata, and memory", async () => {
+    const applicationId = applications.main;
+    const planKey = "privacy-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+
+    // The request key is the one caller-authored string on this path, so it
+    // stands in for a hostile caller. Revision 1 is recorded through the
+    // production command, which is what writes the plan audit row; revision 2
+    // is the design that preceded the measured period, and the result is
+    // admitted against it.
+    const requestKey = `lifecycle-holdout-plan-${randomUUID()}`;
+    const recorded = await commands.recordLifecycleMeasurementPlan(
+      applicationId,
+      {
+        idempotencyKey: requestKey,
+        plan: planDraft(connectionId, { planKey }),
+      },
+      operator.id,
+    );
+    expect(recorded.replayed).toBe(false);
+
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+      revision: 2,
+    });
+    const result = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, plan),
+      operator.id,
+    );
+    expect(result.decision.decision).toBe("candidate_win");
+
+    const auditRows = await sql<{ event_type: string; metadata: unknown }[]>`
+      SELECT event_type, metadata
+        FROM audit_events
+       WHERE application_id = ${applicationId}
+         AND metadata->>'planKey' = ${planKey}
+       ORDER BY event_type
+    `;
+    expect(auditRows.map((row) => row.event_type)).toEqual([
+      "lifecycle.measurement_plan.recorded",
+      "lifecycle.measurement_result_recorded",
+    ]);
+    for (const row of auditRows) {
+      assertNoRecipientData(row.metadata, `audit ${row.event_type}`);
     }
+    // The key identifies the recording for support as a digest; the raw text
+    // never lands in a durable operational record.
+    const serialized = JSON.stringify(auditRows);
+    expect(serialized).not.toContain(requestKey);
+    expect(serialized).toContain(canonicalSha256(requestKey));
+
+    const evidenceRows = await sql<{ content: unknown }[]>`
+      SELECT content FROM evidence_records
+       WHERE application_id = ${applicationId} AND id = ${result.evidenceId}
+    `;
+    expect(evidenceRows).toHaveLength(1);
+    assertNoRecipientData(evidenceRows[0]?.content, "evidence content");
+
+    // Mnemon is derived memory; a measurement aggregate is evidence for the
+    // experiment decision service, so nothing links it into memory and no
+    // projection is queued behind it.
+    const links = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM memory_evidence
+       WHERE evidence_id = ${result.evidenceId}
+    `;
+    expect(links[0]?.count).toBe("0");
+  });
+
+  it("binds the snapshot provider column to the contract's provider key", async () => {
+    const applicationId = applications.main;
+    const planKey = "provider-column-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const planRows = await sql<{ id: string }[]>`
+      SELECT id FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId}
+         AND plan_key = ${planKey}
+         AND revision = ${plan.revision}
+    `;
+    const planId = planRows[0]?.id ?? "";
+    const citation = await recordEvidence(
+      applicationId,
+      "integration:statsig:provider_export",
+      [sourceDigest(applicationId)],
+      providerFor(planKey),
+    );
+
+    // The column is the contract's `IntegrationProviderSchema`: a one-character
+    // key and one at the 120-character maximum are both storable, so a
+    // capability-scoped connection whose provider passes contracts is never
+    // refused by the database as an unhandled failure.
+    const insertProvider = (provider: string) => sql`
+      INSERT INTO lifecycle_measurement_snapshots (
+        application_id, id, plan_id, plan_key, plan_revision, journey_key,
+        journey_revision, connection_id, provider, provider_snapshot_id,
+        source_sha256, snapshot_sha256, observed_at, status, decision,
+        decision_detail, snapshot, evidence_id
+      ) VALUES (
+        ${applicationId}, ${randomUUID()}, ${planId}, ${planKey},
+        ${plan.revision}, ${plan.journeyKey}, ${plan.journeyRevision},
+        ${connectionId}, ${provider}, ${randomBytes(32).toString("hex")},
+        ${sourceDigest(applicationId)}, ${canonicalSha256({ provider })},
+        ${new Date().toISOString()}, 'complete', 'inconclusive',
+        ${sql.json({})}, ${sql.json({})}, ${citation.id}
+      )
+    `;
+    await insertProvider("a");
+    await insertProvider(`a${"b".repeat(119)}`);
+    for (const invalid of [
+      // A leading digit is not a provider key...
+      "1statsig",
+      // ...nor is a mailbox...
+      "alice@example.com",
+      // ...and one character past the maximum is over the bound.
+      `a${"b".repeat(120)}`,
+    ]) {
+      await expect(insertProvider(invalid)).rejects.toThrow(
+        /lifecycle_measurement_snapshots_provider_check/,
+      );
+    }
+
+    // These rows exist only to exercise the column's constraint, and the
+    // portfolio read maps every admitted row in the application, so the stub
+    // payloads are removed rather than left for another assertion to trip on.
+    await sql`
+      DELETE FROM lifecycle_measurement_snapshots
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
   });
 
   it("replays the same request stably and refuses a changed payload", async () => {
@@ -845,7 +1048,15 @@ if (!databaseUrl) {
       exposureWindowHours: 24,
       conversionWindowHours: 24,
       dataLatencyAllowanceHours: 96,
-      stopRule: { kind: "sequential", analysisIntervalHours: 24 },
+      // Two precommitted analyses, spaced one measured window apart, so the
+      // second look measures the period that opens when the first one closes.
+      // The plan commits to 90% across both looks, which is 95% for each.
+      minimumConfidenceLevel: 0.9,
+      stopRule: {
+        kind: "sequential",
+        analysisIntervalHours: 48,
+        plannedLooks: 2,
+      },
     });
     const base = Date.now();
     // The first planned look measures the period that closed an hour before the
@@ -955,7 +1166,15 @@ if (!databaseUrl) {
       exposureWindowHours: 24,
       conversionWindowHours: 24,
       dataLatencyAllowanceHours: 96,
-      stopRule: { kind: "sequential", analysisIntervalHours: 24 },
+      // Two precommitted analyses, spaced one measured window apart, so the
+      // second look measures the period that opens when the first one closes.
+      // The plan commits to 90% across both looks, which is 95% for each.
+      minimumConfidenceLevel: 0.9,
+      stopRule: {
+        kind: "sequential",
+        analysisIntervalHours: 48,
+        plannedLooks: 2,
+      },
     });
     const base = Date.now();
     const firstPeriod = periodWindows(base - 97 * HOUR_MS, base + MINUTE_MS);
@@ -1013,7 +1232,14 @@ if (!databaseUrl) {
 
     const plan = await seedPlanRevision(applicationId, connectionId, {
       planKey,
-      stopRule: { kind: "sequential", analysisIntervalHours: 24 },
+      // Two precommitted analyses: the plan commits to 90% across them, which
+      // is the 95% each analysis reports.
+      minimumConfidenceLevel: 0.9,
+      stopRule: {
+        kind: "sequential",
+        analysisIntervalHours: 240,
+        plannedLooks: 2,
+      },
     });
     const observedAt = Date.now();
     const first = await commands.ingestLifecycleMeasurementResult(

@@ -4110,7 +4110,10 @@ export class OperatorCommandService {
         eligiblePopulationSha256: outcome.revision.eligiblePopulationSha256,
         planSha256: outcome.revision.planSha256,
         replayed: outcome.replayed,
-        idempotencyKey: request.idempotencyKey,
+        // The key is caller-authored text, and an audit row is a log line: a
+        // digest identifies the recording for support without putting a
+        // possibly recipient-shaped string into durable operational records.
+        idempotencyKeySha256: canonicalSha256(request.idempotencyKey),
       },
     });
 
