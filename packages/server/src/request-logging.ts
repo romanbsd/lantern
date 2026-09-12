@@ -17,10 +17,15 @@ const traceParent = /^00-([a-f0-9]{32})-([a-f0-9]{16})-([a-f0-9]{2})$/i;
 // when Express never matched a route (rejected before routing by
 // requireTrustedOrigin/requireOperator, or a malformed URL), since
 // request.route is only set after successful route matching.
+// Express routing is case-insensitive by default (no `case sensitive
+// routing` setting is enabled), so a mixed-case path can still reach the
+// route; these fallback patterns must match regardless of case too, or a
+// request rejected before routing (e.g. by requireTrustedOrigin) with a
+// mixed-case path would log its raw provider ids unredacted.
 const supportInvestigationConversationAndMessage =
-  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+\/messages\/[^/]+\/?$/;
+  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+\/messages\/[^/]+\/?$/i;
 const supportInvestigationConversation =
-  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+\/?$/;
+  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+\/?$/i;
 
 function redactUnmatchedPath(path: string): string {
   const withMessage = supportInvestigationConversationAndMessage.exec(path);

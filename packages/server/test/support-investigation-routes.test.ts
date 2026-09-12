@@ -65,6 +65,7 @@ class FakeStore implements SupportInvestigationStore {
         createdAt: input.snapshot.createdAt,
         updatedAt: input.snapshot.updatedAt,
         embeddedMessageCount: input.snapshot.embeddedMessageCount,
+        citedEvidenceId: "55555555-5555-4555-8555-555555555555",
       };
     },
   );
