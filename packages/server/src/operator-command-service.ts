@@ -2472,7 +2472,14 @@ export class OperatorCommandService {
       .filter(
         (candidate) =>
           candidate.capability === mastodonPublicationCapability &&
-          candidate.status === "succeeded" &&
+          // Not just "succeeded": a proposal approved but not yet executed
+          // (or mid-execution/reconciling) still holds its slot in the
+          // frequency window. Ignoring it here would let a second proposal
+          // for the same account be approved before the first ever
+          // executes, so both later collide at execute-time where the
+          // shared runtime's fixed, short retry backoff cannot honor the
+          // policy's much longer minimum-gap/window durations.
+          SOCIAL_PUBLISH_FREQUENCY_RESERVING_STATUSES.has(candidate.status) &&
           isConnectionRequest(candidate.request, connectionId),
       )
       .map((candidate) => candidate.createdAt);
@@ -3947,6 +3954,14 @@ export class OperatorCommandService {
 function missingApplication(applicationId: string): ApplicationNotFoundError {
   return new ApplicationNotFoundError(`Application ${applicationId} not found`);
 }
+
+// Any status other than a terminal dead-end ("failed", "rejected",
+// "cancelled") still holds, or once held, a place in the frequency window:
+// pending_approval/approved/executing haven't published yet but are on
+// track to, and reconciling means the provider outcome is still unknown.
+const SOCIAL_PUBLISH_FREQUENCY_RESERVING_STATUSES = new Set<
+  ExternalAction["status"]
+>(["pending_approval", "approved", "executing", "reconciling", "succeeded"]);
 
 function isConnectionRequest(request: unknown, connectionId: string): boolean {
   return (

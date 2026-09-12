@@ -607,4 +607,49 @@ describe("Social publication propose command", () => {
     ).rejects.toThrow(/frequency policy/i);
     expect(test.propose).not.toHaveBeenCalled();
   });
+
+  it("refuses when a not-yet-executed proposal for the same connection already holds the frequency slot", async () => {
+    // The prior action hasn't published yet (still pending_approval), so a
+    // check that only counts "succeeded" actions would let this second
+    // proposal through, and both would later collide at execute-time where
+    // the shared runtime's short retry backoff cannot honor the policy's
+    // much longer minimum-gap duration.
+    const now = new Date().toISOString();
+    const pendingAction = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: now,
+      createdBy: { kind: "human", id: "operator" },
+      traceId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      runId: null,
+      capability: mastodonPublicationCapability,
+      riskClass: 2,
+      status: "pending_approval" as const,
+      request: { connectionId },
+      requestSha256: "b".repeat(64),
+      idempotencyKey: `social-publication:${connectionId}:not-yet-executed`,
+      approvalId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      providerReference: null,
+    } satisfies ExternalAction;
+    const test = service({ existingActions: [pendingAction] });
+    await expect(
+      test.commands.proposeSocialPublication(
+        applicationId,
+        {
+          connectionId,
+          packageId,
+          revision: 1,
+          requestId: "second-request-while-first-pending",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(/frequency policy/i);
+    expect(test.propose).not.toHaveBeenCalled();
+  });
 });
