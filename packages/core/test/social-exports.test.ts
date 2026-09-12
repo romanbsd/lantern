@@ -1009,7 +1009,7 @@ describe("review hardening", () => {
     expect(codes(adopted.issues)).toContain("schedule_conflicts_with_calendar");
   });
 
-  it("forbids a destination field on copy-placed packs and secret-like UTM values", () => {
+  it("allows a destination on a copy-placed pack, embedded in the copy rather than a structured field", () => {
     const destination = {
       url: "https://spore.example/grow",
       utm: {
@@ -1020,11 +1020,11 @@ describe("review hardening", () => {
         term: null,
       },
     };
-    const notAllowed = validateSocialExportPackage(
+    const allowed = validateSocialExportPackage(
       { ...fixture("x_post"), destination },
       packFor("x_post"),
     );
-    expect(codes(notAllowed.issues)).toContain("destination_not_allowed");
+    expect(codes(allowed.issues)).not.toContain("destination_not_allowed");
 
     const secretUtm = validateSocialExportPackage(
       {
