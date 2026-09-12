@@ -16,6 +16,7 @@ export * from "./external-action-store.js";
 export * from "./g2-production-proof-store.js";
 export * from "./lifecycle-store.js";
 export * from "./lifecycle-delivery-store.js";
+export * from "./lifecycle-measurement-store.js";
 export * from "./measurement-store.js";
 export * from "./integration-connection-store.js";
 export * from "./migrations.js";

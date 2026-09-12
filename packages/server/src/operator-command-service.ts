@@ -222,6 +222,12 @@ import {
   type ReleaseTrainProviderState,
   type ReleaseTrainRollbackApproval,
   type ReleaseTrainRolloutStage,
+  LifecycleMeasurementEvidenceContentSchema,
+  LifecycleMeasurementPortfolioSchema,
+  LifecycleMeasurementResultIngestRequestSchema,
+  type LifecycleMeasurementPortfolio,
+  type LifecycleMeasurementResult,
+  type LifecycleMeasurementResultIngestRequest,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -259,6 +265,7 @@ import {
   type ReleaseTrainStore,
   type PostgresEvidenceStore,
   type LifecycleDeliveryStore,
+  type LifecycleMeasurementStore,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
@@ -273,13 +280,16 @@ import {
   buildDeliveryGateEvidenceContent,
   buildLifecycleAudienceDryRunEvidenceContent,
   buildLifecycleDeliveryActionRequest,
+  buildLifecycleMeasurementEvidenceContent,
   canonicalJson,
+  lifecycleMeasurementPlanSha256,
   assessReleaseTrainObservation,
   DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
   DELIVERY_GATE_EVIDENCE_SOURCE,
   evaluateDeliveryGate,
   evaluateLifecycleDeliveryPreview,
   evaluateLifecycleDryRun,
+  evaluateLifecycleMeasurement,
   evaluateReleaseCampaignReadiness,
   evaluateReleaseTrainEligibility,
   evaluateReleaseTrainReconciliation,
@@ -435,6 +445,12 @@ export class OperatorCommandService {
       "get" | "getNewestReleaseObservation" | "record"
     >,
     private readonly socialPublisherReservations?: SocialPublisherReservationStore,
+    private readonly lifecycleMeasurement?: LifecycleMeasurementStore,
+    /** Read half only: the measurement store writes its own evidence in-transaction. */
+    private readonly lifecycleMeasurementEvidence?: Pick<
+      PostgresEvidenceStore,
+      "get"
+    >,
   ) {}
 
   async execute(
@@ -4026,6 +4042,248 @@ export class OperatorCommandService {
     });
 
     return { evidenceId: stored.id, decision };
+  }
+
+  /**
+   * Admits one provider-computed aggregate holdout result. Only open-layer
+   * citation resolution happens here: the connection is looked up in this
+   * application (a connection from another application simply does not exist
+   * here), and cited source records that do not rehydrate in this application
+   * are reported to the evaluator as unresolved rather than dropped. The plan
+   * revision, the immutable evidence, and the snapshot are written together, so
+   * a crash cannot leave an admitted decision without its cited record.
+   */
+  async ingestLifecycleMeasurementResult(
+    rawApplicationId: string,
+    rawRequest: LifecycleMeasurementResultIngestRequest,
+    actorId: string,
+  ): Promise<LifecycleMeasurementResult> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    await this.requireApplication(applicationId);
+    const request =
+      LifecycleMeasurementResultIngestRequestSchema.parse(rawRequest);
+    const companyId = await this.applications.companyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+
+    const connection = await this.integrationStore().get(
+      applicationId,
+      request.plan.connectionId,
+    );
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        `Integration connection ${request.plan.connectionId} was not found for application ${applicationId}`,
+      );
+    }
+
+    const evidenceStore = this.requireLifecycleMeasurementEvidence();
+    const evidenceId = deriveIdempotentEvidenceId(
+      applicationId,
+      "lifecycle:measurement_result",
+      request.idempotencyKey,
+    );
+    const requestDigest = canonicalSha256({
+      plan: request.plan,
+      snapshot: request.snapshot,
+    });
+    // A replay returns the decision that committed, before any check that reads
+    // current state: the plan or journey may have moved since, and a retry that
+    // recomputed the verdict would answer differently for the same request.
+    const existing = await evidenceStore.get(applicationId, evidenceId);
+    if (existing) {
+      const existingContent = LifecycleMeasurementEvidenceContentSchema.parse(
+        existing.content,
+      );
+      const existingDigest = canonicalSha256({
+        plan: existingContent.plan,
+        snapshot: existingContent.snapshot,
+      });
+      if (existingDigest !== requestDigest) {
+        throw new EvidenceIdempotencyConflictError(
+          `Lifecycle measurement result ${evidenceId} already exists with different content`,
+        );
+      }
+      return { evidenceId: existing.id, decision: existingContent.decision };
+    }
+
+    const resolvedSourceEvidenceIds: string[] = [];
+    for (const sourceEvidenceId of request.snapshot.sourceEvidenceIds) {
+      const source = await evidenceStore.get(applicationId, sourceEvidenceId);
+      if (source) resolvedSourceEvidenceIds.push(source.id);
+    }
+
+    const store = this.lifecycleMeasurementStore();
+    const [latestPlanRevision, currentJourneyRevision, existingSnapshots] =
+      await Promise.all([
+        store.latestPlanRevision(
+          applicationId,
+          request.plan.connectionId,
+          request.plan.planKey,
+        ),
+        this.lifecycleDeliveryStore().latestRevision(
+          applicationId,
+          request.plan.connectionId,
+          request.plan.journeyKey,
+        ),
+        store.listAdmittedSnapshots(
+          applicationId,
+          request.plan.planKey,
+          request.plan.revision,
+        ),
+      ]);
+
+    const decision = evaluateLifecycleMeasurement({
+      plan: request.plan,
+      snapshot: request.snapshot,
+      connection: {
+        id: connection.id,
+        provider: connection.provider,
+        enabled: connection.enabled,
+        scope: connection.scope,
+        capabilities: connection.capabilities,
+        grantedScopes: connection.grantedScopes,
+        health: { status: connection.health.status },
+      },
+      currentJourneyRevision: currentJourneyRevision?.revision ?? null,
+      latestPlanRevision: latestPlanRevision?.revision ?? null,
+      existingSnapshots,
+      resolvedSourceEvidenceIds,
+      evaluatedAt: new Date().toISOString(),
+    });
+
+    const content = buildLifecycleMeasurementEvidenceContent({
+      plan: request.plan,
+      snapshot: request.snapshot,
+      decision,
+    });
+    const now = new Date().toISOString();
+    const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+      id: evidenceId,
+      type: "evidence",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: now,
+      createdBy: { kind: "human", id: actorId },
+      traceId: request.traceId ?? randomUUID(),
+      causationId: request.causationId ?? null,
+      correlationId: request.correlationId ?? null,
+      provenance: [
+        {
+          kind: "upstream",
+          source: `integration:${connection.provider}:${connection.id}`,
+          observedAt: request.snapshot.observedAt,
+          contentSha256: request.snapshot.sourceSha256,
+          revision: String(request.plan.revision),
+        },
+      ],
+      source: "lifecycle:measurement_result",
+      observedAt: request.snapshot.observedAt,
+      content,
+      contentSha256: canonicalSha256(content),
+      confidence: 1,
+      sensitivity: "internal",
+      artifactId: null,
+      expiresAt: null,
+    });
+
+    const stored = await store.admitMeasurement({
+      applicationId,
+      plan: {
+        applicationId,
+        plan: request.plan,
+        requestId: evidenceId,
+        // The revision's content identity is the plan, not the result: a
+        // second provider result for one revision must reach the evaluator
+        // instead of being refused as a different revision.
+        planSha256: lifecycleMeasurementPlanSha256(request.plan),
+        createdBy: actorId,
+      },
+      snapshot: request.snapshot,
+      decision,
+      evidence,
+    });
+
+    await this.audit({
+      eventType:
+        decision.decision === "inconclusive"
+          ? "lifecycle.measurement_result.inconclusive"
+          : "lifecycle.measurement_result_recorded",
+      message: "Lifecycle holdout measurement result admitted",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        evidenceId: stored.evidenceId,
+        planKey: request.plan.planKey,
+        planRevision: request.plan.revision,
+        journeyKey: request.plan.journeyKey,
+        journeyRevision: request.plan.journeyRevision,
+        connectionId: connection.id,
+        provider: request.snapshot.provider,
+        providerSnapshotId: request.snapshot.providerSnapshotId,
+        status: request.snapshot.status,
+        decision: stored.decision.decision,
+        admissible: stored.decision.admissible,
+        issueCodes: stored.decision.issues.map((entry) => entry.code),
+        treatmentExposed: stored.decision.treatmentExposed,
+        holdoutExposed: stored.decision.holdoutExposed,
+      },
+    });
+
+    return { evidenceId: stored.evidenceId, decision: stored.decision };
+  }
+
+  async listLifecycleMeasurements(
+    rawApplicationId: string,
+  ): Promise<LifecycleMeasurementPortfolio> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    await this.requireApplication(applicationId);
+    const store = this.lifecycleMeasurementStore();
+    const [plans, snapshots] = await Promise.all([
+      store.listPlanRevisions(applicationId),
+      store.listSnapshots(applicationId),
+    ]);
+    return LifecycleMeasurementPortfolioSchema.parse({
+      plans: plans.map((plan) => ({
+        planKey: plan.planKey,
+        revision: plan.revision,
+        connectionId: plan.connectionId,
+        journeyKey: plan.journeyKey,
+        journeyRevision: plan.journeyRevision,
+        eligiblePopulationSha256: plan.eligiblePopulationSha256,
+        createdAt: plan.createdAt,
+      })),
+      results: snapshots.map((snapshot) => ({
+        evidenceId: snapshot.evidenceId,
+        planKey: snapshot.planKey,
+        planRevision: snapshot.planRevision,
+        journeyKey: snapshot.journeyKey,
+        journeyRevision: snapshot.journeyRevision,
+        provider: snapshot.provider,
+        providerSnapshotId: snapshot.providerSnapshotId,
+        observedAt: snapshot.observedAt,
+        status: snapshot.status,
+        decision: snapshot.decision,
+        createdAt: snapshot.createdAt,
+      })),
+    });
+  }
+
+  private lifecycleMeasurementStore(): LifecycleMeasurementStore {
+    if (!this.lifecycleMeasurement) {
+      throw new Error("Lifecycle measurement store is not configured");
+    }
+    return this.lifecycleMeasurement;
+  }
+
+  private requireLifecycleMeasurementEvidence(): Pick<
+    PostgresEvidenceStore,
+    "get"
+  > {
+    if (!this.lifecycleMeasurementEvidence) {
+      throw new Error("Lifecycle measurement evidence store is not configured");
+    }
+    return this.lifecycleMeasurementEvidence;
   }
 
   private lifecycleDeliveryStore(): LifecycleDeliveryStore {

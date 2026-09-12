@@ -1,0 +1,629 @@
+{
+  "base": {
+    "plan": {
+      "planKey": "onboarding-holdout",
+      "revision": 1,
+      "connectionId": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
+      "journeyKey": "onboarding-day-1",
+      "journeyRevision": 1,
+      "eligiblePopulationSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "assignedUnit": "account",
+      "allocation": { "treatmentPercent": 90, "holdoutPercent": 10 },
+      "assignmentMethod": "deterministic_hash",
+      "exposureWindowHours": 168,
+      "conversionWindowHours": 72,
+      "primaryMetric": {
+        "metricKey": "activation_rate",
+        "direction": "increase"
+      },
+      "guardrails": [
+        {
+          "metricKey": "unsubscribe_rate",
+          "direction": "decrease",
+          "maxDegradationPercent": 10
+        }
+      ],
+      "minimumSamplePerArm": 500,
+      "minimumExposureCoveragePercent": 95,
+      "sampleRatioTolerancePercent": 5,
+      "dataLatencyAllowanceHours": 48,
+      "stopRule": { "kind": "fixed_horizon", "horizonHours": 336 }
+    },
+    "snapshot": {
+      "provider": "statsig",
+      "providerSnapshotId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sourceSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "observedAt": "2026-09-12T00:00:00.000Z",
+      "status": "complete",
+      "planKey": "onboarding-holdout",
+      "planRevision": 1,
+      "journeyKey": "onboarding-day-1",
+      "journeyRevision": 1,
+      "assignmentMethod": "deterministic_hash",
+      "exposureWindowStart": "2026-09-01T00:00:00.000Z",
+      "exposureWindowEnd": "2026-09-08T00:00:00.000Z",
+      "conversionWindowEnd": "2026-09-11T00:00:00.000Z",
+      "primaryMetricKey": "activation_rate",
+      "arms": {
+        "treatment": {
+          "assigned": 9000,
+          "exposed": 8550,
+          "conversions": 2052,
+          "metricValue": 0.24
+        },
+        "holdout": {
+          "assigned": 1000,
+          "exposed": 950,
+          "conversions": 209,
+          "metricValue": 0.22
+        }
+      },
+      "result": {
+        "calculationId": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "calculationVersion": "1.4.2",
+        "computedAt": "2026-09-11T12:00:00.000Z",
+        "significance": {
+          "method": "two_proportion_z_test",
+          "confidenceLevel": 0.95,
+          "significant": true,
+          "pValue": 0.008
+        },
+        "effect": {
+          "absoluteEffect": 0.02,
+          "relativeEffectPercent": 9.09,
+          "confidenceInterval": { "lower": 0.005, "upper": 0.035 }
+        },
+        "guardrails": [
+          {
+            "metricKey": "unsubscribe_rate",
+            "treatmentValue": 0.0042,
+            "holdoutValue": 0.0042
+          }
+        ],
+        "stopRuleSatisfied": true
+      },
+      "sourceEvidenceIds": ["0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77"]
+    },
+    "connection": {
+      "id": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
+      "provider": "statsig",
+      "enabled": true,
+      "scope": "application",
+      "capabilities": ["lifecycle.measurement.result"],
+      "grantedScopes": ["lifecycle.measurement.write"],
+      "health": { "status": "healthy" }
+    },
+    "evaluation": {
+      "currentJourneyRevision": 1,
+      "latestPlanRevision": 1,
+      "existingSnapshots": [],
+      "resolvedSourceEvidenceIds": ["0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77"],
+      "evaluatedAt": "2026-09-12T00:00:00.000Z"
+    }
+  },
+  "cases": [
+    {
+      "name": "admissible provider-significant lift in the desired direction is a candidate win",
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "an unfinished experiment continues",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "significance": { "significant": false },
+            "stopRuleSatisfied": false
+          }
+        }
+      },
+      "expected": {
+        "decision": "continue",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "reaching the stop rule without a significant effect is inconclusive",
+      "patch": {
+        "snapshot": { "result": { "significance": { "significant": false } } }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": ["experiment.inconclusive_at_stop_rule"]
+      }
+    },
+    {
+      "name": "a significant effect against the desired direction stops for harm",
+      "patch": {
+        "snapshot": { "result": { "effect": { "absoluteEffect": -0.02 } } }
+      },
+      "expected": {
+        "decision": "stop_harm",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a breached guardrail stops for harm even when the primary metric wins",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 0.006,
+                "holdoutValue": 0.0042
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "stop_harm",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a guardrail reported at a zero baseline fails closed",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 0.0042,
+                "holdoutValue": 0
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["guardrail.baseline_zero"]
+      }
+    },
+    {
+      "name": "a planned guardrail the provider never reported fails closed",
+      "patch": {
+        "snapshot": { "result": { "guardrails": [] } }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["guardrail.missing"]
+      }
+    },
+    {
+      "name": "missing telemetry is never a win",
+      "patch": {
+        "snapshot": {
+          "status": "no_data",
+          "result": null,
+          "arms": {
+            "treatment": {
+              "assigned": 0,
+              "exposed": 0,
+              "conversions": 0,
+              "metricValue": 0
+            },
+            "holdout": {
+              "assigned": 0,
+              "exposed": 0,
+              "conversions": 0,
+              "metricValue": 0
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "coverage.no_assignment",
+          "coverage.no_exposure",
+          "provider.no_data",
+          "sample.insufficient"
+        ]
+      }
+    },
+    {
+      "name": "incomplete provider data is never a win",
+      "patch": { "snapshot": { "status": "incomplete" } },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["provider.data_incomplete"]
+      }
+    },
+    {
+      "name": "a discovered zero is never a win",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "assigned": 0,
+              "exposed": 0,
+              "conversions": 0,
+              "metricValue": 0
+            },
+            "holdout": {
+              "assigned": 0,
+              "exposed": 0,
+              "conversions": 0,
+              "metricValue": 0
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "coverage.no_assignment",
+          "coverage.no_exposure",
+          "sample.insufficient"
+        ]
+      }
+    },
+    {
+      "name": "a result that arrived beyond the data-latency allowance is inconclusive",
+      "patch": {
+        "snapshot": { "observedAt": "2026-09-13T01:00:00.000Z" },
+        "evaluation": { "evaluatedAt": "2026-09-13T01:00:00.000Z" }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["result.late_data"]
+      }
+    },
+    {
+      "name": "an unclosed conversion window is inconclusive",
+      "patch": {
+        "snapshot": {
+          "observedAt": "2026-09-10T00:00:00.000Z",
+          "result": { "computedAt": "2026-09-10T00:00:00.000Z" }
+        },
+        "evaluation": { "evaluatedAt": "2026-09-10T00:00:00.000Z" }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["window.not_closed"]
+      }
+    },
+    {
+      "name": "an exposure window that disagrees with the plan is inconclusive",
+      "patch": {
+        "snapshot": {
+          "exposureWindowEnd": "2026-09-07T23:00:00.000Z",
+          "conversionWindowEnd": "2026-09-10T23:00:00.000Z"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["window.exposure_mismatch"]
+      }
+    },
+    {
+      "name": "a conversion window that disagrees with the plan is inconclusive",
+      "patch": {
+        "snapshot": { "conversionWindowEnd": "2026-09-10T23:00:00.000Z" }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["window.conversion_mismatch"]
+      }
+    },
+    {
+      "name": "a provider result observed beyond clock skew is inconclusive",
+      "patch": {
+        "plan": { "dataLatencyAllowanceHours": 96 },
+        "snapshot": { "observedAt": "2026-09-12T03:00:00.000Z" }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["result.observed_in_future"]
+      }
+    },
+    {
+      "name": "a result computed before exposure ended is stale",
+      "patch": {
+        "snapshot": {
+          "result": { "computedAt": "2026-09-05T00:00:00.000Z" }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["provider.result_stale"]
+      }
+    },
+    {
+      "name": "a result computed after the snapshot was observed is stale",
+      "patch": {
+        "snapshot": {
+          "observedAt": "2026-09-11T06:00:00.000Z",
+          "result": { "computedAt": "2026-09-11T12:00:00.000Z" }
+        },
+        "evaluation": { "evaluatedAt": "2026-09-11T06:00:00.000Z" }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["provider.result_stale"]
+      }
+    },
+    {
+      "name": "exposure coverage below the plan minimum is inconclusive",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": { "exposed": 8000 },
+            "holdout": { "exposed": 900 }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["coverage.insufficient"]
+      }
+    },
+    {
+      "name": "a sample-ratio mismatch is inconclusive",
+      "patch": {
+        "plan": { "minimumExposureCoveragePercent": 50 },
+        "snapshot": {
+          "arms": {
+            "treatment": { "exposed": 5000 },
+            "holdout": { "exposed": 1000 }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["sample_ratio.mismatch"]
+      }
+    },
+    {
+      "name": "an arm below the minimum sample is inconclusive",
+      "patch": {
+        "plan": { "minimumExposureCoveragePercent": 90 },
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "assigned": 950,
+              "exposed": 900,
+              "conversions": 216,
+              "metricValue": 0.24
+            },
+            "holdout": {
+              "assigned": 106,
+              "exposed": 100,
+              "conversions": 22,
+              "metricValue": 0.22
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["sample.insufficient"]
+      }
+    },
+    {
+      "name": "a cited source that does not resolve in this application is inconclusive",
+      "patch": {
+        "snapshot": {
+          "sourceEvidenceIds": [
+            "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+            "7c9d4a2b-5e6f-4a1b-8c2d-9e0f1a2b3c4d"
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["citation.unresolved"]
+      }
+    },
+    {
+      "name": "a contradictory second source for the same plan revision is inconclusive",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "snapshotSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["source.contradictory"]
+      }
+    },
+    {
+      "name": "re-admitting the identical snapshot is not a contradiction",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "snapshotSha256": "REPLAYED_SNAPSHOT_SHA256"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a superseded plan revision is inconclusive",
+      "patch": { "evaluation": { "latestPlanRevision": 2 } },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["plan.superseded"]
+      }
+    },
+    {
+      "name": "a plan measuring a superseded journey revision is inconclusive",
+      "patch": { "evaluation": { "currentJourneyRevision": 2 } },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["journey.superseded"]
+      }
+    },
+    {
+      "name": "a plan whose journey has no recorded revision is inconclusive",
+      "patch": { "evaluation": { "currentJourneyRevision": null } },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["journey.not_found"]
+      }
+    },
+    {
+      "name": "a connection from another application is inconclusive",
+      "patch": {
+        "connection": { "id": "9a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["connection.mismatch"]
+      }
+    },
+    {
+      "name": "a portfolio-scoped connection is inconclusive",
+      "patch": { "connection": { "scope": "portfolio" } },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["connection.scope_not_application"]
+      }
+    },
+    {
+      "name": "a connection from another provider is inconclusive",
+      "patch": { "connection": { "provider": "amplitude" } },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["connection.provider_mismatch"]
+      }
+    },
+    {
+      "name": "a disabled connection is inconclusive",
+      "patch": { "connection": { "enabled": false } },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["connection.disabled"]
+      }
+    },
+    {
+      "name": "a connection without the measurement capability is inconclusive",
+      "patch": { "connection": { "capabilities": [] } },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["connection.capability_missing"]
+      }
+    },
+    {
+      "name": "a connection without the measurement write scope is inconclusive",
+      "patch": { "connection": { "grantedScopes": [] } },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["connection.scope_missing"]
+      }
+    },
+    {
+      "name": "an unhealthy connection is inconclusive",
+      "patch": { "connection": { "health": { "status": "rate_limited" } } },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["connection.not_healthy"]
+      }
+    },
+    {
+      "name": "several independent inadmissibilities are all reported",
+      "patch": {
+        "plan": { "minimumExposureCoveragePercent": 99 },
+        "snapshot": {
+          "status": "incomplete",
+          "observedAt": "2026-09-13T01:00:00.000Z"
+        },
+        "connection": { "enabled": false },
+        "evaluation": { "evaluatedAt": "2026-09-13T01:00:00.000Z" }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "connection.disabled",
+          "coverage.insufficient",
+          "provider.data_incomplete",
+          "result.late_data"
+        ]
+      }
+    }
+  ]
+}
