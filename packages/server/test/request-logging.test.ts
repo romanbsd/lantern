@@ -149,6 +149,20 @@ describe("requestLogging", () => {
     expect(JSON.stringify(event)).not.toContain("67890");
   });
 
+  it("redacts a support-investigation message id even with an extra trailing path segment, rejected before routing", async () => {
+    const { app, lines } = appRejectingBeforeRouting();
+    await request(app).get(
+      "/api/applications/app-1/support-investigation/connections/conn-1/endpoints/endpoint-1/conversations/12345/messages/67890/extra",
+    );
+    const event = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+    expect(event.path).toBe(
+      "/api/applications/app-1/support-investigation/connections/conn-1/endpoints/endpoint-1/conversations/:externalConversationId/messages/:externalMessageId",
+    );
+    expect(JSON.stringify(event)).not.toContain("12345");
+    expect(JSON.stringify(event)).not.toContain("67890");
+    expect(JSON.stringify(event)).not.toContain("extra");
+  });
+
   it("rejects unsafe correlation input and logs server failures as errors", async () => {
     const { app, lines } = appWithCapturedLogs();
     const response = await request(app)

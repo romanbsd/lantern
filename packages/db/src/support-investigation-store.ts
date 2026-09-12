@@ -469,10 +469,11 @@ async function recordMessageReadInTransaction(
         provider_updated_at: Date;
         content_sha256: string;
         content: unknown;
+        expires_at: Date | null;
       }>
     >`
       SELECT state.evidence_id, state.provider_updated_at,
-             state.content_sha256, evidence.content
+             state.content_sha256, evidence.content, evidence.expires_at
         FROM support_investigation_message_state state
         JOIN evidence_records evidence
           ON evidence.application_id = state.application_id
@@ -614,6 +615,20 @@ async function recordMessageReadInTransaction(
         };
       })();
 
+  // A stale/duplicate read cites the existing current evidence rather than
+  // creating its own; the receipt must never outlive that cited evidence, or
+  // canonical hydration would reject the citation while the (still-active,
+  // unredacted) receipt kept pointing at it. Cap the deadline to whichever is
+  // sooner. A read that becomes current cites evidence created with the same
+  // deadline computed below, so the cap is a no-op in that case.
+  const receiptRetentionDeadline =
+    !isCurrent &&
+    existing?.expires_at &&
+    existing.expires_at.getTime() <
+      new Date(retentionDeadline(input.requestedAt)).getTime()
+      ? existing.expires_at.toISOString()
+      : retentionDeadline(input.requestedAt);
+
   const receiptId = randomUUID();
   await transaction`
     INSERT INTO support_investigation_receipts (
@@ -629,7 +644,7 @@ async function recordMessageReadInTransaction(
       ${snapshot.providerMessageId}, ${input.actorId}, ${input.traceId},
       ${snapshot.occurredAt}, ${snapshot.providerUpdatedAt},
       ${snapshot.contentState}, ${isCorrection}, ${citedEvidenceId}, NULL,
-      ${input.requestedAt}, ${retentionDeadline(input.requestedAt)}
+      ${input.requestedAt}, ${receiptRetentionDeadline}
     )
   `;
   await insertCompanyEvent(transaction, {
