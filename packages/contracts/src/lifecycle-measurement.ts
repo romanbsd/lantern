@@ -20,9 +20,9 @@ export const lifecycleMeasurementScope = "lifecycle.measurement.write";
 /** Evidence source owned by the measurement evaluator; reserved against generic writes. */
 export const LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE =
   "lifecycle:measurement_result";
-export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.0.0";
-export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.0.0";
-export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.0.0";
+export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.1.0";
+export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.1.0";
+export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.1.0";
 export const LIFECYCLE_MEASUREMENT_MAX_WINDOW_HOURS = 24 * 365;
 export const LIFECYCLE_MEASUREMENT_MAX_DATA_LATENCY_HOURS = 24 * 90;
 
@@ -180,8 +180,9 @@ export type LifecycleMeasurementStopRule = z.infer<
 /**
  * Versioned measurement plan. A plan revision is immutable; re-planning
  * creates a new revision that supersedes the previous one without rewriting
- * it. Every field that can select the population, define the metric, or end
- * the experiment is explicit so the plan digest is falsifiable.
+ * it. Every field that can select the population, define the metric, decide
+ * significance, or end the experiment is explicit so the plan digest is
+ * falsifiable.
  */
 export const LifecycleMeasurementPlanDraftSchema = z
   .object({
@@ -224,6 +225,14 @@ export const LifecycleMeasurementPlanDraftSchema = z
       .int()
       .positive()
       .max(LIFECYCLE_MEASUREMENT_MAX_DATA_LATENCY_HOURS),
+    /**
+     * Confidence the plan commits to before the experiment runs. The provider
+     * reports the confidence it calculated at; the plan is what decides whether
+     * that result answers the question the plan asked, so a provider cannot
+     * weaken the criterion after the fact by returning a lower confidence level
+     * or a larger p-value.
+     */
+    minimumConfidenceLevel: z.number().gt(0).lt(1),
     stopRule: LifecycleMeasurementStopRuleSchema,
   })
   .strict();
@@ -236,8 +245,12 @@ export const LifecycleMeasurementArmSchema = z
     assigned: z.number().int().nonnegative(),
     exposed: z.number().int().nonnegative(),
     conversions: z.number().int().nonnegative(),
-    /** Provider-computed metric for the arm: a rate or a count, never a raw value. */
-    metricValue: z.number(),
+    /**
+     * Provider-computed metric for the arm. A rate or a count, never a raw
+     * value and never a signed delta: an arm cannot carry a negative rate or a
+     * negative number of conversions.
+     */
+    metricValue: z.number().nonnegative(),
   })
   .strict()
   .superRefine((value, context) => {
@@ -303,8 +316,9 @@ export type LifecycleMeasurementEffect = z.infer<
 export const LifecycleMeasurementGuardrailResultSchema = z
   .object({
     metricKey: LifecycleMeasurementIdentifierSchema,
-    treatmentValue: z.number(),
-    holdoutValue: z.number(),
+    /** Guardrail arm values, non-negative for the same reason as the arms. */
+    treatmentValue: z.number().nonnegative(),
+    holdoutValue: z.number().nonnegative(),
   })
   .strict();
 export type LifecycleMeasurementGuardrailResult = z.infer<
@@ -372,7 +386,11 @@ export const LifecycleMeasurementSnapshotSchema = z
     exposureWindowEnd: IsoDateTimeSchema,
     conversionWindowEnd: IsoDateTimeSchema,
     primaryMetricKey: LifecycleMeasurementIdentifierSchema,
-    /** The eligible-population digest and unit the provider randomized over. */
+    /**
+     * The eligible-population digest and unit the provider randomized over.
+     * The digest has to be the audience selection the plan journey revision
+     * was recorded under, not a digest the caller names.
+     */
     eligiblePopulationSha256: Sha256Schema,
     assignedUnit: LifecycleMeasurementAssignedUnitSchema,
     arms: LifecycleMeasurementArmsSchema,

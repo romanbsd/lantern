@@ -37,6 +37,7 @@ function planDraft(overrides: Record<string, unknown> = {}) {
     minimumExposureCoveragePercent: 95,
     sampleRatioTolerancePercent: 5,
     dataLatencyAllowanceHours: 48,
+    minimumConfidenceLevel: 0.95,
     stopRule: { kind: "fixed_horizon", horizonHours: 336 },
     ...overrides,
   };
@@ -273,6 +274,61 @@ describe("lifecycle measurement plan", () => {
       planDraft({ userId: "u_123" }),
     );
     expect(parsed.success).toBe(false);
+  });
+
+  it("requires the plan to precommit a confidence level", () => {
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({ minimumConfidenceLevel: undefined }),
+      ).success,
+    ).toBe(false);
+    for (const minimumConfidenceLevel of [0, 1, 1.2, -0.5]) {
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ minimumConfidenceLevel }),
+        ).success,
+      ).toBe(false);
+    }
+  });
+
+  it("rejects an arm value that no rate or count could be", () => {
+    for (const metricValue of [-0.24, -1]) {
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(
+          snapshot({
+            arms: {
+              treatment: {
+                assigned: 9000,
+                exposed: 8550,
+                conversions: 2052,
+                metricValue,
+              },
+              holdout: {
+                assigned: 1000,
+                exposed: 950,
+                conversions: 209,
+                metricValue: 0.22,
+              },
+            },
+          }),
+        ).success,
+      ).toBe(false);
+    }
+    expect(
+      LifecycleMeasurementSnapshotSchema.safeParse(
+        snapshot({
+          result: providerResult({
+            guardrails: [
+              {
+                metricKey: "unsubscribe_rate",
+                treatmentValue: 0.0042,
+                holdoutValue: -0.0042,
+              },
+            ],
+          }),
+        }),
+      ).success,
+    ).toBe(false);
   });
 
   it("bounds the stop rule and the windows", () => {

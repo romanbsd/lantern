@@ -39,6 +39,7 @@ function plan() {
     minimumExposureCoveragePercent: 95,
     sampleRatioTolerancePercent: 5,
     dataLatencyAllowanceHours: 48,
+    minimumConfidenceLevel: 0.95,
     stopRule: { kind: "fixed_horizon", horizonHours: 336 },
   };
 }
