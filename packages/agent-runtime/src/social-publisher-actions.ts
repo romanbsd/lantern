@@ -591,7 +591,13 @@ export function createSocialPublisherActionAdapter(dependencies: {
               action.idempotencyKey,
               signal,
             );
-            observedAt = publishAt.toISOString();
+            // status.created_at is Mastodon's own publish timestamp, not the
+            // local pre-publish clock: credential-verification retries, the
+            // authority-stabilization loop, or a bounded rate-limit wait can
+            // all delay the actual publish well past publishAt, and this
+            // value becomes the input to the *next* proposal's
+            // frequency-policy check.
+            observedAt = status.created_at;
             statusId = status.id;
             statusUrl = status.url ?? status.uri;
             permalink = status.url ?? null;
@@ -640,7 +646,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
                 true,
               );
             }
-            observedAt = publishAt.toISOString();
+            observedAt = recovered.created_at;
             statusId = recovered.id;
             statusUrl = recovered.url ?? recovered.uri;
             permalink = recovered.url ?? null;

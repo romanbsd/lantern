@@ -435,6 +435,45 @@ describe("MastodonClient", () => {
     });
   });
 
+  it("classifies pinnedLookup's DNS-rebind refusal (EUNSAFEHOST) as unreachable rather than an ambiguous network failure", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(
+          new Error(
+            "Unsafe Mastodon host resolution: mastodon.social -> 10.0.0.1",
+          ),
+          { code: "EUNSAFEHOST" },
+        ),
+      });
+    });
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "unreachable",
+      retryable: true,
+    });
+  });
+
+  it("classifies pinnedLookup's unresolved host (ENOTFOUND) as unreachable rather than an ambiguous network failure", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("No DNS results for mastodon.social"), {
+          code: "ENOTFOUND",
+        }),
+      });
+    });
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await expect(client.verifyCredentials()).rejects.toMatchObject({
+      kind: "unreachable",
+      retryable: true,
+    });
+  });
+
   it("still classifies a mid-request reset as an ambiguous network failure", async () => {
     const fetchImpl = vi.fn(async () => {
       throw new TypeError("fetch failed", {

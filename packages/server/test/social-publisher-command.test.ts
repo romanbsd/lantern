@@ -390,6 +390,47 @@ describe("Social publication propose command", () => {
     expect(first.requestSha256).toBe(second.requestSha256);
   });
 
+  it("short-circuits a genuine retry to propose() even if the connection became unhealthy since the original proposal", async () => {
+    const first = await service().commands.proposeSocialPublication(
+      applicationId,
+      {
+        connectionId,
+        packageId,
+        revision: 1,
+        requestId: "retry-after-state-change-1",
+      },
+      "operator",
+    );
+
+    const test = service({
+      connection: buildConnection({
+        health: {
+          status: "expired",
+          code: null,
+          message: null,
+          retryAt: null,
+        },
+      }),
+    });
+    test.findByIdempotencyKey.mockResolvedValueOnce({
+      requestSha256: first.requestSha256,
+    } as ExternalAction);
+
+    const retried = await test.commands.proposeSocialPublication(
+      applicationId,
+      {
+        connectionId,
+        packageId,
+        revision: 1,
+        requestId: "retry-after-state-change-1",
+      },
+      "operator",
+    );
+
+    expect(retried.idempotencyKey).toBe(first.idempotencyKey);
+    expect(test.propose).toHaveBeenCalledOnce();
+  });
+
   it("refuses a missing connection", async () => {
     const test = service({ connection: null });
     await expect(

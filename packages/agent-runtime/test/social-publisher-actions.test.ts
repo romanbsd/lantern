@@ -368,6 +368,25 @@ describe("Social publisher (Mastodon) external action", () => {
     });
   });
 
+  it("uses Mastodon's own created_at as observedAt instead of the local pre-publish clock", async () => {
+    // The harness's postStatus response carries created_at one second before
+    // the injected now() (publishAt) fixture — standing in for the drift
+    // caused by credential-verification retries or a bounded rate-limit wait.
+    // observedAt must reflect the provider's timestamp, since it feeds the
+    // next proposal's frequency-policy check.
+    const test = harness();
+    const result = await run(test);
+    expect(result.response.publication.observedAt).toBe(
+      "2026-09-09T12:05:00.000Z",
+    );
+    expect(test.recorded[0]).toMatchObject({
+      observedAt: "2026-09-09T12:05:00.000Z",
+      provenance: [
+        expect.objectContaining({ observedAt: "2026-09-09T12:05:00.000Z" }),
+      ],
+    });
+  });
+
   it("refuses a connection bound to a different Mastodon account", async () => {
     const test = harness({
       connection: {
@@ -711,6 +730,37 @@ describe("Social publisher (Mastodon) external action", () => {
           recoveredViaReconciliation: true,
         },
       },
+    });
+  });
+
+  it("uses the recovered status's created_at as observedAt, not the local pre-publish clock, when reconciling", async () => {
+    const postStatus = vi.fn(async () => {
+      throw new DOMException("The operation timed out", "TimeoutError");
+    });
+    // Landed a few seconds after the harness's fixed now() (publishAt) —
+    // standing in for the provider-side delay a reconciled publish can have.
+    const recentStatuses = vi.fn(async () => [
+      {
+        id: "status-recovered",
+        url: "https://mastodon.social/@spore/status-recovered",
+        uri: "https://mastodon.social/@spore/status-recovered",
+        content: "<p>Spore makes the first grow calm.</p>",
+        created_at: "2026-09-09T12:05:06.000Z",
+        account: {
+          id: "42",
+          username: "spore",
+          acct: "spore",
+          url: "https://mastodon.social/@spore",
+        },
+      },
+    ]);
+    const test = harness({ postStatus, recentStatuses });
+    const result = await run(test);
+    expect(result.response.publication.observedAt).toBe(
+      "2026-09-09T12:05:06.000Z",
+    );
+    expect(test.recorded[0]).toMatchObject({
+      observedAt: "2026-09-09T12:05:06.000Z",
     });
   });
 
