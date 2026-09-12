@@ -29,6 +29,9 @@ function appWithCapturedLogs() {
   app.get("/unavailable", (_request, response) =>
     response.status(503).json({ error: "unavailable" }),
   );
+  app.get("/conversations/:externalConversationId", (_request, response) =>
+    response.json({ ok: true }),
+  );
   return { app, lines };
 }
 
@@ -55,6 +58,14 @@ describe("requestLogging", () => {
       aborted: false,
     });
     expect(JSON.stringify(event)).not.toContain("not-logged");
+  });
+
+  it("logs the matched route template, not the raw path parameter value", async () => {
+    const { app, lines } = appWithCapturedLogs();
+    await request(app).get("/conversations/raw-external-id-12345");
+    const event = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+    expect(event.path).toBe("/conversations/:externalConversationId");
+    expect(JSON.stringify(event)).not.toContain("raw-external-id-12345");
   });
 
   it("rejects unsafe correlation input and logs server failures as errors", async () => {

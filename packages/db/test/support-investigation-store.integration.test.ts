@@ -136,6 +136,9 @@ if (!databaseUrl) {
         createdAt: "2026-08-30T00:00:00.000Z",
         updatedAt: "2026-08-30T01:00:00.000Z",
         messageCount: 3,
+        responseSha256: createHash("sha256")
+          .update("conversation-response-fixture")
+          .digest("hex"),
         ...overrides,
       },
     };
@@ -162,6 +165,9 @@ if (!databaseUrl) {
         redactions: { email: 1 },
         attachmentCount: 0,
         attachmentBytes: 0,
+        responseSha256: createHash("sha256")
+          .update("message-response-fixture")
+          .digest("hex"),
         ...overrides,
       },
     };
@@ -527,6 +533,37 @@ if (!databaseUrl) {
     const evidence = await sql`
       SELECT * FROM evidence_records WHERE id = ${view.citedEvidenceId}`;
     expect(evidence).toHaveLength(1);
+  });
+
+  it("deletes current-state rows once their cited evidence expires", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3010",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    const providerMessageId = providerReference("message", "90215");
+    const view = await store.recordMessageRead(
+      messageInput(endpoint, { providerMessageId }),
+    );
+    const stateBefore = await sql`
+      SELECT 1 FROM support_investigation_message_state
+       WHERE application_id = ${sporeId} AND provider_message_id = ${providerMessageId}`;
+    expect(stateBefore).toHaveLength(1);
+    // The current-state row is keyed on the hashed provider ids themselves,
+    // so it cannot be redacted to a tombstone; it is deleted outright once
+    // the evidence it cites has expired, since that evidence is already
+    // excluded from current-state lookups (see recordMessageReadInTransaction).
+    await sql`UPDATE evidence_records
+       SET expires_at = clock_timestamp() - interval '1 second'
+       WHERE id = ${view.citedEvidenceId}`;
+    await store.purgeExpiredReceipts();
+    const stateAfter = await sql`
+      SELECT 1 FROM support_investigation_message_state
+       WHERE application_id = ${sporeId} AND provider_message_id = ${providerMessageId}`;
+    expect(stateAfter).toHaveLength(0);
   });
 
   it(

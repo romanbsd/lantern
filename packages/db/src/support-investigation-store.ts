@@ -70,6 +70,10 @@ export type ConversationInvestigationInput = {
     createdAt: string | null;
     updatedAt: string | null;
     messageCount: number;
+    // Digest of the raw upstream HTTP response body, computed by the adapter,
+    // so provenance can point at the exact observation rather than a
+    // derived/re-serialized value.
+    responseSha256: string;
   };
 };
 
@@ -90,6 +94,10 @@ export type MessageInvestigationInput = {
     redactions: Record<string, number>;
     attachmentCount: number;
     attachmentBytes: number;
+    // Digest of the raw upstream HTTP response body, computed by the adapter,
+    // so provenance can point at the exact observation rather than a
+    // derived/re-serialized value.
+    responseSha256: string;
   };
 };
 
@@ -200,6 +208,22 @@ export class PostgresSupportInvestigationStore implements SupportInvestigationSt
         RETURNING 1
       )
       SELECT count(*)::bigint AS count FROM expired
+    `;
+    // The current-state projection is keyed on the hashed provider ids
+    // themselves (they are part of its primary key), so it cannot be
+    // redacted to a tombstone the way receipts are; once the evidence it
+    // points at has expired, that evidence is already excluded from the
+    // current-state lookup (see the expiry filter in
+    // recordMessageReadInTransaction), so the row is inert and can be
+    // deleted outright rather than left holding a brute-forceable hash
+    // indefinitely.
+    await this.sql`
+      DELETE FROM support_investigation_message_state state
+       USING evidence_records evidence
+       WHERE evidence.application_id = state.application_id
+         AND evidence.id = state.evidence_id
+         AND evidence.expires_at IS NOT NULL
+         AND evidence.expires_at <= clock_timestamp()
     `;
     return Number(rows[0]?.count ?? 0n);
   }
@@ -420,7 +444,9 @@ async function recordMessageReadInTransaction(
         kind: "upstream",
         source: "chatwoot_investigation_read",
         observedAt: input.requestedAt,
-        contentSha256: evidenceContentSha256,
+        // The raw upstream HTTP response digest, not a re-derived hash of the
+        // parsed snapshot, so provenance traces back to the exact observation.
+        contentSha256: snapshot.responseSha256,
         revision: `chatwoot-investigation-${String(endpoint.revision)}`,
       },
     ];
