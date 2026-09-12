@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   LifecycleMeasurementAllocationSchema,
   LifecycleMeasurementDecisionSchema,
+  LifecycleMeasurementExperimentReferenceSchema,
   LifecycleMeasurementMetricKeySchema,
   LifecycleMeasurementPlanDraftSchema,
   LifecycleMeasurementPlanRecordRequestSchema,
@@ -172,6 +173,100 @@ describe("lifecycle measurement plan", () => {
     ).toEqual(["holdoutPercent"]);
   });
 
+  it("rejects a plan or result that uses the primary metric as a guardrail", () => {
+    // The primary value is read from the arms and the guardrail value from the
+    // provider's guardrail report, and nothing reconciles the two: one key in
+    // both places states two values for one measurement, so a winning primary
+    // reading could sit beside a harmless guardrail copy of the same key.
+    const plan = LifecycleMeasurementPlanDraftSchema.safeParse(
+      planDraft({
+        guardrails: [
+          {
+            metricKey: "activation_rate",
+            direction: "decrease",
+            maxDegradationPercent: 10,
+          },
+        ],
+      }),
+    );
+    expect(plan.success).toBe(false);
+    expect(plan.error?.issues.map((issue) => issue.message)).toContain(
+      "Guardrails must not repeat the primary metric activation_rate",
+    );
+
+    const result = LifecycleMeasurementSnapshotSchema.safeParse(
+      snapshot({
+        result: providerResult({
+          guardrails: [
+            {
+              metricKey: "activation_rate",
+              treatmentValue: 0.24,
+              holdoutValue: 0.22,
+            },
+          ],
+        }),
+      }),
+    );
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.message)).toContain(
+      "Result must not report the primary metric activation_rate as a guardrail",
+    );
+  });
+
+  it("rejects an experiment reference that names a recipient in any of its parts", () => {
+    for (const reference of [
+      "alice@example.com",
+      "+15551234567",
+      "508823119",
+      "customer-alice",
+      "experiment/customer-alice",
+      "experiment/x.555.123.4567",
+      "experiment/onboarding/9f2b7c1d4e5a6b7",
+      "experiment/9f2b7c.1d4e5a6b",
+    ]) {
+      expect(
+        LifecycleMeasurementExperimentReferenceSchema.safeParse(reference)
+          .success,
+        reference,
+      ).toBe(false);
+    }
+  });
+
+  it("admits the two reference shapes no lexical rule can refuse", () => {
+    // The residual, pinned so that changing the grading is visible rather than
+    // silent: a bare name and an opaque token are also what a provider calls an
+    // experiment, so nothing here distinguishes `alice` from an experiment that
+    // is a name of its own. What bounds the exposure is that neither reaches a
+    // durable record — the provider query carries the text, and the log line,
+    // the retained export, and the plan revision carry only its digest.
+    for (const reference of [
+      "alice",
+      "experiment/alice",
+      "opaque-xQ7wE9rT2yU8",
+    ]) {
+      expect(
+        LifecycleMeasurementExperimentReferenceSchema.safeParse(reference)
+          .success,
+        reference,
+      ).toBe(true);
+    }
+  });
+
+  it("accepts the experiment references a connection names", () => {
+    for (const reference of [
+      "experiment/onboarding-holdout",
+      "experiment/another-holdout",
+      "exp-2026-q3-onboarding",
+      "onboarding_holdout_v2",
+    ]) {
+      expect(
+        LifecycleMeasurementExperimentReferenceSchema.safeParse(reference)
+          .success,
+        reference,
+      ).toBe(true);
+    }
+  });
+
   it("rejects a provider result that reports one guardrail key twice", () => {
     const duplicated = LifecycleMeasurementSnapshotSchema.safeParse(
       snapshot({
@@ -248,6 +343,14 @@ describe("lifecycle measurement plan", () => {
       providerResult({ calculationVersion: "1.2.3+xcustomer-alice" }),
       providerResult({ calculationVersion: "1.2.3+x9f2b7c1d4e5a6b" }),
       providerResult({ calculationVersion: "1.2.3+build555.123.4567" }),
+      // The label on the other end, and on both ends at once: the group is
+      // graded with its ends' letter runs cut back a letter at a time, so a
+      // suffix label written against the reference does not hide it.
+      providerResult({ calculationVersion: "1.2.3+555.123.4567x" }),
+      providerResult({ calculationVersion: "1.2.3+x555.123.4567x" }),
+      providerResult({ calculationVersion: "1.2.3+xx555.123.4567yy" }),
+      providerResult({ calculationVersion: "1.2.3+9f2b7c.1d4e5a6bx" }),
+      providerResult({ calculationVersion: "1.2.3+customer-aliceyy" }),
       providerResult({
         significance: {
           method: "user:123",

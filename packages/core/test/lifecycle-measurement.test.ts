@@ -383,6 +383,55 @@ describe("lifecycle holdout measurement evaluation", () => {
     ).toBe("candidate_win");
   });
 
+  it("refuses a metric that is both the primary and its own guardrail", () => {
+    // The plan and snapshot schemas refuse this state, and the store parses
+    // both before the evaluator sees them, so this is the door for a caller
+    // that builds the evaluation state directly. The primary values are read
+    // from the arms and the guardrail values from the provider's own report, so
+    // one key in both places states two values for one measurement: a winning
+    // primary reading could sit beside a harmless guardrail copy of the same
+    // key, and the harm check would grade the copy rather than the measurement.
+    const base = evaluate().input;
+    const plan = {
+      ...base.plan,
+      guardrails: [
+        ...base.plan.guardrails,
+        {
+          metricKey: base.plan.primaryMetric.metricKey,
+          direction: "decrease" as const,
+          maxDegradationPercent: 10,
+        },
+      ],
+    };
+    const fromPlan = summarize(evaluateLifecycleMeasurement({ ...base, plan }));
+    expect(fromPlan.issueCodes).toContain("guardrail.primary_metric_overlap");
+    expect(fromPlan.decision).toBe("inconclusive");
+    expect(fromPlan.admissible).toBe(false);
+
+    const result = base.snapshot.result;
+    if (result === null) throw new Error("the base fixture has no result");
+    const snapshot = {
+      ...base.snapshot,
+      result: {
+        ...result,
+        guardrails: [
+          ...result.guardrails,
+          {
+            metricKey: base.snapshot.primaryMetricKey,
+            treatmentValue: 0.22,
+            holdoutValue: 0.24,
+          },
+        ],
+      },
+    };
+    const fromResult = summarize(
+      evaluateLifecycleMeasurement({ ...base, snapshot }),
+    );
+    expect(fromResult.issueCodes).toContain("guardrail.primary_metric_overlap");
+    expect(fromResult.decision).toBe("inconclusive");
+    expect(fromResult.admissible).toBe(false);
+  });
+
   it("sorts issues deterministically", () => {
     const { decision } = evaluate({
       snapshot: {

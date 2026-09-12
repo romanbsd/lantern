@@ -135,6 +135,18 @@ export class LifecycleMeasurementExperimentReferenceError extends Error {
 }
 
 /**
+ * The connection a plan is measured through names a different experiment than
+ * the one the revision pinned. A connection's identity can be updated in place
+ * and the plan precommits the digest of the identity it was written about, so
+ * admitting a result read from the substituted experiment would grade it
+ * against a prediction made about another one. Refused at the mutation
+ * boundary rather than reported as a verdict, and a new plan is required.
+ */
+export class LifecycleMeasurementExperimentMismatchError extends Error {
+  override readonly name = "LifecycleMeasurementExperimentMismatchError";
+}
+
+/**
  * A record a caller asked to be admitted with a result is not one of the
  * records the snapshot cites, or belongs to another application. The admission
  * writes citations the verdict rests on; it is not a way to append a record no
@@ -676,20 +688,23 @@ async function findSnapshotByProviderWithSql(
 }
 
 /**
- * The database's own instant inside a transaction. It is the declaration
- * instant the row about to be written inherits from `created_at`, so a plan
- * graded later against its persisted declaration is graded against the same
- * clock this check reads.
+ * The database's own clock at the instant it is read, not the instant the
+ * transaction began, which is what `now()` returns and what a session that
+ * waited on a lock would report long after it started. The instant a plan is
+ * declared is the one thing that makes it a precommitment rather than a
+ * post-hoc reading, so it is read after every lock this admission takes and the
+ * same value is written as the revision's `created_at` — the column default
+ * would otherwise stamp the row with the transaction's start.
  */
-async function transactionNow(sql: TransactionSql): Promise<number> {
-  const rows = await sql<{ now: Date }[]>`SELECT now() AS now`;
+async function declarationInstant(sql: TransactionSql): Promise<Date> {
+  const rows = await sql<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
   const row = rows[0];
   if (!row) {
     throw new LifecycleMeasurementPlanConflictError(
       "The database clock could not be read",
     );
   }
-  return row.now.getTime();
+  return row.now;
 }
 
 /**
@@ -795,17 +810,26 @@ export async function recordPlanRevisionWithSql(
     experimentSha256: lifecycleMeasurementExperimentSha256(experiment.data),
   });
 
+  // Every lock this admission waits on is taken before the declaration instant
+  // is read, because a lock wait is time the transaction spends alive: an
+  // instant read before it would describe when the session began rather than
+  // when the plan was written, and a plan declared before its exposure window
+  // could be committed after it opened. The plan lock is taken first, the same
+  // order result admission takes them in.
+  await lockLifecycleJourney(sql, input.applicationId, plan.journeyKey);
+
   // A prediction exists strictly before the experiment it predicts. A plan
   // declared at or after its own exposure window opened is post-hoc and can
   // never produce a verdict, so it is refused here rather than committed as a
   // revision someone could later read as a precommitted prediction. Both replay
   // paths above have already resolved, so re-recording a plan whose window has
-  // since opened stays stable. No skew allowance is subtracted: both the
-  // declaration and the window opening are read from the database's own clock,
-  // so a tolerance would only admit a precommitment written at or after the
-  // exposure it claims to predict.
-  const declaredAtMs = await transactionNow(sql);
-  if (declaredAtMs >= Date.parse(plan.firstExposureWindowStart)) {
+  // since opened stays stable. No skew allowance is subtracted: the declaration
+  // instant is the database's clock read here, after every lock, and the window
+  // opening is the plan's own committed instant, so a tolerance would only
+  // admit a precommitment written at or after the exposure it claims to
+  // predict.
+  const declaredAt = await declarationInstant(sql);
+  if (declaredAt.getTime() >= Date.parse(plan.firstExposureWindowStart)) {
     throw new LifecycleMeasurementPlanPostHocError(
       `Lifecycle measurement plan ${plan.planKey} revision ${String(plan.revision)} was declared at or after its exposure window opened`,
     );
@@ -827,7 +851,6 @@ export async function recordPlanRevisionWithSql(
   // the time its row lands, and the verdict it could never reach is discovered
   // later by the evaluator instead of at the mutation boundary. The plan lock is
   // taken before this one, the same order admission takes them in.
-  await lockLifecycleJourney(sql, input.applicationId, plan.journeyKey);
   const journeyRevision = await latestRevisionWithSql(
     sql,
     input.applicationId,
@@ -890,13 +913,13 @@ export async function recordPlanRevisionWithSql(
     INSERT INTO lifecycle_measurement_plans (
       application_id, id, connection_id, plan_key, revision, journey_key,
       journey_revision, eligible_population_sha256, plan, plan_schema_version,
-      request_id, plan_sha256, created_by
+      request_id, plan_sha256, created_by, created_at
     ) VALUES (
       ${input.applicationId}, ${id}, ${plan.connectionId}, ${plan.planKey},
       ${plan.revision}, ${plan.journeyKey}, ${plan.journeyRevision},
       ${plan.eligiblePopulationSha256}, ${sql.json(plan)},
       ${LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION}, ${input.requestId},
-      ${planSha256}, ${input.createdBy}
+      ${planSha256}, ${input.createdBy}, ${declaredAt}
     )
     ON CONFLICT DO NOTHING
     RETURNING ${sql.unsafe(PLAN_COLUMNS)}
@@ -1140,6 +1163,29 @@ export async function admitEvaluatedMeasurementWithSql(
         snapshot.planRevision,
       ),
     ]);
+
+  // The experiment the plan predicted about is the identity the connection
+  // named when the revision was recorded, and a connection's identity can be
+  // updated in place. Comparing the digest the revision pinned against the one
+  // the connection names now, under this transaction's own read of it, is what
+  // keeps the plan a prediction about a specific experiment: the worker's
+  // pre-dispatch comparison cannot cover a caller that submits a readout
+  // directly, and cannot cover a connection updated between that check and
+  // this admission.
+  if (connection) {
+    const currentExperiment =
+      LifecycleMeasurementExperimentReferenceSchema.safeParse(
+        connection.accountIdentity,
+      );
+    const currentExperimentSha256 = currentExperiment.success
+      ? lifecycleMeasurementExperimentSha256(currentExperiment.data)
+      : null;
+    if (currentExperimentSha256 !== planRevision.plan.experimentSha256) {
+      throw new LifecycleMeasurementExperimentMismatchError(
+        `Lifecycle measurement plan ${planRevision.planKey} revision ${String(planRevision.revision)} precommits experiment ${planRevision.plan.experimentSha256}, but connection ${connection.id} now names ${currentExperimentSha256 ?? "no experiment reference"}`,
+      );
+    }
+  }
 
   const resolvedSources: LifecycleMeasurementSourceState[] = [];
   for (const sourceEvidenceId of snapshot.sourceEvidenceIds) {

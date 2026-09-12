@@ -24,6 +24,7 @@ import type { LifecycleMeasurementResultsRequest } from "@lantern/adapters";
 import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
+  LifecycleMeasurementExperimentMismatchError,
   LifecycleMeasurementJourneyNotFoundError,
   LifecycleMeasurementJourneySupersededError,
   LifecycleMeasurementMetricNotCataloguedError,
@@ -268,6 +269,7 @@ if (!databaseUrl) {
   function providerExportPayload(
     value: LifecycleMeasurementFixture,
     plan: ReturnType<typeof planDraft>,
+    arms?: unknown,
   ) {
     return {
       experimentSha256: plan.experimentSha256,
@@ -278,7 +280,10 @@ if (!databaseUrl) {
         providerSnapshotId: value.providerSnapshotId,
         observedAt: value.observedAt,
         status: value.status,
-        arms: value.arms,
+        // The arm counts the provider's own record carries, which a case that
+        // is about reconciliation states separately from the ones the submitted
+        // snapshot claims.
+        arms: arms === undefined ? value.arms : arms,
         result: value.result,
       },
     };
@@ -290,7 +295,7 @@ if (!databaseUrl) {
     overrides: Record<string, unknown> = {},
   ): LifecycleMeasurementFixture {
     const { computedAt, ...windows } = plannedWindows(plan);
-    const { result: resultOverrides, ...rest } = overrides;
+    const { result: resultOverrides, exportedArms, ...rest } = overrides;
     const readout = {
       provider: providerFor(plan.planKey),
       adapterRevision: lifecycleMeasurementAdapterRevision(
@@ -358,6 +363,7 @@ if (!databaseUrl) {
             providerExportPayload(
               readout as unknown as LifecycleMeasurementFixture,
               plan,
+              exportedArms,
             ),
           );
     const cited = { ...readout, sourceSha256 };
@@ -398,13 +404,24 @@ if (!databaseUrl) {
     options: {
       key?: string;
       snapshotPatches?: Record<string, unknown>;
+      /**
+       * The arm counts the provider's retained record of this period reports,
+       * when they are not the counts the snapshot claims. The readout cites the
+       * export under the export's own payload digest either way, which is what
+       * makes the two independently stated.
+       */
+      exportedArms?: unknown;
     } = {},
   ) {
+    const patches: Record<string, unknown> = {
+      ...(options.snapshotPatches ?? {}),
+    };
+    if (options.exportedArms !== undefined) {
+      patches.exportedArms = options.exportedArms;
+    }
     return {
       idempotencyKey: options.key ?? `lifecycle-holdout-${randomUUID()}`,
-      snapshot: snapshot(plan, applicationId, {
-        ...(options.snapshotPatches ?? {}),
-      }),
+      snapshot: snapshot(plan, applicationId, patches),
     };
   }
 
@@ -415,6 +432,7 @@ if (!databaseUrl) {
       key?: string;
       snapshotPatches?: Record<string, unknown>;
       citedRecord?: CitedRecordDefect;
+      exportedArms?: unknown;
     } = {},
   ) {
     const request = snapshotRequest(applicationId, plan, options);
@@ -430,6 +448,7 @@ if (!databaseUrl) {
       plan,
       value,
       options.citedRecord,
+      options.exportedArms,
     );
     const attestation = await recordReadoutAttestation(
       applicationId,
@@ -533,6 +552,9 @@ if (!databaseUrl) {
     "stale-snapshot-schema",
     "stale-prior-look",
     "catalogue-plan",
+    "unreconciled-export-plan",
+    "connection-change-plan",
+    "guardrail-harm-plan",
   ] as const;
 
   /**
@@ -640,8 +662,9 @@ if (!databaseUrl) {
     plan: ReturnType<typeof planDraft>,
     value: LifecycleMeasurementFixture,
     defect: CitedRecordDefect = {},
+    arms?: unknown,
   ): Promise<string> {
-    const content = providerExportPayload(value, plan);
+    const content = providerExportPayload(value, plan, arms);
     // The instant the readout reports, which the provider observation shares:
     // an export observed after the result it carries is refused. The record's
     // own timestamp stays the readout's instant; a case that is about a stale
@@ -946,12 +969,16 @@ if (!databaseUrl) {
 
   /**
    * What a record's exemptions are drawn from: the application that owns it,
-   * and the journey revision it is graded against when it declares one. Both
-   * are properties of the record, so a value is exempt only where that record's
-   * own configuration declares it.
+   * and the journey revision it is graded against when it declares one. All
+   * three of the revision's own identifiers are properties of the record, so a
+   * value is exempt only where that record's own configuration declares it.
    */
   type RecipientDataScope = {
     applicationId: string;
+    /** The connection the record's journey revision belongs to. */
+    connectionId?: string;
+    /** The record's journey natural key, which its revision number is unique within. */
+    journeyKey?: string;
     journeyRevision?: number;
   };
 
@@ -988,24 +1015,30 @@ if (!databaseUrl) {
   async function knownMetricKeys(
     scope: RecipientDataScope,
   ): Promise<ReadonlySet<string>> {
-    // Scoped to the application the record belongs to, and to the journey
-    // revision it is graded against when it declares one: an exemption drawn
-    // from every revision of every application would excuse a handle here
-    // because some unrelated journey elsewhere happens to declare it, which is
-    // the opposite of what a catalogue is. A revision is the system of record
-    // for its own metrics, so only its declarations can vouch for a key in a
-    // record measured against it.
-    const rows =
-      scope.journeyRevision === undefined
-        ? await sql<{ journey: unknown }[]>`
-            SELECT journey FROM lifecycle_journey_revisions
-             WHERE application_id = ${scope.applicationId}
-          `
-        : await sql<{ journey: unknown }[]>`
-            SELECT journey FROM lifecycle_journey_revisions
-             WHERE application_id = ${scope.applicationId}
-               AND revision = ${scope.journeyRevision}
-          `;
+    // Scoped to the one revision that declares the record's metrics, named by
+    // every identifier that makes it that revision: the application, the
+    // connection, the journey's natural key, and the revision number. A
+    // revision number is unique only within one journey of one connection, so a
+    // scope stopping at the application and the number would take in a revision
+    // of some other journey that happens to share the number — an unrelated
+    // journey vouching for a key in this record, which is the opposite of what
+    // a catalogue is. A scope that cannot name the revision declares nothing,
+    // so it exempts nothing.
+    const { applicationId, connectionId, journeyKey, journeyRevision } = scope;
+    if (
+      connectionId === undefined ||
+      journeyKey === undefined ||
+      journeyRevision === undefined
+    ) {
+      return new Set();
+    }
+    const rows = await sql<{ journey: unknown }[]>`
+      SELECT journey FROM lifecycle_journey_revisions
+       WHERE application_id = ${applicationId}
+         AND connection_id = ${connectionId}
+         AND journey_key = ${journeyKey}
+         AND revision = ${journeyRevision}
+    `;
     const keys = new Set<string>();
     for (const row of rows) {
       const draft = LifecycleJourneyDraftSchema.safeParse(row.journey);
@@ -1187,7 +1220,12 @@ if (!databaseUrl) {
     });
     const known = {
       revisions: await knownAdapterRevisions({ applicationId }),
-      metrics: await knownMetricKeys({ applicationId, journeyRevision: 1 }),
+      metrics: await knownMetricKeys({
+        applicationId,
+        connectionId,
+        journeyKey: "onboarding-day-1",
+        journeyRevision: 1,
+      }),
     };
     const canary = "alice.smith@example.com";
 
@@ -1343,6 +1381,8 @@ if (!databaseUrl) {
     expect(rows).toHaveLength(1);
     await assertNoRecipientData(rows[0]?.content, "evidence content", {
       applicationId,
+      connectionId: plan.connectionId,
+      journeyKey: plan.journeyKey,
       journeyRevision: plan.journeyRevision,
     });
   });
@@ -1400,6 +1440,9 @@ if (!databaseUrl) {
     for (const row of auditRows) {
       await assertNoRecipientData(row.metadata, `audit ${row.event_type}`, {
         applicationId,
+        connectionId: plan.connectionId,
+        journeyKey: plan.journeyKey,
+        journeyRevision: plan.journeyRevision,
       });
     }
     // The key identifies the recording for support as a digest; the raw text
@@ -1415,6 +1458,8 @@ if (!databaseUrl) {
     expect(evidenceRows).toHaveLength(1);
     await assertNoRecipientData(evidenceRows[0]?.content, "evidence content", {
       applicationId,
+      connectionId: plan.connectionId,
+      journeyKey: plan.journeyKey,
       journeyRevision: plan.journeyRevision,
     });
 
@@ -1750,6 +1795,9 @@ if (!databaseUrl) {
     for (const row of records) {
       await assertNoRecipientData(row.record, "measurement record", {
         applicationId,
+        connectionId,
+        journeyKey: plan.journeyKey,
+        journeyRevision: plan.journeyRevision,
       });
     }
   });
@@ -2054,6 +2102,226 @@ if (!databaseUrl) {
     expect(result.decision.issues.map((entry) => entry.code)).toContain(
       "source.before_window_close",
     );
+  });
+
+  it("refuses a snapshot whose arms the cited export does not report", async () => {
+    const applicationId = applications.main;
+    const planKey = "unreconciled-export-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+
+    // The provider's retained record of this period states numbers of its own:
+    // the readout cites it under the digest of its payload, and the submitted
+    // snapshot claims one arm's conversions are not the ones it carries. The
+    // verdict has to be recomputable from the durable record, so the two
+    // disagreeing is a result no record vouches for — the export is not derived
+    // from the snapshot here, which is what lets a skipped reconciliation show.
+    const request = snapshotRequest(applicationId, plan);
+    const arms = request.snapshot.arms as LifecycleMeasurementSnapshot["arms"];
+    const result = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      await ingestRequest(applicationId, plan, {
+        snapshotPatches: { arms },
+        exportedArms: {
+          treatment: {
+            ...arms.treatment,
+            conversions: arms.treatment.conversions + 1,
+          },
+          holdout: arms.holdout,
+        },
+      }),
+      operator.id,
+    );
+
+    expect(result.decision.decision).toBe("inconclusive");
+    expect(result.decision.admissible).toBe(false);
+    expect(result.decision.issues.map((entry) => entry.code)).toContain(
+      "provider.export_unreconciled",
+    );
+  });
+
+  it("refuses a result whose connection no longer names the plan's experiment", async () => {
+    const applicationId = applications.main;
+    const planKey = "connection-change-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+
+    // A connection identity is updatable in place, so the experiment the plan
+    // precommitted can be replaced after the plan was recorded and after the
+    // worker compared the two before its read. Admission is the last door a
+    // result passes through, so it is where the plan meets the connection
+    // identity current at admission; without that, the plan's prediction and
+    // the experiment it is graded against are two different experiments.
+    await sql`
+      UPDATE integration_connections
+         SET account_identity = 'experiment/another-holdout'
+       WHERE application_id = ${applicationId} AND id = ${connectionId}
+    `;
+
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        await ingestRequest(applicationId, plan),
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementExperimentMismatchError);
+  });
+
+  it("takes a metric exemption only from the revision a record measures", async () => {
+    const applicationId = applications.main;
+    const declaring = await createConnection(applicationId, "declaring-plan");
+    const unrelated = await createConnection(applicationId, "unrelated-plan");
+    const declaredMetricKey = "customer_voice_followup";
+    await seedJourneyRevision(applicationId, declaring, {
+      metricKey: declaredMetricKey,
+    });
+    await seedJourneyRevision(applicationId, unrelated);
+
+    // One application, one connection, one journey key, one revision: a
+    // revision number is unique only within a journey of a connection, so a
+    // scope stopping at the application and the number takes in an unrelated
+    // journey's revision and lets it vouch for a key this record never had
+    // declared.
+    const fromOtherJourney = await knownMetricKeys({
+      applicationId,
+      connectionId: unrelated,
+      journeyKey: "onboarding-day-1",
+      journeyRevision: 1,
+    });
+    expect(fromOtherJourney.has(declaredMetricKey)).toBe(false);
+    expect(
+      await knownMetricKeys({
+        applicationId,
+        connectionId: declaring,
+        journeyKey: "onboarding-day-1",
+        journeyRevision: 1,
+      }),
+    ).toContain(declaredMetricKey);
+
+    // A scope that cannot name the revision declares nothing at all.
+    expect(
+      (await knownMetricKeys({ applicationId, journeyRevision: 1 })).size,
+    ).toBe(0);
+    expect(
+      recipientShape(
+        declaredMetricKey,
+        ["plan", "primaryMetric", "metricKey"],
+        {
+          revisions: await knownAdapterRevisions({ applicationId }),
+          metrics: fromOtherJourney,
+        },
+      ),
+    ).toBe("a subject handle");
+  });
+
+  it("refuses a plan declared while it waited on the journey lock past its window", async () => {
+    const applicationId = applications.main;
+    const planKey = "locked-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+
+    // The plan's window opens shortly after the request is composed, so the
+    // declaration would be in time if the instant were read when the
+    // transaction began...
+    const windowStart = Date.now() + 1_000;
+    const held = await sql.reserve();
+    try {
+      await held`BEGIN`;
+      await held`SELECT pg_advisory_xact_lock(hashtextextended(${`lifecycle_journey:${applicationId}:onboarding-day-1`}, 0))`;
+      const recording = commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        {
+          idempotencyKey: `lifecycle-locked-plan-${randomUUID()}`,
+          plan: planDraft(connectionId, {
+            planKey,
+            firstExposureWindowStart: new Date(windowStart).toISOString(),
+          }),
+        },
+        operator.id,
+      );
+      // ...but the admission waits on the journey lock this transaction holds
+      // across that opening, and the instant it finally reads is the one after
+      // the wait. A plan committed after its exposure opened is post-hoc
+      // however early its session began.
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      await held`COMMIT`;
+      await expect(recording).rejects.toBeInstanceOf(
+        LifecycleMeasurementPlanPostHocError,
+      );
+    } finally {
+      await held.release();
+    }
+  });
+
+  it("records a harmful guardrail reading as a stop_harm result", async () => {
+    const applicationId = applications.main;
+    const planKey = "guardrail-harm-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    const guardrailKey = "unsubscribe_rate";
+    await seedJourneyRevision(applicationId, connectionId, {
+      guardrailKeys: [guardrailKey],
+    });
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+      guardrails: [
+        {
+          metricKey: guardrailKey,
+          direction: "decrease",
+          maxDegradationPercent: 10,
+        },
+      ],
+    });
+
+    // A winning primary reading with a guardrail ten times its holdout value:
+    // the plan precommitted that this metric must not degrade, so the effect is
+    // harmful whatever the primary says.
+    const result = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      await ingestRequest(applicationId, plan, {
+        snapshotPatches: {
+          result: {
+            guardrails: [
+              {
+                metricKey: guardrailKey,
+                treatmentValue: 0.04,
+                holdoutValue: 0.004,
+              },
+            ],
+          },
+        },
+      }),
+      operator.id,
+    );
+
+    expect(result.decision.decision).toBe("stop_harm");
+    expect(result.decision.admissible).toBe(true);
+    // A verdict that ends the experiment is evidence about what happened; it is
+    // never a use another decision may promote.
+    expect(result.decision.allowedUses).toEqual([]);
+
+    const portfolio = await commands.listLifecycleMeasurements(applicationId);
+    expect(
+      portfolio.results.find((entry) => entry.planKey === planKey)?.decision
+        .decision,
+    ).toBe("stop_harm");
+
+    const auditRows = await sql<{ metadata: unknown }[]>`
+      SELECT metadata FROM audit_events
+       WHERE application_id = ${applicationId}
+         AND metadata->>'planKey' = ${planKey}
+         AND event_type = 'lifecycle.measurement_result_recorded'
+    `;
+    expect(auditRows).toHaveLength(1);
+    expect(auditRows[0]?.metadata).toMatchObject({
+      decision: "stop_harm",
+      admissible: true,
+    });
   });
 
   it("refuses a plan population that is not the journey audience selection", async () => {
@@ -3261,6 +3529,8 @@ if (!databaseUrl) {
     for (const row of retained) {
       await assertNoRecipientData(row.content, `retained ${row.source}`, {
         applicationId,
+        connectionId: plan.connectionId,
+        journeyKey: plan.journeyKey,
         journeyRevision: plan.journeyRevision,
       });
     }

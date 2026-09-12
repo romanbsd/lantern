@@ -241,6 +241,7 @@ type Overrides = {
   returnedAggregate?: unknown;
   returnedPayload?: unknown;
   replay?: boolean;
+  hangUntilAborted?: boolean;
 };
 
 function setup(overrides: Overrides = {}) {
@@ -261,6 +262,21 @@ function setup(overrides: Overrides = {}) {
           requests.push(input.request);
           signals.push(input.signal);
           if (overrides.failure) throw overrides.failure;
+          if (overrides.hangUntilAborted) {
+            // A read that is still waiting on the provider when the abort
+            // arrives, so the outcome depends on the abort reaching it rather
+            // than on the handler declining to dispatch it.
+            await new Promise<never>((_resolve, reject) => {
+              const abort = (): void => {
+                reject(new Error("provider read aborted in flight"));
+              };
+              if (input.signal.aborted) {
+                abort();
+                return;
+              }
+              input.signal.addEventListener("abort", abort, { once: true });
+            });
+          }
           return {
             payload: (overrides.returnedPayload ?? {
               ...envelopeFor(input.request),
@@ -748,6 +764,26 @@ describe("lifecycle measurement collection capability", () => {
 
     await invoke(harness, runFor(1), true);
 
+    expect(harness.signals).toHaveLength(1);
+    expect(harness.signals[0]?.aborted).toBe(true);
+  });
+
+  it("aborts a provider read that is still in flight when the run is cancelled", async () => {
+    const harness = setup({ hangUntilAborted: true });
+    let polls = 0;
+
+    // The first poll is the one made before the read is dispatched, and it
+    // answers "not cancelled": the cancellation only arrives afterwards, while
+    // the read is waiting, which is the state the watcher exists to cover.
+    const outcome = harness.handler({
+      run: runFor(1),
+      progress: async (event) =>
+        void harness.progress.push(event as Record<string, unknown>),
+      isCancellationRequested: async () => ++polls > 1,
+    });
+
+    await expect(outcome).rejects.toThrow("provider read aborted in flight");
+    expect(polls).toBeGreaterThan(1);
     expect(harness.signals).toHaveLength(1);
     expect(harness.signals[0]?.aborted).toBe(true);
   });
