@@ -38,6 +38,13 @@ export function createSupportInvestigationRouter(
 ): Router {
   const router = Router({ mergeParams: true });
   const now = dependencies.now ?? (() => new Date());
+  // Every response here is confidential support content backed by an audit
+  // receipt/evidence write; caching would let a later read be satisfied
+  // without going through recordConversationRead/recordMessageRead.
+  router.use((_request, response, next) => {
+    response.setHeader("Cache-Control", "no-store");
+    next();
+  });
 
   router.get<{
     applicationId: string;
@@ -83,7 +90,7 @@ export function createSupportInvestigationRouter(
           labels: snapshot.labels,
           createdAt: snapshot.createdAt,
           updatedAt: snapshot.updatedAt,
-          messageCount: snapshot.messageCount,
+          embeddedMessageCount: snapshot.embeddedMessageCount,
           responseSha256: snapshot.responseSha256,
         },
       });

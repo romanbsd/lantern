@@ -142,6 +142,19 @@ type SessionResolver = (
   request: Parameters<RequestHandler>[0],
 ) => Promise<AuthSession | null>;
 
+// Mirrors the LANTERN_CHATWOOT_TIMEOUT_MS bound enforced in
+// packages/agent-runtime/src/worker-config.ts, so a malformed, zero, or
+// negative value fails closed at startup instead of aborting every
+// investigation request immediately via an invalid setTimeout delay.
+function chatwootTimeoutMsFromEnv(value: string | undefined): number {
+  const parsed = Number(value ?? "30000");
+  if (!Number.isInteger(parsed) || parsed < 1_000 || parsed > 120_000)
+    throw new Error(
+      "LANTERN_CHATWOOT_TIMEOUT_MS must be an integer between 1000 and 120000",
+    );
+  return parsed;
+}
+
 export function createApp(options: {
   database: DatabaseClient;
   auth?: LanternAuth;
@@ -240,7 +253,7 @@ export function createApp(options: {
       .filter(Boolean);
   const chatwootTimeoutMs =
     options.chatwootTimeoutMs ??
-    Number(process.env.LANTERN_CHATWOOT_TIMEOUT_MS ?? "30000");
+    chatwootTimeoutMsFromEnv(process.env.LANTERN_CHATWOOT_TIMEOUT_MS);
   const openSoulTaskStore =
     options.openSoulTaskStore ??
     new PostgresOpenSoulTaskStore(options.database.sql);

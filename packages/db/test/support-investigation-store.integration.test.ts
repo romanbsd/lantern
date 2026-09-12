@@ -135,7 +135,7 @@ if (!databaseUrl) {
         labels: ["chatwoot:billing"],
         createdAt: "2026-08-30T00:00:00.000Z",
         updatedAt: "2026-08-30T01:00:00.000Z",
-        messageCount: 3,
+        embeddedMessageCount: 3,
         responseSha256: createHash("sha256")
           .update("conversation-response-fixture")
           .digest("hex"),
@@ -222,7 +222,7 @@ if (!databaseUrl) {
       conversationInput(endpoint),
     );
     expect(view.status).toBe("open");
-    expect(view.messageCount).toBe(3);
+    expect(view.embeddedMessageCount).toBe(3);
     const receipts = await sql`
       SELECT * FROM support_investigation_receipts
        WHERE application_id = ${sporeId} AND investigation_kind = 'conversation'`;

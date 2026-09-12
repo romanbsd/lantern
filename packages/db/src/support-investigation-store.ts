@@ -69,7 +69,7 @@ export type ConversationInvestigationInput = {
     labels: string[];
     createdAt: string | null;
     updatedAt: string | null;
-    messageCount: number;
+    embeddedMessageCount: number;
     // Digest of the raw upstream HTTP response body, computed by the adapter,
     // so provenance can point at the exact observation rather than a
     // derived/re-serialized value.
@@ -315,10 +315,13 @@ async function recordConversationReadInTransaction(
     aggregateType: "support_investigation_receipt",
     aggregateId: receiptId,
     idempotencyKey: receiptId,
+    // Company events are never purged, unlike support_investigation_receipts
+    // and support_investigation_message_state. Omit hashed provider
+    // references here; the receipt row (joinable via aggregateId) already
+    // carries them until it expires and is redacted.
     payload: {
       endpointId: endpoint.id,
       provider: endpoint.provider,
-      providerConversationId: input.snapshot.providerConversationId,
     },
     occurredAt: input.requestedAt,
   });
@@ -332,7 +335,7 @@ async function recordConversationReadInTransaction(
     labels: input.snapshot.labels,
     createdAt: input.snapshot.createdAt,
     updatedAt: input.snapshot.updatedAt,
-    messageCount: input.snapshot.messageCount,
+    embeddedMessageCount: input.snapshot.embeddedMessageCount,
   };
 }
 
@@ -530,12 +533,12 @@ async function recordMessageReadInTransaction(
     aggregateType: "support_investigation_receipt",
     aggregateId: receiptId,
     idempotencyKey: receiptId,
+    // Company events are never purged. Omit hashed provider references and
+    // the evidence id here; the receipt row (joinable via aggregateId)
+    // already carries them until it expires and is redacted.
     payload: {
       endpointId: endpoint.id,
       provider: endpoint.provider,
-      providerConversationId: snapshot.providerConversationId,
-      providerMessageId: snapshot.providerMessageId,
-      evidenceId: citedEvidenceId,
       current: isCurrent,
     },
     occurredAt: input.requestedAt,

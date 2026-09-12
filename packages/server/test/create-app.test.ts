@@ -160,6 +160,30 @@ describe("createApp", () => {
     ).toThrow(/auth instance or session resolver/);
   });
 
+  it("fails startup on an invalid LANTERN_CHATWOOT_TIMEOUT_MS", () => {
+    const database = buildDatabase({
+      applicationRows: [],
+      controlsByApplicationId: new Map(),
+      budgetsByApplicationId: new Map(),
+      shouldFailApplicationsQuery: false,
+    });
+    const original = process.env.LANTERN_CHATWOOT_TIMEOUT_MS;
+    process.env.LANTERN_CHATWOOT_TIMEOUT_MS = "0";
+    try {
+      expect(() =>
+        createApp({
+          database,
+          sessionResolver: async () => null,
+          trustedOrigins: [trustedOrigin],
+        }),
+      ).toThrow(/LANTERN_CHATWOOT_TIMEOUT_MS/);
+    } finally {
+      if (original === undefined)
+        delete process.env.LANTERN_CHATWOOT_TIMEOUT_MS;
+      else process.env.LANTERN_CHATWOOT_TIMEOUT_MS = original;
+    }
+  });
+
   it("returns health status on /healthz without authentication", async () => {
     const database = buildDatabase({
       applicationRows: [],

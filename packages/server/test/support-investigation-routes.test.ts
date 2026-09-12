@@ -64,7 +64,7 @@ class FakeStore implements SupportInvestigationStore {
         labels: input.snapshot.labels,
         createdAt: input.snapshot.createdAt,
         updatedAt: input.snapshot.updatedAt,
-        messageCount: input.snapshot.messageCount,
+        embeddedMessageCount: input.snapshot.embeddedMessageCount,
       };
     },
   );
@@ -170,10 +170,11 @@ describe("support investigation routes", () => {
         `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
       );
       expect(response.status).toBe(200);
+      expect(response.header["cache-control"]).toBe("no-store");
       expect(response.body.conversation).toMatchObject({
         status: "open",
         priority: "high",
-        messageCount: 2,
+        embeddedMessageCount: 2,
       });
       expect(store.recordConversationRead).toHaveBeenCalledTimes(1);
     } finally {
