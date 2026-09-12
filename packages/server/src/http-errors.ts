@@ -61,6 +61,7 @@ import {
   LifecycleDeliveryObservationConflictError,
   LifecycleMeasurementPlanConflictError,
   LifecycleMeasurementPlanNotFoundError,
+  LifecycleMeasurementRequestConflictError,
   LifecycleMeasurementSnapshotConflictError,
 } from "@lantern/db";
 import { ZodError } from "zod";
@@ -212,7 +213,8 @@ export function classifyHttpError(
     error instanceof LifecycleDeliveryRevisionConflictError ||
     error instanceof LifecycleDeliveryObservationConflictError ||
     error instanceof LifecycleMeasurementPlanConflictError ||
-    error instanceof LifecycleMeasurementSnapshotConflictError
+    error instanceof LifecycleMeasurementSnapshotConflictError ||
+    error instanceof LifecycleMeasurementRequestConflictError
   ) {
     return knownError(
       error,

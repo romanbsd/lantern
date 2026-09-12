@@ -17,6 +17,12 @@ import { isReservedEvidenceSource } from "./evidence.js";
 
 const HOUR_MS = 60 * 60 * 1_000;
 
+/**
+ * Tolerance for comparing a reported p-value against the significance level
+ * implied by the reported confidence level, both of which arrive as floats.
+ */
+const LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON = 1e-9;
+
 /** Structural connection projection; keeps core free of persistence types. */
 export type LifecycleMeasurementConnectionState = {
   id: string;
@@ -51,17 +57,36 @@ export type LifecycleMeasurementExistingSnapshot = {
 };
 
 /**
+ * Provenance kinds that record an observation of an external system. Only these
+ * can carry a provider payload digest: an operator-authored write is forced to
+ * `human` provenance, and a Lantern-derived inference is `evidence` or `model`,
+ * so neither can stand in for a provider result.
+ */
+const PROVIDER_PROVENANCE_KINDS: readonly string[] = ["upstream", "tool"];
+
+export function isProviderProvenanceKind(kind: string): boolean {
+  return PROVIDER_PROVENANCE_KINDS.includes(kind);
+}
+
+/** One provider-observation entry in a cited record's own provenance. */
+export type LifecycleMeasurementSourceProvenance = {
+  /** System the observation came from; must be the plan connection's provider. */
+  source: string;
+  contentSha256: string;
+};
+
+/**
  * The cited source record as it rehydrated in this application. A verdict is
  * only as good as the records it cites, so the citation is graded on what the
- * record is — its source, when it was observed, and the upstream digests it
+ * record is — its source, when it was observed, and the provider observations it
  * attests — not merely on whether the id resolves to something.
  */
 export type LifecycleMeasurementSourceState = {
   id: string;
   source: string;
   observedAt: string;
-  /** Upstream content digests the record attests in its own provenance. */
-  provenanceSha256: readonly string[];
+  /** Provider observations the record attests in its own provenance. */
+  providerProvenance: readonly LifecycleMeasurementSourceProvenance[];
 };
 
 export type LifecycleMeasurementEvaluationInput = {
@@ -675,16 +700,37 @@ export function evaluateLifecycleMeasurement(
       ),
     );
   }
-  if (
-    !citedSources.some((source) =>
-      source.provenanceSha256.includes(snapshot.sourceSha256),
-    )
-  ) {
+  // The digest of the provider payload the result was calculated from must be
+  // attested by a provider observation recorded on a cited source, and that
+  // observation must come from the provider that owns the plan's connection.
+  // Resolving an id is not enough: a human-authored or Lantern-derived record
+  // cannot vouch for a provider's numbers.
+  const attestsDeclaredDigest = (source: LifecycleMeasurementSourceState) =>
+    source.providerProvenance.some(
+      (entry) => entry.contentSha256 === snapshot.sourceSha256,
+    );
+  if (!citedSources.some(attestsDeclaredDigest)) {
     issues.push(
       issue(
         "source.attestation_missing",
         "snapshot.sourceSha256",
         "No cited source record attests the declared source digest",
+      ),
+    );
+  } else if (
+    !citedSources.some((source) =>
+      source.providerProvenance.some(
+        (entry) =>
+          entry.contentSha256 === snapshot.sourceSha256 &&
+          entry.source === connection.provider,
+      ),
+    )
+  ) {
+    issues.push(
+      issue(
+        "source.attestation_not_provider",
+        "snapshot.sourceSha256",
+        "The declared source digest is attested only outside a provider observation from the plan connection's provider",
       ),
     );
   }
@@ -755,6 +801,32 @@ export function evaluateLifecycleMeasurement(
           "effect.inconsistent",
           "snapshot.result.effect.relativeEffectPercent",
           "Relative effect disagrees with the absolute effect",
+        ),
+      );
+    }
+    // A claim of significance is only terminal when the provider's own
+    // p-value and interval agree with it. This is not a second significance
+    // computation: it refuses a result whose stated verdict contradicts the
+    // numbers reported alongside it, either of which would otherwise let a
+    // false win through.
+    const significance = result.significance;
+    const intervalContainsZero =
+      effect.confidenceInterval.lower <= 0 &&
+      effect.confidenceInterval.upper >= 0;
+    if (
+      significance.significant &&
+      (intervalContainsZero ||
+        (significance.pValue !== null &&
+          significance.pValue >
+            1 -
+              significance.confidenceLevel +
+              LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON))
+    ) {
+      issues.push(
+        issue(
+          "significance.inconsistent",
+          "snapshot.result.significance",
+          "A claim of significance is contradicted by the provider's own p-value or confidence interval",
         ),
       );
     }

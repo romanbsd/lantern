@@ -96,3 +96,18 @@ CREATE INDEX lifecycle_measurement_snapshots_plan_idx
 
 CREATE INDEX lifecycle_measurement_snapshots_observed_idx
   ON lifecycle_measurement_snapshots (application_id, observed_at DESC, id);
+
+-- One row per logical request, for plan recording and result admission alike.
+-- A request key names exactly one payload, so a key recycled for different
+-- content conflicts. This is recorded even when the request produced no new row
+-- of its own because the natural key it named was already committed: otherwise
+-- a key whose first use was absorbed by another key's row would be free to
+-- carry unrelated content afterwards.
+CREATE TABLE lifecycle_measurement_requests (
+  application_id uuid NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+  request_id text NOT NULL CHECK (length(request_id) BETWEEN 16 AND 200),
+  target_id uuid NOT NULL,
+  request_sha256 text NOT NULL CHECK (request_sha256 ~ '^[a-f0-9]{64}$'),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (application_id, request_id)
+);

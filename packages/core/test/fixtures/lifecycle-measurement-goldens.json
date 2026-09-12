@@ -122,8 +122,11 @@
           "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
           "source": "integration:statsig:provider_export",
           "observedAt": "2026-09-09T00:00:00.000Z",
-          "provenanceSha256": [
-            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          "providerProvenance": [
+            {
+              "source": "statsig",
+              "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
           ]
         }
       ]
@@ -770,7 +773,10 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["connection.provider_mismatch"]
+        "issueCodes": [
+          "connection.provider_mismatch",
+          "source.attestation_not_provider"
+        ]
       }
     },
     {
@@ -976,7 +982,7 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["effect.zero"]
+        "issueCodes": ["effect.zero", "significance.inconsistent"]
       }
     },
     {
@@ -1204,8 +1210,11 @@
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
               "source": "lifecycle:measurement_result",
               "observedAt": "2026-09-09T00:00:00.000Z",
-              "provenanceSha256": [
-                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                }
               ]
             }
           ]
@@ -1227,8 +1236,11 @@
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
               "source": "integration:statsig:provider_export",
               "observedAt": "2026-09-12T06:00:00.000Z",
-              "provenanceSha256": [
-                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                }
               ]
             }
           ]
@@ -1250,8 +1262,11 @@
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
               "source": "integration:statsig:provider_export",
               "observedAt": "2026-09-09T00:00:00.000Z",
-              "provenanceSha256": [
-                "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                }
               ]
             }
           ]
@@ -1262,6 +1277,92 @@
         "admissible": false,
         "allowedUses": [],
         "issueCodes": ["source.attestation_missing"]
+      }
+    },
+    {
+      "name": "a source record whose provenance is only a human write is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "integration:statsig:provider_export",
+              "observedAt": "2026-09-09T00:00:00.000Z",
+              "providerProvenance": []
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["source.attestation_missing"]
+      }
+    },
+    {
+      "name": "a source record attested by another provider's observation is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "integration:statsig:provider_export",
+              "observedAt": "2026-09-09T00:00:00.000Z",
+              "providerProvenance": [
+                {
+                  "source": "ga4",
+                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["source.attestation_not_provider"]
+      }
+    },
+    {
+      "name": "a claim of significance the provider's own p-value contradicts is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "significance": {
+              "pValue": 0.9
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["significance.inconsistent"]
+      }
+    },
+    {
+      "name": "a claim of significance contradicted by its own interval is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "effect": {
+              "confidenceInterval": {
+                "lower": -0.01,
+                "upper": 0.05
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["significance.inconsistent"]
       }
     }
   ]
