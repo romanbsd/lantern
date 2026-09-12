@@ -247,12 +247,22 @@ if (!databaseUrl) {
     );
     expect(view.status).toBe("open");
     expect(view.embeddedMessageCount).toBe(3);
+    expect(view.citedEvidenceId).not.toBeNull();
     const receipts = await sql`
       SELECT * FROM support_investigation_receipts
        WHERE application_id = ${sporeId} AND investigation_kind = 'conversation'`;
     expect(receipts).toHaveLength(1);
     expect(receipts[0]?.content_state).toBe("not_applicable");
-    expect(receipts[0]?.evidence_id).toBeNull();
+    expect(receipts[0]?.evidence_id).toBe(view.citedEvidenceId);
+    const evidence = await sql`
+      SELECT * FROM evidence_records
+       WHERE application_id = ${sporeId} AND id = ${view.citedEvidenceId}`;
+    expect(evidence).toHaveLength(1);
+    expect(evidence[0]?.content).toMatchObject({
+      kind: "support_investigation_conversation",
+      status: "open",
+      embeddedMessageCount: 3,
+    });
     const events = await sql`
       SELECT * FROM company_events
        WHERE application_id = ${sporeId}

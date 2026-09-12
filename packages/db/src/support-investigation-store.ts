@@ -5,6 +5,7 @@ import {
   type Provenance,
 } from "@lantern/company-model";
 import {
+  SupportInvestigationConversationEvidenceContentSchema,
   SupportInvestigationEvidenceContentSchema,
   chatwootConversationReadCapability,
   chatwootConversationsReadScope,
@@ -296,6 +297,62 @@ async function recordConversationReadInTransaction(
 ): Promise<SupportInvestigationConversationView> {
   const endpoint = input.endpoint;
   await requireAuthorizedEndpoint(transaction, endpoint);
+  const snapshot = input.snapshot;
+
+  // Every authorized conversation read is persisted as its own immutable
+  // evidence record (never NULL'd out), so the returned metadata carries a
+  // citation resolving to the exact bounded observation, per the
+  // provenance/traceability invariants applied to message reads below.
+  const content = SupportInvestigationConversationEvidenceContentSchema.parse({
+    kind: "support_investigation_conversation",
+    schemaVersion: "1.0.0",
+    provider: chatwootProvider,
+    endpointId: endpoint.id,
+    endpointRevision: endpoint.revision,
+    providerConversationId: snapshot.providerConversationId,
+    status: snapshot.status,
+    priority: snapshot.priority,
+    labels: snapshot.labels,
+    createdAt: snapshot.createdAt,
+    updatedAt: snapshot.updatedAt,
+    embeddedMessageCount: snapshot.embeddedMessageCount,
+    untrusted: true,
+  });
+  const contentSha256 = canonicalSha256(content);
+  const provenance: readonly Provenance[] = [
+    {
+      kind: "upstream",
+      source: "chatwoot_investigation_read",
+      observedAt: input.requestedAt,
+      // The raw upstream HTTP response digest, not a re-derived hash of the
+      // parsed snapshot, so provenance traces back to the exact observation.
+      contentSha256: snapshot.responseSha256,
+      revision: `chatwoot-investigation-${String(endpoint.revision)}`,
+    },
+  ];
+  const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+    id: randomUUID(),
+    type: "evidence",
+    schemaVersion: "1.0.0",
+    companyId: endpoint.companyId,
+    applicationId: endpoint.applicationId,
+    createdAt: input.requestedAt,
+    createdBy: { kind: "human", id: input.actorId },
+    traceId: input.traceId,
+    causationId: null,
+    correlationId: input.traceId,
+    provenance,
+    source: supportInvestigationEvidenceSource,
+    observedAt: input.requestedAt,
+    content,
+    contentSha256,
+    confidence: 1,
+    sensitivity: "confidential",
+    artifactId: null,
+    expiresAt: retentionDeadline(input.requestedAt),
+  });
+  const stored = await recordEvidenceInTransaction(transaction, evidence);
+
   const receiptId = randomUUID();
   await transaction`
     INSERT INTO support_investigation_receipts (
@@ -308,9 +365,9 @@ async function recordConversationReadInTransaction(
       ${endpoint.applicationId}, ${receiptId}, ${endpoint.companyId},
       ${endpoint.id}, ${endpoint.revision}, ${endpoint.connectionId},
       ${endpoint.provider}, 'conversation',
-      ${input.snapshot.providerConversationId}, NULL, ${input.actorId},
-      ${input.traceId}, ${input.snapshot.createdAt},
-      ${input.snapshot.updatedAt}, 'not_applicable', false, NULL, NULL,
+      ${snapshot.providerConversationId}, NULL, ${input.actorId},
+      ${input.traceId}, ${snapshot.createdAt},
+      ${snapshot.updatedAt}, 'not_applicable', false, ${stored.id}, NULL,
       ${input.requestedAt}, ${retentionDeadline(input.requestedAt)}
     )
   `;
@@ -336,13 +393,14 @@ async function recordConversationReadInTransaction(
     provider: chatwootProvider,
     endpointId:
       endpoint.id as SupportInvestigationConversationView["endpointId"],
-    providerConversationId: input.snapshot.providerConversationId,
-    status: input.snapshot.status,
-    priority: input.snapshot.priority,
-    labels: input.snapshot.labels,
-    createdAt: input.snapshot.createdAt,
-    updatedAt: input.snapshot.updatedAt,
-    embeddedMessageCount: input.snapshot.embeddedMessageCount,
+    providerConversationId: snapshot.providerConversationId,
+    status: snapshot.status,
+    priority: snapshot.priority,
+    labels: snapshot.labels,
+    createdAt: snapshot.createdAt,
+    updatedAt: snapshot.updatedAt,
+    embeddedMessageCount: snapshot.embeddedMessageCount,
+    citedEvidenceId: stored.id,
   };
 }
 

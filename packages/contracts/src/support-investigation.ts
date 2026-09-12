@@ -59,6 +59,7 @@ export const SupportInvestigationConversationViewSchema = z
     // Chatwoot's conversation-show response only embeds a recent-message
     // window, not the conversation's true total message count.
     embeddedMessageCount: z.number().int().min(0),
+    citedEvidenceId: z.uuid().nullable(),
   })
   .strict();
 export type SupportInvestigationConversationView = z.infer<
@@ -90,6 +91,32 @@ export const SupportInvestigationMessageViewSchema = z
   .strict();
 export type SupportInvestigationMessageView = z.infer<
   typeof SupportInvestigationMessageViewSchema
+>;
+
+// Evidence for an investigated conversation. Unlike message evidence, this
+// carries no correction/current-state semantics: conversation status,
+// priority, and labels are naturally mutable, so every authorized read is
+// its own immutable observation rather than a candidate to supersede a
+// prior one.
+export const SupportInvestigationConversationEvidenceContentSchema = z
+  .object({
+    kind: z.literal("support_investigation_conversation"),
+    schemaVersion: z.literal("1.0.0"),
+    provider: z.literal(chatwootProvider),
+    endpointId: IntegrationConnectionEndpointIdSchema,
+    endpointRevision: z.number().int().positive(),
+    providerConversationId: z.string().length(64),
+    status: z.enum(["open", "resolved", "pending", "snoozed"]).nullable(),
+    priority: z.enum(["urgent", "high", "medium", "low", "none"]).nullable(),
+    labels: SupportEventLabelSchema.array().max(50),
+    createdAt: z.iso.datetime().nullable(),
+    updatedAt: z.iso.datetime().nullable(),
+    embeddedMessageCount: z.number().int().min(0),
+    untrusted: z.literal(true),
+  })
+  .strict();
+export type SupportInvestigationConversationEvidenceContent = z.infer<
+  typeof SupportInvestigationConversationEvidenceContentSchema
 >;
 
 // Additive projection evidence for an investigated message: the first read of
