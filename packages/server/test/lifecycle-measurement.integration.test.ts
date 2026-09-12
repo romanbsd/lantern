@@ -356,6 +356,7 @@ if (!databaseUrl) {
     "reread-period-plan",
     "backwards-readout-plan",
     "privacy-plan",
+    "canary-plan",
     "stale-plan-schema",
     "stale-snapshot-schema",
   ] as const;
@@ -619,40 +620,59 @@ if (!databaseUrl) {
   const AGGREGATE_IDENTIFIER_SHAPES = [
     /^[0-9a-f]{64}$/i,
     /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i,
-    // A pinned adapter revision names a provider and its release
-    // (`statsig@2026.09.12`): provenance the contract itself mandates, and the
-    // only way a revision literal can carry an `@` without naming a mailbox.
-    new RegExp(
-      `^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*@${LIFECYCLE_MEASUREMENT_ADAPTER_REVISION.replace(/\./g, "\\.")}$`,
-    ),
   ];
+
+  /**
+   * The adapter revisions this suite's own connections are pinned to, by exact
+   * value, read from the connection manifests the production store wrote. A
+   * pinned revision is provider-scoped and carries an `@`
+   * (`statsig-onboarding-holdout@2026.09.12`), so an exemption by shape would
+   * also excuse the mailbox-shaped string this test exists to catch: a value is
+   * exempt only when a connection actually declares it, and anything else
+   * carrying `@` is classified as text.
+   */
+  async function knownAdapterRevisions(): Promise<ReadonlySet<string>> {
+    const rows = await sql<{ manifest_revision: string }[]>`
+      SELECT DISTINCT manifest_revision FROM integration_connections
+    `;
+    return new Set(rows.map((row) => row.manifest_revision));
+  }
 
   /**
    * Classifies a recorded string as recipient data, or `null` when it is not.
    * The classifier is deliberately narrow so it cannot fail on a legitimate
-   * aggregate: digests, UUIDs, pinned adapter revisions, and error stacks are
-   * excluded before anything else, and only strings that are unambiguously a
-   * mailbox, a dialable number, or a subject handle are reported. Known
-   * limitation: a dot-separated all-numeric string (`555.123.4567`) is
-   * shape-identical to a dotted version (`2026.09.12`), so period-separated runs
-   * are not treated as telephone numbers.
+   * aggregate: digests, UUIDs, and the pinned adapter revisions a connection
+   * declares are excluded before anything else, and only strings that are
+   * unambiguously a mailbox, a dialable number, or a subject handle are
+   * reported. Known limitation: a dot-separated all-numeric string
+   * (`555.123.4567`) is shape-identical to a dotted version (`2026.09.12`), so
+   * period-separated runs are not treated as telephone numbers.
    */
-  function recipientShape(value: string): string | null {
+  function recipientShape(
+    value: string,
+    knownRevisions: ReadonlySet<string>,
+  ): string | null {
+    if (knownRevisions.has(value)) return null;
     if (AGGREGATE_IDENTIFIER_SHAPES.some((shape) => shape.test(value))) {
       return null;
     }
-    // A stack names code locations, and this repository's own module paths
-    // carry `@` (scoped packages, pinned adapter revisions). The message the
-    // stack was raised with is a separate field and is still classified.
-    if (/\n\s+at /.test(value)) return null;
-    if (value.includes("@")) return "a mailbox";
-    const digits = value.replace(/\D/g, "");
-    if (digits.length >= 7 && /^[+(\d][\d\s()+-]*\d$/.test(value)) {
+    // A stack is a raised message followed by code-location frames, and this
+    // repository's own module paths carry `@` (scoped packages, pnpm store
+    // paths). Frames are removed before anything else is classified, so a
+    // mailbox the message carries cannot hide behind them: the text
+    // `alice@example.com\n  at handler` is reported as the mailbox it is.
+    const text = value
+      .split("\n")
+      .filter((line) => !/^\s+at /.test(line))
+      .join("\n");
+    if (text.includes("@")) return "a mailbox";
+    const digits = text.replace(/\D/g, "");
+    if (digits.length >= 7 && /^[+(\d][\d\s()+-]*\d$/.test(text)) {
       return "a dialable number";
     }
     if (
       /^(?:user|usr|acct|account|device|subscriber|profile|recipient|customer|contact)[:_.-][0-9a-z]/i.test(
-        value,
+        text,
       )
     ) {
       return "a subject handle";
@@ -689,7 +709,11 @@ if (!databaseUrl) {
    * neither the field names nor any string value may name a person, an
    * address, or a device, at any depth.
    */
-  function assertNoRecipientData(record: unknown, label: string): void {
+  async function assertNoRecipientData(
+    record: unknown,
+    label: string,
+  ): Promise<void> {
+    const knownRevisions = await knownAdapterRevisions();
     const { keys, values } = collectRecordedStrings(record);
     for (const forbidden of [
       "email",
@@ -711,7 +735,10 @@ if (!databaseUrl) {
       );
     }
     for (const value of values) {
-      expect(recipientShape(value), `${label} carries ${value}`).toBeNull();
+      expect(
+        recipientShape(value, knownRevisions),
+        `${label} carries ${value}`,
+      ).toBeNull();
     }
   }
 
@@ -749,7 +776,7 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND id = ${result.evidenceId}
     `;
     expect(rows).toHaveLength(1);
-    assertNoRecipientData(rows[0]?.content, "evidence content");
+    await assertNoRecipientData(rows[0]?.content, "evidence content");
   });
 
   it("keeps recipient-shaped data out of evidence, audit metadata, and memory", async () => {
@@ -797,7 +824,7 @@ if (!databaseUrl) {
       "lifecycle.measurement_result_recorded",
     ]);
     for (const row of auditRows) {
-      assertNoRecipientData(row.metadata, `audit ${row.event_type}`);
+      await assertNoRecipientData(row.metadata, `audit ${row.event_type}`);
     }
     // The key identifies the recording for support as a digest; the raw text
     // never lands in a durable operational record.
@@ -810,7 +837,7 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND id = ${result.evidenceId}
     `;
     expect(evidenceRows).toHaveLength(1);
-    assertNoRecipientData(evidenceRows[0]?.content, "evidence content");
+    await assertNoRecipientData(evidenceRows[0]?.content, "evidence content");
 
     // Mnemon is derived memory; a measurement aggregate is evidence for the
     // experiment decision service, so nothing links it into memory and no
@@ -853,8 +880,138 @@ if (!databaseUrl) {
     expect(failureLine).toContain("lifecycle.measurement_result_recorded");
     expect(failureLine).not.toContain(requestKey);
     for (const line of [...capturedLogLines, ...failureLogs]) {
-      assertNoRecipientData(JSON.parse(line), "log line");
+      await assertNoRecipientData(JSON.parse(line), "log line");
     }
+  });
+
+  it("refuses recipient-shaped text in every writable string field", async () => {
+    const applicationId = applications.main;
+    const planKey = "canary-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+
+    // The classifier's own exclusions, checked against the counterexamples it
+    // was widened for: a pinned revision is exempt by exact value, the same
+    // literal with a mailbox where the provider belongs is not, and a stack's
+    // frames are excluded while the message it was raised with is classified.
+    const canary = "alice.smith@example.com";
+    const known = await knownAdapterRevisions();
+    const pinned = lifecycleMeasurementAdapterRevision(providerFor(planKey));
+    expect(known.has(pinned)).toBe(true);
+    expect(recipientShape(pinned, known)).toBeNull();
+    expect(
+      recipientShape(
+        `alice.smith@${LIFECYCLE_MEASUREMENT_ADAPTER_REVISION}`,
+        known,
+      ),
+    ).toBe("a mailbox");
+    expect(
+      recipientShape("Error: boom\n    at handler (/app/x.ts:1)", known),
+    ).toBeNull();
+    expect(
+      recipientShape(`${canary}\n    at handler (/app/x.ts:1)`, known),
+    ).toBe("a mailbox");
+    expect(
+      recipientShape("user:1234567890\n    at handler (/app/x.ts:1)", known),
+    ).toBe("a subject handle");
+
+    // A mailbox-shaped value in every field the caller can write. Each is
+    // either refused by the field's own contract or, if a field could hold it,
+    // must never reach a durable record; both outcomes are asserted below
+    // rather than assumed, so the privacy claim is measured field by field.
+    const planPatches: Record<string, unknown>[] = [
+      { planKey: canary },
+      { journeyKey: canary },
+      { eligiblePopulationSha256: canary },
+      { firstExposureWindowStart: canary },
+    ];
+    const snapshotPatches: Record<string, unknown>[] = [
+      { provider: canary },
+      { adapterRevision: canary },
+      { providerSnapshotId: canary },
+      { sourceSha256: canary },
+      { observedAt: canary },
+      { planKey: canary },
+      { journeyKey: canary },
+      { primaryMetricKey: canary },
+      { exposureWindowStart: canary },
+      { conversionWindowEnd: canary },
+      { sourceEvidenceIds: [canary] },
+      { result: { calculationId: canary } },
+      { result: { calculationVersion: canary } },
+      { result: { computedAt: canary } },
+      {
+        result: {
+          significance: {
+            method: canary,
+            confidenceLevel: 0.95,
+            significant: true,
+            pValue: 0.008,
+          },
+        },
+      },
+      {
+        result: {
+          guardrails: [
+            { metricKey: canary, treatmentValue: 0.2, holdoutValue: 0.2 },
+          ],
+        },
+      },
+    ];
+
+    let refused = 0;
+    for (const patch of planPatches) {
+      await expect(
+        commands.recordLifecycleMeasurementPlan(
+          applicationId,
+          {
+            idempotencyKey: `canary-plan-${randomUUID()}`,
+            plan: planDraft(connectionId, { planKey, ...patch }),
+          },
+          operator.id,
+        ),
+      ).rejects.toThrow();
+      refused += 1;
+    }
+    for (const patch of snapshotPatches) {
+      await expect(
+        commands.ingestLifecycleMeasurementResult(
+          applicationId,
+          ingestRequest(applicationId, plan, { snapshotPatches: patch }),
+          operator.id,
+        ),
+      ).rejects.toThrow();
+      refused += 1;
+    }
+    expect(refused).toBe(planPatches.length + snapshotPatches.length);
+
+    // Nothing was recorded for any refused request, and the canary is nowhere
+    // in what the seeded revision already committed: not in evidence, not in
+    // the audit trail, and not in a snapshot row.
+    const plans = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    expect(plans[0]?.count).toBe("1");
+    const snapshots = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_snapshots
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    expect(snapshots[0]?.count).toBe("0");
+    const durable = await sql<{ record: unknown }[]>`
+      SELECT content AS record FROM evidence_records
+       WHERE application_id = ${applicationId}
+      UNION ALL
+      SELECT metadata AS record FROM audit_events
+       WHERE application_id = ${applicationId}
+      UNION ALL
+      SELECT plan AS record FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId}
+    `;
+    expect(JSON.stringify(durable)).not.toContain(canary);
   });
 
   it("binds the snapshot provider column to the contract's provider key", async () => {

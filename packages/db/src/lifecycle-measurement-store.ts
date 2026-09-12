@@ -16,7 +16,7 @@ import {
   type LifecycleMeasurementExistingSnapshot,
   type LifecycleMeasurementSourceState,
 } from "@lantern/core";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { canonicalSha256 } from "./canonical-json.js";
 import {
   readEvidenceInTransaction,
@@ -277,7 +277,7 @@ export class PostgresLifecycleMeasurementStore implements LifecycleMeasurementSt
     input: RecordLifecycleMeasurementPlanRevisionInput,
   ): Promise<RecordLifecycleMeasurementPlanRevisionOutcome> {
     return this.sql.begin(async (rawTransaction) => {
-      return recordPlanRevisionWithSql(rawTransaction as unknown as Sql, input);
+      return recordPlanRevisionWithSql(rawTransaction, input);
     });
   }
 
@@ -299,10 +299,7 @@ export class PostgresLifecycleMeasurementStore implements LifecycleMeasurementSt
     input: AdmitEvaluatedLifecycleMeasurementInput,
   ): Promise<AdmitEvaluatedLifecycleMeasurementOutcome> {
     return this.sql.begin(async (rawTransaction) => {
-      return admitEvaluatedMeasurementWithSql(
-        rawTransaction as unknown as Sql,
-        input,
-      );
+      return admitEvaluatedMeasurementWithSql(rawTransaction, input);
     });
   }
 
@@ -330,7 +327,7 @@ export class PostgresLifecycleMeasurementStore implements LifecycleMeasurementSt
  * still describe one experiment.
  */
 async function lockLifecycleMeasurementPlan(
-  sql: Sql,
+  sql: TransactionSql,
   applicationId: string,
   planKey: string,
 ): Promise<void> {
@@ -348,7 +345,7 @@ type MeasurementRequestRow = {
 
 /** The payload a request key already named, read through a caller's transaction. */
 async function readMeasurementRequest(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   applicationId: string,
   requestId: string,
 ): Promise<{ targetId: string; requestSha256: string } | null> {
@@ -370,7 +367,7 @@ async function readMeasurementRequest(
  * answered by replay, so the key is spent on exactly one payload.
  */
 async function bindMeasurementRequest(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   input: {
     applicationId: string;
     requestId: string;
@@ -404,7 +401,7 @@ async function bindMeasurementRequest(
 
 /** One committed plan revision, read through a caller's transaction. */
 export async function loadPlanRevisionWithSql(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   applicationId: string,
   planKey: string,
   revision: number,
@@ -421,7 +418,7 @@ export async function loadPlanRevisionWithSql(
 
 /** Newest recorded plan revision for one plan key, read through a caller's transaction. */
 export async function latestPlanRevisionWithSql(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   applicationId: string,
   planKey: string,
 ): Promise<LifecycleMeasurementPlanRevision | null> {
@@ -438,7 +435,7 @@ export async function latestPlanRevisionWithSql(
 
 /** One plan revision by its own id, read through a caller's transaction. */
 async function loadPlanRevisionByIdWithSql(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   applicationId: string,
   id: string,
 ): Promise<LifecycleMeasurementPlanRevision | null> {
@@ -453,7 +450,7 @@ async function loadPlanRevisionByIdWithSql(
 
 /** One admitted snapshot by its own id, read through a caller's transaction. */
 async function loadSnapshotByIdWithSql(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   applicationId: string,
   id: string,
 ): Promise<LifecycleMeasurementRecord | null> {
@@ -468,7 +465,7 @@ async function loadSnapshotByIdWithSql(
 
 /** Admitted snapshots of one plan revision, read through a caller's transaction. */
 export async function listAdmittedSnapshotsWithSql(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   applicationId: string,
   planKey: string,
   planRevision: number,
@@ -516,7 +513,7 @@ export async function listAdmittedSnapshotsWithSql(
 
 /** One admitted snapshot by its provider identity, read through a caller's transaction. */
 async function findSnapshotByProviderWithSql(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   applicationId: string,
   planKey: string,
   planRevision: number,
@@ -539,7 +536,7 @@ async function findSnapshotByProviderWithSql(
  * result can never carry the plan that judges it.
  */
 export async function recordPlanRevisionWithSql(
-  sql: Sql,
+  sql: TransactionSql,
   input: RecordLifecycleMeasurementPlanRevisionInput,
 ): Promise<RecordLifecycleMeasurementPlanRevisionOutcome> {
   const plan = LifecycleMeasurementPlanDraftSchema.parse(input.plan);
@@ -667,7 +664,7 @@ function assertSameRequest(
  * contradiction rather than overwriting the first.
  */
 export async function admitEvaluatedMeasurementWithSql(
-  sql: Sql,
+  sql: TransactionSql,
   input: AdmitEvaluatedLifecycleMeasurementInput,
 ): Promise<AdmitEvaluatedLifecycleMeasurementOutcome> {
   const snapshot = LifecycleMeasurementSnapshotSchema.parse(input.snapshot);

@@ -201,6 +201,7 @@ describe("lifecycle measurement plan", () => {
       // grouping is what gives it away, since the shape is otherwise a version.
       providerResult({ calculationVersion: "555.123.4567" }),
       providerResult({ calculationVersion: "123.45.6789" }),
+      providerResult({ calculationVersion: "v123.45.6789" }),
       providerResult({
         significance: {
           method: "user:123",
@@ -561,6 +562,9 @@ describe("lifecycle measurement plan", () => {
       "2026.09.12",
       "1.4",
       "1.4.2+build7",
+      // A build stamp is part of a version, so its digits are not a phone
+      // number merely because the whole literal carries ten of them.
+      "1.2.3+20260912",
     ]) {
       expect(
         LifecycleMeasurementSnapshotSchema.safeParse(

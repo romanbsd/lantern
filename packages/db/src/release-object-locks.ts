@@ -1,4 +1,4 @@
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 
 /**
  * A release object as the provider identifies it. Records that describe the
@@ -45,7 +45,7 @@ export function releaseObjectIdentityFromContent(
  * holding it cannot be overtaken for the release it is deciding on.
  */
 export async function lockReleaseObjectEvidence(
-  tx: Sql,
+  tx: Sql | TransactionSql,
   applicationId: string,
   release: ReleaseObjectIdentity,
 ): Promise<void> {

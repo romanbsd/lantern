@@ -105,21 +105,22 @@ export const LifecycleMeasurementIdentifierSchema = z
  * Digit groupings no provider version uses but a recipient reference does: a
  * telephone number (`555.123.4567`) and a social-security number are the same
  * shape as a dotted version, so the grouping itself is what has to be refused.
+ * A leading `v` is part of the version shape and does not exempt the grouping.
  */
 const LifecycleMeasurementIdentifierNumberPattern =
-  /^\d{3}[.-]\d{2}[.-]\d{4}$|^v?\d{3}[.-]\d{3}[.-]\d{4}$/;
+  /^v?(?:\d{3}[.-]\d{2}[.-]\d{4}|\d{3}[.-]\d{3}[.-]\d{4})$/;
 
 /**
  * Provider calculation version. Version-shaped rather than free text: an
  * optional `v`, a sequence of dotted number segments each bounded to a length
  * no account or device number reaches, and an optional build or pre-release
  * suffix. Bounded segments reject the long numbers a provider might echo as a
- * customer or device reference, and a separator-only run of ten or more digits
- * — or a grouped `3-3-4` or `3-2-4` number — is refused outright, so a
- * telephone or account number cannot be stored here merely because a version
- * and a dotted number share a shape. Real versions are unaffected: `1.4.2`,
- * `v3.1`, `2026.09.12`, and `2024.09.12.1` all pass. The durable fix is to
- * resolve the version against an adapter-owned catalogue and keep the raw
+ * customer or device reference, and a contiguous run of ten or more digits — or
+ * a grouped `3-3-4` or `3-2-4` number — is refused outright, so a telephone or
+ * account number cannot be stored here merely because a version and a dotted
+ * number share a shape. Real versions are unaffected: `1.4.2`, `v3.1`,
+ * `2026.09.12`, `2024.09.12.1`, and `1.2.3+20260912` all pass. The durable fix
+ * is to resolve the version against an adapter-owned catalogue and keep the raw
  * provider string out of the domain, which no catalogue in this repository
  * provides yet.
  */
@@ -132,7 +133,7 @@ export const LifecycleMeasurementVersionSchema = z
   .refine(
     (value) =>
       !LifecycleMeasurementIdentifierNumberPattern.test(value) &&
-      value.replace(/\D/g, "").length < 10,
+      !/\d{10,}/.test(value),
     {
       message:
         "a calculation version must not be shaped like a telephone, account, or subject number",

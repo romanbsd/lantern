@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Evidence } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
 import { isReleaseObjectEvidenceSource } from "@lantern/core";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
 import {
@@ -80,7 +80,7 @@ export class PostgresEvidenceStore {
 
   async record(raw: Evidence): Promise<Evidence> {
     return this.sql.begin(async (rawTransaction) => {
-      return recordEvidenceInTransaction(rawTransaction as unknown as Sql, raw);
+      return recordEvidenceInTransaction(rawTransaction, raw);
     });
   }
 
@@ -225,7 +225,7 @@ export class PostgresEvidenceStore {
  * leaving the transaction that serialises it.
  */
 export async function readEvidenceInTransaction(
-  transaction: Sql,
+  transaction: Sql | TransactionSql,
   applicationId: string,
   id: string,
 ): Promise<Evidence | null> {
@@ -243,7 +243,7 @@ export async function readEvidenceInTransaction(
 }
 
 export async function recordEvidenceInTransaction(
-  transaction: Sql,
+  transaction: Sql | TransactionSql,
   raw: Evidence,
 ): Promise<Evidence> {
   const evidence = parseCompanyDefinition<Evidence>("Evidence", raw);

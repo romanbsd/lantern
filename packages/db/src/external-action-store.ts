@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ExternalAction } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { insertCompanyEvent } from "./company-event-store.js";
 
 export type ExternalActionApproval = {
@@ -441,13 +441,13 @@ export class PostgresExternalActionStore {
     actorId: string,
     reason: string | null,
     onResolved?: (
-      transaction: Sql,
+      transaction: TransactionSql,
       action: ExternalAction,
       status: "approved" | "rejected",
     ) => Promise<void>,
   ): Promise<ExternalAction> {
     return this.sql.begin(async (rawTransaction) => {
-      const transaction = rawTransaction as unknown as Sql;
+      const transaction = rawTransaction;
       const rows = await transaction<ExternalActionRow[]>`
         SELECT id, company_id, application_id, run_id, approval_id, action_type,
                risk_class, request, idempotency_key, request_sha256, status,

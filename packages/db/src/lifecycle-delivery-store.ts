@@ -149,7 +149,7 @@ export interface LifecycleDeliveryStore {
     input: RecordLifecycleJourneyRevisionInput,
   ): Promise<LifecycleJourneyRevision>;
   recordRevisionInTransaction(
-    transaction: Sql,
+    transaction: TransactionSql,
     input: RecordLifecycleJourneyRevisionInput,
   ): Promise<LifecycleJourneyRevision>;
   getRevision(
@@ -162,7 +162,7 @@ export interface LifecycleDeliveryStore {
     journeyKey: string,
   ): Promise<LifecycleJourneyRevision | null>;
   latestRevisionInTransaction(
-    transaction: Sql,
+    transaction: TransactionSql,
     applicationId: string,
     connectionId: string,
     journeyKey: string,
@@ -184,7 +184,7 @@ export interface LifecycleDeliveryStore {
   ): Promise<void>;
   releaseCommand(input: ClaimLifecycleDeliveryCommandInput): Promise<void>;
   releaseCommandInTransaction(
-    transaction: Sql,
+    transaction: TransactionSql,
     input: ClaimLifecycleDeliveryCommandInput,
   ): Promise<void>;
 }
@@ -206,7 +206,7 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
   }
 
   async recordRevisionInTransaction(
-    transaction: Sql,
+    transaction: TransactionSql,
     input: RecordLifecycleJourneyRevisionInput,
   ): Promise<LifecycleJourneyRevision> {
     return recordRevisionWithSql(transaction, input);
@@ -240,7 +240,7 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
   }
 
   async latestRevisionInTransaction(
-    transaction: Sql,
+    transaction: TransactionSql,
     applicationId: string,
     connectionId: string,
     journeyKey: string,
@@ -414,7 +414,7 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
   }
 
   async releaseCommandInTransaction(
-    transaction: Sql,
+    transaction: TransactionSql,
     input: ClaimLifecycleDeliveryCommandInput,
   ): Promise<void> {
     await releaseCommandWithSql(transaction, input);
@@ -441,10 +441,12 @@ export async function releaseCommandWithSql(
  * Serialises the publishers of one journey against the readers that have to
  * commit against the revision they read. A reader that holds this for its
  * transaction cannot observe revision N and then commit while revision N + 1
- * is published in between.
+ * is published in between. The lock is transaction-scoped, so it is taken on a
+ * caller's transaction only: over a pool connection the lock would be released
+ * as soon as its own statement committed, before the work it guards.
  */
 export async function lockLifecycleJourney(
-  sql: Sql | TransactionSql,
+  sql: TransactionSql,
   applicationId: string,
   journeyKey: string,
 ): Promise<void> {
@@ -456,7 +458,7 @@ export async function lockLifecycleJourney(
 }
 
 export async function recordRevisionWithSql(
-  sql: Sql | TransactionSql,
+  sql: TransactionSql,
   input: RecordLifecycleJourneyRevisionInput,
 ): Promise<LifecycleJourneyRevision> {
   await lockLifecycleJourney(sql, input.applicationId, input.journeyKey);

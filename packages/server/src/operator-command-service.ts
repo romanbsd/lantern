@@ -329,7 +329,7 @@ import {
   evaluateContentReview,
 } from "@lantern/product-policies";
 import { z } from "zod";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import type { RunControl } from "./routes/runs.js";
 import type {
   PayloadDraftService,
@@ -368,7 +368,7 @@ export interface ExternalActionCommandStore {
     actorId: string,
     reason: string | null,
     onResolved?: (
-      transaction: Sql,
+      transaction: TransactionSql,
       action: ExternalAction,
       status: "approved" | "rejected",
     ) => Promise<void>,
@@ -3580,7 +3580,7 @@ export class OperatorCommandService {
     const lifecycleDeliveryStore = this.lifecycleDelivery;
     let onResolved:
       | ((
-          transaction: Sql,
+          transaction: TransactionSql,
           action: ExternalAction,
           status: "approved" | "rejected",
         ) => Promise<void>)
@@ -4229,15 +4229,24 @@ export class OperatorCommandService {
             traceId: request.traceId ?? randomUUID(),
             causationId: request.causationId ?? null,
             correlationId: request.correlationId ?? null,
-            provenance: [
-              {
-                kind: "upstream",
-                source: `integration:${connection.provider}:${connection.id}`,
-                observedAt: request.snapshot.observedAt,
-                contentSha256: request.snapshot.sourceSha256,
+            // The aggregate in this record is what a caller submitted, and the
+            // decision over it is Lantern's own derivation from the records the
+            // snapshot cites. Provenance therefore names those observations as
+            // the evidence this record was derived from — one entry per cited
+            // record that resolved, carrying the provider digest that record
+            // attested — rather than claiming an upstream observation by the
+            // connection, which is neither what this record is nor what it was
+            // written from. A citation that did not resolve contributes no
+            // entry: its refusal is recorded in the decision's issues instead.
+            provenance: state.resolvedSources.flatMap((source) =>
+              source.providerProvenance.map((entry) => ({
+                kind: "evidence" as const,
+                source: source.id,
+                observedAt: entry.observedAt,
+                contentSha256: entry.contentSha256,
                 revision: String(planRevision.revision),
-              },
-            ],
+              })),
+            ),
             source: LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
             observedAt: request.snapshot.observedAt,
             content,
