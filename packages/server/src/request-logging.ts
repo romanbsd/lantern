@@ -22,10 +22,17 @@ const traceParent = /^00-([a-f0-9]{32})-([a-f0-9]{16})-([a-f0-9]{2})$/i;
 // route; these fallback patterns must match regardless of case too, or a
 // request rejected before routing (e.g. by requireTrustedOrigin) with a
 // mixed-case path would log its raw provider ids unredacted.
+// Neither pattern anchors immediately after the id segment(s) it redacts:
+// a malformed path with extra trailing segments (e.g.
+// ".../conversations/555/messages/90210/extra", which never matches an
+// actual route) must still have its ids redacted rather than falling
+// through to the raw, unmatched path. Trailing segments beyond the known
+// route shape are dropped rather than logged, since they are unexpected
+// and may themselves carry sensitive data.
 const supportInvestigationConversationAndMessage =
-  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+\/messages\/[^/]+\/?$/i;
+  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+\/messages\/[^/]+(?:\/.*)?$/i;
 const supportInvestigationConversation =
-  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+\/?$/i;
+  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+(?:\/.*)?$/i;
 
 function redactUnmatchedPath(path: string): string {
   const withMessage = supportInvestigationConversationAndMessage.exec(path);

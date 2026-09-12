@@ -408,6 +408,51 @@ if (!databaseUrl) {
     expect(stale.providerUpdatedAt).toBe(current.providerUpdatedAt);
   });
 
+  it("caps a stale read's receipt retention to its cited evidence's own expiry", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3014",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    const providerMessageId = providerReference("message", "90220");
+    const current = await store.recordMessageRead(
+      messageInput(endpoint, {
+        providerMessageId,
+        providerUpdatedAt: "2026-08-30T02:00:00.000Z",
+      }),
+    );
+    // Simulate the cited evidence being close to its own expiry, well before
+    // the full retention window a brand-new receipt would otherwise get.
+    const nearExpiry = new Date(Date.now() + 60 * 60 * 1_000);
+    await sql`UPDATE evidence_records
+       SET expires_at = ${nearExpiry}
+       WHERE application_id = ${sporeId} AND id = ${current.citedEvidenceId}`;
+    const stale = await store.recordMessageRead(
+      messageInput(endpoint, {
+        providerMessageId,
+        providerUpdatedAt: "2026-08-30T00:00:00.000Z",
+      }),
+    );
+    expect(stale.current).toBe(false);
+    expect(stale.citedEvidenceId).toBe(current.citedEvidenceId);
+    // Both the original and the stale read share the same fixture
+    // requestedAt, so identify the stale read's own receipt by its
+    // (capped, earlier) retention_deadline rather than insertion order.
+    const [receipt] = await sql<Array<{ retention_deadline: Date }>>`
+      SELECT retention_deadline FROM support_investigation_receipts
+       WHERE application_id = ${sporeId}
+         AND provider_message_id = ${providerMessageId}
+       ORDER BY retention_deadline ASC
+       LIMIT 1`;
+    // The receipt must never outlive the evidence it cites, or purging the
+    // evidence would leave an active receipt whose citation canonical
+    // hydration can no longer resolve.
+    expect(receipt?.retention_deadline.getTime()).toBe(nearExpiry.getTime());
+  });
+
   it("breaks an equal-timestamp conflict deterministically on content digest", async () => {
     const store = new PostgresSupportInvestigationStore(sql);
     const endpointId = await insertEndpoint(
