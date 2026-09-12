@@ -147,6 +147,12 @@ export class PostgresSupportInvestigationStore implements SupportInvestigationSt
          AND endpoint.application_id = ${applicationId}
          AND endpoint.enabled
          AND connection.enabled
+         -- connection.provider = endpoint.provider alone only proves the two
+         -- rows agree with each other, not that either is actually Chatwoot;
+         -- this route hard-codes Chatwoot-specific evidence construction, so
+         -- require the literal provider rather than trusting incidental
+         -- agreement between two arbitrary strings.
+         AND endpoint.provider = ${chatwootProvider}
          AND connection.provider = endpoint.provider
          -- The connection's account_identity URL (e.g.
          -- https://host/api/v1/accounts/42) is mutable independently of the
@@ -255,6 +261,7 @@ async function requireAuthorizedEndpoint(
        AND endpoint.revision = ${endpoint.revision}
        AND endpoint.enabled
        AND connection.enabled
+       AND endpoint.provider = ${chatwootProvider}
        AND connection.provider = endpoint.provider
        AND connection.account_identity = ${endpoint.accountIdentity}
        AND right(

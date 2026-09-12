@@ -209,6 +209,30 @@ if (!databaseUrl) {
     ).not.toBeNull();
   });
 
+  it("denies resolution when endpoint and connection agree on a non-chatwoot provider", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      mycologistId,
+      mycologistConnectionId,
+      "1003",
+      "43",
+    );
+    // connection.provider = endpoint.provider alone would pass here since
+    // both sides agree; only the literal chatwoot check should reject this.
+    await sql`UPDATE integration_connection_endpoints
+       SET provider = 'zendesk' WHERE id = ${endpointId}`;
+    await sql`UPDATE integration_connections
+       SET provider = 'zendesk' WHERE id = ${mycologistConnectionId}`;
+    expect(await store.resolveEndpoint(mycologistId, endpointId)).toBeNull();
+    await sql`UPDATE integration_connection_endpoints
+       SET provider = 'chatwoot' WHERE id = ${endpointId}`;
+    await sql`UPDATE integration_connections
+       SET provider = 'chatwoot' WHERE id = ${mycologistConnectionId}`;
+    expect(
+      await store.resolveEndpoint(mycologistId, endpointId),
+    ).not.toBeNull();
+  });
+
   it("records a conversation read as an append-only receipt", async () => {
     const store = new PostgresSupportInvestigationStore(sql);
     const endpointId = await insertEndpoint(
@@ -252,6 +276,30 @@ if (!databaseUrl) {
     ).rejects.toBeInstanceOf(SupportInvestigationEndpointStateError);
     await sql`UPDATE integration_connection_endpoints
        SET enabled = true WHERE id = ${endpointId}`;
+  });
+
+  it("rejects an investigation when the provider is rebound away from chatwoot mid-request", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "2003",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    // Both rows still agree with each other, so a check that only compares
+    // endpoint.provider to connection.provider would miss this rebind.
+    await sql`UPDATE integration_connection_endpoints
+       SET provider = 'zendesk' WHERE id = ${endpointId}`;
+    await sql`UPDATE integration_connections
+       SET provider = 'zendesk' WHERE id = ${sporeConnectionId}`;
+    await expect(
+      store.recordConversationRead(conversationInput(endpoint)),
+    ).rejects.toBeInstanceOf(SupportInvestigationEndpointStateError);
+    await sql`UPDATE integration_connection_endpoints
+       SET provider = 'chatwoot' WHERE id = ${endpointId}`;
+    await sql`UPDATE integration_connections
+       SET provider = 'chatwoot' WHERE id = ${sporeConnectionId}`;
   });
 
   it("records the first message read as current evidence", async () => {
