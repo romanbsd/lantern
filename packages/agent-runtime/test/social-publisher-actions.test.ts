@@ -439,6 +439,18 @@ describe("Social publisher (Mastodon) external action", () => {
     expect(test.postStatus).not.toHaveBeenCalled();
   });
 
+  it("refuses a stale campaign whose version has since advanced", async () => {
+    const test = harness({
+      campaignSnapshot: {
+        campaigns: [buildCampaign({ version: 2 })],
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_stale_campaign",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
   it.each(["cancelled", "paused", "completed"] as const)(
     "refuses to publish when the campaign is %s",
     async (status) => {
@@ -533,6 +545,31 @@ describe("Social publisher (Mastodon) external action", () => {
             ],
           }),
         ],
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_outside_campaign_schedule",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses a scheduled action executing outside the campaign window, even within its own schedule drift tolerance", async () => {
+    const request = SocialPublicationActionRequestSchema.parse({
+      connectionId,
+      accountIdentity,
+      packageId,
+      revision,
+      revisionSha256: revision.sha256,
+      scheduledAt: "2026-09-09T11:00:00.000Z",
+    });
+    const action = buildAction({
+      request: request as JsonValue,
+      requestSha256: canonicalSha256(request),
+    });
+    const test = harness({
+      action,
+      campaignSnapshot: {
+        campaigns: [buildCampaign({ endsAt: "2026-09-09T10:00:00.000Z" })],
       },
     });
     await expect(run(test)).rejects.toMatchObject({

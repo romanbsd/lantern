@@ -390,7 +390,7 @@ describe("Social publication propose command", () => {
     expect(first.requestSha256).toBe(second.requestSha256);
   });
 
-  it("short-circuits a genuine retry to propose() even if the connection became unhealthy since the original proposal", async () => {
+  it("short-circuits a genuine retry to the stored action even if the connection became unhealthy since the original proposal", async () => {
     const first = await service().commands.proposeSocialPublication(
       applicationId,
       {
@@ -413,6 +413,7 @@ describe("Social publication propose command", () => {
       }),
     });
     test.findByIdempotencyKey.mockResolvedValueOnce({
+      ...first,
       requestSha256: first.requestSha256,
     } as ExternalAction);
 
@@ -427,8 +428,45 @@ describe("Social publication propose command", () => {
       "operator",
     );
 
-    expect(retried.idempotencyKey).toBe(first.idempotencyKey);
-    expect(test.propose).toHaveBeenCalledOnce();
+    expect(retried).toEqual({ ...first, requestSha256: first.requestSha256 });
+    expect(test.propose).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits a genuine retry even if the connection's accountIdentity has since changed", async () => {
+    const first = await service().commands.proposeSocialPublication(
+      applicationId,
+      {
+        connectionId,
+        packageId,
+        revision: 1,
+        requestId: "retry-after-account-identity-change-1",
+      },
+      "operator",
+    );
+
+    const test = service({
+      connection: buildConnection({
+        accountIdentity: mastodonAccountIdentity("mastodon.social", "99"),
+      }),
+    });
+    test.findByIdempotencyKey.mockResolvedValueOnce({
+      ...first,
+      requestSha256: first.requestSha256,
+    } as ExternalAction);
+
+    const retried = await test.commands.proposeSocialPublication(
+      applicationId,
+      {
+        connectionId,
+        packageId,
+        revision: 1,
+        requestId: "retry-after-account-identity-change-1",
+      },
+      "operator",
+    );
+
+    expect(retried).toEqual({ ...first, requestSha256: first.requestSha256 });
+    expect(test.propose).not.toHaveBeenCalled();
   });
 
   it("refuses a missing connection", async () => {

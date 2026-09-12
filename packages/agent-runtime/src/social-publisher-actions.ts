@@ -342,6 +342,17 @@ export function createSocialPublisherActionAdapter(dependencies: {
         "Campaign is no longer available for publication",
       );
     }
+    // The deliverable-version check below catches edits to the deliverable
+    // itself, but a campaign edit (e.g. moving startsAt/endsAt) bumps only
+    // campaign.version, not the deliverable's — without this, a package
+    // built against one campaign window could still publish under a since-
+    // revised one.
+    if (campaign.version !== request.revision.campaignRevision) {
+      throw permanent(
+        "social_publication_stale_campaign",
+        "Campaign has changed since this package was built",
+      );
+    }
     const deliverable = campaign.deliverables.find(
       (candidate) => candidate.id === request.revision.deliverableId,
     );
@@ -367,17 +378,16 @@ export function createSocialPublisherActionAdapter(dependencies: {
         `Social publication binding check failed: ${binding.reason}`,
       );
     }
-    // A null scheduledAt ("publish now") skips validateSocialPublicationBinding's
-    // own schedule-drift check entirely, so nothing above validates the actual
-    // execution time against the campaign's window or the deliverable's due
-    // date — and unlike the propose-time check (operator-command-service.ts),
-    // this action may sit queued for a while before executing, during which
-    // the campaign calendar can change. Re-check here with the live snapshot
-    // already fetched above.
+    // validateSocialPublicationBinding's schedule-drift check only compares
+    // executingAt against the pinned scheduledAt (or skips entirely when
+    // scheduledAt is null) — it never checks the *current* campaign window
+    // or deliverable due date. An action can also simply sit queued past the
+    // window since it was approved with no campaign edit at all, so this
+    // must be checked independently of the campaign-revision check above,
+    // regardless of whether the action is scheduled or publish-now.
     if (
-      request.scheduledAt === null &&
-      (socialScheduleOutsideCampaignWindow(executingAt, campaign) ||
-        socialScheduleBeforeDeliverableDue(executingAt, deliverable))
+      socialScheduleOutsideCampaignWindow(executingAt, campaign) ||
+      socialScheduleBeforeDeliverableDue(executingAt, deliverable)
     ) {
       throw permanent(
         "social_publication_outside_campaign_schedule",
