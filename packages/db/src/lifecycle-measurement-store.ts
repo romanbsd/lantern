@@ -1,23 +1,32 @@
 import { randomUUID } from "node:crypto";
 import type { Evidence, IntegrationConnection } from "@lantern/company-model";
 import {
-  LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS,
   LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION,
   LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION,
   LifecycleMeasurementDecisionSchema,
+  LifecycleMeasurementExperimentReferenceSchema,
+  LifecycleMeasurementPlanDeclarationSchema,
   LifecycleMeasurementPlanDraftSchema,
   LifecycleMeasurementSnapshotSchema,
   type LifecycleMeasurementDecision,
+  type LifecycleMeasurementPlanDeclaration,
   type LifecycleMeasurementPlanDraft,
   type LifecycleMeasurementSnapshot,
   type LifecycleMeasurementSnapshotStatus,
 } from "@lantern/contracts";
 import {
   isProviderProvenanceKind,
+  lifecycleMeasurementExperimentSha256,
+  lifecycleMeasurementJourneyMetricCatalogue,
+  lifecycleMeasurementPlanMetricCatalogue,
+  lifecycleMeasurementPlanSha256,
+  lifecycleMeasurementResultMetricCatalogue,
+  lifecycleMeasurementUncataloguedMetrics,
   type LifecycleMeasurementExistingSnapshot,
   type LifecycleMeasurementSourceState,
 } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
+import { ApplicationNotFoundError } from "./budget-store.js";
 import { canonicalSha256 } from "./canonical-json.js";
 import {
   readEvidenceInTransaction,
@@ -78,6 +87,62 @@ export class LifecycleMeasurementPlanVersionError extends Error {
  */
 export class LifecycleMeasurementSnapshotVersionError extends Error {
   override readonly name = "LifecycleMeasurementSnapshotVersionError";
+}
+
+/**
+ * The journey revision a plan measures is not recorded. The journey revision is
+ * the catalogue a plan's metric identity is resolved against, so a plan naming
+ * a revision nobody wrote cannot be resolved and is refused rather than
+ * committed with keys no catalogue declares.
+ */
+export class LifecycleMeasurementJourneyNotFoundError extends Error {
+  override readonly name = "LifecycleMeasurementJourneyNotFoundError";
+}
+
+/**
+ * The journey revision a plan measures has been superseded. A result is graded
+ * against the revision the delivery port currently owns, so a plan that
+ * measures an older one resolves its metric identity against a catalogue the
+ * evaluator will not use: the plan is refused at the mutation boundary rather
+ * than persisted as a prediction that can never be graded.
+ */
+export class LifecycleMeasurementJourneySupersededError extends Error {
+  override readonly name = "LifecycleMeasurementJourneySupersededError";
+}
+
+/**
+ * A plan or result names a metric key its catalogue does not declare. Metric
+ * identity is resolved against the revision that declares it rather than
+ * guessed from the spelling: `customer_voice_followup` and
+ * `customer_alice_smith` are the same shape, so the only sound test is whether
+ * a catalogue declares the key. A key nothing declares is refused before it is
+ * persisted, because the name would otherwise become part of an immutable plan
+ * revision or evidence record with nothing vouching for it.
+ */
+export class LifecycleMeasurementMetricNotCataloguedError extends Error {
+  override readonly name = "LifecycleMeasurementMetricNotCataloguedError";
+}
+
+/**
+ * The connection a plan is recorded against names no experiment reference, so
+ * there is no experiment for the plan to predict about. A plan precommits the
+ * identity of the experiment it will be measured against, and an identity that
+ * is an address, a telephone number, or an account number has no experiment to
+ * read: recording the plan would commit a prediction that can never be graded.
+ */
+export class LifecycleMeasurementExperimentReferenceError extends Error {
+  override readonly name = "LifecycleMeasurementExperimentReferenceError";
+}
+
+/**
+ * A record a caller asked to be admitted with a result is not one of the
+ * records the snapshot cites, or belongs to another application. The admission
+ * writes citations the verdict rests on; it is not a way to append a record no
+ * verdict names, so a record the snapshot does not cite is refused rather than
+ * written.
+ */
+export class LifecycleMeasurementSourceRecordError extends Error {
+  override readonly name = "LifecycleMeasurementSourceRecordError";
 }
 
 /**
@@ -144,9 +209,13 @@ export type LifecycleMeasurementAdmittedSnapshot =
 export interface RecordLifecycleMeasurementPlanRevisionInput {
   id?: string;
   applicationId: string;
-  plan: LifecycleMeasurementPlanDraft;
+  /**
+   * What the caller declares. The experiment identity the revision pins is
+   * derived from the connection by this service rather than submitted, so it is
+   * not part of the shape a caller hands over.
+   */
+  plan: LifecycleMeasurementPlanDeclaration;
   requestId: string;
-  planSha256: string;
   createdBy: string;
 }
 
@@ -176,6 +245,12 @@ export type AdmitEvaluatedLifecycleMeasurementOutcome = {
  * be computed from state another admission commits over in between.
  */
 export type LifecycleMeasurementAdmissionState = {
+  /**
+   * Company the application belongs to, read from the application row inside
+   * this transaction rather than accepted from the caller. Every record the
+   * admission writes is scoped to it.
+   */
+  companyId: string;
   /** The committed plan revision the result is measured against. */
   planRevision: LifecycleMeasurementPlanRevision;
   /** Connection that owns the plan, locked for the transaction. */
@@ -199,6 +274,16 @@ export interface AdmitEvaluatedLifecycleMeasurementInput {
    */
   requestId: string;
   snapshot: LifecycleMeasurementSnapshot;
+  /**
+   * Records the snapshot cites, written in this transaction before the
+   * evaluation that resolves them. A reader produces the export and its
+   * attestation and a verdict rests on both, so they are one write with the
+   * snapshot: a failure to admit cannot leave evidence behind that no verdict
+   * ever cited, and a verdict cannot cite a record this transaction did not
+   * commit. Each has to be one of the records the snapshot names, in this
+   * application, and a replay writes none of them.
+   */
+  sourceRecords?: readonly Evidence[];
   /**
    * Produces the decision and its evidence from state read under the lock. Runs
    * inside the admission transaction; throwing rolls the whole admission back.
@@ -413,6 +498,38 @@ async function bindMeasurementRequest(
   }
 }
 
+/**
+ * Writes one citation the snapshot names, refusing a record that belongs to
+ * another application or company, or that the snapshot does not cite. The
+ * admission is what makes a result's citations durable; a record no verdict
+ * names would be evidence nothing rests on, and one written into another
+ * application's or company's scope would be a cross-scope write.
+ */
+async function writeAdmittedSourceRecord(
+  sql: TransactionSql,
+  applicationId: string,
+  companyId: string,
+  snapshot: LifecycleMeasurementSnapshot,
+  source: Evidence,
+): Promise<void> {
+  if (source.applicationId !== applicationId) {
+    throw new LifecycleMeasurementSourceRecordError(
+      `Lifecycle measurement source record ${source.id} belongs to another application`,
+    );
+  }
+  if (source.companyId !== companyId) {
+    throw new LifecycleMeasurementSourceRecordError(
+      `Lifecycle measurement source record ${source.id} belongs to another company`,
+    );
+  }
+  if (!snapshot.sourceEvidenceIds.includes(source.id)) {
+    throw new LifecycleMeasurementSourceRecordError(
+      `Lifecycle measurement source record ${source.id} is not cited by the snapshot it was submitted with`,
+    );
+  }
+  await recordEvidenceInTransaction(sql, source);
+}
+
 /** One committed plan revision, read through a caller's transaction. */
 export async function loadPlanRevisionWithSql(
   sql: Sql | TransactionSql,
@@ -495,12 +612,13 @@ export async function listAdmittedSnapshotsWithSql(
       exposure_window_start: string;
       conversion_window_end: string;
       decision_detail: unknown;
+      snapshot_schema_version: string;
     }>
   >`
     SELECT provider_snapshot_id, snapshot_sha256, observed_at,
            snapshot->>'exposureWindowStart' AS exposure_window_start,
            snapshot->>'conversionWindowEnd' AS conversion_window_end,
-           decision_detail
+           decision_detail, snapshot_schema_version
       FROM lifecycle_measurement_snapshots
      WHERE application_id = ${applicationId}
        AND plan_key = ${planKey}
@@ -508,6 +626,19 @@ export async function listAdmittedSnapshotsWithSql(
      ORDER BY observed_at DESC, id
   `;
   return rows.map((row) => {
+    // A prior look the current parser cannot read is not a prior look. Its
+    // projected decision, window, and instant come from a document written
+    // under a shape this build does not implement, so counting it would let a
+    // stale row close the experiment or turn a fresh readout into a later look.
+    // Refused the way the same row is refused when it is read by id.
+    if (
+      row.snapshot_schema_version !==
+      LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION
+    ) {
+      throw new LifecycleMeasurementSnapshotVersionError(
+        `Lifecycle measurement snapshot ${row.provider_snapshot_id} was recorded under schema version ${row.snapshot_schema_version}, not ${LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION}`,
+      );
+    }
     const decision = LifecycleMeasurementDecisionSchema.parse(
       row.decision_detail,
     );
@@ -570,13 +701,22 @@ export async function recordPlanRevisionWithSql(
   sql: TransactionSql,
   input: RecordLifecycleMeasurementPlanRevisionInput,
 ): Promise<RecordLifecycleMeasurementPlanRevisionOutcome> {
-  const plan = LifecycleMeasurementPlanDraftSchema.parse(input.plan);
-  await lockLifecycleMeasurementPlan(sql, input.applicationId, plan.planKey);
+  const declaration = LifecycleMeasurementPlanDeclarationSchema.parse(
+    input.plan,
+  );
+  // A request key is bound to the payload the caller submitted, which is the
+  // declaration: the experiment the revision pins is not something a caller
+  // states, so it cannot be part of the content a key identifies. That binding
+  // is resolved before anything the payload asserts about current state, so a
+  // key that is already spent answers with what it admitted even if the
+  // connection it named has since been disabled or removed.
+  const declarationSha256 = canonicalSha256(declaration);
+  await lockLifecycleMeasurementPlan(
+    sql,
+    input.applicationId,
+    declaration.planKey,
+  );
 
-  // A request key names one payload. Resolved before anything the payload
-  // asserts about current state, so a key that is already spent answers with
-  // what it admitted — or refuses the new content as the conflict it is — even
-  // if the connection it named has since been disabled or removed.
   const recorded = await readMeasurementRequest(
     sql,
     input.applicationId,
@@ -585,7 +725,7 @@ export async function recordPlanRevisionWithSql(
   if (recorded) {
     assertSameRequest(
       recorded.requestSha256,
-      input.planSha256,
+      declarationSha256,
       input.requestId,
     );
     const target = await loadPlanRevisionByIdWithSql(
@@ -600,49 +740,124 @@ export async function recordPlanRevisionWithSql(
   const connection = await readConnectionForShareWithSql(
     sql,
     input.applicationId,
-    plan.connectionId,
+    declaration.connectionId,
   );
   if (!connection) {
     throw new IntegrationConnectionNotFoundError(
-      `Integration connection ${plan.connectionId} was not found for application ${input.applicationId}`,
+      `Integration connection ${declaration.connectionId} was not found for application ${input.applicationId}`,
     );
   }
 
   const existingByRevision = await loadPlanRevisionWithSql(
     sql,
     input.applicationId,
-    plan.planKey,
-    plan.revision,
+    declaration.planKey,
+    declaration.revision,
   );
   if (existingByRevision) {
-    assertSameRequest(
-      existingByRevision.planSha256,
-      input.planSha256,
-      input.requestId,
-    );
+    // The request key is unspent here, so what conflicts is the natural key:
+    // the revision is immutable and a fresh key cannot carry new content for
+    // it. Reported as the plan conflict it is, not as request-key reuse. The
+    // comparison is over the declarations, because the experiment the stored
+    // revision pins is derived rather than declared: a revision recorded
+    // before the connection's identity changed is still the same prediction.
+    if (planDeclarationSha256(existingByRevision.plan) !== declarationSha256) {
+      throw new LifecycleMeasurementPlanConflictError(
+        `Lifecycle measurement plan ${declaration.planKey} revision ${String(declaration.revision)} is already recorded with different content`,
+      );
+    }
     await bindMeasurementRequest(sql, {
       applicationId: input.applicationId,
       requestId: input.requestId,
       targetId: existingByRevision.id,
-      requestSha256: input.planSha256,
+      requestSha256: declarationSha256,
     });
     return { revision: existingByRevision, replayed: true };
   }
 
-  // A prediction exists before the experiment it predicts. A plan declared
-  // after its own exposure window opened is post-hoc and can never produce a
-  // verdict, so it is refused here rather than committed as a revision someone
-  // could later read as a precommitted prediction. Both replay paths above have
-  // already resolved, so re-recording a plan whose window has since opened
-  // stays stable.
+  // The experiment a plan predicts about is the identity its connection names,
+  // and only the recording service reads it: a caller cannot declare an
+  // identity it does not own, and cannot declare a digest that is not the one
+  // the provider will be asked for. The connection's identity has to be an
+  // experiment reference at all, or there is no experiment to read and the plan
+  // is a prediction nothing could ever measure. Resolved after the replay paths
+  // above, so re-recording a revision stays stable across an identity change.
+  const experiment = LifecycleMeasurementExperimentReferenceSchema.safeParse(
+    connection.accountIdentity,
+  );
+  if (!experiment.success) {
+    throw new LifecycleMeasurementExperimentReferenceError(
+      `Integration connection ${connection.id} does not name an experiment reference, so a plan measured through it has no experiment to predict about`,
+    );
+  }
+  const plan = LifecycleMeasurementPlanDraftSchema.parse({
+    ...declaration,
+    experimentSha256: lifecycleMeasurementExperimentSha256(experiment.data),
+  });
+
+  // A prediction exists strictly before the experiment it predicts. A plan
+  // declared at or after its own exposure window opened is post-hoc and can
+  // never produce a verdict, so it is refused here rather than committed as a
+  // revision someone could later read as a precommitted prediction. Both replay
+  // paths above have already resolved, so re-recording a plan whose window has
+  // since opened stays stable. No skew allowance is subtracted: both the
+  // declaration and the window opening are read from the database's own clock,
+  // so a tolerance would only admit a precommitment written at or after the
+  // exposure it claims to predict.
   const declaredAtMs = await transactionNow(sql);
-  if (
-    declaredAtMs >
-    Date.parse(plan.firstExposureWindowStart) +
-      LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS
-  ) {
+  if (declaredAtMs >= Date.parse(plan.firstExposureWindowStart)) {
     throw new LifecycleMeasurementPlanPostHocError(
-      `Lifecycle measurement plan ${plan.planKey} revision ${String(plan.revision)} was declared after its exposure window opened`,
+      `Lifecycle measurement plan ${plan.planKey} revision ${String(plan.revision)} was declared at or after its exposure window opened`,
+    );
+  }
+
+  // Metric identity is resolved against the journey revision the plan measures
+  // rather than accepted as written, because a metric name and a recipient
+  // handle are the same shape: the revision declares the metric its plans read
+  // and the guardrails they watch, so a key it does not declare is refused here
+  // rather than committed as a metric name. The revision has to be the one the
+  // delivery port currently owns, since that is the catalogue a readout is
+  // graded against; resolving against a superseded one would admit a key
+  // nothing would then catalogue.
+  //
+  // Resolving and the write that depends on it are one critical section: the
+  // journey is read under the same lock the delivery port publishes revisions
+  // under, so a revision cannot be superseded between the resolution and the
+  // commit. Without it a plan can name a revision that is already superseded by
+  // the time its row lands, and the verdict it could never reach is discovered
+  // later by the evaluator instead of at the mutation boundary. The plan lock is
+  // taken before this one, the same order admission takes them in.
+  await lockLifecycleJourney(sql, input.applicationId, plan.journeyKey);
+  const journeyRevision = await latestRevisionWithSql(
+    sql,
+    input.applicationId,
+    plan.connectionId,
+    plan.journeyKey,
+  );
+  if (!journeyRevision) {
+    throw new LifecycleMeasurementJourneyNotFoundError(
+      `No journey revision is recorded for journey ${plan.journeyKey} on connection ${plan.connectionId}`,
+    );
+  }
+  if (journeyRevision.revision !== plan.journeyRevision) {
+    throw new LifecycleMeasurementJourneySupersededError(
+      `Lifecycle measurement plan ${plan.planKey} revision ${String(plan.revision)} measures journey revision ${String(plan.journeyRevision)}, but revision ${String(journeyRevision.revision)} is current`,
+    );
+  }
+  const uncatalogued = lifecycleMeasurementUncataloguedMetrics(
+    lifecycleMeasurementPlanMetricCatalogue(plan),
+    lifecycleMeasurementJourneyMetricCatalogue(
+      journeyRevision.journey.measurement,
+    ),
+  );
+  if (uncatalogued.primaryMetricKey !== null) {
+    throw new LifecycleMeasurementMetricNotCataloguedError(
+      `Primary metric ${uncatalogued.primaryMetricKey} is not the metric journey revision ${String(journeyRevision.revision)} declares`,
+    );
+  }
+  if (uncatalogued.guardrailKeys.length > 0) {
+    throw new LifecycleMeasurementMetricNotCataloguedError(
+      `Guardrail ${uncatalogued.guardrailKeys.join(", ")} is not declared by journey revision ${String(journeyRevision.revision)}`,
     );
   }
 
@@ -659,6 +874,12 @@ export async function recordPlanRevisionWithSql(
     );
   }
 
+  // The revision's own digest covers the document as stored, experiment and
+  // all, and is derived here rather than taken from the caller: the experiment
+  // digest is resolved from the connection in this transaction, so a caller
+  // could not compute it, and a digest taken over the declaration alone would
+  // not identify the revision it is stored beside.
+  const planSha256 = lifecycleMeasurementPlanSha256(plan);
   const id = input.id ?? randomUUID();
   // Two requests carrying one key but different plan keys take different
   // plan-key locks, so neither serialises the other and both reach this insert.
@@ -675,7 +896,7 @@ export async function recordPlanRevisionWithSql(
       ${plan.revision}, ${plan.journeyKey}, ${plan.journeyRevision},
       ${plan.eligiblePopulationSha256}, ${sql.json(plan)},
       ${LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION}, ${input.requestId},
-      ${input.planSha256}, ${input.createdBy}
+      ${planSha256}, ${input.createdBy}
     )
     ON CONFLICT DO NOTHING
     RETURNING ${sql.unsafe(PLAN_COLUMNS)}
@@ -690,7 +911,7 @@ export async function recordPlanRevisionWithSql(
     if (recordedAfterInsert) {
       assertSameRequest(
         recordedAfterInsert.requestSha256,
-        input.planSha256,
+        declarationSha256,
         input.requestId,
       );
       const target = await loadPlanRevisionByIdWithSql(
@@ -707,16 +928,20 @@ export async function recordPlanRevisionWithSql(
       plan.revision,
     );
     if (revisionTaken) {
+      // The loser of a race compares the same pair the winner would have: the
+      // declaration the caller submitted, so a differing document that only
+      // differs in the derived experiment still answers as one revision rather
+      // than as a conflict.
       assertSameRequest(
-        revisionTaken.planSha256,
-        input.planSha256,
+        planDeclarationSha256(revisionTaken.plan),
+        declarationSha256,
         input.requestId,
       );
       await bindMeasurementRequest(sql, {
         applicationId: input.applicationId,
         requestId: input.requestId,
         targetId: revisionTaken.id,
-        requestSha256: input.planSha256,
+        requestSha256: declarationSha256,
       });
       return { revision: revisionTaken, replayed: true };
     }
@@ -728,9 +953,24 @@ export async function recordPlanRevisionWithSql(
     applicationId: input.applicationId,
     requestId: input.requestId,
     targetId: row.id,
-    requestSha256: input.planSha256,
+    requestSha256: declarationSha256,
   });
   return { revision: mapPlan(row), replayed: false };
+}
+
+/**
+ * The digest of the declaration a stored plan revision was composed from: the
+ * document without the experiment the recording service resolved for it. A
+ * caller cannot state that field, so it is not part of what a re-recording is
+ * compared against, and two revisions of one plan key that differ only in the
+ * experiment their connection happened to name are one declaration.
+ */
+function planDeclarationSha256(plan: LifecycleMeasurementPlanDraft): string {
+  // Bound only to be dropped from the projection, which the rule cannot read
+  // as a use.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { experimentSha256, ...declaration } = plan;
+  return canonicalSha256(declaration);
 }
 
 /** A request key already spent must name the same payload it first admitted. */
@@ -828,7 +1068,57 @@ export async function admitEvaluatedMeasurementWithSql(
     };
   }
 
+  // The readout's metric identity is resolved against the plan revision that
+  // precommits it, before any part of the request is written. A result naming a
+  // metric the plan does not declare is refused here rather than recorded as an
+  // undecided readout: the name would otherwise land in immutable evidence with
+  // nothing vouching for it, and metric names are the one identity a catalogue
+  // resolves rather than a shape that can tell a metric from a handle.
+  const uncatalogued = lifecycleMeasurementUncataloguedMetrics(
+    lifecycleMeasurementResultMetricCatalogue(snapshot),
+    lifecycleMeasurementPlanMetricCatalogue(planRevision.plan),
+  );
+  if (uncatalogued.primaryMetricKey !== null) {
+    throw new LifecycleMeasurementMetricNotCataloguedError(
+      `Provider result names primary metric ${uncatalogued.primaryMetricKey}, which plan ${snapshot.planKey} revision ${String(snapshot.planRevision)} does not precommit`,
+    );
+  }
+  if (uncatalogued.guardrailKeys.length > 0) {
+    throw new LifecycleMeasurementMetricNotCataloguedError(
+      `Provider result names guardrail ${uncatalogued.guardrailKeys.join(", ")}, which plan ${snapshot.planKey} revision ${String(snapshot.planRevision)} does not precommit`,
+    );
+  }
+
+  // Company scope is derived from the application this admission is scoped to,
+  // never taken from the caller: the verdict, its evidence, and the company
+  // event all land here, and an internal caller that supplied a company of its
+  // own would attribute one application's records to another. Read for share so
+  // the association cannot move while the records commit.
+  const applicationRows = await sql<{ company_id: string }[]>`
+    SELECT company_id FROM applications WHERE id = ${input.applicationId} FOR SHARE
+  `;
+  const companyId = applicationRows[0]?.company_id;
+  if (!companyId) {
+    throw new ApplicationNotFoundError(
+      `Application ${input.applicationId} was not found`,
+    );
+  }
+
   await lockLifecycleJourney(sql, input.applicationId, planRevision.journeyKey);
+  // The citations are written here, under the same locks and inside the same
+  // transaction as the verdict that resolves them. Writing them outside would
+  // leave committed evidence for a result that was never admitted, and writing
+  // them after the evaluation would grade citations that are not yet in the
+  // transaction's view.
+  for (const source of input.sourceRecords ?? []) {
+    await writeAdmittedSourceRecord(
+      sql,
+      input.applicationId,
+      companyId,
+      snapshot,
+      source,
+    );
+  }
   const [journeyRevision, connection, latestPlan, existingSnapshots] =
     await Promise.all([
       latestRevisionWithSql(
@@ -883,6 +1173,7 @@ export async function admitEvaluatedMeasurementWithSql(
 
   const { decision: rawDecision, evidence: rawEvidence } = await input.evaluate(
     {
+      companyId,
       planRevision,
       connection,
       journeyRevision,

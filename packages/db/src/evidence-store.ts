@@ -245,17 +245,20 @@ export async function readEvidenceInTransaction(
 
 /**
  * Records one immutable evidence record inside the caller's transaction: the
- * insert, the release-object lock it may queue behind, and the
- * `evidence.recorded` event are one atomic write, so the handle has to be a
- * transaction in flight. Several callers hold a transaction they type as `Sql`
- * — those stores predate the `TransactionSql` distinction — so the parameter
- * stays a union; the release-object branch below refuses a handle that is not a
- * transaction rather than ordering the record against nothing.
+ * insert, the `evidence.recorded` event, and — for a release-object record —
+ * the lock it queues behind are one atomic write, so the handle has to be a
+ * transaction in flight. Every statement here belongs to that write, so the
+ * guard is unconditional; a pool-level handle would autocommit the record and
+ * its event separately and release any lock as soon as its statement returned.
+ * Several callers hold a transaction they type as `Sql` — those stores predate
+ * the `TransactionSql` distinction — so the parameter stays a union and the
+ * runtime check, not the type, is what refuses a pool connection.
  */
 export async function recordEvidenceInTransaction(
   transaction: Sql | TransactionSql,
   raw: Evidence,
 ): Promise<Evidence> {
+  requireTransactionHandle(transaction, "recordEvidenceInTransaction");
   const evidence = parseCompanyDefinition<Evidence>("Evidence", raw);
   const contentBytes = Buffer.byteLength(canonicalJson(evidence.content));
   if (contentBytes > MAX_EVIDENCE_CONTENT_BYTES) {
@@ -272,12 +275,6 @@ export async function recordEvidenceInTransaction(
   // release, so recording one queues behind a transition that is committing
   // against the newest record of that release rather than landing inside it.
   if (isReleaseObjectEvidenceSource(evidence.source)) {
-    // Only this branch depends on the handle being a transaction in flight, so
-    // it is the one that refuses a pool connection: the lock below is
-    // transaction-scoped and exists to order this record against a release
-    // transition, and a pool-level handle would neither hold it nor commit the
-    // record with the transition it is ordering against.
-    requireTransactionHandle(transaction, "recordEvidenceInTransaction");
     const release = releaseObjectIdentityFromContent(evidence.content);
     if (release) {
       await lockReleaseObjectEvidence(

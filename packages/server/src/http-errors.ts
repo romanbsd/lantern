@@ -59,6 +59,9 @@ import {
   SupportEventEndpointStateError,
   LifecycleDeliveryRevisionConflictError,
   LifecycleDeliveryObservationConflictError,
+  LifecycleMeasurementJourneyNotFoundError,
+  LifecycleMeasurementJourneySupersededError,
+  LifecycleMeasurementMetricNotCataloguedError,
   LifecycleMeasurementPlanConflictError,
   LifecycleMeasurementPlanNotFoundError,
   LifecycleMeasurementPlanPostHocError,
@@ -165,6 +168,7 @@ export function classifyHttpError(
     error instanceof ReleaseArtifactNotFoundError ||
     error instanceof ReleaseTrainNotFoundError ||
     error instanceof LifecycleMeasurementPlanNotFoundError ||
+    error instanceof LifecycleMeasurementJourneyNotFoundError ||
     error instanceof SocialExportNotFoundError
   ) {
     return knownError(
@@ -215,6 +219,8 @@ export function classifyHttpError(
     error instanceof LifecycleDeliveryObservationConflictError ||
     error instanceof LifecycleMeasurementPlanConflictError ||
     error instanceof LifecycleMeasurementPlanPostHocError ||
+    error instanceof LifecycleMeasurementJourneySupersededError ||
+    error instanceof LifecycleMeasurementMetricNotCataloguedError ||
     error instanceof LifecycleMeasurementSnapshotConflictError ||
     error instanceof LifecycleMeasurementRequestConflictError
   ) {

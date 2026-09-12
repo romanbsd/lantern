@@ -20,7 +20,7 @@ CREATE TABLE lifecycle_measurement_plans (
     -- The contract's subject-reference refinement, mirrored: a key that
     -- opens with a subject namespace is recipient-shaped however plausible
     -- it looks, so a row written directly in SQL cannot carry one either.
-    AND NOT (plan_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[-._:][0-9a-z]+$')
+    AND NOT (plan_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)(?:[-._:][0-9a-z]+)+$')
   ),
   revision integer NOT NULL CHECK (revision BETWEEN 1 AND 1000000),
   journey_key text NOT NULL CHECK (
@@ -31,13 +31,36 @@ CREATE TABLE lifecycle_measurement_plans (
     -- The contract's subject-reference refinement, mirrored: a key that
     -- opens with a subject namespace is recipient-shaped however plausible
     -- it looks, so a row written directly in SQL cannot carry one either.
-    AND NOT (journey_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[-._:][0-9a-z]+$')
+    AND NOT (journey_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)(?:[-._:][0-9a-z]+)+$')
   ),
   journey_revision integer NOT NULL
     CHECK (journey_revision BETWEEN 1 AND 1000000),
   eligible_population_sha256 text NOT NULL
     CHECK (eligible_population_sha256 ~ '^[a-f0-9]{64}$'),
   plan jsonb NOT NULL,
+  -- The document is the record and the columns beside it are what queries and
+  -- constraints read, so the two have to agree: a row written directly in SQL
+  -- must not be able to keep a clean identity in a column while the document it
+  -- stores carries a recipient handle. `IS NOT DISTINCT FROM` is deliberate —
+  -- a missing document field has to fail the check rather than evaluate to
+  -- NULL, which a CHECK treats as satisfied.
+  CONSTRAINT lifecycle_measurement_plans_document_identity_check CHECK (
+    plan->>'planKey' IS NOT DISTINCT FROM plan_key
+    AND plan->>'journeyKey' IS NOT DISTINCT FROM journey_key
+    AND plan->>'connectionId' IS NOT DISTINCT FROM connection_id::text
+    AND plan->>'eligiblePopulationSha256'
+      IS NOT DISTINCT FROM eligible_population_sha256
+    AND (plan->>'revision') ~ '^[0-9]{1,6}$'
+    AND (plan->>'revision')::integer IS NOT DISTINCT FROM revision
+    AND (plan->>'journeyRevision') ~ '^[0-9]{1,6}$'
+    AND (plan->>'journeyRevision')::integer IS NOT DISTINCT FROM journey_revision
+    -- The experiment a plan predicts about is retained only as a digest of the
+    -- identity its connection names, never as the identity itself, and the
+    -- digest is what a read is checked against before dispatch: a document
+    -- carrying anything else would leave a plan whose experiment cannot be
+    -- resolved, or one whose field holds a recipient-shaped value.
+    AND (plan->>'experimentSha256') ~ '^[a-f0-9]{64}$'
+  ),
   -- The schema version the persisted plan was written under, so hydration can
   -- refuse a plan whose parser no longer exists instead of misreading it.
   plan_schema_version text NOT NULL CHECK (
@@ -71,7 +94,7 @@ CREATE TABLE lifecycle_measurement_snapshots (
     -- The contract's subject-reference refinement, mirrored: a key that
     -- opens with a subject namespace is recipient-shaped however plausible
     -- it looks, so a row written directly in SQL cannot carry one either.
-    AND NOT (plan_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[-._:][0-9a-z]+$')
+    AND NOT (plan_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)(?:[-._:][0-9a-z]+)+$')
   ),
   plan_revision integer NOT NULL CHECK (plan_revision BETWEEN 1 AND 1000000),
   journey_key text NOT NULL CHECK (
@@ -82,7 +105,7 @@ CREATE TABLE lifecycle_measurement_snapshots (
     -- The contract's subject-reference refinement, mirrored: a key that
     -- opens with a subject namespace is recipient-shaped however plausible
     -- it looks, so a row written directly in SQL cannot carry one either.
-    AND NOT (journey_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[-._:][0-9a-z]+$')
+    AND NOT (journey_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)(?:[-._:][0-9a-z]+)+$')
   ),
   journey_revision integer NOT NULL
     CHECK (journey_revision BETWEEN 1 AND 1000000),
@@ -90,10 +113,13 @@ CREATE TABLE lifecycle_measurement_snapshots (
   provider text NOT NULL CHECK (
     length(provider) BETWEEN 1 AND 120
     AND provider ~ '^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$'
-    -- The contract's provider refinement, mirrored: a provider named after a
-    -- subject is recipient data once the snapshot is stored, whatever the
-    -- connection it was submitted through claims.
-    AND NOT (provider ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[-._:][0-9a-z]+$')
+    -- The contract's provider refinement, mirrored in full: a provider named
+    -- after a subject is recipient data once the snapshot is stored, whatever
+    -- the connection it was submitted through claims, and the long digit run
+    -- and opaque token the contract refuses are refused here too.
+    AND NOT (provider ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)(?:[-._:][0-9a-z]+)+$')
+    AND provider !~ '[0-9]{7}'
+    AND NOT (provider ~ '^[0-9a-f]{12,}$' AND provider ~ '[0-9]')
   ),
   provider_snapshot_id text NOT NULL
     CHECK (provider_snapshot_id ~ '^[a-f0-9]{64}$'),
@@ -106,6 +132,21 @@ CREATE TABLE lifecycle_measurement_snapshots (
   ),
   decision_detail jsonb NOT NULL,
   snapshot jsonb NOT NULL,
+  -- The same agreement between the document and its denormalized identities as
+  -- the plan table requires, so a snapshot written directly in SQL cannot carry
+  -- a clean plan, journey, or provider column and a handle inside the document.
+  CONSTRAINT lifecycle_measurement_snapshots_document_identity_check CHECK (
+    snapshot->>'planKey' IS NOT DISTINCT FROM plan_key
+    AND snapshot->>'journeyKey' IS NOT DISTINCT FROM journey_key
+    AND snapshot->>'provider' IS NOT DISTINCT FROM provider
+    AND (snapshot->>'planRevision') ~ '^[0-9]{1,6}$'
+    AND (snapshot->>'planRevision')::integer IS NOT DISTINCT FROM plan_revision
+    AND (snapshot->>'journeyRevision') ~ '^[0-9]{1,6}$'
+    AND (snapshot->>'journeyRevision')::integer
+      IS NOT DISTINCT FROM journey_revision
+    AND snapshot ? 'observedAt'
+    AND (snapshot->>'observedAt')::timestamptz IS NOT DISTINCT FROM observed_at
+  ),
   -- The schema version the persisted snapshot was written under; hydration
   -- refuses a row this build cannot read the way it was written.
   snapshot_schema_version text NOT NULL CHECK (

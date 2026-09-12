@@ -202,6 +202,9 @@ function database(inserted: unknown[][]): DatabaseClient {
       ];
     }) as typeof sql;
     transaction.json = (value: unknown) => value as never;
+    // The callback receives a transaction in flight, which the write path
+    // detects by the savepoint a pool handle cannot open.
+    transaction.savepoint = (() => Promise.resolve()) as never;
     // postgres.js exposes a highly generic callback result at this fake boundary.
     // eslint-disable-next-line @typescript-eslint/no-unsafe-return
     return callback(transaction);

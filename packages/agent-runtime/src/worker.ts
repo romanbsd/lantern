@@ -75,6 +75,7 @@ import { registerGooglePlayPublicationActionAdapter } from "./google-play-public
 import { registerGooglePlayReleaseSubmissionActionAdapter } from "./google-play-release-submission-actions.js";
 import { registerGooglePlayOpenTestingActionAdapter } from "./google-play-open-testing-actions.js";
 import { registerLifecycleDeliveryActionAdapter } from "./lifecycle-delivery-actions.js";
+import { registerLifecycleMeasurementCollectionCapability } from "./lifecycle-measurement-collection.js";
 import { registerGooglePlayReleaseLifecycleCapability } from "./google-play-release-lifecycle.js";
 import { registerSocialPublisherActionAdapter } from "./social-publisher-actions.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
@@ -501,6 +502,16 @@ async function main(): Promise<void> {
     logger.child({ component: "aso-connect-inspection" }),
   );
   registerMarketClaimCapability(runtime, database);
+  // The reader's provider credential travels in the connection's secret, so
+  // like the GA4/Search Console collectors this needs no worker config of its
+  // own; a connection without a resolvable secret simply reads nothing.
+  registerLifecycleMeasurementCollectionCapability(
+    runtime,
+    database,
+    environment,
+    15_000,
+    logger.child({ component: "lifecycle-measurement-collection" }),
+  );
   registerIntegrationHealthCapabilities(
     runtime,
     database,

@@ -6,6 +6,7 @@
       "connectionId": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
       "journeyKey": "onboarding-day-1",
       "journeyRevision": 1,
+      "experimentSha256": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
       "eligiblePopulationSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "assignedUnit": "account",
       "allocation": {
@@ -41,7 +42,7 @@
       "provider": "statsig",
       "adapterRevision": "statsig@2026.09.12",
       "providerSnapshotId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "sourceSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "sourceSha256": "EXPORT_SHA256",
       "resultSha256": "RESULT_SHA256",
       "observedAt": "2026-09-12T00:00:00.000Z",
       "status": "complete",
@@ -129,22 +130,25 @@
       "resolvedSources": [
         {
           "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
-          "source": "integration:statsig:provider_export",
+          "source": "lifecycle:measurement_provider_export",
           "observedAt": "2026-09-11T06:00:00.000Z",
-          "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "contentSha256": "EXPORT_SHA256",
           "authorKind": "service",
           "providerProvenance": [
             {
               "source": "statsig",
-              "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "contentSha256": "EXPORT_SHA256",
               "observedAt": "2026-09-11T06:00:00.000Z"
             }
-          ]
+          ],
+          "content": {
+            "experimentSha256": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1"
+          }
         },
         {
           "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
           "source": "integration:statsig:normalized_readout",
-          "observedAt": "2026-09-11T11:00:00.000Z",
+          "observedAt": "2026-09-11T18:00:00.000Z",
           "contentSha256": "ATTESTATION_SHA256",
           "authorKind": "service",
           "content": {
@@ -152,14 +156,14 @@
             "provider": "statsig",
             "connectionId": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
             "adapterRevision": "statsig@2026.09.12",
-            "sourceSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "sourceSha256": "EXPORT_SHA256",
             "resultSha256": "RESULT_SHA256"
           },
           "providerProvenance": [
             {
               "source": "statsig",
               "contentSha256": "ATTESTATION_SHA256",
-              "observedAt": "2026-09-11T11:00:00.000Z"
+              "observedAt": "2026-09-11T18:00:00.000Z"
             }
           ]
         }
@@ -483,13 +487,13 @@
           "resolvedSources": [
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
-              "source": "integration:statsig:provider_export",
+              "source": "lifecycle:measurement_provider_export",
               "observedAt": "2026-09-10T00:00:00.000Z",
-              "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "contentSha256": "EXPORT_SHA256",
               "providerProvenance": [
                 {
                   "source": "statsig",
-                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "contentSha256": "EXPORT_SHA256",
                   "observedAt": "2026-09-10T00:00:00.000Z"
                 }
               ]
@@ -515,6 +519,7 @@
         "issueCodes": [
           "experiment.inconclusive_at_stop_rule",
           "provider.result_stale",
+          "provider.result_unreconciled",
           "source.before_window_close",
           "window.not_closed"
         ]
@@ -626,7 +631,9 @@
         "allowedUses": [],
         "issueCodes": [
           "experiment.inconclusive_at_stop_rule",
-          "provider.result_stale"
+          "provider.export_unreconciled",
+          "provider.result_stale",
+          "provider.result_unreconciled"
         ]
       }
     },
@@ -1527,11 +1534,11 @@
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
               "source": "lifecycle:measurement_result",
               "observedAt": "2026-09-11T06:00:00.000Z",
-              "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "contentSha256": "EXPORT_SHA256",
               "providerProvenance": [
                 {
                   "source": "statsig",
-                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "contentSha256": "EXPORT_SHA256",
                   "observedAt": "2026-09-11T06:00:00.000Z"
                 }
               ]
@@ -1545,6 +1552,7 @@
         "allowedUses": [],
         "issueCodes": [
           "experiment.inconclusive_at_stop_rule",
+          "provider.export_unreconciled",
           "source.reserved"
         ]
       }
@@ -1556,13 +1564,13 @@
           "resolvedSources": [
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
-              "source": "integration:statsig:provider_export",
+              "source": "lifecycle:measurement_provider_export",
               "observedAt": "2026-09-12T06:00:00.000Z",
-              "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "contentSha256": "EXPORT_SHA256",
               "providerProvenance": [
                 {
                   "source": "statsig",
-                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "contentSha256": "EXPORT_SHA256",
                   "observedAt": "2026-09-11T06:00:00.000Z"
                 }
               ]
@@ -1587,9 +1595,9 @@
           "resolvedSources": [
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
-              "source": "integration:statsig:provider_export",
+              "source": "lifecycle:measurement_provider_export",
               "observedAt": "2026-09-11T06:00:00.000Z",
-              "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "contentSha256": "EXPORT_SHA256",
               "providerProvenance": [
                 {
                   "source": "statsig",
@@ -1618,9 +1626,9 @@
           "resolvedSources": [
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
-              "source": "integration:statsig:provider_export",
+              "source": "lifecycle:measurement_provider_export",
               "observedAt": "2026-09-11T06:00:00.000Z",
-              "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "contentSha256": "EXPORT_SHA256",
               "providerProvenance": []
             }
           ]
@@ -1643,13 +1651,13 @@
           "resolvedSources": [
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
-              "source": "integration:statsig:provider_export",
+              "source": "lifecycle:measurement_provider_export",
               "observedAt": "2026-09-11T06:00:00.000Z",
-              "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "contentSha256": "EXPORT_SHA256",
               "providerProvenance": [
                 {
                   "source": "ga4",
-                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "contentSha256": "EXPORT_SHA256",
                   "observedAt": "2026-09-11T06:00:00.000Z"
                 }
               ]
@@ -1664,6 +1672,61 @@
         "issueCodes": [
           "experiment.inconclusive_at_stop_rule",
           "source.attestation_not_provider"
+        ]
+      }
+    },
+    {
+      "name": "an export that reports other numbers than the readout is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "content": {
+                "experimentSha256": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+                "aggregate": {
+                  "result": {
+                    "effect": {
+                      "absoluteEffect": 0.05
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.export_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "an export read for another experiment than the plan precommitted is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "content": {
+                "experimentSha256": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.experiment_mismatch"
         ]
       }
     },
@@ -1738,13 +1801,13 @@
           "resolvedSources": [
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
-              "source": "integration:statsig:provider_export",
+              "source": "lifecycle:measurement_provider_export",
               "observedAt": "2026-09-11T06:00:00.000Z",
-              "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "contentSha256": "EXPORT_SHA256",
               "providerProvenance": [
                 {
                   "source": "statsig",
-                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "contentSha256": "EXPORT_SHA256",
                   "observedAt": "2026-09-10T00:00:00.000Z"
                 }
               ]
@@ -1769,13 +1832,13 @@
           "resolvedSources": [
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
-              "source": "integration:statsig:provider_export",
+              "source": "lifecycle:measurement_provider_export",
               "observedAt": "2026-09-10T00:00:00.000Z",
-              "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "contentSha256": "EXPORT_SHA256",
               "providerProvenance": [
                 {
                   "source": "statsig",
-                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "contentSha256": "EXPORT_SHA256",
                   "observedAt": "2026-09-11T06:00:00.000Z"
                 }
               ]
@@ -2060,13 +2123,13 @@
           "resolvedSources": [
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
-              "source": "integration:statsig:provider_export",
+              "source": "lifecycle:measurement_provider_export",
               "observedAt": "2026-09-11T06:00:00.000Z",
-              "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "contentSha256": "EXPORT_SHA256",
               "providerProvenance": [
                 {
                   "source": "statsig",
-                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "contentSha256": "EXPORT_SHA256",
                   "observedAt": "2026-09-12T06:00:00.000Z"
                 }
               ]
@@ -2098,26 +2161,26 @@
           "resolvedSources": [
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
-              "source": "integration:statsig:provider_export",
+              "source": "lifecycle:measurement_provider_export",
               "observedAt": "2026-09-11T06:00:00.000Z",
-              "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "contentSha256": "EXPORT_SHA256",
               "providerProvenance": [
                 {
                   "source": "statsig",
-                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "contentSha256": "EXPORT_SHA256",
                   "observedAt": "2026-09-11T06:00:00.000Z"
                 }
               ]
             },
             {
               "id": "7c9d4a2b-5e6f-4a1b-8c2d-9e0f1a2b3c4d",
-              "source": "integration:statsig:provider_export",
+              "source": "lifecycle:measurement_provider_export",
               "observedAt": "2026-09-10T00:00:00.000Z",
-              "contentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "contentSha256": "EXPORT_SHA256",
               "providerProvenance": [
                 {
                   "source": "statsig",
-                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "contentSha256": "EXPORT_SHA256",
                   "observedAt": "2026-09-10T00:00:00.000Z"
                 }
               ]
@@ -2549,7 +2612,7 @@
                 "provider": "statsig",
                 "connectionId": "11111111-2222-4333-8444-555555555555",
                 "adapterRevision": "statsig@2026.09.12",
-                "sourceSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "sourceSha256": "EXPORT_SHA256",
                 "resultSha256": "RESULT_SHA256"
               }
             }
@@ -2578,7 +2641,7 @@
                 "provider": "statsig",
                 "connectionId": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
                 "adapterRevision": "statsig@2026.09.10",
-                "sourceSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "sourceSha256": "EXPORT_SHA256",
                 "resultSha256": "RESULT_SHA256"
               }
             }

@@ -18,13 +18,30 @@ const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
  */
 export const lifecycleMeasurementCapability = "lifecycle.measurement.result";
 export const lifecycleMeasurementScope = "lifecycle.measurement.write";
+/**
+ * Run capability of the worker handler that reads one provider aggregate for a
+ * precommitted look and submits it. Distinct from the connection capability
+ * above: the connection capability authorizes ingesting a normalized result,
+ * while this names the work a run performs to produce one.
+ */
+export const lifecycleMeasurementCollectionCapability =
+  "lifecycle.measurement.collect";
 /** Evidence source owned by the measurement evaluator; reserved against generic writes. */
 export const LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE =
   "lifecycle:measurement_result";
-export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.3.0";
+/**
+ * Evidence source of the provider export a readout cites, and of the
+ * normalized-readout attestation that vouches for it. Both are graded by the
+ * evaluator, so they are named here rather than by the reader that writes them.
+ */
+export const LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE =
+  "lifecycle:measurement_provider_export";
+export const LIFECYCLE_MEASUREMENT_READOUT_SOURCE =
+  "lifecycle:measurement_normalized_readout";
+export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.4.0";
 export const LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION = "1.4.0";
-export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.4.0";
-export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.4.0";
+export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.5.0";
+export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.5.0";
 
 /**
  * Revision of the adapter that normalizes one provider's experiment or
@@ -37,18 +54,16 @@ export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.4.0";
  * adapter revision, and every provider has exactly one revision whose results
  * may be graded.
  *
- * What this does not do, stated rather than implied: no provider export reader
- * exists in this repository, so nothing here parses the payload a result cites.
- * What the domain enforces instead is that the readout is not free-floating:
- * the aggregate declares the digest of the normalized readout it is
- * (`resultSha256`), and a provider observation from the plan connection's
- * provider has to attest that digest, made after the conversion window it
- * reports on closed. A caller can therefore no longer cite a genuine
- * observation and submit numbers that observation never contained — the
- * numbers themselves have to be the content of a provider-authored record. The
- * remaining gap is stated rather than implied: nothing reconciles that record
- * against the export Lantern's own adapter would have normalized, so an
- * independent reconciliation still requires the reader that does not exist yet.
+ * The reader this revision names is provider-neutral: it reads one measurement
+ * period of one provider-side experiment over a pinned HTTP contract and
+ * normalizes the response into a `LifecycleMeasurementProviderAggregate`, which
+ * is the half of a readout the provider supplies. What it does not do, stated
+ * rather than implied: Lantern cannot tell a provider payload about another
+ * population apart from the one the plan names, because it does not parse the
+ * provider's own export schema — what binds a readout to the plan is the
+ * reader's declared period and the plan revision the readout is graded against.
+ * Lantern's own normalization is therefore attested, not independently
+ * recomputed; a second reader reconciling the same period remains out of scope.
  */
 export const LIFECYCLE_MEASUREMENT_ADAPTER_REVISION = "2026.09.12";
 
@@ -69,19 +84,53 @@ export const LIFECYCLE_MEASUREMENT_MAX_PLANNED_LOOKS = 12;
 /** Allowance for provider clock drift when validating an observed timestamp against the server clock. */
 export const LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS = 5 * 60 * 1_000;
 
+/** Mixed hex-and-digit run long enough to be an opaque device or account token. */
+const LifecycleMeasurementHexTokenPattern = /^(?=.*\d)[0-9a-f]{12,}$/i;
+
 /**
  * Metric, guardrail, or method identity. The shape rejects the lexical forms
  * recipient data arrives in — `@` and whitespace are excluded outright, every
  * dot/colon/underscore/hyphen-separated segment must carry a letter so a bare
  * account number, phone number, or `user:123` cannot pose as an identifier,
  * and a run of seven or more digits is refused as a dialable or account-length
- * number. Metric identities are additionally resolved against the journey
- * revision's declared measurement, so the value is a catalogued key rather
- * than free text.
+ * number.
+ *
+ * The shape stops there on purpose. A metric key is a name a versioned revision
+ * declares rather than free text, so whether a key names a metric is decided by
+ * the catalogue that declares it, not by its spelling: `customer_voice_followup`
+ * is a metric a journey may measure, `customer_alice_smith` is a recipient
+ * handle, and the two are the same shape. A lexical rule that refuses the
+ * handle therefore refuses the metric as well and makes a plausible
+ * `user_activation_rate` unmeasurable, which is why this schema does not apply
+ * {@link LifecycleMeasurementSubjectReferencePattern}. The plan store resolves
+ * every metric key against the journey revision the plan measures, and every
+ * result key against the plan revision that precommits it, before anything is
+ * persisted: a key no catalogue declares is refused there, and a catalogued key
+ * is already recorded in the revision that declares it rather than new
+ * recipient data.
  */
-
-/** Mixed hex-and-digit run long enough to be an opaque device or account token. */
-const LifecycleMeasurementHexTokenPattern = /^(?=.*\d)[0-9a-f]{12,}$/i;
+export const LifecycleMeasurementMetricKeySchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(200)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/)
+  .refine(
+    (value) =>
+      !/\d{7}/.test(value) &&
+      value
+        .split(/[._:-]/)
+        .every(
+          (segment) =>
+            segment.length > 0 &&
+            /[a-z]/i.test(segment) &&
+            !LifecycleMeasurementHexTokenPattern.test(segment),
+        ),
+    {
+      message:
+        "identifier segments must contain a letter and must not carry a long digit run or an opaque token",
+    },
+  );
 
 /**
  * A key that names a recipient rather than a catalogued thing: a namespace that
@@ -93,43 +142,21 @@ const LifecycleMeasurementHexTokenPattern = /^(?=.*\d)[0-9a-f]{12,}$/i;
  * rather than stored: name the key after the journey or metric it measures
  * instead.
  *
- * A key that merely contains one of these words is not a reference, and neither
- * is one that does not open with the namespace. The handle has to be one word:
- * a namespace followed by a single token — `customer_alice` — is a reference,
- * while the underscore-joined words a metric is named with — the
- * `customer_voice_followup` a catalogue declares — are not. Metric and
- * guardrail keys are additionally resolved against the journey revision's
- * declared measurement — the catalogue, not this pattern, is what makes
- * `profile_completion_rate` a legitimate key and `profile_alice` not — so the
- * pattern is the fail-closed edge for the keys no catalogue resolves: plan
- * keys, journey keys, and the provider identity a snapshot claims.
+ * The handle may carry several tokens, because the shape cannot separate a
+ * profile name — `customer_alice_smith`, `member-alice-smith`,
+ * `employee.jane.doe` — from the underscored words a measurement is
+ * named with, so the whole namespace is refused rather than one token count.
+ *
+ * Applied to the names no catalogue resolves — a plan key, a journey key, a
+ * provider identity, an experiment reference — each of which is chosen by a
+ * caller and persisted as written. Metric identity is the one name a catalogue
+ * does resolve, so {@link LifecycleMeasurementMetricKeySchema} does not apply
+ * this pattern: a metric whose words open with one of these names is admitted
+ * when the revision that declares it names it, and a handle is refused because
+ * no revision declares one.
  */
 const LifecycleMeasurementSubjectReferencePattern =
-  /^(?:user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[-._:][0-9a-z]+$/i;
-
-export const LifecycleMeasurementIdentifierSchema = z
-  .string()
-  .trim()
-  .min(2)
-  .max(200)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/)
-  .refine(
-    (value) =>
-      !/\d{7}/.test(value) &&
-      !LifecycleMeasurementSubjectReferencePattern.test(value) &&
-      value
-        .split(/[._:-]/)
-        .every(
-          (segment) =>
-            segment.length > 0 &&
-            /[a-z]/i.test(segment) &&
-            !LifecycleMeasurementHexTokenPattern.test(segment),
-        ),
-    {
-      message:
-        "identifier segments must contain a letter, must not carry a long digit run, must not be an opaque token, and must not name a recipient",
-    },
-  );
+  /^(?:user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)(?:[-._:][0-9a-z]+)+$/i;
 
 /**
  * Digit groupings no provider version uses but a recipient reference does: a
@@ -220,23 +247,99 @@ function versionSuffix(value: string): string | null {
  * Whether a version suffix is a recipient reference rather than a build
  * identifier. A suffix is the part of a version a provider composes from
  * whatever it has to hand — a build counter, a commit, a group id — so it is
- * graded component by component the way an identifier is: a grouped telephone
- * or account number (`555.123.4567`), a handle that opens with a subject
- * namespace (`customer-alice`), an opaque mixed hex token
- * (`9f2b7c1d4e5a6b7`), or a bare digit run too long to be a counter is a
- * reference someone can be identified by once the version is persisted, and
- * the shape of a version does not make it safe.
+ * graded component by component the way an identifier is. A prefix does not
+ * launder what follows it: `x.555.123.4567` is a telephone number one component
+ * in, `x.customer-alice` is a handle behind a prefix, `customer-alice.x` is one
+ * in front, and a separator does not break up an opaque token — `9f2b7c.1d4e5a6b`
+ * is one commit split in two. Grading only the whole suffix or only its
+ * individual components lets all four through, so every contiguous group of
+ * components is graded as well, joined the way a reference is written and,
+ * where a separator merely splits it, concatenated. A label glued to the
+ * reference rather than separated from it — the `x` in `x555.123.4567`, the
+ * `x` in `x9f2b7c1d4e5a6b` — hides it from a scan that only ever sees whole
+ * components, so the same grading runs over the components with their leading
+ * and trailing letter runs removed.
  */
 function isReferenceVersionSuffix(suffix: string): boolean {
-  if (LifecycleMeasurementIdentifierNumberPattern.test(suffix)) return true;
-  if (LifecycleMeasurementSubjectReferencePattern.test(suffix)) return true;
-  return suffix.split(/[.-]/).some((component) => {
-    if (component.length === 0) return true;
-    if (LifecycleMeasurementHexTokenPattern.test(component)) return true;
-    // A run this long is a number the provider echoed, not a counter — unless
-    // it is a build stamp, which a version suffix may carry at any length.
-    return /^\d{7,9}$/.test(component) && !isBuildStamp(component);
-  });
+  const components = suffix.split(/[.-]/);
+  // A separator that opens, closes, or doubles leaves a component naming
+  // nothing, which no build identifier does.
+  if (components.some((component) => component.length === 0)) return true;
+  return (
+    hasReferenceComponent(components) ||
+    hasReferenceComponent(versionSuffixLabelVariants(components))
+  );
+}
+
+/**
+ * Every component as written and with any leading and trailing letter run cut
+ * back one letter at a time, empties dropped — every substring of the component
+ * that no letter of it was cut out of the middle of. A provider that writes its
+ * build label against the reference it labels has one component carrying both —
+ * `x555` in `x555.123.4567`, `4567x` in `555.123.4567x` — and where the label
+ * ends is not knowable, because `customer` is itself all letters. Cutting one
+ * letter at a time from each end leaves the reference whole at some cut
+ * wherever the boundary is, and dropping a label legitimately leaves nothing
+ * behind.
+ *
+ * What this cannot do is decide whether an arbitrary provider string is a build
+ * identifier or a reference: a suffix is composed by the provider from whatever
+ * it has to hand, so any string a provider can produce can be produced as a
+ * build label too, and every variant generated here is generated from the same
+ * string. The suffix is graded because it is stored, not because a verdict
+ * rests on it — the identity a measurement is bound to is the committed plan
+ * revision and the connection it names, not this string.
+ */
+function versionSuffixLabelVariants(components: readonly string[]): string[] {
+  const variants: string[] = [];
+  for (const component of components) {
+    const leading = /^[A-Za-z]+/.exec(component)?.[0].length ?? 0;
+    const trailing = /[A-Za-z]+$/.exec(component)?.[0].length ?? 0;
+    for (let cut = 0; cut <= leading; cut += 1) {
+      for (let rest = 0; rest <= trailing; rest += 1) {
+        const variant = component.slice(cut, component.length - rest);
+        if (variant.length > 0) {
+          variants.push(variant);
+        }
+      }
+    }
+  }
+  return variants;
+}
+
+/** Whether any contiguous group of these components spells an echoed reference. */
+function hasReferenceComponent(components: readonly string[]): boolean {
+  if (
+    components.some(
+      (component) =>
+        LifecycleMeasurementHexTokenPattern.test(component) ||
+        // A run this long is a number the provider echoed, not a counter —
+        // unless it is a build stamp, which a suffix may carry at any length.
+        (/^\d{7,9}$/.test(component) && !isBuildStamp(component)),
+    )
+  ) {
+    return true;
+  }
+  for (let start = 0; start < components.length; start += 1) {
+    for (let end = start + 1; end <= components.length; end += 1) {
+      const group = components.slice(start, end);
+      if (
+        end - start > 1 &&
+        LifecycleMeasurementHexTokenPattern.test(group.join(""))
+      ) {
+        return true;
+      }
+      for (const joined of [group.join("."), group.join("-")]) {
+        if (LifecycleMeasurementIdentifierNumberPattern.test(joined)) {
+          return true;
+        }
+        if (LifecycleMeasurementSubjectReferencePattern.test(joined)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -254,9 +357,23 @@ function isReferenceVersionSuffix(suffix: string): boolean {
  * while `1.2.3+2026023101` and `1.2.3+5551234567` are not; and a suffix that
  * is a reference rather than a build identifier — `1.2.3+555.123.4567`,
  * `1.2.3+customer-alice`, `1.2.3-9f2b7c1d4e5a6b7` — is refused whatever its
- * digits say. The durable fix is to resolve the version against an
- * adapter-owned catalogue and keep the raw provider string out of the domain,
- * which no catalogue in this repository provides yet.
+ * digits say. A prefix does not launder the reference, because a suffix is
+ * graded at every component boundary and across adjacent components:
+ * `1.2.3+x.555.123.4567`, `1.2.3+x.customer-alice`, `1.2.3+customer-alice.x`,
+ * and `1.2.3+9f2b7c.1d4e5a6b` are refused too, and neither does a label glued
+ * to the reference rather than separated from it: `1.2.3+x555.123.4567`,
+ * `1.2.3+xcustomer-alice`, and `1.2.3+x9f2b7c1d4e5a6b` are graded the same way,
+ * as are the same glues on the other end — `1.2.3+555.123.4567x`,
+ * `1.2.3+9f2b7c1d4e5a6bx`.
+ *
+ * This is a refusal of everything the grading can recognise, not a proof of
+ * privacy: a suffix is a string the provider composes, so every string this
+ * admits could also have been written as a build label, and a reference cut out
+ * of the middle of a component, or written entirely in letters, is not
+ * distinguishable from a label. Nothing in this repository provides the
+ * catalogue that would settle it, and the version is not what a verdict rests
+ * on — the committed plan revision and the connection it names are — so the
+ * residual is stated here rather than implied.
  */
 export const LifecycleMeasurementVersionSchema = z
   .string()
@@ -332,6 +449,44 @@ export const LifecycleMeasurementProviderSchema =
     },
   );
 
+/**
+ * Provider-side identity of the experiment a connection's plan reads. The
+ * generic integration connection accepts any bounded string, because a
+ * connection may name a property, a mailbox, or a page; at the measurement
+ * boundary that value becomes the experiment asked of the provider and is
+ * retained with the export a readout cites, so here it has to name an
+ * experiment rather than whoever the connection happened to be configured
+ * with. An email address, a telephone or account number, a handle behind a
+ * subject namespace, and an opaque token are refused along with every
+ * character recipient data arrives in, and a value carrying no letter cannot
+ * be told apart from an account number, so it is refused too.
+ *
+ * The residual is stated rather than implied: a bare name-shaped value —
+ * `alice` — cannot be told apart from an experiment named `alice`, so the
+ * shape alone cannot refuse it. What a verdict rests on is not this string but
+ * the plan revision that names the connection it was read through.
+ */
+export const LifecycleMeasurementExperimentReferenceSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(200)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/)
+  .refine(
+    (value) =>
+      /[a-z]/i.test(value) &&
+      !/\d{7}/.test(value) &&
+      !LifecycleMeasurementSubjectReferencePattern.test(value) &&
+      !LifecycleMeasurementHexTokenPattern.test(value),
+    {
+      message:
+        "an experiment reference must contain a letter, must not carry a long digit run, must not be an opaque token, and must not name a recipient",
+    },
+  );
+export type LifecycleMeasurementExperimentReference = z.infer<
+  typeof LifecycleMeasurementExperimentReferenceSchema
+>;
+
 export const LifecycleMeasurementAssignedUnitSchema = z.enum([
   "account",
   "device",
@@ -362,7 +517,7 @@ export type LifecycleMeasurementDirection = z.infer<
 
 export const LifecycleMeasurementPrimaryMetricSchema = z
   .object({
-    metricKey: LifecycleMeasurementIdentifierSchema,
+    metricKey: LifecycleMeasurementMetricKeySchema,
     direction: LifecycleMeasurementDirectionSchema,
   })
   .strict();
@@ -372,7 +527,7 @@ export type LifecycleMeasurementPrimaryMetric = z.infer<
 
 export const LifecycleMeasurementGuardrailSchema = z
   .object({
-    metricKey: LifecycleMeasurementIdentifierSchema,
+    metricKey: LifecycleMeasurementMetricKeySchema,
     direction: LifecycleMeasurementDirectionSchema,
     maxDegradationPercent: z.number().gt(0).max(100),
   })
@@ -449,13 +604,28 @@ export type LifecycleMeasurementStopRule = z.infer<
  * significance, or end the experiment is explicit so the plan digest is
  * falsifiable.
  */
-export const LifecycleMeasurementPlanDraftSchema = z
+const LifecycleMeasurementPlanObjectSchema = z
   .object({
     planKey: LifecycleMeasurementKeySchema,
     revision: z.number().int().positive().max(1_000_000),
     connectionId: IntegrationConnectionIdSchema,
     journeyKey: LifecycleMeasurementKeySchema,
     journeyRevision: z.number().int().positive().max(1_000_000),
+    /**
+     * The provider-side experiment this plan predicts about, as the digest of
+     * the identity the connection named when the plan was committed.
+     *
+     * Derived rather than declared: the recording service reads it from the
+     * connection, so a caller cannot precommit one experiment and be measured
+     * against another. It is stored rather than recomputed because an
+     * integration connection's identity can be updated in place, and a plan
+     * that resolved its experiment at read time would silently follow the
+     * identity to a different experiment than the one it predicted about. Every
+     * read of the plan therefore compares the connection's identity against
+     * this digest and refuses when they differ, which is what makes the plan a
+     * prediction about a specific experiment.
+     */
+    experimentSha256: Sha256Schema,
     eligiblePopulationSha256: Sha256Schema,
     assignedUnit: LifecycleMeasurementAssignedUnitSchema,
     allocation: LifecycleMeasurementAllocationSchema,
@@ -509,46 +679,82 @@ export const LifecycleMeasurementPlanDraftSchema = z
     minimumConfidenceLevel: z.number().gt(0).lt(1),
     stopRule: LifecycleMeasurementStopRuleSchema,
   })
-  .strict()
-  .superRefine((plan, context) => {
-    // The windows fix how long each analysis measures, so whether the plan can
-    // carry out its own stop rule is a property of the plan alone. A plan its
-    // windows cannot carry out would never settle: an unreachable horizon or an
-    // off-cadence readout can only ever report that the stop rule was not
-    // reached, and the experiment would stay open with no analysis that could
-    // close it.
-    const measuredHours = plan.exposureWindowHours + plan.conversionWindowHours;
-    if (plan.stopRule.kind === "fixed_horizon") {
-      // A fixed horizon is read once, when it elapses, and a readout only
-      // measures what the declared windows cover. A horizon shorter than the
-      // measured span would read before the conversion window closed; a longer
-      // one would stop at an instant the plan's windows never measure.
-      if (plan.stopRule.horizonHours !== measuredHours) {
-        context.addIssue({
-          code: "custom",
-          path: ["stopRule", "horizonHours"],
-          message: `A fixed horizon is the ${String(measuredHours)} hours the declared windows measure, not ${String(plan.stopRule.horizonHours)}`,
-        });
-      }
-      return;
-    }
-    const { analysisIntervalHours, plannedLooks } = plan.stopRule;
-    if (measuredHours % analysisIntervalHours !== 0) {
+  .strict();
+
+/**
+ * The consistency a plan's own timeline has to satisfy, applied to the stored
+ * plan and to the declaration a caller submits.
+ *
+ * The windows fix how long each analysis measures, so whether the plan can
+ * carry out its own stop rule is a property of the plan alone. A plan its
+ * windows cannot carry out would never settle: an unreachable horizon or an
+ * off-cadence readout can only ever report that the stop rule was not reached,
+ * and the experiment would stay open with no analysis that could close it.
+ */
+function refineLifecycleMeasurementPlan(
+  plan: Pick<
+    z.infer<typeof LifecycleMeasurementPlanObjectSchema>,
+    "exposureWindowHours" | "conversionWindowHours" | "stopRule"
+  >,
+  context: z.RefinementCtx,
+): void {
+  const measuredHours = plan.exposureWindowHours + plan.conversionWindowHours;
+  if (plan.stopRule.kind === "fixed_horizon") {
+    // A fixed horizon is read once, when it elapses, and a readout only
+    // measures what the declared windows cover. A horizon shorter than the
+    // measured span would read before the conversion window closed; a longer
+    // one would stop at an instant the plan's windows never measure.
+    if (plan.stopRule.horizonHours !== measuredHours) {
       context.addIssue({
         code: "custom",
-        path: ["stopRule", "analysisIntervalHours"],
-        message: `The declared windows measure ${String(measuredHours)} hours, which is not a whole number of ${String(analysisIntervalHours)}-hour analysis intervals`,
-      });
-    } else if (plannedLooks > 1 && analysisIntervalHours < measuredHours) {
-      context.addIssue({
-        code: "custom",
-        path: ["stopRule", "analysisIntervalHours"],
-        message: `Analyses spaced ${String(analysisIntervalHours)} hours apart would re-measure a period an earlier analysis already measured`,
+        path: ["stopRule", "horizonHours"],
+        message: `A fixed horizon is the ${String(measuredHours)} hours the declared windows measure, not ${String(plan.stopRule.horizonHours)}`,
       });
     }
-  });
+    return;
+  }
+  const { analysisIntervalHours, plannedLooks } = plan.stopRule;
+  // Analyses have to cover distinct periods. What makes them distinct is the
+  // interval reaching as far as the measured span, not the span dividing the
+  // interval: a 72-hour window read every 96 hours measures three separate
+  // periods, while a 96-hour window read every 72 hours re-measures what the
+  // previous look already saw.
+  if (plannedLooks > 1 && analysisIntervalHours < measuredHours) {
+    context.addIssue({
+      code: "custom",
+      path: ["stopRule", "analysisIntervalHours"],
+      message: `Analyses spaced ${String(analysisIntervalHours)} hours apart would re-measure a period an earlier analysis already measured`,
+    });
+  }
+}
+
+export const LifecycleMeasurementPlanDraftSchema =
+  LifecycleMeasurementPlanObjectSchema.superRefine(
+    refineLifecycleMeasurementPlan,
+  );
 export type LifecycleMeasurementPlanDraft = z.infer<
   typeof LifecycleMeasurementPlanDraftSchema
+>;
+
+/**
+ * What a caller declares when it precommits a plan revision: the stored plan
+ * without the identity the recording service derives from the connection. The
+ * fields a caller cannot be trusted to state are not in the shape it submits,
+ * so there is nothing to validate away.
+ *
+ * Derived from the object schema rather than by omitting from the draft, and
+ * refined with the same function: zod refuses `.omit()` on a schema that
+ * carries refinements, and the declaration has to be graded by the same rules
+ * the stored plan is — a declaration whose windows cannot carry out its stop
+ * rule is refused on the wire rather than only once the recording service has
+ * composed it.
+ */
+export const LifecycleMeasurementPlanDeclarationSchema =
+  LifecycleMeasurementPlanObjectSchema.omit({
+    experimentSha256: true,
+  }).superRefine(refineLifecycleMeasurementPlan);
+export type LifecycleMeasurementPlanDeclaration = z.infer<
+  typeof LifecycleMeasurementPlanDeclarationSchema
 >;
 
 export const LifecycleMeasurementArmSchema = z
@@ -635,7 +841,7 @@ export type LifecycleMeasurementEffect = z.infer<
 
 export const LifecycleMeasurementGuardrailResultSchema = z
   .object({
-    metricKey: LifecycleMeasurementIdentifierSchema,
+    metricKey: LifecycleMeasurementMetricKeySchema,
     /** Guardrail arm values, non-negative for the same reason as the arms. */
     treatmentValue: z.number().nonnegative(),
     holdoutValue: z.number().nonnegative(),
@@ -762,7 +968,7 @@ export const LifecycleMeasurementSnapshotSchema = z
     exposureWindowStart: IsoDateTimeSchema,
     exposureWindowEnd: IsoDateTimeSchema,
     conversionWindowEnd: IsoDateTimeSchema,
-    primaryMetricKey: LifecycleMeasurementIdentifierSchema,
+    primaryMetricKey: LifecycleMeasurementMetricKeySchema,
     /**
      * The eligible-population digest and unit the provider randomized over.
      * The digest has to be the audience selection the plan journey revision
@@ -810,37 +1016,148 @@ export const LifecycleMeasurementSnapshotSchema = z
         });
       }
     }
-    if (value.status === "no_data") {
-      if (value.result !== null) {
-        context.addIssue({
-          code: "custom",
-          path: ["result"],
-          message: "no_data snapshots must not carry a provider result",
-        });
-      }
-      for (const [arm, counts] of Object.entries(value.arms)) {
-        if (
-          counts.assigned !== 0 ||
-          counts.exposed !== 0 ||
-          counts.conversions !== 0
-        ) {
-          context.addIssue({
-            code: "custom",
-            path: ["arms", arm],
-            message: "no_data snapshots must not carry arm counts",
-          });
-        }
-      }
-    } else if (value.result === null) {
-      context.addIssue({
-        code: "custom",
-        path: ["result"],
-        message: "A measured snapshot requires the provider result",
-      });
-    }
+    assertMeasuresAgree(value, context);
   });
 export type LifecycleMeasurementSnapshot = z.infer<
   typeof LifecycleMeasurementSnapshotSchema
+>;
+
+/**
+ * A status, its arm counts, and its provider result have to describe the same
+ * measurement: a provider that never produced a result cannot report one, and a
+ * measured readout without the result it measured is not a measurement at all.
+ * Shared by the snapshot and the provider aggregate so a reader cannot build a
+ * shape the record that grades it would refuse.
+ */
+function assertMeasuresAgree(
+  value: {
+    status: LifecycleMeasurementSnapshotStatus;
+    arms: LifecycleMeasurementArms;
+    result: LifecycleMeasurementProviderResult | null;
+  },
+  context: z.RefinementCtx,
+): void {
+  if (value.status === "no_data") {
+    if (value.result !== null) {
+      context.addIssue({
+        code: "custom",
+        path: ["result"],
+        message: "no_data snapshots must not carry a provider result",
+      });
+    }
+    for (const [arm, counts] of Object.entries(value.arms)) {
+      if (
+        counts.assigned !== 0 ||
+        counts.exposed !== 0 ||
+        counts.conversions !== 0
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["arms", arm],
+          message: "no_data snapshots must not carry arm counts",
+        });
+      }
+    }
+  } else if (value.result === null) {
+    context.addIssue({
+      code: "custom",
+      path: ["result"],
+      message: "A measured snapshot requires the provider result",
+    });
+  }
+}
+
+/**
+ * The provider-supplied half of a normalized readout: what a pinned adapter
+ * reader returns for one measurement period, before Lantern binds it to the
+ * plan revision that fixed the period, the population, and the metric. It
+ * deliberately carries no plan identity — the identity a readout declares is
+ * taken from the committed plan revision, never from the provider or the
+ * caller — no `adapterRevision`, because which normalizer read the export is a
+ * property of the reader Lantern ran, and no `sourceSha256`, because the digest
+ * of the payload is taken by the reader over the bytes it retained rather than
+ * accepted from the provider's claim about its own response.
+ */
+export const LifecycleMeasurementProviderAggregateSchema = z
+  .object({
+    providerSnapshotId: Sha256Schema,
+    /** When the provider computed the export this aggregate reports. */
+    observedAt: IsoDateTimeSchema,
+    status: LifecycleMeasurementSnapshotStatusSchema,
+    arms: LifecycleMeasurementArmsSchema,
+    result: LifecycleMeasurementProviderResultSchema.nullable(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    assertMeasuresAgree(value, context);
+    // A calculation cannot postdate the export that reports it: a result whose
+    // `computedAt` follows the instant the provider drew the aggregate was not
+    // in it, so the reader read something other than what it claims.
+    const observedAtMs = Date.parse(value.observedAt);
+    const computedAtMs =
+      value.result === null ? Number.NaN : Date.parse(value.result.computedAt);
+    if (
+      Number.isFinite(observedAtMs) &&
+      Number.isFinite(computedAtMs) &&
+      computedAtMs > observedAtMs
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["result", "computedAt"],
+        message:
+          "A provider aggregate cannot report a result computed after the export it was read from",
+      });
+    }
+  });
+export type LifecycleMeasurementProviderAggregate = z.infer<
+  typeof LifecycleMeasurementProviderAggregateSchema
+>;
+
+/**
+ * The envelope one aggregate read answers with: the experiment and period the
+ * provider answered for, echoed so a reader can refuse a response about
+ * another period rather than relabel it, and the normalized aggregate itself.
+ *
+ * This is the provider's own answer, held in memory long enough to grade it and
+ * project it — it is not what is retained. `experiment` is the raw identity the
+ * connection was configured with, and while it is transient it may be a
+ * recipient reference, so what reaches a log or durable storage is the
+ * projection below.
+ */
+export const LifecycleMeasurementProviderResultEnvelopeSchema = z
+  .object({
+    experiment: LifecycleMeasurementExperimentReferenceSchema,
+    periodStart: IsoDateTimeSchema,
+    periodEnd: IsoDateTimeSchema,
+    conversionWindowEnd: IsoDateTimeSchema,
+    aggregate: LifecycleMeasurementProviderAggregateSchema,
+  })
+  .strict();
+export type LifecycleMeasurementProviderResultEnvelope = z.infer<
+  typeof LifecycleMeasurementProviderResultEnvelopeSchema
+>;
+
+/**
+ * The validated projection of one provider answer, which is what a readout
+ * cites and what durable storage retains. The experiment is carried as the
+ * digest of the reference the read was made for rather than the reference
+ * itself: the identity is caller configuration and may be an address, a
+ * telephone number, or an account number in a connection nobody graded, but a
+ * digest of it is not reversible into one and still answers which experiment a
+ * verdict measured. The evaluation compares this digest with the one the plan
+ * revision precommitted.
+ */
+export const LifecycleMeasurementProviderExportSchema = z
+  .object({
+    experimentSha256: Sha256Schema,
+    periodStart: IsoDateTimeSchema,
+    periodEnd: IsoDateTimeSchema,
+    conversionWindowEnd: IsoDateTimeSchema,
+    aggregate: LifecycleMeasurementProviderAggregateSchema,
+  })
+  .strict();
+export type LifecycleMeasurementProviderExport = z.infer<
+  typeof LifecycleMeasurementProviderExportSchema
 >;
 
 /** Content kind of a structured normalized-readout attestation record. */
@@ -858,11 +1175,12 @@ export const LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND =
  * result. It binds the connection and adapter revision as values rather than
  * relying on the surrounding snapshot fields agreeing by luck.
  *
- * The residual is stated rather than implied: this content is written through
- * the generic evidence path, because the pinned adapter reader that would
- * produce it does not exist in this repository yet. The domain therefore
- * enforces that a readout is attested, not that the attestation came from a
- * process Lantern ran.
+ * The residual is stated rather than implied: the domain enforces that a
+ * readout is attested by a record whose own digest a provider observation
+ * vouches for, not that the numbers were re-derived from the export by a second
+ * Lantern process. The pinned reader in `@lantern/adapters` is what produces
+ * this content in the worker, and a reconciliation that recomputes the readout
+ * independently of that reader remains out of scope.
  */
 export const LifecycleMeasurementReadoutAttestationSchema = z
   .object({
@@ -979,7 +1297,9 @@ export type LifecycleMeasurementEvidenceContent = z.infer<
 export const LifecycleMeasurementPlanRecordRequestSchema = z
   .object({
     idempotencyKey: IdempotencyKeySchema,
-    plan: LifecycleMeasurementPlanDraftSchema,
+    // The declaration, not the stored plan: the experiment identity is read
+    // from the connection by the recording service rather than submitted.
+    plan: LifecycleMeasurementPlanDeclarationSchema,
     traceId: z.uuid().optional(),
     causationId: z.uuid().nullable().optional(),
     correlationId: z.uuid().nullable().optional(),
@@ -1005,6 +1325,33 @@ export const LifecycleMeasurementResultIngestRequestSchema = z
   .strict();
 export type LifecycleMeasurementResultIngestRequest = z.infer<
   typeof LifecycleMeasurementResultIngestRequestSchema
+>;
+
+/**
+ * Agent-run input for reading one provider aggregate through a
+ * capability-scoped connection and submitting it as a normalized readout.
+ *
+ * `lookIndex` selects which of the plan's precommitted analyses to read. The
+ * period a look measures is derived from the plan revision's declared timeline
+ * rather than supplied here, so a run cannot ask for a period the plan never
+ * precommitted, and the evaluator re-derives the same schedule before it grades
+ * the readout. The plan identity and every window are taken from the committed
+ * revision; nothing in a run's input can restate them.
+ */
+export const LifecycleMeasurementCollectionInputSchema = z
+  .object({
+    connectionId: IntegrationConnectionIdSchema,
+    planKey: LifecycleMeasurementKeySchema,
+    planRevision: z.number().int().positive().max(1_000_000),
+    lookIndex: z
+      .number()
+      .int()
+      .positive()
+      .max(LIFECYCLE_MEASUREMENT_MAX_PLANNED_LOOKS),
+  })
+  .strict();
+export type LifecycleMeasurementCollectionInput = z.infer<
+  typeof LifecycleMeasurementCollectionInputSchema
 >;
 
 export const LifecycleMeasurementResultSchema = z
