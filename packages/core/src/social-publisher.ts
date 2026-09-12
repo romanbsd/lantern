@@ -49,17 +49,27 @@ export function evaluateSocialPublishFrequency(
     .filter((value) => Number.isFinite(value))
     .sort((a, b) => a - b);
 
+  // A reservation later than candidateAt (an already-approved future scheduled
+  // post) still holds its slot: the minimum gap applies symmetrically, so a
+  // "publish now" proposal must not land inside another post's reserved
+  // window just because it comes chronologically first.
   const priorTimes = times.filter((value) => value <= candidateMs);
   const lastBefore = priorTimes.at(-1);
-  if (lastBefore !== undefined) {
-    const gap = candidateMs - lastBefore;
-    if (gap < policy.minGapMs) {
-      return {
-        allowed: false,
-        reason: "min_gap",
-        retryAfterMs: policy.minGapMs - gap,
-      };
-    }
+  const nextAfter = times.find((value) => value > candidateMs);
+  const gapBefore =
+    lastBefore !== undefined ? candidateMs - lastBefore : undefined;
+  const gapAfter =
+    nextAfter !== undefined ? nextAfter - candidateMs : undefined;
+  const smallestGap = [gapBefore, gapAfter]
+    .filter((value): value is number => value !== undefined)
+    .sort((a, b) => a - b)
+    .at(0);
+  if (smallestGap !== undefined && smallestGap < policy.minGapMs) {
+    return {
+      allowed: false,
+      reason: "min_gap",
+      retryAfterMs: policy.minGapMs - smallestGap,
+    };
   }
 
   const windowStart = candidateMs - policy.windowMs;

@@ -20,6 +20,7 @@ import type {
   CampaignStore,
   IntegrationConnectionStore,
   SocialExportStore,
+  SocialPublisherReservationStore,
 } from "@lantern/db";
 import {
   IntegrationConnectionNotFoundError,
@@ -187,6 +188,21 @@ function service(
   const campaigns = {
     snapshot: vi.fn(async () => campaignSnapshot),
   } as unknown as CampaignStore;
+  const socialPublisherReservations = {
+    recentReservations: vi.fn(async () =>
+      existingActions.map((action) => ({
+        request: action.request,
+        createdAt: action.createdAt,
+      })),
+    ),
+    withAccountReservationLock: vi.fn(
+      async <T>(
+        _companyId: string,
+        _accountIdentity: string,
+        fn: () => Promise<T>,
+      ) => fn(),
+    ),
+  } as unknown as SocialPublisherReservationStore;
 
   return {
     propose,
@@ -214,6 +230,7 @@ function service(
       undefined, // lifecycleEngagementEvidence
       undefined, // deliveryGateEvidence
       undefined, // supportEvents
+      socialPublisherReservations,
     ),
   };
 }

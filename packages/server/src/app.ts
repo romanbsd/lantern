@@ -41,6 +41,8 @@ import {
   PostgresProductFeedbackStore,
   PostgresReleaseArtifactStore,
   PostgresSocialExportStore,
+  PostgresSocialPublisherReservationStore,
+  type SocialPublisherReservationStore,
   PostgresEveRunBindingStore,
   PostgresEvidenceStore,
   PostgresRunStore,
@@ -169,6 +171,7 @@ export function createApp(options: {
   productFeedbackStore?: ProductFeedbackStore;
   releaseArtifactStore?: ReleaseArtifactStore;
   socialExportStore?: SocialExportStore;
+  socialPublisherReservationStore?: SocialPublisherReservationStore;
   trustedOrigins: readonly string[];
   eveFleetStore?: EveFleetStore;
   eveFleetReconcilePaths?: EveFleetReconcilePaths;
@@ -245,6 +248,9 @@ export function createApp(options: {
   const socialExportStore =
     options.socialExportStore ??
     new PostgresSocialExportStore(options.database.sql);
+  const socialPublisherReservationStore =
+    options.socialPublisherReservationStore ??
+    new PostgresSocialPublisherReservationStore(options.database.sql);
   const openSoulTaskService =
     options.openSoulTaskService ??
     (options.runControl
@@ -338,6 +344,7 @@ export function createApp(options: {
     evidence,
     evidence,
     supportEventStore,
+    socialPublisherReservationStore,
   );
 
   if (options.payloadCommandSecrets?.length) {

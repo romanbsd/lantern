@@ -38,6 +38,19 @@ describe("evaluateSocialPublishFrequency", () => {
     expect(decision).toEqual({ allowed: true });
   });
 
+  it("denies when a later scheduled reservation is within the minimum gap", () => {
+    // A "publish now" proposal must not land inside an already-approved
+    // future post's reserved window just because it comes chronologically
+    // first: the gap applies symmetrically, not only to prior publishes.
+    const decision = evaluateSocialPublishFrequency(
+      ["2026-09-11T12:05:00.000Z"],
+      policy,
+      "2026-09-11T12:00:00.000Z",
+    );
+    expect(decision.allowed).toBe(false);
+    expect(decision).toMatchObject({ reason: "min_gap" });
+  });
+
   it("denies once the rolling window post count is reached", () => {
     const decision = evaluateSocialPublishFrequency(
       [
