@@ -21,6 +21,7 @@ import type {
   ExternalActionCommandStore,
   IntegrationConnectionStore,
   SocialExportStore,
+  SocialPublisherReservationStore,
 } from "@lantern/db";
 import type { AuditStore } from "@lantern/observability";
 import { createApp } from "../src/app.js";
@@ -181,6 +182,21 @@ function harness(existing: readonly ExternalAction[] = []) {
   const socialExportStore = {
     getRevision: vi.fn(async () => revision),
   } as unknown as SocialExportStore;
+  const socialPublisherReservationStore = {
+    recentReservations: vi.fn(async () =>
+      existing.map((action) => ({
+        request: action.request,
+        createdAt: action.createdAt,
+      })),
+    ),
+    withAccountReservationLock: vi.fn(
+      async <T>(
+        _companyId: string,
+        _accountIdentity: string,
+        fn: () => Promise<T>,
+      ) => fn(),
+    ),
+  } as unknown as SocialPublisherReservationStore;
   const audit = { record: vi.fn(async () => {}) } satisfies AuditStore;
   const sql = (async () => []) as unknown as DatabaseClient["sql"];
 
@@ -193,6 +209,7 @@ function harness(existing: readonly ExternalAction[] = []) {
       externalActionStore,
       integrationConnectionStore,
       socialExportStore,
+      socialPublisherReservationStore,
       audit,
       sessionResolver: async () => actor,
       trustedOrigins: ["https://trusted.example"],

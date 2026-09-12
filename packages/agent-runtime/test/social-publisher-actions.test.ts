@@ -230,9 +230,7 @@ function harness(
     recentStatuses?: MastodonClientLike["recentStatuses"];
     loadSecret?: (reference: string) => string;
     loadRecentPublishTimestamps?: () => Promise<readonly string[]>;
-    hasUnresolvedPublication?: () => Promise<
-      "clear" | "unresolved" | "in_flight"
-    >;
+    hasUnresolvedPublication?: () => Promise<"clear" | "unresolved">;
     recordEvidence?: (evidence: Evidence) => Promise<Evidence>;
     withPublicationLock?: (
       companyId: string,
@@ -1460,16 +1458,15 @@ describe("Social publisher (Mastodon) external action", () => {
     expect(test.postStatus).not.toHaveBeenCalled();
   });
 
-  it("retries rather than permanently fails when another action on the connection is still executing", async () => {
+  it("proceeds when another action on the connection is executing with a still-live lease", async () => {
+    // Not a conflict: this call only runs after acquiring the per-account
+    // lock, which already guarantees no other worker can be concurrently
+    // inside its own critical section for this account.
     const test = harness({
-      hasUnresolvedPublication: async () => "in_flight",
+      hasUnresolvedPublication: async () => "clear",
     });
-    await expect(run(test)).rejects.toMatchObject({
-      code: "social_publication_prior_execution_in_progress",
-      retryable: true,
-      outcomeUnknown: false,
-    });
-    expect(test.postStatus).not.toHaveBeenCalled();
+    await run(test);
+    expect(test.postStatus).toHaveBeenCalledOnce();
   });
 
   it("excludes the current action's own id when checking for unresolved publications", async () => {

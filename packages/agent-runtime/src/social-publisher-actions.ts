@@ -216,22 +216,26 @@ export function createSocialPublisherActionAdapter(dependencies: {
   ): Promise<readonly string[]>;
   /**
    * "unresolved" when a prior publication on this account ended in an
-   * unresolved (ambiguous) outcome that only an operator can reconcile.
-   * "in_flight" when another action on the same account is still executing
-   * under a live lease — a transient state that resolves on its own shortly,
-   * so it should be retried rather than permanently failed. "clear"
-   * otherwise. excludeActionId is the current action's own id, so an action
-   * never blocks on its own in-flight execution row. Scoped by company +
-   * account identity (see loadRecentPublishTimestamps) rather than
-   * application/connection, so it also catches the same account shared
-   * across applications within a company, without crossing company
-   * boundaries.
+   * unresolved (ambiguous) outcome that only an operator can reconcile, or
+   * left an 'executing' row behind whose lease already expired (a crash
+   * between claiming and reaching the account lock, so it's unknown whether
+   * it published). "clear" otherwise — including another action for the same
+   * account that is 'executing' with a still-live lease: this call only ever
+   * runs after acquiring withPublicationLock, which already guarantees no
+   * other worker can be concurrently inside its own critical section for
+   * this account, so a live-lease sibling row is merely queued behind this
+   * lock (or hasn't reached it yet), never a real conflict. excludeActionId
+   * is the current action's own id, so an action never blocks on its own
+   * execution row. Scoped by company + account identity (see
+   * loadRecentPublishTimestamps) rather than application/connection, so it
+   * also catches the same account shared across applications within a
+   * company, without crossing company boundaries.
    */
   hasUnresolvedPublication(
     companyId: string,
     accountIdentity: string,
     excludeActionId: string,
-  ): Promise<"clear" | "unresolved" | "in_flight">;
+  ): Promise<"clear" | "unresolved">;
   /**
    * Serializes the frequency check and publish for a single Mastodon account
    * (scoped within a company — see loadRecentPublishTimestamps) so two
@@ -497,20 +501,6 @@ export function createSocialPublisherActionAdapter(dependencies: {
                 "A prior Mastodon publication on this account has an unresolved outcome and must be reconciled before another can be sent",
               );
             }
-            if (unresolvedState === "in_flight") {
-              // Another worker's action on this account is between releasing
-              // the lock and the runtime flipping its row off 'executing' — a
-              // transient window, not a real conflict. Retry rather than
-              // permanently failing a queued action that never got a chance
-              // to run.
-              throw new ExternalActionExecutionError(
-                "Another Mastodon publication on this account is still executing",
-                "social_publication_prior_execution_in_progress",
-                true,
-                false,
-              );
-            }
-
             // Computed after acquiring the lock: reading "now" before waiting
             // for the lock would let a queued action evaluate the frequency
             // policy against a stale candidate time once its turn arrives.
@@ -1040,39 +1030,34 @@ export function registerSocialPublisherActionAdapter(
         accountIdentity,
         excludeActionId,
       ) => {
-        // Also blocks on other actions still 'executing': the runtime only
-        // flips an ambiguous outcome to 'reconciling' after the adapter's
-        // promise resolves, which is strictly after this lock has already
-        // released, so a status check limited to 'reconciling' alone would
-        // miss that gap. A worker that crashes after sending a status but
-        // before recording evidence leaves the row 'executing' forever —
+        // A worker that crashes after the runtime flips a row to 'executing'
+        // but before recording evidence leaves that row 'executing' forever —
         // lease recovery only runs at runtime startup — so an expired lease
         // must NOT be treated as "clear": that outcome is unknown, not
-        // resolved, until a startup recovery pass reconciles it. Only a
-        // still-live lease is merely in-flight (retryable); order
-        // reconciling/expired first so either wins when both are present.
+        // resolved, until a startup recovery pass reconciles it. A still-live
+        // lease on a different 'executing' row is not a conflict: this call
+        // only runs after acquiring withPublicationLock, which already
+        // guarantees no other worker can be inside its own critical section
+        // for this account concurrently, so a live-lease sibling is merely
+        // queued behind this lock (or hasn't reached it yet) — ignore it.
         // Scoped by company, not application_id, for the same
         // cross-application account-sharing reason as
         // loadRecentPublishTimestamps above.
-        const rows = await database.sql<
-          Array<{ status: string; lease_live: boolean }>
-        >`
-          SELECT ea.status, ea.execution_lease_expires_at > now() AS lease_live
+        const rows = await database.sql<Array<{ status: string }>>`
+          SELECT ea.status
           FROM external_actions ea
           JOIN applications app ON app.id = ea.application_id
           WHERE app.company_id = ${companyId}
             AND ea.action_type = ${mastodonPublicationCapability}
             AND ea.request->>'accountIdentity' = ${accountIdentity}
             AND ea.id <> ${excludeActionId}
-            AND ea.status IN ('reconciling', 'executing')
-          ORDER BY (ea.status = 'reconciling' OR NOT lease_live) DESC
+            AND (
+              ea.status = 'reconciling'
+              OR (ea.status = 'executing' AND ea.execution_lease_expires_at <= now())
+            )
           LIMIT 1
         `;
-        const row = rows[0];
-        if (!row) return "clear";
-        return row.status === "reconciling" || !row.lease_live
-          ? "unresolved"
-          : "in_flight";
+        return rows[0] ? "unresolved" : "clear";
       },
       withPublicationLock: async <T>(
         companyId: string,
