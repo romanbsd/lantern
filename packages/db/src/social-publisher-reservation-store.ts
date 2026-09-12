@@ -20,6 +20,7 @@ export type SocialPublishReservation = {
   readonly request: unknown;
   readonly createdAt: string;
   readonly status: string;
+  readonly completedAt: string | null;
 };
 
 export interface SocialPublisherReservationStore {
@@ -61,9 +62,14 @@ export class PostgresSocialPublisherReservationStore implements SocialPublisherR
     accountIdentity: string,
   ): Promise<readonly SocialPublishReservation[]> {
     const rows = await this.sql<
-      Array<{ request: unknown; created_at: Date; status: string }>
+      Array<{
+        request: unknown;
+        created_at: Date;
+        status: string;
+        completed_at: Date | null;
+      }>
     >`
-      SELECT request, created_at, status
+      SELECT request, created_at, status, completed_at
         FROM external_actions
        WHERE company_id = ${companyId}
          AND action_type = ${mastodonPublicationCapability}
@@ -74,6 +80,7 @@ export class PostgresSocialPublisherReservationStore implements SocialPublisherR
       request: row.request,
       createdAt: row.created_at.toISOString(),
       status: row.status,
+      completedAt: row.completed_at?.toISOString() ?? null,
     }));
   }
 
