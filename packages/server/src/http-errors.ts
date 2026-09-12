@@ -57,9 +57,12 @@ import {
   SupportEventEndpointConflictError,
   SupportEventEndpointNotFoundError,
   SupportEventEndpointStateError,
+  SupportInvestigationEndpointNotFoundError,
+  SupportInvestigationEndpointStateError,
   LifecycleDeliveryRevisionConflictError,
   LifecycleDeliveryObservationConflictError,
 } from "@lantern/db";
+import { SupportProviderError } from "@lantern/adapters";
 import { ZodError } from "zod";
 import {
   BilledToolAmbiguousError,
@@ -77,12 +80,13 @@ import {
 import { LifecycleDeliveryNotReadyError } from "./operator-command-service.js";
 
 export type HttpErrorClassification = {
-  status: 400 | 404 | 409 | 413;
+  status: 400 | 404 | 409 | 413 | 429 | 502 | 503;
   eventType:
     | "http.request.invalid"
     | "http.request.conflict"
     | "http.request.not_found"
-    | "http.request.policy_rejected";
+    | "http.request.policy_rejected"
+    | "http.request.upstream_error";
   logMessage: string;
   body: Record<string, unknown>;
 };
@@ -146,6 +150,7 @@ export function classifyHttpError(
     error instanceof LifecycleNotFoundError ||
     error instanceof IntegrationConnectionNotFoundError ||
     error instanceof SupportEventEndpointNotFoundError ||
+    error instanceof SupportInvestigationEndpointNotFoundError ||
     error instanceof OpenSoulTaskNotFoundError ||
     error instanceof RunScheduleNotFoundError ||
     error instanceof CustomerVoiceItemNotFoundError ||
@@ -181,6 +186,7 @@ export function classifyHttpError(
     error instanceof InvalidApplicationLifecycleTransitionError ||
     error instanceof IntegrationConnectionStateError ||
     error instanceof SupportEventEndpointStateError ||
+    error instanceof SupportInvestigationEndpointStateError ||
     error instanceof OpenSoulApplicationNotActiveError ||
     error instanceof RunScheduleConflictError ||
     error instanceof RunScheduleStateError ||
@@ -261,7 +267,44 @@ export function classifyHttpError(
       },
     };
   }
+  if (error instanceof SupportProviderError) {
+    return classifySupportProviderError(error);
+  }
   return null;
+}
+
+function classifySupportProviderError(
+  error: SupportProviderError,
+): HttpErrorClassification {
+  const body = { error: error.name, message: error.message };
+  switch (error.reasonCode) {
+    case "not_found":
+      return knownError(error, 404, "http.request.not_found", "HTTP resource was not found");
+    case "rate_limit":
+      return {
+        status: 429,
+        eventType: "http.request.upstream_error",
+        logMessage: "Support provider rate limited the investigation request",
+        body,
+      };
+    case "outage":
+      return {
+        status: 503,
+        eventType: "http.request.upstream_error",
+        logMessage: "Support provider was unavailable",
+        body,
+      };
+    case "authentication":
+    case "authorization_scope":
+    case "malformed":
+    case "cardinality":
+      return {
+        status: 502,
+        eventType: "http.request.upstream_error",
+        logMessage: "Support provider request failed",
+        body,
+      };
+  }
 }
 
 function knownError(

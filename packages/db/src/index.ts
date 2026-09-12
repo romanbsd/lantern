@@ -37,4 +37,5 @@ export * from "./social-export-store.js";
 export * from "./social-publisher-reservation-store.js";
 export * from "./store-listing-store.js";
 export * from "./support-event-store.js";
+export * from "./support-investigation-store.js";
 export * from "./schema.js";

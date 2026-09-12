@@ -13,6 +13,7 @@ import {
   PostgresScheduleStore,
   PostgresEveRunBindingStore,
   PostgresIntegrationConnectionStore,
+  PostgresSupportInvestigationStore,
   type DatabaseClient,
 } from "@lantern/db";
 import {
@@ -565,9 +566,37 @@ async function main(): Promise<void> {
       );
     }
   };
+  const supportInvestigationStore = new PostgresSupportInvestigationStore(
+    database.sql,
+  );
+  const purgeSupportInvestigationReceipts = async () => {
+    try {
+      const expiredCount =
+        await supportInvestigationStore.purgeExpiredReceipts();
+      logger.info(
+        {
+          eventType: "support_investigation.retention.completed",
+          expiredCount,
+        },
+        "Support investigation receipt retention completed",
+      );
+    } catch (error) {
+      logger.error(
+        {
+          err: normalizeError(error),
+          eventType: "support_investigation.retention.failed",
+        },
+        "Support investigation receipt retention failed",
+      );
+    }
+  };
   await purgeAuditEvents();
+  await purgeSupportInvestigationReceipts();
   const retentionTimer = setInterval(
-    () => void purgeAuditEvents(),
+    () => {
+      void purgeAuditEvents();
+      void purgeSupportInvestigationReceipts();
+    },
     24 * 60 * 60 * 1_000,
   );
   retentionTimer.unref();
