@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   ChatwootAccountIdentitySchema,
   chatwootProvider,
+  supportEventAttachmentByteLimit,
   type SupportContentState,
 } from "@lantern/contracts";
 import type { LanternLogger } from "@lantern/observability";
@@ -204,6 +205,11 @@ export class ChatwootSupportProvider implements SupportProvider {
         "malformed",
       );
     const conversation = parsed.data;
+    if (String(conversation.id) !== externalConversationId)
+      throw new SupportProviderError(
+        "Chatwoot returned a conversation id that did not match the request",
+        "malformed",
+      );
     if (String(conversation.inbox_id) !== this.expectedExternalEndpointId)
       throw new SupportProviderError(
         "Chatwoot conversation does not belong to the authorized inbox",
@@ -274,9 +280,12 @@ export class ChatwootSupportProvider implements SupportProvider {
           text: filtered.text,
           redactions: filtered.redactions,
           attachmentCount: Math.min(attachments.length, 100),
-          attachmentBytes: attachments.reduce(
-            (total, attachment) => total + (attachment.file_size ?? 0),
-            0,
+          attachmentBytes: Math.min(
+            attachments.reduce(
+              (total, attachment) => total + (attachment.file_size ?? 0),
+              0,
+            ),
+            supportEventAttachmentByteLimit,
           ),
           responseSha256: createHash("sha256").update(body).digest("hex"),
         };
