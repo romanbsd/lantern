@@ -736,6 +736,32 @@ describe("Social publisher (Mastodon) external action", () => {
     expect(secondCall[0].idempotencyKey).toBe(firstCall[0].idempotencyKey);
   });
 
+  it("re-checks authority before retrying the honored Retry-After write and refuses if disabled during the wait", async () => {
+    const postStatus = vi.fn(async () => {
+      throw new MastodonError(
+        "rate limited",
+        "rate_limit",
+        true,
+        429,
+        undefined,
+        10,
+      );
+    });
+    const test = harness({ postStatus });
+    // Three stable reads get the pre-lock check, the post-lock check, and
+    // the authority-stabilization loop's single reload through cleanly; the
+    // fourth is the revalidation the retry itself must perform.
+    test.dependencies.connections.get
+      .mockResolvedValueOnce(connection)
+      .mockResolvedValueOnce(connection)
+      .mockResolvedValueOnce(connection)
+      .mockResolvedValueOnce({ ...connection, enabled: false });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "publication_connection_unauthorized",
+    });
+    expect(postStatus).toHaveBeenCalledOnce();
+  });
+
   it("does not honor a Retry-After window beyond the bounded ceiling", async () => {
     const postStatus = vi.fn(async () => {
       throw new MastodonError(

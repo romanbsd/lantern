@@ -98,6 +98,38 @@ describe("MastodonClient", () => {
     expect(status.id).toBe("999");
   });
 
+  it("still throws the 2xx-classified integrity error when a successful response exceeds the byte limit and cancel() rejects", async () => {
+    // Mastodon may have already created the status by the time the byte
+    // limit trips; the caller (social-publisher-actions.ts) relies on
+    // kind "integrity" + a 2xx statusCode to treat this as an ambiguous
+    // outcome worth reconciling, not a definite failure. A rejecting
+    // reader.cancel() must not replace that error with an unclassified one.
+    const oversized = new Uint8Array(300 * 1_024).fill(97);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(oversized);
+        controller.close();
+      },
+      cancel() {
+        throw new Error("cancel failed");
+      },
+    });
+    const fetchImpl = vi.fn(async () => new Response(body, { status: 200 }));
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await expect(
+      client.postStatus({
+        status: "hello world",
+        idempotencyKey: "idem-key-2",
+      }),
+    ).rejects.toMatchObject({
+      kind: "integrity",
+      statusCode: 200,
+    });
+  });
+
   it.each([
     [401, "authentication", false],
     [403, "authorization_scope", false],

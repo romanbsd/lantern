@@ -467,7 +467,13 @@ async function readBoundedBytes(
     if (done) break;
     size += value.byteLength;
     if (size > limit) {
-      await reader.cancel();
+      // A successful POST's body may already be fully written server-side by
+      // the time this fires, so the statusCode carried below is what lets
+      // the caller (see social-publisher-actions.ts) treat a 2xx here as an
+      // ambiguous outcome worth reconciling rather than a definite failure.
+      // reader.cancel() rejecting (e.g. the stream already errored) must not
+      // replace that status-bearing error with an unclassified one.
+      await reader.cancel().catch(() => undefined);
       throw new MastodonError(
         "Mastodon response exceeded the byte limit",
         "integrity",
