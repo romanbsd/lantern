@@ -5,6 +5,7 @@ import { isReleaseObjectEvidenceSource } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
 import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
+import { requireTransactionHandle } from "./transaction-handle.js";
 import {
   lockReleaseObjectEvidence,
   releaseObjectIdentityFromContent,
@@ -248,7 +249,8 @@ export async function readEvidenceInTransaction(
  * `evidence.recorded` event are one atomic write, so the handle has to be a
  * transaction in flight. Several callers hold a transaction they type as `Sql`
  * — those stores predate the `TransactionSql` distinction — so the parameter
- * stays a union; every caller in this package supplies a transaction.
+ * stays a union; the release-object branch below refuses a handle that is not a
+ * transaction rather than ordering the record against nothing.
  */
 export async function recordEvidenceInTransaction(
   transaction: Sql | TransactionSql,
@@ -270,6 +272,12 @@ export async function recordEvidenceInTransaction(
   // release, so recording one queues behind a transition that is committing
   // against the newest record of that release rather than landing inside it.
   if (isReleaseObjectEvidenceSource(evidence.source)) {
+    // Only this branch depends on the handle being a transaction in flight, so
+    // it is the one that refuses a pool connection: the lock below is
+    // transaction-scoped and exists to order this record against a release
+    // transition, and a pool-level handle would neither hold it nor commit the
+    // record with the transition it is ordering against.
+    requireTransactionHandle(transaction, "recordEvidenceInTransaction");
     const release = releaseObjectIdentityFromContent(evidence.content);
     if (release) {
       await lockReleaseObjectEvidence(

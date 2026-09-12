@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   LifecycleMeasurementAllocationSchema,
   LifecycleMeasurementDecisionSchema,
+  LifecycleMeasurementIdentifierSchema,
   LifecycleMeasurementPlanDraftSchema,
   LifecycleMeasurementPlanRecordRequestSchema,
   LifecycleMeasurementPortfolioSchema,
@@ -203,12 +204,16 @@ describe("lifecycle measurement plan", () => {
       providerResult({ calculationVersion: "123.45.6789" }),
       providerResult({ calculationVersion: "v123.45.6789" }),
       // Four-digit groups: a number the caller wrote with separators is refused
-      // by the digits it carries, not by the specific grouping it chose.
+      // because a core that long is a version only when it is dated, not
+      // because of the particular grouping it chose.
       providerResult({ calculationVersion: "1234.567.8901" }),
       providerResult({ calculationVersion: "1234.5678.9012" }),
       // A ten-digit run in a suffix is a build stamp only when it is a date; the
-      // same digits written as a dialable number stay refused.
+      // same digits written as a dialable number stay refused, and so does a
+      // date the calendar does not have.
       providerResult({ calculationVersion: "1.2.3+5551234567" }),
+      providerResult({ calculationVersion: "1.2.3+2026023101" }),
+      providerResult({ calculationVersion: "1.2.3+2026130101" }),
       providerResult({
         significance: {
           method: "user:123",
@@ -406,6 +411,62 @@ describe("lifecycle measurement plan", () => {
           planDraft({ planKey: key }),
         ).success,
       ).toBe(false);
+    }
+  });
+
+  it("rejects a key that names a recipient rather than a catalogued thing", () => {
+    // A plan key is chosen by the caller and persisted with the revision, so a
+    // key naming a person is durable recipient data. A catalogued name that
+    // merely contains the words is not a reference, because the key does not
+    // begin with the namespace.
+    for (const key of [
+      "customer-alice",
+      "account.alice",
+      "user:alice",
+      "recipient-bob",
+      "profile-9f2b",
+    ]) {
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ planKey: key }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ journeyKey: key }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(snapshot({ planKey: key }))
+          .success,
+      ).toBe(false);
+    }
+    for (const key of [
+      "onboarding-account-activation",
+      "holdout-activation-rate",
+      "lifecycle-account-activation",
+    ]) {
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ planKey: key }),
+        ).success,
+      ).toBe(true);
+    }
+    // A metric key joins its words with underscores, which is not how a handle
+    // is written, so a catalogued metric that begins with one of those words is
+    // not a reference.
+    for (const metricKey of [
+      "customer_voice_followup",
+      "account_activation_rate",
+    ]) {
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ primaryMetric: { metricKey, direction: "increase" } }),
+        ).success,
+      ).toBe(true);
+      expect(
+        LifecycleMeasurementIdentifierSchema.safeParse(metricKey).success,
+      ).toBe(true);
     }
   });
 
@@ -611,6 +672,9 @@ describe("lifecycle measurement plan", () => {
       // The longer stamp a build system writes: a date and a counter.
       "1.2.3+2026091201",
       "2024.09.12.1",
+      // A dated release with a build counter: the core carries ten digits, and
+      // a date is what explains them.
+      "2026.09.12.10",
     ]) {
       expect(
         LifecycleMeasurementSnapshotSchema.safeParse(

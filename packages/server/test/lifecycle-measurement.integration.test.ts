@@ -656,10 +656,12 @@ if (!databaseUrl) {
   /**
    * A raised-message frame: an `at` line that carries a code location, either
    * as `(<path>:<line>:<column>)` or as a bare `<path>:<line>`. Indented text
-   * that names no location is not a frame, so it stays classified instead of
-   * being stripped away.
+   * that names no location — `    at alice@example.com (home)` — is not a frame,
+   * because a parenthesized word is not a place in the code, so it stays
+   * classified instead of being stripped away.
    */
-  const STACK_FRAME_SHAPE = /^\s+at .*(?::\d+(?::\d+)?|\([^)]*\))\s*$/;
+  const STACK_FRAME_SHAPE =
+    /^\s+at .*(?::\d+(?::\d+)?|\([^()]*:\d+(?::\d+)?\))\s*$/;
 
   /**
    * Classifies a recorded string as recipient data, or `null` when it is not.
@@ -830,6 +832,15 @@ if (!databaseUrl) {
     expect(recipientShape("    at alice@example.com", ["message"], known)).toBe(
       "a mailbox",
     );
+    // Parentheses are only a frame when they carry a code location: a
+    // parenthesized word is not a place in the code, so it does not hide the
+    // mailbox or the number beside it.
+    expect(
+      recipientShape("    at alice@example.com (home)", ["message"], known),
+    ).toBe("a mailbox");
+    expect(recipientShape("(555) 123-4567", ["message"], known)).toBe(
+      "a dialable number",
+    );
     expect(
       recipientShape(
         "user:1234567890\n    at handler (/app/x.ts:1)",
@@ -837,6 +848,9 @@ if (!databaseUrl) {
         known,
       ),
     ).toBe("a subject handle");
+    expect(recipientShape("account-alice", ["plan", "planKey"], known)).toBe(
+      "a subject handle",
+    );
 
     // A number written with the dots a version uses is a number, not a version.
     expect(
@@ -1010,19 +1024,29 @@ if (!databaseUrl) {
 
     // The classifier's own counterexamples are asserted in the test above;
     // this one measures the writable fields of the command itself.
-    const canary = "alice.smith@example.com";
+    //
+    // A mailbox, a subject handle, a dialable number written with the dots a
+    // version uses, and an opaque token: each shape a durable record must never
+    // carry, and none of them a value any of these fields could legitimately
+    // hold.
+    const canaries = [
+      "alice.smith@example.com",
+      "customer-alice",
+      "555.123.4567",
+      "9f2b7c1d4e5a6b7c8d9e0f1a2b3c4d5e",
+    ];
 
-    // A mailbox-shaped value in every field the caller can write. Each is
-    // either refused by the field's own contract or, if a field could hold it,
-    // must never reach a durable record; both outcomes are asserted below
-    // rather than assumed, so the privacy claim is measured field by field.
-    const planPatches: Record<string, unknown>[] = [
+    // Each canary in every field the caller can write. Each is either refused
+    // by the field's own contract or, if a field could hold it, must never
+    // reach a durable record; both outcomes are asserted below rather than
+    // assumed, so the privacy claim is measured field by field.
+    const planPatches = (canary: string): Record<string, unknown>[] => [
       { planKey: canary },
       { journeyKey: canary },
       { eligiblePopulationSha256: canary },
       { firstExposureWindowStart: canary },
     ];
-    const snapshotPatches: Record<string, unknown>[] = [
+    const snapshotPatches = (canary: string): Record<string, unknown>[] => [
       { provider: canary },
       { adapterRevision: canary },
       { providerSnapshotId: canary },
@@ -1056,45 +1080,6 @@ if (!databaseUrl) {
       },
     ];
 
-    let refused = 0;
-    for (const patch of planPatches) {
-      await expect(
-        commands.recordLifecycleMeasurementPlan(
-          applicationId,
-          {
-            idempotencyKey: `canary-plan-${randomUUID()}`,
-            plan: planDraft(connectionId, { planKey, ...patch }),
-          },
-          operator.id,
-        ),
-      ).rejects.toThrow();
-      refused += 1;
-    }
-    for (const patch of snapshotPatches) {
-      await expect(
-        commands.ingestLifecycleMeasurementResult(
-          applicationId,
-          ingestRequest(applicationId, plan, { snapshotPatches: patch }),
-          operator.id,
-        ),
-      ).rejects.toThrow();
-      refused += 1;
-    }
-    expect(refused).toBe(planPatches.length + snapshotPatches.length);
-
-    // Nothing was recorded for any refused request, and the canary is nowhere
-    // in what the seeded revision already committed: not in evidence, not in
-    // the audit trail, and not in a snapshot row.
-    const plans = await sql<{ count: string }[]>`
-      SELECT count(*) AS count FROM lifecycle_measurement_plans
-       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
-    `;
-    expect(plans[0]?.count).toBe("1");
-    const snapshots = await sql<{ count: string }[]>`
-      SELECT count(*) AS count FROM lifecycle_measurement_snapshots
-       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
-    `;
-    expect(snapshots[0]?.count).toBe("0");
     const durable = await sql<{ record: unknown }[]>`
       SELECT content AS record FROM evidence_records
        WHERE application_id = ${applicationId}
@@ -1105,7 +1090,52 @@ if (!databaseUrl) {
       SELECT plan AS record FROM lifecycle_measurement_plans
        WHERE application_id = ${applicationId}
     `;
-    expect(JSON.stringify(durable)).not.toContain(canary);
+    let refused = 0;
+    for (const canary of canaries) {
+      const plans = planPatches(canary);
+      const snapshots = snapshotPatches(canary);
+      for (const patch of plans) {
+        await expect(
+          commands.recordLifecycleMeasurementPlan(
+            applicationId,
+            {
+              idempotencyKey: `canary-plan-${randomUUID()}`,
+              plan: planDraft(connectionId, { planKey, ...patch }),
+            },
+            operator.id,
+          ),
+        ).rejects.toThrow();
+        refused += 1;
+      }
+      for (const patch of snapshots) {
+        await expect(
+          commands.ingestLifecycleMeasurementResult(
+            applicationId,
+            ingestRequest(applicationId, plan, { snapshotPatches: patch }),
+            operator.id,
+          ),
+        ).rejects.toThrow();
+        refused += 1;
+      }
+      // Nothing was recorded for any refused request, and the canary is nowhere
+      // in what the seeded revision already committed: not in evidence, not in
+      // the audit trail, and not in a plan row.
+      expect(JSON.stringify(durable)).not.toContain(canary);
+    }
+    expect(refused).toBe(
+      canaries.length * (planPatches("x").length + snapshotPatches("x").length),
+    );
+
+    const planRows = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    expect(planRows[0]?.count).toBe("1");
+    const snapshots = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_snapshots
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    expect(snapshots[0]?.count).toBe("0");
   });
 
   it("binds the snapshot provider column to the contract's provider key", async () => {

@@ -593,11 +593,16 @@ export function evaluateLifecycleMeasurement(
 
   // A prediction has to exist before the experiment it predicts. A plan
   // revision declared after its own exposure window opened is post-hoc, so no
-  // verdict may be derived from it.
+  // verdict may be derived from it. The anchor is the window the plan itself
+  // declared, which is also the one the write path refuses a late plan against:
+  // reading it from the snapshot instead would let an off-schedule submission
+  // move the instant the plan is judged against.
   const declaredAtMs = Date.parse(input.planDeclaredAt);
   if (
     Number.isFinite(declaredAtMs) &&
-    declaredAtMs > exposureWindowStartMs + LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS
+    declaredAtMs >
+      Date.parse(plan.firstExposureWindowStart) +
+        LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS
   ) {
     issues.push(
       issue(
@@ -1367,19 +1372,28 @@ export function evaluateLifecycleMeasurement(
       // still has an analysis to spend. The provider's own stopping-rule flag
       // cannot close it early: the plan precommitted these looks, and it is the
       // plan, not a flag the caller supplies, that decides when the experiment
-      // is over. Once its looks are spent the experiment closed without a
-      // decision: there is no further precommitted look that could produce one,
-      // and reopening it would be a new experiment.
+      // is over.
       kind = "continue";
-    } else {
-      issues.push(
-        issue(
-          "experiment.inconclusive_at_stop_rule",
-          "snapshot.result",
-          "The plan's analyses are spent without a provider-significant effect",
-        ),
-      );
     }
+  }
+
+  // A readout that consumes the plan's last precommitted analysis ends the
+  // experiment whatever it returned, because no analysis is left that could
+  // produce a verdict: a final look that reached no decision — no data,
+  // incomplete coverage, a missing guardrail, a stale citation — closed the
+  // experiment without one rather than leaving it open. The look is spent
+  // either way, since every admitted readout of a revision is one of its looks,
+  // and a later readout is refused as exhausted; without this the experiment
+  // would never reach a terminal verdict and no consumer could learn that it
+  // had ended.
+  if (kind === "inconclusive" && lookIndex >= plannedLooks(plan)) {
+    issues.push(
+      issue(
+        "experiment.inconclusive_at_stop_rule",
+        "plan.stopRule",
+        "The plan's analyses are spent without a deciding effect",
+      ),
+    );
   }
 
   return {
