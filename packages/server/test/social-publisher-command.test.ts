@@ -236,6 +236,9 @@ function service(
       undefined, // lifecycleEngagementEvidence
       undefined, // deliveryGateEvidence
       undefined, // supportEvents
+      undefined, // lifecycleDelivery
+      undefined, // releaseTrains
+      undefined, // releaseTrainEvidence
       socialPublisherReservations,
     ),
   };
