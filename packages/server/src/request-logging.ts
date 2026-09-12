@@ -12,6 +12,17 @@ import {
 const safeRequestId = /^[A-Za-z0-9._:-]{8,128}$/;
 const traceParent = /^00-([a-f0-9]{32})-([a-f0-9]{16})-([a-f0-9]{2})$/i;
 
+// Uses the matched route's parameter template (e.g. ".../:externalMessageId")
+// rather than the resolved request path, so raw path segments that carry
+// external/provider identifiers (Chatwoot conversation/message ids, etc.)
+// never reach telemetry spans or logs.
+function templatedPath(request: Parameters<RequestHandler>[0]): string {
+  const routePath = (request.route as { path?: string } | undefined)?.path;
+  return typeof routePath === "string"
+    ? request.baseUrl + routePath
+    : request.path;
+}
+
 export function requestLogging(logger: LanternLogger): RequestHandler {
   return (request, response, next) => {
     const startedAt = process.hrtime.bigint();
@@ -29,7 +40,6 @@ export function requestLogging(logger: LanternLogger): RequestHandler {
       "lantern.http.request",
       {
         "http.request.method": request.method,
-        "url.path": request.path,
       },
       incomingTraceId && incomingSpanId && incomingTraceFlags
         ? {
@@ -56,10 +66,12 @@ export function requestLogging(logger: LanternLogger): RequestHandler {
         if (completed) return;
         completed = true;
         const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+        const path = templatedPath(request);
+        telemetrySpan.setAttribute("url.path", path);
         const fields = {
           eventType: "http.request.completed",
           method: request.method,
-          path: request.path.slice(0, 2_048),
+          path: path.slice(0, 2_048),
           statusCode: response.statusCode,
           durationMs: Math.round(durationMs * 100) / 100,
           aborted,

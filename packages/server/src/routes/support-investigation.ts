@@ -84,6 +84,7 @@ export function createSupportInvestigationRouter(
           createdAt: snapshot.createdAt,
           updatedAt: snapshot.updatedAt,
           messageCount: snapshot.messageCount,
+          responseSha256: snapshot.responseSha256,
         },
       });
       response.json({ conversation });
@@ -146,6 +147,7 @@ export function createSupportInvestigationRouter(
           redactions: snapshot.redactions,
           attachmentCount: snapshot.attachmentCount,
           attachmentBytes: snapshot.attachmentBytes,
+          responseSha256: snapshot.responseSha256,
         },
       });
       response.json({ message });

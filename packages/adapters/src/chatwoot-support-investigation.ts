@@ -16,6 +16,39 @@ import {
   readBoundedCustomerVoiceBody,
 } from "./customer-voice.js";
 
+// System error codes that only ever indicate a network/TLS transport failure
+// (DNS resolution, connection refused/reset, handshake/certificate failure),
+// never a data-format problem. undici's fetch() wraps these in a generic
+// "TypeError: fetch failed", so the underlying code (on error.cause) is the
+// only way to tell a transport outage apart from a genuinely malformed
+// response.
+const NETWORK_TRANSPORT_ERROR_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "CERT_HAS_EXPIRED",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+
+function isNetworkTransportFailure(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return (
+    !!cause &&
+    typeof cause === "object" &&
+    "code" in cause &&
+    typeof cause.code === "string" &&
+    NETWORK_TRANSPORT_ERROR_CODES.has(cause.code)
+  );
+}
+
 const conversationStatuses = new Set([
   "open",
   "resolved",
@@ -246,6 +279,18 @@ export class ChatwootSupportProvider implements SupportProvider {
         );
       const match = matches[0];
       if (match) {
+        // The message list is fetched under the requested conversation, but a
+        // malformed or intermediary-altered response could still carry a
+        // message stamped with a different conversation_id; fail closed
+        // rather than project content across a conversation/inbox boundary.
+        if (
+          match.conversation_id !== undefined &&
+          String(match.conversation_id) !== externalConversationId
+        )
+          throw new SupportProviderError(
+            "Chatwoot message belongs to a different conversation",
+            "malformed",
+          );
         const providerUpdatedAt = toIsoTimestamp(
           match.updated_at ?? match.created_at,
         );
@@ -372,6 +417,12 @@ export class ChatwootSupportProvider implements SupportProvider {
       if (error instanceof Error && error.name === "AbortError")
         throw new SupportProviderError(
           "Chatwoot investigation request timed out",
+          "outage",
+          { cause: error },
+        );
+      if (isNetworkTransportFailure(error))
+        throw new SupportProviderError(
+          "Chatwoot investigation request failed due to a network or TLS transport error",
           "outage",
           { cause: error },
         );

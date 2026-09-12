@@ -207,6 +207,19 @@ describe("ChatwootSupportProvider", () => {
     });
   });
 
+  it("classifies a DNS/network transport failure as an outage, not malformed", async () => {
+    const client = provider((async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("getaddrinfo ENOTFOUND"), {
+          code: "ENOTFOUND",
+        }),
+      });
+    }) as unknown as typeof fetch);
+    await expect(client.getConversation("555")).rejects.toMatchObject({
+      reasonCode: "outage",
+    });
+  });
+
   it("rejects a conversation whose id does not match the requested id", async () => {
     const client = provider(
       stub({ conversation: conversationBody({ id: 999 }) }),
@@ -259,6 +272,31 @@ describe("ChatwootSupportProvider", () => {
     );
     await expect(client.getMessage("555", "90210")).rejects.toMatchObject({
       reasonCode: "cardinality",
+    });
+  });
+
+  it("rejects a message whose conversation_id does not match the requested conversation", async () => {
+    const client = provider(
+      stub({
+        conversation: conversationBody(),
+        messagePages: [
+          {
+            payload: [
+              {
+                id: 90210,
+                conversation_id: 999,
+                message_type: "incoming",
+                content: "hello",
+                created_at: 1_700_000_000,
+                updated_at: 1_700_000_050,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    await expect(client.getMessage("555", "90210")).rejects.toMatchObject({
+      reasonCode: "malformed",
     });
   });
 

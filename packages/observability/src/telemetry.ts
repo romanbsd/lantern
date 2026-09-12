@@ -45,6 +45,7 @@ export type TelemetryConfiguration = {
 export type TelemetrySpan = {
   traceId?: string;
   spanId?: string;
+  setAttribute(key: string, value: string | number | boolean): void;
   end(error?: unknown): void;
 };
 
@@ -145,6 +146,10 @@ export function startTelemetrySpan(
     ...(validContext
       ? { traceId: context.traceId, spanId: context.spanId }
       : {}),
+    setAttribute(key, value) {
+      if (ended) return;
+      span.setAttribute(key, value);
+    },
     end(error) {
       if (ended) return;
       ended = true;
