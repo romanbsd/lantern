@@ -112,6 +112,18 @@ describe("requestLogging", () => {
     expect(JSON.stringify(event)).not.toContain("12345");
   });
 
+  it("redacts a support-investigation conversation id with a trailing slash, rejected before routing", async () => {
+    const { app, lines } = appRejectingBeforeRouting();
+    await request(app).get(
+      "/api/applications/app-1/support-investigation/connections/conn-1/endpoints/endpoint-1/conversations/12345/",
+    );
+    const event = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+    expect(event.path).toBe(
+      "/api/applications/app-1/support-investigation/connections/conn-1/endpoints/endpoint-1/conversations/:externalConversationId",
+    );
+    expect(JSON.stringify(event)).not.toContain("12345");
+  });
+
   it("redacts a support-investigation message id even when rejected before routing", async () => {
     const { app, lines } = appRejectingBeforeRouting();
     await request(app).get(

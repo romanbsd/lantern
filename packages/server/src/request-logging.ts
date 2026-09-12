@@ -18,9 +18,9 @@ const traceParent = /^00-([a-f0-9]{32})-([a-f0-9]{16})-([a-f0-9]{2})$/i;
 // requireTrustedOrigin/requireOperator, or a malformed URL), since
 // request.route is only set after successful route matching.
 const supportInvestigationConversationAndMessage =
-  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+\/messages\/[^/]+$/;
+  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+\/messages\/[^/]+\/?$/;
 const supportInvestigationConversation =
-  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+$/;
+  /^(\/api\/applications\/[^/]+\/support-investigation\/connections\/[^/]+\/endpoints\/[^/]+\/conversations)\/[^/]+\/?$/;
 
 function redactUnmatchedPath(path: string): string {
   const withMessage = supportInvestigationConversationAndMessage.exec(path);
