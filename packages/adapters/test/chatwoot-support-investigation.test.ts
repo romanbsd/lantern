@@ -196,6 +196,17 @@ describe("ChatwootSupportProvider", () => {
     });
   });
 
+  it("rejects a 200 response whose body is not valid JSON", async () => {
+    const client = provider(
+      stub({
+        conversation: new Response("not json", { status: 200 }),
+      }),
+    );
+    await expect(client.getConversation("555")).rejects.toMatchObject({
+      reasonCode: "malformed",
+    });
+  });
+
   it("rejects a cardinality collision when Chatwoot returns duplicate message ids", async () => {
     const client = provider(
       stub({

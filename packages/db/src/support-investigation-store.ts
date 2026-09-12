@@ -140,6 +140,15 @@ export class PostgresSupportInvestigationStore implements SupportInvestigationSt
          AND endpoint.enabled
          AND connection.enabled
          AND connection.provider = endpoint.provider
+         -- The connection's account_identity URL (e.g.
+         -- https://host/api/v1/accounts/42) is mutable independently of the
+         -- endpoint's external_account_id; require it to still end with
+         -- /accounts/<external_account_id> so a rotated connection can never
+         -- be read and recorded under a stale, mismatched account label.
+         AND right(
+           connection.account_identity,
+           length(endpoint.external_account_id) + 10
+         ) = ('/accounts/' || endpoint.external_account_id)
          AND connection.capabilities @> ${this.sql.json([
            chatwootConversationReadCapability,
          ])}
@@ -213,6 +222,10 @@ async function requireAuthorizedEndpoint(
        AND connection.enabled
        AND connection.provider = endpoint.provider
        AND connection.account_identity = ${endpoint.accountIdentity}
+       AND right(
+         connection.account_identity,
+         length(endpoint.external_account_id) + 10
+       ) = ('/accounts/' || endpoint.external_account_id)
        AND connection.secret_ref IS NOT DISTINCT FROM ${endpoint.secretRef}
        AND connection.capabilities @> ${transaction.json([
          chatwootConversationReadCapability,
@@ -325,6 +338,10 @@ async function recordMessageReadInTransaction(
     isCorrection: false,
     untrusted: true,
   });
+  // This is a candidate/comparison digest (always hashed with isCorrection
+  // false) used for the tie-break formula and stored in message_state so
+  // future reads compare against a correction-status-independent basis; see
+  // evidenceContentSha256 below for the hash actually persisted as evidence.
   const contentSha256 = canonicalSha256(content);
 
   // Serialize concurrent reads of the same provider message, scoped by
@@ -338,6 +355,10 @@ async function recordMessageReadInTransaction(
       )
     )
   `;
+  // Joined against evidence_records and filtered to unexpired evidence: a
+  // state row whose cited evidence has since expired must not be treated as
+  // current, or a read of an unchanged message would keep citing evidence
+  // that canonical hydration can no longer resolve.
   const existing = (
     await transaction<
       Array<{
@@ -346,12 +367,18 @@ async function recordMessageReadInTransaction(
         content_sha256: string;
       }>
     >`
-      SELECT evidence_id, provider_updated_at, content_sha256
-        FROM support_investigation_message_state
-       WHERE application_id = ${endpoint.applicationId}
-         AND provider = ${endpoint.provider}
-         AND external_account_id = ${endpoint.externalAccountId}
-         AND provider_message_id = ${snapshot.providerMessageId}
+      SELECT state.evidence_id, state.provider_updated_at,
+             state.content_sha256
+        FROM support_investigation_message_state state
+        JOIN evidence_records evidence
+          ON evidence.application_id = state.application_id
+         AND evidence.id = state.evidence_id
+       WHERE state.application_id = ${endpoint.applicationId}
+         AND state.provider = ${endpoint.provider}
+         AND state.external_account_id = ${endpoint.externalAccountId}
+         AND state.provider_message_id = ${snapshot.providerMessageId}
+         AND (evidence.expires_at IS NULL
+              OR evidence.expires_at > clock_timestamp())
     `
   )[0];
   const newTimestamp = new Date(snapshot.providerUpdatedAt).getTime();
@@ -360,6 +387,10 @@ async function recordMessageReadInTransaction(
       (newTimestamp === existing.provider_updated_at.getTime() &&
         contentSha256 > existing.content_sha256)
     : true;
+  // A correction is evidence that supersedes a prior current revision, not
+  // merely "not the first read"; a stale/duplicate read never creates
+  // evidence at all, so it can never be a correction either.
+  const isCorrection = existing !== undefined && isCurrent;
 
   // Only a read that becomes current is projected as evidence; a stale or
   // duplicate read is recorded solely as an audit receipt citing whichever
@@ -367,12 +398,18 @@ async function recordMessageReadInTransaction(
   // with observations that never became authoritative.
   let citedEvidenceId: string;
   if (isCurrent) {
+    // Recorded evidence must reflect whether this read actually corrects a
+    // prior current revision; message_state.content_sha256 keeps hashing the
+    // isCorrection-free candidate above so future tie-break comparisons stay
+    // on a stable, correction-status-independent basis.
+    const evidenceContent = { ...content, isCorrection };
+    const evidenceContentSha256 = canonicalSha256(evidenceContent);
     const provenance: readonly Provenance[] = [
       {
         kind: "upstream",
         source: "chatwoot_investigation_read",
         observedAt: input.requestedAt,
-        contentSha256,
+        contentSha256: evidenceContentSha256,
         revision: `chatwoot-investigation-${String(endpoint.revision)}`,
       },
     ];
@@ -390,8 +427,8 @@ async function recordMessageReadInTransaction(
       provenance,
       source: supportInvestigationEvidenceSource,
       observedAt: snapshot.occurredAt ?? input.requestedAt,
-      content,
-      contentSha256,
+      content: evidenceContent,
+      contentSha256: evidenceContentSha256,
       confidence: 1,
       sensitivity: "confidential",
       artifactId: null,
@@ -442,7 +479,7 @@ async function recordMessageReadInTransaction(
       ${endpoint.provider}, 'message', ${snapshot.providerConversationId},
       ${snapshot.providerMessageId}, ${input.actorId}, ${input.traceId},
       ${snapshot.occurredAt}, ${snapshot.providerUpdatedAt},
-      ${snapshot.contentState}, ${!isCurrent}, ${citedEvidenceId}, NULL,
+      ${snapshot.contentState}, ${isCorrection}, ${citedEvidenceId}, NULL,
       ${input.requestedAt}, ${retentionDeadline(input.requestedAt)}
     )
   `;

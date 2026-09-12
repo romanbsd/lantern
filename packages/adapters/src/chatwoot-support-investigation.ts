@@ -195,7 +195,9 @@ export class ChatwootSupportProvider implements SupportProvider {
       `${this.accountIdentity}/conversations/${externalConversationId}`,
     );
     const body = await this.fetchJson(url);
-    const parsed = ChatwootConversationShowSchema.safeParse(JSON.parse(body));
+    const parsed = ChatwootConversationShowSchema.safeParse(
+      parseJsonBody(body),
+    );
     if (!parsed.success)
       throw new SupportProviderError(
         "Chatwoot conversation response was malformed",
@@ -223,7 +225,7 @@ export class ChatwootSupportProvider implements SupportProvider {
       );
       if (before !== undefined) url.searchParams.set("before", String(before));
       const body = await this.fetchJson(url);
-      const parsed = ChatwootMessagesPageSchema.safeParse(JSON.parse(body));
+      const parsed = ChatwootMessagesPageSchema.safeParse(parseJsonBody(body));
       if (!parsed.success)
         throw new SupportProviderError(
           "Chatwoot messages response was malformed",
@@ -387,6 +389,17 @@ function assertAllowedHost(raw: string, allowedHosts: readonly string[]): void {
       `Chatwoot host is not allowlisted: ${hostname}`,
       "authorization_scope",
     );
+}
+
+function parseJsonBody(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new SupportProviderError(
+      "Chatwoot response body was not valid JSON",
+      "malformed",
+    );
+  }
 }
 
 function normalizeEnum<T extends string>(
