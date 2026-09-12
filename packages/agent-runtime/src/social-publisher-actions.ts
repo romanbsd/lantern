@@ -517,17 +517,26 @@ export function createSocialPublisherActionAdapter(dependencies: {
               );
             let frequency = await loadFrequency(publishAt);
             if (!frequency.allowed && frequency.reason === "min_gap") {
-              // Bounded by policy.minGapMs (a small, operator-tunable
-              // constant) — unlike "window_limit", which can require
-              // waiting up to a full windowMs (24h by default) and isn't
-              // safe to hold this lock/execution attempt open for. The
-              // shared external-action retry scheduler
-              // (external-action-runtime.ts) is out of scope for this slice
-              // and only applies a generic capped exponential backoff,
-              // unaware of the policy's own gap — a scheduled publish that
-              // lands just inside the gap (e.g. the prior post ran a few
-              // minutes late) would otherwise exhaust every retry and
-              // permanently drop an already-approved post.
+              // Only "min_gap" is honored this way, never "window_limit":
+              // window_limit's own retryAfterMs can be up to a full windowMs
+              // (24h by default), which isn't safe to hold this lock/
+              // execution attempt open for. The shared external-action retry
+              // scheduler (external-action-runtime.ts) is out of scope for
+              // this slice and only applies a generic capped exponential
+              // backoff (five attempts by default, summing to well under a
+              // minute) with no hook for a per-error delay hint, unaware of
+              // the policy's own gap — a scheduled publish that lands just
+              // inside the gap (e.g. the prior post ran a few minutes late)
+              // would otherwise exhaust every retry and permanently drop an
+              // already-approved post.
+              // ponytail: this wait is itself bounded by the execution's own
+              // remaining timeout (the abort below), not by minGapMs — a
+              // gap wider than the configured LANTERN_EXTERNAL_ACTION_TIMEOUT_MS
+              // (default 30s, operator-tunable up to 15m) still falls through
+              // to that same generic retry and can still exhaust it. Fully
+              // closing that residual gap needs the shared runtime to accept
+              // a caller-supplied retry delay, which is out of scope here;
+              // raise LANTERN_EXTERNAL_ACTION_TIMEOUT_MS to shrink it.
               try {
                 await delay(frequency.retryAfterMs, signal);
                 publishAt = now();
@@ -1095,6 +1104,20 @@ export function registerSocialPublisherActionAdapter(
         // Scoped by company, not application_id, for the same
         // cross-application account-sharing reason as
         // loadRecentPublishTimestamps above.
+        // ponytail: a narrow residual race remains between this account's
+        // advisory lock releasing (at the end of a sibling's own
+        // withPublicationLock transaction) and the shared external-action
+        // runtime persisting that sibling's row from 'executing' to
+        // 'reconciling' after an ambiguous publish outcome — that write
+        // happens in external-action-runtime.ts, out of scope for this
+        // slice, strictly after this adapter's execute() call already
+        // returned/threw and its own transaction already committed. A
+        // second action queued on the very same lock could in principle
+        // acquire it and read this query in that gap and see the sibling
+        // still 'executing' with a live lease, indistinguishable here from
+        // the legitimate "still queued" case above. Closing it fully needs
+        // that status transition to happen atomically with the lock
+        // release, i.e. inside the shared runtime's own claim/execute loop.
         const rows = await database.sql<Array<{ status: string }>>`
           SELECT ea.status
           FROM external_actions ea
