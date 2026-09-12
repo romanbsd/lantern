@@ -643,6 +643,34 @@ export function createSocialPublisherActionAdapter(dependencies: {
                 statusText,
                 action.idempotencyKey,
                 signal,
+                async () => {
+                  // The bounded rate-limit wait can itself run long enough for
+                  // authority to change out from under the pre-wait snapshot
+                  // (publishing disabled, connection revoked, secret rotated,
+                  // package revised) — re-run the same authority and revision
+                  // checks used before the first attempt, immediately before
+                  // retrying the write.
+                  const reloadedConnection = await loadAuthorizedConnection(
+                    action,
+                    request,
+                  );
+                  await loadRevisionBinding(action, request);
+                  if (
+                    reloadedConnection.secretRef !==
+                    authorizedConnection.secretRef
+                  ) {
+                    client = loadClientFor(reloadedConnection.secretRef);
+                    verified = await verifyAccountIdentity(client, signal);
+                    if (verified.id !== accountId) {
+                      throw permanent(
+                        "social_publication_account_mismatch",
+                        "Mastodon credential no longer matches the connection's configured account",
+                      );
+                    }
+                  }
+                  authorizedConnection = reloadedConnection;
+                  return client;
+                },
               );
               // status.created_at (Mastodon's own publish timestamp) is kept
               // as the untrusted provenance/observedAt value, distinct from
@@ -878,6 +906,7 @@ async function postStatusHonoringRateLimit(
   statusText: string,
   idempotencyKey: string,
   signal: AbortSignal,
+  revalidate: () => Promise<MastodonClientLike>,
 ): Promise<MastodonStatus> {
   try {
     return await client.postStatus(
@@ -904,7 +933,11 @@ async function postStatusHonoringRateLimit(
       // reconciliation for a request that provably never landed.
       throw error;
     }
-    return client.postStatus({ status: statusText, idempotencyKey }, signal);
+    const revalidatedClient = await revalidate();
+    return revalidatedClient.postStatus(
+      { status: statusText, idempotencyKey },
+      signal,
+    );
   }
 }
 

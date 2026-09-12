@@ -65,6 +65,26 @@ describe("evaluateSocialPublishFrequency", () => {
     expect(decision).toMatchObject({ reason: "window_limit" });
   });
 
+  it("denies a candidate that would push a later reservation's own window over the cap", () => {
+    // Each of these future reservations was approved individually and
+    // satisfies the window check from its own perspective. Inserting an
+    // earlier candidate must still be rejected once it would tip the
+    // 12:45 reservation's trailing hour over the 3-post cap, even though
+    // the candidate's own trailing hour (which excludes all of them,
+    // since they're in its future) only contains itself.
+    const decision = evaluateSocialPublishFrequency(
+      [
+        "2026-09-11T12:15:00.000Z",
+        "2026-09-11T12:30:00.000Z",
+        "2026-09-11T12:45:00.000Z",
+      ],
+      policy,
+      "2026-09-11T12:00:00.000Z",
+    );
+    expect(decision.allowed).toBe(false);
+    expect(decision).toMatchObject({ reason: "window_limit" });
+  });
+
   it("ignores publishes outside the rolling window", () => {
     const decision = evaluateSocialPublishFrequency(
       [

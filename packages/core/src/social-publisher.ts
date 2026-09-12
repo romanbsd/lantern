@@ -72,17 +72,30 @@ export function evaluateSocialPublishFrequency(
     };
   }
 
-  const windowStart = candidateMs - policy.windowMs;
-  const inWindow = times.filter(
-    (value) => value > windowStart && value <= candidateMs,
-  );
-  const oldest = inWindow.at(0);
-  if (oldest !== undefined && inWindow.length >= policy.maxPostsPerWindow) {
-    return {
-      allowed: false,
-      reason: "window_limit",
-      retryAfterMs: oldest + policy.windowMs - candidateMs,
-    };
+  // Counting only timestamps at-or-before candidateMs is not enough: a
+  // candidate proposed *before* an already-reserved future post can still
+  // push that later post's own trailing window over the cap (proposals
+  // submitted newest-to-oldest would otherwise each individually pass here
+  // and only collide once executed in chronological order). Check the
+  // window ending at candidateMs itself and at every reservation still to
+  // come, with candidateMs included in each.
+  const withCandidate = [...times, candidateMs].sort((a, b) => a - b);
+  for (const windowEnd of withCandidate) {
+    if (windowEnd < candidateMs) {
+      continue;
+    }
+    const windowStart = windowEnd - policy.windowMs;
+    const inWindow = withCandidate.filter(
+      (value) => value > windowStart && value <= windowEnd,
+    );
+    const oldest = inWindow.at(0);
+    if (oldest !== undefined && inWindow.length > policy.maxPostsPerWindow) {
+      return {
+        allowed: false,
+        reason: "window_limit",
+        retryAfterMs: oldest + policy.windowMs - candidateMs,
+      };
+    }
   }
 
   return { allowed: true };

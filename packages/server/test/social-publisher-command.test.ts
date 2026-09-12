@@ -487,6 +487,45 @@ describe("Social publication propose command", () => {
     expect(test.propose).not.toHaveBeenCalled();
   });
 
+  it("returns the winning concurrent proposal instead of inserting a duplicate when both miss the pre-lock idempotency check", async () => {
+    const first = await service().commands.proposeSocialPublication(
+      applicationId,
+      {
+        connectionId,
+        packageId,
+        revision: 1,
+        requestId: "race-request-1-stable",
+      },
+      "operator",
+    );
+
+    const test = service();
+    // The pre-lock lookup misses (as it would for a genuine racing caller
+    // that reads before the winner commits); the in-lock re-check, now
+    // serialized by the account lock, sees the winner's already-stored
+    // action.
+    test.findByIdempotencyKey
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        ...first,
+        requestSha256: first.requestSha256,
+      } as ExternalAction);
+
+    const loser = await test.commands.proposeSocialPublication(
+      applicationId,
+      {
+        connectionId,
+        packageId,
+        revision: 1,
+        requestId: "race-request-1-stable",
+      },
+      "operator",
+    );
+
+    expect(loser).toEqual({ ...first, requestSha256: first.requestSha256 });
+    expect(test.propose).not.toHaveBeenCalled();
+  });
+
   it("refuses a missing connection", async () => {
     const test = service({ connection: null });
     await expect(

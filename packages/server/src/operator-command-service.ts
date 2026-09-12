@@ -2276,28 +2276,29 @@ export class OperatorCommandService {
     // gets built and handed to propose(), which would otherwise reject the
     // retry as an idempotency-key conflict instead of returning what the
     // first call already produced.
+    // Only fields the caller actually controls decide whether a stored
+    // action is the same logical request; accountIdentity is server-derived
+    // and excluded on purpose.
+    const isSameRequest = (candidate: ExternalAction): boolean => {
+      const parsed = SocialPublicationActionRequestSchema.safeParse(
+        candidate.request,
+      );
+      return (
+        parsed.success &&
+        parsed.data.connectionId === connection.id &&
+        parsed.data.packageId === input.packageId &&
+        parsed.data.revision.revision === input.revision &&
+        parsed.data.scheduledAt === input.scheduledAt
+      );
+    };
+
     const existingByIdempotencyKey =
       await this.externalActions.findByIdempotencyKey(
         applicationId,
         mastodonPublicationCapability,
         idempotencyKey,
       );
-    const existingRequest = existingByIdempotencyKey
-      ? SocialPublicationActionRequestSchema.safeParse(
-          existingByIdempotencyKey.request,
-        )
-      : null;
-    // Only fields the caller actually controls decide whether this is the
-    // same logical request; accountIdentity is server-derived and excluded
-    // on purpose.
-    if (
-      existingByIdempotencyKey &&
-      existingRequest?.success === true &&
-      existingRequest.data.connectionId === connection.id &&
-      existingRequest.data.packageId === input.packageId &&
-      existingRequest.data.revision.revision === input.revision &&
-      existingRequest.data.scheduledAt === input.scheduledAt
-    ) {
+    if (existingByIdempotencyKey && isSameRequest(existingByIdempotencyKey)) {
       return existingByIdempotencyKey;
     }
 
@@ -2411,6 +2412,21 @@ export class OperatorCommandService {
         connection.companyId,
         connection.accountIdentity,
         async () => {
+          // Two concurrent submissions of the same logical request can both
+          // miss the pre-lock lookup above (neither has committed yet).
+          // Repeat it here, now serialized by the account lock, so the
+          // loser returns the winner's already-created action instead of a
+          // spurious rate-limit rejection caused by seeing it as a
+          // frequency-policy reservation.
+          const raceExisting = await this.externalActions.findByIdempotencyKey(
+            applicationId,
+            mastodonPublicationCapability,
+            idempotencyKey,
+          );
+          if (raceExisting && isSameRequest(raceExisting)) {
+            return raceExisting;
+          }
+
           const candidateAt = input.scheduledAt ?? new Date().toISOString();
           const recentTimestamps = await this.recentSocialPublishTimestamps(
             connection.companyId,
