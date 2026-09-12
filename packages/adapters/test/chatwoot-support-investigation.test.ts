@@ -26,6 +26,27 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   });
 }
 
+// Simulates a connection reset partway through streaming the response body,
+// mirroring how a transport failure surfaces once headers have already
+// arrived (undici wraps it as a TypeError with the system error as cause).
+function connectionResetDuringBodyRead(): Response {
+  const stream = new ReadableStream({
+    pull(controller) {
+      controller.error(
+        new TypeError("terminated", {
+          cause: Object.assign(new Error("read ECONNRESET"), {
+            code: "ECONNRESET",
+          }),
+        }),
+      );
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 function conversationBody(overrides: Record<string, unknown> = {}) {
   return {
     id: 555,
@@ -83,7 +104,7 @@ describe("ChatwootSupportProvider", () => {
     expect(snapshot.providerConversationId).toMatch(/^[a-f0-9]{64}$/);
     expect(snapshot.status).toBe("open");
     expect(snapshot.priority).toBe("high");
-    expect(snapshot.messageCount).toBe(3);
+    expect(snapshot.embeddedMessageCount).toBe(3);
     expect(snapshot.labels).toEqual(["chatwoot:billing"]);
   });
 
@@ -215,6 +236,15 @@ describe("ChatwootSupportProvider", () => {
         }),
       });
     }) as unknown as typeof fetch);
+    await expect(client.getConversation("555")).rejects.toMatchObject({
+      reasonCode: "outage",
+    });
+  });
+
+  it("classifies a connection reset while streaming the body as an outage, not malformed", async () => {
+    const client = provider(
+      stub({ conversation: connectionResetDuringBodyRead() }),
+    );
     await expect(client.getConversation("555")).rejects.toMatchObject({
       reasonCode: "outage",
     });

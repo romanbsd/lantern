@@ -56,7 +56,9 @@ export const SupportInvestigationConversationViewSchema = z
     labels: SupportEventLabelSchema.array().max(50),
     createdAt: z.iso.datetime().nullable(),
     updatedAt: z.iso.datetime().nullable(),
-    messageCount: z.number().int().min(0),
+    // Chatwoot's conversation-show response only embeds a recent-message
+    // window, not the conversation's true total message count.
+    embeddedMessageCount: z.number().int().min(0),
   })
   .strict();
 export type SupportInvestigationConversationView = z.infer<

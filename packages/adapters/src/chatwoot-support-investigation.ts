@@ -139,7 +139,9 @@ export type SupportConversationSnapshot = {
   labels: string[];
   createdAt: string | null;
   updatedAt: string | null;
-  messageCount: number;
+  // Chatwoot's conversation-show response only embeds a recent-message
+  // window, not the conversation's true total message count.
+  embeddedMessageCount: number;
   responseSha256: string;
 };
 
@@ -216,7 +218,7 @@ export class ChatwootSupportProvider implements SupportProvider {
       labels: namespaceSupportLabels(conversation.labels ?? []),
       createdAt: toIsoTimestamp(conversation.created_at),
       updatedAt: toIsoTimestamp(conversation.updated_at),
-      messageCount: conversation.messages?.length ?? 0,
+      embeddedMessageCount: conversation.messages?.length ?? 0,
       responseSha256: createHash("sha256").update(body).digest("hex"),
     };
   }
@@ -363,6 +365,21 @@ export class ChatwootSupportProvider implements SupportProvider {
         response,
         "Chatwoot investigation response exceeded the byte limit",
       ).catch((error: unknown) => {
+        // A connection reset or timeout while streaming the body is a
+        // transport outage, not a malformed/oversized response; classify it
+        // the same way the outer catch classifies pre-body-read failures.
+        if (error instanceof Error && error.name === "AbortError")
+          throw new SupportProviderError(
+            "Chatwoot investigation request timed out",
+            "outage",
+            { cause: error },
+          );
+        if (isNetworkTransportFailure(error))
+          throw new SupportProviderError(
+            "Chatwoot investigation request failed due to a network or TLS transport error",
+            "outage",
+            { cause: error },
+          );
         throw new SupportProviderError(
           "Chatwoot investigation response exceeded the byte limit",
           "malformed",
