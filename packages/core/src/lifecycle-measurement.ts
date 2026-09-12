@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
 import {
   LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS,
   LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION,
   LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION,
+  LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
+  LifecycleMeasurementProviderExportSchema,
   LifecycleMeasurementReadoutAttestationSchema,
   lifecycleMeasurementCapability,
   lifecycleMeasurementScope,
@@ -228,6 +231,20 @@ export function lifecycleMeasurementPlanSha256(
   return canonicalSha256(plan);
 }
 
+/**
+ * Digest of the provider-side experiment reference a connection names. The
+ * reference is caller configuration and may be an address or an account number
+ * in a connection nobody has graded, so the domain binds and stores the digest
+ * rather than the value: it reaches durable records and log lines as this, and
+ * only the read that asks the provider for an aggregate holds the reference
+ * itself.
+ */
+export function lifecycleMeasurementExperimentSha256(
+  reference: string,
+): string {
+  return createHash("sha256").update(reference, "utf8").digest("hex");
+}
+
 /** Canonical digest of one aggregate provider snapshot. */
 export function lifecycleMeasurementSnapshotSha256(
   snapshot: LifecycleMeasurementSnapshot,
@@ -236,27 +253,17 @@ export function lifecycleMeasurementSnapshotSha256(
 }
 
 /**
- * The fields a normalized readout is digested over. It deliberately excludes
- * `resultSha256` — the digest cannot cover the declaration about itself — and
- * the citations that vouch for it.
+ * The fields a normalized readout is digested over: every field the snapshot
+ * declares except `resultSha256` — the digest cannot cover the declaration
+ * about itself — and the citations that vouch for it. The exclusion is a list
+ * of two rather than a whitelist on purpose: a field the snapshot carries is
+ * graded against the plan revision or the journey it names, so every one of
+ * them belongs inside the digest, and a whitelist would quietly leave the next
+ * field added outside the attestation.
  */
-export type LifecycleMeasurementReadout = Pick<
+export type LifecycleMeasurementReadout = Omit<
   LifecycleMeasurementSnapshot,
-  | "provider"
-  | "adapterRevision"
-  | "providerSnapshotId"
-  | "sourceSha256"
-  | "observedAt"
-  | "status"
-  | "assignmentMethod"
-  | "exposureWindowStart"
-  | "exposureWindowEnd"
-  | "conversionWindowEnd"
-  | "primaryMetricKey"
-  | "eligiblePopulationSha256"
-  | "assignedUnit"
-  | "arms"
-  | "result"
+  "resultSha256" | "sourceEvidenceIds"
 >;
 
 /**
@@ -270,25 +277,26 @@ export type LifecycleMeasurementReadout = Pick<
  * could cite a genuine export and submit numbers the export never contained.
  */
 export function lifecycleMeasurementReadoutSha256(
-  snapshot: LifecycleMeasurementReadout,
+  snapshot: LifecycleMeasurementSnapshot,
 ): string {
-  return canonicalSha256({
-    provider: snapshot.provider,
-    adapterRevision: snapshot.adapterRevision,
-    providerSnapshotId: snapshot.providerSnapshotId,
-    sourceSha256: snapshot.sourceSha256,
-    observedAt: snapshot.observedAt,
-    status: snapshot.status,
-    assignmentMethod: snapshot.assignmentMethod,
-    exposureWindowStart: snapshot.exposureWindowStart,
-    exposureWindowEnd: snapshot.exposureWindowEnd,
-    conversionWindowEnd: snapshot.conversionWindowEnd,
-    primaryMetricKey: snapshot.primaryMetricKey,
-    eligiblePopulationSha256: snapshot.eligiblePopulationSha256,
-    assignedUnit: snapshot.assignedUnit,
-    arms: snapshot.arms,
-    result: snapshot.result,
-  });
+  // The two names are bound only to be dropped from the projection, which the
+  // rule cannot read as a use.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { resultSha256, sourceEvidenceIds, ...readout } = snapshot;
+  return lifecycleMeasurementReadoutDigest(readout);
+}
+
+/**
+ * The same digest taken over a readout that has no citations or declaration
+ * yet, which is the shape a reader produces before the record that vouches for
+ * it exists: the caller that mints a readout computes its digest here, and the
+ * snapshot it eventually submits is digested by the function above over exactly
+ * these fields.
+ */
+export function lifecycleMeasurementReadoutDigest(
+  readout: LifecycleMeasurementReadout,
+): string {
+  return canonicalSha256(readout);
 }
 
 function armExposed(snapshot: LifecycleMeasurementSnapshot): {
@@ -410,6 +418,142 @@ function plannedLooks(plan: LifecycleMeasurementPlanDraft): number {
   return plan.stopRule.kind === "fixed_horizon"
     ? 1
     : plan.stopRule.plannedLooks;
+}
+
+/**
+ * The instant the plan's look at ordinal `n` opens: `n - 1` analysis intervals
+ * after the plan's declared origin, or the origin itself for a fixed horizon.
+ * `NaN` when the plan's timeline cannot be read at all.
+ */
+export function lifecycleMeasurementLookStartMs(
+  plan: LifecycleMeasurementPlanDraft,
+  lookIndex: number,
+): number {
+  if (!Number.isInteger(lookIndex) || lookIndex < 1) return Number.NaN;
+  const originMs = Date.parse(plan.firstExposureWindowStart);
+  if (!Number.isFinite(originMs)) return Number.NaN;
+  const intervalHours =
+    plan.stopRule.kind === "sequential"
+      ? plan.stopRule.analysisIntervalHours
+      : 0;
+  return originMs + (lookIndex - 1) * intervalHours * HOUR_MS;
+}
+
+/**
+ * The measurement period the plan precommitted for one of its looks: the look
+ * at ordinal `n` opens `n - 1` analysis intervals after the plan's declared
+ * origin and measures the plan's exposure window from there to the end of its
+ * conversion window.
+ *
+ * Defined once because two places depend on the same answer: the reader asks a
+ * provider for exactly this period, and the evaluator refuses a readout that
+ * measured any other one. A reader that derived its own schedule could ask for
+ * a period the plan never committed and still submit a shape the evaluator
+ * would accept, so the schedule is a property of the plan alone. `null` means
+ * the ordinal is not one this plan precommitted — either the plan runs out of
+ * looks first or its timeline cannot be read.
+ */
+export function lifecycleMeasurementLookWindow(
+  plan: LifecycleMeasurementPlanDraft,
+  lookIndex: number,
+): {
+  exposureWindowStart: string;
+  exposureWindowEnd: string;
+  conversionWindowEnd: string;
+} | null {
+  if (lookIndex > plannedLooks(plan)) return null;
+  const startMs = lifecycleMeasurementLookStartMs(plan, lookIndex);
+  if (!Number.isFinite(startMs)) return null;
+  const exposureEndMs = startMs + plan.exposureWindowHours * HOUR_MS;
+  const conversionEndMs = exposureEndMs + plan.conversionWindowHours * HOUR_MS;
+  return {
+    exposureWindowStart: new Date(startMs).toISOString(),
+    exposureWindowEnd: new Date(exposureEndMs).toISOString(),
+    conversionWindowEnd: new Date(conversionEndMs).toISOString(),
+  };
+}
+
+/**
+ * The metric keys one revision declares: the metric its primary reads and the
+ * metrics its guardrails watch. A plan's catalogue is the journey revision it
+ * measures; a result's catalogue is the plan revision that precommits it.
+ */
+export type LifecycleMeasurementMetricCatalogue = {
+  primaryMetricKey: string;
+  guardrailKeys: readonly string[];
+};
+
+/** The metric keys a journey revision declares for the plans that measure it. */
+export function lifecycleMeasurementJourneyMetricCatalogue(
+  journey: Pick<
+    LifecycleMeasurementJourneyState,
+    "metricKey" | "guardrailKeys"
+  >,
+): LifecycleMeasurementMetricCatalogue {
+  return {
+    primaryMetricKey: journey.metricKey,
+    guardrailKeys: journey.guardrailKeys,
+  };
+}
+
+/** The metric keys a plan revision precommits. */
+export function lifecycleMeasurementPlanMetricCatalogue(
+  plan: Pick<LifecycleMeasurementPlanDraft, "primaryMetric" | "guardrails">,
+): LifecycleMeasurementMetricCatalogue {
+  return {
+    primaryMetricKey: plan.primaryMetric.metricKey,
+    guardrailKeys: plan.guardrails.map((guardrail) => guardrail.metricKey),
+  };
+}
+
+/** The metric keys a provider readout names. */
+export function lifecycleMeasurementResultMetricCatalogue(
+  snapshot: Pick<LifecycleMeasurementSnapshot, "primaryMetricKey" | "result">,
+): LifecycleMeasurementMetricCatalogue {
+  return {
+    primaryMetricKey: snapshot.primaryMetricKey,
+    guardrailKeys: (snapshot.result?.guardrails ?? []).map(
+      (guardrail) => guardrail.metricKey,
+    ),
+  };
+}
+
+/** Metric keys a submission names that its catalogue does not declare. */
+export type LifecycleMeasurementUncataloguedMetrics = {
+  /** The submission's primary metric, when the catalogue declares a different one. */
+  primaryMetricKey: string | null;
+  /** Guardrail metrics the submission names that the catalogue does not declare. */
+  guardrailKeys: readonly string[];
+};
+
+/**
+ * Resolves a submission's metric identity against the catalogue that declares
+ * it. A metric key is a name a versioned revision declares rather than free
+ * text — a plan reads the metric its journey revision measures, and a result
+ * reports the metrics its plan revision precommits — so membership decides, and
+ * a key the catalogue does not declare is reported rather than admitted.
+ *
+ * The spelling of a key cannot make that decision: `customer_voice_followup`
+ * and `customer_alice_smith` are the same shape, so a lexical rule that refuses
+ * the handle also refuses the metric and makes a plausible
+ * `user_activation_rate` unmeasurable. What keeps a handle out is that no
+ * catalogue declares one, and that a catalogued key is already recorded in the
+ * revision declaring it instead of being new data.
+ */
+export function lifecycleMeasurementUncataloguedMetrics(
+  submission: LifecycleMeasurementMetricCatalogue,
+  catalogue: LifecycleMeasurementMetricCatalogue,
+): LifecycleMeasurementUncataloguedMetrics {
+  const declaredGuardrails = new Set(catalogue.guardrailKeys);
+  return {
+    primaryMetricKey:
+      submission.primaryMetricKey === catalogue.primaryMetricKey
+        ? null
+        : submission.primaryMetricKey,
+    guardrailKeys: submission.guardrailKeys.filter(
+      (key) => !declaredGuardrails.has(key),
+    ),
+  };
 }
 
 /**
@@ -548,7 +692,14 @@ export function evaluateLifecycleMeasurement(
       ),
     );
   }
-  if (snapshot.primaryMetricKey !== plan.primaryMetric.metricKey) {
+  // The readout's metric identity is resolved against the plan revision that
+  // precommits it, so a result naming a metric the plan does not declare is
+  // refused rather than admitted under a name nothing catalogues.
+  const resultMetrics = lifecycleMeasurementUncataloguedMetrics(
+    lifecycleMeasurementResultMetricCatalogue(snapshot),
+    lifecycleMeasurementPlanMetricCatalogue(plan),
+  );
+  if (resultMetrics.primaryMetricKey !== null) {
     issues.push(
       issue(
         "snapshot.primary_metric_mismatch",
@@ -598,7 +749,11 @@ export function evaluateLifecycleMeasurement(
     }
     // Metric identity is resolved against the journey revision's declared
     // measurement rather than accepted as free text.
-    if (plan.primaryMetric.metricKey !== journey.metricKey) {
+    const planMetrics = lifecycleMeasurementUncataloguedMetrics(
+      lifecycleMeasurementPlanMetricCatalogue(plan),
+      lifecycleMeasurementJourneyMetricCatalogue(journey),
+    );
+    if (planMetrics.primaryMetricKey !== null) {
       issues.push(
         issue(
           "metric.not_catalogued",
@@ -607,17 +762,14 @@ export function evaluateLifecycleMeasurement(
         ),
       );
     }
-    const declaredGuardrails = new Set(journey.guardrailKeys);
-    for (const guardrail of plan.guardrails) {
-      if (!declaredGuardrails.has(guardrail.metricKey)) {
-        issues.push(
-          issue(
-            "metric.guardrail_not_catalogued",
-            "plan.guardrails",
-            `Guardrail ${guardrail.metricKey} is not declared by the journey revision`,
-          ),
-        );
-      }
+    for (const metricKey of planMetrics.guardrailKeys) {
+      issues.push(
+        issue(
+          "metric.guardrail_not_catalogued",
+          "plan.guardrails",
+          `Guardrail ${metricKey} is not declared by the journey revision`,
+        ),
+      );
     }
     if (plan.conversionWindowHours !== journey.attributionWindowHours) {
       issues.push(
@@ -663,24 +815,28 @@ export function evaluateLifecycleMeasurement(
   const conversionWindowEndMs = Date.parse(snapshot.conversionWindowEnd);
   const observedAtMs = Date.parse(snapshot.observedAt);
 
-  // A prediction has to exist before the experiment it predicts. A plan
-  // revision declared after its own exposure window opened is post-hoc, so no
-  // verdict may be derived from it. The anchor is the window the plan itself
+  // A prediction has to exist strictly before the experiment it predicts. A
+  // plan revision declared at or after its own exposure window opened is
+  // post-hoc, so no verdict may be derived from it: the prediction and the
+  // exposure would start at the same instant, leaving no interval in which the
+  // forecast preceded the data. The anchor is the window the plan itself
   // declared, which is also the one the write path refuses a late plan against:
   // reading it from the snapshot instead would let an off-schedule submission
-  // move the instant the plan is judged against.
+  // move the instant the plan is judged against. No skew allowance is
+  // subtracted, because both instants come from the same database clock — the
+  // provider's drift is what the tolerance exists for, not the precommitment.
   const declaredAtMs = Date.parse(input.planDeclaredAt);
+  const firstExposureWindowStartMs = Date.parse(plan.firstExposureWindowStart);
   if (
     Number.isFinite(declaredAtMs) &&
-    declaredAtMs >
-      Date.parse(plan.firstExposureWindowStart) +
-        LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS
+    Number.isFinite(firstExposureWindowStartMs) &&
+    declaredAtMs >= firstExposureWindowStartMs
   ) {
     issues.push(
       issue(
         "plan.not_precommitted",
         "plan.revision",
-        "Plan revision was declared after its exposure window opened",
+        "Plan revision was declared at or after its exposure window opened",
       ),
     );
   }
@@ -1039,19 +1195,39 @@ export function evaluateLifecycleMeasurement(
   // export digest, and this snapshot's readout digest; the record has to be
   // authored by a service or an agent rather than an operator, its declared
   // content digest has to be the digest of the content it actually carries, and
-  // the provider has to attest that record's own digest — no later than the
-  // result it vouches for. `resultSha256` has to be the digest of the readout
-  // this snapshot carries, so a caller cannot name a digest some other readout
-  // has. Whether that attestation is fresh enough for the window it reports on
-  // is not this rule's business: the payload rules already require every
-  // provider observation vouching for the export to postdate the conversion
-  // window, and an attestation of the same readout cannot be older than the
-  // export it was normalized out of. Any of those failing is the same defect:
-  // the aggregate is a number no provider record vouches for, so no verdict can
-  // rest on it.
+  // the provider has to attest that record's own digest. `resultSha256` has to
+  // be the digest of the readout this snapshot carries, so a caller cannot name
+  // a digest some other readout has.
+  //
+  // An attestation is also a claim about a moment, so it has to fall in the
+  // window in which it could be a record of this readout: at or after the later
+  // of the conversion window closing and the provider computing the result —
+  // before either, the readout it names did not exist — and no later than the
+  // instant this snapshot was observed. Both the record's own observation and
+  // the provider observation that vouches for it have to fall in that window,
+  // because either one alone is what a reader would take as the evidence. Any
+  // of those failing is the same defect: the aggregate is a number no provider
+  // record vouches for, so no verdict can rest on it.
+  const computedAtMs =
+    snapshot.result === null
+      ? Number.NaN
+      : Date.parse(snapshot.result.computedAt);
+  const attestsReadoutAt = (observedAt: string): boolean => {
+    const ms = Date.parse(observedAt);
+    if (!Number.isFinite(ms)) return false;
+    if (!Number.isFinite(conversionWindowEndMs) || ms < conversionWindowEndMs) {
+      return false;
+    }
+    if (Number.isFinite(computedAtMs) && ms < computedAtMs) return false;
+    if (Number.isFinite(snapshotObservedAtMs) && ms > snapshotObservedAtMs) {
+      return false;
+    }
+    return true;
+  };
   const readoutSha256 = lifecycleMeasurementReadoutSha256(snapshot);
   const readoutAttestations = citedSources.flatMap((source) => {
     if (source.authorKind === "human") return [];
+    if (!attestsReadoutAt(source.observedAt)) return [];
     const attestation = LifecycleMeasurementReadoutAttestationSchema.safeParse(
       source.content,
     );
@@ -1068,7 +1244,7 @@ export function evaluateLifecycleMeasurement(
         (entry) =>
           entry.source === connection.provider &&
           entry.contentSha256 === source.contentSha256 &&
-          !observedAfterResult(entry.observedAt),
+          attestsReadoutAt(entry.observedAt),
       ),
     ];
   });
@@ -1081,6 +1257,66 @@ export function evaluateLifecycleMeasurement(
         "provider.result_unreconciled",
         "snapshot.resultSha256",
         "The normalized readout is not the readout a provider observation from the plan connection's provider attests",
+      ),
+    );
+  }
+
+  // The retained export is the only account of what the provider reported, so
+  // the numbers a verdict rests on have to be the numbers it carries. An export
+  // the snapshot cites under its own source digest must project into the
+  // readout's measured half exactly — the provider's snapshot identity, instant,
+  // status, arm counts, and result — and the period it records has to be the
+  // period the plan's windows fix. Otherwise the aggregate is a number no
+  // retained provider record states, and nothing could recompute the verdict
+  // from durable state.
+  const retainedExport = citedSources
+    .filter(
+      (source) =>
+        source.source === LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE &&
+        source.contentSha256 === snapshot.sourceSha256 &&
+        // A record that declares the cited digest without carrying a payload
+        // attests nothing: it cannot be the record the aggregate is read from,
+        // and a digest has no canonical form to compare.
+        source.content !== null &&
+        source.content !== undefined &&
+        canonicalSha256(source.content) === source.contentSha256,
+    )
+    .flatMap((source) => {
+      const parsed = LifecycleMeasurementProviderExportSchema.safeParse(
+        source.content,
+      );
+      return parsed.success ? [parsed.data] : [];
+    })
+    .find(
+      (value) =>
+        value.periodStart === snapshot.exposureWindowStart &&
+        value.periodEnd === snapshot.exposureWindowEnd &&
+        value.conversionWindowEnd === snapshot.conversionWindowEnd &&
+        value.aggregate.providerSnapshotId === snapshot.providerSnapshotId &&
+        value.aggregate.observedAt === snapshot.observedAt &&
+        value.aggregate.status === snapshot.status &&
+        canonicalSha256(value.aggregate.arms) ===
+          canonicalSha256(snapshot.arms) &&
+        canonicalSha256(value.aggregate.result) ===
+          canonicalSha256(snapshot.result),
+    );
+  if (!retainedExport) {
+    issues.push(
+      issue(
+        "provider.export_unreconciled",
+        "snapshot.sourceSha256",
+        "The cited provider export is not the payload the readout reports, so the aggregate cannot be recomputed from the record that carries it",
+      ),
+    );
+  } else if (retainedExport.experimentSha256 !== plan.experimentSha256) {
+    // A read is an answer about one experiment. A plan that precommitted one
+    // experiment and a provider read made for another are two different
+    // experiments, and nothing distinguishes their numbers afterwards.
+    issues.push(
+      issue(
+        "provider.experiment_mismatch",
+        "snapshot.sourceSha256",
+        "The provider export was read for an experiment the plan revision did not precommit",
       ),
     );
   }
@@ -1171,14 +1407,12 @@ export function evaluateLifecycleMeasurement(
     // adaptive selection the precommitted count exists to rule out. A
     // fixed-horizon plan has one look, at its own origin.
     Number.isFinite(exposureWindowStartMs) &&
-    Number.isFinite(Date.parse(plan.firstExposureWindowStart)) &&
-    exposureWindowStartMs !==
-      Date.parse(plan.firstExposureWindowStart) +
-        (lookIndex - 1) *
-          (plan.stopRule.kind === "sequential"
-            ? plan.stopRule.analysisIntervalHours
-            : 0) *
-          HOUR_MS
+    // The schedule is compared against the plan's own timeline, not against
+    // how many looks the plan precommitted: a readout past the last precommitted
+    // look is a spent plan (`readout.exhausted` below), and calling it
+    // off-schedule would report the wrong reason.
+    Number.isFinite(lifecycleMeasurementLookStartMs(plan, lookIndex)) &&
+    lifecycleMeasurementLookStartMs(plan, lookIndex) !== exposureWindowStartMs
   ) {
     issues.push(
       issue(
@@ -1416,22 +1650,19 @@ export function evaluateLifecycleMeasurement(
   // Guardrail grading is deterministic policy over the provider's per-arm
   // values; an ungradeable guardrail fails closed. A reported guardrail the
   // plan never declared is refused rather than ignored, so a provider cannot
-  // substitute a harmless metric for a planned one.
+  // substitute a harmless metric for a planned one. The admission path refuses
+  // such a result at the boundary before it is persisted, so this rule reports
+  // the same identity conflict to a caller that grades a readout directly.
   const breachedGuardrails: string[] = [];
   if (result !== null && issues.length === 0) {
-    const plannedGuardrails = new Set(
-      plan.guardrails.map((guardrail) => guardrail.metricKey),
-    );
-    for (const reported of result.guardrails) {
-      if (!plannedGuardrails.has(reported.metricKey)) {
-        issues.push(
-          issue(
-            "guardrail.unplanned",
-            "snapshot.result.guardrails",
-            `Provider result reports an unplanned guardrail ${reported.metricKey}`,
-          ),
-        );
-      }
+    for (const metricKey of resultMetrics.guardrailKeys) {
+      issues.push(
+        issue(
+          "guardrail.unplanned",
+          "snapshot.result.guardrails",
+          `Provider result reports an unplanned guardrail ${metricKey}`,
+        ),
+      );
     }
     for (const guardrail of plan.guardrails) {
       const reported = result.guardrails.find(

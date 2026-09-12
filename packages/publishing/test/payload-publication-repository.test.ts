@@ -4,7 +4,7 @@ import {
   PayloadContentDraftSchema,
   type PayloadPublicationActionRequest,
 } from "@lantern/contracts";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { PostgresPayloadPublicationRepository } from "../src/index.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
@@ -245,11 +245,24 @@ function snakeDraft() {
 function queryFake(
   respond: (source: string, values: readonly unknown[]) => unknown[],
 ): Sql {
-  const query = (async (strings: TemplateStringsArray, ...values: unknown[]) =>
-    respond(strings.join("?"), values)) as unknown as Sql;
-  query.json = ((value: unknown) => value) as Sql["json"];
-  query.unsafe = ((source: string) => source) as Sql["unsafe"];
-  query.begin = (async (callback: (transaction: Sql) => unknown) =>
-    callback(query)) as Sql["begin"];
-  return query;
+  const makeHandle = (): Sql => {
+    const handle = (async (
+      strings: TemplateStringsArray,
+      ...values: unknown[]
+    ) => respond(strings.join("?"), values)) as unknown as Sql;
+    handle.json = ((value: unknown) => value) as Sql["json"];
+    handle.unsafe = ((source: string) => source) as Sql["unsafe"];
+    return handle;
+  };
+  const pool = makeHandle();
+  pool.begin = (async (callback: (transaction: Sql) => unknown) => {
+    // A pool handle opens a new transaction with `begin`; the handle it hands
+    // the callback is a transaction in flight, which is what `savepoint`
+    // signals to the write path.
+    const transaction = makeHandle();
+    transaction.savepoint = (() =>
+      Promise.resolve()) as TransactionSql["savepoint"];
+    return callback(transaction);
+  }) as Sql["begin"];
+  return pool;
 }

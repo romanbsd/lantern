@@ -5,18 +5,30 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   LIFECYCLE_MEASUREMENT_ADAPTER_REVISION,
   LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION,
+  LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
   LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND,
+  LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
   LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION,
+  LifecycleJourneyDraftSchema,
+  LifecycleMeasurementExperimentReferenceSchema,
   lifecycleMeasurementAdapterRevision,
   lifecycleMeasurementCapability,
+  lifecycleMeasurementCollectionCapability,
   lifecycleMeasurementScope,
+  type LifecycleMeasurementProviderAggregate,
   type LifecycleMeasurementSnapshot,
 } from "@lantern/contracts";
-import type { Evidence } from "@lantern/company-model";
+import type { Evidence, Run } from "@lantern/company-model";
+import { createLifecycleMeasurementCollectionHandler } from "@lantern/agent-runtime";
+import type { LifecycleMeasurementResultsRequest } from "@lantern/adapters";
 import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
+  LifecycleMeasurementJourneyNotFoundError,
+  LifecycleMeasurementJourneySupersededError,
+  LifecycleMeasurementMetricNotCataloguedError,
   LifecycleMeasurementPlanNotFoundError,
+  LifecycleMeasurementPlanConflictError,
   LifecycleMeasurementPlanPostHocError,
   LifecycleMeasurementPlanVersionError,
   LifecycleMeasurementRequestConflictError,
@@ -30,9 +42,15 @@ import {
   PostgresLifecycleDeliveryStore,
   PostgresLifecycleMeasurementStore,
   canonicalSha256,
+  ingestLifecycleMeasurementResult,
+  loadPlanRevisionWithSql,
 } from "@lantern/db";
 import { createAuditRecorder, createLogger } from "@lantern/observability";
-import { lifecycleMeasurementReadoutSha256 } from "@lantern/core";
+import {
+  lifecycleMeasurementExperimentSha256,
+  lifecycleMeasurementLookWindow,
+  lifecycleMeasurementReadoutSha256,
+} from "@lantern/core";
 import { OperatorCommandService } from "../src/operator-command-service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -166,6 +184,26 @@ if (!databaseUrl) {
   }
 
   /**
+   * The defect a case puts on the provider record its readout cites: who the
+   * vouching observation is attributed to, and when it was taken. A record
+   * whose payload the readout cites cannot be produced any other way, because
+   * the citation digest is the payload's.
+   */
+  type CitedRecordDefect = {
+    provenanceKind?: "tool" | "human";
+    provenanceSource?: string;
+    provenanceObservedAt?: string;
+  };
+
+  /**
+   * A fixture readout as this file builds it: the snapshot a test submits, with
+   * the patch keys a case adds on top. Named rather than inferred because the
+   * helpers that build and project it are mutually recursive.
+   */
+  type LifecycleMeasurementFixture = LifecycleMeasurementSnapshot &
+    Record<string, unknown>;
+
+  /**
    * Windows for a plan whose exposure and conversion windows are one day each.
    * A measured period runs from `periodStartMs` to the conversion window that
    * closes a day after the exposure window ends. `observedAtMs` is separate
@@ -219,11 +257,38 @@ if (!databaseUrl) {
     };
   }
 
+  /**
+   * The payload the provider's own record of this period carries: the readout's
+   * measured half, the period the plan's windows fix, and the experiment the
+   * connection names. The evaluator recomputes the verdict from this record, so
+   * the readout cites it under its canonical digest — the fixture writes the
+   * record and the readout from one projection, which is what makes the two a
+   * statement about one provider read rather than two.
+   */
+  function providerExportPayload(
+    value: LifecycleMeasurementFixture,
+    plan: ReturnType<typeof planDraft>,
+  ) {
+    return {
+      experimentSha256: plan.experimentSha256,
+      periodStart: value.exposureWindowStart,
+      periodEnd: value.exposureWindowEnd,
+      conversionWindowEnd: value.conversionWindowEnd,
+      aggregate: {
+        providerSnapshotId: value.providerSnapshotId,
+        observedAt: value.observedAt,
+        status: value.status,
+        arms: value.arms,
+        result: value.result,
+      },
+    };
+  }
+
   function snapshot(
     plan: ReturnType<typeof planDraft>,
     applicationId: string,
     overrides: Record<string, unknown> = {},
-  ) {
+  ): LifecycleMeasurementFixture {
     const { computedAt, ...windows } = plannedWindows(plan);
     const { result: resultOverrides, ...rest } = overrides;
     const readout = {
@@ -232,7 +297,6 @@ if (!databaseUrl) {
         providerFor(plan.planKey),
       ),
       providerSnapshotId: randomBytes(32).toString("hex"),
-      sourceSha256: sourceDigest(applicationId),
       status: "complete",
       planKey: plan.planKey,
       planRevision: plan.revision,
@@ -275,29 +339,48 @@ if (!databaseUrl) {
         stopRuleSatisfied: true,
         ...((resultOverrides as Record<string, unknown> | undefined) ?? {}),
       },
-      // The records that vouch for the readout: the provider observation the
-      // plan's population digest rests on, and the readout attestation the
-      // ingest helper appends.
+      // The provider observation the plan's population digest rests on, and the
+      // two records the ingest helper appends: the export whose payload the
+      // readout is normalized from, and the attestation binding it.
       sourceEvidenceIds: [sourceEvidence(applicationId, plan.planKey)],
       ...windows,
       ...rest,
     };
+    // The readout cites the export under the export's own canonical digest, and
+    // the payload does not carry that digest, so the citation is resolved from
+    // the payload rather than declared beside it. A test that declares a digest
+    // of its own is submitting a readout no retained export carries.
+    const declaredSourceSha256 = (rest as Record<string, unknown>).sourceSha256;
+    const sourceSha256 =
+      typeof declaredSourceSha256 === "string"
+        ? declaredSourceSha256
+        : canonicalSha256(
+            providerExportPayload(
+              readout as unknown as LifecycleMeasurementFixture,
+              plan,
+            ),
+          );
+    const cited = { ...readout, sourceSha256 };
     // The digest the readout attestation has to bind, computed from the readout
     // this request actually carries; a test that declares a digest of its own is
     // submitting a readout that digest does not cover.
     const declared = (rest as Record<string, unknown>).resultSha256;
     return {
-      ...readout,
+      ...cited,
       resultSha256:
         typeof declared === "string"
           ? declared
           : lifecycleMeasurementReadoutSha256({
-              ...readout,
+              ...cited,
+              // The digest is stripped from its own projection, so the
+              // placeholder stands for the declaration being computed.
+              resultSha256: "0".repeat(64),
               status: readout.status as LifecycleMeasurementSnapshot["status"],
               assignmentMethod:
                 readout.assignmentMethod as LifecycleMeasurementSnapshot["assignmentMethod"],
               assignedUnit:
                 readout.assignedUnit as LifecycleMeasurementSnapshot["assignedUnit"],
+              arms: readout.arms as LifecycleMeasurementSnapshot["arms"],
               result: readout.result as LifecycleMeasurementSnapshot["result"],
             }),
     };
@@ -331,12 +414,23 @@ if (!databaseUrl) {
     options: {
       key?: string;
       snapshotPatches?: Record<string, unknown>;
+      citedRecord?: CitedRecordDefect;
     } = {},
   ) {
     const request = snapshotRequest(applicationId, plan, options);
     const { snapshot: value } = request;
-    // The provider attests the readout it normalized: the admission path refuses
-    // a result whose numbers no provider record vouches for.
+    // The provider's own record of the period and the attestation that binds
+    // the readout to it: the admission path refuses numbers no provider record
+    // vouches for, so a request is only admissible with both cited. A case that
+    // is about the vouching record's own defect writes it here, because the
+    // readout cites the record under the digest of the record's payload and so
+    // cannot be handed a record carrying that digest by any other route.
+    const exported = await recordProviderExport(
+      applicationId,
+      plan,
+      value,
+      options.citedRecord,
+    );
     const attestation = await recordReadoutAttestation(
       applicationId,
       value,
@@ -346,7 +440,7 @@ if (!databaseUrl) {
       ...request,
       snapshot: {
         ...value,
-        sourceEvidenceIds: [...value.sourceEvidenceIds, attestation],
+        sourceEvidenceIds: [...value.sourceEvidenceIds, exported, attestation],
       },
     };
   }
@@ -368,7 +462,22 @@ if (!databaseUrl) {
     overrides: Record<string, unknown> = {},
     options: { declaredAtMs?: number } = {},
   ): Promise<ReturnType<typeof planDraft>> {
-    const plan = planDraft(connectionId, overrides);
+    const [connection] = await sql<{ account_identity: string }[]>`
+      SELECT account_identity FROM integration_connections
+      WHERE application_id = ${applicationId} AND id = ${connectionId}
+    `;
+    // The recording service, not the caller, resolves the experiment a plan
+    // predicts about: the digest of the identity the connection names. A seeded
+    // revision has to carry it for the same reason a recorded one does — the
+    // readout admission reads the stored plan back under the draft it wrote.
+    const plan = planDraft(connectionId, {
+      ...overrides,
+      experimentSha256: lifecycleMeasurementExperimentSha256(
+        LifecycleMeasurementExperimentReferenceSchema.parse(
+          connection?.account_identity,
+        ),
+      ),
+    });
     await sql`
       INSERT INTO lifecycle_measurement_plans (
         application_id, id, connection_id, plan_key, revision, journey_key,
@@ -422,6 +531,8 @@ if (!databaseUrl) {
     "provenance-plan",
     "stale-plan-schema",
     "stale-snapshot-schema",
+    "stale-prior-look",
+    "catalogue-plan",
   ] as const;
 
   /**
@@ -458,7 +569,11 @@ if (!databaseUrl) {
         capabilities: [lifecycleMeasurementCapability],
         secretRef: "STATSIG_CREDENTIAL",
         grantedScopes: [lifecycleMeasurementScope],
-        accountIdentity: "acct-1",
+        // The identity the provider is asked about and the export retains. The
+        // shape is graded before the read: an address, a telephone number, an
+        // account number, and a subject handle are refused here rather than
+        // sent and stored.
+        accountIdentity: "experiment/onboarding-holdout",
         manifestRevision: lifecycleMeasurementAdapterRevision(
           providerFor(planKey),
         ),
@@ -514,6 +629,59 @@ if (!databaseUrl) {
   }
 
   /**
+   * The provider export one readout is normalized from, recorded by a service
+   * and attested in its provenance by the connection's provider at the instant
+   * the readout reports. Its payload is the projection of the readout, so a
+   * verdict can be recomputed from the durable record that carries it, and the
+   * readout cites it under the digest of that payload.
+   */
+  async function recordProviderExport(
+    applicationId: string,
+    plan: ReturnType<typeof planDraft>,
+    value: LifecycleMeasurementFixture,
+    defect: CitedRecordDefect = {},
+  ): Promise<string> {
+    const content = providerExportPayload(value, plan);
+    // The instant the readout reports, which the provider observation shares:
+    // an export observed after the result it carries is refused. The record's
+    // own timestamp stays the readout's instant; a case that is about a stale
+    // export moves the provider observation instead, which is the instant that
+    // vouches for the numbers.
+    const observedAt = value.observedAt;
+    return (
+      await evidence.record({
+        id: randomUUID(),
+        type: "evidence",
+        schemaVersion: "1.0.0",
+        companyId,
+        applicationId,
+        createdAt: observedAt,
+        createdBy: { kind: "service", id: "statsig-adapter" },
+        traceId: randomUUID(),
+        causationId: null,
+        correlationId: null,
+        provenance: [
+          {
+            kind: defect.provenanceKind ?? "tool",
+            source: defect.provenanceSource ?? providerFor(value.planKey),
+            observedAt: defect.provenanceObservedAt ?? observedAt,
+            contentSha256: canonicalSha256(content),
+            revision: null,
+          },
+        ],
+        source: LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
+        observedAt,
+        content,
+        contentSha256: canonicalSha256(content),
+        confidence: 1,
+        sensitivity: "internal",
+        artifactId: null,
+        expiresAt: null,
+      })
+    ).id;
+  }
+
+  /**
    * The provider-authored attestation of one normalized readout, recorded by a
    * service and attested in its own provenance by the connection's provider at
    * the instant the readout was observed. The evaluator refuses a result whose
@@ -522,7 +690,7 @@ if (!databaseUrl) {
    */
   async function recordReadoutAttestation(
     applicationId: string,
-    value: ReturnType<typeof snapshot>,
+    value: LifecycleMeasurementFixture,
     connectionId: string,
   ): Promise<string> {
     const id = randomUUID();
@@ -690,6 +858,10 @@ if (!databaseUrl) {
       selectionPolicySha256?: string;
       /** The journey's attribution window, which a plan's conversion window must match. */
       attributionWindowHours?: number;
+      /** The metric the journey declares, which a plan's primary metric must be. */
+      metricKey?: string;
+      /** The guardrails the journey declares, which a plan's guardrails draw on. */
+      guardrailKeys?: readonly string[];
     } = {},
   ): Promise<void> {
     const revision = options.revision ?? 1;
@@ -706,6 +878,12 @@ if (!databaseUrl) {
         ...(options.attributionWindowHours === undefined
           ? {}
           : { attributionWindowHours: options.attributionWindowHours }),
+        ...(options.metricKey === undefined
+          ? {}
+          : { metricKey: options.metricKey }),
+        ...(options.guardrailKeys === undefined
+          ? {}
+          : { guardrailKeys: [...options.guardrailKeys] }),
       },
     };
     await new PostgresLifecycleDeliveryStore(sql).recordRevision({
@@ -721,6 +899,28 @@ if (!databaseUrl) {
       requestSha256: canonicalSha256(draft),
       createdBy: operator.id,
     });
+  }
+
+  /**
+   * The citation rows a snapshot of one plan cites, read back from the
+   * evidence store rather than from memory, so a replay that wrote a second
+   * copy is visible.
+   */
+  async function citedEvidence(applicationId: string, planKey: string) {
+    return await sql<{ id: string; source: string; content_sha256: string }[]>`
+      SELECT evidence.id, evidence.source, evidence.content_sha256
+        FROM lifecycle_measurement_snapshots snapshot
+        JOIN evidence_records evidence
+          ON evidence.application_id = snapshot.application_id
+         AND evidence.id::text IN (
+               SELECT jsonb_array_elements_text(
+                 snapshot.snapshot->'sourceEvidenceIds'
+               )
+             )
+       WHERE snapshot.application_id = ${applicationId}
+         AND snapshot.plan_key = ${planKey}
+       ORDER BY evidence.source, evidence.content_sha256
+    `;
   }
 
   async function snapshotRows(applicationId: string, planKey: string) {
@@ -745,19 +945,77 @@ if (!databaseUrl) {
   ];
 
   /**
+   * What a record's exemptions are drawn from: the application that owns it,
+   * and the journey revision it is graded against when it declares one. Both
+   * are properties of the record, so a value is exempt only where that record's
+   * own configuration declares it.
+   */
+  type RecipientDataScope = {
+    applicationId: string;
+    journeyRevision?: number;
+  };
+
+  /**
    * The adapter revisions this suite's own connections are pinned to, by exact
    * value, read from the connection manifests the production store wrote. A
    * pinned revision is provider-scoped and carries an `@`
    * (`statsig-onboarding-holdout@2026.09.12`), so an exemption by shape would
    * also excuse the mailbox-shaped string this test exists to catch: a value is
-   * exempt only when a connection actually declares it, and anything else
-   * carrying `@` is classified as text.
+   * exempt only when a connection of the record's own application declares it,
+   * and anything else carrying `@` is classified as text.
    */
-  async function knownAdapterRevisions(): Promise<ReadonlySet<string>> {
+  async function knownAdapterRevisions(
+    scope: RecipientDataScope,
+  ): Promise<ReadonlySet<string>> {
     const rows = await sql<{ manifest_revision: string }[]>`
       SELECT DISTINCT manifest_revision FROM integration_connections
+       WHERE application_id = ${scope.applicationId}
     `;
     return new Set(rows.map((row) => row.manifest_revision));
+  }
+
+  /**
+   * The metric keys the recorded journey revisions declare. A journey revision
+   * is the system of record for the metrics its plans measure, so a key it
+   * declares is product configuration rather than caller text: a metric key in
+   * a measurement record that equals one is a copy of that declaration, and no
+   * shape could tell the copy from a handle — `customer_voice_followup` and
+   * `customer_alice_smith` are written the same way. Whether a journey revision
+   * may declare a handle-shaped metric is the delivery contract's question, not
+   * this canary's: what is asserted here is that measurement records carry only
+   * keys a revision declares.
+   */
+  async function knownMetricKeys(
+    scope: RecipientDataScope,
+  ): Promise<ReadonlySet<string>> {
+    // Scoped to the application the record belongs to, and to the journey
+    // revision it is graded against when it declares one: an exemption drawn
+    // from every revision of every application would excuse a handle here
+    // because some unrelated journey elsewhere happens to declare it, which is
+    // the opposite of what a catalogue is. A revision is the system of record
+    // for its own metrics, so only its declarations can vouch for a key in a
+    // record measured against it.
+    const rows =
+      scope.journeyRevision === undefined
+        ? await sql<{ journey: unknown }[]>`
+            SELECT journey FROM lifecycle_journey_revisions
+             WHERE application_id = ${scope.applicationId}
+          `
+        : await sql<{ journey: unknown }[]>`
+            SELECT journey FROM lifecycle_journey_revisions
+             WHERE application_id = ${scope.applicationId}
+               AND revision = ${scope.journeyRevision}
+          `;
+    const keys = new Set<string>();
+    for (const row of rows) {
+      const draft = LifecycleJourneyDraftSchema.safeParse(row.journey);
+      if (!draft.success) continue;
+      keys.add(draft.data.measurement.metricKey);
+      for (const key of draft.data.measurement.guardrailKeys) {
+        keys.add(key);
+      }
+    }
+    return keys;
   }
 
   /**
@@ -768,6 +1026,9 @@ if (!databaseUrl) {
    * added whose text is one.
    */
   const ADAPTER_REVISION_KEYS = ["adapterRevision", "manifestRevision"];
+
+  /** The fields a metric key is written in, and nowhere else. */
+  const METRIC_KEY_FIELDS = ["metricKey", "primaryMetricKey"];
 
   /**
    * A raised-message frame: an `at` line that ends in a code location,
@@ -783,20 +1044,21 @@ if (!databaseUrl) {
   /**
    * Classifies a recorded string as recipient data, or `null` when it is not.
    * The classifier is deliberately narrow so it cannot fail on a legitimate
-   * aggregate: digests, UUIDs, and a pinned adapter revision in the field that
-   * declares one are excluded before anything else, and only strings that are
-   * unambiguously a mailbox, a dialable number, or a subject handle are
-   * reported.
+   * aggregate: digests, UUIDs, a pinned adapter revision in the field that
+   * declares one, and a metric key the journey revision declares are excluded
+   * before anything else, and only strings that are unambiguously a mailbox, a
+   * dialable number, or a subject handle are reported.
    */
   function recipientShape(
     value: string,
     path: readonly string[],
-    knownRevisions: ReadonlySet<string>,
+    known: { revisions: ReadonlySet<string>; metrics: ReadonlySet<string> },
   ): string | null {
-    if (
-      knownRevisions.has(value) &&
-      ADAPTER_REVISION_KEYS.includes(path[path.length - 1] ?? "")
-    ) {
+    const field = path[path.length - 1] ?? "";
+    if (known.revisions.has(value) && ADAPTER_REVISION_KEYS.includes(field)) {
+      return null;
+    }
+    if (known.metrics.has(value) && METRIC_KEY_FIELDS.includes(field)) {
       return null;
     }
     if (AGGREGATE_IDENTIFIER_SHAPES.some((shape) => shape.test(value))) {
@@ -822,8 +1084,13 @@ if (!databaseUrl) {
     if (/^v?\d{1,4}(?:[.-]\d{1,4}){2,3}$/.test(text) && digits.length >= 10) {
       return "a dialable number";
     }
+    // The same namespace list the contract refuses, and for the same reason:
+    // the canary is what reports a record that reached storage through a path
+    // that did not apply the contract, so it cannot be the narrower list. It
+    // matches a prefix rather than the whole value, because the handle may
+    // carry several tokens — `customer_alice_smith`, `member-alice-smith`.
     if (
-      /^(?:user|usr|acct|account|device|subscriber|profile|recipient|customer|contact)[:_.-][0-9a-z]/i.test(
+      /^(?:user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[:_.-][0-9a-z]/i.test(
         text,
       )
     ) {
@@ -864,8 +1131,12 @@ if (!databaseUrl) {
   async function assertNoRecipientData(
     record: unknown,
     label: string,
+    scope: RecipientDataScope,
   ): Promise<void> {
-    const knownRevisions = await knownAdapterRevisions();
+    const known = {
+      revisions: await knownAdapterRevisions(scope),
+      metrics: await knownMetricKeys(scope),
+    };
     const { keys, values } = collectRecordedStrings(record);
     for (const forbidden of [
       "email",
@@ -888,7 +1159,7 @@ if (!databaseUrl) {
     }
     for (const { path, value } of values) {
       expect(
-        recipientShape(value, path, knownRevisions),
+        recipientShape(value, path, known),
         `${label} carries ${value}`,
       ).toBeNull();
     }
@@ -908,13 +1179,22 @@ if (!databaseUrl) {
     if (!pinnedRevision) {
       throw new Error("the classifier connection was not pinned to a revision");
     }
-    const known = await knownAdapterRevisions();
+    // A metric whose words open with a subject namespace, declared by this
+    // suite's own journey revision: the catalogue is what makes it a metric.
+    const declaredMetricKey = "customer_voice_followup";
+    await seedJourneyRevision(applicationId, connectionId, {
+      metricKey: declaredMetricKey,
+    });
+    const known = {
+      revisions: await knownAdapterRevisions({ applicationId }),
+      metrics: await knownMetricKeys({ applicationId, journeyRevision: 1 }),
+    };
     const canary = "alice.smith@example.com";
 
     // A pinned revision is exempt by exact value in the field that declares it,
     // and nowhere else: the same literal with a mailbox where the provider
     // belongs is a mailbox, and so is the pinned revision in another field.
-    expect(known.has(pinnedRevision)).toBe(true);
+    expect(known.revisions.has(pinnedRevision)).toBe(true);
     expect(
       recipientShape(pinnedRevision, ["snapshot", "adapterRevision"], known),
     ).toBeNull();
@@ -928,6 +1208,35 @@ if (!databaseUrl) {
     expect(
       recipientShape(pinnedRevision, ["snapshot", "calculationVersion"], known),
     ).toBe("a mailbox");
+
+    // A declared metric key is exempt by exact value in a metric key field, and
+    // nowhere else: a handle no journey revision declares is a handle, and a
+    // catalogued key written in another field is not exempt.
+    expect(known.metrics.has(declaredMetricKey)).toBe(true);
+    expect(
+      recipientShape(
+        declaredMetricKey,
+        ["plan", "primaryMetric", "metricKey"],
+        known,
+      ),
+    ).toBeNull();
+    expect(
+      recipientShape(
+        declaredMetricKey,
+        ["snapshot", "primaryMetricKey"],
+        known,
+      ),
+    ).toBeNull();
+    expect(recipientShape(declaredMetricKey, ["plan", "planKey"], known)).toBe(
+      "a subject handle",
+    );
+    expect(
+      recipientShape(
+        "customer_alice_smith",
+        ["plan", "primaryMetric", "metricKey"],
+        known,
+      ),
+    ).toBe("a subject handle");
 
     // A frame is an `at` line that carries a code location. An indented line
     // that names none is recorded text, so stripping it would erase the
@@ -1032,7 +1341,10 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND id = ${result.evidenceId}
     `;
     expect(rows).toHaveLength(1);
-    await assertNoRecipientData(rows[0]?.content, "evidence content");
+    await assertNoRecipientData(rows[0]?.content, "evidence content", {
+      applicationId,
+      journeyRevision: plan.journeyRevision,
+    });
   });
 
   it("keeps recipient-shaped data out of evidence, audit metadata, and memory", async () => {
@@ -1086,7 +1398,9 @@ if (!databaseUrl) {
       "lifecycle.measurement_result_recorded",
     ]);
     for (const row of auditRows) {
-      await assertNoRecipientData(row.metadata, `audit ${row.event_type}`);
+      await assertNoRecipientData(row.metadata, `audit ${row.event_type}`, {
+        applicationId,
+      });
     }
     // The key identifies the recording for support as a digest; the raw text
     // never lands in a durable operational record.
@@ -1099,7 +1413,10 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND id = ${result.evidenceId}
     `;
     expect(evidenceRows).toHaveLength(1);
-    await assertNoRecipientData(evidenceRows[0]?.content, "evidence content");
+    await assertNoRecipientData(evidenceRows[0]?.content, "evidence content", {
+      applicationId,
+      journeyRevision: plan.journeyRevision,
+    });
 
     // Mnemon is derived memory; a measurement aggregate is evidence for the
     // experiment decision service, so nothing links it into memory and no
@@ -1142,7 +1459,9 @@ if (!databaseUrl) {
     expect(failureLine).toContain("lifecycle.measurement_result_recorded");
     expect(failureLine).not.toContain(requestKey);
     for (const line of [...capturedLogLines, ...failureLogs]) {
-      await assertNoRecipientData(JSON.parse(line), "log line");
+      await assertNoRecipientData(JSON.parse(line), "log line", {
+        applicationId,
+      });
     }
   });
 
@@ -1178,6 +1497,10 @@ if (!databaseUrl) {
       { journeyKey: canary },
       { eligiblePopulationSha256: canary },
       { firstExposureWindowStart: canary },
+      // A metric key is the one identity a catalogue resolves, so a canary here
+      // is refused by the journey revision's declaration rather than by the
+      // field's own contract.
+      { primaryMetric: { metricKey: canary, direction: "increase" } },
     ];
     const snapshotPatches = (canary: string): Record<string, unknown>[] => [
       { provider: canary },
@@ -1276,6 +1599,207 @@ if (!databaseUrl) {
     expect(snapshots[0]?.count).toBe("0");
   });
 
+  it("resolves metric identity against the catalogue rather than the shape of a name", async () => {
+    const applicationId = applications.main;
+    const planKey = "catalogue-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    // A metric and a guardrail whose words open with a subject namespace, which
+    // is also how a handle is written: the journey revision declares them, so
+    // they are a catalogued measurement rather than a guess about the spelling.
+    const metricKey = "customer_voice_followup";
+    const guardrailKey = "member_retention_rate";
+    await seedJourneyRevision(applicationId, connectionId, {
+      metricKey,
+      guardrailKeys: [guardrailKey],
+    });
+
+    // Revision 1 is recorded through the production command, which is where the
+    // catalogue is resolved. Its window opens in the future, because a plan
+    // declared after its own window opened is refused rather than recorded.
+    const recorded = await commands.recordLifecycleMeasurementPlan(
+      applicationId,
+      {
+        idempotencyKey: `lifecycle-catalogue-plan-${randomUUID()}`,
+        plan: planDraft(connectionId, {
+          planKey,
+          firstExposureWindowStart: new Date(
+            Date.now() + 24 * HOUR_MS,
+          ).toISOString(),
+          primaryMetric: { metricKey, direction: "increase" },
+          guardrails: [
+            {
+              metricKey: guardrailKey,
+              direction: "decrease",
+              maxDegradationPercent: 10,
+            },
+          ],
+        }),
+      },
+      operator.id,
+    );
+    expect(recorded.replayed).toBe(false);
+
+    // A key no journey revision declares is refused at the mutation boundary:
+    // its spelling is the shape a handle arrives in, and only the catalogue can
+    // tell a metric from a handle.
+    const uncatalogued = "customer_alice_smith";
+    await expect(
+      commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        {
+          idempotencyKey: `lifecycle-uncatalogued-plan-${randomUUID()}`,
+          plan: planDraft(connectionId, {
+            planKey: "uncatalogued-plan",
+            firstExposureWindowStart: new Date(
+              Date.now() + 24 * HOUR_MS,
+            ).toISOString(),
+            primaryMetric: { metricKey: uncatalogued, direction: "increase" },
+          }),
+        },
+        operator.id,
+      ),
+    ).rejects.toThrow(LifecycleMeasurementMetricNotCataloguedError);
+
+    // Revision 2 is the design that preceded the measured period, so it is
+    // seeded as committed; the readout that measures it is admitted against the
+    // catalogue the plan declares and reaches a verdict with those keys.
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+      revision: 2,
+      primaryMetric: { metricKey, direction: "increase" },
+      guardrails: [
+        {
+          metricKey: guardrailKey,
+          direction: "decrease",
+          maxDegradationPercent: 10,
+        },
+      ],
+    });
+    const admitted = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      await ingestRequest(applicationId, plan, {
+        snapshotPatches: {
+          result: {
+            guardrails: [
+              {
+                metricKey: guardrailKey,
+                treatmentValue: 0.2,
+                holdoutValue: 0.2,
+              },
+            ],
+          },
+        },
+      }),
+      operator.id,
+    );
+    expect(admitted.decision.decision).toBe("candidate_win");
+
+    // A result naming a primary metric or a guardrail the plan does not
+    // precommit is refused before anything is written: the name would otherwise
+    // become part of immutable evidence with nothing vouching for it.
+    for (const patches of [
+      { primaryMetricKey: uncatalogued },
+      {
+        result: {
+          guardrails: [
+            { metricKey: uncatalogued, treatmentValue: 0.2, holdoutValue: 0.2 },
+          ],
+        },
+      },
+    ]) {
+      await expect(
+        commands.ingestLifecycleMeasurementResult(
+          applicationId,
+          snapshotRequest(applicationId, plan, {
+            snapshotPatches: patches,
+          }),
+          operator.id,
+        ),
+      ).rejects.toThrow(LifecycleMeasurementMetricNotCataloguedError);
+    }
+
+    const counts = await sql<{ plans: number; snapshots: number }[]>`
+      SELECT (
+               SELECT count(*)::int FROM lifecycle_measurement_plans
+                WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+             ) AS plans,
+             (
+               SELECT count(*)::int FROM lifecycle_measurement_snapshots
+                WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+             ) AS snapshots
+    `;
+    expect(counts[0]?.plans).toBe(2);
+    expect(counts[0]?.snapshots).toBe(1);
+
+    // The catalogue key is what the records carry, the uncatalogued name is
+    // nowhere durable, and what was written is free of recipient data even
+    // though the key it holds is shaped like a handle.
+    const records = await sql<{ record: unknown }[]>`
+      SELECT plan AS record FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+      UNION ALL
+      SELECT snapshot AS record FROM lifecycle_measurement_snapshots
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+      UNION ALL
+      SELECT content AS record FROM evidence_records
+       WHERE application_id = ${applicationId}
+    `;
+    const serialized = JSON.stringify(records);
+    expect(serialized).toContain(metricKey);
+    expect(serialized).not.toContain(uncatalogued);
+    for (const row of records) {
+      await assertNoRecipientData(row.record, "measurement record", {
+        applicationId,
+      });
+    }
+  });
+
+  it("refuses a plan whose journey revision the delivery port does not own", async () => {
+    const applicationId = applications.main;
+    const planKey = "journey-gate-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    const plan = () =>
+      planDraft(connectionId, {
+        planKey,
+        firstExposureWindowStart: new Date(
+          Date.now() + 24 * HOUR_MS,
+        ).toISOString(),
+      });
+    const request = (key: string) => ({
+      idempotencyKey: key,
+      plan: plan(),
+    });
+
+    // A plan's metric identity is resolved against the journey revision it
+    // measures, so a plan naming a revision nobody recorded cannot be resolved.
+    await expect(
+      commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        request(`lifecycle-unrecorded-journey-${randomUUID()}`),
+        operator.id,
+      ),
+    ).rejects.toThrow(LifecycleMeasurementJourneyNotFoundError);
+
+    await seedJourneyRevision(applicationId, connectionId);
+    await seedJourneyRevision(applicationId, connectionId, { revision: 2 });
+    // A readout is graded against the revision the delivery port currently
+    // owns, so a plan measuring the superseded one is refused rather than
+    // committed as a prediction that can never be graded.
+    await expect(
+      commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        request(`lifecycle-superseded-journey-${randomUUID()}`),
+        operator.id,
+      ),
+    ).rejects.toThrow(LifecycleMeasurementJourneySupersededError);
+
+    const plans = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    expect(plans[0]?.count).toBe("0");
+  });
+
   it("binds the snapshot provider column to the contract's provider key", async () => {
     const applicationId = applications.main;
     const planKey = "provider-column-plan";
@@ -1301,7 +1825,10 @@ if (!databaseUrl) {
     // The column is the contract's `IntegrationProviderSchema`: a one-character
     // key and one at the 120-character maximum are both storable, so a
     // capability-scoped connection whose provider passes contracts is never
-    // refused by the database as an unhandled failure.
+    // refused by the database as an unhandled failure. The document carries the
+    // identities its columns do, because the table also refuses a row whose
+    // document disagrees with them.
+    const observedAt = new Date();
     const insertProvider = (provider: string) => sql`
       INSERT INTO lifecycle_measurement_snapshots (
         application_id, id, plan_id, plan_key, plan_revision, journey_key,
@@ -1313,8 +1840,16 @@ if (!databaseUrl) {
         ${plan.revision}, ${plan.journeyKey}, ${plan.journeyRevision},
         ${connectionId}, ${provider}, ${randomBytes(32).toString("hex")},
         ${sourceDigest(applicationId)}, ${canonicalSha256({ provider })},
-        ${new Date().toISOString()}, 'complete', 'inconclusive',
-        ${sql.json({})}, ${sql.json({})},
+        ${observedAt}, 'complete', 'inconclusive',
+        ${sql.json({})},
+        ${sql.json({
+          provider,
+          planKey,
+          planRevision: plan.revision,
+          journeyKey: plan.journeyKey,
+          journeyRevision: plan.journeyRevision,
+          observedAt: observedAt.toISOString(),
+        })},
         ${LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION}, ${citation.id}
       )
     `;
@@ -1435,7 +1970,6 @@ if (!databaseUrl) {
 
   it("refuses a citation that no provider observation can vouch for", async () => {
     const applicationId = applications.main;
-    const digest = sourceDigest(applicationId);
 
     const authoredPlanKey = "authored-source-plan";
     const authoredConnectionId = await createConnection(
@@ -1450,17 +1984,13 @@ if (!databaseUrl) {
     );
     // An operator-authored record: the generic write path is the only way to
     // produce `human` provenance, and it can never attest a provider payload.
-    const authored = await recordEvidence(
-      applicationId,
-      "integration:statsig:provider_export",
-      [digest],
-      providerFor(authoredPlanKey),
-      "human",
-    );
+    // The readout's citation of this record is asked for, so this is the one
+    // case where the operator write path and the cited record are the same
+    // record.
     const authoredResult = await commands.ingestLifecycleMeasurementResult(
       applicationId,
       await ingestRequest(applicationId, authoredPlan, {
-        snapshotPatches: { sourceEvidenceIds: [authored.id] },
+        citedRecord: { provenanceKind: "human" },
       }),
       operator.id,
     );
@@ -1483,16 +2013,10 @@ if (!databaseUrl) {
     );
     // A real provider observation, but from a system that is not the provider
     // owning the plan's connection.
-    const otherProvider = await recordEvidence(
-      applicationId,
-      "integration:amplitude:provider_export",
-      [digest],
-      "amplitude",
-    );
     const foreignResult = await commands.ingestLifecycleMeasurementResult(
       applicationId,
       await ingestRequest(applicationId, foreignPlan, {
-        snapshotPatches: { sourceEvidenceIds: [otherProvider.id] },
+        citedRecord: { provenanceSource: "amplitude" },
       }),
       operator.id,
     );
@@ -1505,7 +2029,6 @@ if (!databaseUrl) {
 
   it("refuses a citation drawn before the conversion window it reports on closed", async () => {
     const applicationId = applications.main;
-    const digest = sourceDigest(applicationId);
     const planKey = "stale-source-plan";
     const connectionId = await createConnection(applicationId, planKey);
     await seedJourneyRevision(applicationId, connectionId);
@@ -1515,18 +2038,14 @@ if (!databaseUrl) {
     // A genuine observation, from the provider that owns the connection, but
     // taken before the conversion window closed: it cannot contain the outcome
     // the result claims to measure, however fresh the record looks.
-    const stale = await recordEvidence(
-      applicationId,
-      "integration:statsig:provider_export",
-      [digest],
-      providerFor(planKey),
-      "upstream",
-      new Date(Date.now() - 48 * HOUR_MS).toISOString(),
-    );
     const result = await commands.ingestLifecycleMeasurementResult(
       applicationId,
       await ingestRequest(applicationId, plan, {
-        snapshotPatches: { sourceEvidenceIds: [stale.id] },
+        citedRecord: {
+          provenanceObservedAt: new Date(
+            Date.now() - 48 * HOUR_MS,
+          ).toISOString(),
+        },
       }),
       operator.id,
     );
@@ -2141,6 +2660,26 @@ if (!databaseUrl) {
     `;
     expect(plans[0]?.count).toBe("0");
 
+    // The declaration instant and the window opening are both read from the
+    // database's own clock, so the tolerance that exists for a provider's drift
+    // cannot excuse a precommitment written moments after the exposure it
+    // predicts began: a window that opened a minute ago still refuses the plan.
+    await expect(
+      commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        {
+          idempotencyKey: `plan-${randomUUID()}`,
+          plan: planDraft(connectionId, {
+            planKey: "post-hoc-grace-plan",
+            firstExposureWindowStart: new Date(
+              Date.now() - MINUTE_MS,
+            ).toISOString(),
+          }),
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementPlanPostHocError);
+
     // A plan declared before its window opens is committed, and re-recording
     // that request replays the revision it admitted: the prediction was made in
     // time, and the replay is not re-judged against a clock that has since
@@ -2187,6 +2726,85 @@ if (!databaseUrl) {
     expect(result.decision.issues.map((entry) => entry.code)).toContain(
       "plan.not_precommitted",
     );
+  });
+
+  it("refuses different content for an immutable plan revision under a fresh key", async () => {
+    const applicationId = applications.main;
+    const planKey = "immutable-plan-revision";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const declaredAhead = new Date(Date.now() + 24 * HOUR_MS).toISOString();
+    const plan = planDraft(connectionId, {
+      planKey,
+      firstExposureWindowStart: declaredAhead,
+    });
+    await commands.recordLifecycleMeasurementPlan(
+      applicationId,
+      { idempotencyKey: `plan-${randomUUID()}`, plan },
+      operator.id,
+    );
+
+    // The key below is fresh, so what conflicts is the natural key: a revision
+    // is immutable and no key can carry new content for it. Reported as the
+    // plan conflict it is rather than as reuse of a request key that was never
+    // used before.
+    await expect(
+      commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        {
+          idempotencyKey: `plan-${randomUUID()}`,
+          plan: planDraft(connectionId, {
+            planKey,
+            firstExposureWindowStart: declaredAhead,
+            sampleRatioTolerancePercent: 6,
+          }),
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementPlanConflictError);
+
+    // A fresh key carrying the same bytes replays the revision it names.
+    const replay = await commands.recordLifecycleMeasurementPlan(
+      applicationId,
+      { idempotencyKey: `plan-${randomUUID()}`, plan },
+      operator.id,
+    );
+    expect(replay.replayed).toBe(true);
+  });
+
+  it("refuses a fresh result when a prior look was written under an unreadable schema version", async () => {
+    const applicationId = applications.main;
+    const planKey = "stale-prior-look";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const admitted = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      await ingestRequest(applicationId, plan),
+      operator.id,
+    );
+    expect(admitted.decision.decision).toBe("candidate_win");
+
+    await sql`
+      UPDATE lifecycle_measurement_snapshots
+         SET snapshot_schema_version = '1.0.0'
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+
+    // The next result carries a fresh provider snapshot id, so it resolves
+    // through the prior-look list rather than the provider identity. The prior
+    // look's decision and window were projected from a document this build
+    // cannot read, and counting it would let a stale row close the experiment,
+    // so it is refused the way the same row is refused when read by id.
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        await ingestRequest(applicationId, plan),
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotVersionError);
   });
 
   it("resolves a spent request key before validating the payload it now names", async () => {
@@ -2410,5 +3028,281 @@ if (!databaseUrl) {
         operator.id,
       ),
     ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotVersionError);
+  });
+
+  it("collects one provider readout through the worker capability into an admissible verdict", async () => {
+    const applicationId = applications.main;
+    const planKey = "collected-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+
+    const window = lifecycleMeasurementLookWindow(plan, 1);
+    expect(window).not.toBeNull();
+    const providerSnapshotId = randomBytes(32).toString("hex");
+    const observedAt = new Date().toISOString();
+    // The aggregate half of a readout, as the pinned reader normalizes it:
+    // computed when the conversion window closed and observed now. Only the
+    // provider is substituted here — the plan revision, the connection, the
+    // evidence records, the admission, and the verdict are all production.
+    const aggregate: LifecycleMeasurementProviderAggregate = {
+      providerSnapshotId,
+      observedAt,
+      status: "complete",
+      arms: {
+        treatment: {
+          assigned: 9000,
+          exposed: 8550,
+          conversions: 2052,
+          metricValue: 0.24,
+        },
+        holdout: {
+          assigned: 1000,
+          exposed: 950,
+          conversions: 209,
+          metricValue: 0.22,
+        },
+      },
+      result: {
+        calculationId: randomBytes(32).toString("hex"),
+        calculationVersion: "1.4.2",
+        computedAt: window?.conversionWindowEnd ?? observedAt,
+        significance: {
+          method: "two_proportion_z_test",
+          confidenceLevel: 0.95,
+          significant: true,
+          pValue: 0.008,
+        },
+        effect: {
+          absoluteEffect: 0.02,
+          relativeEffectPercent: 9.09,
+          confidenceInterval: { lower: 0.005, upper: 0.035 },
+        },
+        guardrails: [],
+        stopRuleSatisfied: true,
+      },
+    };
+    const reads: LifecycleMeasurementResultsRequest[] = [];
+    const measurements = new PostgresLifecycleMeasurementStore(sql);
+    const handler = createLifecycleMeasurementCollectionHandler({
+      connections,
+      plans: {
+        getPlanRevision: (application, key, revision) =>
+          loadPlanRevisionWithSql(sql, application, key, revision),
+      },
+      measurementResults: () => ({
+        read: async (input) => {
+          reads.push(input.request);
+          // The provider's answer: the period and experiment it was asked
+          // about, echoed, and the aggregate. A reader cannot hand back a
+          // payload the envelope schema does not admit, so this is also the
+          // record the admission retains as the export.
+          return {
+            payload: {
+              experiment: input.request.experiment,
+              periodStart: input.request.exposureWindowStart,
+              periodEnd: input.request.exposureWindowEnd,
+              conversionWindowEnd: input.request.conversionWindowEnd,
+              aggregate,
+            },
+            aggregate,
+          };
+        },
+      }),
+      ingest: (input) =>
+        ingestLifecycleMeasurementResult(
+          { measurements, evidence },
+          {
+            applicationId: input.applicationId,
+            companyId: input.companyId,
+            request: {
+              idempotencyKey: input.idempotencyKey,
+              snapshot: input.snapshot,
+              traceId: input.traceId,
+              causationId: input.causationId,
+              correlationId: input.correlationId,
+            },
+            actor: input.actor,
+            sourceRecords: input.sourceRecords,
+          },
+        ),
+    });
+
+    const run: Run = {
+      id: randomUUID(),
+      type: "run",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: new Date().toISOString(),
+      createdBy: { kind: "human", id: operator.id },
+      traceId: randomUUID(),
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      role: "lifecycle-measurement-collector",
+      capability: lifecycleMeasurementCollectionCapability,
+      status: "running",
+      input: {
+        connectionId,
+        planKey,
+        planRevision: plan.revision,
+        lookIndex: 1,
+      },
+      parentRunId: null,
+      startedAt: new Date().toISOString(),
+      completedAt: null,
+      output: null,
+      error: null,
+    };
+    // The run the capability works on behalf of: the evidence it mints carries
+    // the run as its causation, and the event log references it.
+    await sql`
+      INSERT INTO agent_runs (
+        id, company_id, application_id, role, capability, status, input,
+        idempotency_key, trace_id, requested_by_kind, requested_by_id, started_at
+      ) VALUES (
+        ${run.id}, ${companyId}, ${applicationId}, ${run.role},
+        ${run.capability}, 'running', ${sql.json(run.input)},
+        ${`lifecycle-measurement-${run.id}`}, ${run.traceId}, 'human',
+        ${operator.id}, now()
+      )
+    `;
+    const progress: Record<string, unknown>[] = [];
+    const collect = async () =>
+      handler({
+        run,
+        progress: async (payload) =>
+          void progress.push(payload as Record<string, unknown>),
+        isCancellationRequested: async () => false,
+      });
+
+    const output = await collect();
+
+    // The reader was asked for exactly the period the committed plan fixed.
+    expect(reads).toEqual([
+      {
+        experiment: "experiment/onboarding-holdout",
+        planKey,
+        planRevision: plan.revision,
+        planRevisionSha256: canonicalSha256(plan),
+        exposureWindowStart: window?.exposureWindowStart,
+        exposureWindowEnd: window?.exposureWindowEnd,
+        conversionWindowEnd: window?.conversionWindowEnd,
+      },
+    ]);
+    expect(output).toMatchObject({
+      provider: providerFor(planKey),
+      connectionId,
+      planKey,
+      planRevision: plan.revision,
+      lookIndex: 1,
+      decision: "candidate_win",
+      admissible: true,
+      issueCodes: [],
+    });
+    expect(progress.map((event) => event.stage)).toEqual([
+      "provider_collection_started",
+      "measurement_result_admitted",
+    ]);
+    expect(await snapshotRows(applicationId, planKey)).toEqual([
+      {
+        decision: "candidate_win",
+        plan_revision: plan.revision,
+        provider_snapshot_id: providerSnapshotId,
+      },
+    ]);
+
+    // The verdict rests on the records the capability itself wrote: the
+    // provider export it digested and the attestation binding the readout's
+    // digest to that export. Neither this test nor the harness authored them.
+    const cited = await sql<{ source: string }[]>`
+      SELECT evidence.source
+        FROM lifecycle_measurement_snapshots snapshot
+        JOIN evidence_records evidence
+          ON evidence.application_id = snapshot.application_id
+         AND evidence.id::text IN (
+               SELECT jsonb_array_elements_text(
+                 snapshot.snapshot->'sourceEvidenceIds'
+               )
+             )
+       WHERE snapshot.application_id = ${applicationId}
+         AND snapshot.plan_key = ${planKey}
+    `;
+    expect([...cited.map((row) => row.source)].sort()).toEqual(
+      [
+        LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
+        LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
+      ].sort(),
+    );
+
+    // What the capability retained is the graded envelope, not the provider's
+    // own bytes, and it carries no recipient-shaped string: the period, the
+    // experiment reference the connection declares, and the aggregate.
+    const retained = await sql<
+      { id: string; source: string; content: unknown; content_sha256: string }[]
+    >`
+      SELECT evidence.id, evidence.source, evidence.content,
+             evidence.content_sha256
+        FROM lifecycle_measurement_snapshots snapshot
+        JOIN evidence_records evidence
+          ON evidence.application_id = snapshot.application_id
+         AND evidence.id::text IN (
+               SELECT jsonb_array_elements_text(
+                 snapshot.snapshot->'sourceEvidenceIds'
+               )
+             )
+       WHERE snapshot.application_id = ${applicationId}
+         AND snapshot.plan_key = ${planKey}
+       ORDER BY evidence.source
+    `;
+    for (const row of retained) {
+      await assertNoRecipientData(row.content, `retained ${row.source}`, {
+        applicationId,
+        journeyRevision: plan.journeyRevision,
+      });
+    }
+    const exportRow = retained.find(
+      (row) => row.source === LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
+    );
+    // The experiment the read was made for is retained as the digest of the
+    // identity the connection declares, never as the identity itself: the
+    // reference is a provider-shaped string, and evidence is durable. The plan
+    // precommitted the same digest, so a reader can recompute what was read.
+    expect(exportRow?.content).toMatchObject({
+      experimentSha256: lifecycleMeasurementExperimentSha256(
+        "experiment/onboarding-holdout",
+      ),
+      periodStart: window?.exposureWindowStart,
+      periodEnd: window?.exposureWindowEnd,
+      conversionWindowEnd: window?.conversionWindowEnd,
+    });
+
+    // Reading the same look again submits the same payload under the same
+    // request key, so it answers the committed verdict rather than admitting a
+    // second result.
+    expect(await collect()).toMatchObject({
+      decision: "candidate_win",
+      admissible: true,
+    });
+    expect(progress.map((event) => event.stage)).toEqual([
+      "provider_collection_started",
+      "measurement_result_admitted",
+      "provider_collection_started",
+      "measurement_result_replayed",
+    ]);
+    expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
+    // A replay answers with the committed verdict and writes nothing: the
+    // citations were committed with the snapshot they support, so re-reading
+    // the same look does not append a second copy of them.
+    expect(await citedEvidence(applicationId, planKey)).toEqual(
+      retained.map((row) => ({
+        id: row.id,
+        source: row.source,
+        content_sha256: row.content_sha256,
+      })),
+    );
   });
 }

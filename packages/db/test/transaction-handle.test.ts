@@ -80,15 +80,27 @@ describe("requireTransactionHandle", () => {
     );
   });
 
-  it("records ordinary evidence through the handle its callers already type", async () => {
-    // Several sibling stores predate the `TransactionSql` distinction and pass
-    // a handle they type as `Sql`, so only the release-object branch — the one
-    // whose ordering guarantee depends on being inside the caller's
-    // transaction — may refuse one.
+  it("refuses a pool connection before recording ordinary evidence", async () => {
+    // The record and its `evidence.recorded` event are one write, so an
+    // ordinary record is refused for the same reason a release-object one is:
+    // a pool-level handle would autocommit them as separate statements.
     const ordinary = evidenceRecord("payload:content_preview", { id: "page" });
 
     await expect(
       recordEvidenceInTransaction(handle("begin"), ordinary),
+    ).rejects.toThrow(
+      "recordEvidenceInTransaction requires a transaction handle",
+    );
+  });
+
+  it("records through a transaction-shaped handle", async () => {
+    // A transaction handle opens savepoints inside the transaction it already
+    // is, which is what the guard detects; the call then reaches its first
+    // statement, where this fake fails.
+    const ordinary = evidenceRecord("payload:content_preview", { id: "page" });
+
+    await expect(
+      recordEvidenceInTransaction(handle("savepoint"), ordinary),
     ).rejects.toThrow("statement reached");
   });
 });

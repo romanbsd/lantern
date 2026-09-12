@@ -222,12 +222,9 @@ import {
   type ReleaseTrainProviderState,
   type ReleaseTrainRollbackApproval,
   type ReleaseTrainRolloutStage,
-  LifecycleMeasurementEvidenceContentSchema,
   LifecycleMeasurementPlanRecordRequestSchema,
   LifecycleMeasurementPlanRecordResultSchema,
   LifecycleMeasurementPortfolioSchema,
-  LifecycleMeasurementResultIngestRequestSchema,
-  LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
   type LifecycleMeasurementPlanRecordRequest,
   type LifecycleMeasurementPlanRecordResult,
   type LifecycleMeasurementPortfolio,
@@ -270,8 +267,8 @@ import {
   type ReleaseTrainStore,
   type PostgresEvidenceStore,
   type LifecycleDeliveryStore,
-  type LifecycleJourneyRevision,
   type LifecycleMeasurementStore,
+  ingestLifecycleMeasurementResult,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
@@ -286,16 +283,13 @@ import {
   buildDeliveryGateEvidenceContent,
   buildLifecycleAudienceDryRunEvidenceContent,
   buildLifecycleDeliveryActionRequest,
-  buildLifecycleMeasurementEvidenceContent,
   canonicalJson,
-  lifecycleMeasurementPlanSha256,
   assessReleaseTrainObservation,
   DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
   DELIVERY_GATE_EVIDENCE_SOURCE,
   evaluateDeliveryGate,
   evaluateLifecycleDeliveryPreview,
   evaluateLifecycleDryRun,
-  evaluateLifecycleMeasurement,
   evaluateReleaseCampaignReadiness,
   evaluateReleaseTrainEligibility,
   evaluateReleaseTrainReconciliation,
@@ -322,8 +316,6 @@ import {
   type ReleaseTrainRecordedObservation,
   type LifecycleDeliveryAudienceState,
   type LifecycleDeliveryConnectionState,
-  type LifecycleMeasurementJourneyState,
-  type LifecycleMeasurementSourceState,
 } from "@lantern/core";
 import {
   contentEvidenceCitations,
@@ -4093,7 +4085,6 @@ export class OperatorCommandService {
         LIFECYCLE_MEASUREMENT_PLAN_REQUEST_NAMESPACE,
         request.idempotencyKey,
       ),
-      planSha256: lifecycleMeasurementPlanSha256(request.plan),
       createdBy: actorId,
     });
 
@@ -4138,19 +4129,11 @@ export class OperatorCommandService {
 
   /**
    * Ingests one normalized provider aggregate result against an already
-   * committed plan revision. The plan, the connection that owns it, and the
-   * cited source evidence are resolved in this application inside the admission
-   * transaction (a connection or plan from another application simply does not
-   * exist here), and cited source records that do not rehydrate in this
-   * application are reported to the evaluator as unresolved rather than
-   * dropped.
-   *
-   * A replay of an already-recorded request returns the committed decision
-   * before any check that reads current state, because the journey may have
-   * moved since and a retry must answer what the original request answered.
-   * A first-time request is evaluated inside the admission transaction, under
-   * the plan's lock, so supersession, prior snapshots, journey revision, and the
-   * cited evidence cannot change between the verdict and the write.
+   * committed plan revision. The admission itself lives in
+   * `@lantern/db`'s `ingestLifecycleMeasurementResult` so the operator command
+   * and the worker's provider reader submit through one path; this method adds
+   * the transport's own concerns: the application has to exist, and the
+   * admission is audited here.
    */
   async ingestLifecycleMeasurementResult(
     rawApplicationId: string,
@@ -4159,117 +4142,26 @@ export class OperatorCommandService {
   ): Promise<LifecycleMeasurementResult> {
     const applicationId = ApplicationIdSchema.parse(rawApplicationId);
     await this.requireApplication(applicationId);
-    const request =
-      LifecycleMeasurementResultIngestRequestSchema.parse(rawRequest);
     const companyId = await this.applications.companyId(applicationId);
     if (!companyId) throw missingApplication(applicationId);
 
-    const evidenceStore = this.requireLifecycleMeasurementEvidence();
-    const evidenceId = deriveIdempotentEvidenceId(
-      applicationId,
-      LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
-      request.idempotencyKey,
-    );
-    const requestDigest = canonicalSha256(request.snapshot);
-    const existing = await evidenceStore.get(applicationId, evidenceId);
-    if (existing) {
-      return this.replayLifecycleMeasurementResult(
-        existing,
-        requestDigest,
-        evidenceId,
-      );
-    }
-
-    const store = this.lifecycleMeasurementStore();
-    const stored = await store.admitEvaluatedMeasurement({
-      applicationId,
-      requestId: evidenceId,
-      snapshot: request.snapshot,
-      evaluate: (state) => {
-        const planRevision = state.planRevision;
-        const connection = state.connection;
-        if (!connection) {
-          throw new IntegrationConnectionNotFoundError(
-            `Integration connection ${planRevision.connectionId} was not found for application ${applicationId}`,
-          );
-        }
-        const decision = evaluateLifecycleMeasurement({
-          plan: planRevision.plan,
-          planDeclaredAt: planRevision.createdAt,
-          snapshot: request.snapshot,
-          connection: {
-            id: connection.id,
-            provider: connection.provider,
-            manifestRevision: connection.manifestRevision,
-            enabled: connection.enabled,
-            scope: connection.scope,
-            capabilities: connection.capabilities,
-            grantedScopes: connection.grantedScopes,
-            health: { status: connection.health.status },
-          },
-          journey: journeyMeasurementState(state.journeyRevision),
-          latestPlanRevision: state.latestPlanRevision,
-          existingSnapshots: state.existingSnapshots,
-          resolvedSources: state.resolvedSources,
-          evaluatedAt: new Date().toISOString(),
-        });
-        const content = buildLifecycleMeasurementEvidenceContent({
-          planRevisionId: planRevision.id,
-          planSha256: planRevision.planSha256,
-          planDeclaredAt: planRevision.createdAt,
-          plan: planRevision.plan,
-          snapshot: request.snapshot,
-          decision,
-        });
-        return {
-          decision,
-          evidence: parseCompanyDefinition<Evidence>("Evidence", {
-            id: evidenceId,
-            type: "evidence",
-            schemaVersion: "1.0.0",
-            companyId,
-            applicationId,
-            createdAt: new Date().toISOString(),
-            createdBy: { kind: "human", id: actorId },
-            traceId: request.traceId ?? randomUUID(),
-            causationId: request.causationId ?? null,
-            correlationId: request.correlationId ?? null,
-            // The aggregate in this record is what a caller submitted, and the
-            // decision over it is Lantern's own derivation from the records the
-            // snapshot cites. Provenance therefore names those observations as
-            // the evidence this record was derived from — one entry per cited
-            // record that resolved, carrying the digest of the record itself,
-            // which is what rehydrating the edge returns — rather than claiming
-            // an upstream observation by the connection, which is neither what
-            // this record is nor what it was written from. A citation that did
-            // not resolve contributes no entry: its refusal is recorded in the
-            // decision's issues instead.
-            provenance: lifecycleMeasurementEvidenceProvenance(
-              state.resolvedSources,
-              planRevision.revision,
-            ),
-            source: LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
-            observedAt: request.snapshot.observedAt,
-            content,
-            contentSha256: canonicalSha256(content),
-            confidence: 1,
-            sensitivity: "internal",
-            artifactId: null,
-            expiresAt: null,
-          }),
-        };
+    const outcome = await ingestLifecycleMeasurementResult(
+      {
+        measurements: this.lifecycleMeasurementStore(),
+        evidence: this.requireLifecycleMeasurementEvidence(),
       },
-    });
+      {
+        applicationId,
+        request: rawRequest,
+        actor: { kind: "human", id: actorId },
+      },
+    );
 
-    // Only the call that wrote the snapshot records an admission. A replay of
-    // one request key answers before the lock is taken, and two racing
-    // identical ingests both reach this point while only one of them commits,
-    // so auditing unconditionally would multiply the admission event for one
-    // admitted result.
-    if (stored.admitted) {
+    const admitted = outcome.admitted;
+    if (admitted) {
       await this.audit({
         eventType:
-          stored.record.decision.decision === "inconclusive"
+          admitted.decision.decision === "inconclusive"
             ? "lifecycle.measurement_result.inconclusive"
             : "lifecycle.measurement_result_recorded",
         message: "Lifecycle holdout measurement result admitted",
@@ -4277,49 +4169,26 @@ export class OperatorCommandService {
         applicationId,
         actor: { kind: "human", id: actorId },
         metadata: {
-          evidenceId: stored.record.evidenceId,
-          planRevisionId: stored.record.planId,
-          planKey: stored.record.planKey,
-          planRevision: stored.record.planRevision,
-          journeyKey: stored.record.journeyKey,
-          journeyRevision: stored.record.journeyRevision,
-          connectionId: stored.record.connectionId,
-          provider: stored.record.provider,
-          providerSnapshotId: stored.record.providerSnapshotId,
-          status: stored.record.status,
-          decision: stored.record.decision.decision,
-          admissible: stored.record.decision.admissible,
-          issueCodes: stored.record.decision.issues.map((entry) => entry.code),
-          treatmentExposed: stored.record.decision.treatmentExposed,
-          holdoutExposed: stored.record.decision.holdoutExposed,
+          evidenceId: admitted.evidenceId,
+          planRevisionId: admitted.planId,
+          planKey: admitted.planKey,
+          planRevision: admitted.planRevision,
+          journeyKey: admitted.journeyKey,
+          journeyRevision: admitted.journeyRevision,
+          connectionId: admitted.connectionId,
+          provider: admitted.provider,
+          providerSnapshotId: admitted.providerSnapshotId,
+          status: admitted.status,
+          decision: admitted.decision.decision,
+          admissible: admitted.decision.admissible,
+          issueCodes: admitted.decision.issues.map((entry) => entry.code),
+          treatmentExposed: admitted.decision.treatmentExposed,
+          holdoutExposed: admitted.decision.holdoutExposed,
         },
       });
     }
 
-    return {
-      evidenceId: stored.record.evidenceId,
-      decision: stored.record.decision,
-    };
-  }
-
-  /**
-   * A replay may only answer the request that committed. Different content under
-   * the same idempotency key is a contradiction, never a second admission.
-   */
-  private replayLifecycleMeasurementResult(
-    existing: Evidence,
-    requestDigest: string,
-    evidenceId: string,
-  ): LifecycleMeasurementResult {
-    const existingContent = LifecycleMeasurementEvidenceContentSchema.parse(
-      existing.content,
-    );
-    if (canonicalSha256(existingContent.snapshot) !== requestDigest) {
-      throw new EvidenceIdempotencyConflictError(
-        `Lifecycle measurement result ${evidenceId} already exists with different content`,
-      );
-    }
-    return { evidenceId: existing.id, decision: existingContent.decision };
+    return outcome.result;
   }
 
   async listLifecycleMeasurements(
@@ -6302,48 +6171,6 @@ export class LifecycleDeliveryNotReadyError extends Error {
 
 function missingApplication(applicationId: string): ApplicationNotFoundError {
   return new ApplicationNotFoundError(`Application ${applicationId} not found`);
-}
-
-/**
- * The measurement catalog a plan resolves against is the journey revision's
- * declared measurement, so the evaluator sees the current revision rather than
- * whatever metric key a plan asserts, and the population a plan claims is
- * bound to the audience selection the delivery port recorded for that
- * revision.
- */
-function journeyMeasurementState(
-  revision: LifecycleJourneyRevision | null,
-): LifecycleMeasurementJourneyState | null {
-  if (!revision) return null;
-  return {
-    revision: revision.revision,
-    metricKey: revision.journey.measurement.metricKey,
-    guardrailKeys: revision.journey.measurement.guardrailKeys,
-    attributionWindowHours: revision.journey.measurement.attributionWindowHours,
-    selectionPolicySha256: revision.selectionPolicySha256,
-  };
-}
-
-/**
- * The provenance of a measurement evidence record derived from the citations it
- * graded: one `evidence` edge per cited record that resolved, named by the
- * record's own id and carrying that record's own digest. A citation repeated
- * across the snapshot is one source, not two, and the nested provider
- * observations the record attests stay inside it — an edge names the record
- * rehydrating it returns.
- */
-function lifecycleMeasurementEvidenceProvenance(
-  resolvedSources: readonly LifecycleMeasurementSourceState[],
-  planRevision: number,
-) {
-  const byId = new Map(resolvedSources.map((source) => [source.id, source]));
-  return [...byId.values()].map((source) => ({
-    kind: "evidence" as const,
-    source: source.id,
-    observedAt: source.observedAt,
-    contentSha256: source.contentSha256,
-    revision: String(planRevision),
-  }));
 }
 
 /**

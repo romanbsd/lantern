@@ -1,0 +1,633 @@
+import {
+  HttpLifecycleMeasurementResultsClient,
+  parseLifecycleMeasurementResultsCredential,
+  LifecycleMeasurementResultsCredentialError,
+  LifecycleMeasurementResultsError,
+  type LifecycleMeasurementResultsPort,
+  type LifecycleMeasurementResultsRequest,
+} from "@lantern/adapters";
+import type {
+  Evidence,
+  IntegrationConnection,
+  JsonValue,
+} from "@lantern/company-model";
+import { parseCompanyDefinition } from "@lantern/company-model";
+import { resolveSecret, SecretResolutionError } from "@lantern/config";
+import {
+  LifecycleMeasurementCollectionInputSchema,
+  LifecycleMeasurementExperimentReferenceSchema,
+  LifecycleMeasurementProviderExportSchema,
+  LifecycleMeasurementProviderResultEnvelopeSchema,
+  LifecycleMeasurementReadoutAttestationSchema,
+  LifecycleMeasurementSnapshotSchema,
+  LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
+  LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND,
+  LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
+  lifecycleMeasurementAdapterRevision,
+  lifecycleMeasurementCapability,
+  lifecycleMeasurementCollectionCapability,
+  lifecycleMeasurementScope,
+  type IdempotencyKey,
+  type LifecycleMeasurementProviderAggregate,
+  type LifecycleMeasurementProviderExport,
+  type LifecycleMeasurementProviderResultEnvelope,
+  type LifecycleMeasurementSnapshot,
+} from "@lantern/contracts";
+import {
+  canonicalSha256,
+  lifecycleMeasurementExperimentSha256,
+  lifecycleMeasurementLookWindow,
+  lifecycleMeasurementReadoutDigest,
+  type LifecycleMeasurementReadout,
+} from "@lantern/core";
+import {
+  ingestLifecycleMeasurementResult,
+  loadPlanRevisionWithSql,
+  PostgresEvidenceStore,
+  PostgresIntegrationConnectionStore,
+  PostgresLifecycleMeasurementStore,
+  type DatabaseClient,
+  type LifecycleMeasurementIngestOutcome,
+  type LifecycleMeasurementPlanRevision,
+} from "@lantern/db";
+import type { LanternLogger } from "@lantern/observability";
+import { deterministicUuid } from "./deterministic-id.js";
+import { NonRetryableAgentError } from "./execution-error.js";
+import type {
+  AgentCapabilityHandler,
+  AgentWorkerRuntime,
+} from "./worker-runtime.js";
+
+export type LifecycleMeasurementPlanReader = {
+  getPlanRevision(
+    applicationId: string,
+    planKey: string,
+    revision: number,
+  ): Promise<LifecycleMeasurementPlanRevision | null>;
+};
+
+export type LifecycleMeasurementCollectionDependencies = {
+  connections: Pick<PostgresIntegrationConnectionStore, "get">;
+  plans: LifecycleMeasurementPlanReader;
+  /**
+   * The pinned reader for one connection, or `null` when the credential the
+   * connection names cannot be resolved. Built per connection because the
+   * credential belongs to it.
+   */
+  measurementResults: (
+    connection: IntegrationConnection,
+  ) => LifecycleMeasurementResultsPort | null;
+  /**
+   * The one admission path, injected so this handler never reimplements
+   * evaluation or persistence: it produces the records a verdict is derived
+   * from, hands them to the admission, and nothing else. The records are not
+   * written here, because a citation and the verdict that resolves it are one
+   * write.
+   */
+  ingest: (input: {
+    applicationId: string;
+    idempotencyKey: IdempotencyKey;
+    snapshot: LifecycleMeasurementSnapshot;
+    sourceRecords: readonly Evidence[];
+    traceId: string;
+    causationId: string;
+    correlationId: string | null;
+    actor: { kind: Evidence["createdBy"]["kind"]; id: string };
+  }) => Promise<LifecycleMeasurementIngestOutcome>;
+};
+
+/**
+ * Reads one measurement period of one provider-side experiment through a
+ * capability-scoped connection and submits the normalized result.
+ *
+ * This is the production path that mints the records a verdict rests on: the
+ * provider's response, retained as evidence and digested here, and the
+ * attestation binding the readout's own digest to the connection, provider,
+ * adapter revision, and export. Both are cited by the snapshot, and the
+ * evaluator independently refuses a readout its cited records do not vouch for
+ * — so this handler cannot decide a verdict, only produce the evidence one is
+ * derived from.
+ *
+ * Every identity the readout declares comes from the committed plan revision: a
+ * run supplies which plan revision and which precommitted look to read, and
+ * nothing else. A run that named the windows, the population, or the metric
+ * would be restating the prediction its own result is graded against, and one
+ * that named the identity fields would let a readout be graded under another
+ * experiment's plan.
+ */
+export function createLifecycleMeasurementCollectionHandler(
+  dependencies: LifecycleMeasurementCollectionDependencies,
+): AgentCapabilityHandler {
+  return async ({ run, progress, isCancellationRequested }) => {
+    const input = LifecycleMeasurementCollectionInputSchema.parse(run.input);
+    const connection = await dependencies.connections.get(
+      run.applicationId,
+      input.connectionId,
+    );
+    assertUsableConnection(connection, run.applicationId);
+    // The connection's identity is what the provider is asked about and what is
+    // retained with the export, so it has to be an experiment reference before
+    // anything is read: a connection carrying an address, a telephone number, or
+    // an account number has no experiment to read, and dispatching first would
+    // send that value to the provider and store it in evidence and logs.
+    const experiment = LifecycleMeasurementExperimentReferenceSchema.safeParse(
+      connection.accountIdentity,
+    );
+    if (!experiment.success) {
+      throw new NonRetryableAgentError(
+        `Lifecycle measurement connection ${connection.id} does not carry an experiment reference, so there is no experiment to read`,
+        { cause: experiment.error },
+      );
+    }
+    const planRevision = await dependencies.plans.getPlanRevision(
+      run.applicationId,
+      input.planKey,
+      input.planRevision,
+    );
+    if (!planRevision) {
+      throw new NonRetryableAgentError(
+        `Lifecycle measurement plan ${input.planKey} revision ${String(input.planRevision)} is not committed for this application`,
+      );
+    }
+    if (planRevision.connectionId !== connection.id) {
+      throw new NonRetryableAgentError(
+        "Lifecycle measurement plan revision is owned by another integration connection",
+      );
+    }
+    const window = lifecycleMeasurementLookWindow(
+      planRevision.plan,
+      input.lookIndex,
+    );
+    if (!window) {
+      throw new NonRetryableAgentError(
+        `Plan revision ${String(input.planRevision)} precommits no look ${String(input.lookIndex)}`,
+      );
+    }
+    const port = dependencies.measurementResults(connection);
+    if (!port) {
+      throw new NonRetryableAgentError(
+        "Lifecycle measurement connection has no usable provider credential",
+      );
+    }
+    // The plan precommitted an experiment when it was recorded, and an
+    // integration connection's identity can be updated in place, so which
+    // experiment this read is about is decided here rather than at plan time.
+    // Reading the identity the connection happens to carry now would measure
+    // the plan's prediction against an experiment it never predicted about, and
+    // nothing afterwards could tell the two sets of numbers apart.
+    const experimentSha256 = lifecycleMeasurementExperimentSha256(
+      experiment.data,
+    );
+    if (experimentSha256 !== planRevision.plan.experimentSha256) {
+      throw new NonRetryableAgentError(
+        `Lifecycle measurement connection ${connection.id} no longer names the experiment plan ${planRevision.planKey} revision ${String(planRevision.revision)} precommitted; a new plan revision is required`,
+      );
+    }
+    const request: LifecycleMeasurementResultsRequest = {
+      experiment: experiment.data,
+      planKey: planRevision.planKey,
+      planRevision: planRevision.revision,
+      planRevisionSha256: planRevision.planSha256,
+      exposureWindowStart: window.exposureWindowStart,
+      exposureWindowEnd: window.exposureWindowEnd,
+      conversionWindowEnd: window.conversionWindowEnd,
+    };
+    await progress({
+      stage: "provider_collection_started",
+      provider: connection.provider,
+      connectionId: connection.id,
+      planKey: planRevision.planKey,
+      planRevision: planRevision.revision,
+      lookIndex: input.lookIndex,
+      periodStart: window.exposureWindowStart,
+    });
+    const read = await readAggregate(port, request, {
+      isCancellationRequested,
+    });
+    const adapterRevision = lifecycleMeasurementAdapterRevision(
+      connection.provider,
+    );
+    // The provider's answer as it is retained: the reference it echoed is
+    // projected to the digest of the identity the read was made for, so no
+    // recipient-shaped provider string reaches evidence, and the aggregate is
+    // the one the envelope carries rather than a second value read from
+    // somewhere else.
+    const retainedExport = LifecycleMeasurementProviderExportSchema.parse({
+      experimentSha256,
+      periodStart: read.payload.periodStart,
+      periodEnd: read.payload.periodEnd,
+      conversionWindowEnd: read.payload.conversionWindowEnd,
+      aggregate: read.payload.aggregate,
+    });
+    const sourceSha256 = canonicalSha256(retainedExport);
+    const exportEvidence = exportEvidenceRecord({
+      run,
+      connection,
+      adapterRevision,
+      payload: retainedExport,
+      sourceSha256,
+    });
+    const readout = buildReadout({
+      planRevision,
+      connection,
+      adapterRevision,
+      aggregate: retainedExport.aggregate,
+      sourceSha256: exportEvidence.contentSha256,
+      exposureWindowStart: window.exposureWindowStart,
+      exposureWindowEnd: window.exposureWindowEnd,
+      conversionWindowEnd: window.conversionWindowEnd,
+    });
+    const attestation = attestationRecord({
+      run,
+      connection,
+      adapterRevision,
+      readout,
+    });
+    const snapshot = LifecycleMeasurementSnapshotSchema.parse({
+      ...readout,
+      resultSha256: lifecycleMeasurementReadoutDigest(readout),
+      sourceEvidenceIds: [exportEvidence.id, attestation.id],
+    });
+    const ingest = await dependencies.ingest({
+      // The company is not passed: the admission derives it from the
+      // application inside its own transaction and refuses the read if the
+      // application does not exist there, so the scope a result is written
+      // under is the stored one rather than one this run asserted.
+      applicationId: run.applicationId,
+      // One key per logical read: derived from the run and the look it read, so
+      // an ambiguous retry of the same run re-submits the same payload and
+      // replays rather than admitting a second result.
+      idempotencyKey: collectionIdempotencyKey(run.id, {
+        planKey: planRevision.planKey,
+        planRevision: planRevision.revision,
+        lookIndex: input.lookIndex,
+      }),
+      snapshot,
+      // Handed to the admission rather than recorded here: the citations and
+      // the verdict that resolves them are one write, so a failure to admit
+      // leaves no evidence behind that no snapshot cites.
+      sourceRecords: [exportEvidence, attestation],
+      traceId: run.traceId,
+      causationId: run.id,
+      correlationId: run.correlationId,
+      actor: { kind: "agent", id: run.id },
+    });
+    const outcome = {
+      provider: connection.provider,
+      connectionId: connection.id,
+      planKey: planRevision.planKey,
+      planRevision: planRevision.revision,
+      lookIndex: input.lookIndex,
+      periodStart: window.exposureWindowStart,
+      conversionWindowEnd: window.conversionWindowEnd,
+      evidenceId: ingest.result.evidenceId,
+      decision: ingest.result.decision.decision,
+      admissible: ingest.result.decision.admissible,
+      issueCodes: ingest.result.decision.issues.map((entry) => entry.code),
+      exportEvidenceId: exportEvidence.id,
+      attestationEvidenceId: attestation.id,
+    };
+    await progress({
+      stage: ingest.admitted
+        ? "measurement_result_admitted"
+        : "measurement_result_replayed",
+      ...outcome,
+    });
+    return outcome;
+  };
+}
+
+export function registerLifecycleMeasurementCollectionCapability(
+  runtime: AgentWorkerRuntime,
+  database: DatabaseClient,
+  environment: NodeJS.ProcessEnv,
+  timeoutMs: number,
+  logger: LanternLogger,
+): void {
+  const connections = new PostgresIntegrationConnectionStore(database.sql);
+  const measurements = new PostgresLifecycleMeasurementStore(database.sql);
+  const evidence = new PostgresEvidenceStore(database.sql);
+  runtime.register(
+    lifecycleMeasurementCollectionCapability,
+    createLifecycleMeasurementCollectionHandler({
+      connections,
+      plans: {
+        getPlanRevision: (applicationId, planKey, revision) =>
+          loadPlanRevisionWithSql(
+            database.sql,
+            applicationId,
+            planKey,
+            revision,
+          ),
+      },
+      measurementResults: (connection) => {
+        if (!connection.secretRef) return null;
+        let raw: string;
+        try {
+          raw = resolveSecret(environment, {
+            name: connection.secretRef,
+          }).reveal();
+        } catch (error) {
+          if (error instanceof SecretResolutionError) return null;
+          throw error;
+        }
+        try {
+          return new HttpLifecycleMeasurementResultsClient(
+            parseLifecycleMeasurementResultsCredential(raw),
+            timeoutMs,
+            fetch,
+            logger.child({ component: "lifecycle-measurement-results" }),
+          );
+        } catch (error) {
+          if (error instanceof LifecycleMeasurementResultsCredentialError) {
+            return null;
+          }
+          throw error;
+        }
+      },
+      ingest: (input) =>
+        ingestLifecycleMeasurementResult(
+          { measurements, evidence },
+          {
+            applicationId: input.applicationId,
+            request: {
+              idempotencyKey: input.idempotencyKey,
+              snapshot: input.snapshot,
+              traceId: input.traceId,
+              causationId: input.causationId,
+              correlationId: input.correlationId,
+            },
+            actor: input.actor,
+            sourceRecords: input.sourceRecords,
+          },
+        ),
+    }),
+  );
+}
+
+function assertUsableConnection(
+  connection: IntegrationConnection | null,
+  applicationId: string,
+): asserts connection is IntegrationConnection {
+  if (!connection) {
+    throw new NonRetryableAgentError(
+      "Lifecycle measurement connection was not found",
+    );
+  }
+  if (
+    connection.scope !== "application" ||
+    connection.applicationId !== applicationId
+  ) {
+    throw new NonRetryableAgentError(
+      "Lifecycle measurement connections must belong to the selected application",
+    );
+  }
+  if (!connection.enabled) {
+    throw new NonRetryableAgentError(
+      "Lifecycle measurement connection is disabled",
+    );
+  }
+  if (!connection.capabilities.includes(lifecycleMeasurementCapability)) {
+    throw new NonRetryableAgentError(
+      "Lifecycle measurement connection does not grant result ingestion",
+    );
+  }
+  if (!connection.grantedScopes.includes(lifecycleMeasurementScope)) {
+    throw new NonRetryableAgentError(
+      "Lifecycle measurement connection does not grant the measurement write scope",
+    );
+  }
+  // Connection health is deliberately not gated here: whether a result read
+  // through a degraded connection may decide anything is the evaluator's
+  // verdict, and refusing the read instead would hide the measurement rather
+  // than grade it.
+  // Which normalizer read an export is a property of the adapter, so a
+  // connection has to be pinned to the revision its provider's results are
+  // graded under. Reading through a connection pinned elsewhere would call the
+  // provider and only then produce a readout the evaluator refuses.
+  if (
+    connection.manifestRevision !==
+    lifecycleMeasurementAdapterRevision(connection.provider)
+  ) {
+    throw new NonRetryableAgentError(
+      "Lifecycle measurement connection is not pinned to the adapter revision its results are graded under",
+    );
+  }
+}
+
+/**
+ * A non-retryable provider refusal ends the run: retrying a credential the
+ * provider rejected, an experiment it does not have, or a response that is not
+ * an aggregate cannot change the answer. Everything else propagates as
+ * retryable, because it says nothing about the experiment.
+ */
+async function readAggregate(
+  port: LifecycleMeasurementResultsPort,
+  request: LifecycleMeasurementResultsRequest,
+  cancellation: { isCancellationRequested: () => Promise<boolean> },
+): Promise<{ payload: LifecycleMeasurementProviderResultEnvelope }> {
+  const controller = new AbortController();
+  if (await cancellation.isCancellationRequested()) controller.abort();
+  let read: Awaited<ReturnType<LifecycleMeasurementResultsPort["read"]>>;
+  try {
+    read = await port.read({ request, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof LifecycleMeasurementResultsError && !error.retryable) {
+      throw new NonRetryableAgentError(error.message, { cause: error });
+    }
+    throw error;
+  }
+  try {
+    // A reader that is not this one is not trusted with what becomes the
+    // retained export: the envelope is re-graded here, and the aggregate is
+    // taken from it rather than from a second field a reader could disagree
+    // with itself about.
+    return {
+      payload: LifecycleMeasurementProviderResultEnvelopeSchema.parse(
+        read.payload,
+      ),
+    };
+  } catch (error) {
+    // A reader that handed back something other than a normalized aggregate
+    // will not hand back a better one on a second attempt, so the run stops
+    // here instead of re-asking the provider for the same wrong shape.
+    throw new NonRetryableAgentError(
+      "Lifecycle measurement provider response is not a normalized aggregate",
+      { cause: error },
+    );
+  }
+}
+
+/**
+ * The provider's answer as the reader graded it and this handler projected it,
+ * retained as evidence so the digest a readout cites can be recomputed from
+ * durable state rather than trusted. What is retained is neither the provider's
+ * own bytes nor its envelope: an unvalidated body is a free-form provider
+ * string, and the envelope carries the experiment reference the read was made
+ * for, so retaining it would put whatever the connection was configured with
+ * into evidence. The experiment is retained as a digest instead, and the
+ * provider observation carries the digest of this record so the evaluator can
+ * require the export to be vouched for by the connection's provider.
+ */
+function exportEvidenceRecord(input: {
+  run: EvidenceRunContext;
+  connection: IntegrationConnection;
+  adapterRevision: string;
+  payload: LifecycleMeasurementProviderExport;
+  sourceSha256: string;
+}): Evidence {
+  return parseCompanyDefinition<Evidence>("Evidence", {
+    id: deterministicUuid(
+      `${input.run.id}:lifecycle-measurement-export:${input.payload.aggregate.providerSnapshotId}`,
+    ),
+    type: "evidence",
+    schemaVersion: "1.0.0",
+    companyId: input.run.companyId,
+    applicationId: input.run.applicationId,
+    createdAt: input.payload.aggregate.observedAt,
+    createdBy: { kind: "service", id: "lifecycle-measurement-reader" },
+    traceId: input.run.traceId,
+    causationId: input.run.id,
+    correlationId: input.run.correlationId,
+    provenance: [
+      {
+        kind: "upstream" as const,
+        source: input.connection.provider,
+        observedAt: input.payload.aggregate.observedAt,
+        contentSha256: input.sourceSha256,
+        revision: input.adapterRevision,
+      },
+    ],
+    source: LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
+    observedAt: input.payload.aggregate.observedAt,
+    content: input.payload as JsonValue,
+    contentSha256: input.sourceSha256,
+    confidence: 1,
+    sensitivity: "internal",
+    artifactId: null,
+    expiresAt: null,
+  });
+}
+
+/**
+ * The attestation binds the readout's digest to the connection, provider,
+ * adapter revision, and export it was normalized from. It is authored by a
+ * service — an operator-authored record cannot attest a readout at all — and
+ * vouched for in its own provenance by the connection's provider, so the
+ * numbers rest on a record the provider attests rather than on the reader's
+ * declaration about its own output.
+ *
+ * Its instant is the readout's own: an attestation drawn later would be a
+ * statement about a result that already existed, which says nothing about
+ * whether the provider produced it, and the evaluator refuses one that is not
+ * at or after the conversion window it reports on and the calculation it names.
+ */
+function attestationRecord(input: {
+  run: EvidenceRunContext;
+  connection: IntegrationConnection;
+  adapterRevision: string;
+  readout: LifecycleMeasurementReadout;
+}): Evidence {
+  const content = LifecycleMeasurementReadoutAttestationSchema.parse({
+    kind: LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND,
+    provider: input.readout.provider,
+    connectionId: input.connection.id,
+    adapterRevision: input.adapterRevision,
+    sourceSha256: input.readout.sourceSha256,
+    resultSha256: lifecycleMeasurementReadoutDigest(input.readout),
+  });
+  const contentSha256 = canonicalSha256(content);
+  return parseCompanyDefinition<Evidence>("Evidence", {
+    id: deterministicUuid(
+      `${input.run.id}:lifecycle-measurement-attestation:${contentSha256}`,
+    ),
+    type: "evidence",
+    schemaVersion: "1.0.0",
+    companyId: input.run.companyId,
+    applicationId: input.run.applicationId,
+    createdAt: input.readout.observedAt,
+    createdBy: { kind: "service", id: "lifecycle-measurement-reader" },
+    traceId: input.run.traceId,
+    causationId: input.run.id,
+    correlationId: input.run.correlationId,
+    provenance: [
+      {
+        kind: "tool" as const,
+        source: input.connection.provider,
+        observedAt: input.readout.observedAt,
+        contentSha256,
+        revision: input.adapterRevision,
+      },
+    ],
+    source: LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
+    observedAt: input.readout.observedAt,
+    content,
+    contentSha256,
+    confidence: 1,
+    sensitivity: "internal",
+    artifactId: null,
+    expiresAt: null,
+  });
+}
+
+type EvidenceRunContext = {
+  id: string;
+  companyId: string;
+  applicationId: string;
+  traceId: string;
+  correlationId: string | null;
+};
+
+/**
+ * The readout a snapshot declares, minus its digest and the citations that
+ * vouch for it. Every identity field is taken from the committed plan revision
+ * and only the measured half comes from the provider, so a run cannot restate
+ * the prediction it is graded against; the evaluator re-reads the same plan
+ * revision and compares.
+ */
+function buildReadout(input: {
+  planRevision: LifecycleMeasurementPlanRevision;
+  connection: IntegrationConnection;
+  adapterRevision: string;
+  aggregate: LifecycleMeasurementProviderAggregate;
+  sourceSha256: string;
+  exposureWindowStart: string;
+  exposureWindowEnd: string;
+  conversionWindowEnd: string;
+}): LifecycleMeasurementReadout {
+  const plan = input.planRevision.plan;
+  return {
+    provider: input.connection.provider,
+    adapterRevision: input.adapterRevision,
+    providerSnapshotId: input.aggregate.providerSnapshotId,
+    sourceSha256: input.sourceSha256,
+    observedAt: input.aggregate.observedAt,
+    status: input.aggregate.status,
+    planKey: plan.planKey,
+    planRevision: plan.revision,
+    journeyKey: plan.journeyKey,
+    journeyRevision: plan.journeyRevision,
+    assignmentMethod: plan.assignmentMethod,
+    exposureWindowStart: input.exposureWindowStart,
+    exposureWindowEnd: input.exposureWindowEnd,
+    conversionWindowEnd: input.conversionWindowEnd,
+    primaryMetricKey: plan.primaryMetric.metricKey,
+    eligiblePopulationSha256: plan.eligiblePopulationSha256,
+    assignedUnit: plan.assignedUnit,
+    arms: input.aggregate.arms,
+    result: input.aggregate.result,
+  };
+}
+
+function collectionIdempotencyKey(
+  runId: string,
+  input: { planKey: string; planRevision: number; lookIndex: number },
+): IdempotencyKey {
+  return `lifecycle.measurement.collect.${canonicalSha256({
+    capability: lifecycleMeasurementCollectionCapability,
+    runId,
+    planKey: input.planKey,
+    planRevision: input.planRevision,
+    lookIndex: input.lookIndex,
+  })}` as IdempotencyKey;
+}

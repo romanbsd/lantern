@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   LifecycleMeasurementAllocationSchema,
   LifecycleMeasurementDecisionSchema,
-  LifecycleMeasurementIdentifierSchema,
+  LifecycleMeasurementMetricKeySchema,
   LifecycleMeasurementPlanDraftSchema,
   LifecycleMeasurementPlanRecordRequestSchema,
   LifecycleMeasurementPortfolioSchema,
@@ -20,6 +20,7 @@ function planDraft(overrides: Record<string, unknown> = {}) {
     connectionId,
     journeyKey: "onboarding-day-1",
     journeyRevision: 1,
+    experimentSha256: "e1".repeat(32),
     eligiblePopulationSha256: "a".repeat(64),
     assignedUnit: "account",
     allocation: { treatmentPercent: 90, holdoutPercent: 10 },
@@ -125,9 +126,14 @@ function request(overrides: Record<string, unknown> = {}) {
 }
 
 function planRecord(overrides: Record<string, unknown> = {}) {
+  // The declaration is the draft without the experiment identity the service
+  // mints: a caller that could name the experiment could name one the plan was
+  // not written about.
+  const declaration: Record<string, unknown> = { ...planDraft() };
+  delete declaration.experimentSha256;
   return {
     idempotencyKey: "lifecycle-holdout-plan-2026-09-01-0001",
-    plan: planDraft(),
+    plan: declaration,
     ...overrides,
   };
 }
@@ -227,6 +233,21 @@ describe("lifecycle measurement plan", () => {
       providerResult({ calculationVersion: "1.2.3+555.123.4567" }),
       providerResult({ calculationVersion: "1.2.3+customer-alice" }),
       providerResult({ calculationVersion: "1.2.3-9f2b7c1d4e5a6b7" }),
+      // A prefix does not launder what follows it. Grading only the whole
+      // suffix would admit each of these, because the reference is one
+      // component in, one component behind, or split across two components.
+      providerResult({ calculationVersion: "1.2.3+x.555.123.4567" }),
+      providerResult({ calculationVersion: "1.2.3+x.customer-alice" }),
+      providerResult({ calculationVersion: "1.2.3+customer-alice.x" }),
+      providerResult({ calculationVersion: "1.2.3+9f2b7c.1d4e5a6b" }),
+      // A label glued to the reference instead of separated from it conceals
+      // it from a scan that only ever sees whole components, so each component
+      // is graded again with its leading letter run cut back a letter at a
+      // time, which surfaces the reference wherever the label ends.
+      providerResult({ calculationVersion: "1.2.3+x555.123.4567" }),
+      providerResult({ calculationVersion: "1.2.3+xcustomer-alice" }),
+      providerResult({ calculationVersion: "1.2.3+x9f2b7c1d4e5a6b" }),
+      providerResult({ calculationVersion: "1.2.3+build555.123.4567" }),
       providerResult({
         significance: {
           method: "user:123",
@@ -247,6 +268,7 @@ describe("lifecycle measurement plan", () => {
       expect(
         LifecycleMeasurementSnapshotSchema.safeParse(snapshot({ result }))
           .success,
+        JSON.stringify(result),
       ).toBe(false);
     }
   });
@@ -465,12 +487,17 @@ describe("lifecycle measurement plan", () => {
         ).success,
       ).toBe(true);
     }
-    // A metric key joins its words with underscores and carries more than one
-    // of them, which is not how a handle is written, so a catalogued metric
-    // that begins with one of those words is not a reference.
+    // A metric key joins its words with underscores, which is also how a
+    // profile name is written: `customer_voice_followup` is a metric a journey
+    // may measure and `customer_alice_smith` is a recipient, and the two are
+    // the same shape. The schema therefore admits both and the catalogue
+    // decides — the plan store resolves every metric key against the journey
+    // revision that declares it — so the shape is asserted here only for the
+    // lexemes no name may carry.
     for (const metricKey of [
       "customer_voice_followup",
       "account_activation_rate",
+      "customer_alice_smith",
     ]) {
       expect(
         LifecycleMeasurementPlanDraftSchema.safeParse(
@@ -478,27 +505,56 @@ describe("lifecycle measurement plan", () => {
         ).success,
       ).toBe(true);
       expect(
-        LifecycleMeasurementIdentifierSchema.safeParse(metricKey).success,
+        LifecycleMeasurementMetricKeySchema.safeParse(metricKey).success,
       ).toBe(true);
     }
+    for (const metricKey of [
+      // A mailbox, whitespace, a dialable or account-length number, an opaque
+      // token, and a segment carrying no letter.
+      "alice.smith@example.com",
+      "activation rate",
+      "15551234567",
+      "9f2b7c1d4e5a6b7c8d9e0f1a2b3c4d5e",
+      "activation_1234567",
+    ]) {
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ primaryMetric: { metricKey, direction: "increase" } }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementMetricKeySchema.safeParse(metricKey).success,
+      ).toBe(false);
+    }
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({
+          primaryMetric: { metricKey: "voice_followup", direction: "increase" },
+        }),
+      ).success,
+    ).toBe(true);
   });
 
   it("rejects a handle in every field a namespace can open", () => {
     // The subject pattern is the fail-closed edge for the fields no catalogue
-    // resolves, so it has to hold wherever a key, a metric name, or a provider
-    // identity is written: one namespace and one handle is a recipient whoever
-    // the provider is, and joining it with a dot, dash, colon, or underscore
-    // does not change what it names.
+    // resolves — a plan key, a journey key, a provider identity — so it has to
+    // hold wherever one is written: a namespace and one or more handles is a
+    // recipient whoever the provider is, and joining it with a dot, dash,
+    // colon, or underscore — or adding a word to it — does not change what it
+    // names.
     for (const handle of [
       "customer_alice",
       "member-alice",
       "account.alice",
       "user:alice",
       "profile_9f2b",
+      // The longer handles a profile name is written with. Grading the
+      // single-token form alone would leave these able to pose as keys.
+      "customer_alice_smith",
+      "member-alice-smith",
+      "employee.roman.shterenzon",
+      "account.alice.smith",
     ]) {
-      expect(
-        LifecycleMeasurementIdentifierSchema.safeParse(handle).success,
-      ).toBe(false);
       expect(
         LifecycleMeasurementPlanDraftSchema.safeParse(
           planDraft({ planKey: handle }),
@@ -507,13 +563,6 @@ describe("lifecycle measurement plan", () => {
       expect(
         LifecycleMeasurementPlanDraftSchema.safeParse(
           planDraft({ journeyKey: handle }),
-        ).success,
-      ).toBe(false);
-      expect(
-        LifecycleMeasurementPlanDraftSchema.safeParse(
-          planDraft({
-            primaryMetric: { metricKey: handle, direction: "increase" },
-          }),
         ).success,
       ).toBe(false);
       expect(
@@ -538,6 +587,14 @@ describe("lifecycle measurement plan", () => {
         snapshot({
           provider: "member_alice",
           adapterRevision: "member_alice@2026.09.12",
+        }),
+      ).success,
+    ).toBe(false);
+    expect(
+      LifecycleMeasurementSnapshotSchema.safeParse(
+        snapshot({
+          provider: "customer-alice-smith",
+          adapterRevision: "customer-alice-smith@2026.09.12",
         }),
       ).success,
     ).toBe(false);
@@ -762,9 +819,8 @@ describe("lifecycle measurement plan", () => {
     // to the plan, so a single fixed-horizon readout is the horizon elapsing at
     // an instant its own windows measure: a longer horizon stops after the
     // conversion window closed, and a shorter one reads data from beyond the
-    // stop it declares. A cadence the span does not land on can never be read
-    // on. Either way the experiment would never settle as planned, so both are
-    // refused when the plan is recorded.
+    // stop it declares. Either way the experiment would never settle as
+    // planned, so both are refused when the plan is recorded.
     for (const horizonHours of [241, 239]) {
       expect(
         LifecycleMeasurementPlanDraftSchema.safeParse(
@@ -804,6 +860,11 @@ describe("lifecycle measurement plan", () => {
     for (const stopRule of [
       { kind: "sequential", analysisIntervalHours: 240, plannedLooks: 4 },
       { kind: "sequential", analysisIntervalHours: 240, plannedLooks: 1 },
+      // An interval wider than the measured span leaves a gap between the
+      // periods each analysis reads. The periods are still distinct — which is
+      // what the precommitted cadence exists to guarantee — so a span that does
+      // not divide the interval is not a reason to refuse the plan.
+      { kind: "sequential", analysisIntervalHours: 336, plannedLooks: 3 },
     ]) {
       expect(
         LifecycleMeasurementPlanDraftSchema.safeParse(planDraft({ stopRule }))
