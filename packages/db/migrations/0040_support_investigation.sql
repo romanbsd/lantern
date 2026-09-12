@@ -63,9 +63,16 @@ CREATE INDEX support_investigation_receipts_expiry_idx
 -- provider's own `updated_at`; an exact-timestamp conflict breaks the tie
 -- deterministically on the evidence content digest so a stale or duplicate
 -- read can never overwrite a newer or equally-current revision.
+--
+-- Keyed by external_account_id (not just the hashed message id): the hash is
+-- sha256("message:<raw id>") alone, so two distinct Chatwoot accounts using
+-- the same raw numeric message id would otherwise collide and let one
+-- account's evidence silently replace another's current state.
 CREATE TABLE support_investigation_message_state (
   application_id uuid NOT NULL,
   provider text NOT NULL,
+  external_account_id text NOT NULL
+    CHECK (length(external_account_id) BETWEEN 1 AND 120),
   provider_conversation_id text NOT NULL
     CHECK (provider_conversation_id ~ '^[a-f0-9]{64}$'),
   provider_message_id text NOT NULL
@@ -75,7 +82,7 @@ CREATE TABLE support_investigation_message_state (
   content_sha256 text NOT NULL CHECK (content_sha256 ~ '^[a-f0-9]{64}$'),
   evidence_id uuid NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  PRIMARY KEY (application_id, provider, provider_message_id),
+  PRIMARY KEY (application_id, provider, external_account_id, provider_message_id),
   CONSTRAINT support_investigation_message_state_endpoint_fk
     FOREIGN KEY (application_id, endpoint_id)
     REFERENCES integration_connection_endpoints(application_id, id)

@@ -156,6 +156,7 @@ describe("support investigation routes", () => {
       store,
       fetchReturning({
         id: 555,
+        inbox_id: 7,
         status: "open",
         priority: "high",
         created_at: 1_700_000_000,
@@ -185,6 +186,8 @@ describe("support investigation routes", () => {
     const { app, restoreFetch } = appWith(
       store,
       fetchReturning({
+        id: 555,
+        inbox_id: 7,
         payload: [
           {
             id: 90210,
@@ -248,6 +251,7 @@ describe("support investigation routes", () => {
       store,
       fetchReturning({
         id: 555,
+        inbox_id: 7,
         status: "open",
         created_at: 1,
         updated_at: 1,
@@ -278,6 +282,30 @@ describe("support investigation routes", () => {
         `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
       );
       expect(response.status).toBe(429);
+    } finally {
+      restoreFetch();
+    }
+  });
+
+  it("returns 502 when the conversation belongs to a different Chatwoot inbox", async () => {
+    const store = new FakeStore();
+    const { app, restoreFetch } = appWith(
+      store,
+      fetchReturning({
+        id: 555,
+        inbox_id: 99,
+        status: "open",
+        created_at: 1,
+        updated_at: 1,
+        messages: [],
+      }),
+    );
+    try {
+      const response = await request(app).get(
+        `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
+      );
+      expect(response.status).toBe(502);
+      expect(store.recordConversationRead).not.toHaveBeenCalled();
     } finally {
       restoreFetch();
     }

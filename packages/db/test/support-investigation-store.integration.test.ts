@@ -10,6 +10,7 @@ import {
 import {
   PostgresSupportInvestigationStore,
   SupportInvestigationEndpointStateError,
+  SupportInvestigationMalformedSnapshotError,
   type ConversationInvestigationInput,
   type MessageInvestigationInput,
   type ResolvedInvestigationEndpoint,
@@ -360,16 +361,112 @@ if (!databaseUrl) {
         text: "beta [redacted-email]",
       }),
     );
-    // Each read reports current=true for the state at the moment it was
-    // recorded; the tie-break is deterministic (higher content digest wins),
-    // so exactly one evidence id ends up referenced by current state.
-    expect(first.citedEvidenceId).not.toBe(second.citedEvidenceId);
+    // The tie-break is deterministic (higher content digest wins). The first
+    // read always becomes current (nothing preceded it); the second read
+    // becomes current only if its digest is higher, in which case it gets
+    // its own evidence, otherwise it cites the first read's evidence instead
+    // of creating a new (never-current) evidence record.
+    expect(first.current).toBe(true);
+    if (second.current) {
+      expect(second.citedEvidenceId).not.toBe(first.citedEvidenceId);
+    } else {
+      expect(second.citedEvidenceId).toBe(first.citedEvidenceId);
+    }
     const state = await sql`
       SELECT evidence_id FROM support_investigation_message_state
        WHERE application_id = ${sporeId} AND provider_message_id = ${providerMessageId}`;
-    expect([first.citedEvidenceId, second.citedEvidenceId]).toContain(
-      state[0]?.evidence_id,
+    expect(state[0]?.evidence_id).toBe(
+      second.current ? second.citedEvidenceId : first.citedEvidenceId,
     );
+  });
+
+  it("rejects a message investigation once the connection secret is rotated mid-request", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3007",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    await sql`UPDATE integration_connections
+       SET secret_ref = 'CHATWOOT_API_TOKEN_ROTATED'
+       WHERE id = ${sporeConnectionId}`;
+    await expect(
+      store.recordMessageRead(messageInput(endpoint)),
+    ).rejects.toBeInstanceOf(SupportInvestigationEndpointStateError);
+    await sql`UPDATE integration_connections
+       SET secret_ref = 'CHATWOOT_API_TOKEN' WHERE id = ${sporeConnectionId}`;
+  });
+
+  it("isolates message state across accounts that share a raw provider message id", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const sporeEndpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3008",
+      "42",
+    );
+    const mycologistEndpointId = await insertEndpoint(
+      mycologistId,
+      mycologistConnectionId,
+      "3008",
+      "43",
+    );
+    const sporeEndpoint = await resolveEndpoint(
+      store,
+      sporeId,
+      sporeEndpointId,
+    );
+    const mycologistEndpoint = await resolveEndpoint(
+      store,
+      mycologistId,
+      mycologistEndpointId,
+    );
+    // Both endpoints observe the same raw Chatwoot message id, so they hash
+    // to the same provider_message_id; only external_account_id keeps their
+    // current-state rows from colliding.
+    const providerMessageId = providerReference("message", "shared-id");
+    const sporeView = await store.recordMessageRead(
+      messageInput(sporeEndpoint, {
+        providerMessageId,
+        text: "spore account message [redacted-email]",
+      }),
+    );
+    const mycologistView = await store.recordMessageRead(
+      messageInput(mycologistEndpoint, {
+        providerMessageId,
+        text: "mycologist account message [redacted-email]",
+      }),
+    );
+    expect(sporeView.current).toBe(true);
+    expect(mycologistView.current).toBe(true);
+    expect(sporeView.citedEvidenceId).not.toBe(mycologistView.citedEvidenceId);
+    const states = await sql`
+      SELECT external_account_id, evidence_id
+        FROM support_investigation_message_state
+       WHERE provider_message_id = ${providerMessageId}
+       ORDER BY external_account_id`;
+    expect(states).toHaveLength(2);
+  });
+
+  it("rejects a message snapshot with no providerUpdatedAt", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3009",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    await expect(
+      store.recordMessageRead(
+        messageInput(endpoint, {
+          providerMessageId: providerReference("message", "90215"),
+          providerUpdatedAt: null,
+        }),
+      ),
+    ).rejects.toBeInstanceOf(SupportInvestigationMalformedSnapshotError);
   });
 
   it("rejects a message investigation once the endpoint is revoked mid-request", async () => {

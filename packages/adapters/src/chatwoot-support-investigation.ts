@@ -37,8 +37,11 @@ const MAX_MESSAGE_SEARCH_PAGES = 5;
 
 const ChatwootConversationShowSchema = z
   .object({
-    id: z.number().int().positive(),
-    inbox_id: z.number().int().positive().optional(),
+    id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    // Required: the endpoint's authorized inbox must be checked against this
+    // on every read, so a conversation cannot be investigated through an
+    // endpoint scoped to a different inbox.
+    inbox_id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     status: z.string().max(40).optional(),
     priority: z.string().max(40).nullable().optional(),
     created_at: z.number().int().nonnegative().optional(),
@@ -50,7 +53,7 @@ const ChatwootConversationShowSchema = z
 
 const ChatwootMessageSchema = z
   .object({
-    id: z.number().int().positive(),
+    id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     conversation_id: z.number().int().positive().optional(),
     message_type: z.union([z.string(), z.number()]).optional(),
     private: z.boolean().optional(),
@@ -146,6 +149,10 @@ export class ChatwootSupportProvider implements SupportProvider {
     private readonly apiAccessToken: string,
     allowedHosts: readonly string[],
     private readonly timeoutMs: number,
+    // The Chatwoot inbox this endpoint is authorized to investigate. Every
+    // conversation/message read must belong to this inbox, or the request
+    // fails closed rather than silently reading a different inbox.
+    private readonly expectedExternalEndpointId: string,
     private readonly fetchImplementation: typeof fetch = fetch,
     private readonly logger?: LanternLogger,
   ) {
@@ -161,19 +168,9 @@ export class ChatwootSupportProvider implements SupportProvider {
   async getConversation(
     externalConversationId: string,
   ): Promise<SupportConversationSnapshot> {
-    const url = new URL(
-      `${this.accountIdentity}/conversations/${externalConversationId}`,
+    const { conversation, body } = await this.fetchConversation(
+      externalConversationId,
     );
-    const body = await this.fetchJson(url);
-    const parsed = ChatwootConversationShowSchema.safeParse(
-      JSON.parse(body),
-    );
-    if (!parsed.success)
-      throw new SupportProviderError(
-        "Chatwoot conversation response was malformed",
-        "malformed",
-      );
-    const conversation = parsed.data;
     return {
       provider: this.provider,
       providerConversationId: providerReference(
@@ -190,10 +187,34 @@ export class ChatwootSupportProvider implements SupportProvider {
     };
   }
 
+  private async fetchConversation(externalConversationId: string): Promise<{
+    conversation: z.infer<typeof ChatwootConversationShowSchema>;
+    body: string;
+  }> {
+    const url = new URL(
+      `${this.accountIdentity}/conversations/${externalConversationId}`,
+    );
+    const body = await this.fetchJson(url);
+    const parsed = ChatwootConversationShowSchema.safeParse(JSON.parse(body));
+    if (!parsed.success)
+      throw new SupportProviderError(
+        "Chatwoot conversation response was malformed",
+        "malformed",
+      );
+    const conversation = parsed.data;
+    if (String(conversation.inbox_id) !== this.expectedExternalEndpointId)
+      throw new SupportProviderError(
+        "Chatwoot conversation does not belong to the authorized inbox",
+        "authorization_scope",
+      );
+    return { conversation, body };
+  }
+
   async getMessage(
     externalConversationId: string,
     externalMessageId: string,
   ): Promise<SupportMessageSnapshot> {
+    await this.fetchConversation(externalConversationId);
     const targetId = Number(externalMessageId);
     let before: number | undefined;
     for (let page = 0; page < MAX_MESSAGE_SEARCH_PAGES; page += 1) {
@@ -217,6 +238,18 @@ export class ChatwootSupportProvider implements SupportProvider {
         );
       const match = matches[0];
       if (match) {
+        const providerUpdatedAt = toIsoTimestamp(
+          match.updated_at ?? match.created_at,
+        );
+        if (providerUpdatedAt === null)
+          // Current-state ordering depends on a provider timestamp; a
+          // message lacking both created_at and updated_at cannot be
+          // projected safely and must fail closed instead of corrupting the
+          // correction ordering.
+          throw new SupportProviderError(
+            "Chatwoot message has no created_at or updated_at timestamp",
+            "malformed",
+          );
         const filtered = filterSupportText(match.content ?? null);
         const attachments = match.attachments ?? [];
         return {
@@ -234,7 +267,7 @@ export class ChatwootSupportProvider implements SupportProvider {
                 : "unknown",
           isPrivate: match.private === true,
           occurredAt: toIsoTimestamp(match.created_at),
-          providerUpdatedAt: toIsoTimestamp(match.updated_at ?? match.created_at),
+          providerUpdatedAt,
           contentState: filtered.state,
           text: filtered.text,
           redactions: filtered.redactions,
