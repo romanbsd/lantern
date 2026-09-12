@@ -1160,31 +1160,30 @@ export function evaluateLifecycleMeasurement(
         );
       } else {
         // A ratio of two provider-rounded numbers moves with the rounding of
-        // its denominator as much as with its numerator, so the interval the
-        // reported ratio may legitimately fall in is built from both arms —
-        // including the baseline extrema — rather than by scaling the numerator
-        // slack by the nominal baseline. Reported arms of `0.02` and `0.01` can
-        // honestly carry nearly `400%`: unrounded `0.0249` over `0.0051` is
-        // `388%` while both round to the reported values.
+        // each arm, so the interval the reported ratio may legitimately fall in
+        // is built from the arm intervals themselves — every corner of the
+        // treatment and holdout ranges — rather than from the reported
+        // difference over a baseline range, which treats a difference and its
+        // own subtrahend as independent. Reported arms of `0.02` and `0.01` can
+        // honestly carry `400%`: unrounded `0.025` over `0.005` is `388%` while
+        // both round to the reported values.
         const treatmentValue = snapshot.arms.treatment.metricValue;
         const armDecimals = referenceDecimalsOf([treatmentValue, holdoutValue]);
-        const armSlack = reportingSlack(treatmentValue, holdoutValue);
+        const treatmentSlack = decimalSlack(treatmentValue, armDecimals);
         const holdoutSlack = decimalSlack(holdoutValue, armDecimals);
-        // The baseline interval never reaches zero: a reported value has as many
+        // Neither arm interval reaches zero: a reported value has as many
         // decimals as its shortest form carries and is a multiple of the last of
         // them, so half a unit in that place is at most half the value and its
         // lowest rounding is at least half the value. An exactly zero baseline
         // therefore has no ratio to grade and was already refused above; nothing
         // else can put a zero in the denominator.
-        const baselineLow = holdoutValue - holdoutSlack;
-        const baselineHigh = holdoutValue + holdoutSlack;
-        const numeratorLow = armDelta - armSlack;
-        const numeratorHigh = armDelta + armSlack;
-        const expectedPercents = [numeratorLow, numeratorHigh].flatMap(
-          (numerator) =>
-            [baselineLow, baselineHigh].map(
-              (baseline) => (numerator / baseline) * 100,
-            ),
+        const expectedPercents = [
+          treatmentValue - treatmentSlack,
+          treatmentValue + treatmentSlack,
+        ].flatMap((treatment) =>
+          [holdoutValue - holdoutSlack, holdoutValue + holdoutSlack].map(
+            (baseline) => ((treatment - baseline) / baseline) * 100,
+          ),
         );
         const ratioSlack = reportingSlack(effect.relativeEffectPercent);
         if (
@@ -1357,11 +1356,14 @@ export function evaluateLifecycleMeasurement(
             : result.effect.absoluteEffect < 0;
         kind = improved ? "candidate_win" : "stop_harm";
       }
-    } else if (!result.stopRuleSatisfied && lookIndex < plannedLooks(plan)) {
-      // A non-significant analysis leaves the experiment open only while the
-      // plan still has an analysis to spend. Once its looks are spent the
-      // experiment closed without a decision: there is no further precommitted
-      // look that could produce one, and reopening it would be a new experiment.
+    } else if (lookIndex < plannedLooks(plan)) {
+      // A non-significant analysis leaves the experiment open while the plan
+      // still has an analysis to spend. The provider's own stopping-rule flag
+      // cannot close it early: the plan precommitted these looks, and it is the
+      // plan, not a flag the caller supplies, that decides when the experiment
+      // is over. Once its looks are spent the experiment closed without a
+      // decision: there is no further precommitted look that could produce one,
+      // and reopening it would be a new experiment.
       kind = "continue";
     } else {
       issues.push(

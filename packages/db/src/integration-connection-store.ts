@@ -11,7 +11,7 @@ import {
   type IntegrationConnectionPatch,
   type IntegrationHealthStatus,
 } from "@lantern/contracts";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 
 type ConnectionRow = {
   id: string;
@@ -242,7 +242,7 @@ export class PostgresIntegrationConnectionStore implements IntegrationConnection
  * authorization decision made from this read cannot be invalidated afterwards.
  */
 export async function readConnectionForShareWithSql(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   applicationId: string,
   connectionId: string,
 ): Promise<IntegrationConnection | null> {

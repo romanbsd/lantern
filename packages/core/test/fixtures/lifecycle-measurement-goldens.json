@@ -177,6 +177,33 @@
       }
     },
     {
+      "name": "a provider stop rule cannot end a sequential plan before its looks are spent",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 3
+          },
+          "minimumConfidenceLevel": 0.85
+        },
+        "snapshot": {
+          "result": {
+            "significance": {
+              "significant": false
+            },
+            "stopRuleSatisfied": true
+          }
+        }
+      },
+      "expected": {
+        "decision": "continue",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": []
+      }
+    },
+    {
       "name": "reaching the stop rule without a significant effect is inconclusive",
       "patch": {
         "snapshot": {
