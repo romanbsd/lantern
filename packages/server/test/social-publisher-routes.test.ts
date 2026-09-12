@@ -176,6 +176,7 @@ function harness(existing: readonly ExternalAction[] = []) {
   } as unknown as ApplicationStore;
   const integrationConnectionStore = {
     get: vi.fn(async () => connection),
+    list: vi.fn(async () => [connection]),
   } as unknown as IntegrationConnectionStore;
   const socialExportStore = {
     getRevision: vi.fn(async () => revision),

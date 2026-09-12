@@ -2390,59 +2390,75 @@ export class OperatorCommandService {
     }
 
     // ponytail: propose-side check is a fail-fast approximation keyed off
-    // ExternalAction.createdAt (the domain model has no completedAt). The
-    // adapter's execute() re-checks against evidence recorded for
-    // actually-published statuses and is what actually enforces the
-    // policy.
-    const candidateAt = input.scheduledAt ?? new Date().toISOString();
-    const recentTimestamps = await this.recentSocialPublishTimestamps(
-      applicationId,
-      connection.id,
-    );
-    const frequency = evaluateSocialPublishFrequency(
-      recentTimestamps,
-      DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
-      candidateAt,
-    );
-    if (!frequency.allowed) {
-      throw new IntegrationConnectionStateError(
-        `Social publication rejected by frequency policy: ${frequency.reason}`,
-      );
-    }
+    // ExternalAction.createdAt/scheduledAt (the domain model has no
+    // completedAt). The adapter's execute() re-checks against evidence
+    // recorded for actually-published statuses and is what actually
+    // enforces the policy.
+    //
+    // Checked and inserted under an account-scoped, in-process lock: two
+    // concurrent proposals for the same account would otherwise both read
+    // the same reservations, both pass, and both insert, recreating the
+    // exact collision this reservation is meant to prevent. This closes
+    // the race within a single server process; a second process racing
+    // the same account is the residual gap left to execute-time's
+    // retryable frequency check.
+    const stored = await this.withSocialPublishReservationLock(
+      connection.companyId,
+      connection.provider,
+      connection.accountIdentity,
+      async () => {
+        const candidateAt = input.scheduledAt ?? new Date().toISOString();
+        const recentTimestamps = await this.recentSocialPublishTimestamps(
+          connection.companyId,
+          connection.provider,
+          connection.accountIdentity,
+        );
+        const frequency = evaluateSocialPublishFrequency(
+          recentTimestamps,
+          DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
+          candidateAt,
+        );
+        if (!frequency.allowed) {
+          throw new IntegrationConnectionStateError(
+            `Social publication rejected by frequency policy: ${frequency.reason}`,
+          );
+        }
 
-    const now = new Date().toISOString();
-    const action = parseCompanyDefinition<ExternalAction>("ExternalAction", {
-      id: randomUUID(),
-      type: "external_action",
-      schemaVersion: "1.0.0",
-      companyId: connection.companyId,
-      applicationId,
-      createdAt: now,
-      createdBy: { kind: "human", id: actorId },
-      traceId: randomUUID(),
-      causationId: null,
-      correlationId: null,
-      provenance: [
-        {
-          kind: "human",
-          source: "payload-dashboard",
-          observedAt: now,
-          contentSha256: requestSha256,
-        },
-      ],
-      runId: null,
-      capability: mastodonPublicationCapability,
-      riskClass: 2,
-      status: "pending_approval",
-      request,
-      requestSha256,
-      idempotencyKey,
-      approvalId: randomUUID(),
-      providerReference: null,
-    });
-    const stored = await this.externalActions.propose(
-      action,
-      input.scheduledAt ?? null,
+        const now = new Date().toISOString();
+        const action = parseCompanyDefinition<ExternalAction>(
+          "ExternalAction",
+          {
+            id: randomUUID(),
+            type: "external_action",
+            schemaVersion: "1.0.0",
+            companyId: connection.companyId,
+            applicationId,
+            createdAt: now,
+            createdBy: { kind: "human", id: actorId },
+            traceId: randomUUID(),
+            causationId: null,
+            correlationId: null,
+            provenance: [
+              {
+                kind: "human",
+                source: "payload-dashboard",
+                observedAt: now,
+                contentSha256: requestSha256,
+              },
+            ],
+            runId: null,
+            capability: mastodonPublicationCapability,
+            riskClass: 2,
+            status: "pending_approval",
+            request,
+            requestSha256,
+            idempotencyKey,
+            approvalId: randomUUID(),
+            providerReference: null,
+          },
+        );
+        return this.externalActions.propose(action, input.scheduledAt ?? null);
+      },
     );
     await this.audit({
       eventType: "social_publisher.publication_proposed",
@@ -2464,14 +2480,37 @@ export class OperatorCommandService {
   }
 
   private async recentSocialPublishTimestamps(
-    applicationId: string,
-    connectionId: string,
+    companyId: string,
+    provider: string,
+    accountIdentity: string,
   ): Promise<readonly string[]> {
-    const actions = await this.externalActions.list(applicationId);
-    return actions
-      .filter(
-        (candidate) =>
-          candidate.capability === mastodonPublicationCapability &&
+    // Scoped by company + account identity, not application + connection:
+    // the same real Mastodon account can be connected to more than one
+    // application in this company (each with its own application-scoped
+    // connection row), and execute-time enforces the frequency policy by
+    // company + account identity (see loadRecentPublishTimestamps in
+    // social-publisher-actions.ts). Scanning only the proposing
+    // application's own connection would miss another application's
+    // reservation for the same real account.
+    const applications = await this.applications.list();
+    const timestamps: string[] = [];
+    for (const application of applications) {
+      const connections = await this.integrationStore().list(application.id);
+      const matchingConnectionIds = new Set(
+        connections
+          .filter(
+            (candidate) =>
+              candidate.companyId === companyId &&
+              candidate.provider === provider &&
+              candidate.accountIdentity === accountIdentity,
+          )
+          .map((candidate) => candidate.id),
+      );
+      if (matchingConnectionIds.size === 0) continue;
+      const actions = await this.externalActions.list(application.id);
+      for (const candidate of actions) {
+        if (
+          candidate.capability !== mastodonPublicationCapability ||
           // Not just "succeeded": a proposal approved but not yet executed
           // (or mid-execution/reconciling) still holds its slot in the
           // frequency window. Ignoring it here would let a second proposal
@@ -2479,10 +2518,63 @@ export class OperatorCommandService {
           // executes, so both later collide at execute-time where the
           // shared runtime's fixed, short retry backoff cannot honor the
           // policy's much longer minimum-gap/window durations.
-          SOCIAL_PUBLISH_FREQUENCY_RESERVING_STATUSES.has(candidate.status) &&
-          isConnectionRequest(candidate.request, connectionId),
-      )
-      .map((candidate) => candidate.createdAt);
+          !SOCIAL_PUBLISH_FREQUENCY_RESERVING_STATUSES.has(candidate.status)
+        ) {
+          continue;
+        }
+        const parsedRequest = SocialPublicationActionRequestSchema.safeParse(
+          candidate.request,
+        );
+        if (
+          !parsedRequest.success ||
+          !matchingConnectionIds.has(parsedRequest.data.connectionId)
+        ) {
+          continue;
+        }
+        // A frozen schedule reserves its actual publish instant, not the
+        // moment it was proposed: using createdAt for a scheduled action
+        // would make it look many hours closer to or further from another
+        // conflicting scheduled post than it really is, letting both pass
+        // this check.
+        timestamps.push(parsedRequest.data.scheduledAt ?? candidate.createdAt);
+      }
+    }
+    return timestamps;
+  }
+
+  private readonly socialPublishReservationLocks = new Map<
+    string,
+    Promise<void>
+  >();
+
+  // In-process mutex, keyed by account: serializes the frequency-policy
+  // check and the resulting propose() insert per (company, provider,
+  // account) so two concurrent proposals for the same account can't both
+  // read the same reservations, both pass, and both insert. Only covers
+  // races within this server process; a second process racing the same
+  // account is the residual gap left to execute-time's retryable check.
+  private async withSocialPublishReservationLock<T>(
+    companyId: string,
+    provider: string,
+    accountIdentity: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const key = `${companyId}:${provider}:${accountIdentity}`;
+    const previous =
+      this.socialPublishReservationLocks.get(key) ?? Promise.resolve();
+    const result = previous.then(fn);
+    const next = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.socialPublishReservationLocks.set(key, next);
+    try {
+      return await result;
+    } finally {
+      if (this.socialPublishReservationLocks.get(key) === next) {
+        this.socialPublishReservationLocks.delete(key);
+      }
+    }
   }
 
   async proposeGooglePlayPublication(
@@ -3962,15 +4054,6 @@ function missingApplication(applicationId: string): ApplicationNotFoundError {
 const SOCIAL_PUBLISH_FREQUENCY_RESERVING_STATUSES = new Set<
   ExternalAction["status"]
 >(["pending_approval", "approved", "executing", "reconciling", "succeeded"]);
-
-function isConnectionRequest(request: unknown, connectionId: string): boolean {
-  return (
-    typeof request === "object" &&
-    request !== null &&
-    !Array.isArray(request) &&
-    (request as Record<string, unknown>).connectionId === connectionId
-  );
-}
 
 function safeGooglePlayPackage(accountIdentity: string): string | null {
   try {

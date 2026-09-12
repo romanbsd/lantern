@@ -179,6 +179,7 @@ function service(
   } as unknown as ApplicationStore;
   const connections = {
     get: vi.fn(async () => connection),
+    list: vi.fn(async () => (connection ? [connection] : [])),
   } as unknown as IntegrationConnectionStore;
   const packages = {
     getRevision: vi.fn(async () => packageRevision),
@@ -586,7 +587,14 @@ describe("Social publication propose command", () => {
       capability: mastodonPublicationCapability,
       riskClass: 2,
       status: "succeeded" as const,
-      request: { connectionId },
+      request: {
+        connectionId,
+        accountIdentity,
+        packageId,
+        revision,
+        revisionSha256: revision.sha256,
+        scheduledAt: null,
+      },
       requestSha256: "b".repeat(64),
       idempotencyKey: `social-publication:${connectionId}:already-published`,
       approvalId: null,
@@ -631,7 +639,14 @@ describe("Social publication propose command", () => {
       capability: mastodonPublicationCapability,
       riskClass: 2,
       status: "pending_approval" as const,
-      request: { connectionId },
+      request: {
+        connectionId,
+        accountIdentity,
+        packageId,
+        revision,
+        revisionSha256: revision.sha256,
+        scheduledAt: null,
+      },
       requestSha256: "b".repeat(64),
       idempotencyKey: `social-publication:${connectionId}:not-yet-executed`,
       approvalId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
