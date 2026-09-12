@@ -996,19 +996,27 @@ export function registerSocialPublisherActionAdapter(
         // of which of the company's applications sent it — but must not
         // cross into an unrelated company's applications that happen to
         // reuse the same account identity string.
-        const rows = await database.sql<Array<{ observed_at: Date }>>`
-          SELECT er.observed_at FROM evidence_records er
+        // Filtered and ordered on created_at, not observed_at: observed_at
+        // holds Mastodon's own status.created_at, an untrusted provider
+        // clock that can run ahead of or behind this worker and would let
+        // clock skew shrink or bypass the frequency policy's window.
+        // created_at holds the local publishAt captured under the same
+        // publication lock right before the provider call (see
+        // evidence-store.ts's INSERT, which persists evidence.createdAt
+        // verbatim), so it's the trusted instant policy accounting needs.
+        const rows = await database.sql<Array<{ created_at: Date }>>`
+          SELECT er.created_at FROM evidence_records er
           JOIN external_actions ea
             ON ea.id = er.causation_id AND ea.application_id = er.application_id
           JOIN applications app ON app.id = ea.application_id
           WHERE app.company_id = ${companyId}
             AND er.source = ${SOCIAL_OFFICIAL_PUBLICATION_SOURCE}
             AND ea.request->>'accountIdentity' = ${accountIdentity}
-            AND er.observed_at >= ${sinceIso}
-          ORDER BY er.observed_at DESC
+            AND er.created_at >= ${sinceIso}
+          ORDER BY er.created_at DESC
           LIMIT 200
         `;
-        return rows.map((row) => row.observed_at.toISOString());
+        return rows.map((row) => row.created_at.toISOString());
       },
       hasUnresolvedPublication: async (
         companyId,
