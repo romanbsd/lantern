@@ -10,7 +10,6 @@ import {
   type LifecycleMeasurementIssue,
   type LifecycleMeasurementPlanDraft,
   type LifecycleMeasurementSnapshot,
-  type LifecycleMeasurementStopRule,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "./canonical-json.js";
 import { isReservedEvidenceSource } from "./evidence.js";
@@ -18,8 +17,9 @@ import { isReservedEvidenceSource } from "./evidence.js";
 const HOUR_MS = 60 * 60 * 1_000;
 
 /**
- * Tolerance for comparing a reported p-value against the significance level
- * implied by the reported confidence level, both of which arrive as floats.
+ * Tolerance for comparisons between reported or derived floats — a p-value
+ * against a significance level, a graded degradation against its threshold —
+ * so a bound that is reached exactly is not decided by representation error.
  */
 const LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON = 1e-9;
 
@@ -64,9 +64,8 @@ export type LifecycleMeasurementRecordedVerdict = {
 };
 
 /**
- * A readout already admitted for the same plan revision. A plan revision is
- * read out more than once — a sequential plan precommits to analyses on a
- * cadence, and a fixed-horizon plan can be read at interim points — so a second
+ * A readout already recorded for the same plan revision. A plan revision is
+ * read out more than once when it precommits several analyses, so a second
  * result is not itself a contradiction, but the timeline it belongs to is: the
  * identity of the provider result, when it was observed, the period it
  * measured, and the verdict it already reached all constrain what a later
@@ -284,34 +283,28 @@ function reportingSlack(...values: readonly number[]): number {
 }
 
 /**
- * Whether the snapshot spans the readout point the plan's own stop rule
- * declares. A fixed horizon is reached when the measured window covers it; a
- * sequential design reads out on its analysis cadence, so an off-cadence
- * analysis is a peek rather than a planned readout. `null` means the window is
- * unusable, which other checks report.
+ * Analyses the plan revision precommits. A fixed horizon is one precommitted
+ * analysis; a sequential plan declares how many analyses it will spend. The
+ * plan's windows fix how long each analysis measures, so the number of looks
+ * does not depend on how often someone asks.
  */
-function readoutReached(input: {
-  stopRule: LifecycleMeasurementStopRule;
-  snapshot: LifecycleMeasurementSnapshot;
-}): boolean | null {
-  const start = Date.parse(input.snapshot.exposureWindowStart);
-  const end = Date.parse(input.snapshot.conversionWindowEnd);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
-    return null;
-  }
-  const spanHours = (end - start) / HOUR_MS;
-  const rule = input.stopRule;
-  if (rule.kind === "fixed_horizon") return spanHours >= rule.horizonHours;
-  return (
-    spanHours >= rule.analysisIntervalHours &&
-    spanHours % rule.analysisIntervalHours === 0
-  );
+function plannedLooks(plan: LifecycleMeasurementPlanDraft): number {
+  return plan.stopRule.kind === "fixed_horizon"
+    ? 1
+    : plan.stopRule.plannedLooks;
 }
 
-function stopRulePath(stopRule: LifecycleMeasurementStopRule): string {
-  return stopRule.kind === "fixed_horizon"
-    ? "plan.stopRule.horizonHours"
-    : "plan.stopRule.analysisIntervalHours";
+/**
+ * Confidence every analysis must be calculated at for the plan's committed
+ * level to hold across all of its looks. Several analyses at one level are not
+ * one claim at that level: each look is another chance for noise to clear it,
+ * so the plan's level is distributed over the looks it precommitted. The
+ * correction is the conservative one (Bonferroni), which holds whatever the
+ * dependence between looks happens to be — Lantern cannot verify a provider's
+ * own spending schedule and does not try to model one.
+ */
+function requiredConfidenceLevel(plan: LifecycleMeasurementPlanDraft): number {
+  return 1 - (1 - plan.minimumConfidenceLevel) / plannedLooks(plan);
 }
 
 /**
@@ -901,6 +894,11 @@ export function evaluateLifecycleMeasurement(
   const priorReadouts = input.existingSnapshots.filter(
     (prior) => prior.providerSnapshotId !== snapshot.providerSnapshotId,
   );
+  // Where this readout sits in the plan's precommitted sequence of analyses.
+  // Every readout of the revision is one of its looks — including the ones that
+  // reached no verdict, because the look is what spends a chance to clear the
+  // level — so what the plan precommitted bounds how many of them there can be.
+  const lookIndex = priorReadouts.length + 1;
   if (
     input.existingSnapshots.some(
       (prior) =>
@@ -962,6 +960,19 @@ export function evaluateLifecycleMeasurement(
         "window.already_measured",
         "snapshot.exposureWindowStart",
         "A readout must measure a period no readout already admitted has measured",
+      ),
+    );
+  } else if (priorReadouts.length >= plannedLooks(plan)) {
+    // The plan precommitted how many analyses the experiment gets, so the looks
+    // are spent rather than open-ended. Without this a plan could be read out
+    // for as long as someone kept asking, which is the optional stopping the
+    // precommitment exists to rule out; the correctness of the correction each
+    // look has to clear depends on the number of looks being known beforehand.
+    issues.push(
+      issue(
+        "readout.exhausted",
+        "snapshot.exposureWindowStart",
+        `Plan revision precommits ${String(plannedLooks(plan))} readouts and they are already measured`,
       ),
     );
   }
@@ -1028,32 +1039,86 @@ export function evaluateLifecycleMeasurement(
         ),
       );
     }
-    if (
-      effect.relativeEffectPercent !== null &&
-      Math.sign(effect.relativeEffectPercent) !==
+    if (effect.relativeEffectPercent !== null) {
+      // A relative effect is a claim about the holdout baseline, so it has to
+      // agree with the baseline it names as well as with the absolute effect:
+      // arms a percent apart cannot carry a relative effect of thousands of
+      // percent without one of the two numbers being about something else. With
+      // no baseline there is no relative effect to report at all.
+      const holdoutValue = snapshot.arms.holdout.metricValue;
+      if (holdoutValue === 0) {
+        issues.push(
+          issue(
+            "effect.relative_baseline_zero",
+            "snapshot.result.effect.relativeEffectPercent",
+            "A relative effect has no baseline when the holdout arm reports zero",
+          ),
+        );
+      } else if (
+        Math.sign(effect.relativeEffectPercent) !==
         Math.sign(effect.absoluteEffect)
-    ) {
-      issues.push(
-        issue(
-          "effect.inconsistent",
-          "snapshot.result.effect.relativeEffectPercent",
-          "Relative effect disagrees with the absolute effect",
-        ),
-      );
+      ) {
+        issues.push(
+          issue(
+            "effect.inconsistent",
+            "snapshot.result.effect.relativeEffectPercent",
+            "Relative effect disagrees with the absolute effect",
+          ),
+        );
+      } else {
+        const expectedPercent = (armDelta / Math.abs(holdoutValue)) * 100;
+        const relativeSlack =
+          (reportingSlack(
+            snapshot.arms.treatment.metricValue,
+            snapshot.arms.holdout.metricValue,
+          ) *
+            100) /
+            Math.abs(holdoutValue) +
+          reportingSlack(effect.relativeEffectPercent) +
+          LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON;
+        if (
+          Math.abs(effect.relativeEffectPercent - expectedPercent) >
+          relativeSlack
+        ) {
+          issues.push(
+            issue(
+              "effect.inconsistent",
+              "snapshot.result.effect.relativeEffectPercent",
+              "Relative effect is not the arm difference over the reported holdout baseline",
+            ),
+          );
+        }
+      }
     }
     // The significance criterion is the plan's, not the provider's. A result
     // calculated at a weaker confidence level than the plan precommitted does
-    // not answer the plan's question, so it is refused rather than graded.
+    // not answer the plan's question, so it is refused rather than graded, and
+    // a plan that precommits several analyses requires each of them at a
+    // stricter level than the whole.
     const significance = result.significance;
+    const requiredConfidence = requiredConfidenceLevel(plan);
     if (
       significance.confidenceLevel <
-      plan.minimumConfidenceLevel - LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON
+      requiredConfidence - LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON
     ) {
       issues.push(
         issue(
           "significance.confidence_below_plan",
           "snapshot.result.significance.confidenceLevel",
-          "Provider calculated significance below the plan minimum confidence level",
+          "Provider calculated significance below the level the plan's precommitted analyses require",
+        ),
+      );
+    }
+    // A plan that grades each of several analyses at a corrected level cannot
+    // also rely on a method whose own interim-look spending it reports on a
+    // schedule Lantern cannot see: the provider's correction and the plan's
+    // would be two different corrections over two different sets of looks.
+    if (plannedLooks(plan) > 1 && significance.method === "sequential_z_test") {
+      issues.push(
+        issue(
+          "significance.method_not_preplanned",
+          "snapshot.result.significance.method",
+          "A plan that precommits several analyses cannot be graded from a provider's own sequential method",
         ),
       );
     }
@@ -1066,13 +1131,11 @@ export function evaluateLifecycleMeasurement(
       effect.confidenceInterval.lower <= 0 &&
       effect.confidenceInterval.upper >= 0;
     // The p-value is compared against the stricter of the level the provider
-    // states and the level the plan precommitted, so a result can be neither
-    // weaker than the plan nor inconsistent with its own reported claim.
+    // states and the level the plan's analyses require, so a result can be
+    // neither weaker than the plan nor inconsistent with its own reported claim.
     const allowedPValue =
-      Math.min(
-        1 - significance.confidenceLevel,
-        1 - plan.minimumConfidenceLevel,
-      ) + LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON;
+      Math.min(1 - significance.confidenceLevel, 1 - requiredConfidence) +
+      LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON;
     if (
       significance.significant &&
       (intervalContainsZero ||
@@ -1137,42 +1200,29 @@ export function evaluateLifecycleMeasurement(
         );
         continue;
       }
-      if (degradation > guardrail.maxDegradationPercent) {
+      // The degradation is derived from binary floats, so a threshold that a
+      // guardrail reaches exactly is not exceeded by representation error: the
+      // comparison carries the same tolerance as the other derived statistics.
+      if (
+        degradation >
+        guardrail.maxDegradationPercent +
+          LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON
+      ) {
         breachedGuardrails.push(guardrail.metricKey);
       }
     }
   }
 
   const admissible = issues.length === 0;
-  const readout = readoutReached({ stopRule: plan.stopRule, snapshot });
   let kind: LifecycleMeasurementDecisionKind = "inconclusive";
   if (admissible && result !== null) {
     if (breachedGuardrails.length > 0) {
-      // A guardrail breach is only a harm finding at a planned readout.
-      if (readout !== false) {
-        kind = "stop_harm";
-      } else {
-        issues.push(
-          issue(
-            "stop_rule.not_reached",
-            stopRulePath(plan.stopRule),
-            "Guardrail breach was read before the plan stop rule was reached",
-          ),
-        );
-      }
+      kind = "stop_harm";
     } else if (result.significance.significant) {
-      // A provider-significant effect is terminal only when the plan's own
-      // readout point has arrived and the provider agrees its stopping rule is
-      // satisfied; otherwise it is an unplanned peek.
-      if (readout === false) {
-        issues.push(
-          issue(
-            "stop_rule.not_reached",
-            stopRulePath(plan.stopRule),
-            "Significant effect was read before the plan stop rule was reached",
-          ),
-        );
-      } else if (!result.stopRuleSatisfied) {
+      // A provider-significant effect is terminal only when the provider also
+      // reports its own stopping rule satisfied; otherwise the result does not
+      // answer the plan's question.
+      if (!result.stopRuleSatisfied) {
         issues.push(
           issue(
             "stop_rule.not_satisfied",
@@ -1187,26 +1237,20 @@ export function evaluateLifecycleMeasurement(
             : result.effect.absoluteEffect < 0;
         kind = improved ? "candidate_win" : "stop_harm";
       }
-    } else if (readout === false) {
+    } else if (!result.stopRuleSatisfied && lookIndex < plannedLooks(plan)) {
+      // A non-significant analysis leaves the experiment open only while the
+      // plan still has an analysis to spend. Once its looks are spent the
+      // experiment closed without a decision: there is no further precommitted
+      // look that could produce one, and reopening it would be a new experiment.
       kind = "continue";
-    } else if (
-      result.stopRuleSatisfied ||
-      plan.stopRule.kind === "fixed_horizon"
-    ) {
-      // A fixed horizon that has been measured is over: once its span is
-      // covered, the provider flagging its own stopping rule as unsatisfied
-      // cannot turn a finished experiment into an open one. A sequential design
-      // is different, because an on-cadence non-significant analysis is a
-      // planned look that legitimately continues.
+    } else {
       issues.push(
         issue(
           "experiment.inconclusive_at_stop_rule",
           "snapshot.result.stopRuleSatisfied",
-          "Stop rule was reached without a provider-significant effect",
+          "The plan's analyses are spent without a provider-significant effect",
         ),
       );
-    } else {
-      kind = "continue";
     }
   }
 

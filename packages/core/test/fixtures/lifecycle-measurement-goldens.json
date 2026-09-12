@@ -147,13 +147,15 @@
       }
     },
     {
-      "name": "a sequential analysis on cadence without significance continues",
+      "name": "a non-significant analysis of a plan with looks left continues",
       "patch": {
         "plan": {
           "stopRule": {
             "kind": "sequential",
-            "analysisIntervalHours": 204
-          }
+            "analysisIntervalHours": 408,
+            "plannedLooks": 3
+          },
+          "minimumConfidenceLevel": 0.85
         },
         "snapshot": {
           "result": {
@@ -356,6 +358,7 @@
           "coverage.no_assignment",
           "coverage.no_exposure",
           "effect.inconsistent",
+          "effect.relative_baseline_zero",
           "sample.insufficient"
         ]
       }
@@ -878,28 +881,56 @@
       }
     },
     {
-      "name": "a significant effect read before the plan horizon is inconclusive",
+      "name": "a readout beyond the analyses the plan precommitted is refused",
       "patch": {
-        "plan": {
-          "stopRule": {
-            "horizonHours": 480
-          }
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
+              "snapshotSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "observedAt": "2026-08-26T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-25T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
         }
       },
       "expected": {
         "decision": "inconclusive",
-        "admissible": true,
+        "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["stop_rule.not_reached"]
+        "issueCodes": ["readout.exhausted"]
       }
     },
     {
-      "name": "an early readout without a significant effect continues",
+      "name": "the last precommitted analysis without significance closes the experiment",
       "patch": {
         "plan": {
           "stopRule": {
-            "horizonHours": 480
-          }
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "minimumConfidenceLevel": 0.9
+        },
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
+              "snapshotSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "observedAt": "2026-08-26T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-25T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
         },
         "snapshot": {
           "result": {
@@ -911,37 +942,29 @@
         }
       },
       "expected": {
-        "decision": "continue",
+        "decision": "inconclusive",
         "admissible": true,
         "allowedUses": [],
-        "issueCodes": []
+        "issueCodes": ["experiment.inconclusive_at_stop_rule"]
       }
     },
     {
-      "name": "a guardrail breach read before the plan horizon is inconclusive",
+      "name": "a second analysis calculated at the whole plan's level is refused",
       "patch": {
         "plan": {
           "stopRule": {
-            "horizonHours": 480
-          }
-        },
-        "snapshot": {
-          "result": {
-            "guardrails": [
-              {
-                "metricKey": "unsubscribe_rate",
-                "treatmentValue": 0.006,
-                "holdoutValue": 0.0042
-              }
-            ]
-          }
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "minimumConfidenceLevel": 0.95
         }
       },
       "expected": {
         "decision": "inconclusive",
-        "admissible": true,
+        "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["stop_rule.not_reached"]
+        "issueCodes": ["significance.confidence_below_plan"]
       }
     },
     {
@@ -961,13 +984,15 @@
       }
     },
     {
-      "name": "a sequential readout on the analysis cadence can win",
+      "name": "a significant analysis of a multi-look plan wins",
       "patch": {
         "plan": {
           "stopRule": {
             "kind": "sequential",
-            "analysisIntervalHours": 24
-          }
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "minimumConfidenceLevel": 0.9
         }
       },
       "expected": {
@@ -978,20 +1003,29 @@
       }
     },
     {
-      "name": "a sequential readout between analysis intervals is inconclusive",
+      "name": "a plan that precommits several analyses cannot use a provider's sequential method",
       "patch": {
         "plan": {
           "stopRule": {
             "kind": "sequential",
-            "analysisIntervalHours": 36
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "minimumConfidenceLevel": 0.9
+        },
+        "snapshot": {
+          "result": {
+            "significance": {
+              "method": "sequential_z_test"
+            }
           }
         }
       },
       "expected": {
         "decision": "inconclusive",
-        "admissible": true,
+        "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["stop_rule.not_reached"]
+        "issueCodes": ["significance.method_not_preplanned"]
       }
     },
     {
@@ -1541,7 +1575,7 @@
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["effect.inconsistent"]
+        "issueCodes": ["effect.inconsistent", "effect.inconsistent"]
       }
     },
     {
@@ -1561,6 +1595,14 @@
               }
             }
           ]
+        },
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "minimumConfidenceLevel": 0.9
         }
       },
       "expected": {
@@ -1635,10 +1677,18 @@
               "conversionWindowEnd": "2026-08-25T00:00:00.000Z",
               "verdict": {
                 "decision": "inconclusive",
-                "issueCodes": ["stop_rule.not_reached"]
+                "issueCodes": ["significance.confidence_below_plan"]
               }
             }
           ]
+        },
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "minimumConfidenceLevel": 0.9
         }
       },
       "expected": {
@@ -1796,6 +1846,141 @@
         "admissible": false,
         "allowedUses": [],
         "issueCodes": ["window.already_measured"]
+      }
+    },
+    {
+      "name": "an absolute effect the integer arm values cannot express is inconclusive",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "assigned": 9000,
+              "exposed": 8640,
+              "conversions": 2074,
+              "metricValue": 10
+            },
+            "holdout": {
+              "assigned": 1000,
+              "exposed": 960,
+              "conversions": 211,
+              "metricValue": 9
+            }
+          },
+          "result": {
+            "effect": {
+              "absoluteEffect": 2,
+              "relativeEffectPercent": null,
+              "confidenceInterval": {
+                "lower": 1,
+                "upper": 3
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["effect.inconsistent"]
+      }
+    },
+    {
+      "name": "an absolute effect within the reported rounding is admissible",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "effect": {
+              "absoluteEffect": 0.021,
+              "relativeEffectPercent": 9.09,
+              "confidenceInterval": {
+                "lower": 0.005,
+                "upper": 0.035
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a guardrail exactly at its permitted degradation is not a breach",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 1.1,
+                "holdoutValue": 1
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a guardrail past its permitted degradation stops the experiment",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 1.1001,
+                "holdoutValue": 1
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "stop_harm",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "an increase-direction guardrail at its permitted degradation is not a breach",
+      "patch": {
+        "plan": {
+          "guardrails": [
+            {
+              "metricKey": "unsubscribe_rate",
+              "direction": "increase",
+              "maxDegradationPercent": 10
+            }
+          ]
+        },
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 9,
+                "holdoutValue": 10
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
       }
     }
   ]

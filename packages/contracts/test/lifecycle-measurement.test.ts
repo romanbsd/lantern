@@ -38,7 +38,7 @@ function planDraft(overrides: Record<string, unknown> = {}) {
     sampleRatioTolerancePercent: 5,
     dataLatencyAllowanceHours: 48,
     minimumConfidenceLevel: 0.95,
-    stopRule: { kind: "fixed_horizon", horizonHours: 336 },
+    stopRule: { kind: "fixed_horizon", horizonHours: 240 },
     ...overrides,
   };
 }
@@ -284,6 +284,14 @@ describe("lifecycle measurement plan", () => {
           .success,
       ).toBe(false);
     }
+    // A dotted provider key is a provider key: the evaluator refuses a snapshot
+    // whose provider is not the plan connection's provider, so the value is
+    // bound to a catalogued connection rather than authored by the caller.
+    expect(
+      LifecycleMeasurementSnapshotSchema.safeParse(
+        snapshot({ provider: "alice.smith" }),
+      ).success,
+    ).toBe(true);
   });
 
   it("rejects a journey or plan key that is a number or an opaque token", () => {
@@ -304,6 +312,57 @@ describe("lifecycle measurement plan", () => {
       expect(
         LifecycleMeasurementPlanDraftSchema.safeParse(
           planDraft({ journeyKey: key }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ planKey: key }),
+        ).success,
+      ).toBe(false);
+    }
+  });
+
+  it("rejects a metric key that no catalogued metric could have", () => {
+    for (const metricKey of [
+      "15551234567",
+      "user:123",
+      "9f2b7c1d4e5a6b7c8d9e0f1a2b3c4d5e",
+      "alice@example.com",
+      "activation rate",
+    ]) {
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(
+          snapshot({ primaryMetricKey: metricKey }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ primaryMetric: { metricKey, direction: "increase" } }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({
+            guardrails: [
+              { metricKey, direction: "decrease", maxDegradationPercent: 10 },
+            ],
+          }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(
+          snapshot({
+            result: {
+              ...providerResult(),
+              guardrails: [
+                {
+                  metricKey,
+                  treatmentValue: 0.0042,
+                  holdoutValue: 0.0042,
+                },
+              ],
+            },
+          }),
         ).success,
       ).toBe(false);
     }
@@ -424,11 +483,102 @@ describe("lifecycle measurement plan", () => {
     ).toBe(false);
   });
 
+  it("accepts the version shapes a provider actually reports", () => {
+    for (const calculationVersion of [
+      "1.4.2",
+      "v1.4.2",
+      "1.4.2-beta.1",
+      "2026.09.12",
+      "1.4",
+      "1.4.2+build7",
+    ]) {
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(
+          snapshot({ result: providerResult({ calculationVersion }) }),
+        ).success,
+      ).toBe(true);
+    }
+  });
+
+  it("refuses a stop rule its own windows cannot carry out", () => {
+    // The windows measure 168 + 72 = 240 hours, and the measured span is pinned
+    // to the plan, so a horizon beyond it can never be reached and a cadence
+    // the span does not land on can never be read on. Both would leave the
+    // experiment open for good, so they are refused when the plan is recorded.
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({ stopRule: { kind: "fixed_horizon", horizonHours: 241 } }),
+      ).success,
+    ).toBe(false);
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({ stopRule: { kind: "fixed_horizon", horizonHours: 240 } }),
+      ).success,
+    ).toBe(true);
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({
+          stopRule: {
+            kind: "sequential",
+            analysisIntervalHours: 36,
+            plannedLooks: 4,
+          },
+        }),
+      ).success,
+    ).toBe(false);
+    // Analyses closer together than one measured window would look at a period
+    // an earlier analysis already measured.
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({
+          stopRule: {
+            kind: "sequential",
+            analysisIntervalHours: 120,
+            plannedLooks: 2,
+          },
+        }),
+      ).success,
+    ).toBe(false);
+    for (const stopRule of [
+      { kind: "sequential", analysisIntervalHours: 240, plannedLooks: 4 },
+      { kind: "sequential", analysisIntervalHours: 240, plannedLooks: 1 },
+    ]) {
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(planDraft({ stopRule }))
+          .success,
+      ).toBe(true);
+    }
+    // The number of analyses is precommitted, bounded, and required: a
+    // sequential plan without a look count is not one.
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({
+          stopRule: { kind: "sequential", analysisIntervalHours: 240 },
+        }),
+      ).success,
+    ).toBe(false);
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({
+          stopRule: {
+            kind: "sequential",
+            analysisIntervalHours: 240,
+            plannedLooks: 13,
+          },
+        }),
+      ).success,
+    ).toBe(false);
+  });
+
   it("bounds the stop rule and the windows", () => {
     expect(
       LifecycleMeasurementPlanDraftSchema.safeParse(
         planDraft({
-          stopRule: { kind: "sequential", analysisIntervalHours: 0 },
+          stopRule: {
+            kind: "sequential",
+            analysisIntervalHours: 0,
+            plannedLooks: 2,
+          },
         }),
       ).success,
     ).toBe(false);
@@ -606,6 +756,18 @@ describe("lifecycle measurement result ingest request", () => {
         request({ plan: planDraft() }),
       ).success,
     ).toBe(false);
+  });
+
+  it("keeps the caller's request key out of the measurement payload", () => {
+    // The request key is the caller's own text and is governed by the shared
+    // idempotency-key schema, so a recipient-looking key is not a schema error
+    // here. What keeps one out of every durable record is that the payload the
+    // key identifies carries no echo of it; the PostgreSQL suite asserts the
+    // audit row stores a digest instead of the raw text.
+    const parsed = LifecycleMeasurementResultIngestRequestSchema.parse(
+      request({ idempotencyKey: "alice.smith-0001" }),
+    );
+    expect(JSON.stringify(parsed.snapshot)).not.toContain("alice.smith");
   });
 
   it("lets a no-data snapshot describe missing telemetry", () => {

@@ -52,7 +52,10 @@ CREATE TABLE lifecycle_measurement_snapshots (
   ),
   journey_revision integer NOT NULL CHECK (journey_revision > 0),
   connection_id uuid NOT NULL,
-  provider text NOT NULL CHECK (length(provider) BETWEEN 2 AND 80),
+  provider text NOT NULL CHECK (
+    length(provider) BETWEEN 1 AND 120
+    AND provider ~ '^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$'
+  ),
   provider_snapshot_id text NOT NULL
     CHECK (provider_snapshot_id ~ '^[a-f0-9]{64}$'),
   source_sha256 text NOT NULL CHECK (source_sha256 ~ '^[a-f0-9]{64}$'),

@@ -21,11 +21,18 @@ export const lifecycleMeasurementScope = "lifecycle.measurement.write";
 /** Evidence source owned by the measurement evaluator; reserved against generic writes. */
 export const LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE =
   "lifecycle:measurement_result";
-export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.1.0";
-export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.1.0";
-export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.1.0";
+export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.2.0";
+export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.2.0";
+export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.2.0";
 export const LIFECYCLE_MEASUREMENT_MAX_WINDOW_HOURS = 24 * 365;
 export const LIFECYCLE_MEASUREMENT_MAX_DATA_LATENCY_HOURS = 24 * 90;
+/**
+ * Analyses one plan revision may precommit. Every look is another chance for
+ * noise to clear the plan's criterion, so the count is bounded, declared before
+ * the experiment runs, and corrected for in the confidence each look must
+ * report.
+ */
+export const LIFECYCLE_MEASUREMENT_MAX_PLANNED_LOOKS = 12;
 
 /** Allowance for provider clock drift when validating an observed timestamp against the server clock. */
 export const LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS = 5 * 60 * 1_000;
@@ -68,15 +75,22 @@ export const LifecycleMeasurementIdentifierSchema = z
   );
 
 /**
- * Provider calculation version. Version-shaped rather than free text: a
- * sequence of dotted number segments — each bounded to a length no account or
- * device number reaches — with an optional build suffix, so a raw number a
- * provider might echo as a customer or device reference cannot be stored here.
+ * Provider calculation version. Version-shaped rather than free text: an
+ * optional `v`, a sequence of dotted number segments each bounded to a length
+ * no account or device number reaches, and an optional build or pre-release
+ * suffix. Bounded segments reject the long numbers a provider might echo as a
+ * customer or device reference, but a version and a dotted number are the same
+ * shape, so a short number written with a dot in it remains storable here; the
+ * durable fix is to resolve the version against an adapter-owned catalogue and
+ * keep the raw provider string out of the domain, which no catalogue in this
+ * repository provides yet.
  */
 export const LifecycleMeasurementVersionSchema = z
   .string()
   .trim()
-  .regex(/^[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}(?:[-+][0-9A-Za-z]{1,8})?$/);
+  .regex(
+    /^v?[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}(?:[-+][0-9A-Za-z][0-9A-Za-z.-]{0,15})?$/,
+  );
 
 /**
  * Significance method, restricted to the vocabulary this domain reasons about.
@@ -174,6 +188,17 @@ export type LifecycleMeasurementAllocation = z.infer<
   typeof LifecycleMeasurementAllocationSchema
 >;
 
+/**
+ * When the experiment may be read. A fixed horizon is one precommitted
+ * analysis; a sequential plan precommits the cadence between analyses and how
+ * many analyses it will spend, so the number of looks is declared before the
+ * data is seen rather than discovered by looking again.
+ *
+ * The declared windows fix how long each analysis measures, which is why a
+ * plan that its own windows cannot carry out — a horizon beyond the measured
+ * span, or analyses spaced closer than one measured window — is refused when
+ * the plan is recorded rather than left open forever.
+ */
 export const LifecycleMeasurementStopRuleSchema = z.discriminatedUnion("kind", [
   z
     .object({
@@ -193,6 +218,11 @@ export const LifecycleMeasurementStopRuleSchema = z.discriminatedUnion("kind", [
         .int()
         .positive()
         .max(LIFECYCLE_MEASUREMENT_MAX_WINDOW_HOURS),
+      plannedLooks: z
+        .number()
+        .int()
+        .min(1)
+        .max(LIFECYCLE_MEASUREMENT_MAX_PLANNED_LOOKS),
     })
     .strict(),
 ]);
@@ -251,12 +281,47 @@ export const LifecycleMeasurementPlanDraftSchema = z
      * reports the confidence it calculated at; the plan is what decides whether
      * that result answers the question the plan asked, so a provider cannot
      * weaken the criterion after the fact by returning a lower confidence level
-     * or a larger p-value.
+     * or a larger p-value. A plan that precommits several analyses has to hold
+     * each of them to a stricter level than the whole, because several chances
+     * to clear one level are not the same claim as one chance at it.
      */
     minimumConfidenceLevel: z.number().gt(0).lt(1),
     stopRule: LifecycleMeasurementStopRuleSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((plan, context) => {
+    // The windows fix how long each analysis measures, so whether the plan can
+    // carry out its own stop rule is a property of the plan alone. A plan its
+    // windows cannot carry out would never settle: an unreachable horizon or an
+    // off-cadence readout can only ever report that the stop rule was not
+    // reached, and the experiment would stay open with no analysis that could
+    // close it.
+    const measuredHours = plan.exposureWindowHours + plan.conversionWindowHours;
+    if (plan.stopRule.kind === "fixed_horizon") {
+      if (plan.stopRule.horizonHours > measuredHours) {
+        context.addIssue({
+          code: "custom",
+          path: ["stopRule", "horizonHours"],
+          message: `A ${String(plan.stopRule.horizonHours)}-hour horizon is longer than the ${String(measuredHours)} hours the declared windows measure`,
+        });
+      }
+      return;
+    }
+    const { analysisIntervalHours, plannedLooks } = plan.stopRule;
+    if (measuredHours % analysisIntervalHours !== 0) {
+      context.addIssue({
+        code: "custom",
+        path: ["stopRule", "analysisIntervalHours"],
+        message: `The declared windows measure ${String(measuredHours)} hours, which is not a whole number of ${String(analysisIntervalHours)}-hour analysis intervals`,
+      });
+    } else if (plannedLooks > 1 && analysisIntervalHours < measuredHours) {
+      context.addIssue({
+        code: "custom",
+        path: ["stopRule", "analysisIntervalHours"],
+        message: `Analyses spaced ${String(analysisIntervalHours)} hours apart would re-measure a period an earlier analysis already measured`,
+      });
+    }
+  });
 export type LifecycleMeasurementPlanDraft = z.infer<
   typeof LifecycleMeasurementPlanDraftSchema
 >;
