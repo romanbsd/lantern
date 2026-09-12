@@ -19,6 +19,7 @@ const SOCIAL_PUBLISH_FREQUENCY_RESERVING_STATUSES = [
 export type SocialPublishReservation = {
   readonly request: unknown;
   readonly createdAt: string;
+  readonly status: string;
 };
 
 export interface SocialPublisherReservationStore {
@@ -59,8 +60,10 @@ export class PostgresSocialPublisherReservationStore implements SocialPublisherR
     companyId: string,
     accountIdentity: string,
   ): Promise<readonly SocialPublishReservation[]> {
-    const rows = await this.sql<Array<{ request: unknown; created_at: Date }>>`
-      SELECT request, created_at
+    const rows = await this.sql<
+      Array<{ request: unknown; created_at: Date; status: string }>
+    >`
+      SELECT request, created_at, status
         FROM external_actions
        WHERE company_id = ${companyId}
          AND action_type = ${mastodonPublicationCapability}
@@ -70,6 +73,7 @@ export class PostgresSocialPublisherReservationStore implements SocialPublisherR
     return rows.map((row) => ({
       request: row.request,
       createdAt: row.created_at.toISOString(),
+      status: row.status,
     }));
   }
 

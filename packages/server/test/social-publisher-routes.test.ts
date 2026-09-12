@@ -187,6 +187,7 @@ function harness(existing: readonly ExternalAction[] = []) {
       existing.map((action) => ({
         request: action.request,
         createdAt: action.createdAt,
+        status: action.status,
       })),
     ),
     withAccountReservationLock: vi.fn(

@@ -193,6 +193,7 @@ function service(
       existingActions.map((action) => ({
         request: action.request,
         createdAt: action.createdAt,
+        status: action.status,
       })),
     ),
     withAccountReservationLock: vi.fn(
@@ -204,14 +205,16 @@ function service(
     ),
   } as unknown as SocialPublisherReservationStore;
 
+  const audit = vi.fn(async () => undefined);
   return {
     propose,
     findByIdempotencyKey,
+    audit,
     commands: new OperatorCommandService(
       applications,
       {} as AssetApprovalStore,
       externalActions,
-      vi.fn(async () => undefined),
+      audit,
       undefined, // memoryProjections
       connections, // integrationConnections
       undefined, // runControl
@@ -524,6 +527,43 @@ describe("Social publication propose command", () => {
 
     expect(loser).toEqual({ ...first, requestSha256: first.requestSha256 });
     expect(test.propose).not.toHaveBeenCalled();
+    expect(test.audit).not.toHaveBeenCalled();
+  });
+
+  it("audits a proposal exactly once even when a concurrent racer loses to it", async () => {
+    const winner = service();
+    const first = await winner.commands.proposeSocialPublication(
+      applicationId,
+      {
+        connectionId,
+        packageId,
+        revision: 1,
+        requestId: "race-audit-request-1-stable",
+      },
+      "operator",
+    );
+    expect(winner.audit).toHaveBeenCalledOnce();
+
+    const loser = service();
+    loser.findByIdempotencyKey
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        ...first,
+        requestSha256: first.requestSha256,
+      } as ExternalAction);
+
+    await loser.commands.proposeSocialPublication(
+      applicationId,
+      {
+        connectionId,
+        packageId,
+        revision: 1,
+        requestId: "race-audit-request-1-stable",
+      },
+      "operator",
+    );
+
+    expect(loser.audit).not.toHaveBeenCalled();
   });
 
   it("refuses a missing connection", async () => {
