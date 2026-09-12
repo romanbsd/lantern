@@ -14,6 +14,7 @@ import {
   type LifecycleMeasurementConnectionState,
   type LifecycleMeasurementEvaluationInput,
   type LifecycleMeasurementJourneyState,
+  type LifecycleMeasurementSourceState,
 } from "../src/lifecycle-measurement.js";
 
 type GoldenCase = {
@@ -47,13 +48,14 @@ const fixture = JSON.parse(
     snapshot: unknown;
     connection: LifecycleMeasurementConnectionState;
     evaluation: {
+      planDeclaredAt: string;
       journey: LifecycleMeasurementJourneyState | null;
       latestPlanRevision: number | null;
       existingSnapshots: readonly {
         providerSnapshotId: string;
         snapshotSha256: string;
       }[];
-      resolvedSourceEvidenceIds: readonly string[];
+      resolvedSources: readonly LifecycleMeasurementSourceState[];
       evaluatedAt: string;
     };
   };
@@ -87,12 +89,13 @@ function evaluate(casePatch?: Record<string, unknown>) {
   ) as typeof fixture.base;
   const input: LifecycleMeasurementEvaluationInput = {
     plan: LifecycleMeasurementPlanDraftSchema.parse(merged.plan),
+    planDeclaredAt: merged.evaluation.planDeclaredAt,
     snapshot: LifecycleMeasurementSnapshotSchema.parse(merged.snapshot),
     connection: merged.connection,
     journey: merged.evaluation.journey,
     latestPlanRevision: merged.evaluation.latestPlanRevision,
     existingSnapshots: merged.evaluation.existingSnapshots,
-    resolvedSourceEvidenceIds: merged.evaluation.resolvedSourceEvidenceIds,
+    resolvedSources: merged.evaluation.resolvedSources,
     evaluatedAt: merged.evaluation.evaluatedAt,
   };
   return { input, decision: evaluateLifecycleMeasurement(input) };
@@ -203,6 +206,9 @@ describe("lifecycle holdout measurement evaluation", () => {
   it("builds evidence content that parses back as an inference", () => {
     const { input, decision } = evaluate();
     const content = buildLifecycleMeasurementEvidenceContent({
+      planRevisionId: "7d1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b",
+      planSha256: lifecycleMeasurementPlanSha256(input.plan),
+      planDeclaredAt: input.planDeclaredAt,
       plan: input.plan,
       snapshot: input.snapshot,
       decision,

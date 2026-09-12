@@ -3,6 +3,7 @@ import {
   LifecycleMeasurementAllocationSchema,
   LifecycleMeasurementDecisionSchema,
   LifecycleMeasurementPlanDraftSchema,
+  LifecycleMeasurementPlanRecordRequestSchema,
   LifecycleMeasurementPortfolioSchema,
   LifecycleMeasurementResultIngestRequestSchema,
   LifecycleMeasurementSnapshotSchema,
@@ -85,6 +86,8 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     exposureWindowEnd: "2026-09-08T00:00:00.000Z",
     conversionWindowEnd: "2026-09-11T00:00:00.000Z",
     primaryMetricKey: "activation_rate",
+    eligiblePopulationSha256: "a".repeat(64),
+    assignedUnit: "account",
     arms: {
       treatment: {
         assigned: 9000,
@@ -108,8 +111,15 @@ function snapshot(overrides: Record<string, unknown> = {}) {
 function request(overrides: Record<string, unknown> = {}) {
   return {
     idempotencyKey: "lifecycle-holdout-2026-09-12-0001",
-    plan: planDraft(),
     snapshot: snapshot(),
+    ...overrides,
+  };
+}
+
+function planRecord(overrides: Record<string, unknown> = {}) {
+  return {
+    idempotencyKey: "lifecycle-holdout-plan-2026-09-01-0001",
+    plan: planDraft(),
     ...overrides,
   };
 }
@@ -146,6 +156,63 @@ describe("lifecycle measurement plan", () => {
         }),
       ),
     ).toEqual(["holdoutPercent"]);
+  });
+
+  it("rejects a provider result that reports one guardrail key twice", () => {
+    const duplicated = LifecycleMeasurementSnapshotSchema.safeParse(
+      snapshot({
+        result: providerResult({
+          guardrails: [
+            {
+              metricKey: "unsubscribe_rate",
+              treatmentValue: 0.0042,
+              holdoutValue: 0.0042,
+            },
+            {
+              metricKey: "unsubscribe_rate",
+              treatmentValue: 0.9,
+              holdoutValue: 0.0042,
+            },
+          ],
+        }),
+      }),
+    );
+    expect(duplicated.success).toBe(false);
+    expect(duplicated.error?.issues.map((issue) => issue.message)).toContain(
+      "guardrail metric keys must be unique",
+    );
+  });
+
+  it("rejects provider metadata that carries recipient-level shapes", () => {
+    for (const result of [
+      // A provider echoing a customer or device reference where a version or
+      // method identity belongs.
+      providerResult({ calculationVersion: "5551234567" }),
+      providerResult({
+        calculationVersion: "9f2b7c1d4e5a6b7c8d9e0f1a2b3c4d5e",
+      }),
+      providerResult({
+        significance: {
+          method: "user:123",
+          confidenceLevel: 0.95,
+          significant: true,
+          pValue: 0.01,
+        },
+      }),
+      providerResult({
+        significance: {
+          method: "device.9f2b7c1d4e5a6b7c8d9e0f1a2b3c4d5e",
+          confidenceLevel: 0.95,
+          significant: true,
+          pValue: 0.01,
+        },
+      }),
+    ]) {
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(snapshot({ result }))
+          .success,
+      ).toBe(false);
+    }
   });
 
   it("rejects duplicate guardrail metric keys", () => {
@@ -359,84 +426,40 @@ describe("lifecycle measurement snapshot", () => {
   });
 });
 
-describe("lifecycle measurement ingest request", () => {
-  it("accepts a snapshot bound to its plan", () => {
+describe("lifecycle measurement plan record request", () => {
+  it("commits a plan revision on its own", () => {
+    const parsed =
+      LifecycleMeasurementPlanRecordRequestSchema.parse(planRecord());
+    expect(parsed.plan.planKey).toBe("onboarding-holdout");
+    expect(parsed.plan.revision).toBe(1);
+  });
+
+  it("refuses to carry the result the plan predicts", () => {
     expect(
-      LifecycleMeasurementResultIngestRequestSchema.parse(request()).snapshot
-        .planKey,
-    ).toBe("onboarding-holdout");
+      LifecycleMeasurementPlanRecordRequestSchema.safeParse(
+        planRecord({ snapshot: snapshot() }),
+      ).success,
+    ).toBe(false);
+  });
+});
+
+describe("lifecycle measurement result ingest request", () => {
+  it("names the committed plan revision it measures", () => {
+    const parsed =
+      LifecycleMeasurementResultIngestRequestSchema.parse(request());
+    expect(parsed.snapshot.planKey).toBe("onboarding-holdout");
+    expect(parsed.snapshot.planRevision).toBe(1);
   });
 
-  it("rejects a snapshot measured against a different plan revision", () => {
-    const parsed = LifecycleMeasurementResultIngestRequestSchema.safeParse(
-      request({ plan: planDraft({ revision: 2 }) }),
-    );
-    expect(parsed.success).toBe(false);
-    expect(firstIssuePaths(parsed)).toContain("snapshot.planRevision");
+  it("refuses to re-declare the plan that judges it", () => {
+    expect(
+      LifecycleMeasurementResultIngestRequestSchema.safeParse(
+        request({ plan: planDraft() }),
+      ).success,
+    ).toBe(false);
   });
 
-  it("rejects identity drift between the plan and the snapshot", () => {
-    for (const [path, patch] of [
-      ["snapshot.journeyKey", { journeyKey: "onboarding-day-2" }],
-      ["snapshot.journeyRevision", { journeyRevision: 2 }],
-      ["snapshot.assignmentMethod", { assignmentMethod: "time_split" }],
-      ["snapshot.primaryMetricKey", { primaryMetricKey: "retention_rate" }],
-    ] as const) {
-      const parsed = LifecycleMeasurementResultIngestRequestSchema.safeParse(
-        request({ snapshot: snapshot({ ...patch }) }),
-      );
-      expect(parsed.success).toBe(false);
-      expect(firstIssuePaths(parsed)).toContain(path);
-    }
-  });
-
-  it("rejects guardrails the plan does not declare, and vice versa", () => {
-    const unplanned = LifecycleMeasurementResultIngestRequestSchema.safeParse(
-      request({
-        snapshot: snapshot({
-          result: providerResult({
-            guardrails: [
-              {
-                metricKey: "unsubscribe_rate",
-                treatmentValue: 0.004,
-                holdoutValue: 0.004,
-              },
-              {
-                metricKey: "complaint_rate",
-                treatmentValue: 0.0001,
-                holdoutValue: 0.0001,
-              },
-            ],
-          }),
-        }),
-      }),
-    );
-    expect(unplanned.success).toBe(false);
-    expect(firstIssuePaths(unplanned)).toContain("snapshot.result.guardrails");
-
-    const missing = LifecycleMeasurementResultIngestRequestSchema.safeParse(
-      request({
-        plan: planDraft({
-          guardrails: [
-            {
-              metricKey: "unsubscribe_rate",
-              direction: "decrease",
-              maxDegradationPercent: 10,
-            },
-            {
-              metricKey: "complaint_rate",
-              direction: "decrease",
-              maxDegradationPercent: 10,
-            },
-          ],
-        }),
-      }),
-    );
-    expect(missing.success).toBe(false);
-    expect(firstIssuePaths(missing)).toContain("snapshot.result.guardrails");
-  });
-
-  it("lets a no-data snapshot skip guardrail grading", () => {
+  it("lets a no-data snapshot describe missing telemetry", () => {
     const parsed = LifecycleMeasurementResultIngestRequestSchema.safeParse(
       request({
         snapshot: snapshot({

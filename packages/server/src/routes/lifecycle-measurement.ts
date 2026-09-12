@@ -1,5 +1,6 @@
 import {
   ApplicationIdSchema,
+  LifecycleMeasurementPlanRecordRequestSchema,
   LifecycleMeasurementResultIngestRequestSchema,
 } from "@lantern/contracts";
 import { Router } from "express";
@@ -19,6 +20,24 @@ export function createLifecycleMeasurementRouter(
       );
       const portfolio = await commands.listLifecycleMeasurements(applicationId);
       response.status(200).json(portfolio);
+    },
+  );
+
+  router.post<{ applicationId: string }>(
+    "/measurements/plans",
+    async (request, response) => {
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      );
+      const input = LifecycleMeasurementPlanRecordRequestSchema.parse(
+        request.body,
+      );
+      const result = await commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        input,
+        operatorFrom(response).id,
+      );
+      response.status(result.replayed ? 200 : 201).json(result);
     },
   );
 

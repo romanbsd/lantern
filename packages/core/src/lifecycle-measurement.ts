@@ -13,6 +13,7 @@ import {
   type LifecycleMeasurementStopRule,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "./canonical-json.js";
+import { isReservedEvidenceSource } from "./evidence.js";
 
 const HOUR_MS = 60 * 60 * 1_000;
 
@@ -49,8 +50,28 @@ export type LifecycleMeasurementExistingSnapshot = {
   snapshotSha256: string;
 };
 
+/**
+ * The cited source record as it rehydrated in this application. A verdict is
+ * only as good as the records it cites, so the citation is graded on what the
+ * record is — its source, when it was observed, and the upstream digests it
+ * attests — not merely on whether the id resolves to something.
+ */
+export type LifecycleMeasurementSourceState = {
+  id: string;
+  source: string;
+  observedAt: string;
+  /** Upstream content digests the record attests in its own provenance. */
+  provenanceSha256: readonly string[];
+};
+
 export type LifecycleMeasurementEvaluationInput = {
   plan: LifecycleMeasurementPlanDraft;
+  /**
+   * When the persisted plan revision was committed. The prediction has to
+   * exist before the experiment, so a plan declared after its own exposure
+   * window opened is a post-hoc plan and cannot produce a verdict.
+   */
+  planDeclaredAt: string;
   snapshot: LifecycleMeasurementSnapshot;
   connection: LifecycleMeasurementConnectionState;
   /** Current approved journey revision for the plan journey, if any. */
@@ -58,8 +79,8 @@ export type LifecycleMeasurementEvaluationInput = {
   /** Newest persisted plan revision for the same plan key, if any. */
   latestPlanRevision: number | null;
   existingSnapshots: readonly LifecycleMeasurementExistingSnapshot[];
-  /** Evidence ids that rehydrated to a live record in this application. */
-  resolvedSourceEvidenceIds: readonly string[];
+  /** Cited source records that rehydrated to a live record in this application. */
+  resolvedSources: readonly LifecycleMeasurementSourceState[];
   evaluatedAt: string;
 };
 
@@ -239,6 +260,66 @@ export function evaluateLifecycleMeasurement(
     );
   }
 
+  // The result must describe the same experiment the persisted plan declares:
+  // same journey, same assignment, same metric, same eligible population, same
+  // randomized unit. The plan is committed before the experiment runs, so a
+  // result that disagrees with any of it is a different experiment and cannot
+  // be graded against this plan.
+  if (snapshot.journeyKey !== plan.journeyKey) {
+    issues.push(
+      issue(
+        "snapshot.journey_mismatch",
+        "snapshot.journeyKey",
+        "Snapshot does not measure the plan journey",
+      ),
+    );
+  }
+  if (snapshot.journeyRevision !== plan.journeyRevision) {
+    issues.push(
+      issue(
+        "snapshot.journey_mismatch",
+        "snapshot.journeyRevision",
+        "Snapshot does not measure the plan journey revision",
+      ),
+    );
+  }
+  if (snapshot.assignmentMethod !== plan.assignmentMethod) {
+    issues.push(
+      issue(
+        "snapshot.assignment_method_mismatch",
+        "snapshot.assignmentMethod",
+        "Snapshot assignment method is not the plan assignment method",
+      ),
+    );
+  }
+  if (snapshot.primaryMetricKey !== plan.primaryMetric.metricKey) {
+    issues.push(
+      issue(
+        "snapshot.primary_metric_mismatch",
+        "snapshot.primaryMetricKey",
+        "Snapshot primary metric is not the plan primary metric",
+      ),
+    );
+  }
+  if (snapshot.eligiblePopulationSha256 !== plan.eligiblePopulationSha256) {
+    issues.push(
+      issue(
+        "snapshot.eligible_population_mismatch",
+        "snapshot.eligiblePopulationSha256",
+        "Snapshot was not computed over the plan eligible population",
+      ),
+    );
+  }
+  if (snapshot.assignedUnit !== plan.assignedUnit) {
+    issues.push(
+      issue(
+        "snapshot.assigned_unit_mismatch",
+        "snapshot.assignedUnit",
+        "Snapshot randomized a different unit than the plan assigns",
+      ),
+    );
+  }
+
   // The plan must still measure the journey revision the delivery port owns.
   const journey = input.journey;
   if (journey === null) {
@@ -311,6 +392,23 @@ export function evaluateLifecycleMeasurement(
   const exposureWindowEndMs = Date.parse(snapshot.exposureWindowEnd);
   const conversionWindowEndMs = Date.parse(snapshot.conversionWindowEnd);
   const observedAtMs = Date.parse(snapshot.observedAt);
+
+  // A prediction has to exist before the experiment it predicts. A plan
+  // revision declared after its own exposure window opened is post-hoc, so no
+  // verdict may be derived from it.
+  const declaredAtMs = Date.parse(input.planDeclaredAt);
+  if (
+    Number.isFinite(declaredAtMs) &&
+    declaredAtMs > exposureWindowStartMs + LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS
+  ) {
+    issues.push(
+      issue(
+        "plan.not_precommitted",
+        "plan.revision",
+        "Plan revision was declared after its exposure window opened",
+      ),
+    );
+  }
   if (
     Number.isFinite(exposureWindowStartMs) &&
     Number.isFinite(exposureWindowEndMs) &&
@@ -531,13 +629,62 @@ export function evaluateLifecycleMeasurement(
     );
   }
 
-  const resolved = new Set(input.resolvedSourceEvidenceIds);
+  const resolved = new Map(
+    input.resolvedSources.map((source) => [source.id, source]),
+  );
   if (snapshot.sourceEvidenceIds.some((id) => !resolved.has(id))) {
     issues.push(
       issue(
         "citation.unresolved",
         "snapshot.sourceEvidenceIds",
         "A cited source record does not resolve in this application",
+      ),
+    );
+  }
+  // A verdict may rest on raw provider records, never on a Lantern-derived
+  // authorization-bearing record: otherwise one measurement result could be
+  // minted purely from another one.
+  const citedSources = snapshot.sourceEvidenceIds.flatMap((id) => {
+    const source = resolved.get(id);
+    return source ? [source] : [];
+  });
+  if (citedSources.some((source) => isReservedEvidenceSource(source.source))) {
+    issues.push(
+      issue(
+        "source.reserved",
+        "snapshot.sourceEvidenceIds",
+        "A cited source record is a Lantern-derived reserved record",
+      ),
+    );
+  }
+  const snapshotObservedAtMs = Date.parse(snapshot.observedAt);
+  if (
+    Number.isFinite(snapshotObservedAtMs) &&
+    citedSources.some((source) => {
+      const observedAtMs = Date.parse(source.observedAt);
+      return (
+        Number.isFinite(observedAtMs) && observedAtMs > snapshotObservedAtMs
+      );
+    })
+  ) {
+    issues.push(
+      issue(
+        "source.after_result",
+        "snapshot.sourceEvidenceIds",
+        "A cited source record was observed after the result it supports",
+      ),
+    );
+  }
+  if (
+    !citedSources.some((source) =>
+      source.provenanceSha256.includes(snapshot.sourceSha256),
+    )
+  ) {
+    issues.push(
+      issue(
+        "source.attestation_missing",
+        "snapshot.sourceSha256",
+        "No cited source record attests the declared source digest",
       ),
     );
   }
@@ -614,9 +761,25 @@ export function evaluateLifecycleMeasurement(
   }
 
   // Guardrail grading is deterministic policy over the provider's per-arm
-  // values; an ungradeable guardrail fails closed.
+  // values; an ungradeable guardrail fails closed. A reported guardrail the
+  // plan never declared is refused rather than ignored, so a provider cannot
+  // substitute a harmless metric for a planned one.
   const breachedGuardrails: string[] = [];
   if (result !== null && issues.length === 0) {
+    const plannedGuardrails = new Set(
+      plan.guardrails.map((guardrail) => guardrail.metricKey),
+    );
+    for (const reported of result.guardrails) {
+      if (!plannedGuardrails.has(reported.metricKey)) {
+        issues.push(
+          issue(
+            "guardrail.unplanned",
+            "snapshot.result.guardrails",
+            `Provider result reports an unplanned guardrail ${reported.metricKey}`,
+          ),
+        );
+      }
+    }
     for (const guardrail of plan.guardrails) {
       const reported = result.guardrails.find(
         (candidate) => candidate.metricKey === guardrail.metricKey,
@@ -724,6 +887,9 @@ export function evaluateLifecycleMeasurement(
 }
 
 export function buildLifecycleMeasurementEvidenceContent(input: {
+  planRevisionId: string;
+  planSha256: string;
+  planDeclaredAt: string;
   plan: LifecycleMeasurementPlanDraft;
   snapshot: LifecycleMeasurementSnapshot;
   decision: LifecycleMeasurementDecision;
@@ -732,6 +898,9 @@ export function buildLifecycleMeasurementEvidenceContent(input: {
     schemaVersion: LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION,
     evaluatorVersion: LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION,
     epistemicStatus: "inference",
+    planRevisionId: input.planRevisionId,
+    planSha256: input.planSha256,
+    planDeclaredAt: input.planDeclaredAt,
     plan: input.plan,
     snapshot: input.snapshot,
     decision: input.decision,

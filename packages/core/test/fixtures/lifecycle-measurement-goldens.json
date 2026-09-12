@@ -91,7 +91,9 @@
         ],
         "stopRuleSatisfied": true
       },
-      "sourceEvidenceIds": ["0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77"]
+      "sourceEvidenceIds": ["0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77"],
+      "eligiblePopulationSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "assignedUnit": "account"
     },
     "connection": {
       "id": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
@@ -113,8 +115,18 @@
       },
       "latestPlanRevision": 1,
       "existingSnapshots": [],
-      "resolvedSourceEvidenceIds": ["0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77"],
-      "evaluatedAt": "2026-09-12T00:00:00.000Z"
+      "evaluatedAt": "2026-09-12T00:00:00.000Z",
+      "planDeclaredAt": "2026-08-24T12:00:00.000Z",
+      "resolvedSources": [
+        {
+          "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+          "source": "integration:statsig:provider_export",
+          "observedAt": "2026-09-09T00:00:00.000Z",
+          "provenanceSha256": [
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          ]
+        }
+      ]
     }
   },
   "cases": [
@@ -1056,6 +1068,200 @@
           "result.late_data",
           "result.late_ingest"
         ]
+      }
+    },
+    {
+      "name": "a plan revision declared after its exposure window opened cannot win",
+      "patch": {
+        "evaluation": {
+          "planDeclaredAt": "2026-08-30T00:00:00.000Z"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["plan.not_precommitted"]
+      }
+    },
+    {
+      "name": "a snapshot that measures a different journey is inconclusive",
+      "patch": {
+        "snapshot": {
+          "journeyKey": "onboarding-day-2"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["snapshot.journey_mismatch"]
+      }
+    },
+    {
+      "name": "a snapshot that measures a different journey revision is inconclusive",
+      "patch": {
+        "snapshot": {
+          "journeyRevision": 2
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["snapshot.journey_mismatch"]
+      }
+    },
+    {
+      "name": "a snapshot that assigns units by another method is inconclusive",
+      "patch": {
+        "snapshot": {
+          "assignmentMethod": "time_split"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["snapshot.assignment_method_mismatch"]
+      }
+    },
+    {
+      "name": "a snapshot that measures another primary metric is inconclusive",
+      "patch": {
+        "snapshot": {
+          "primaryMetricKey": "retention_rate"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["snapshot.primary_metric_mismatch"]
+      }
+    },
+    {
+      "name": "a snapshot computed over another eligible population is inconclusive",
+      "patch": {
+        "snapshot": {
+          "eligiblePopulationSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["snapshot.eligible_population_mismatch"]
+      }
+    },
+    {
+      "name": "a snapshot that randomized another unit is inconclusive",
+      "patch": {
+        "snapshot": {
+          "assignedUnit": "device"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["snapshot.assigned_unit_mismatch"]
+      }
+    },
+    {
+      "name": "a guardrail the plan never declared is refused",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 0.0042,
+                "holdoutValue": 0.0042
+              },
+              {
+                "metricKey": "complaint_rate",
+                "treatmentValue": 0.0001,
+                "holdoutValue": 0.0001
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["guardrail.unplanned"]
+      }
+    },
+    {
+      "name": "a source record that is itself a Lantern-derived record is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_result",
+              "observedAt": "2026-09-09T00:00:00.000Z",
+              "provenanceSha256": [
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["source.reserved"]
+      }
+    },
+    {
+      "name": "a source record observed after the result it supports is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "integration:statsig:provider_export",
+              "observedAt": "2026-09-12T06:00:00.000Z",
+              "provenanceSha256": [
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["source.after_result"]
+      }
+    },
+    {
+      "name": "a source set that does not attest the declared digest is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "integration:statsig:provider_export",
+              "observedAt": "2026-09-09T00:00:00.000Z",
+              "provenanceSha256": [
+                "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["source.attestation_missing"]
       }
     }
   ]

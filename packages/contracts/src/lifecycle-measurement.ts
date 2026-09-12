@@ -74,7 +74,7 @@ export const LifecycleMeasurementIdentifierSchema = z
 export const LifecycleMeasurementVersionSchema = z
   .string()
   .trim()
-  .regex(/^[0-9]+(?:\.[0-9]+){1,3}(?:[-+][A-Za-z0-9.]+)?$/);
+  .regex(/^[0-9]+(?:\.[0-9]+){1,3}(?:[-+][0-9A-Za-z]{1,8})?$/);
 
 export const LifecycleMeasurementProviderSchema = z
   .string()
@@ -354,6 +354,11 @@ export const LifecycleMeasurementSnapshotSchema = z
   .object({
     provider: LifecycleMeasurementProviderSchema,
     providerSnapshotId: Sha256Schema,
+    /**
+     * Digest of the provider payload this result was calculated from. It is
+     * graded, not trusted: at least one cited source record must attest it in
+     * its own provenance, so a result cannot cite unrelated records.
+     */
     sourceSha256: Sha256Schema,
     observedAt: IsoDateTimeSchema,
     status: LifecycleMeasurementSnapshotStatusSchema,
@@ -366,6 +371,9 @@ export const LifecycleMeasurementSnapshotSchema = z
     exposureWindowEnd: IsoDateTimeSchema,
     conversionWindowEnd: IsoDateTimeSchema,
     primaryMetricKey: LifecycleMeasurementIdentifierSchema,
+    /** The eligible-population digest and unit the provider randomized over. */
+    eligiblePopulationSha256: Sha256Schema,
+    assignedUnit: LifecycleMeasurementAssignedUnitSchema,
     arms: LifecycleMeasurementArmsSchema,
     result: LifecycleMeasurementProviderResultSchema.nullable(),
     sourceEvidenceIds: z.array(z.uuid()).min(1).max(50),
@@ -507,6 +515,11 @@ export const LifecycleMeasurementEvidenceContentSchema = z
     schemaVersion: z.literal(LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION),
     evaluatorVersion: z.string().min(1).max(20),
     epistemicStatus: z.literal("inference"),
+    /** The immutable plan revision this verdict was derived from. */
+    planRevisionId: z.uuid(),
+    planSha256: Sha256Schema,
+    /** When the plan revision was committed; the precommitment anchor. */
+    planDeclaredAt: IsoDateTimeSchema,
     plan: LifecycleMeasurementPlanDraftSchema,
     snapshot: LifecycleMeasurementSnapshotSchema,
     decision: LifecycleMeasurementDecisionSchema,
@@ -516,76 +529,34 @@ export type LifecycleMeasurementEvidenceContent = z.infer<
   typeof LifecycleMeasurementEvidenceContentSchema
 >;
 
-function guardrailKeysMatch(
-  plan: LifecycleMeasurementPlanDraft,
-  snapshot: LifecycleMeasurementSnapshot,
-): boolean {
-  const guardrails = snapshot.result?.guardrails ?? [];
-  const planned = new Set(
-    plan.guardrails.map((guardrail) => guardrail.metricKey),
-  );
-  const reported = new Set(guardrails.map((guardrail) => guardrail.metricKey));
-  if (planned.size !== reported.size) return false;
-  for (const key of planned) {
-    if (!reported.has(key)) return false;
-  }
-  return true;
-}
-
-/** Provider result ingest command issued through the operator API. */
-export const LifecycleMeasurementResultIngestRequestSchema = z
+/** Plan precommitment command issued through the operator API. */
+export const LifecycleMeasurementPlanRecordRequestSchema = z
   .object({
     idempotencyKey: IdempotencyKeySchema,
     plan: LifecycleMeasurementPlanDraftSchema,
+    traceId: z.uuid().optional(),
+    causationId: z.uuid().nullable().optional(),
+    correlationId: z.uuid().nullable().optional(),
+  })
+  .strict();
+export type LifecycleMeasurementPlanRecordRequest = z.infer<
+  typeof LifecycleMeasurementPlanRecordRequestSchema
+>;
+
+/**
+ * Provider result ingest command. The plan revision is not re-declared here:
+ * it must already be committed, so a result can only be measured against the
+ * plan that was recorded before the experiment ran.
+ */
+export const LifecycleMeasurementResultIngestRequestSchema = z
+  .object({
+    idempotencyKey: IdempotencyKeySchema,
     snapshot: LifecycleMeasurementSnapshotSchema,
     traceId: z.uuid().optional(),
     causationId: z.uuid().nullable().optional(),
     correlationId: z.uuid().nullable().optional(),
   })
-  .strict()
-  .superRefine((value, context) => {
-    const bind = (path: string, matches: boolean, message: string): void => {
-      if (!matches) {
-        context.addIssue({ code: "custom", path: [path], message });
-      }
-    };
-    bind(
-      "snapshot.planKey",
-      value.snapshot.planKey === value.plan.planKey,
-      "snapshot must measure the plan it is bound to",
-    );
-    bind(
-      "snapshot.planRevision",
-      value.snapshot.planRevision === value.plan.revision,
-      "snapshot must measure the plan revision it is bound to",
-    );
-    bind(
-      "snapshot.journeyKey",
-      value.snapshot.journeyKey === value.plan.journeyKey,
-      "snapshot journey must match the plan journey",
-    );
-    bind(
-      "snapshot.journeyRevision",
-      value.snapshot.journeyRevision === value.plan.journeyRevision,
-      "snapshot journey revision must match the plan journey revision",
-    );
-    bind(
-      "snapshot.assignmentMethod",
-      value.snapshot.assignmentMethod === value.plan.assignmentMethod,
-      "snapshot assignment method must match the plan",
-    );
-    bind(
-      "snapshot.primaryMetricKey",
-      value.snapshot.primaryMetricKey === value.plan.primaryMetric.metricKey,
-      "snapshot primary metric must match the plan primary metric",
-    );
-    bind(
-      "snapshot.result.guardrails",
-      value.snapshot.result === null ||
-        guardrailKeysMatch(value.plan, value.snapshot),
-      "snapshot guardrails must match the plan guardrails",
-    );
-  });
+  .strict();
 export type LifecycleMeasurementResultIngestRequest = z.infer<
   typeof LifecycleMeasurementResultIngestRequestSchema
 >;
@@ -613,6 +584,17 @@ export const LifecycleMeasurementPlanSummarySchema = z
   .strict();
 export type LifecycleMeasurementPlanSummary = z.infer<
   typeof LifecycleMeasurementPlanSummarySchema
+>;
+
+export const LifecycleMeasurementPlanRecordResultSchema = z
+  .object({
+    plan: LifecycleMeasurementPlanSummarySchema,
+    /** True when the revision was already committed under this key. */
+    replayed: z.boolean(),
+  })
+  .strict();
+export type LifecycleMeasurementPlanRecordResult = z.infer<
+  typeof LifecycleMeasurementPlanRecordResultSchema
 >;
 
 export const LifecycleMeasurementResultSummarySchema = z

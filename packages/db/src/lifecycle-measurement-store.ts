@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Evidence, IntegrationConnection } from "@lantern/company-model";
 import {
   LifecycleMeasurementDecisionSchema,
   LifecycleMeasurementPlanDraftSchema,
@@ -8,7 +9,7 @@ import {
   type LifecycleMeasurementSnapshot,
   type LifecycleMeasurementSnapshotStatus,
 } from "@lantern/contracts";
-import type { Evidence } from "@lantern/company-model";
+import type { LifecycleMeasurementSourceState } from "@lantern/core";
 import type { Sql } from "postgres";
 import { canonicalSha256 } from "./canonical-json.js";
 import {
@@ -16,7 +17,12 @@ import {
   recordEvidenceInTransaction,
 } from "./evidence-store.js";
 import {
+  IntegrationConnectionNotFoundError,
+  readConnectionForShareWithSql,
+} from "./integration-connection-store.js";
+import {
   latestRevisionWithSql,
+  lockLifecycleJourney,
   type LifecycleJourneyRevision,
 } from "./lifecycle-delivery-store.js";
 
@@ -26,6 +32,16 @@ export class LifecycleMeasurementPlanConflictError extends Error {
 
 export class LifecycleMeasurementSnapshotConflictError extends Error {
   override readonly name = "LifecycleMeasurementSnapshotConflictError";
+}
+
+/**
+ * A result arrived for a plan revision that was never committed, or for a
+ * revision that does not belong to the plan key it names. The plan is the
+ * prediction the verdict is derived from, so it cannot be supplied alongside
+ * the result it predicts.
+ */
+export class LifecycleMeasurementPlanNotFoundError extends Error {
+  override readonly name = "LifecycleMeasurementPlanNotFoundError";
 }
 
 export type LifecycleMeasurementPlanRevision = {
@@ -82,26 +98,37 @@ export interface RecordLifecycleMeasurementPlanRevisionInput {
   createdBy: string;
 }
 
+export type RecordLifecycleMeasurementPlanRevisionOutcome = {
+  revision: LifecycleMeasurementPlanRevision;
+  /** True when the revision was already committed under this request. */
+  replayed: boolean;
+};
+
 /**
  * Everything a decision depends on, read inside the admission transaction
- * after the plan's advisory lock is held. The evaluator runs against this
- * state, so a verdict cannot be computed from state that another admission
- * commits over in between.
+ * after the plan's advisory lock is held: the persisted plan revision the
+ * verdict is derived from, the connection state that authorizes the ingest,
+ * the current journey revision, the snapshots already admitted, and the cited
+ * source records. The evaluator runs against this state, so a verdict cannot
+ * be computed from state another admission commits over in between.
  */
 export type LifecycleMeasurementAdmissionState = {
-  /** Newest plan revision already recorded for the same plan key, if any. */
-  latestPlanRevision: number | null;
+  /** The committed plan revision the result is measured against. */
+  planRevision: LifecycleMeasurementPlanRevision;
+  /** Connection that owns the plan, locked for the transaction. */
+  connection: IntegrationConnection | null;
   /** Newest journey revision for the plan journey, if any. */
   journeyRevision: LifecycleJourneyRevision | null;
+  /** Newest plan revision recorded for the plan key, if any. */
+  latestPlanRevision: number | null;
   /** Snapshots already admitted for the snapshot's plan revision. */
   existingSnapshots: readonly LifecycleMeasurementAdmittedSnapshot[];
-  /** Snapshot source evidence ids that rehydrate to live records. */
-  resolvedSourceEvidenceIds: readonly string[];
+  /** Cited source records that rehydrate to live records. */
+  resolvedSources: readonly LifecycleMeasurementSourceState[];
 };
 
 export interface AdmitEvaluatedLifecycleMeasurementInput {
   applicationId: string;
-  plan: RecordLifecycleMeasurementPlanRevisionInput;
   snapshot: LifecycleMeasurementSnapshot;
   /**
    * Produces the decision and its evidence from state read under the lock. Runs
@@ -170,6 +197,9 @@ const SNAPSHOT_COLUMNS = `
 `;
 
 export interface LifecycleMeasurementStore {
+  recordPlanRevision(
+    input: RecordLifecycleMeasurementPlanRevisionInput,
+  ): Promise<RecordLifecycleMeasurementPlanRevisionOutcome>;
   listPlanRevisions(
     applicationId: string,
     limit?: number,
@@ -185,6 +215,14 @@ export interface LifecycleMeasurementStore {
 
 export class PostgresLifecycleMeasurementStore implements LifecycleMeasurementStore {
   constructor(private readonly sql: Sql) {}
+
+  async recordPlanRevision(
+    input: RecordLifecycleMeasurementPlanRevisionInput,
+  ): Promise<RecordLifecycleMeasurementPlanRevisionOutcome> {
+    return this.sql.begin(async (rawTransaction) => {
+      return recordPlanRevisionWithSql(rawTransaction as unknown as Sql, input);
+    });
+  }
 
   async listPlanRevisions(
     applicationId: string,
@@ -226,35 +264,53 @@ export class PostgresLifecycleMeasurementStore implements LifecycleMeasurementSt
   }
 }
 
-/** Serialises admissions that race for the same application, connection, and plan key. */
+/**
+ * Serialises everything that decides or records one plan key's revisions.
+ * Revisions are ordered within a key and a result is graded against one of
+ * them, so plan recording and result admission must not interleave. The key
+ * deliberately excludes the connection: a plan revision is an
+ * application-scoped identity, and two connections naming the same revision
+ * still describe one experiment.
+ */
 async function lockLifecycleMeasurementPlan(
   sql: Sql,
   applicationId: string,
-  connectionId: string,
   planKey: string,
 ): Promise<void> {
   await sql`
     SELECT pg_advisory_xact_lock(
-      hashtextextended(
-        ${`lifecycle_measurement:${applicationId}:${connectionId}:${planKey}`},
-        0
-      )
+      hashtextextended(${`lifecycle_measurement:${applicationId}:${planKey}`}, 0)
     )
   `;
+}
+
+/** One committed plan revision, read through a caller's transaction. */
+export async function loadPlanRevisionWithSql(
+  sql: Sql,
+  applicationId: string,
+  planKey: string,
+  revision: number,
+): Promise<LifecycleMeasurementPlanRevision | null> {
+  const rows = await sql<PlanRow[]>`
+    SELECT ${sql.unsafe(PLAN_COLUMNS)}
+      FROM lifecycle_measurement_plans
+     WHERE application_id = ${applicationId}
+       AND plan_key = ${planKey}
+       AND revision = ${revision}
+  `;
+  return rows[0] ? mapPlan(rows[0]) : null;
 }
 
 /** Newest recorded plan revision for one plan key, read through a caller's transaction. */
 export async function latestPlanRevisionWithSql(
   sql: Sql,
   applicationId: string,
-  connectionId: string,
   planKey: string,
 ): Promise<LifecycleMeasurementPlanRevision | null> {
   const rows = await sql<PlanRow[]>`
     SELECT ${sql.unsafe(PLAN_COLUMNS)}
       FROM lifecycle_measurement_plans
      WHERE application_id = ${applicationId}
-       AND connection_id = ${connectionId}
        AND plan_key = ${planKey}
      ORDER BY revision DESC
      LIMIT 1
@@ -286,11 +342,86 @@ export async function listAdmittedSnapshotsWithSql(
   }));
 }
 
+/** One admitted snapshot by its provider identity, read through a caller's transaction. */
+async function findSnapshotByProviderWithSql(
+  sql: Sql,
+  applicationId: string,
+  planKey: string,
+  planRevision: number,
+  providerSnapshotId: string,
+): Promise<LifecycleMeasurementRecord | null> {
+  const rows = await sql<SnapshotRow[]>`
+    SELECT ${sql.unsafe(SNAPSHOT_COLUMNS)}
+      FROM lifecycle_measurement_snapshots
+     WHERE application_id = ${applicationId}
+       AND plan_key = ${planKey}
+       AND plan_revision = ${planRevision}
+       AND provider_snapshot_id = ${providerSnapshotId}
+  `;
+  return rows[0] ? mapSnapshot(rows[0]) : null;
+}
+
+/**
+ * Commits one plan revision. The revision is the prediction a later result is
+ * graded against, so it is recorded on its own before any result exists; a
+ * result can never carry the plan that judges it.
+ */
 export async function recordPlanRevisionWithSql(
   sql: Sql,
   input: RecordLifecycleMeasurementPlanRevisionInput,
-): Promise<LifecycleMeasurementPlanRevision> {
+): Promise<RecordLifecycleMeasurementPlanRevisionOutcome> {
   const plan = LifecycleMeasurementPlanDraftSchema.parse(input.plan);
+  await lockLifecycleMeasurementPlan(sql, input.applicationId, plan.planKey);
+
+  // A plan is only meaningful against a connection this application can see.
+  const connection = await readConnectionForShareWithSql(
+    sql,
+    input.applicationId,
+    plan.connectionId,
+  );
+  if (!connection) {
+    throw new IntegrationConnectionNotFoundError(
+      `Integration connection ${plan.connectionId} was not found for application ${input.applicationId}`,
+    );
+  }
+
+  const existingByRevision = await loadPlanRevisionWithSql(
+    sql,
+    input.applicationId,
+    plan.planKey,
+    plan.revision,
+  );
+  if (existingByRevision) {
+    return resolveExistingPlanRevision(existingByRevision, input.planSha256);
+  }
+
+  const existingByRequestRows = await sql<PlanRow[]>`
+    SELECT ${sql.unsafe(PLAN_COLUMNS)}
+      FROM lifecycle_measurement_plans
+     WHERE application_id = ${input.applicationId}
+       AND request_id = ${input.requestId}
+  `;
+  const existingByRequest = existingByRequestRows[0];
+  if (existingByRequest) {
+    return resolveExistingPlanRevision(
+      mapPlan(existingByRequest),
+      input.planSha256,
+    );
+  }
+
+  // Revisions of one key are ordered: a revision recorded after a newer one
+  // would make "the newest revision" depend on writes that never happened.
+  const latest = await latestPlanRevisionWithSql(
+    sql,
+    input.applicationId,
+    plan.planKey,
+  );
+  if (latest && plan.revision <= latest.revision) {
+    throw new LifecycleMeasurementPlanConflictError(
+      `Lifecycle measurement plan ${plan.planKey} revision ${String(plan.revision)} was recorded after revision ${String(latest.revision)}`,
+    );
+  }
+
   const id = input.id ?? randomUUID();
   const inserted = await sql<PlanRow[]>`
     INSERT INTO lifecycle_measurement_plans (
@@ -303,112 +434,132 @@ export async function recordPlanRevisionWithSql(
       ${plan.eligiblePopulationSha256}, ${sql.json(plan)}, ${input.requestId},
       ${input.planSha256}, ${input.createdBy}
     )
-    ON CONFLICT DO NOTHING
     RETURNING ${sql.unsafe(PLAN_COLUMNS)}
   `;
-  if (inserted[0]) return mapPlan(inserted[0]);
-
-  const existingByRevision = await sql<PlanRow[]>`
-    SELECT ${sql.unsafe(PLAN_COLUMNS)}
-      FROM lifecycle_measurement_plans
-     WHERE application_id = ${input.applicationId}
-       AND connection_id = ${plan.connectionId}
-       AND plan_key = ${plan.planKey}
-       AND revision = ${plan.revision}
-  `;
-  const existing =
-    existingByRevision[0] ??
-    (
-      await sql<PlanRow[]>`
-        SELECT ${sql.unsafe(PLAN_COLUMNS)}
-          FROM lifecycle_measurement_plans
-         WHERE application_id = ${input.applicationId}
-           AND request_id = ${input.requestId}
-      `
-    )[0];
-  if (!existing) {
+  const row = inserted[0];
+  if (!row) {
     throw new LifecycleMeasurementPlanConflictError(
       "Lifecycle measurement plan conflicted without a resolvable existing row",
     );
   }
-  if (existing.plan_sha256 !== input.planSha256) {
+  return { revision: mapPlan(row), replayed: false };
+}
+
+function resolveExistingPlanRevision(
+  existing: LifecycleMeasurementPlanRevision,
+  planSha256: string,
+): RecordLifecycleMeasurementPlanRevisionOutcome {
+  if (existing.planSha256 !== planSha256) {
     throw new LifecycleMeasurementPlanConflictError(
       "Lifecycle measurement plan revision already exists with different content",
     );
   }
-  return mapPlan(existing);
+  return { revision: existing, replayed: true };
 }
 
 /**
- * Admits one aggregate provider result. The plan revision, the state the
- * decision was derived from, the immutable evidence, and the snapshot all land
- * in one transaction under the plan's advisory lock, so a restart cannot leave
- * an admitted decision without its cited record and two racing admissions
- * cannot both decide from the same stale state. Repeated identical writes
- * return the original row; contradicting writes conflict instead of
- * overwriting.
+ * Admits one aggregate provider result. The plan revision is loaded — never
+ * supplied — and the state the decision was derived from, the immutable
+ * evidence, and the snapshot all land in one transaction under the plan's
+ * advisory lock, so a restart cannot leave an admitted decision without its
+ * cited record and two racing admissions cannot both decide from the same
+ * stale state. Repeated identical writes return the original row; a second
+ * provider result for one revision is recorded as a contradiction rather than
+ * overwriting the first.
  */
 export async function admitEvaluatedMeasurementWithSql(
   sql: Sql,
   input: AdmitEvaluatedLifecycleMeasurementInput,
 ): Promise<LifecycleMeasurementRecord> {
-  const plan = LifecycleMeasurementPlanDraftSchema.parse(input.plan.plan);
   const snapshot = LifecycleMeasurementSnapshotSchema.parse(input.snapshot);
   const snapshotSha256 = canonicalSha256(snapshot);
-  const id = randomUUID();
 
   await lockLifecycleMeasurementPlan(
     sql,
     input.applicationId,
-    plan.connectionId,
-    plan.planKey,
+    snapshot.planKey,
   );
 
-  const [latestPlanRevision, journeyRevision, existingSnapshots] =
+  const planRevision = await loadPlanRevisionWithSql(
+    sql,
+    input.applicationId,
+    snapshot.planKey,
+    snapshot.planRevision,
+  );
+  if (!planRevision) {
+    throw new LifecycleMeasurementPlanNotFoundError(
+      `Lifecycle measurement plan ${snapshot.planKey} revision ${String(snapshot.planRevision)} is not committed for application ${input.applicationId}`,
+    );
+  }
+
+  // A provider result that is already admitted is the committed answer for its
+  // revision. Resolve it before anything is written, so a repeat cannot append
+  // a second evidence record for one provider snapshot.
+  const alreadyAdmitted = await findSnapshotByProviderWithSql(
+    sql,
+    input.applicationId,
+    snapshot.planKey,
+    snapshot.planRevision,
+    snapshot.providerSnapshotId,
+  );
+  if (alreadyAdmitted) {
+    return resolveAdmittedSnapshot(alreadyAdmitted, snapshotSha256);
+  }
+
+  await lockLifecycleJourney(sql, input.applicationId, planRevision.journeyKey);
+  const [journeyRevision, connection, latestPlan, existingSnapshots] =
     await Promise.all([
-      latestPlanRevisionWithSql(
-        sql,
-        input.applicationId,
-        plan.connectionId,
-        plan.planKey,
-      ),
       latestRevisionWithSql(
         sql,
         input.applicationId,
-        plan.connectionId,
-        plan.journeyKey,
+        planRevision.connectionId,
+        planRevision.journeyKey,
       ),
+      readConnectionForShareWithSql(
+        sql,
+        input.applicationId,
+        planRevision.connectionId,
+      ),
+      latestPlanRevisionWithSql(sql, input.applicationId, snapshot.planKey),
       listAdmittedSnapshotsWithSql(
         sql,
         input.applicationId,
-        plan.planKey,
-        plan.revision,
+        snapshot.planKey,
+        snapshot.planRevision,
       ),
     ]);
 
-  const resolvedSourceEvidenceIds: string[] = [];
+  const resolvedSources: LifecycleMeasurementSourceState[] = [];
   for (const sourceEvidenceId of snapshot.sourceEvidenceIds) {
     const source = await readEvidenceInTransaction(
       sql,
       input.applicationId,
       sourceEvidenceId,
     );
-    if (source) resolvedSourceEvidenceIds.push(source.id);
+    if (!source) continue;
+    resolvedSources.push({
+      id: source.id,
+      source: source.source,
+      observedAt: source.observedAt,
+      provenanceSha256: source.provenance.map((entry) => entry.contentSha256),
+    });
   }
 
   const { decision: rawDecision, evidence: rawEvidence } = await input.evaluate(
     {
-      latestPlanRevision: latestPlanRevision?.revision ?? null,
+      planRevision,
+      connection,
       journeyRevision,
+      latestPlanRevision: latestPlan?.revision ?? planRevision.revision,
       existingSnapshots,
-      resolvedSourceEvidenceIds,
+      resolvedSources,
     },
   );
   const decision = LifecycleMeasurementDecisionSchema.parse(rawDecision);
 
-  const planRevision = await recordPlanRevisionWithSql(sql, input.plan);
   const evidence = await recordEvidenceInTransaction(sql, rawEvidence);
 
+  const id = randomUUID();
   const inserted = await sql<SnapshotRow[]>`
     INSERT INTO lifecycle_measurement_snapshots (
       application_id, id, plan_id, plan_key, plan_revision, journey_key,
@@ -427,12 +578,12 @@ export async function admitEvaluatedMeasurementWithSql(
     ON CONFLICT DO NOTHING
     RETURNING ${sql.unsafe(SNAPSHOT_COLUMNS)}
   `;
-  if (inserted[0]) return mapSnapshot(inserted[0]);
+  const insertedRow = inserted[0];
+  if (insertedRow) return mapSnapshot(insertedRow);
 
   // A concurrent writer won the insert. A row carrying this request's own
   // evidence id is this request's committed result, whatever state has moved
-  // since the verdict; a row sharing only the provider snapshot identity must
-  // agree with the content we just evaluated or it is a contradiction.
+  // since the verdict; anything else must agree with the snapshot we evaluated.
   const existingByEvidence = (
     await sql<SnapshotRow[]>`
       SELECT ${sql.unsafe(SNAPSHOT_COLUMNS)}
@@ -443,42 +594,36 @@ export async function admitEvaluatedMeasurementWithSql(
   )[0];
   if (existingByEvidence) return mapSnapshot(existingByEvidence);
 
-  const existingByProvider = (
-    await sql<SnapshotRow[]>`
-      SELECT ${sql.unsafe(SNAPSHOT_COLUMNS)}
-        FROM lifecycle_measurement_snapshots
-       WHERE application_id = ${input.applicationId}
-         AND plan_id = ${planRevision.id}
-         AND provider_snapshot_id = ${snapshot.providerSnapshotId}
-    `
-  )[0];
-  if (!existingByProvider) {
+  const raced = await findSnapshotByProviderWithSql(
+    sql,
+    input.applicationId,
+    snapshot.planKey,
+    snapshot.planRevision,
+    snapshot.providerSnapshotId,
+  );
+  if (!raced) {
     throw new LifecycleMeasurementSnapshotConflictError(
       "Lifecycle measurement snapshot conflicted without a resolvable existing row",
     );
   }
-  return resolveAdmittedSnapshot(existingByProvider, snapshotSha256, decision);
+  return resolveAdmittedSnapshot(raced, snapshotSha256);
 }
 
 /**
  * A repeated write may only return the snapshot that already committed.
- * Different content for the same identity is a contradiction, never an
- * overwrite.
+ * Different content for the same provider identity is a contradiction, never
+ * an overwrite.
  */
 function resolveAdmittedSnapshot(
-  row: SnapshotRow,
+  row: LifecycleMeasurementRecord,
   snapshotSha256: string,
-  decision: LifecycleMeasurementDecision,
 ): LifecycleMeasurementRecord {
-  if (
-    row.snapshot_sha256 !== snapshotSha256 ||
-    canonicalSha256(row.decision_detail) !== canonicalSha256(decision)
-  ) {
+  if (row.snapshotSha256 !== snapshotSha256) {
     throw new LifecycleMeasurementSnapshotConflictError(
       "Lifecycle measurement snapshot already exists with different content",
     );
   }
-  return mapSnapshot(row);
+  return row;
 }
 
 function clampLimit(limit: number): number {

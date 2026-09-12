@@ -10,6 +10,7 @@ import type { Evidence } from "@lantern/company-model";
 import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
+  LifecycleMeasurementPlanNotFoundError,
   LifecycleMeasurementSnapshotConflictError,
   PostgresApplicationStore,
   PostgresEvidenceStore,
@@ -131,13 +132,14 @@ if (!databaseUrl) {
 
   function snapshot(
     plan: ReturnType<typeof planDraft>,
+    applicationId: string,
     overrides: Record<string, unknown> = {},
   ) {
     const { computedAt, ...windows } = windowBoundaries();
     return {
       provider: providerFor(plan.planKey),
       providerSnapshotId: randomBytes(32).toString("hex"),
-      sourceSha256: randomBytes(32).toString("hex"),
+      sourceSha256: sourceDigest(applicationId),
       status: "complete",
       planKey: plan.planKey,
       planRevision: plan.revision,
@@ -145,6 +147,8 @@ if (!databaseUrl) {
       journeyRevision: plan.journeyRevision,
       assignmentMethod: plan.assignmentMethod,
       primaryMetricKey: plan.primaryMetric.metricKey,
+      eligiblePopulationSha256: plan.eligiblePopulationSha256,
+      assignedUnit: plan.assignedUnit,
       arms: {
         treatment: {
           assigned: 9000,
@@ -184,34 +188,72 @@ if (!databaseUrl) {
 
   function ingestRequest(
     applicationId: string,
-    connectionId: string,
+    plan: ReturnType<typeof planDraft>,
     options: {
       key?: string;
-      plan?: Record<string, unknown>;
       snapshotPatches?: Record<string, unknown>;
     } = {},
   ) {
-    const plan = planDraft(connectionId, options.plan ?? {});
     return {
       idempotencyKey: options.key ?? `lifecycle-holdout-${randomUUID()}`,
-      plan,
-      snapshot: snapshot(plan, {
+      snapshot: snapshot(plan, applicationId, {
         sourceEvidenceIds: [sourceEvidence(applicationId)],
         ...(options.snapshotPatches ?? {}),
       }),
     };
   }
 
+  /** The instant a seeded plan revision is declared, well before its window. */
+  const PLAN_DECLARED_AGO_MS = 288 * HOUR_MS;
+
   /**
-   * A resolvable source record per application: a citation that does not
-   * rehydrate in the ingesting application is reported unresolved.
+   * Seeds a committed plan revision as if it had been recorded when the
+   * experiment was designed. Every fixture window is in the past, so a plan
+   * whose declaration instant is "now" would be a post-hoc plan and could never
+   * produce a verdict; the declaration instant is written explicitly to stand
+   * for the design that preceded the run.
+   */
+  async function seedPlanRevision(
+    applicationId: string,
+    connectionId: string,
+    overrides: Record<string, unknown> = {},
+  ): Promise<ReturnType<typeof planDraft>> {
+    const plan = planDraft(connectionId, overrides);
+    await sql`
+      INSERT INTO lifecycle_measurement_plans (
+        application_id, id, connection_id, plan_key, revision, journey_key,
+        journey_revision, eligible_population_sha256, plan, request_id,
+        plan_sha256, created_by, created_at
+      ) VALUES (
+        ${applicationId}, ${randomUUID()}, ${connectionId}, ${plan.planKey},
+        ${plan.revision}, ${plan.journeyKey}, ${plan.journeyRevision},
+        ${plan.eligiblePopulationSha256}, ${sql.json(plan)},
+        ${`plan-revision-${plan.planKey}-${String(plan.revision)}-${randomUUID()}`},
+        ${canonicalSha256(plan)}, ${operator.id},
+        ${new Date(Date.now() - PLAN_DECLARED_AGO_MS).toISOString()}
+      )
+    `;
+    return plan;
+  }
+
+  /**
+   * A resolvable, non-derived source record per application, attesting the
+   * provider export digest this application's snapshots declare: a citation
+   * that does not rehydrate, or does not attest the result, is inconclusive.
    */
   const sourceEvidenceIds = new Map<string, string>();
+  const sourceDigests = new Map<string, string>();
 
   function sourceEvidence(applicationId: string): string {
     const id = sourceEvidenceIds.get(applicationId);
     if (!id) throw new Error("source evidence was not seeded");
     return id;
+  }
+
+  function sourceDigest(applicationId: string): string {
+    const digest = sourceDigests.get(applicationId);
+    if (!digest) throw new Error("source digest was not seeded");
+    return digest;
   }
 
   async function createConnection(
@@ -243,7 +285,8 @@ if (!databaseUrl) {
 
   async function recordEvidence(
     applicationId: string,
-    source = "lifecycle:measurement_result",
+    source = "integration:statsig:provider_export",
+    provenanceSha256: readonly string[] = [],
   ): Promise<Evidence> {
     const id = randomUUID();
     const content = { kind: "lifecycle-measurement-test", id };
@@ -258,7 +301,13 @@ if (!databaseUrl) {
       traceId: randomUUID(),
       causationId: null,
       correlationId: null,
-      provenance: [],
+      provenance: provenanceSha256.map((digest) => ({
+        kind: "upstream" as const,
+        source: "statsig:export",
+        observedAt: new Date().toISOString(),
+        contentSha256: digest,
+        revision: null,
+      })),
       source,
       observedAt: new Date().toISOString(),
       content,
@@ -316,7 +365,16 @@ if (!databaseUrl) {
 
     evidence = new PostgresEvidenceStore(sql);
     for (const id of Object.values(applications)) {
-      sourceEvidenceIds.set(id, (await recordEvidence(id)).id);
+      const digest = randomBytes(32).toString("hex");
+      sourceDigests.set(id, digest);
+      sourceEvidenceIds.set(
+        id,
+        (
+          await recordEvidence(id, "integration:statsig:provider_export", [
+            digest,
+          ])
+        ).id,
+      );
     }
     connections = new PostgresIntegrationConnectionStore(sql);
     commands = new OperatorCommandService(
@@ -400,9 +458,8 @@ if (!databaseUrl) {
     const connectionId = await createConnection(applicationId);
     await seedJourneyRevision(applicationId, connectionId);
 
-    const request = ingestRequest(applicationId, connectionId, {
-      plan: { planKey: "onboarding-holdout" },
-    });
+    const plan = await seedPlanRevision(applicationId, connectionId);
+    const request = ingestRequest(applicationId, plan);
     const result = await commands.ingestLifecycleMeasurementResult(
       applicationId,
       request,
@@ -461,10 +518,10 @@ if (!databaseUrl) {
     const connectionId = await createConnection(applicationId, planKey);
     await seedJourneyRevision(applicationId, connectionId);
     const key = `lifecycle-holdout-replay-${randomUUID()}`;
-    const request = ingestRequest(applicationId, connectionId, {
-      key,
-      plan: { planKey },
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
     });
+    const request = ingestRequest(applicationId, plan, { key });
 
     const first = await commands.ingestLifecycleMeasurementResult(
       applicationId,
@@ -491,10 +548,7 @@ if (!databaseUrl) {
     expect(afterDisable.evidenceId).toBe(first.evidenceId);
     expect(afterDisable.decision).toEqual(first.decision);
 
-    const changed = ingestRequest(applicationId, connectionId, {
-      key,
-      plan: { planKey },
-    });
+    const changed = ingestRequest(applicationId, plan, { key });
     await expect(
       commands.ingestLifecycleMeasurementResult(
         applicationId,
@@ -511,17 +565,19 @@ if (!databaseUrl) {
     const connectionId = await createConnection(applicationId, planKey);
     await seedJourneyRevision(applicationId, connectionId);
 
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
     const first = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, connectionId, { plan: { planKey } }),
+      ingestRequest(applicationId, plan),
       operator.id,
     );
     expect(first.decision.decision).toBe("candidate_win");
 
     const second = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, connectionId, {
-        plan: { planKey },
+      ingestRequest(applicationId, plan, {
         snapshotPatches: {
           observedAt: new Date(Date.now() - HOUR_MS).toISOString(),
         },
@@ -548,9 +604,10 @@ if (!databaseUrl) {
     const connectionId = await createConnection(applicationId, planKey);
     await seedJourneyRevision(applicationId, connectionId);
 
-    const request = ingestRequest(applicationId, connectionId, {
-      plan: { planKey },
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
     });
+    const request = ingestRequest(applicationId, plan);
     await commands.ingestLifecycleMeasurementResult(
       applicationId,
       request,
@@ -587,9 +644,10 @@ if (!databaseUrl) {
     const planKey = "concurrent-plan";
     const connectionId = await createConnection(applicationId, planKey);
     await seedJourneyRevision(applicationId, connectionId);
-    const request = ingestRequest(applicationId, connectionId, {
-      plan: { planKey },
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
     });
+    const request = ingestRequest(applicationId, plan);
 
     const settled = await Promise.allSettled(
       [0, 1, 2, 3].map(() =>
@@ -612,6 +670,22 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND plan_key = ${planKey}
     `;
     expect(stored[0]?.count).toBe("1");
+    // One logical admission means one evidence record and one event: a repeat
+    // that returns the committed row must not append a second immutable record.
+    const admitted = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM evidence_records
+       WHERE application_id = ${applicationId}
+         AND id = ${[...evidenceIds][0] ?? ""}
+    `;
+    expect(admitted[0]?.count).toBe("1");
+    const events = await sql<{ count: string }[]>`
+      SELECT count(*) AS count
+        FROM evidence_records
+       WHERE application_id = ${applicationId}
+         AND source = 'lifecycle:measurement_result'
+         AND content->'plan'->>'planKey' = ${planKey}
+    `;
+    expect(events[0]?.count).toBe("1");
   });
 
   it("never admits two candidate wins for one plan revision under a race", async () => {
@@ -620,15 +694,18 @@ if (!databaseUrl) {
     const connectionId = await createConnection(applicationId, planKey);
     await seedJourneyRevision(applicationId, connectionId);
 
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
     const settled = await Promise.allSettled([
       commands.ingestLifecycleMeasurementResult(
         applicationId,
-        ingestRequest(applicationId, connectionId, { plan: { planKey } }),
+        ingestRequest(applicationId, plan),
         operator.id,
       ),
       commands.ingestLifecycleMeasurementResult(
         applicationId,
-        ingestRequest(applicationId, connectionId, { plan: { planKey } }),
+        ingestRequest(applicationId, plan),
         operator.id,
       ),
     ]);
@@ -659,15 +736,18 @@ if (!databaseUrl) {
     const connectionId = await createConnection(applicationId, planKey);
     await seedJourneyRevision(applicationId, connectionId);
 
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
     const settled = await Promise.allSettled([
       commands.ingestLifecycleMeasurementResult(
         applicationId,
-        ingestRequest(applicationId, connectionId, { plan: { planKey } }),
+        ingestRequest(applicationId, plan),
         operator.id,
       ),
       commands.ingestLifecycleMeasurementResult(
         applicationId,
-        ingestRequest(applicationId, connectionId, { plan: { planKey } }),
+        ingestRequest(applicationId, plan),
         operator.id,
       ),
     ]);
@@ -703,20 +783,25 @@ if (!databaseUrl) {
     const connectionId = await createConnection(applicationId, planKey);
     await seedJourneyRevision(applicationId, connectionId);
 
+    const first = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+      revision: 1,
+    });
+    const second = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+      revision: 2,
+    });
+
     const newer = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, connectionId, {
-        plan: { planKey, revision: 2 },
-      }),
+      ingestRequest(applicationId, second),
       operator.id,
     );
     expect(newer.decision.decision).toBe("candidate_win");
 
     const older = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, connectionId, {
-        plan: { planKey, revision: 1 },
-      }),
+      ingestRequest(applicationId, first),
       operator.id,
     );
     expect(older.decision.decision).toBe("inconclusive");
@@ -754,21 +839,45 @@ if (!databaseUrl) {
     );
     await seedJourneyRevision(applicationId, connectionId);
 
+    // A plan cannot even be declared against a connection this application
+    // cannot see.
     await expect(
-      commands.ingestLifecycleMeasurementResult(
+      commands.recordLifecycleMeasurementPlan(
         applicationId,
-        ingestRequest(applicationId, foreignConnectionId, {
-          plan: { planKey: "foreign-conn" },
-        }),
+        {
+          idempotencyKey: `plan-${randomUUID()}`,
+          plan: planDraft(foreignConnectionId, { planKey: "foreign-conn" }),
+        },
         operator.id,
       ),
     ).rejects.toBeInstanceOf(IntegrationConnectionNotFoundError);
 
-    const foreignEvidence = await recordEvidence(foreignApplicationId);
+    // A plan revision owned by another application's connection is simply not
+    // committed here, so its result can never be admitted.
+    const foreignPlan = await seedPlanRevision(
+      foreignApplicationId,
+      foreignConnectionId,
+      { planKey: "foreign-conn" },
+    );
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        ingestRequest(applicationId, foreignPlan),
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementPlanNotFoundError);
+
+    const foreignEvidence = await recordEvidence(
+      foreignApplicationId,
+      "integration:statsig:provider_export",
+      [sourceDigest(foreignApplicationId)],
+    );
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey: "foreign-evidence",
+    });
     const result = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, connectionId, {
-        plan: { planKey: "foreign-evidence" },
+      ingestRequest(applicationId, plan, {
         snapshotPatches: { sourceEvidenceIds: [foreignEvidence.id] },
       }),
       operator.id,
@@ -776,6 +885,57 @@ if (!databaseUrl) {
     expect(result.decision.decision).toBe("inconclusive");
     expect(result.decision.issues.map((entry) => entry.code)).toContain(
       "citation.unresolved",
+    );
+  });
+
+  it("refuses a plan revision recorded after its own exposure window opened", async () => {
+    const applicationId = applications.main;
+    const planKey = "post-hoc-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+
+    // Recorded through the production command right now, while the fixture's
+    // exposure window opened days ago: a prediction cannot be authored after
+    // the experiment it predicts.
+    const recorded = await commands.recordLifecycleMeasurementPlan(
+      applicationId,
+      {
+        idempotencyKey: `plan-${randomUUID()}`,
+        plan: planDraft(connectionId, { planKey }),
+      },
+      operator.id,
+    );
+    expect(recorded.replayed).toBe(false);
+
+    const replayKey = `plan-replay-${randomUUID()}`;
+    const first = await commands.recordLifecycleMeasurementPlan(
+      applicationId,
+      {
+        idempotencyKey: replayKey,
+        plan: planDraft(connectionId, { planKey: "post-hoc-replay" }),
+      },
+      operator.id,
+    );
+    const replay = await commands.recordLifecycleMeasurementPlan(
+      applicationId,
+      {
+        idempotencyKey: replayKey,
+        plan: planDraft(connectionId, { planKey: "post-hoc-replay" }),
+      },
+      operator.id,
+    );
+    expect(first.replayed).toBe(false);
+    expect(replay.replayed).toBe(true);
+    expect(replay.plan.createdAt).toBe(first.plan.createdAt);
+
+    const result = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, planDraft(connectionId, { planKey })),
+      operator.id,
+    );
+    expect(result.decision.decision).toBe("inconclusive");
+    expect(result.decision.issues.map((entry) => entry.code)).toContain(
+      "plan.not_precommitted",
     );
   });
 }

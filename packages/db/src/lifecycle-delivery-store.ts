@@ -430,10 +430,29 @@ export async function releaseCommandWithSql(
   `;
 }
 
+/**
+ * Serialises the publishers of one journey against the readers that have to
+ * commit against the revision they read. A reader that holds this for its
+ * transaction cannot observe revision N and then commit while revision N + 1
+ * is published in between.
+ */
+export async function lockLifecycleJourney(
+  sql: Sql,
+  applicationId: string,
+  journeyKey: string,
+): Promise<void> {
+  await sql`
+    SELECT pg_advisory_xact_lock(
+      hashtextextended(${`lifecycle_journey:${applicationId}:${journeyKey}`}, 0)
+    )
+  `;
+}
+
 export async function recordRevisionWithSql(
   sql: Sql,
   input: RecordLifecycleJourneyRevisionInput,
 ): Promise<LifecycleJourneyRevision> {
+  await lockLifecycleJourney(sql, input.applicationId, input.journeyKey);
   const id = input.id ?? randomUUID();
   const journey = LifecycleJourneyDraftSchema.parse(input.journey);
   const inserted = await sql<RevisionRow[]>`
