@@ -6283,7 +6283,9 @@ function missingApplication(applicationId: string): ApplicationNotFoundError {
 /**
  * The measurement catalog a plan resolves against is the journey revision's
  * declared measurement, so the evaluator sees the current revision rather than
- * whatever metric key a plan asserts.
+ * whatever metric key a plan asserts, and the population a plan claims is
+ * bound to the audience selection the delivery port recorded for that
+ * revision.
  */
 function journeyMeasurementState(
   revision: LifecycleJourneyRevision | null,
@@ -6294,6 +6296,7 @@ function journeyMeasurementState(
     metricKey: revision.journey.measurement.metricKey,
     guardrailKeys: revision.journey.measurement.guardrailKeys,
     attributionWindowHours: revision.journey.measurement.attributionWindowHours,
+    selectionPolicySha256: revision.selectionPolicySha256,
   };
 }
 

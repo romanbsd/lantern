@@ -30,6 +30,7 @@
       "minimumExposureCoveragePercent": 95,
       "sampleRatioTolerancePercent": 5,
       "dataLatencyAllowanceHours": 48,
+      "minimumConfidenceLevel": 0.95,
       "stopRule": {
         "kind": "fixed_horizon",
         "horizonHours": 336
@@ -111,7 +112,8 @@
         "revision": 1,
         "metricKey": "activation_rate",
         "guardrailKeys": ["unsubscribe_rate"],
-        "attributionWindowHours": 72
+        "attributionWindowHours": 72,
+        "selectionPolicySha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       },
       "latestPlanRevision": 1,
       "existingSnapshots": [],
@@ -121,11 +123,12 @@
         {
           "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
           "source": "integration:statsig:provider_export",
-          "observedAt": "2026-09-09T00:00:00.000Z",
+          "observedAt": "2026-09-11T06:00:00.000Z",
           "providerProvenance": [
             {
               "source": "statsig",
-              "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "observedAt": "2026-09-11T06:00:00.000Z"
             }
           ]
         }
@@ -144,8 +147,14 @@
       }
     },
     {
-      "name": "an unfinished experiment continues",
+      "name": "a sequential analysis on cadence without significance continues",
       "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 204
+          }
+        },
         "snapshot": {
           "result": {
             "significance": {
@@ -392,14 +401,31 @@
           }
         },
         "evaluation": {
-          "evaluatedAt": "2026-09-10T00:00:00.000Z"
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "integration:statsig:provider_export",
+              "observedAt": "2026-09-10T00:00:00.000Z",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "observedAt": "2026-09-10T00:00:00.000Z"
+                }
+              ]
+            }
+          ]
         }
       },
       "expected": {
         "decision": "inconclusive",
         "admissible": false,
         "allowedUses": [],
-        "issueCodes": ["provider.result_stale", "window.not_closed"]
+        "issueCodes": [
+          "provider.result_stale",
+          "source.before_window_close",
+          "window.not_closed"
+        ]
       }
     },
     {
@@ -1209,11 +1235,12 @@
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
               "source": "lifecycle:measurement_result",
-              "observedAt": "2026-09-09T00:00:00.000Z",
+              "observedAt": "2026-09-11T06:00:00.000Z",
               "providerProvenance": [
                 {
                   "source": "statsig",
-                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
                 }
               ]
             }
@@ -1239,7 +1266,8 @@
               "providerProvenance": [
                 {
                   "source": "statsig",
-                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
                 }
               ]
             }
@@ -1261,11 +1289,12 @@
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
               "source": "integration:statsig:provider_export",
-              "observedAt": "2026-09-09T00:00:00.000Z",
+              "observedAt": "2026-09-11T06:00:00.000Z",
               "providerProvenance": [
                 {
                   "source": "statsig",
-                  "contentSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                  "contentSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
                 }
               ]
             }
@@ -1287,7 +1316,7 @@
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
               "source": "integration:statsig:provider_export",
-              "observedAt": "2026-09-09T00:00:00.000Z",
+              "observedAt": "2026-09-11T06:00:00.000Z",
               "providerProvenance": []
             }
           ]
@@ -1308,11 +1337,12 @@
             {
               "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
               "source": "integration:statsig:provider_export",
-              "observedAt": "2026-09-09T00:00:00.000Z",
+              "observedAt": "2026-09-11T06:00:00.000Z",
               "providerProvenance": [
                 {
                   "source": "ga4",
-                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
                 }
               ]
             }
@@ -1363,6 +1393,141 @@
         "admissible": false,
         "allowedUses": [],
         "issueCodes": ["significance.inconsistent"]
+      }
+    },
+    {
+      "name": "a plan population that is not the journey audience selection is inconclusive",
+      "patch": {
+        "evaluation": {
+          "journey": {
+            "selectionPolicySha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["population.not_journey_selection"]
+      }
+    },
+    {
+      "name": "a provider observation drawn before the conversion window closed is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "integration:statsig:provider_export",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "observedAt": "2026-09-10T00:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["source.before_window_close"]
+      }
+    },
+    {
+      "name": "a source record observed before the conversion window closed is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "integration:statsig:provider_export",
+              "observedAt": "2026-09-10T00:00:00.000Z",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["source.before_window_close"]
+      }
+    },
+    {
+      "name": "a significance level weaker than the plan precommitted is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "significance": {
+              "confidenceLevel": 0.01,
+              "significant": true,
+              "pValue": 0.98
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "significance.confidence_below_plan",
+          "significance.inconsistent"
+        ]
+      }
+    },
+    {
+      "name": "a fixed horizon the provider calls unfinished is still over",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "significance": {
+              "significant": false
+            },
+            "stopRuleSatisfied": false
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": ["experiment.inconclusive_at_stop_rule"]
+      }
+    },
+    {
+      "name": "an absolute effect larger than the reported arm values is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "effect": {
+              "absoluteEffect": 1.5,
+              "relativeEffectPercent": 681.82,
+              "confidenceInterval": {
+                "lower": 1.4,
+                "upper": 1.6
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["effect.inconsistent"]
       }
     }
   ]

@@ -699,11 +699,14 @@ export async function admitEvaluatedMeasurementWithSql(
     if (!source) continue;
     // Only provider observations are projected: an operator-authored or
     // Lantern-derived record must not be able to vouch for a provider payload.
+    // Each observation keeps its own instant, so a stale export cannot be
+    // relabeled with a fresh record timestamp.
     const providerProvenance = source.provenance
       .filter((entry) => isProviderProvenanceKind(entry.kind))
       .map((entry) => ({
         source: entry.source,
         contentSha256: entry.contentSha256,
+        observedAt: entry.observedAt,
       }));
     resolvedSources.push({
       id: source.id,

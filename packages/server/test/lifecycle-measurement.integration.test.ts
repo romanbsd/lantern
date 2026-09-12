@@ -96,6 +96,9 @@ if (!databaseUrl) {
       minimumExposureCoveragePercent: 95,
       sampleRatioTolerancePercent: 5,
       dataLatencyAllowanceHours: 48,
+      // The confidence the plan commits to; the provider's own reported level
+      // has to be at least this strong.
+      minimumConfidenceLevel: 0.95,
       // The horizon the fixtures observe: the 168h exposure window plus the
       // 72h conversion window, so their snapshot is a planned readout.
       stopRule: { kind: "fixed_horizon", horizonHours: 240 },
@@ -259,6 +262,8 @@ if (!databaseUrl) {
     "recycled-key-plan",
     "authored-source-plan",
     "foreign-provider-source-plan",
+    "stale-source-plan",
+    "foreign-population-plan",
   ] as const;
 
   /**
@@ -315,6 +320,7 @@ if (!databaseUrl) {
     provenanceSha256: readonly string[] = [],
     provenanceSource = "statsig:export",
     provenanceKind: "upstream" | "tool" | "human" = "upstream",
+    observedAt = new Date().toISOString(),
   ): Promise<Evidence> {
     const id = randomUUID();
     const content = { kind: "lifecycle-measurement-test", id };
@@ -332,12 +338,12 @@ if (!databaseUrl) {
       provenance: provenanceSha256.map((digest) => ({
         kind: provenanceKind,
         source: provenanceSource,
-        observedAt: new Date().toISOString(),
+        observedAt,
         contentSha256: digest,
         revision: null,
       })),
       source,
-      observedAt: new Date().toISOString(),
+      observedAt,
       content,
       contentSha256: canonicalSha256(content),
       confidence: 1,
@@ -450,8 +456,9 @@ if (!databaseUrl) {
   async function seedJourneyRevision(
     applicationId: string,
     connectionId: string,
-    revision = 1,
+    options: { revision?: number; selectionPolicySha256?: string } = {},
   ): Promise<void> {
+    const revision = options.revision ?? 1;
     const audienceEvidence = await recordEvidence(
       applicationId,
       "lifecycle:audience_dry_run",
@@ -462,7 +469,8 @@ if (!databaseUrl) {
       connectionId,
       journeyKey: draft.journeyKey,
       revision,
-      selectionPolicySha256: "e".repeat(64),
+      // The audience selection a plan's eligible population has to name.
+      selectionPolicySha256: options.selectionPolicySha256 ?? "a".repeat(64),
       audienceEvidenceId: audienceEvidence.id,
       journey: draft,
       requestId: `journey-revision-${String(revision)}-${randomUUID()}`,
@@ -703,6 +711,65 @@ if (!databaseUrl) {
     expect(foreignResult.decision.admissible).toBe(false);
     expect(foreignResult.decision.issues.map((entry) => entry.code)).toContain(
       "source.attestation_not_provider",
+    );
+  });
+
+  it("refuses a citation drawn before the conversion window it reports on closed", async () => {
+    const applicationId = applications.main;
+    const digest = sourceDigest(applicationId);
+    const planKey = "stale-source-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    // A genuine observation, from the provider that owns the connection, but
+    // taken before the conversion window closed: it cannot contain the outcome
+    // the result claims to measure, however fresh the record looks.
+    const stale = await recordEvidence(
+      applicationId,
+      "integration:statsig:provider_export",
+      [digest],
+      providerFor(planKey),
+      "upstream",
+      new Date(Date.now() - 48 * HOUR_MS).toISOString(),
+    );
+    const result = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, plan, {
+        snapshotPatches: { sourceEvidenceIds: [stale.id] },
+      }),
+      operator.id,
+    );
+    expect(result.decision.decision).toBe("inconclusive");
+    expect(result.decision.admissible).toBe(false);
+    expect(result.decision.issues.map((entry) => entry.code)).toContain(
+      "source.before_window_close",
+    );
+  });
+
+  it("refuses a plan population that is not the journey audience selection", async () => {
+    const applicationId = applications.main;
+    const planKey = "foreign-population-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    // The journey revision records a different audience selection than the one
+    // the plan claims to measure, so the plan names a population no record in
+    // this application vouches for.
+    await seedJourneyRevision(applicationId, connectionId, {
+      selectionPolicySha256: "b".repeat(64),
+    });
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const result = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, plan),
+      operator.id,
+    );
+    expect(result.decision.decision).toBe("inconclusive");
+    expect(result.decision.admissible).toBe(false);
+    expect(result.decision.issues.map((entry) => entry.code)).toContain(
+      "population.not_journey_selection",
     );
   });
 

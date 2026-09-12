@@ -37,13 +37,21 @@ export type LifecycleMeasurementConnectionState = {
 /**
  * The journey revision the delivery port owns. Its declared measurement is the
  * application-scoped catalog a plan's metric identity is resolved against, so
- * a plan cannot name an arbitrary string as the metric it measures.
+ * a plan cannot name an arbitrary string as the metric it measures, and its
+ * audience selection digest is the population identity a plan is bound to.
  */
 export type LifecycleMeasurementJourneyState = {
   revision: number;
   metricKey: string;
   guardrailKeys: readonly string[];
   attributionWindowHours: number;
+  /**
+   * Digest of the audience selection the journey revision was recorded under.
+   * The delivery port owns this value, so binding the plan's eligible
+   * population to it makes the population independently recorded rather than
+   * caller-asserted.
+   */
+  selectionPolicySha256: string;
 };
 
 /**
@@ -73,6 +81,8 @@ export type LifecycleMeasurementSourceProvenance = {
   /** System the observation came from; must be the plan connection's provider. */
   source: string;
   contentSha256: string;
+  /** When that system observed the digests it attests. */
+  observedAt: string;
 };
 
 /**
@@ -175,6 +185,15 @@ function guardrailDegradationPercent(input: {
   return input.direction === "increase"
     ? -relativeChangePercent
     : relativeChangePercent;
+}
+
+/**
+ * Whether an observation instant is known and at or after an instant. A
+ * timestamp that cannot be parsed proves nothing and fails closed.
+ */
+function observedAtOrAfter(value: string, instantMs: number): boolean {
+  const observedAtMs = Date.parse(value);
+  return Number.isFinite(observedAtMs) && observedAtMs >= instantMs;
 }
 
 /**
@@ -394,6 +413,20 @@ export function evaluateLifecycleMeasurement(
           "metric.attribution_window_mismatch",
           "plan.conversionWindowHours",
           "Plan conversion window is not the journey attribution window",
+        ),
+      );
+    }
+    // The eligible population is not whatever digest the plan names: it has to
+    // be the audience selection the delivery port recorded for this journey
+    // revision. Without this, comparing the snapshot against the plan would
+    // only prove that two caller-authored requests agree, so a caller could
+    // precommit population A and cite a genuine export computed over B.
+    if (plan.eligiblePopulationSha256 !== journey.selectionPolicySha256) {
+      issues.push(
+        issue(
+          "population.not_journey_selection",
+          "plan.eligiblePopulationSha256",
+          "Plan eligible population is not the audience selection recorded for the journey revision",
         ),
       );
     }
@@ -709,6 +742,17 @@ export function evaluateLifecycleMeasurement(
     source.providerProvenance.some(
       (entry) => entry.contentSha256 === snapshot.sourceSha256,
     );
+  const attestingProviderObservations = (
+    source: LifecycleMeasurementSourceState,
+  ) =>
+    source.providerProvenance.filter(
+      (entry) =>
+        entry.contentSha256 === snapshot.sourceSha256 &&
+        entry.source === connection.provider,
+    );
+  const citedAsProvider = citedSources.filter(
+    (source) => attestingProviderObservations(source).length > 0,
+  );
   if (!citedSources.some(attestsDeclaredDigest)) {
     issues.push(
       issue(
@@ -717,20 +761,34 @@ export function evaluateLifecycleMeasurement(
         "No cited source record attests the declared source digest",
       ),
     );
-  } else if (
-    !citedSources.some((source) =>
-      source.providerProvenance.some(
-        (entry) =>
-          entry.contentSha256 === snapshot.sourceSha256 &&
-          entry.source === connection.provider,
-      ),
-    )
-  ) {
+  } else if (citedAsProvider.length === 0) {
     issues.push(
       issue(
         "source.attestation_not_provider",
         "snapshot.sourceSha256",
         "The declared source digest is attested only outside a provider observation from the plan connection's provider",
+      ),
+    );
+  } else if (
+    Number.isFinite(conversionWindowEndMs) &&
+    // An export drawn before the conversion window closed cannot contain the
+    // outcome it is cited for, and a fresh record label does not help: the
+    // cited record's own observation instant and each attesting provider
+    // observation are graded separately, and an observation with no usable
+    // timestamp proves nothing.
+    !citedAsProvider.some(
+      (source) =>
+        observedAtOrAfter(source.observedAt, conversionWindowEndMs) &&
+        attestingProviderObservations(source).some((entry) =>
+          observedAtOrAfter(entry.observedAt, conversionWindowEndMs),
+        ),
+    )
+  ) {
+    issues.push(
+      issue(
+        "source.before_window_close",
+        "snapshot.sourceEvidenceIds",
+        "No attesting source observation is at or after the conversion window it reports on",
       ),
     );
   }
@@ -780,14 +838,32 @@ export function evaluateLifecycleMeasurement(
         ),
       );
     }
+    // The absolute effect is the difference between the two arm values. A
+    // direction that contradicts the arms, or a magnitude larger than the
+    // difference those values can express, makes the aggregate arithmetically
+    // impossible for the arms it reports; the direction is reported first
+    // because it subsumes the magnitude when the signs disagree.
     const armDelta =
       snapshot.arms.treatment.metricValue - snapshot.arms.holdout.metricValue;
+    const armMagnitude =
+      snapshot.arms.treatment.metricValue + snapshot.arms.holdout.metricValue;
     if (Math.sign(armDelta) !== Math.sign(effect.absoluteEffect)) {
       issues.push(
         issue(
           "effect.inconsistent",
           "snapshot.result.effect.absoluteEffect",
           "Absolute effect disagrees with the reported arm values",
+        ),
+      );
+    } else if (
+      Math.abs(effect.absoluteEffect) >
+      armMagnitude + LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON
+    ) {
+      issues.push(
+        issue(
+          "effect.inconsistent",
+          "snapshot.result.effect.absoluteEffect",
+          "Absolute effect is larger than the reported arm values can express",
         ),
       );
     }
@@ -804,23 +880,42 @@ export function evaluateLifecycleMeasurement(
         ),
       );
     }
+    // The significance criterion is the plan's, not the provider's. A result
+    // calculated at a weaker confidence level than the plan precommitted does
+    // not answer the plan's question, so it is refused rather than graded.
+    const significance = result.significance;
+    if (
+      significance.confidenceLevel <
+      plan.minimumConfidenceLevel - LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON
+    ) {
+      issues.push(
+        issue(
+          "significance.confidence_below_plan",
+          "snapshot.result.significance.confidenceLevel",
+          "Provider calculated significance below the plan minimum confidence level",
+        ),
+      );
+    }
     // A claim of significance is only terminal when the provider's own
     // p-value and interval agree with it. This is not a second significance
     // computation: it refuses a result whose stated verdict contradicts the
     // numbers reported alongside it, either of which would otherwise let a
     // false win through.
-    const significance = result.significance;
     const intervalContainsZero =
       effect.confidenceInterval.lower <= 0 &&
       effect.confidenceInterval.upper >= 0;
+    // The p-value is compared against the stricter of the level the provider
+    // states and the level the plan precommitted, so a result can be neither
+    // weaker than the plan nor inconsistent with its own reported claim.
+    const allowedPValue =
+      Math.min(
+        1 - significance.confidenceLevel,
+        1 - plan.minimumConfidenceLevel,
+      ) + LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON;
     if (
       significance.significant &&
       (intervalContainsZero ||
-        (significance.pValue !== null &&
-          significance.pValue >
-            1 -
-              significance.confidenceLevel +
-              LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON))
+        (significance.pValue !== null && significance.pValue > allowedPValue))
     ) {
       issues.push(
         issue(
@@ -933,7 +1028,15 @@ export function evaluateLifecycleMeasurement(
       }
     } else if (readout === false) {
       kind = "continue";
-    } else if (result.stopRuleSatisfied) {
+    } else if (
+      result.stopRuleSatisfied ||
+      plan.stopRule.kind === "fixed_horizon"
+    ) {
+      // A fixed horizon that has been measured is over: once its span is
+      // covered, the provider flagging its own stopping rule as unsatisfied
+      // cannot turn a finished experiment into an open one. A sequential design
+      // is different, because an on-cadence non-significant analysis is a
+      // planned look that legitimately continues.
       issues.push(
         issue(
           "experiment.inconclusive_at_stop_rule",
