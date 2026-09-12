@@ -131,14 +131,14 @@
         {
           "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
           "source": "lifecycle:measurement_provider_export",
-          "observedAt": "2026-09-11T06:00:00.000Z",
+          "observedAt": "2026-09-12T00:00:00.000Z",
           "contentSha256": "EXPORT_SHA256",
           "authorKind": "service",
           "providerProvenance": [
             {
               "source": "statsig",
               "contentSha256": "EXPORT_SHA256",
-              "observedAt": "2026-09-11T06:00:00.000Z"
+              "observedAt": "2026-09-12T00:00:00.000Z"
             }
           ],
           "content": {
@@ -159,11 +159,11 @@
             "sourceSha256": "EXPORT_SHA256",
             "resultSha256": "RESULT_SHA256"
           },
-          "providerProvenance": [
+          "derivedProvenance": [
             {
-              "source": "statsig",
-              "contentSha256": "ATTESTATION_SHA256",
-              "observedAt": "2026-09-11T18:00:00.000Z"
+              "sourceRecordId": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "contentSha256": "EXPORT_SHA256",
+              "observedAt": "2026-09-12T00:00:00.000Z"
             }
           ]
         }
@@ -501,10 +501,10 @@
             {
               "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
               "observedAt": "2026-09-10T00:00:00.000Z",
-              "providerProvenance": [
+              "derivedProvenance": [
                 {
-                  "source": "statsig",
-                  "contentSha256": "ATTESTATION_SHA256",
+                  "sourceRecordId": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+                  "contentSha256": "EXPORT_SHA256",
                   "observedAt": "2026-09-10T00:00:00.000Z"
                 }
               ]
@@ -614,10 +614,21 @@
             {
               "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
               "observedAt": "2026-09-11T06:00:00.000Z",
+              "derivedProvenance": [
+                {
+                  "sourceRecordId": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+                  "contentSha256": "EXPORT_SHA256",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "observedAt": "2026-09-11T06:00:00.000Z",
               "providerProvenance": [
                 {
                   "source": "statsig",
-                  "contentSha256": "ATTESTATION_SHA256",
+                  "contentSha256": "EXPORT_SHA256",
                   "observedAt": "2026-09-11T06:00:00.000Z"
                 }
               ]
@@ -917,6 +928,23 @@
         "issueCodes": [
           "experiment.inconclusive_at_stop_rule",
           "metric.guardrail_not_catalogued"
+        ]
+      }
+    },
+    {
+      "name": "a plan that omits a guardrail the journey revision declares is refused",
+      "patch": {
+        "plan": {
+          "guardrails": []
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "metric.guardrail_omitted"
         ]
       }
     },
@@ -1553,6 +1581,7 @@
         "issueCodes": [
           "experiment.inconclusive_at_stop_rule",
           "provider.export_unreconciled",
+          "provider.result_unreconciled",
           "source.reserved"
         ]
       }
@@ -1615,6 +1644,7 @@
         "allowedUses": [],
         "issueCodes": [
           "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled",
           "source.attestation_missing"
         ]
       }
@@ -1640,6 +1670,7 @@
         "allowedUses": [],
         "issueCodes": [
           "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled",
           "source.attestation_missing"
         ]
       }
@@ -1671,6 +1702,7 @@
         "allowedUses": [],
         "issueCodes": [
           "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled",
           "source.attestation_not_provider"
         ]
       }
@@ -2744,13 +2776,19 @@
       }
     },
     {
-      "name": "a readout attestation the provider does not attest is refused",
+      "name": "a readout attestation derived from a record the provider does not attest is refused",
       "patch": {
         "evaluation": {
           "resolvedSources": [
             {
               "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
-              "providerProvenance": []
+              "derivedProvenance": [
+                {
+                  "sourceRecordId": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+                  "contentSha256": "ATTESTATION_SHA256",
+                  "observedAt": "2026-09-11T18:00:00.000Z"
+                }
+              ]
             }
           ]
         }
@@ -2772,10 +2810,10 @@
           "resolvedSources": [
             {
               "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
-              "providerProvenance": [
+              "derivedProvenance": [
                 {
-                  "source": "statsig",
-                  "contentSha256": "ATTESTATION_SHA256",
+                  "sourceRecordId": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+                  "contentSha256": "EXPORT_SHA256",
                   "observedAt": "2026-09-12T06:00:00.000Z"
                 }
               ]

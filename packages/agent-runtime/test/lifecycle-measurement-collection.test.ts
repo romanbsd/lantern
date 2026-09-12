@@ -242,6 +242,12 @@ type Overrides = {
   returnedPayload?: unknown;
   replay?: boolean;
   hangUntilAborted?: boolean;
+  /**
+   * Counts the abort listeners registered on the signal the reader is handed,
+   * so a poll loop that leaves one behind per iteration is visible in the test
+   * rather than only in a growing listener set in production.
+   */
+  signalListeners?: { added: number; removed: number };
 };
 
 function setup(overrides: Overrides = {}) {
@@ -261,6 +267,34 @@ function setup(overrides: Overrides = {}) {
         read: async (input) => {
           requests.push(input.request);
           signals.push(input.signal);
+          if (overrides.signalListeners) {
+            const counts = overrides.signalListeners;
+            const signal = input.signal;
+            const add = (
+              signal.addEventListener as unknown as (...args: unknown[]) => void
+            ).bind(signal);
+            const remove = (
+              signal.removeEventListener as unknown as (
+                ...args: unknown[]
+              ) => void
+            ).bind(signal);
+            Object.defineProperties(signal, {
+              addEventListener: {
+                configurable: true,
+                value: (...args: unknown[]): void => {
+                  counts.added += 1;
+                  add(...args);
+                },
+              },
+              removeEventListener: {
+                configurable: true,
+                value: (...args: unknown[]): void => {
+                  counts.removed += 1;
+                  remove(...args);
+                },
+              },
+            });
+          }
           if (overrides.failure) throw overrides.failure;
           if (overrides.hangUntilAborted) {
             // A read that is still waiting on the provider when the abort
@@ -418,8 +452,9 @@ describe("lifecycle measurement collection capability", () => {
     ]);
 
     // The attestation binds the readout's digest to the connection, provider,
-    // adapter revision, and export, and its own digest is vouched for as a tool
-    // observation by that provider.
+    // adapter revision, and export. It is this reader's own derivation, so it
+    // names the export record it was normalized from rather than claiming a
+    // provider observation of a readout digest the provider never saw.
     expect(attestation?.source).toBe(LIFECYCLE_MEASUREMENT_READOUT_SOURCE);
     expect(attestation?.createdBy).toEqual({
       kind: "service",
@@ -427,11 +462,11 @@ describe("lifecycle measurement collection capability", () => {
     });
     expect(attestation?.provenance).toEqual([
       {
-        kind: "tool",
-        source: provider,
-        observedAt,
-        contentSha256: canonicalSha256(attestation?.content),
-        revision: lifecycleMeasurementAdapterRevision(provider),
+        kind: "evidence",
+        source: exportRecord?.id,
+        observedAt: exportRecord?.observedAt,
+        contentSha256: exportRecord?.contentSha256,
+        revision: String(planRevision.revision),
       },
     ]);
     const attested = LifecycleMeasurementReadoutAttestationSchema.parse(
@@ -786,5 +821,64 @@ describe("lifecycle measurement collection capability", () => {
     expect(polls).toBeGreaterThan(1);
     expect(harness.signals).toHaveLength(1);
     expect(harness.signals[0]?.aborted).toBe(true);
+  });
+
+  it("dispatches the read when the cancellation state cannot be read", async () => {
+    // A predicate that never answers is a cancellation state that could not be
+    // read, not a cancellation. The check is bounded, so an unanswerable state
+    // leaves the read to be dispatched rather than holding the run before it is
+    // ever asked for: nothing can be concluded from a state nobody could read.
+    vi.useFakeTimers();
+    try {
+      const harness = setup();
+
+      const outcome = harness.handler({
+        run: runFor(1),
+        progress: async (event) =>
+          void harness.progress.push(event as Record<string, unknown>),
+        isCancellationRequested: () => new Promise<boolean>(() => {}),
+      });
+      // Well past any deadline the check could be given.
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      await expect(outcome).resolves.toBeDefined();
+      expect(harness.requests).toHaveLength(1);
+      expect(harness.signals[0]?.aborted).toBe(false);
+      expect(harness.ingests).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not accumulate abort listeners while a read is in flight", async () => {
+    // Two minutes of a read that never settles, at the loop's own interval: a
+    // wait that removed its listener only on the abort path would leave every
+    // one of those polls registered on the signal for the life of the read.
+    vi.useFakeTimers();
+    const listeners = { added: 0, removed: 0 };
+    try {
+      const harness = setup({
+        hangUntilAborted: true,
+        signalListeners: listeners,
+      });
+
+      void harness.handler({
+        run: runFor(1),
+        progress: async () => undefined,
+        isCancellationRequested: async () => false,
+      });
+
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      // The read's own abort listener and at most the one wait still in flight
+      // are the only ones that outlive their wait.
+      expect(listeners.added - listeners.removed).toBeLessThanOrEqual(2);
+      // The loop really did poll, so the balance is not the balance of a wait
+      // that never ran.
+      expect(listeners.added).toBeGreaterThan(100);
+      expect(harness.signals[0]?.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

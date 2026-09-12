@@ -1,7 +1,10 @@
 import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
-import { lifecycleMeasurementAdapterRevision } from "@lantern/contracts";
+import {
+  LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM,
+  lifecycleMeasurementAdapterRevision,
+} from "@lantern/contracts";
 import { lifecycleMeasurementReadoutSha256 } from "@lantern/core";
 import {
   EvidenceIdempotencyConflictError,
@@ -254,6 +257,30 @@ describe("lifecycle measurement routes", () => {
 
     expect(response.status).toBe(200);
     expect(response.body.replayed).toBe(true);
+  });
+
+  it("refuses a plan that would let a verdict rest on a handful of units", async () => {
+    // The sample a verdict may rest on is floored in the declaration every
+    // entry point parses, so an arm the caller shrank below the floor is a
+    // description of identifiable people rather than of a population, and the
+    // request never reaches the service.
+    const recordFn = vi.fn();
+    const app = measurementApp({ recordLifecycleMeasurementPlan: recordFn });
+
+    const response = await request(app)
+      .post(`/applications/${applicationId}/lifecycle/measurements/plans`)
+      .send(
+        planBody({
+          plan: {
+            ...plan(),
+            minimumSamplePerArm:
+              LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM - 1,
+          },
+        }),
+      );
+
+    expect(response.status).toBe(400);
+    expect(recordFn).not.toHaveBeenCalled();
   });
 
   it("surfaces a result for an uncommitted plan revision as a 404", async () => {

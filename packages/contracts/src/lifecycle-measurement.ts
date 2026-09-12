@@ -84,6 +84,20 @@ export const LIFECYCLE_MEASUREMENT_MAX_PLANNED_LOOKS = 12;
 /** Allowance for provider clock drift when validating an observed timestamp against the server clock. */
 export const LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS = 5 * 60 * 1_000;
 
+/**
+ * The smallest arm Lantern reports a verdict on. An experiment whose arm holds
+ * one assigned unit measures that unit rather than a population: the aggregate
+ * then states what one person did, and the counts a verdict rests on are a
+ * description of an identified individual however the metric is named. The
+ * floor is a property of the measurement rather than a preference of the caller
+ * who planned it, so it is enforced on the declared minimum, on the counts a
+ * readout reports, and on the stored revisions an older build may have written.
+ * Nothing sounder is claimed for the number: thirty is the smallest arm a
+ * two-arm aggregate says anything about at all, and a caller that needs a
+ * tighter bound states a larger minimum.
+ */
+export const LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM = 30;
+
 /** Mixed hex-and-digit run long enough to be an opaque device or account token. */
 const LifecycleMeasurementHexTokenPattern = /^(?=.*\d)[0-9a-f]{12,}$/i;
 
@@ -244,6 +258,46 @@ function versionSuffix(value: string): string | null {
 }
 
 /**
+ * Labels a provider writes in a version suffix to declare that the run after
+ * one is a build or pre-release counter. The list is a vocabulary rather than a
+ * guess at one: these are the words release tooling writes before a number, and
+ * what makes a long digit run a counter is that the label says so. A run of
+ * seven or more digits with nothing declaring it — `1.2.3+1234567` — stays
+ * refused, because a dialable number is the shape it shares.
+ */
+const LifecycleMeasurementVersionLabelPattern =
+  /^(?:alpha|beta|canary|ci|dev|hotfix|nightly|preview|rc|release|snapshot|build)$/i;
+
+/**
+ * Whether a suffix is a declared build counter and nothing else: one label and
+ * the counter it declares, written separated (`build.1234567`) or glued
+ * (`build1234567`). Only that pair is admitted — a suffix that carries anything
+ * beside the counter is graded the ordinary way, so a reference written next to
+ * a label (`build.555.123.4567`) is still refused, and a counter is admitted
+ * whatever its digits say, because the label rather than the digits is what
+ * says they are a counter.
+ */
+function isDeclaredBuildCounter(components: readonly string[]): boolean {
+  if (components.length === 2) {
+    const [label, counter] = components;
+    return (
+      label !== undefined &&
+      counter !== undefined &&
+      LifecycleMeasurementVersionLabelPattern.test(label) &&
+      /^\d{1,9}$/.test(counter)
+    );
+  }
+  if (components.length === 1) {
+    const glued = /^([A-Za-z]+)(\d{1,9})$/.exec(components[0] ?? "");
+    return (
+      glued !== null &&
+      LifecycleMeasurementVersionLabelPattern.test(glued[1] ?? "")
+    );
+  }
+  return false;
+}
+
+/**
  * Whether a version suffix is a recipient reference rather than a build
  * identifier. A suffix is the part of a version a provider composes from
  * whatever it has to hand — a build counter, a commit, a group id — so it is
@@ -265,6 +319,12 @@ function isReferenceVersionSuffix(suffix: string): boolean {
   // A separator that opens, closes, or doubles leaves a component naming
   // nothing, which no build identifier does.
   if (components.some((component) => component.length === 0)) return true;
+  // The one suffix that is not graded as a reference is a declared counter:
+  // a build label and the number it labels. Grading it the way an unlabelled
+  // run is graded refuses `1.2.3+build.1234567`, which is a version a release
+  // pipeline really writes, and admitting an unlabelled run instead would admit
+  // a seven-digit local number.
+  if (isDeclaredBuildCounter(components)) return false;
   return spellsReference(components);
 }
 
@@ -377,14 +437,26 @@ function matchesReferenceShape(components: readonly string[]): boolean {
  * as are the same glues on the other end — `1.2.3+555.123.4567x`,
  * `1.2.3+9f2b7c1d4e5a6bx`.
  *
+ * A suffix that is one build label and the counter it declares — `1.2.3+build.1234567`,
+ * `1.2.3+build1234567`, `1.2.3+ci.1234567` — is admitted, because the label is
+ * what says the run beside it is a counter rather than a number the provider
+ * echoed; a run of that length with nothing declaring it stays refused. The
+ * labels are a vocabulary the domain fixes rather than a shape it infers, so
+ * the value stored here is the normalized form: the pinned adapter of
+ * `@lantern/adapters` grades every provider answer against this schema, so a
+ * provider that writes a suffix outside the vocabulary is refused at the read
+ * boundary rather than stored with whatever its own syntax carried.
+ *
  * This is a refusal of everything the grading can recognise, not a proof of
  * privacy: a suffix is a string the provider composes, so every string this
  * admits could also have been written as a build label, and a reference cut out
  * of the middle of a component, or written entirely in letters, is not
- * distinguishable from a label. Nothing in this repository provides the
- * catalogue that would settle it, and the version is not what a verdict rests
- * on — the committed plan revision and the connection it names are — so the
- * residual is stated here rather than implied.
+ * distinguishable from a label. A provider that writes a label before a number
+ * it did not intend as a counter is admitted, and the vocabulary is what bounds
+ * that rather than a shape. Nothing in this repository provides the catalogue
+ * that would settle it, and the version is not what a verdict rests on — the
+ * committed plan revision and the connection it names are — so the residual is
+ * stated here rather than implied.
  */
 export const LifecycleMeasurementVersionSchema = z
   .string()
@@ -682,7 +754,17 @@ const LifecycleMeasurementPlanObjectSchema = z
           guardrails.length,
         { message: "guardrail metric keys must be unique" },
       ),
-    minimumSamplePerArm: z.number().int().positive().max(1_000_000_000),
+    /**
+     * The sample the plan requires of each arm before a verdict may rest on it.
+     * Caller-declared, and floored: a plan may demand more than the cohort
+     * floor and may not demand less, because the floor is what keeps an arm
+     * from being one person.
+     */
+    minimumSamplePerArm: z
+      .number()
+      .int()
+      .min(LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM)
+      .max(1_000_000_000),
     minimumExposureCoveragePercent: z.number().gt(0).max(100),
     sampleRatioTolerancePercent: z.number().gt(0).max(100),
     dataLatencyAllowanceHours: z

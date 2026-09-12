@@ -242,6 +242,7 @@ export function createLifecycleMeasurementCollectionHandler(
       connection,
       adapterRevision,
       readout,
+      exportRecord: exportEvidence,
     });
     const snapshot = LifecycleMeasurementSnapshotSchema.parse({
       ...readout,
@@ -423,37 +424,63 @@ function assertUsableConnection(
 const LIFECYCLE_MEASUREMENT_CANCELLATION_POLL_MS = 250;
 
 /**
- * The cancellation predicate, with a poll that could not be answered read as
- * "not cancelled": a state that could not be read is not evidence of a
- * cancellation, and inventing one would stop a run that was never cancelled.
+ * How long a cancellation predicate may take to answer. The predicate reads
+ * state this process does not own, and an answer that never arrives would
+ * otherwise hold the run: the pre-dispatch check would leave the read
+ * undispatched forever, and the watcher would outlive the read it watches. A
+ * predicate is expected to answer in well under this; the deadline only bounds
+ * what happens when it does not.
+ */
+const LIFECYCLE_MEASUREMENT_CANCELLATION_ANSWER_TIMEOUT_MS = 5_000;
+
+/** Resolves after the given delay without keeping the process alive. */
+function afterDelay(milliseconds: number): Promise<null> {
+  return new Promise<null>((resolve) => {
+    const timer = setTimeout(() => resolve(null), milliseconds);
+    timer.unref();
+  });
+}
+
+/**
+ * The cancellation predicate, with an answer that was refused, absent, or later
+ * than the deadline read as "not cancelled": a state that could not be read is
+ * not evidence of a cancellation, and inventing one would stop a run that was
+ * never cancelled. A refusal is settled here rather than left to the caller's
+ * race, so a predicate that rejects after the deadline does not surface as an
+ * unhandled rejection.
  */
 async function cancellationRequested(cancellation: {
   isCancellationRequested: () => Promise<boolean>;
 }): Promise<boolean> {
-  try {
-    return await cancellation.isCancellationRequested();
-  } catch {
-    return false;
-  }
+  const answer = await Promise.race([
+    cancellation.isCancellationRequested().then(
+      (requested) => requested,
+      () => false,
+    ),
+    afterDelay(LIFECYCLE_MEASUREMENT_CANCELLATION_ANSWER_TIMEOUT_MS),
+  ]);
+  return answer === true;
 }
 
-/** Waits, waking early when the signal it is watching aborts. */
+/**
+ * Waits, waking early when the signal it is watching aborts. The abort listener
+ * is removed whichever way the wait ends: one left behind per poll would keep
+ * growing the signal's listener set for as long as the read runs.
+ */
 async function waitForPoll(
   milliseconds: number,
   signal: AbortSignal,
 ): Promise<void> {
   if (signal.aborted) return;
   await new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, milliseconds);
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, milliseconds);
     timer.unref();
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
+    signal.addEventListener("abort", done, { once: true });
   });
 }
 
@@ -475,7 +502,8 @@ async function readAggregate(
   // below covers a run cancelled while the provider is still answering, so it
   // does not wait out the adapter's own deadline either. Only the read decides
   // what the run reports: a poll the predicate cannot answer leaves that poll to
-  // the next one, and every poll going unanswered leaves the read to its own
+  // the next one, each call is bounded by its own deadline so no answer can hold
+  // the run, and every poll going unanswered leaves the read to its own
   // deadline, because nothing can be concluded from a cancellation state that
   // could not be read.
   if (await cancellationRequested(cancellation)) controller.abort();
@@ -497,7 +525,14 @@ async function readAggregate(
         ).then(() => "poll" as const),
       ]);
       if (wake === "settled" || controller.signal.aborted) return;
-      if (await cancellationRequested(cancellation)) controller.abort();
+      // The answer is raced against the read too: a predicate that answers only
+      // after the read has settled has nothing left to cancel, and waiting for
+      // it would keep the watcher alive past the lifetime it watches.
+      const requested = await Promise.race([
+        cancellationRequested(cancellation),
+        settled.then(() => false),
+      ]);
+      if (requested) controller.abort();
     }
   })();
   // The watcher resolves on every path and reports nothing, so nothing is owed
@@ -588,9 +623,11 @@ function exportEvidenceRecord(input: {
  * The attestation binds the readout's digest to the connection, provider,
  * adapter revision, and export it was normalized from. It is authored by a
  * service — an operator-authored record cannot attest a readout at all — and
- * vouched for in its own provenance by the connection's provider, so the
+ * vouched for in its own provenance by the export record it names, so the
  * numbers rest on a record the provider attests rather than on the reader's
- * declaration about its own output.
+ * declaration about its own output. Claiming an observation by the provider
+ * here would say the provider vouched for a readout digest it never saw; what
+ * the provider vouched for is the export, and the chain runs through it.
  *
  * Its instant is the readout's own: an attestation drawn later would be a
  * statement about a result that already existed, which says nothing about
@@ -602,6 +639,12 @@ function attestationRecord(input: {
   connection: IntegrationConnection;
   adapterRevision: string;
   readout: LifecycleMeasurementReadout;
+  /**
+   * The retained export the readout was normalized from, as the record the
+   * admission will write: the edge has to name the id and digest that record
+   * resolves to, not a digest of the payload computed a second time.
+   */
+  exportRecord: Evidence;
 }): Evidence {
   const content = LifecycleMeasurementReadoutAttestationSchema.parse({
     kind: LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND,
@@ -627,11 +670,11 @@ function attestationRecord(input: {
     correlationId: input.run.correlationId,
     provenance: [
       {
-        kind: "tool" as const,
-        source: input.connection.provider,
-        observedAt: input.readout.observedAt,
-        contentSha256,
-        revision: input.adapterRevision,
+        kind: "evidence" as const,
+        source: input.exportRecord.id,
+        observedAt: input.exportRecord.observedAt,
+        contentSha256: input.exportRecord.contentSha256,
+        revision: String(input.readout.planRevision),
       },
     ],
     source: LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
