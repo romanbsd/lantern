@@ -26,16 +26,16 @@ CREATE TABLE lifecycle_measurement_plans (
   created_by text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (application_id, id),
+  -- A plan revision is an application-scoped identity: the connection that
+  -- submits it is a property of the plan, not part of which plan it is.
   CONSTRAINT lifecycle_measurement_plans_revision_unique
-    UNIQUE (application_id, connection_id, plan_key, revision),
+    UNIQUE (application_id, plan_key, revision),
   CONSTRAINT lifecycle_measurement_plans_request_unique
     UNIQUE (application_id, request_id)
 );
 
 CREATE INDEX lifecycle_measurement_plans_latest_idx
-  ON lifecycle_measurement_plans (
-    application_id, connection_id, plan_key, revision DESC
-  );
+  ON lifecycle_measurement_plans (application_id, plan_key, revision DESC);
 
 CREATE TABLE lifecycle_measurement_snapshots (
   application_id uuid NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
@@ -83,8 +83,10 @@ CREATE TABLE lifecycle_measurement_snapshots (
 -- At most one candidate win per plan revision. Sequential contradictory
 -- results are recorded as inconclusive evidence, but if two winning results
 -- race, the loser is refused here rather than both claiming the experiment.
+-- Keyed by plan key and revision rather than plan id: two submissions of one
+-- plan revision through different connections are the same experiment.
 CREATE UNIQUE INDEX lifecycle_measurement_snapshots_single_win_idx
-  ON lifecycle_measurement_snapshots (application_id, plan_id)
+  ON lifecycle_measurement_snapshots (application_id, plan_key, plan_revision)
   WHERE decision = 'candidate_win';
 
 CREATE INDEX lifecycle_measurement_snapshots_plan_idx

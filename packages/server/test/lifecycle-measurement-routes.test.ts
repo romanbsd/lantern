@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
+  LifecycleMeasurementPlanNotFoundError,
   LifecycleMeasurementSnapshotConflictError,
 } from "@lantern/db";
 import { classifyHttpError } from "../src/http-errors.js";
@@ -58,6 +59,8 @@ function snapshot() {
     exposureWindowEnd: "2026-09-08T00:00:00.000Z",
     conversionWindowEnd: "2026-09-11T00:00:00.000Z",
     primaryMetricKey: "activation_rate",
+    eligiblePopulationSha256: "a".repeat(64),
+    assignedUnit: "account",
     arms: {
       treatment: {
         assigned: 9000,
@@ -97,8 +100,15 @@ function snapshot() {
 function body(overrides: Record<string, unknown> = {}) {
   return {
     idempotencyKey: "lifecycle-holdout-2026-09-12-0001",
-    plan: plan(),
     snapshot: snapshot(),
+    ...overrides,
+  };
+}
+
+function planBody(overrides: Record<string, unknown> = {}) {
+  return {
+    idempotencyKey: "lifecycle-holdout-plan-2026-09-01-0001",
+    plan: plan(),
     ...overrides,
   };
 }
@@ -183,13 +193,79 @@ describe("lifecycle measurement routes", () => {
     );
   });
 
-  it("rejects a snapshot that is not bound to the submitted plan", async () => {
+  it("commits a plan revision before any result exists", async () => {
+    const recordFn = vi.fn(async () => ({
+      plan: {
+        planKey: "onboarding-holdout",
+        revision: 1,
+        connectionId,
+        journeyKey: "onboarding-day-1",
+        journeyRevision: 1,
+        eligiblePopulationSha256: "a".repeat(64),
+        createdAt: "2026-09-01T00:00:00.000Z",
+      },
+      replayed: false,
+    }));
+    const app = measurementApp({ recordLifecycleMeasurementPlan: recordFn });
+
+    const response = await request(app)
+      .post(`/applications/${applicationId}/lifecycle/measurements/plans`)
+      .send(planBody());
+
+    expect(response.status).toBe(201);
+    expect(response.body.replayed).toBe(false);
+    expect(recordFn).toHaveBeenCalledWith(
+      applicationId,
+      expect.objectContaining({ idempotencyKey: planBody().idempotencyKey }),
+      operator.id,
+    );
+  });
+
+  it("replays a plan revision under 200 rather than committing twice", async () => {
+    const app = measurementApp({
+      recordLifecycleMeasurementPlan: vi.fn(async () => ({
+        plan: {
+          planKey: "onboarding-holdout",
+          revision: 1,
+          connectionId,
+          journeyKey: "onboarding-day-1",
+          journeyRevision: 1,
+          eligiblePopulationSha256: "a".repeat(64),
+          createdAt: "2026-09-01T00:00:00.000Z",
+        },
+        replayed: true,
+      })),
+    });
+
+    const response = await request(app)
+      .post(`/applications/${applicationId}/lifecycle/measurements/plans`)
+      .send(planBody());
+
+    expect(response.status).toBe(200);
+    expect(response.body.replayed).toBe(true);
+  });
+
+  it("surfaces a result for an uncommitted plan revision as a 404", async () => {
+    const ingestFn = vi.fn(async () => {
+      throw new LifecycleMeasurementPlanNotFoundError("not committed");
+    });
+    const app = measurementApp({ ingestLifecycleMeasurementResult: ingestFn });
+
+    const response = await request(app)
+      .post(`/applications/${applicationId}/lifecycle/measurements/results`)
+      .send(body());
+
+    expect(response.status).toBe(404);
+    expect(ingestFn).toHaveBeenCalled();
+  });
+
+  it("refuses to let a result carry the plan that judges it", async () => {
     const ingestFn = vi.fn();
     const app = measurementApp({ ingestLifecycleMeasurementResult: ingestFn });
 
     const response = await request(app)
       .post(`/applications/${applicationId}/lifecycle/measurements/results`)
-      .send(body({ snapshot: { ...snapshot(), planRevision: 2 } }));
+      .send(body({ plan: plan() }));
 
     expect(response.status).toBe(400);
     expect(ingestFn).not.toHaveBeenCalled();
@@ -263,7 +339,9 @@ function measurementApp(
   commands: Partial<
     Pick<
       OperatorCommandService,
-      "listLifecycleMeasurements" | "ingestLifecycleMeasurementResult"
+      | "listLifecycleMeasurements"
+      | "ingestLifecycleMeasurementResult"
+      | "recordLifecycleMeasurementPlan"
     >
   >,
 ) {

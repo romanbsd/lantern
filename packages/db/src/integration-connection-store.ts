@@ -235,6 +235,29 @@ export class PostgresIntegrationConnectionStore implements IntegrationConnection
   }
 }
 
+/**
+ * Reads one visible connection inside a caller's transaction, taking a share
+ * lock on the row: a writer that disables, re-scopes, or re-scopes health on
+ * this connection cannot commit until the caller's transaction ends, so an
+ * authorization decision made from this read cannot be invalidated afterwards.
+ */
+export async function readConnectionForShareWithSql(
+  sql: Sql,
+  applicationId: string,
+  connectionId: string,
+): Promise<IntegrationConnection | null> {
+  IntegrationConnectionIdSchema.parse(connectionId);
+  const rows = await sql<ConnectionRow[]>`
+    SELECT connection.* FROM integration_connections connection
+    JOIN applications context ON context.id = ${applicationId}
+    WHERE connection.company_id = context.company_id
+      AND (connection.application_id = context.id OR connection.scope = 'portfolio')
+      AND connection.id = ${connectionId}
+    FOR SHARE OF connection
+  `;
+  return rows[0] ? mapConnection(rows[0]) : null;
+}
+
 function mapConnection(row: ConnectionRow): IntegrationConnection {
   return parseCompanyDefinition<IntegrationConnection>(
     "IntegrationConnection",

@@ -223,9 +223,13 @@ import {
   type ReleaseTrainRollbackApproval,
   type ReleaseTrainRolloutStage,
   LifecycleMeasurementEvidenceContentSchema,
+  LifecycleMeasurementPlanRecordRequestSchema,
+  LifecycleMeasurementPlanRecordResultSchema,
   LifecycleMeasurementPortfolioSchema,
   LifecycleMeasurementResultIngestRequestSchema,
   LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
+  type LifecycleMeasurementPlanRecordRequest,
+  type LifecycleMeasurementPlanRecordResult,
   type LifecycleMeasurementPortfolio,
   type LifecycleMeasurementResult,
   type LifecycleMeasurementResultIngestRequest,
@@ -370,6 +374,14 @@ export interface ExternalActionCommandStore {
     ) => Promise<void>,
   ): Promise<ExternalAction>;
 }
+
+/**
+ * Namespace the plan-recording request id is derived from. It is deliberately
+ * not an evidence source: a plan revision is a prediction, and predictions are
+ * not evidence.
+ */
+const LIFECYCLE_MEASUREMENT_PLAN_REQUEST_NAMESPACE =
+  "lifecycle.measurement.plan";
 
 export interface MemoryProjectionCommands {
   status(applicationId: string): Promise<unknown>;
@@ -4048,15 +4060,86 @@ export class OperatorCommandService {
   }
 
   /**
-   * Ingests one normalized provider aggregate result. The connection and the
-   * cited source evidence are resolved in this application (a connection from
-   * another application simply does not exist here), and cited source records
-   * that do not rehydrate in this application are reported to the evaluator as
-   * unresolved rather than dropped.
+   * Commits one measurement plan revision before any result exists. The plan is
+   * the falsifiable prediction a later result is graded against, so it is
+   * recorded on its own: a result can never carry the plan that judges it, and
+   * a plan recorded after its own exposure window opened is refused at ingest.
+   */
+  async recordLifecycleMeasurementPlan(
+    rawApplicationId: string,
+    rawRequest: LifecycleMeasurementPlanRecordRequest,
+    actorId: string,
+  ): Promise<LifecycleMeasurementPlanRecordResult> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    await this.requireApplication(applicationId);
+    const request =
+      LifecycleMeasurementPlanRecordRequestSchema.parse(rawRequest);
+    const companyId = await this.applications.companyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+
+    const store = this.lifecycleMeasurementStore();
+    const outcome = await store.recordPlanRevision({
+      applicationId,
+      plan: request.plan,
+      // The plan key, revision, and request are the identity of the recording;
+      // a retry with the same key and content replays instead of conflicting.
+      requestId: deriveIdempotentEvidenceId(
+        applicationId,
+        LIFECYCLE_MEASUREMENT_PLAN_REQUEST_NAMESPACE,
+        request.idempotencyKey,
+      ),
+      planSha256: lifecycleMeasurementPlanSha256(request.plan),
+      createdBy: actorId,
+    });
+
+    await this.audit({
+      eventType: outcome.replayed
+        ? "lifecycle.measurement_plan.replayed"
+        : "lifecycle.measurement_plan.recorded",
+      message: "Lifecycle measurement plan revision committed",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        planRevisionId: outcome.revision.id,
+        planKey: outcome.revision.planKey,
+        revision: outcome.revision.revision,
+        connectionId: outcome.revision.connectionId,
+        journeyKey: outcome.revision.journeyKey,
+        journeyRevision: outcome.revision.journeyRevision,
+        eligiblePopulationSha256: outcome.revision.eligiblePopulationSha256,
+        planSha256: outcome.revision.planSha256,
+        replayed: outcome.replayed,
+        idempotencyKey: request.idempotencyKey,
+      },
+    });
+
+    return LifecycleMeasurementPlanRecordResultSchema.parse({
+      plan: {
+        planKey: outcome.revision.planKey,
+        revision: outcome.revision.revision,
+        connectionId: outcome.revision.connectionId,
+        journeyKey: outcome.revision.journeyKey,
+        journeyRevision: outcome.revision.journeyRevision,
+        eligiblePopulationSha256: outcome.revision.eligiblePopulationSha256,
+        createdAt: outcome.revision.createdAt,
+      },
+      replayed: outcome.replayed,
+    });
+  }
+
+  /**
+   * Ingests one normalized provider aggregate result against an already
+   * committed plan revision. The plan, the connection that owns it, and the
+   * cited source evidence are resolved in this application inside the admission
+   * transaction (a connection or plan from another application simply does not
+   * exist here), and cited source records that do not rehydrate in this
+   * application are reported to the evaluator as unresolved rather than
+   * dropped.
    *
    * A replay of an already-recorded request returns the committed decision
-   * before any check that reads current state, because the plan or journey may
-   * have moved since and a retry must answer what the original request answered.
+   * before any check that reads current state, because the journey may have
+   * moved since and a retry must answer what the original request answered.
    * A first-time request is evaluated inside the admission transaction, under
    * the plan's lock, so supersession, prior snapshots, journey revision, and the
    * cited evidence cannot change between the verdict and the write.
@@ -4079,10 +4162,7 @@ export class OperatorCommandService {
       LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
       request.idempotencyKey,
     );
-    const requestDigest = canonicalSha256({
-      plan: request.plan,
-      snapshot: request.snapshot,
-    });
+    const requestDigest = canonicalSha256(request.snapshot);
     const existing = await evidenceStore.get(applicationId, evidenceId);
     if (existing) {
       return this.replayLifecycleMeasurementResult(
@@ -4092,33 +4172,21 @@ export class OperatorCommandService {
       );
     }
 
-    const connection = await this.integrationStore().get(
-      applicationId,
-      request.plan.connectionId,
-    );
-    if (!connection) {
-      throw new IntegrationConnectionNotFoundError(
-        `Integration connection ${request.plan.connectionId} was not found for application ${applicationId}`,
-      );
-    }
-
     const store = this.lifecycleMeasurementStore();
     const stored = await store.admitEvaluatedMeasurement({
       applicationId,
-      plan: {
-        applicationId,
-        plan: request.plan,
-        requestId: evidenceId,
-        // The revision's content identity is the plan, not the result: a
-        // second provider result for one revision must reach the evaluator
-        // instead of being refused as a different revision.
-        planSha256: lifecycleMeasurementPlanSha256(request.plan),
-        createdBy: actorId,
-      },
       snapshot: request.snapshot,
       evaluate: (state) => {
+        const planRevision = state.planRevision;
+        const connection = state.connection;
+        if (!connection) {
+          throw new IntegrationConnectionNotFoundError(
+            `Integration connection ${planRevision.connectionId} was not found for application ${applicationId}`,
+          );
+        }
         const decision = evaluateLifecycleMeasurement({
-          plan: request.plan,
+          plan: planRevision.plan,
+          planDeclaredAt: planRevision.createdAt,
           snapshot: request.snapshot,
           connection: {
             id: connection.id,
@@ -4132,11 +4200,14 @@ export class OperatorCommandService {
           journey: journeyMeasurementState(state.journeyRevision),
           latestPlanRevision: state.latestPlanRevision,
           existingSnapshots: state.existingSnapshots,
-          resolvedSourceEvidenceIds: state.resolvedSourceEvidenceIds,
+          resolvedSources: state.resolvedSources,
           evaluatedAt: new Date().toISOString(),
         });
         const content = buildLifecycleMeasurementEvidenceContent({
-          plan: request.plan,
+          planRevisionId: planRevision.id,
+          planSha256: planRevision.planSha256,
+          planDeclaredAt: planRevision.createdAt,
+          plan: planRevision.plan,
           snapshot: request.snapshot,
           decision,
         });
@@ -4159,7 +4230,7 @@ export class OperatorCommandService {
                 source: `integration:${connection.provider}:${connection.id}`,
                 observedAt: request.snapshot.observedAt,
                 contentSha256: request.snapshot.sourceSha256,
-                revision: String(request.plan.revision),
+                revision: String(planRevision.revision),
               },
             ],
             source: LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
@@ -4186,14 +4257,15 @@ export class OperatorCommandService {
       actor: { kind: "human", id: actorId },
       metadata: {
         evidenceId: stored.evidenceId,
-        planKey: request.plan.planKey,
-        planRevision: request.plan.revision,
-        journeyKey: request.plan.journeyKey,
-        journeyRevision: request.plan.journeyRevision,
-        connectionId: connection.id,
-        provider: request.snapshot.provider,
-        providerSnapshotId: request.snapshot.providerSnapshotId,
-        status: request.snapshot.status,
+        planRevisionId: stored.planId,
+        planKey: stored.planKey,
+        planRevision: stored.planRevision,
+        journeyKey: stored.journeyKey,
+        journeyRevision: stored.journeyRevision,
+        connectionId: stored.connectionId,
+        provider: stored.provider,
+        providerSnapshotId: stored.providerSnapshotId,
+        status: stored.status,
         decision: stored.decision.decision,
         admissible: stored.decision.admissible,
         issueCodes: stored.decision.issues.map((entry) => entry.code),
@@ -4217,11 +4289,7 @@ export class OperatorCommandService {
     const existingContent = LifecycleMeasurementEvidenceContentSchema.parse(
       existing.content,
     );
-    const existingDigest = canonicalSha256({
-      plan: existingContent.plan,
-      snapshot: existingContent.snapshot,
-    });
-    if (existingDigest !== requestDigest) {
+    if (canonicalSha256(existingContent.snapshot) !== requestDigest) {
       throw new EvidenceIdempotencyConflictError(
         `Lifecycle measurement result ${evidenceId} already exists with different content`,
       );
