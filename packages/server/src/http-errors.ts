@@ -59,6 +59,8 @@ import {
   SupportEventEndpointStateError,
   LifecycleDeliveryRevisionConflictError,
   LifecycleDeliveryObservationConflictError,
+  LifecycleMeasurementPlanConflictError,
+  LifecycleMeasurementSnapshotConflictError,
 } from "@lantern/db";
 import { ZodError } from "zod";
 import {
@@ -206,7 +208,9 @@ export function classifyHttpError(
     error instanceof SocialConstraintPackNotFoundError ||
     error instanceof EvidenceIdempotencyConflictError ||
     error instanceof LifecycleDeliveryRevisionConflictError ||
-    error instanceof LifecycleDeliveryObservationConflictError
+    error instanceof LifecycleDeliveryObservationConflictError ||
+    error instanceof LifecycleMeasurementPlanConflictError ||
+    error instanceof LifecycleMeasurementSnapshotConflictError
   ) {
     return knownError(
       error,

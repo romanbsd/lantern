@@ -1,0 +1,297 @@
+import express, { type ErrorRequestHandler } from "express";
+import request from "supertest";
+import { describe, expect, it, vi } from "vitest";
+import {
+  EvidenceIdempotencyConflictError,
+  IntegrationConnectionNotFoundError,
+  LifecycleMeasurementSnapshotConflictError,
+} from "@lantern/db";
+import { classifyHttpError } from "../src/http-errors.js";
+import type { OperatorCommandService } from "../src/operator-command-service.js";
+import { createLifecycleMeasurementRouter } from "../src/routes/lifecycle-measurement.js";
+
+const applicationId = "11111111-1111-4111-8111-111111111111";
+const connectionId = "22222222-2222-4222-8222-222222222222";
+const sourceEvidenceId = "33333333-3333-4333-8333-333333333333";
+const operator = {
+  id: "operator-1",
+  email: "operator@example.com",
+  name: "Op",
+};
+
+function plan() {
+  return {
+    planKey: "onboarding-holdout",
+    revision: 1,
+    connectionId,
+    journeyKey: "onboarding-day-1",
+    journeyRevision: 1,
+    eligiblePopulationSha256: "a".repeat(64),
+    assignedUnit: "account",
+    allocation: { treatmentPercent: 90, holdoutPercent: 10 },
+    assignmentMethod: "deterministic_hash",
+    exposureWindowHours: 168,
+    conversionWindowHours: 72,
+    primaryMetric: { metricKey: "activation_rate", direction: "increase" },
+    guardrails: [],
+    minimumSamplePerArm: 500,
+    minimumExposureCoveragePercent: 95,
+    sampleRatioTolerancePercent: 5,
+    dataLatencyAllowanceHours: 48,
+    stopRule: { kind: "fixed_horizon", horizonHours: 336 },
+  };
+}
+
+function snapshot() {
+  return {
+    provider: "statsig",
+    providerSnapshotId: "b".repeat(64),
+    sourceSha256: "c".repeat(64),
+    observedAt: "2026-09-12T00:00:00.000Z",
+    status: "complete",
+    planKey: "onboarding-holdout",
+    planRevision: 1,
+    journeyKey: "onboarding-day-1",
+    journeyRevision: 1,
+    assignmentMethod: "deterministic_hash",
+    exposureWindowStart: "2026-09-01T00:00:00.000Z",
+    exposureWindowEnd: "2026-09-08T00:00:00.000Z",
+    conversionWindowEnd: "2026-09-11T00:00:00.000Z",
+    primaryMetricKey: "activation_rate",
+    arms: {
+      treatment: {
+        assigned: 9000,
+        exposed: 8550,
+        conversions: 2052,
+        metricValue: 0.24,
+      },
+      holdout: {
+        assigned: 1000,
+        exposed: 950,
+        conversions: 209,
+        metricValue: 0.22,
+      },
+    },
+    result: {
+      calculationId: "d".repeat(64),
+      calculationVersion: "1.4.2",
+      computedAt: "2026-09-11T12:00:00.000Z",
+      significance: {
+        method: "two_proportion_z_test",
+        confidenceLevel: 0.95,
+        significant: true,
+        pValue: 0.008,
+      },
+      effect: {
+        absoluteEffect: 0.02,
+        relativeEffectPercent: 9.09,
+        confidenceInterval: { lower: 0.005, upper: 0.035 },
+      },
+      guardrails: [],
+      stopRuleSatisfied: true,
+    },
+    sourceEvidenceIds: [sourceEvidenceId],
+  };
+}
+
+function body(overrides: Record<string, unknown> = {}) {
+  return {
+    idempotencyKey: "lifecycle-holdout-2026-09-12-0001",
+    plan: plan(),
+    snapshot: snapshot(),
+    ...overrides,
+  };
+}
+
+function decision(kind = "candidate_win") {
+  return {
+    decision: kind,
+    admissible: kind === "candidate_win",
+    issues: [],
+    allowedUses:
+      kind === "candidate_win" ? ["experiment_decision_evidence"] : [],
+    evaluatorVersion: "1.0.0",
+    treatmentExposed: 8550,
+    holdoutExposed: 950,
+  };
+}
+
+describe("lifecycle measurement routes", () => {
+  it("returns the application measurement portfolio", async () => {
+    const listFn = vi.fn(async () => ({
+      plans: [
+        {
+          planKey: "onboarding-holdout",
+          revision: 1,
+          connectionId,
+          journeyKey: "onboarding-day-1",
+          journeyRevision: 1,
+          eligiblePopulationSha256: "a".repeat(64),
+          createdAt: "2026-09-01T00:00:00.000Z",
+        },
+      ],
+      results: [
+        {
+          evidenceId: sourceEvidenceId,
+          planKey: "onboarding-holdout",
+          planRevision: 1,
+          journeyKey: "onboarding-day-1",
+          journeyRevision: 1,
+          provider: "statsig",
+          providerSnapshotId: "b".repeat(64),
+          observedAt: "2026-09-12T00:00:00.000Z",
+          status: "complete",
+          decision: decision(),
+          createdAt: "2026-09-12T00:00:01.000Z",
+        },
+      ],
+    }));
+    const app = measurementApp({ listLifecycleMeasurements: listFn });
+
+    const response = await request(app).get(
+      `/applications/${applicationId}/lifecycle/measurements`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body.plans).toHaveLength(1);
+    expect(response.body.results[0].decision.decision).toBe("candidate_win");
+    expect(listFn).toHaveBeenCalledWith(applicationId);
+  });
+
+  it("admits one provider result and reports the decision", async () => {
+    const ingestFn = vi.fn(async () => ({
+      evidenceId: sourceEvidenceId,
+      decision: decision(),
+    }));
+    const app = measurementApp({ ingestLifecycleMeasurementResult: ingestFn });
+
+    const response = await request(app)
+      .post(`/applications/${applicationId}/lifecycle/measurements/results`)
+      .send(body());
+
+    expect(response.status).toBe(201);
+    expect(response.body).toMatchObject({
+      evidenceId: sourceEvidenceId,
+      decision: { decision: "candidate_win" },
+    });
+    expect(ingestFn).toHaveBeenCalledWith(
+      applicationId,
+      expect.objectContaining({
+        idempotencyKey: "lifecycle-holdout-2026-09-12-0001",
+      }),
+      operator.id,
+    );
+  });
+
+  it("rejects a snapshot that is not bound to the submitted plan", async () => {
+    const ingestFn = vi.fn();
+    const app = measurementApp({ ingestLifecycleMeasurementResult: ingestFn });
+
+    const response = await request(app)
+      .post(`/applications/${applicationId}/lifecycle/measurements/results`)
+      .send(body({ snapshot: { ...snapshot(), planRevision: 2 } }));
+
+    expect(response.status).toBe(400);
+    expect(ingestFn).not.toHaveBeenCalled();
+  });
+
+  it("rejects recipient-shaped fields and never echoes them", async () => {
+    const ingestFn = vi.fn();
+    const app = measurementApp({ ingestLifecycleMeasurementResult: ingestFn });
+
+    const response = await request(app)
+      .post(`/applications/${applicationId}/lifecycle/measurements/results`)
+      .send(
+        body({
+          snapshot: { ...snapshot(), recipientEmails: ["person@example.com"] },
+          userId: "person@example.com",
+        }),
+      );
+
+    expect(response.status).toBe(400);
+    expect(ingestFn).not.toHaveBeenCalled();
+    const serialized = JSON.stringify(response.body);
+    expect(serialized).not.toContain("person@example.com");
+  });
+
+  it("surfaces an unknown application connection as a 404", async () => {
+    const app = measurementApp({
+      ingestLifecycleMeasurementResult: vi.fn(async () => {
+        throw new IntegrationConnectionNotFoundError(
+          "connection was not found",
+        );
+      }),
+    });
+
+    const response = await request(app)
+      .post(`/applications/${applicationId}/lifecycle/measurements/results`)
+      .send(body());
+
+    expect(response.status).toBe(404);
+  });
+
+  it("surfaces a changed payload under the same key as a 409 conflict", async () => {
+    const app = measurementApp({
+      ingestLifecycleMeasurementResult: vi.fn(async () => {
+        throw new EvidenceIdempotencyConflictError("different content");
+      }),
+    });
+
+    const response = await request(app)
+      .post(`/applications/${applicationId}/lifecycle/measurements/results`)
+      .send(body());
+
+    expect(response.status).toBe(409);
+  });
+
+  it("surfaces a contradictory provider snapshot as a 409 conflict", async () => {
+    const app = measurementApp({
+      ingestLifecycleMeasurementResult: vi.fn(async () => {
+        throw new LifecycleMeasurementSnapshotConflictError("contradictory");
+      }),
+    });
+
+    const response = await request(app)
+      .post(`/applications/${applicationId}/lifecycle/measurements/results`)
+      .send(body());
+
+    expect(response.status).toBe(409);
+  });
+});
+
+function measurementApp(
+  commands: Partial<
+    Pick<
+      OperatorCommandService,
+      "listLifecycleMeasurements" | "ingestLifecycleMeasurementResult"
+    >
+  >,
+) {
+  const app = express();
+  app.use(express.json({ limit: "100kb" }));
+  app.use((_request, response, next) => {
+    response.locals.operator = operator;
+    next();
+  });
+  app.use(
+    "/applications/:applicationId/lifecycle",
+    createLifecycleMeasurementRouter(commands as OperatorCommandService),
+  );
+  const errors: ErrorRequestHandler = (
+    error,
+    _request,
+    response,
+    // Express identifies error middleware by its four-argument signature.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    _next,
+  ) => {
+    const known = classifyHttpError(error);
+    if (known) {
+      response.status(known.status).json(known.body);
+      return;
+    }
+    response.status(500).json({ error: "internal_error" });
+  };
+  app.use(errors);
+  return app;
+}

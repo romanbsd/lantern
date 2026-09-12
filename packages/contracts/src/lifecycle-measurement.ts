@@ -1,0 +1,596 @@
+import { z } from "zod";
+import { IsoDateTimeSchema } from "./common.js";
+import {
+  IdempotencyKeySchema,
+  IntegrationConnectionIdSchema,
+} from "./identifiers.js";
+import { LifecycleJourneyKeySchema } from "./lifecycle-engagement.js";
+
+const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+
+/**
+ * Provider-neutral lifecycle holdout measurement. Lantern ingests normalized
+ * aggregate results from the configured experiment or analytics provider and
+ * applies only its own deterministic admissibility and decision policy; it
+ * never computes significance and never stores or accepts recipient-level
+ * identities, addresses, or device tokens.
+ */
+export const lifecycleMeasurementCapability = "lifecycle.measurement.result";
+export const lifecycleMeasurementScope = "lifecycle.measurement.write";
+export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.0.0";
+export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.0.0";
+export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.0.0";
+export const LIFECYCLE_MEASUREMENT_MAX_WINDOW_HOURS = 24 * 365;
+export const LIFECYCLE_MEASUREMENT_MAX_DATA_LATENCY_HOURS = 24 * 90;
+
+/** Allowance for provider clock drift when validating an observed timestamp against the server clock. */
+export const LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS = 5 * 60 * 1_000;
+
+/**
+ * Opaque provider-native identifier. The shape deliberately excludes `@` and
+ * whitespace — the characters that signal an email address, phone number, or
+ * other direct recipient identifier — so recipient data cannot be smuggled
+ * through metric, guardrail, or calculation metadata.
+ */
+export const LifecycleMeasurementIdentifierSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(200)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+
+export const LifecycleMeasurementProviderSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(80)
+  .regex(/^[a-z0-9][a-z0-9._:-]*$/);
+
+export const LifecycleMeasurementAssignedUnitSchema = z.enum([
+  "account",
+  "device",
+  "session",
+  "household",
+]);
+export type LifecycleMeasurementAssignedUnit = z.infer<
+  typeof LifecycleMeasurementAssignedUnitSchema
+>;
+
+export const LifecycleMeasurementAssignmentMethodSchema = z.enum([
+  "randomized_unit",
+  "deterministic_hash",
+  "time_split",
+]);
+export type LifecycleMeasurementAssignmentMethod = z.infer<
+  typeof LifecycleMeasurementAssignmentMethodSchema
+>;
+
+/** Which way a metric must move to count as an improvement. */
+export const LifecycleMeasurementDirectionSchema = z.enum([
+  "increase",
+  "decrease",
+]);
+export type LifecycleMeasurementDirection = z.infer<
+  typeof LifecycleMeasurementDirectionSchema
+>;
+
+export const LifecycleMeasurementPrimaryMetricSchema = z
+  .object({
+    metricKey: LifecycleMeasurementIdentifierSchema,
+    direction: LifecycleMeasurementDirectionSchema,
+  })
+  .strict();
+export type LifecycleMeasurementPrimaryMetric = z.infer<
+  typeof LifecycleMeasurementPrimaryMetricSchema
+>;
+
+export const LifecycleMeasurementGuardrailSchema = z
+  .object({
+    metricKey: LifecycleMeasurementIdentifierSchema,
+    direction: LifecycleMeasurementDirectionSchema,
+    maxDegradationPercent: z.number().gt(0).max(100),
+  })
+  .strict();
+export type LifecycleMeasurementGuardrail = z.infer<
+  typeof LifecycleMeasurementGuardrailSchema
+>;
+
+/** Treatment and holdout must account for the whole eligible population. */
+export const LifecycleMeasurementAllocationSchema = z
+  .object({
+    treatmentPercent: z.number().gt(0).lt(100),
+    holdoutPercent: z.number().gt(0).lt(100),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      Math.abs(value.treatmentPercent + value.holdoutPercent - 100) < 1e-9,
+    {
+      message: "treatmentPercent and holdoutPercent must total 100",
+      path: ["holdoutPercent"],
+    },
+  );
+export type LifecycleMeasurementAllocation = z.infer<
+  typeof LifecycleMeasurementAllocationSchema
+>;
+
+export const LifecycleMeasurementStopRuleSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("fixed_horizon"),
+      horizonHours: z
+        .number()
+        .int()
+        .positive()
+        .max(LIFECYCLE_MEASUREMENT_MAX_WINDOW_HOURS),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("sequential"),
+      analysisIntervalHours: z
+        .number()
+        .int()
+        .positive()
+        .max(LIFECYCLE_MEASUREMENT_MAX_WINDOW_HOURS),
+    })
+    .strict(),
+]);
+export type LifecycleMeasurementStopRule = z.infer<
+  typeof LifecycleMeasurementStopRuleSchema
+>;
+
+/**
+ * Versioned measurement plan. A plan revision is immutable; re-planning
+ * creates a new revision that supersedes the previous one without rewriting
+ * it. Every field that can select the population, define the metric, or end
+ * the experiment is explicit so the plan digest is falsifiable.
+ */
+export const LifecycleMeasurementPlanDraftSchema = z
+  .object({
+    planKey: LifecycleJourneyKeySchema,
+    revision: z.number().int().positive().max(1_000_000),
+    connectionId: IntegrationConnectionIdSchema,
+    journeyKey: LifecycleJourneyKeySchema,
+    journeyRevision: z.number().int().positive().max(1_000_000),
+    eligiblePopulationSha256: Sha256Schema,
+    assignedUnit: LifecycleMeasurementAssignedUnitSchema,
+    allocation: LifecycleMeasurementAllocationSchema,
+    assignmentMethod: LifecycleMeasurementAssignmentMethodSchema,
+    exposureWindowHours: z
+      .number()
+      .int()
+      .positive()
+      .max(LIFECYCLE_MEASUREMENT_MAX_WINDOW_HOURS),
+    conversionWindowHours: z
+      .number()
+      .int()
+      .positive()
+      .max(LIFECYCLE_MEASUREMENT_MAX_WINDOW_HOURS),
+    primaryMetric: LifecycleMeasurementPrimaryMetricSchema,
+    guardrails: z
+      .array(LifecycleMeasurementGuardrailSchema)
+      .max(20)
+      .refine(
+        (guardrails) =>
+          new Set(guardrails.map((guardrail) => guardrail.metricKey)).size ===
+          guardrails.length,
+        { message: "guardrail metric keys must be unique" },
+      ),
+    minimumSamplePerArm: z.number().int().positive().max(1_000_000_000),
+    minimumExposureCoveragePercent: z.number().gt(0).max(100),
+    sampleRatioTolerancePercent: z.number().gt(0).max(100),
+    dataLatencyAllowanceHours: z
+      .number()
+      .int()
+      .positive()
+      .max(LIFECYCLE_MEASUREMENT_MAX_DATA_LATENCY_HOURS),
+    stopRule: LifecycleMeasurementStopRuleSchema,
+  })
+  .strict();
+export type LifecycleMeasurementPlanDraft = z.infer<
+  typeof LifecycleMeasurementPlanDraftSchema
+>;
+
+export const LifecycleMeasurementArmSchema = z
+  .object({
+    assigned: z.number().int().nonnegative(),
+    exposed: z.number().int().nonnegative(),
+    conversions: z.number().int().nonnegative(),
+    /** Provider-computed metric for the arm: a rate or a count, never a raw value. */
+    metricValue: z.number(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.exposed > value.assigned) {
+      context.addIssue({
+        code: "custom",
+        path: ["exposed"],
+        message: "exposed must not exceed assigned",
+      });
+    }
+    if (value.conversions > value.exposed) {
+      context.addIssue({
+        code: "custom",
+        path: ["conversions"],
+        message: "conversions must not exceed exposed",
+      });
+    }
+  });
+export type LifecycleMeasurementArm = z.infer<
+  typeof LifecycleMeasurementArmSchema
+>;
+
+export const LifecycleMeasurementArmsSchema = z
+  .object({
+    treatment: LifecycleMeasurementArmSchema,
+    holdout: LifecycleMeasurementArmSchema,
+  })
+  .strict();
+export type LifecycleMeasurementArms = z.infer<
+  typeof LifecycleMeasurementArmsSchema
+>;
+
+/**
+ * Provider-computed statistics. Lantern does not reproduce or reinterpret the
+ * provider's significance calculation; it records the method, the version, and
+ * the decision inputs the provider produced.
+ */
+export const LifecycleMeasurementSignificanceSchema = z
+  .object({
+    method: LifecycleMeasurementIdentifierSchema,
+    confidenceLevel: z.number().gt(0).lt(1),
+    significant: z.boolean(),
+    pValue: z.number().gte(0).lte(1).nullable(),
+  })
+  .strict();
+export type LifecycleMeasurementSignificance = z.infer<
+  typeof LifecycleMeasurementSignificanceSchema
+>;
+
+export const LifecycleMeasurementEffectSchema = z
+  .object({
+    absoluteEffect: z.number(),
+    relativeEffectPercent: z.number().nullable(),
+    confidenceInterval: z
+      .object({ lower: z.number(), upper: z.number() })
+      .strict(),
+  })
+  .strict();
+export type LifecycleMeasurementEffect = z.infer<
+  typeof LifecycleMeasurementEffectSchema
+>;
+
+export const LifecycleMeasurementGuardrailResultSchema = z
+  .object({
+    metricKey: LifecycleMeasurementIdentifierSchema,
+    treatmentValue: z.number(),
+    holdoutValue: z.number(),
+  })
+  .strict();
+export type LifecycleMeasurementGuardrailResult = z.infer<
+  typeof LifecycleMeasurementGuardrailResultSchema
+>;
+
+export const LifecycleMeasurementProviderResultSchema = z
+  .object({
+    calculationId: Sha256Schema,
+    calculationVersion: LifecycleMeasurementIdentifierSchema,
+    computedAt: IsoDateTimeSchema,
+    significance: LifecycleMeasurementSignificanceSchema,
+    effect: LifecycleMeasurementEffectSchema,
+    guardrails: z.array(LifecycleMeasurementGuardrailResultSchema).max(20),
+    stopRuleSatisfied: z.boolean(),
+  })
+  .strict();
+export type LifecycleMeasurementProviderResult = z.infer<
+  typeof LifecycleMeasurementProviderResultSchema
+>;
+
+export const LifecycleMeasurementSnapshotStatusSchema = z.enum([
+  "complete",
+  "incomplete",
+  "no_data",
+]);
+export type LifecycleMeasurementSnapshotStatus = z.infer<
+  typeof LifecycleMeasurementSnapshotStatusSchema
+>;
+
+/**
+ * Aggregate provider snapshot. `no_data` and `incomplete` are distinct from a
+ * discovered zero: a result the provider never produced cannot be admitted as
+ * a successful empty measurement.
+ */
+export const LifecycleMeasurementSnapshotSchema = z
+  .object({
+    provider: LifecycleMeasurementProviderSchema,
+    providerSnapshotId: Sha256Schema,
+    sourceSha256: Sha256Schema,
+    observedAt: IsoDateTimeSchema,
+    status: LifecycleMeasurementSnapshotStatusSchema,
+    planKey: LifecycleJourneyKeySchema,
+    planRevision: z.number().int().positive().max(1_000_000),
+    journeyKey: LifecycleJourneyKeySchema,
+    journeyRevision: z.number().int().positive().max(1_000_000),
+    assignmentMethod: LifecycleMeasurementAssignmentMethodSchema,
+    exposureWindowStart: IsoDateTimeSchema,
+    exposureWindowEnd: IsoDateTimeSchema,
+    conversionWindowEnd: IsoDateTimeSchema,
+    primaryMetricKey: LifecycleMeasurementIdentifierSchema,
+    arms: LifecycleMeasurementArmsSchema,
+    result: LifecycleMeasurementProviderResultSchema.nullable(),
+    sourceEvidenceIds: z.array(z.uuid()).min(1).max(50),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    const start = Date.parse(value.exposureWindowStart);
+    const exposureEnd = Date.parse(value.exposureWindowEnd);
+    const conversionEnd = Date.parse(value.conversionWindowEnd);
+    if (Number.isFinite(start) && Number.isFinite(exposureEnd)) {
+      if (exposureEnd <= start) {
+        context.addIssue({
+          code: "custom",
+          path: ["exposureWindowEnd"],
+          message: "exposureWindowEnd must be after exposureWindowStart",
+        });
+      }
+    }
+    if (Number.isFinite(exposureEnd) && Number.isFinite(conversionEnd)) {
+      if (conversionEnd < exposureEnd) {
+        context.addIssue({
+          code: "custom",
+          path: ["conversionWindowEnd"],
+          message: "conversionWindowEnd must not precede exposureWindowEnd",
+        });
+      }
+    }
+    if (value.status === "no_data") {
+      if (value.result !== null) {
+        context.addIssue({
+          code: "custom",
+          path: ["result"],
+          message: "no_data snapshots must not carry a provider result",
+        });
+      }
+      for (const [arm, counts] of Object.entries(value.arms)) {
+        if (
+          counts.assigned !== 0 ||
+          counts.exposed !== 0 ||
+          counts.conversions !== 0
+        ) {
+          context.addIssue({
+            code: "custom",
+            path: ["arms", arm],
+            message: "no_data snapshots must not carry arm counts",
+          });
+        }
+      }
+    } else if (value.result === null) {
+      context.addIssue({
+        code: "custom",
+        path: ["result"],
+        message: "A measured snapshot requires the provider result",
+      });
+    }
+  });
+export type LifecycleMeasurementSnapshot = z.infer<
+  typeof LifecycleMeasurementSnapshotSchema
+>;
+
+export const LifecycleMeasurementIssueSchema = z
+  .object({
+    code: z
+      .string()
+      .min(1)
+      .max(100)
+      .regex(/^[a-z0-9]+(?:\.[a-z0-9_]+)*$/),
+    path: z.string().min(1).max(200),
+    message: z.string().min(1).max(500),
+  })
+  .strict();
+export type LifecycleMeasurementIssue = z.infer<
+  typeof LifecycleMeasurementIssueSchema
+>;
+
+export const LifecycleMeasurementDecisionKindSchema = z.enum([
+  "inconclusive",
+  "continue",
+  "stop_harm",
+  "candidate_win",
+]);
+export type LifecycleMeasurementDecisionKind = z.infer<
+  typeof LifecycleMeasurementDecisionKindSchema
+>;
+
+/**
+ * The only use a measurement decision may authorize. A `candidate_win` becomes
+ * evidence for the existing experiment decision service; it never transitions
+ * an experiment, promotes learning, or spends budget by itself.
+ */
+export const LifecycleMeasurementAllowedUseSchema = z.enum([
+  "experiment_decision_evidence",
+]);
+export type LifecycleMeasurementAllowedUse = z.infer<
+  typeof LifecycleMeasurementAllowedUseSchema
+>;
+
+export const LifecycleMeasurementDecisionSchema = z
+  .object({
+    decision: LifecycleMeasurementDecisionKindSchema,
+    admissible: z.boolean(),
+    issues: z.array(LifecycleMeasurementIssueSchema),
+    allowedUses: z.array(LifecycleMeasurementAllowedUseSchema),
+    evaluatorVersion: z.string().min(1).max(20),
+    treatmentExposed: z.number().int().nonnegative(),
+    holdoutExposed: z.number().int().nonnegative(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.decision === "candidate_win" && !value.admissible) {
+      context.addIssue({
+        code: "custom",
+        path: ["decision"],
+        message: "A candidate win must be admissible",
+      });
+    }
+    if (value.decision === "candidate_win") {
+      if (!value.allowedUses.includes("experiment_decision_evidence")) {
+        context.addIssue({
+          code: "custom",
+          path: ["allowedUses"],
+          message: "A candidate win is usable as experiment decision evidence",
+        });
+      }
+    } else if (value.allowedUses.length > 0) {
+      context.addIssue({
+        code: "custom",
+        path: ["allowedUses"],
+        message: "Only a candidate win authorizes downstream use",
+      });
+    }
+  });
+export type LifecycleMeasurementDecision = z.infer<
+  typeof LifecycleMeasurementDecisionSchema
+>;
+
+export const LifecycleMeasurementEvidenceContentSchema = z
+  .object({
+    schemaVersion: z.literal(LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION),
+    evaluatorVersion: z.string().min(1).max(20),
+    epistemicStatus: z.literal("inference"),
+    plan: LifecycleMeasurementPlanDraftSchema,
+    snapshot: LifecycleMeasurementSnapshotSchema,
+    decision: LifecycleMeasurementDecisionSchema,
+  })
+  .strict();
+export type LifecycleMeasurementEvidenceContent = z.infer<
+  typeof LifecycleMeasurementEvidenceContentSchema
+>;
+
+function guardrailKeysMatch(
+  plan: LifecycleMeasurementPlanDraft,
+  snapshot: LifecycleMeasurementSnapshot,
+): boolean {
+  const guardrails = snapshot.result?.guardrails ?? [];
+  const planned = new Set(
+    plan.guardrails.map((guardrail) => guardrail.metricKey),
+  );
+  const reported = new Set(guardrails.map((guardrail) => guardrail.metricKey));
+  if (planned.size !== reported.size) return false;
+  for (const key of planned) {
+    if (!reported.has(key)) return false;
+  }
+  return true;
+}
+
+/** Provider result ingest command issued through the operator API. */
+export const LifecycleMeasurementResultIngestRequestSchema = z
+  .object({
+    idempotencyKey: IdempotencyKeySchema,
+    plan: LifecycleMeasurementPlanDraftSchema,
+    snapshot: LifecycleMeasurementSnapshotSchema,
+    traceId: z.uuid().optional(),
+    causationId: z.uuid().nullable().optional(),
+    correlationId: z.uuid().nullable().optional(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    const bind = (path: string, matches: boolean, message: string): void => {
+      if (!matches) {
+        context.addIssue({ code: "custom", path: [path], message });
+      }
+    };
+    bind(
+      "snapshot.planKey",
+      value.snapshot.planKey === value.plan.planKey,
+      "snapshot must measure the plan it is bound to",
+    );
+    bind(
+      "snapshot.planRevision",
+      value.snapshot.planRevision === value.plan.revision,
+      "snapshot must measure the plan revision it is bound to",
+    );
+    bind(
+      "snapshot.journeyKey",
+      value.snapshot.journeyKey === value.plan.journeyKey,
+      "snapshot journey must match the plan journey",
+    );
+    bind(
+      "snapshot.journeyRevision",
+      value.snapshot.journeyRevision === value.plan.journeyRevision,
+      "snapshot journey revision must match the plan journey revision",
+    );
+    bind(
+      "snapshot.assignmentMethod",
+      value.snapshot.assignmentMethod === value.plan.assignmentMethod,
+      "snapshot assignment method must match the plan",
+    );
+    bind(
+      "snapshot.primaryMetricKey",
+      value.snapshot.primaryMetricKey === value.plan.primaryMetric.metricKey,
+      "snapshot primary metric must match the plan primary metric",
+    );
+    bind(
+      "snapshot.result.guardrails",
+      value.snapshot.result === null ||
+        guardrailKeysMatch(value.plan, value.snapshot),
+      "snapshot guardrails must match the plan guardrails",
+    );
+  });
+export type LifecycleMeasurementResultIngestRequest = z.infer<
+  typeof LifecycleMeasurementResultIngestRequestSchema
+>;
+
+export const LifecycleMeasurementResultSchema = z
+  .object({
+    evidenceId: z.uuid(),
+    decision: LifecycleMeasurementDecisionSchema,
+  })
+  .strict();
+export type LifecycleMeasurementResult = z.infer<
+  typeof LifecycleMeasurementResultSchema
+>;
+
+export const LifecycleMeasurementPlanSummarySchema = z
+  .object({
+    planKey: LifecycleJourneyKeySchema,
+    revision: z.number().int().positive(),
+    connectionId: IntegrationConnectionIdSchema,
+    journeyKey: LifecycleJourneyKeySchema,
+    journeyRevision: z.number().int().positive(),
+    eligiblePopulationSha256: Sha256Schema,
+    createdAt: IsoDateTimeSchema,
+  })
+  .strict();
+export type LifecycleMeasurementPlanSummary = z.infer<
+  typeof LifecycleMeasurementPlanSummarySchema
+>;
+
+export const LifecycleMeasurementResultSummarySchema = z
+  .object({
+    evidenceId: z.uuid(),
+    planKey: LifecycleJourneyKeySchema,
+    planRevision: z.number().int().positive(),
+    journeyKey: LifecycleJourneyKeySchema,
+    journeyRevision: z.number().int().positive(),
+    provider: LifecycleMeasurementProviderSchema,
+    providerSnapshotId: Sha256Schema,
+    observedAt: IsoDateTimeSchema,
+    status: LifecycleMeasurementSnapshotStatusSchema,
+    decision: LifecycleMeasurementDecisionSchema,
+    createdAt: IsoDateTimeSchema,
+  })
+  .strict();
+export type LifecycleMeasurementResultSummary = z.infer<
+  typeof LifecycleMeasurementResultSummarySchema
+>;
+
+export const LifecycleMeasurementPortfolioSchema = z
+  .object({
+    plans: z.array(LifecycleMeasurementPlanSummarySchema),
+    results: z.array(LifecycleMeasurementResultSummarySchema),
+  })
+  .strict();
+export type LifecycleMeasurementPortfolio = z.infer<
+  typeof LifecycleMeasurementPortfolioSchema
+>;

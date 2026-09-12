@@ -1,0 +1,212 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  LifecycleMeasurementEvidenceContentSchema,
+  LifecycleMeasurementPlanDraftSchema,
+  LifecycleMeasurementSnapshotSchema,
+  type LifecycleMeasurementIssue,
+} from "@lantern/contracts";
+import {
+  buildLifecycleMeasurementEvidenceContent,
+  evaluateLifecycleMeasurement,
+  lifecycleMeasurementPlanSha256,
+  lifecycleMeasurementSnapshotSha256,
+  type LifecycleMeasurementConnectionState,
+  type LifecycleMeasurementEvaluationInput,
+} from "../src/lifecycle-measurement.js";
+
+type GoldenCase = {
+  name: string;
+  patch?: Record<string, unknown>;
+  expected: {
+    decision: string;
+    admissible: boolean;
+    allowedUses: readonly string[];
+    issueCodes: readonly string[];
+  };
+};
+
+const rawFixture = readFileSync(
+  new URL("./fixtures/lifecycle-measurement-goldens.json", import.meta.url),
+  "utf8",
+);
+// The replay case asserts that re-admitting the identical snapshot is not a
+// contradiction, which needs the digest of the base snapshot itself.
+const probe = JSON.parse(rawFixture) as { base: { snapshot: unknown } };
+const fixture = JSON.parse(
+  rawFixture.replaceAll(
+    "REPLAYED_SNAPSHOT_SHA256",
+    lifecycleMeasurementSnapshotSha256(
+      LifecycleMeasurementSnapshotSchema.parse(probe.base.snapshot),
+    ),
+  ),
+) as {
+  base: {
+    plan: unknown;
+    snapshot: unknown;
+    connection: LifecycleMeasurementConnectionState;
+    evaluation: {
+      currentJourneyRevision: number | null;
+      latestPlanRevision: number | null;
+      existingSnapshots: readonly {
+        providerSnapshotId: string;
+        snapshotSha256: string;
+      }[];
+      resolvedSourceEvidenceIds: readonly string[];
+      evaluatedAt: string;
+    };
+  };
+  cases: readonly GoldenCase[];
+};
+
+function deepMerge(base: unknown, patch: unknown): unknown {
+  if (patch === undefined) return base;
+  if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+    return patch;
+  }
+  if (base === null || typeof base !== "object" || Array.isArray(base)) {
+    return patch;
+  }
+  const merged: Record<string, unknown> = {
+    ...(base as Record<string, unknown>),
+  };
+  for (const [key, value] of Object.entries(patch as Record<string, unknown>)) {
+    merged[key] = deepMerge((base as Record<string, unknown>)[key], value);
+  }
+  return merged;
+}
+
+function evaluate(casePatch?: Record<string, unknown>) {
+  const merged = deepMerge(
+    fixture.base,
+    casePatch ?? {},
+  ) as typeof fixture.base;
+  const input: LifecycleMeasurementEvaluationInput = {
+    plan: LifecycleMeasurementPlanDraftSchema.parse(merged.plan),
+    snapshot: LifecycleMeasurementSnapshotSchema.parse(merged.snapshot),
+    connection: merged.connection,
+    currentJourneyRevision: merged.evaluation.currentJourneyRevision,
+    latestPlanRevision: merged.evaluation.latestPlanRevision,
+    existingSnapshots: merged.evaluation.existingSnapshots,
+    resolvedSourceEvidenceIds: merged.evaluation.resolvedSourceEvidenceIds,
+    evaluatedAt: merged.evaluation.evaluatedAt,
+  };
+  return { input, decision: evaluateLifecycleMeasurement(input) };
+}
+
+function summarize(decision: {
+  decision: string;
+  admissible: boolean;
+  allowedUses: readonly string[];
+  issues: readonly LifecycleMeasurementIssue[];
+}) {
+  return {
+    decision: decision.decision,
+    admissible: decision.admissible,
+    allowedUses: decision.allowedUses,
+    issueCodes: decision.issues.map((entry) => entry.code),
+  };
+}
+
+describe("lifecycle holdout measurement goldens", () => {
+  it.each(fixture.cases.map((entry) => [entry.name, entry] as const))(
+    "%s",
+    (_name, entry) => {
+      expect(summarize(evaluate(entry.patch).decision)).toEqual(entry.expected);
+    },
+  );
+
+  it("covers every decision the evaluator can return", () => {
+    const decisions = new Set(
+      fixture.cases.map((entry) => entry.expected.decision),
+    );
+    expect([...decisions].sort()).toEqual([
+      "candidate_win",
+      "continue",
+      "inconclusive",
+      "stop_harm",
+    ]);
+  });
+});
+
+describe("lifecycle holdout measurement evaluation", () => {
+  it("is deterministic and does not mutate its input", () => {
+    const { input, decision } = evaluate();
+    const before = JSON.stringify(input);
+    expect(summarize(evaluateLifecycleMeasurement(input))).toEqual(
+      summarize(decision),
+    );
+    expect(JSON.stringify(input)).toBe(before);
+    expect(decision.evaluatorVersion).toBe("1.0.0");
+  });
+
+  it("reports the exposed arm sizes it decided on", () => {
+    const { decision } = evaluate();
+    expect(decision.treatmentExposed).toBe(8550);
+    expect(decision.holdoutExposed).toBe(950);
+  });
+
+  it("sorts issues deterministically", () => {
+    const { decision } = evaluate({
+      snapshot: {
+        status: "no_data",
+        result: null,
+        arms: {
+          treatment: {
+            assigned: 0,
+            exposed: 0,
+            conversions: 0,
+            metricValue: 0,
+          },
+          holdout: {
+            assigned: 0,
+            exposed: 0,
+            conversions: 0,
+            metricValue: 0,
+          },
+        },
+      },
+    });
+    const keys = decision.issues.map((entry) => `${entry.code} ${entry.path}`);
+    expect(keys).toEqual([...keys].sort());
+  });
+
+  it("authorizes downstream use only for an admissible candidate win", () => {
+    for (const entry of fixture.cases) {
+      const { decision } = evaluate(entry.patch);
+      if (decision.decision === "candidate_win") {
+        expect(decision.admissible).toBe(true);
+        expect(decision.allowedUses).toEqual(["experiment_decision_evidence"]);
+      } else {
+        expect(decision.allowedUses).toEqual([]);
+      }
+    }
+  });
+
+  it("digests the plan revision and the snapshot canonically", () => {
+    const { input } = evaluate();
+    expect(lifecycleMeasurementPlanSha256(input.plan)).toMatch(
+      /^[a-f0-9]{64}$/,
+    );
+    expect(lifecycleMeasurementSnapshotSha256(input.snapshot)).toMatch(
+      /^[a-f0-9]{64}$/,
+    );
+    expect(lifecycleMeasurementPlanSha256(input.plan)).toBe(
+      lifecycleMeasurementPlanSha256({ ...input.plan }),
+    );
+  });
+
+  it("builds evidence content that parses back as an inference", () => {
+    const { input, decision } = evaluate();
+    const content = buildLifecycleMeasurementEvidenceContent({
+      plan: input.plan,
+      snapshot: input.snapshot,
+      decision,
+    });
+    expect(content.epistemicStatus).toBe("inference");
+    expect(content.schemaVersion).toBe("1.0.0");
+    expect(LifecycleMeasurementEvidenceContentSchema.parse(content)).toEqual(
+      content,
+    );
+  });
+});

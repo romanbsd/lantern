@@ -1,0 +1,96 @@
+-- M09-S03a: lifecycle holdout measurement.
+-- Lantern persists immutable measurement plan revisions and the admission of
+-- normalized aggregate provider results. Only counts, rates, provider
+-- calculation metadata, time bounds, source evidence ids, and digests cross
+-- this boundary: recipient identities, addresses, and device tokens never do.
+
+CREATE TABLE lifecycle_measurement_plans (
+  application_id uuid NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+  id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  plan_key text NOT NULL CHECK (
+    length(plan_key) BETWEEN 2 AND 80
+    AND plan_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+  ),
+  revision integer NOT NULL CHECK (revision > 0),
+  journey_key text NOT NULL CHECK (
+    length(journey_key) BETWEEN 2 AND 80
+    AND journey_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+  ),
+  journey_revision integer NOT NULL CHECK (journey_revision > 0),
+  eligible_population_sha256 text NOT NULL
+    CHECK (eligible_population_sha256 ~ '^[a-f0-9]{64}$'),
+  plan jsonb NOT NULL,
+  request_id text NOT NULL CHECK (length(request_id) BETWEEN 16 AND 200),
+  plan_sha256 text NOT NULL CHECK (plan_sha256 ~ '^[a-f0-9]{64}$'),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (application_id, id),
+  CONSTRAINT lifecycle_measurement_plans_revision_unique
+    UNIQUE (application_id, connection_id, plan_key, revision),
+  CONSTRAINT lifecycle_measurement_plans_request_unique
+    UNIQUE (application_id, request_id)
+);
+
+CREATE INDEX lifecycle_measurement_plans_latest_idx
+  ON lifecycle_measurement_plans (
+    application_id, connection_id, plan_key, revision DESC
+  );
+
+CREATE TABLE lifecycle_measurement_snapshots (
+  application_id uuid NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+  id uuid NOT NULL,
+  plan_id uuid NOT NULL,
+  plan_key text NOT NULL CHECK (
+    length(plan_key) BETWEEN 2 AND 80
+    AND plan_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+  ),
+  plan_revision integer NOT NULL CHECK (plan_revision > 0),
+  journey_key text NOT NULL CHECK (
+    length(journey_key) BETWEEN 2 AND 80
+    AND journey_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+  ),
+  journey_revision integer NOT NULL CHECK (journey_revision > 0),
+  connection_id uuid NOT NULL,
+  provider text NOT NULL CHECK (length(provider) BETWEEN 2 AND 80),
+  provider_snapshot_id text NOT NULL
+    CHECK (provider_snapshot_id ~ '^[a-f0-9]{64}$'),
+  source_sha256 text NOT NULL CHECK (source_sha256 ~ '^[a-f0-9]{64}$'),
+  snapshot_sha256 text NOT NULL CHECK (snapshot_sha256 ~ '^[a-f0-9]{64}$'),
+  observed_at timestamptz NOT NULL,
+  status text NOT NULL CHECK (status IN ('complete', 'incomplete', 'no_data')),
+  decision text NOT NULL CHECK (
+    decision IN ('inconclusive', 'continue', 'stop_harm', 'candidate_win')
+  ),
+  decision_detail jsonb NOT NULL,
+  snapshot jsonb NOT NULL,
+  evidence_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (application_id, id),
+  CONSTRAINT lifecycle_measurement_snapshots_plan_fk
+    FOREIGN KEY (application_id, plan_id)
+    REFERENCES lifecycle_measurement_plans(application_id, id)
+    ON DELETE RESTRICT,
+  CONSTRAINT lifecycle_measurement_snapshots_evidence_fk
+    FOREIGN KEY (application_id, evidence_id)
+    REFERENCES evidence_records(application_id, id) ON DELETE RESTRICT,
+  -- One provider result per plan revision: a second, different result for the
+  -- same revision is a contradiction, never a silent overwrite.
+  CONSTRAINT lifecycle_measurement_snapshots_provider_unique
+    UNIQUE (application_id, plan_id, provider_snapshot_id)
+);
+
+-- At most one candidate win per plan revision. Sequential contradictory
+-- results are recorded as inconclusive evidence, but if two winning results
+-- race, the loser is refused here rather than both claiming the experiment.
+CREATE UNIQUE INDEX lifecycle_measurement_snapshots_single_win_idx
+  ON lifecycle_measurement_snapshots (application_id, plan_id)
+  WHERE decision = 'candidate_win';
+
+CREATE INDEX lifecycle_measurement_snapshots_plan_idx
+  ON lifecycle_measurement_snapshots (
+    application_id, plan_key, plan_revision, observed_at DESC, id
+  );
+
+CREATE INDEX lifecycle_measurement_snapshots_observed_idx
+  ON lifecycle_measurement_snapshots (application_id, observed_at DESC, id);
