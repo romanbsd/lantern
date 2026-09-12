@@ -257,58 +257,78 @@ function versionSuffix(value: string): string | null {
  * where a separator merely splits it, concatenated. A label glued to the
  * reference rather than separated from it — the `x` in `x555.123.4567`, the
  * `x` in `x9f2b7c1d4e5a6b` — hides it from a scan that only ever sees whole
- * components, so the same grading runs over the components with their leading
- * and trailing letter runs removed.
+ * components, so each group is also graded with its ends' letter runs cut back
+ * one letter at a time.
  */
 function isReferenceVersionSuffix(suffix: string): boolean {
   const components = suffix.split(/[.-]/);
   // A separator that opens, closes, or doubles leaves a component naming
   // nothing, which no build identifier does.
   if (components.some((component) => component.length === 0)) return true;
-  return (
-    hasReferenceComponent(components) ||
-    hasReferenceComponent(versionSuffixLabelVariants(components))
-  );
+  return spellsReference(components);
 }
 
 /**
- * Every component as written and with any leading and trailing letter run cut
- * back one letter at a time, empties dropped — every substring of the component
- * that no letter of it was cut out of the middle of. A provider that writes its
- * build label against the reference it labels has one component carrying both —
- * `x555` in `x555.123.4567`, `4567x` in `555.123.4567x` — and where the label
- * ends is not knowable, because `customer` is itself all letters. Cutting one
- * letter at a time from each end leaves the reference whole at some cut
- * wherever the boundary is, and dropping a label legitimately leaves nothing
- * behind.
- *
- * What this cannot do is decide whether an arbitrary provider string is a build
- * identifier or a reference: a suffix is composed by the provider from whatever
- * it has to hand, so any string a provider can produce can be produced as a
- * build label too, and every variant generated here is generated from the same
- * string. The suffix is graded because it is stored, not because a verdict
- * rests on it — the identity a measurement is bound to is the committed plan
- * revision and the connection it names, not this string.
+ * Whether any contiguous group of components spells a reference, as written and
+ * with a label glued to the group's ends cut back: cutting one letter at a time
+ * from the first component's leading letter run and the last component's
+ * trailing letter run, over the group as one list rather than each component on
+ * its own. Grading the flattened per-component variants separately loses the
+ * alignment and admits `555.123.4567x`, whose reference only appears once the
+ * last component's label is cut and the group is joined.
  */
-function versionSuffixLabelVariants(components: readonly string[]): string[] {
-  const variants: string[] = [];
-  for (const component of components) {
-    const leading = /^[A-Za-z]+/.exec(component)?.[0].length ?? 0;
-    const trailing = /[A-Za-z]+$/.exec(component)?.[0].length ?? 0;
-    for (let cut = 0; cut <= leading; cut += 1) {
-      for (let rest = 0; rest <= trailing; rest += 1) {
-        const variant = component.slice(cut, component.length - rest);
-        if (variant.length > 0) {
-          variants.push(variant);
+function spellsReference(components: readonly string[]): boolean {
+  for (let start = 0; start < components.length; start += 1) {
+    for (let end = start + 1; end <= components.length; end += 1) {
+      for (const variant of labelledGroupVariants(
+        components.slice(start, end),
+      )) {
+        if (matchesReferenceShape(variant)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * One group as a provider could have written it: the components as written and
+ * with a leading label cut from the first component and a trailing label cut
+ * from the last, one letter at a time, so where the provider's build label ends
+ * and the reference it labels begins does not have to be known — `customer` is
+ * itself all letters, so any letter of the run could be the boundary.
+ */
+function labelledGroupVariants(group: readonly string[]): string[][] {
+  const first = group[0];
+  const last = group[group.length - 1];
+  if (first === undefined || last === undefined) return [];
+  const leading = /^[A-Za-z]+/.exec(first)?.[0].length ?? 0;
+  const trailing = /[A-Za-z]+$/.exec(last)?.[0].length ?? 0;
+  const variants: string[][] = [];
+  for (let cut = 0; cut <= leading; cut += 1) {
+    for (let rest = 0; rest <= trailing; rest += 1) {
+      const trimmed = group.map((component, index) => {
+        let value = component;
+        if (index === 0) value = value.slice(cut);
+        if (index === group.length - 1) {
+          value = value.slice(0, value.length - rest);
         }
+        return value;
+      });
+      if (trimmed.every((component) => component.length > 0)) {
+        variants.push(trimmed);
       }
     }
   }
   return variants;
 }
 
-/** Whether any contiguous group of these components spells an echoed reference. */
-function hasReferenceComponent(components: readonly string[]): boolean {
+/**
+ * Whether these components, taken as one written reference, are one: a single
+ * component that is an opaque token or a number too long to be a counter, a run
+ * split across components but concatenated as the token it is, or a component
+ * group joined the way a telephone number or a handle is written.
+ */
+function matchesReferenceShape(components: readonly string[]): boolean {
   if (
     components.some(
       (component) =>
@@ -320,24 +340,15 @@ function hasReferenceComponent(components: readonly string[]): boolean {
   ) {
     return true;
   }
-  for (let start = 0; start < components.length; start += 1) {
-    for (let end = start + 1; end <= components.length; end += 1) {
-      const group = components.slice(start, end);
-      if (
-        end - start > 1 &&
-        LifecycleMeasurementHexTokenPattern.test(group.join(""))
-      ) {
-        return true;
-      }
-      for (const joined of [group.join("."), group.join("-")]) {
-        if (LifecycleMeasurementIdentifierNumberPattern.test(joined)) {
-          return true;
-        }
-        if (LifecycleMeasurementSubjectReferencePattern.test(joined)) {
-          return true;
-        }
-      }
-    }
+  if (
+    components.length > 1 &&
+    LifecycleMeasurementHexTokenPattern.test(components.join(""))
+  ) {
+    return true;
+  }
+  for (const joined of [components.join("."), components.join("-")]) {
+    if (LifecycleMeasurementIdentifierNumberPattern.test(joined)) return true;
+    if (LifecycleMeasurementSubjectReferencePattern.test(joined)) return true;
   }
   return false;
 }
@@ -456,15 +467,28 @@ export const LifecycleMeasurementProviderSchema =
  * boundary that value becomes the experiment asked of the provider and is
  * retained with the export a readout cites, so here it has to name an
  * experiment rather than whoever the connection happened to be configured
- * with. An email address, a telephone or account number, a handle behind a
- * subject namespace, and an opaque token are refused along with every
- * character recipient data arrives in, and a value carrying no letter cannot
- * be told apart from an account number, so it is refused too.
+ * with. An email address, a telephone or account number, and every character
+ * recipient data arrives in are excluded outright, and the whole reference is
+ * graded the way a version suffix is: every contiguous group of its components
+ * is tested for a telephone-shaped number, a handle behind a subject namespace
+ * — `experiment/customer-alice` is one however the path is written — an opaque
+ * token, or a number too long to be anything but an account.
  *
- * The residual is stated rather than implied: a bare name-shaped value —
- * `alice` — cannot be told apart from an experiment named `alice`, so the
- * shape alone cannot refuse it. What a verdict rests on is not this string but
- * the plan revision that names the connection it was read through.
+ * The residual is stated rather than implied, and it is not narrow. Two shapes
+ * a caller composes are admitted because this grading cannot tell them from an
+ * experiment a provider named that way, and no lexical rule can: an opaque
+ * token — `opaque-xQ7wE9rT2yU8` — and a bare name with no namespace and no
+ * digits — `alice`, and `experiment/alice` with it. `experiment/customer-alice`
+ * is refused, because the namespace a handle is written behind is a shape the
+ * grading knows; `alice` is admitted, because a name on its own is also what a
+ * provider calls an experiment. What bounds the exposure is that the reference
+ * is never durable: it reaches the provider query, and the log line, the
+ * retained export, and the plan revision carry only
+ * `lifecycleMeasurementExperimentSha256` of it, which is computed from the
+ * experiment the connection names rather than from a caller's copy of the text.
+ * A caller that needs the identity itself to be trusted rather than merely
+ * unretained needs an adapter-owned experiment catalogue, which this repository
+ * does not have.
  */
 export const LifecycleMeasurementExperimentReferenceSchema = z
   .string()
@@ -476,11 +500,10 @@ export const LifecycleMeasurementExperimentReferenceSchema = z
     (value) =>
       /[a-z]/i.test(value) &&
       !/\d{7}/.test(value) &&
-      !LifecycleMeasurementSubjectReferencePattern.test(value) &&
-      !LifecycleMeasurementHexTokenPattern.test(value),
+      !spellsReference(value.split(/[._:/-]/)),
     {
       message:
-        "an experiment reference must contain a letter, must not carry a long digit run, must not be an opaque token, and must not name a recipient",
+        "an experiment reference must contain a letter, must not carry a long digit run, and must not name a recipient in any of its parts",
     },
   );
 export type LifecycleMeasurementExperimentReference = z.infer<
@@ -694,10 +717,31 @@ const LifecycleMeasurementPlanObjectSchema = z
 function refineLifecycleMeasurementPlan(
   plan: Pick<
     z.infer<typeof LifecycleMeasurementPlanObjectSchema>,
-    "exposureWindowHours" | "conversionWindowHours" | "stopRule"
+    | "exposureWindowHours"
+    | "conversionWindowHours"
+    | "stopRule"
+    | "primaryMetric"
+    | "guardrails"
   >,
   context: z.RefinementCtx,
 ): void {
+  // A metric cannot be its own guardrail: the plan's primary values are read
+  // from the arms and its guardrail values from the provider's guardrail
+  // report, so one key in both places states two values for one measurement and
+  // nothing compares them. A caller could submit a winning primary reading and
+  // a harmless guardrail copy of the same key, and the harm check would grade
+  // the copy rather than the reading the verdict rests on.
+  if (
+    plan.guardrails.some(
+      (guardrail) => guardrail.metricKey === plan.primaryMetric.metricKey,
+    )
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["guardrails"],
+      message: `Guardrails must not repeat the primary metric ${plan.primaryMetric.metricKey}`,
+    });
+  }
   const measuredHours = plan.exposureWindowHours + plan.conversionWindowHours;
   if (plan.stopRule.kind === "fixed_horizon") {
     // A fixed horizon is read once, when it elapses, and a readout only
@@ -1015,6 +1059,20 @@ export const LifecycleMeasurementSnapshotSchema = z
           message: "conversionWindowEnd must not precede exposureWindowEnd",
         });
       }
+    }
+    // The same key cannot be the measurement the verdict rests on and a
+    // guardrail: the arms carry one value for it and the guardrail report
+    // another, and nothing reconciles the two.
+    if (
+      value.result?.guardrails.some(
+        (guardrail) => guardrail.metricKey === value.primaryMetricKey,
+      )
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["result", "guardrails"],
+        message: `Result must not report the primary metric ${value.primaryMetricKey} as a guardrail`,
+      });
     }
     assertMeasuresAgree(value, context);
   });

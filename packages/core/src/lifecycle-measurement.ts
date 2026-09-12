@@ -810,6 +810,38 @@ export function evaluateLifecycleMeasurement(
     );
   }
 
+  // A metric cannot be its own guardrail. The primary values are read from the
+  // arms and the guardrail values from the provider's guardrail report, so one
+  // key in both places states two values for one measurement and nothing
+  // reconciles them: a winning primary reading could sit beside a harmless
+  // guardrail copy of the same key, and the harm check would grade the copy.
+  if (
+    plan.guardrails.some(
+      (guardrail) => guardrail.metricKey === plan.primaryMetric.metricKey,
+    )
+  ) {
+    issues.push(
+      issue(
+        "guardrail.primary_metric_overlap",
+        "plan.guardrails",
+        `Plan guards the primary metric ${plan.primaryMetric.metricKey} as a guardrail`,
+      ),
+    );
+  }
+  if (
+    snapshot.result?.guardrails.some(
+      (guardrail) => guardrail.metricKey === snapshot.primaryMetricKey,
+    )
+  ) {
+    issues.push(
+      issue(
+        "guardrail.primary_metric_overlap",
+        "snapshot.result.guardrails",
+        `Provider result reports the primary metric ${snapshot.primaryMetricKey} as a guardrail`,
+      ),
+    );
+  }
+
   const exposureWindowStartMs = Date.parse(snapshot.exposureWindowStart);
   const exposureWindowEndMs = Date.parse(snapshot.exposureWindowEnd);
   const conversionWindowEndMs = Date.parse(snapshot.conversionWindowEnd);

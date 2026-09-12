@@ -416,6 +416,48 @@ function assertUsableConnection(
 }
 
 /**
+ * How often a read in flight checks whether the run was cancelled. The provider
+ * read has its own deadline; this only bounds how long a cancelled run waits
+ * for an answer it no longer wants.
+ */
+const LIFECYCLE_MEASUREMENT_CANCELLATION_POLL_MS = 250;
+
+/**
+ * The cancellation predicate, with a poll that could not be answered read as
+ * "not cancelled": a state that could not be read is not evidence of a
+ * cancellation, and inventing one would stop a run that was never cancelled.
+ */
+async function cancellationRequested(cancellation: {
+  isCancellationRequested: () => Promise<boolean>;
+}): Promise<boolean> {
+  try {
+    return await cancellation.isCancellationRequested();
+  } catch {
+    return false;
+  }
+}
+
+/** Waits, waking early when the signal it is watching aborts. */
+async function waitForPoll(
+  milliseconds: number,
+  signal: AbortSignal,
+): Promise<void> {
+  if (signal.aborted) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, milliseconds);
+    timer.unref();
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
+/**
  * A non-retryable provider refusal ends the run: retrying a credential the
  * provider rejected, an experiment it does not have, or a response that is not
  * an aggregate cannot change the answer. Everything else propagates as
@@ -427,10 +469,43 @@ async function readAggregate(
   cancellation: { isCancellationRequested: () => Promise<boolean> },
 ): Promise<{ payload: LifecycleMeasurementProviderResultEnvelope }> {
   const controller = new AbortController();
-  if (await cancellation.isCancellationRequested()) controller.abort();
+  // Cancellation reaches the read in both of the states it can arrive in: the
+  // check here covers a run that was already cancelled when the read was
+  // dispatched, so a read it does not want is never asked for, and the watcher
+  // below covers a run cancelled while the provider is still answering, so it
+  // does not wait out the adapter's own deadline either. Only the read decides
+  // what the run reports: a poll the predicate cannot answer leaves that poll to
+  // the next one, and every poll going unanswered leaves the read to its own
+  // deadline, because nothing can be concluded from a cancellation state that
+  // could not be read.
+  if (await cancellationRequested(cancellation)) controller.abort();
+  const pending = port.read({ request, signal: controller.signal });
+  // Racing the read rather than watching a flag it would have to clear: the
+  // watcher stops on whichever comes first, the read settling or a poll, so
+  // there is no lifetime to keep in step between two pieces of code.
+  const settled = pending.then(
+    () => undefined,
+    () => undefined,
+  );
+  const watcher = (async () => {
+    for (;;) {
+      const wake = await Promise.race([
+        settled.then(() => "settled" as const),
+        waitForPoll(
+          LIFECYCLE_MEASUREMENT_CANCELLATION_POLL_MS,
+          controller.signal,
+        ).then(() => "poll" as const),
+      ]);
+      if (wake === "settled" || controller.signal.aborted) return;
+      if (await cancellationRequested(cancellation)) controller.abort();
+    }
+  })();
+  // The watcher resolves on every path and reports nothing, so nothing is owed
+  // to it: the read's own outcome is what this call answers with.
+  void watcher;
   let read: Awaited<ReturnType<LifecycleMeasurementResultsPort["read"]>>;
   try {
-    read = await port.read({ request, signal: controller.signal });
+    read = await pending;
   } catch (error) {
     if (error instanceof LifecycleMeasurementResultsError && !error.retryable) {
       throw new NonRetryableAgentError(error.message, { cause: error });
