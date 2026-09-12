@@ -468,10 +468,11 @@ async function recordMessageReadInTransaction(
         evidence_id: string;
         provider_updated_at: Date;
         content_sha256: string;
+        content: unknown;
       }>
     >`
       SELECT state.evidence_id, state.provider_updated_at,
-             state.content_sha256
+             state.content_sha256, evidence.content
         FROM support_investigation_message_state state
         JOIN evidence_records evidence
           ON evidence.application_id = state.application_id
@@ -570,6 +571,49 @@ async function recordMessageReadInTransaction(
     citedEvidenceId = existing.evidence_id;
   }
 
+  // The returned view must describe exactly the evidence being cited. A
+  // stale/duplicate read's own (possibly newer-looking but not-current)
+  // snapshot must never be returned alongside a citation to older evidence:
+  // that would let the response and its citation describe different
+  // content, and the citation's expiry would be tied to a read that never
+  // produced it. Hydrate the response from the cited evidence itself.
+  const resolved = isCurrent
+    ? {
+        providerConversationId: snapshot.providerConversationId,
+        providerMessageId: snapshot.providerMessageId,
+        direction: snapshot.direction,
+        isPrivate: snapshot.isPrivate,
+        occurredAt: snapshot.occurredAt,
+        providerUpdatedAt: snapshot.providerUpdatedAt,
+        contentState: snapshot.contentState,
+        excerpt: snapshot.text,
+        redactions: snapshot.redactions,
+        attachmentCount: snapshot.attachmentCount,
+        attachmentBytes: snapshot.attachmentBytes,
+      }
+    : (() => {
+        if (!existing)
+          throw new Error(
+            "Support investigation message read was stale with no prior state",
+          );
+        const hydrated = SupportInvestigationEvidenceContentSchema.parse(
+          existing.content,
+        );
+        return {
+          providerConversationId: hydrated.providerConversationId,
+          providerMessageId: hydrated.providerMessageId,
+          direction: hydrated.direction,
+          isPrivate: hydrated.isPrivate,
+          occurredAt: hydrated.occurredAt,
+          providerUpdatedAt: hydrated.providerUpdatedAt,
+          contentState: hydrated.contentState,
+          excerpt: hydrated.text,
+          redactions: hydrated.redactions,
+          attachmentCount: hydrated.attachmentCount,
+          attachmentBytes: hydrated.attachmentBytes,
+        };
+      })();
+
   const receiptId = randomUUID();
   await transaction`
     INSERT INTO support_investigation_receipts (
@@ -612,17 +656,7 @@ async function recordMessageReadInTransaction(
   return {
     provider: chatwootProvider,
     endpointId: endpoint.id as SupportInvestigationMessageView["endpointId"],
-    providerConversationId: snapshot.providerConversationId,
-    providerMessageId: snapshot.providerMessageId,
-    direction: snapshot.direction,
-    isPrivate: snapshot.isPrivate,
-    occurredAt: snapshot.occurredAt,
-    providerUpdatedAt: snapshot.providerUpdatedAt,
-    contentState: snapshot.contentState,
-    excerpt: snapshot.text,
-    redactions: snapshot.redactions,
-    attachmentCount: snapshot.attachmentCount,
-    attachmentBytes: snapshot.attachmentBytes,
+    ...resolved,
     citedEvidenceId,
     current: isCurrent,
   };

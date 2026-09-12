@@ -103,6 +103,8 @@ function fetchReturning(body: unknown): typeof fetch {
     })) as typeof fetch;
 }
 
+const trustedOrigin = "https://lantern.example.com";
+
 function appWith(
   store: SupportInvestigationStore,
   fetchImplementation: typeof fetch,
@@ -125,6 +127,7 @@ function appWith(
       environment,
       chatwootAllowedHosts: ["chatwoot.example.com"],
       chatwootTimeoutMs: 5_000,
+      trustedOrigins: [trustedOrigin],
       logger,
       now: () => new Date("2026-09-12T00:00:00.000Z"),
     }),
@@ -167,9 +170,11 @@ describe("support investigation routes", () => {
       }),
     );
     try {
-      const response = await request(app).get(
-        `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
-      );
+      const response = await request(app)
+        .get(
+          `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
+        )
+        .set("Origin", trustedOrigin);
       expect(response.status).toBe(200);
       expect(response.header["cache-control"]).toBe("no-store");
       expect(response.body.conversation).toMatchObject({
@@ -202,9 +207,11 @@ describe("support investigation routes", () => {
       }),
     );
     try {
-      const response = await request(app).get(
-        `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}/messages/${externalMessageId}`,
-      );
+      const response = await request(app)
+        .get(
+          `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}/messages/${externalMessageId}`,
+        )
+        .set("Origin", trustedOrigin);
       expect(response.status).toBe(200);
       expect(response.body.message).toMatchObject({
         direction: "incoming",
@@ -221,9 +228,11 @@ describe("support investigation routes", () => {
     store.endpoint = null;
     const { app, restoreFetch } = appWith(store, fetchReturning({}));
     try {
-      const response = await request(app).get(
-        `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
-      );
+      const response = await request(app)
+        .get(
+          `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
+        )
+        .set("Origin", trustedOrigin);
       expect(response.status).toBe(404);
       expect(response.body).toMatchObject({
         error: "SupportInvestigationEndpointNotFoundError",
@@ -237,9 +246,11 @@ describe("support investigation routes", () => {
     const store = new FakeStore();
     const { app, restoreFetch } = appWith(store, fetchReturning({}));
     try {
-      const response = await request(app).get(
-        `/api/applications/${applicationId}/support-investigation/connections/${otherConnectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
-      );
+      const response = await request(app)
+        .get(
+          `/api/applications/${applicationId}/support-investigation/connections/${otherConnectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
+        )
+        .set("Origin", trustedOrigin);
       expect(response.status).toBe(404);
     } finally {
       restoreFetch();
@@ -261,9 +272,11 @@ describe("support investigation routes", () => {
       }),
     );
     try {
-      const response = await request(app).get(
-        `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
-      );
+      const response = await request(app)
+        .get(
+          `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
+        )
+        .set("Origin", trustedOrigin);
       expect(response.status).toBe(409);
       expect(response.body).toMatchObject({
         error: "SupportInvestigationEndpointStateError",
@@ -280,9 +293,11 @@ describe("support investigation routes", () => {
       (async () => new Response("", { status: 429 })) as typeof fetch,
     );
     try {
-      const response = await request(app).get(
-        `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
-      );
+      const response = await request(app)
+        .get(
+          `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
+        )
+        .set("Origin", trustedOrigin);
       expect(response.status).toBe(429);
     } finally {
       restoreFetch();
@@ -303,9 +318,11 @@ describe("support investigation routes", () => {
       }),
     );
     try {
-      const response = await request(app).get(
-        `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
-      );
+      const response = await request(app)
+        .get(
+          `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
+        )
+        .set("Origin", trustedOrigin);
       expect(response.status).toBe(502);
       expect(store.recordConversationRead).not.toHaveBeenCalled();
     } finally {
@@ -317,11 +334,44 @@ describe("support investigation routes", () => {
     const store = new FakeStore();
     const { app, restoreFetch } = appWith(store, fetchReturning({}), {});
     try {
+      const response = await request(app)
+        .get(
+          `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
+        )
+        .set("Origin", trustedOrigin);
+      expect(response.status).toBe(502);
+      expect(response.body).toMatchObject({ error: "SupportProviderError" });
+    } finally {
+      restoreFetch();
+    }
+  });
+
+  it("rejects a conversation read from an untrusted origin even though GET is otherwise CSRF-exempt", async () => {
+    const store = new FakeStore();
+    const { app, restoreFetch } = appWith(store, fetchReturning({}));
+    try {
+      const response = await request(app)
+        .get(
+          `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
+        )
+        .set("Origin", "https://attacker.example.com");
+      expect(response.status).toBe(403);
+      expect(response.body).toMatchObject({ error: "untrusted_origin" });
+      expect(store.recordConversationRead).not.toHaveBeenCalled();
+    } finally {
+      restoreFetch();
+    }
+  });
+
+  it("rejects a conversation read with no origin header at all", async () => {
+    const store = new FakeStore();
+    const { app, restoreFetch } = appWith(store, fetchReturning({}));
+    try {
       const response = await request(app).get(
         `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
       );
-      expect(response.status).toBe(502);
-      expect(response.body).toMatchObject({ error: "SupportProviderError" });
+      expect(response.status).toBe(403);
+      expect(store.recordConversationRead).not.toHaveBeenCalled();
     } finally {
       restoreFetch();
     }
