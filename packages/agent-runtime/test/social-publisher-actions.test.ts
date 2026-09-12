@@ -234,6 +234,11 @@ function harness(
       "clear" | "unresolved" | "in_flight"
     >;
     recordEvidence?: (evidence: Evidence) => Promise<Evidence>;
+    withPublicationLock?: (
+      companyId: string,
+      accountIdentity: string,
+      fn: () => Promise<unknown>,
+    ) => Promise<unknown>;
     now?: () => Date;
   } = {},
 ) {
@@ -310,11 +315,12 @@ function harness(
       overrides.hasUnresolvedPublication ?? (async () => "clear" as const),
     ),
     withPublicationLock: vi.fn(
-      async (
-        _companyId: string,
-        _accountIdentity: string,
-        fn: () => Promise<unknown>,
-      ) => fn(),
+      overrides.withPublicationLock ??
+        (async (
+          _companyId: string,
+          _accountIdentity: string,
+          fn: () => Promise<unknown>,
+        ) => fn()),
     ),
     createClient: vi.fn(() => client),
     now: overrides.now ?? (() => new Date("2026-09-09T12:05:01.000Z")),
@@ -498,6 +504,39 @@ describe("Social publisher (Mastodon) external action", () => {
     const test = harness({ action });
     await expect(run(test)).rejects.toMatchObject({
       code: "social_publication_schedule_drift",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses a publish-now action executing after the campaign window has closed", async () => {
+    const test = harness({
+      campaignSnapshot: {
+        campaigns: [buildCampaign({ endsAt: "2026-09-09T10:00:00.000Z" })],
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_outside_campaign_schedule",
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses a publish-now action executing before the deliverable is due", async () => {
+    const test = harness({
+      campaignSnapshot: {
+        campaigns: [
+          buildCampaign({
+            deliverables: [
+              {
+                ...campaign.deliverables[0]!,
+                dueAt: "2026-09-10T00:00:00.000Z",
+              },
+            ],
+          }),
+        ],
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_outside_campaign_schedule",
     });
     expect(test.postStatus).not.toHaveBeenCalled();
   });
@@ -697,6 +736,22 @@ describe("Social publisher (Mastodon) external action", () => {
       retryable: false,
       outcomeUnknown: true,
     });
+  });
+
+  it("forces reconciliation when the publication lock's transaction fails to commit after a successful publish", async () => {
+    const test = harness({
+      withPublicationLock: async (_companyId, _accountIdentity, fn) => {
+        await fn();
+        throw new Error("connection terminated unexpectedly");
+      },
+    });
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_commit_unresolved",
+      retryable: false,
+      outcomeUnknown: true,
+    });
+    expect(test.postStatus).toHaveBeenCalledOnce();
+    expect(test.recorded).toHaveLength(1);
   });
 
   it("recovers via reconciliation when the publish call times out but actually landed", async () => {
