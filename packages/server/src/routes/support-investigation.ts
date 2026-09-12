@@ -17,13 +17,14 @@ import {
 } from "@lantern/adapters";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
 import type { LanternLogger } from "@lantern/observability";
-import { operatorFrom } from "../http.js";
+import { operatorFrom, requireTrustedOrigin } from "../http.js";
 
 export type SupportInvestigationRouterDependencies = {
   store: SupportInvestigationStore;
   environment: NodeJS.ProcessEnv;
   chatwootAllowedHosts: readonly string[];
   chatwootTimeoutMs: number;
+  trustedOrigins: readonly string[];
   logger: LanternLogger;
   now?: () => Date;
 };
@@ -45,6 +46,12 @@ export function createSupportInvestigationRouter(
     response.setHeader("Cache-Control", "no-store");
     next();
   });
+  // These GET handlers call an upstream provider and append durable
+  // evidence/receipts/company events, so they are not "safe" methods in the
+  // CSRF sense: an authenticated operator's session cookie is still sent on
+  // a cross-site top-level navigation GET. Require a trusted origin even
+  // for GET here, unlike the app-wide requireTrustedOrigin default.
+  router.use(requireTrustedOrigin(dependencies.trustedOrigins, []));
 
   router.get<{
     applicationId: string;

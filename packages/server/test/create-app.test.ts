@@ -227,9 +227,11 @@ describe("createApp", () => {
     });
 
     const externalConversationId = "555";
-    const response = await request(app).get(
-      `/api/applications/${applicationId}/support-investigation/connections/b2222222-2222-4222-8222-222222222222/endpoints/c3333333-3333-4333-8333-333333333333/conversations/${externalConversationId}`,
-    );
+    const response = await request(app)
+      .get(
+        `/api/applications/${applicationId}/support-investigation/connections/b2222222-2222-4222-8222-222222222222/endpoints/c3333333-3333-4333-8333-333333333333/conversations/${externalConversationId}`,
+      )
+      .set("Origin", trustedOrigin);
     expect(response.status).toBe(500);
     const event = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
     expect(event.path).toBe(

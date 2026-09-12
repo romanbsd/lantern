@@ -59,13 +59,20 @@ export function corsForTrustedOrigins(
 
 export function requireTrustedOrigin(
   trustedOrigins: readonly string[],
+  // Callers whose GET/HEAD routes still perform durable writes (e.g. the
+  // support-investigation reads, which append evidence/receipts and call an
+  // upstream provider) must pass an empty exemption list: an authenticated
+  // browser's SameSite=Lax session cookie is still sent on a cross-site
+  // top-level navigation GET, so "safe method" is not a reliable proxy for
+  // "no state change" for those routes.
+  exemptMethods: readonly string[] = ["GET", "HEAD", "OPTIONS"],
 ): RequestHandler {
   const trusted = new Set(trustedOrigins);
   return (request, response, next) => {
-    // Read-only requests are exempt: they carry no state change, CORS still
-    // blocks the response from untrusted origins, and every /api route
-    // additionally requires an authenticated operator session.
-    if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return next();
+    // Exempt methods carry no state change for ordinary routes, so CORS
+    // (blocking the response from untrusted origins) and the operator
+    // session requirement are sufficient there.
+    if (exemptMethods.includes(request.method)) return next();
     const origin = request.header("origin");
     if (!origin || !trusted.has(origin)) {
       response.status(403).json({ error: "untrusted_origin" });

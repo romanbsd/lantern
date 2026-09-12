@@ -399,6 +399,13 @@ if (!databaseUrl) {
       SELECT evidence_id FROM support_investigation_message_state
        WHERE application_id = ${sporeId} AND provider_message_id = ${providerMessageId}`;
     expect(state[0]?.evidence_id).toBe(current.citedEvidenceId);
+    // The stale read's own (never-persisted) snapshot text must never leak
+    // into the response: the citation and the response body must describe
+    // the same (current) evidence, not the discarded stale observation.
+    expect(stale.citedEvidenceId).toBe(current.citedEvidenceId);
+    expect(stale.excerpt).toBe(current.excerpt);
+    expect(stale.excerpt).not.toBe("stale [redacted-email]");
+    expect(stale.providerUpdatedAt).toBe(current.providerUpdatedAt);
   });
 
   it("breaks an equal-timestamp conflict deterministically on content digest", async () => {
@@ -434,8 +441,13 @@ if (!databaseUrl) {
     expect(first.current).toBe(true);
     if (second.current) {
       expect(second.citedEvidenceId).not.toBe(first.citedEvidenceId);
+      expect(second.excerpt).toBe("beta [redacted-email]");
     } else {
       expect(second.citedEvidenceId).toBe(first.citedEvidenceId);
+      // The losing side of the tie-break must describe the evidence it
+      // actually cites (the winner's), not its own discarded observation.
+      expect(second.excerpt).toBe(first.excerpt);
+      expect(second.excerpt).not.toBe("beta [redacted-email]");
     }
     const state = await sql`
       SELECT evidence_id FROM support_investigation_message_state

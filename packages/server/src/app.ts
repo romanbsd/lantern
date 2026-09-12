@@ -520,6 +520,7 @@ export function createApp(options: {
       environment: process.env,
       chatwootAllowedHosts,
       chatwootTimeoutMs,
+      trustedOrigins: options.trustedOrigins,
       logger: logger.child({ component: "support-investigation" }),
     }),
   );
