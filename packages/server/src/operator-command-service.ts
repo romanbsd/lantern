@@ -219,6 +219,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   knownCapabilities,
   marketingRolePackRegistry,
+  mastodonRenderedStatusLength,
   schemaHash,
 } from "@lantern/agent-runtime";
 import {
@@ -231,6 +232,7 @@ import {
   evaluateReleaseCampaignReadiness,
   evaluateSocialPublishFrequency,
   finalizeLifecycleDryRunDecision,
+  socialConstraintPack,
   socialScheduleBeforeDeliverableDue,
   socialScheduleOutsideCampaignWindow,
   validateScheduleInput,
@@ -2405,6 +2407,27 @@ export class OperatorCommandService {
       }
     }
 
+    // revision.copy alone was checked against the constraint pack's
+    // maxPostLength at package-approval time (see validateSocialExportPackage
+    // in social-exports.ts), but the status actually sent to Mastodon also
+    // appends the destination URL (see mastodonRenderedStatusLength), which
+    // counts as a fixed weight toward the limit regardless of its real
+    // length. Without this, a copy near the limit with a destination attached
+    // could be proposed and approved and only fail permanently once
+    // execute() re-checks the exact rendered text.
+    const constraintPack = socialConstraintPack(
+      revision.constraintPack.key,
+      revision.constraintPack.revision,
+    );
+    if (
+      constraintPack &&
+      mastodonRenderedStatusLength(revision) > constraintPack.maxPostLength
+    ) {
+      throw new IntegrationConnectionStateError(
+        `Rendered status exceeds ${String(constraintPack.maxPostLength)} characters`,
+      );
+    }
+
     // ponytail: propose-side check is a fail-fast approximation keyed off
     // ExternalAction.createdAt/scheduledAt (the domain model has no
     // completedAt). The adapter's execute() re-checks against evidence
@@ -2560,6 +2583,18 @@ export class OperatorCommandService {
         // blocking until it actually resolves (succeeds/fails/is rejected
         // or cancelled).
         timestamps.push(now);
+      } else if (
+        reservation.status === "succeeded" &&
+        reservation.completedAt
+      ) {
+        // A succeeded publish reserves its actual completion instant, not the
+        // moment it was proposed: an unscheduled proposal can sit in
+        // pending_approval/approved for an arbitrary time before executing
+        // (approval queues, scheduler delays), so createdAt could be far
+        // enough in the past to look clear of minGapMs/windowMs while the
+        // real publish only just landed, letting a new proposal silently
+        // violate the frequency policy it's meant to enforce.
+        timestamps.push(reservation.completedAt);
       } else {
         timestamps.push(reservation.createdAt);
       }

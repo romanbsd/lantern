@@ -155,7 +155,9 @@ function service(
   options: {
     application?: OperatorApplication | null;
     connection?: IntegrationConnection | null;
-    existingActions?: readonly ExternalAction[];
+    existingActions?: readonly (ExternalAction & {
+      completedAt?: string | null;
+    })[];
     revision?: typeof revision;
     campaignSnapshot?: typeof defaultCampaignSnapshot;
   } = {},
@@ -194,6 +196,7 @@ function service(
         request: action.request,
         createdAt: action.createdAt,
         status: action.status,
+        completedAt: action.completedAt ?? null,
       })),
     ),
     withAccountReservationLock: vi.fn(
@@ -375,6 +378,38 @@ describe("Social publication propose command", () => {
     ).rejects.toThrow(
       "Requested schedule does not match the package's approved schedule",
     );
+    expect(test.propose).not.toHaveBeenCalled();
+  });
+
+  it("refuses a proposal whose rendered status (copy plus destination URL) exceeds the constraint pack's limit", async () => {
+    // 490 chars of copy alone is within mastodon_post's 500-char limit, but
+    // the destination URL adds a fixed 23-character weight plus a blank-line
+    // separator when rendered — enough to push the actual status Mastodon
+    // would receive past the limit, which package validation (checking only
+    // raw copy length) never catches.
+    const almostMaxCopy = "x".repeat(490);
+    const overLongRevision = {
+      ...revision,
+      copy: almostMaxCopy,
+      destination: {
+        url: "https://example.com/x",
+        canonicalUrl: "https://example.com/x",
+        utm: { source: "mastodon", medium: "social", campaign: "launch" },
+      },
+    };
+    const test = service({ revision: overLongRevision });
+    await expect(
+      test.commands.proposeSocialPublication(
+        applicationId,
+        {
+          connectionId,
+          packageId,
+          revision: 1,
+          requestId: "over-length-rendered-status-request",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(/Rendered status exceeds/);
     expect(test.propose).not.toHaveBeenCalled();
   });
 
@@ -705,6 +740,61 @@ describe("Social publication propose command", () => {
           packageId,
           revision: 1,
           requestId: "rate-limited-request",
+        },
+        "operator",
+      ),
+    ).rejects.toThrow(/frequency policy/i);
+    expect(test.propose).not.toHaveBeenCalled();
+  });
+
+  it("anchors a succeeded publish's frequency slot to its actual completion time, not its stale proposal time", async () => {
+    // The proposal sat in pending_approval/approved for a long time before it
+    // actually executed and published: createdAt is well outside minGapMs,
+    // but the real publish (completedAt) only just happened. A check that
+    // used createdAt here would wrongly consider the account clear.
+    const proposedLongAgo = new Date(
+      Date.now() - 2 * 60 * 60 * 1_000,
+    ).toISOString();
+    const justPublished = new Date(Date.now() - 60_000).toISOString();
+    const succeededAction = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      type: "external_action",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: proposedLongAgo,
+      createdBy: { kind: "human", id: "operator" },
+      traceId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      runId: null,
+      capability: mastodonPublicationCapability,
+      riskClass: 2,
+      status: "succeeded" as const,
+      request: {
+        connectionId,
+        accountIdentity,
+        packageId,
+        revision,
+        revisionSha256: revision.sha256,
+        scheduledAt: null,
+      },
+      requestSha256: "b".repeat(64),
+      idempotencyKey: `social-publication:${connectionId}:completed-late`,
+      approvalId: null,
+      providerReference: "mastodon.social:status-1",
+      completedAt: justPublished,
+    } satisfies ExternalAction & { completedAt: string };
+    const test = service({ existingActions: [succeededAction] });
+    await expect(
+      test.commands.proposeSocialPublication(
+        applicationId,
+        {
+          connectionId,
+          packageId,
+          revision: 1,
+          requestId: "rate-limited-by-completion-time-request",
         },
         "operator",
       ),

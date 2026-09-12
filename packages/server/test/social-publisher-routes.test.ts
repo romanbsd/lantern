@@ -188,6 +188,7 @@ function harness(existing: readonly ExternalAction[] = []) {
         request: action.request,
         createdAt: action.createdAt,
         status: action.status,
+        completedAt: null,
       })),
     ),
     withAccountReservationLock: vi.fn(

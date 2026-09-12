@@ -118,6 +118,22 @@ function mastodonWeightedStatusLength(text: string): number {
   );
 }
 
+// Exposed so proposal-time callers (see proposeSocialPublication in
+// operator-command-service.ts) can reject an over-length package before
+// approval, using the same rendered-length accounting execute() enforces
+// below — package validation upstream (social-exports.ts) only checks
+// revision.copy's raw length and has no notion of the destination URL's
+// fixed weight, so a copy near the limit with a destination attached can
+// otherwise be proposed and approved and only fail permanently at execution.
+export function mastodonRenderedStatusLength(
+  revision: Pick<
+    ReturnType<typeof SocialPublicationActionRequestSchema.parse>["revision"],
+    "copy" | "destination"
+  >,
+): number {
+  return mastodonWeightedStatusLength(statusTextFor(revision));
+}
+
 // Mastodon HTML-escapes status content on the way back (e.g. `&` -> `&amp;`),
 // so an ambiguous-outcome comparison against the original plaintext must
 // decode entities or every status containing `&`, `<`, `>`, `"`, or `'` is
