@@ -323,6 +323,7 @@ import {
   type LifecycleDeliveryAudienceState,
   type LifecycleDeliveryConnectionState,
   type LifecycleMeasurementJourneyState,
+  type LifecycleMeasurementSourceState,
 } from "@lantern/core";
 import {
   contentEvidenceCitations,
@@ -4063,7 +4064,11 @@ export class OperatorCommandService {
    * Commits one measurement plan revision before any result exists. The plan is
    * the falsifiable prediction a later result is graded against, so it is
    * recorded on its own: a result can never carry the plan that judges it, and
-   * a plan recorded after its own exposure window opened is refused at ingest.
+   * a plan declared after its own exposure window opened is refused here rather
+   * than committed as a prediction nobody could have made. The store applies
+   * the same clock-skew rule the evaluator applies to the persisted
+   * declaration, so a revision this command accepts is one a later readout can
+   * still grade.
    */
   async recordLifecycleMeasurementPlan(
     rawApplicationId: string,
@@ -4233,19 +4238,15 @@ export class OperatorCommandService {
             // decision over it is Lantern's own derivation from the records the
             // snapshot cites. Provenance therefore names those observations as
             // the evidence this record was derived from — one entry per cited
-            // record that resolved, carrying the provider digest that record
-            // attested — rather than claiming an upstream observation by the
-            // connection, which is neither what this record is nor what it was
-            // written from. A citation that did not resolve contributes no
-            // entry: its refusal is recorded in the decision's issues instead.
-            provenance: state.resolvedSources.flatMap((source) =>
-              source.providerProvenance.map((entry) => ({
-                kind: "evidence" as const,
-                source: source.id,
-                observedAt: entry.observedAt,
-                contentSha256: entry.contentSha256,
-                revision: String(planRevision.revision),
-              })),
+            // record that resolved, carrying the digest of the record itself,
+            // which is what rehydrating the edge returns — rather than claiming
+            // an upstream observation by the connection, which is neither what
+            // this record is nor what it was written from. A citation that did
+            // not resolve contributes no entry: its refusal is recorded in the
+            // decision's issues instead.
+            provenance: lifecycleMeasurementEvidenceProvenance(
+              state.resolvedSources,
+              planRevision.revision,
             ),
             source: LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
             observedAt: request.snapshot.observedAt,
@@ -6321,6 +6322,28 @@ function journeyMeasurementState(
     attributionWindowHours: revision.journey.measurement.attributionWindowHours,
     selectionPolicySha256: revision.selectionPolicySha256,
   };
+}
+
+/**
+ * The provenance of a measurement evidence record derived from the citations it
+ * graded: one `evidence` edge per cited record that resolved, named by the
+ * record's own id and carrying that record's own digest. A citation repeated
+ * across the snapshot is one source, not two, and the nested provider
+ * observations the record attests stay inside it — an edge names the record
+ * rehydrating it returns.
+ */
+function lifecycleMeasurementEvidenceProvenance(
+  resolvedSources: readonly LifecycleMeasurementSourceState[],
+  planRevision: number,
+) {
+  const byId = new Map(resolvedSources.map((source) => [source.id, source]));
+  return [...byId.values()].map((source) => ({
+    kind: "evidence" as const,
+    source: source.id,
+    observedAt: source.observedAt,
+    contentSha256: source.contentSha256,
+    revision: String(planRevision),
+  }));
 }
 
 /**

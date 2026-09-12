@@ -202,6 +202,13 @@ describe("lifecycle measurement plan", () => {
       providerResult({ calculationVersion: "555.123.4567" }),
       providerResult({ calculationVersion: "123.45.6789" }),
       providerResult({ calculationVersion: "v123.45.6789" }),
+      // Four-digit groups: a number the caller wrote with separators is refused
+      // by the digits it carries, not by the specific grouping it chose.
+      providerResult({ calculationVersion: "1234.567.8901" }),
+      providerResult({ calculationVersion: "1234.5678.9012" }),
+      // A ten-digit run in a suffix is a build stamp only when it is a date; the
+      // same digits written as a dialable number stay refused.
+      providerResult({ calculationVersion: "1.2.3+5551234567" }),
       providerResult({
         significance: {
           method: "user:123",
@@ -223,6 +230,42 @@ describe("lifecycle measurement plan", () => {
         LifecycleMeasurementSnapshotSchema.safeParse(snapshot({ result }))
           .success,
       ).toBe(false);
+    }
+  });
+
+  it("rejects a relative effect below the floor two non-negative arms imply", () => {
+    // A treatment arm cannot measure below zero, so a change against the
+    // holdout baseline cannot fall past -100%: a larger decrease is not a ratio
+    // of the two arms the same result reports.
+    for (const relativeEffectPercent of [-100.01, -120]) {
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(
+          snapshot({
+            result: providerResult({
+              effect: {
+                absoluteEffect: -0.01,
+                relativeEffectPercent,
+                confidenceInterval: { lower: -0.02, upper: -0.005 },
+              },
+            }),
+          }),
+        ).success,
+      ).toBe(false);
+    }
+    for (const relativeEffectPercent of [-100, -9.09, 0, 681.82, null]) {
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(
+          snapshot({
+            result: providerResult({
+              effect: {
+                absoluteEffect: 0.02,
+                relativeEffectPercent,
+                confidenceInterval: { lower: 0.005, upper: 0.035 },
+              },
+            }),
+          }),
+        ).success,
+      ).toBe(true);
     }
   });
 
@@ -565,6 +608,9 @@ describe("lifecycle measurement plan", () => {
       // A build stamp is part of a version, so its digits are not a phone
       // number merely because the whole literal carries ten of them.
       "1.2.3+20260912",
+      // The longer stamp a build system writes: a date and a counter.
+      "1.2.3+2026091201",
+      "2024.09.12.1",
     ]) {
       expect(
         LifecycleMeasurementSnapshotSchema.safeParse(

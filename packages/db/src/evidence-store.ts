@@ -242,6 +242,14 @@ export async function readEvidenceInTransaction(
   return rows[0] ? mapEvidence(rows[0]) : null;
 }
 
+/**
+ * Records one immutable evidence record inside the caller's transaction: the
+ * insert, the release-object lock it may queue behind, and the
+ * `evidence.recorded` event are one atomic write, so the handle has to be a
+ * transaction in flight. Several callers hold a transaction they type as `Sql`
+ * — those stores predate the `TransactionSql` distinction — so the parameter
+ * stays a union; every caller in this package supplies a transaction.
+ */
 export async function recordEvidenceInTransaction(
   transaction: Sql | TransactionSql,
   raw: Evidence,

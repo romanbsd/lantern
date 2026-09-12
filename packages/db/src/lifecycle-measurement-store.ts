@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Evidence, IntegrationConnection } from "@lantern/company-model";
 import {
+  LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS,
   LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION,
   LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION,
   LifecycleMeasurementDecisionSchema,
@@ -77,6 +78,19 @@ export class LifecycleMeasurementPlanVersionError extends Error {
  */
 export class LifecycleMeasurementSnapshotVersionError extends Error {
   override readonly name = "LifecycleMeasurementSnapshotVersionError";
+}
+
+/**
+ * A plan whose own exposure window had already opened when it was declared. The
+ * plan is the prediction a result is graded against, so a post-hoc plan is
+ * refused at the mutation boundary rather than persisted as a committed
+ * revision: it can never produce a verdict, and durably recording it as a
+ * precommitted prediction would misrepresent what was known when. A replay of a
+ * revision admitted before its window opened is resolved before this check, so
+ * re-recording a legitimate plan stays stable.
+ */
+export class LifecycleMeasurementPlanPostHocError extends Error {
+  override readonly name = "LifecycleMeasurementPlanPostHocError";
 }
 
 export type LifecycleMeasurementPlanRevision = {
@@ -531,6 +545,23 @@ async function findSnapshotByProviderWithSql(
 }
 
 /**
+ * The database's own instant inside a transaction. It is the declaration
+ * instant the row about to be written inherits from `created_at`, so a plan
+ * graded later against its persisted declaration is graded against the same
+ * clock this check reads.
+ */
+async function transactionNow(sql: TransactionSql): Promise<number> {
+  const rows = await sql<{ now: Date }[]>`SELECT now() AS now`;
+  const row = rows[0];
+  if (!row) {
+    throw new LifecycleMeasurementPlanConflictError(
+      "The database clock could not be read",
+    );
+  }
+  return row.now.getTime();
+}
+
+/**
  * Commits one plan revision. The revision is the prediction a later result is
  * graded against, so it is recorded on its own before any result exists; a
  * result can never carry the plan that judges it.
@@ -542,21 +573,10 @@ export async function recordPlanRevisionWithSql(
   const plan = LifecycleMeasurementPlanDraftSchema.parse(input.plan);
   await lockLifecycleMeasurementPlan(sql, input.applicationId, plan.planKey);
 
-  // A plan is only meaningful against a connection this application can see.
-  const connection = await readConnectionForShareWithSql(
-    sql,
-    input.applicationId,
-    plan.connectionId,
-  );
-  if (!connection) {
-    throw new IntegrationConnectionNotFoundError(
-      `Integration connection ${plan.connectionId} was not found for application ${input.applicationId}`,
-    );
-  }
-
-  // A request key names one payload. This is checked before the natural key, so
-  // a key whose first use replayed an already-committed revision is spent on
-  // that payload and cannot later carry a different one.
+  // A request key names one payload. Resolved before anything the payload
+  // asserts about current state, so a key that is already spent answers with
+  // what it admitted — or refuses the new content as the conflict it is — even
+  // if the connection it named has since been disabled or removed.
   const recorded = await readMeasurementRequest(
     sql,
     input.applicationId,
@@ -574,6 +594,18 @@ export async function recordPlanRevisionWithSql(
       recorded.targetId,
     );
     if (target) return { revision: target, replayed: true };
+  }
+
+  // A plan is only meaningful against a connection this application can see.
+  const connection = await readConnectionForShareWithSql(
+    sql,
+    input.applicationId,
+    plan.connectionId,
+  );
+  if (!connection) {
+    throw new IntegrationConnectionNotFoundError(
+      `Integration connection ${plan.connectionId} was not found for application ${input.applicationId}`,
+    );
   }
 
   const existingByRevision = await loadPlanRevisionWithSql(
@@ -595,6 +627,23 @@ export async function recordPlanRevisionWithSql(
       requestSha256: input.planSha256,
     });
     return { revision: existingByRevision, replayed: true };
+  }
+
+  // A prediction exists before the experiment it predicts. A plan declared
+  // after its own exposure window opened is post-hoc and can never produce a
+  // verdict, so it is refused here rather than committed as a revision someone
+  // could later read as a precommitted prediction. Both replay paths above have
+  // already resolved, so re-recording a plan whose window has since opened
+  // stays stable.
+  const declaredAtMs = await transactionNow(sql);
+  if (
+    declaredAtMs >
+    Date.parse(plan.firstExposureWindowStart) +
+      LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS
+  ) {
+    throw new LifecycleMeasurementPlanPostHocError(
+      `Lifecycle measurement plan ${plan.planKey} revision ${String(plan.revision)} was declared after its exposure window opened`,
+    );
   }
 
   // Revisions of one key are ordered: a revision recorded after a newer one
@@ -781,6 +830,7 @@ export async function admitEvaluatedMeasurementWithSql(
       id: source.id,
       source: source.source,
       observedAt: source.observedAt,
+      contentSha256: source.contentSha256,
       providerProvenance,
     });
   }
