@@ -43,6 +43,8 @@ import {
   PostgresReleaseArtifactStore,
   PostgresReleaseTrainStore,
   PostgresSocialExportStore,
+  PostgresSocialPublisherReservationStore,
+  type SocialPublisherReservationStore,
   PostgresEveRunBindingStore,
   PostgresEvidenceStore,
   PostgresRunStore,
@@ -127,6 +129,7 @@ import {
   createCampaignSocialExportsRouter,
   createSocialExportPackagesRouter,
 } from "./routes/social-exports.js";
+import { createSocialPublisherRouter } from "./routes/social-publisher.js";
 import { createMemoryRouter } from "./routes/memory.js";
 import { createBilledToolsRouter } from "./routes/billed-tools.js";
 import { createUnifapiRouter } from "./routes/unifapi.js";
@@ -176,6 +179,7 @@ export function createApp(options: {
   releaseArtifactStore?: ReleaseArtifactStore;
   releaseTrainStore?: ReleaseTrainStore;
   socialExportStore?: SocialExportStore;
+  socialPublisherReservationStore?: SocialPublisherReservationStore;
   trustedOrigins: readonly string[];
   eveFleetStore?: EveFleetStore;
   eveFleetReconcilePaths?: EveFleetReconcilePaths;
@@ -258,6 +262,9 @@ export function createApp(options: {
   const socialExportStore =
     options.socialExportStore ??
     new PostgresSocialExportStore(options.database.sql);
+  const socialPublisherReservationStore =
+    options.socialPublisherReservationStore ??
+    new PostgresSocialPublisherReservationStore(options.database.sql);
   const openSoulTaskService =
     options.openSoulTaskService ??
     (options.runControl
@@ -354,6 +361,7 @@ export function createApp(options: {
     lifecycleDeliveryStore,
     releaseTrainStore,
     evidence,
+    socialPublisherReservationStore,
   );
   if (options.payloadCommandSecrets?.length) {
     app.use(
@@ -553,6 +561,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/external-actions",
     createExternalActionsRouter(externalActionStore, commands),
+  );
+  app.use(
+    "/api/applications/:applicationId/social-publications",
+    createSocialPublisherRouter(externalActionStore, commands),
   );
   if (options.runControl) {
     app.use(

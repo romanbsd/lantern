@@ -1,6 +1,7 @@
 export * from "./deterministic-id.js";
 export * from "./aso-connect-inspection.js";
 export * from "./aso-connect-publication-actions.js";
+export * from "./social-publisher-actions.js";
 export * from "./agent-result-processor.js";
 export * from "./coordinator.js";
 export * from "./customer-voice-collection.js";

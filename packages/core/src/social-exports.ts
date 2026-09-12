@@ -168,6 +168,48 @@ const PACK_DEFINITIONS = [
     notes: "Post placement packaging with an explicit destination field.",
   },
   {
+    key: "mastodon_post",
+    revision: 1,
+    platform: "mastodon",
+    placement: "status",
+    maxPostLength: 500,
+    maxAltTextLength: 1_500,
+    maxThreadItems: 0,
+    maxMediaItems: 4,
+    maxHashtags: 10,
+    maxUrls: 3,
+    mediaKindRules: [
+      {
+        kind: "image",
+        mimeTypes: ["image/jpeg", "image/png", "image/webp"],
+        requiresDimensions: true,
+        requiresDuration: false,
+        minWidth: 320,
+        minHeight: 320,
+      },
+      {
+        kind: "video",
+        mimeTypes: ["video/mp4"],
+        requiresDimensions: true,
+        requiresDuration: true,
+        minWidth: 320,
+        minHeight: 320,
+      },
+    ],
+    altTextRequired: true,
+    altTextKinds: ["image"],
+    destinationRequired: false,
+    accountRefRequired: true,
+    linkPlacement: "copy",
+    checklist: [
+      { key: "copy_within_limit", label: "Copy is within the server limit" },
+      { key: "brand_voice_reviewed", label: "Brand voice reviewed" },
+    ],
+    effectiveFrom: "2026-01-01T00:00:00.000Z",
+    notes:
+      "Single-status packaging. Official publication does not yet support threads or media.",
+  },
+  {
     key: "x_post",
     revision: 1,
     platform: "x",
@@ -354,6 +396,33 @@ export function resolveSocialDestination(
 /** Unicode code-point length, not UTF-16 storage length. */
 export function socialCodePointLength(value: string): number {
   return Array.from(value).length;
+}
+
+/**
+ * Shared by package-creation validation and publish-time proposal checks so
+ * a schedule can never reach the provider outside the campaign window it was
+ * approved against, regardless of which entry point supplied it.
+ */
+export function socialScheduleOutsideCampaignWindow(
+  scheduledAt: string,
+  campaign: { startsAt: string | null; endsAt: string | null },
+): boolean {
+  const scheduled = Date.parse(scheduledAt);
+  return (
+    (campaign.startsAt !== null && scheduled < Date.parse(campaign.startsAt)) ||
+    (campaign.endsAt !== null && scheduled > Date.parse(campaign.endsAt))
+  );
+}
+
+/** See socialScheduleOutsideCampaignWindow. */
+export function socialScheduleBeforeDeliverableDue(
+  scheduledAt: string,
+  deliverable: { dueAt: string | null },
+): boolean {
+  return (
+    deliverable.dueAt !== null &&
+    Date.parse(scheduledAt) < Date.parse(deliverable.dueAt)
+  );
 }
 
 const HashtagPattern = /(?:^|[^\p{L}\p{N}_])#([\p{L}\p{N}_]+)/gu;
@@ -740,15 +809,13 @@ export function validateSocialExportPackage(
       );
     }
   } else {
-    if (constraintPack.linkPlacement === "copy") {
-      issues.push(
-        issue(
-          "destination_not_allowed",
-          ["destination"],
-          `${constraintPack.key}@${String(constraintPack.revision)} places links in the copy, not a destination field`,
-        ),
-      );
-    }
+    // linkPlacement only changes how a publisher renders a present
+    // destination — "field" hands the platform a structured link
+    // attachment, "copy" (e.g. Mastodon, which has no such field) embeds
+    // the canonical UTM URL into the post body itself (see statusTextFor
+    // in social-publisher-actions.ts). Neither placement makes a
+    // destination invalid; rejecting it here would make canonical/UTM
+    // attribution unreachable for every "copy"-placement platform.
     issues.push(...destinationIssues(input.destination, ["destination"]));
     for (const [fieldName, value] of [
       ["source", input.destination.utm.source],
@@ -852,11 +919,8 @@ export function validateSocialExportPackage(
   }
 
   if (input.scheduledAt !== null) {
-    const scheduled = Date.parse(input.scheduledAt);
-    const { startsAt, endsAt } = context.campaign;
     if (
-      (startsAt !== null && scheduled < Date.parse(startsAt)) ||
-      (endsAt !== null && scheduled > Date.parse(endsAt))
+      socialScheduleOutsideCampaignWindow(input.scheduledAt, context.campaign)
     ) {
       issues.push(
         issue(
@@ -867,8 +931,7 @@ export function validateSocialExportPackage(
       );
     }
     if (
-      context.deliverable.dueAt !== null &&
-      scheduled < Date.parse(context.deliverable.dueAt)
+      socialScheduleBeforeDeliverableDue(input.scheduledAt, context.deliverable)
     ) {
       issues.push(
         issue(
