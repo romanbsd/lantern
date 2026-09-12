@@ -41,6 +41,7 @@ const endpoint: ResolvedInvestigationEndpoint = {
 
 const externalConversationId = "555";
 const externalMessageId = "90210";
+const idempotencyKey = "test-idempotency-key-1";
 
 class FakeStore implements SupportInvestigationStore {
   endpoint: ResolvedInvestigationEndpoint | null = endpoint;
@@ -49,6 +50,8 @@ class FakeStore implements SupportInvestigationStore {
     if (appId !== applicationId) return null;
     return id === this.endpoint?.id ? this.endpoint : null;
   });
+  findConversationReceipt = vi.fn(async () => null);
+  findMessageReceipt = vi.fn(async () => null);
   recordConversationRead = vi.fn(
     async (input: ConversationInvestigationInput) => {
       if (this.stateFail)
@@ -174,7 +177,8 @@ describe("support investigation routes", () => {
         .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
-        .set("Origin", trustedOrigin);
+        .set("Origin", trustedOrigin)
+        .set("Idempotency-Key", idempotencyKey);
       expect(response.status).toBe(200);
       expect(response.header["cache-control"]).toBe("no-store");
       expect(response.body.conversation).toMatchObject({
@@ -183,6 +187,48 @@ describe("support investigation routes", () => {
         embeddedMessageCount: 2,
       });
       expect(store.recordConversationRead).toHaveBeenCalledTimes(1);
+    } finally {
+      restoreFetch();
+    }
+  });
+
+  it("replays a completed conversation read before contacting the provider", async () => {
+    const store = new FakeStore();
+    store.findConversationReceipt.mockResolvedValue({
+      provider: "chatwoot",
+      endpointId,
+      providerConversationId: "stored-conversation-reference",
+      status: "resolved",
+      priority: null,
+      labels: [],
+      createdAt: "2026-09-11T00:00:00.000Z",
+      updatedAt: "2026-09-11T01:00:00.000Z",
+      embeddedMessageCount: 1,
+      citedEvidenceId: "55555555-5555-4555-8555-555555555555",
+    });
+    const providerFetch = vi.fn(async () => {
+      throw new Error("provider must not be called for a completed replay");
+    }) as unknown as typeof fetch;
+    const { app, restoreFetch } = appWith(store, providerFetch);
+    try {
+      const response = await request(app)
+        .post(
+          `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
+        )
+        .set("Origin", trustedOrigin)
+        .set("Idempotency-Key", idempotencyKey);
+      expect(response.status).toBe(200);
+      expect(response.body.conversation).toMatchObject({
+        status: "resolved",
+        citedEvidenceId: "55555555-5555-4555-8555-555555555555",
+      });
+      expect(store.findConversationReceipt).toHaveBeenCalledWith(
+        endpoint,
+        externalConversationId,
+        idempotencyKey,
+      );
+      expect(providerFetch).not.toHaveBeenCalled();
+      expect(store.recordConversationRead).not.toHaveBeenCalled();
     } finally {
       restoreFetch();
     }
@@ -211,13 +257,62 @@ describe("support investigation routes", () => {
         .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}/messages/${externalMessageId}`,
         )
-        .set("Origin", trustedOrigin);
+        .set("Origin", trustedOrigin)
+        .set("Idempotency-Key", idempotencyKey);
       expect(response.status).toBe(200);
       expect(response.body.message).toMatchObject({
         direction: "incoming",
         current: true,
       });
       expect(store.recordMessageRead).toHaveBeenCalledTimes(1);
+    } finally {
+      restoreFetch();
+    }
+  });
+
+  it("replays a completed message read before contacting the provider", async () => {
+    const store = new FakeStore();
+    store.findMessageReceipt.mockResolvedValue({
+      provider: "chatwoot",
+      endpointId,
+      providerConversationId: "stored-conversation-reference",
+      providerMessageId: "stored-message-reference",
+      direction: "incoming",
+      isPrivate: false,
+      occurredAt: "2026-09-11T00:00:00.000Z",
+      providerUpdatedAt: "2026-09-11T01:00:00.000Z",
+      contentState: "redacted",
+      excerpt: "stored [redacted-email]",
+      redactions: { email: 1 },
+      attachmentCount: 0,
+      attachmentBytes: 0,
+      citedEvidenceId: "44444444-4444-4444-8444-444444444444",
+      current: true,
+    });
+    const providerFetch = vi.fn(async () => {
+      throw new Error("provider must not be called for a completed replay");
+    }) as unknown as typeof fetch;
+    const { app, restoreFetch } = appWith(store, providerFetch);
+    try {
+      const response = await request(app)
+        .post(
+          `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}/messages/${externalMessageId}`,
+        )
+        .set("Origin", trustedOrigin)
+        .set("Idempotency-Key", idempotencyKey);
+      expect(response.status).toBe(200);
+      expect(response.body.message).toMatchObject({
+        excerpt: "stored [redacted-email]",
+        current: true,
+      });
+      expect(store.findMessageReceipt).toHaveBeenCalledWith(
+        endpoint,
+        externalConversationId,
+        externalMessageId,
+        idempotencyKey,
+      );
+      expect(providerFetch).not.toHaveBeenCalled();
+      expect(store.recordMessageRead).not.toHaveBeenCalled();
     } finally {
       restoreFetch();
     }
@@ -232,7 +327,8 @@ describe("support investigation routes", () => {
         .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
-        .set("Origin", trustedOrigin);
+        .set("Origin", trustedOrigin)
+        .set("Idempotency-Key", idempotencyKey);
       expect(response.status).toBe(404);
       expect(response.body).toMatchObject({
         error: "SupportInvestigationEndpointNotFoundError",
@@ -250,7 +346,8 @@ describe("support investigation routes", () => {
         .post(
           `/api/applications/${applicationId}/support-investigation/connections/${otherConnectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
-        .set("Origin", trustedOrigin);
+        .set("Origin", trustedOrigin)
+        .set("Idempotency-Key", idempotencyKey);
       expect(response.status).toBe(404);
     } finally {
       restoreFetch();
@@ -276,7 +373,8 @@ describe("support investigation routes", () => {
         .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
-        .set("Origin", trustedOrigin);
+        .set("Origin", trustedOrigin)
+        .set("Idempotency-Key", idempotencyKey);
       expect(response.status).toBe(409);
       expect(response.body).toMatchObject({
         error: "SupportInvestigationEndpointStateError",
@@ -297,7 +395,8 @@ describe("support investigation routes", () => {
         .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
-        .set("Origin", trustedOrigin);
+        .set("Origin", trustedOrigin)
+        .set("Idempotency-Key", idempotencyKey);
       expect(response.status).toBe(429);
     } finally {
       restoreFetch();
@@ -322,7 +421,8 @@ describe("support investigation routes", () => {
         .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
-        .set("Origin", trustedOrigin);
+        .set("Origin", trustedOrigin)
+        .set("Idempotency-Key", idempotencyKey);
       expect(response.status).toBe(502);
       expect(store.recordConversationRead).not.toHaveBeenCalled();
     } finally {
@@ -338,9 +438,28 @@ describe("support investigation routes", () => {
         .post(
           `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
         )
-        .set("Origin", trustedOrigin);
+        .set("Origin", trustedOrigin)
+        .set("Idempotency-Key", idempotencyKey);
       expect(response.status).toBe(502);
       expect(response.body).toMatchObject({ error: "SupportProviderError" });
+    } finally {
+      restoreFetch();
+    }
+  });
+
+  it("requires an idempotency key before resolving or contacting the provider", async () => {
+    const store = new FakeStore();
+    const providerFetch = vi.fn(fetchReturning({}));
+    const { app, restoreFetch } = appWith(store, providerFetch);
+    try {
+      const response = await request(app)
+        .post(
+          `/api/applications/${applicationId}/support-investigation/connections/${connectionId}/endpoints/${endpointId}/conversations/${externalConversationId}`,
+        )
+        .set("Origin", trustedOrigin);
+      expect(response.status).toBe(400);
+      expect(store.resolveEndpoint).not.toHaveBeenCalled();
+      expect(providerFetch).not.toHaveBeenCalled();
     } finally {
       restoreFetch();
     }

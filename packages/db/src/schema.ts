@@ -2681,6 +2681,11 @@ export const supportInvestigationReceipts = pgTable(
       withTimezone: true,
     }).notNull(),
     expiredAt: timestamp("expired_at", { withTimezone: true }),
+    // Cleared with the rest of the sensitive receipt linkage at expiry so a
+    // completed logical read can be retried only while its evidence remains
+    // eligible for canonical hydration.
+    idempotencyKey: text("idempotency_key"),
+    requestSha256: text("request_sha256"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -2718,6 +2723,24 @@ export const supportInvestigationReceipts = pgTable(
       table.endpointId,
       table.requestedAt,
       table.id,
+    ),
+    unique("support_investigation_receipts_idempotency_unique").on(
+      table.applicationId,
+      table.endpointId,
+      table.investigationKind,
+      table.idempotencyKey,
+    ),
+    check(
+      "support_investigation_receipts_idempotency_key_check",
+      sql`${table.idempotencyKey} IS NULL OR ${table.idempotencyKey} ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{15,199}$'`,
+    ),
+    check(
+      "support_investigation_receipts_request_sha256_check",
+      sql`${table.requestSha256} IS NULL OR ${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "support_investigation_receipts_idempotency_pair_check",
+      sql`(${table.idempotencyKey} IS NULL) = (${table.requestSha256} IS NULL)`,
     ),
   ],
 );

@@ -3,6 +3,7 @@ import { Router } from "express";
 import {
   ApplicationIdSchema,
   ExternalChatwootIdSchema,
+  IdempotencyKeySchema,
   IntegrationConnectionEndpointIdSchema,
   IntegrationConnectionIdSchema,
 } from "@lantern/contracts";
@@ -76,6 +77,9 @@ export function createSupportInvestigationRouter(
       const externalConversationId = ExternalChatwootIdSchema.parse(
         request.params.externalConversationId,
       );
+      const idempotencyKey = IdempotencyKeySchema.parse(
+        request.header("idempotency-key"),
+      );
       const traceId = randomUUID();
       const requestedAt = now().toISOString();
 
@@ -85,6 +89,20 @@ export function createSupportInvestigationRouter(
         connectionId,
         endpointId,
       );
+
+      // Checked before contacting Chatwoot: a retry of a request that
+      // already completed must neither re-call the upstream API nor append
+      // a duplicate evidence/receipt row.
+      const replay = await dependencies.store.findConversationReceipt(
+        endpoint,
+        externalConversationId,
+        idempotencyKey,
+      );
+      if (replay) {
+        response.json({ conversation: replay });
+        return;
+      }
+
       const provider = createChatwootProvider(dependencies, endpoint);
       const snapshot = await provider.getConversation(externalConversationId);
 
@@ -93,6 +111,8 @@ export function createSupportInvestigationRouter(
         actorId: operatorFrom(response).id,
         traceId,
         requestedAt,
+        idempotencyKey,
+        externalConversationId,
         snapshot: {
           providerConversationId: snapshot.providerConversationId,
           status: snapshot.status,
@@ -132,6 +152,9 @@ export function createSupportInvestigationRouter(
       const externalMessageId = ExternalChatwootIdSchema.parse(
         request.params.externalMessageId,
       );
+      const idempotencyKey = IdempotencyKeySchema.parse(
+        request.header("idempotency-key"),
+      );
       const traceId = randomUUID();
       const requestedAt = now().toISOString();
 
@@ -141,6 +164,19 @@ export function createSupportInvestigationRouter(
         connectionId,
         endpointId,
       );
+
+      // See the equivalent pre-check on the conversation route above.
+      const replay = await dependencies.store.findMessageReceipt(
+        endpoint,
+        externalConversationId,
+        externalMessageId,
+        idempotencyKey,
+      );
+      if (replay) {
+        response.json({ message: replay });
+        return;
+      }
+
       const provider = createChatwootProvider(dependencies, endpoint);
       const snapshot = await provider.getMessage(
         externalConversationId,
@@ -152,6 +188,9 @@ export function createSupportInvestigationRouter(
         actorId: operatorFrom(response).id,
         traceId,
         requestedAt,
+        idempotencyKey,
+        externalConversationId,
+        externalMessageId,
         snapshot: {
           providerConversationId: snapshot.providerConversationId,
           providerMessageId: snapshot.providerMessageId,

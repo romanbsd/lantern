@@ -216,6 +216,8 @@ describe("createApp", () => {
       recordMessageRead: async () => {
         throw new Error("unreachable");
       },
+      findConversationReceipt: async () => null,
+      findMessageReceipt: async () => null,
       purgeExpiredReceipts: async () => 0,
     };
     const app = createApp({
@@ -231,11 +233,12 @@ describe("createApp", () => {
       .post(
         `/api/applications/${applicationId}/support-investigation/connections/b2222222-2222-4222-8222-222222222222/endpoints/c3333333-3333-4333-8333-333333333333/conversations/${externalConversationId}`,
       )
-      .set("Origin", trustedOrigin);
+      .set("Origin", trustedOrigin)
+      .set("Idempotency-Key", "test-idempotency-key-1");
     expect(response.status).toBe(500);
     const event = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
     expect(event.path).toBe(
-      "/connections/:connectionId/endpoints/:endpointId/conversations/:externalConversationId",
+      `/api/applications/${applicationId}/support-investigation/connections/:connectionId/endpoints/:endpointId/conversations/:externalConversationId`,
     );
     expect(JSON.stringify(event)).not.toContain(externalConversationId);
   });
