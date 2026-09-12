@@ -488,13 +488,18 @@ async function readBoundedBody(
 }
 
 // System error codes that only ever occur before any request bytes are sent:
-// the TCP handshake was refused/unreachable, or the TLS handshake failed
-// certificate validation. Anything else (ECONNRESET, ETIMEDOUT, EPIPE, ...)
-// can occur after the request was already in flight, so it stays ambiguous.
+// the TCP handshake was refused/unreachable, the TLS handshake failed
+// certificate validation, or pinnedLookup's own connect-time DNS-rebind check
+// refused/failed to resolve the host (EUNSAFEHOST/ENOTFOUND above — these are
+// raised before Node ever opens a socket). Anything else (ECONNRESET,
+// ETIMEDOUT, EPIPE, ...) can occur after the request was already in flight,
+// so it stays ambiguous.
 const PRE_CONNECT_ERROR_CODES = new Set([
   "ECONNREFUSED",
   "ENETUNREACH",
   "EHOSTUNREACH",
+  "EUNSAFEHOST",
+  "ENOTFOUND",
   "CERT_HAS_EXPIRED",
   "DEPTH_ZERO_SELF_SIGNED_CERT",
   "SELF_SIGNED_CERT_IN_CHAIN",
