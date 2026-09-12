@@ -11,6 +11,7 @@ import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
   LifecycleMeasurementPlanNotFoundError,
+  LifecycleMeasurementRequestConflictError,
   LifecycleMeasurementSnapshotConflictError,
   PostgresApplicationStore,
   PostgresEvidenceStore,
@@ -197,7 +198,7 @@ if (!databaseUrl) {
     return {
       idempotencyKey: options.key ?? `lifecycle-holdout-${randomUUID()}`,
       snapshot: snapshot(plan, applicationId, {
-        sourceEvidenceIds: [sourceEvidence(applicationId)],
+        sourceEvidenceIds: [sourceEvidence(applicationId, plan.planKey)],
         ...(options.snapshotPatches ?? {}),
       }),
     };
@@ -237,16 +238,41 @@ if (!databaseUrl) {
   }
 
   /**
-   * A resolvable, non-derived source record per application, attesting the
-   * provider export digest this application's snapshots declare: a citation
-   * that does not rehydrate, or does not attest the result, is inconclusive.
+   * Plan keys that reach result admission. Each one gets a connection whose
+   * provider is `providerFor(planKey)`, so it needs its own cited record: the
+   * digest has to be attested by a provider observation from the connection
+   * that owns the plan.
+   */
+  const sourcePlanKeys = [
+    "onboarding-holdout",
+    "replay-plan",
+    "contradiction-plan",
+    "immutable-result-plan",
+    "concurrent-plan",
+    "racing-win-plan",
+    "racing-contradiction-plan",
+    "supersession-plan",
+    "foreign-conn",
+    "foreign-evidence",
+    "post-hoc-plan",
+    "post-hoc-replay",
+    "recycled-key-plan",
+    "authored-source-plan",
+    "foreign-provider-source-plan",
+  ] as const;
+
+  /**
+   * A resolvable, non-derived source record per application and plan key,
+   * attesting the provider export digest this application's snapshots declare:
+   * a citation that does not rehydrate, does not attest the result, or was
+   * produced by another system is inconclusive.
    */
   const sourceEvidenceIds = new Map<string, string>();
   const sourceDigests = new Map<string, string>();
 
-  function sourceEvidence(applicationId: string): string {
-    const id = sourceEvidenceIds.get(applicationId);
-    if (!id) throw new Error("source evidence was not seeded");
+  function sourceEvidence(applicationId: string, planKey: string): string {
+    const id = sourceEvidenceIds.get(`${applicationId}:${planKey}`);
+    if (!id) throw new Error(`source evidence for ${planKey} was not seeded`);
     return id;
   }
 
@@ -287,6 +313,8 @@ if (!databaseUrl) {
     applicationId: string,
     source = "integration:statsig:provider_export",
     provenanceSha256: readonly string[] = [],
+    provenanceSource = "statsig:export",
+    provenanceKind: "upstream" | "tool" | "human" = "upstream",
   ): Promise<Evidence> {
     const id = randomUUID();
     const content = { kind: "lifecycle-measurement-test", id };
@@ -302,8 +330,8 @@ if (!databaseUrl) {
       causationId: null,
       correlationId: null,
       provenance: provenanceSha256.map((digest) => ({
-        kind: "upstream" as const,
-        source: "statsig:export",
+        kind: provenanceKind,
+        source: provenanceSource,
         observedAt: new Date().toISOString(),
         contentSha256: digest,
         revision: null,
@@ -367,14 +395,19 @@ if (!databaseUrl) {
     for (const id of Object.values(applications)) {
       const digest = randomBytes(32).toString("hex");
       sourceDigests.set(id, digest);
-      sourceEvidenceIds.set(
-        id,
-        (
-          await recordEvidence(id, "integration:statsig:provider_export", [
-            digest,
-          ])
-        ).id,
-      );
+      for (const planKey of sourcePlanKeys) {
+        sourceEvidenceIds.set(
+          `${id}:${planKey}`,
+          (
+            await recordEvidence(
+              id,
+              "integration:statsig:provider_export",
+              [digest],
+              providerFor(planKey),
+            )
+          ).id,
+        );
+      }
     }
     connections = new PostgresIntegrationConnectionStore(sql);
     commands = new OperatorCommandService(
@@ -557,6 +590,120 @@ if (!databaseUrl) {
       ),
     ).rejects.toBeInstanceOf(EvidenceIdempotencyConflictError);
     expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
+  });
+
+  it("refuses a request key recycled after it replayed another key's result", async () => {
+    const applicationId = applications.main;
+    const planKey = "recycled-key-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+
+    const request = ingestRequest(applicationId, plan);
+    const first = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      request,
+      operator.id,
+    );
+    expect(first.decision.decision).toBe("candidate_win");
+
+    // The identical payload admitted under a second key is answered by the
+    // provider snapshot, so that key must still be spent on this payload.
+    const recycledKey = `lifecycle-holdout-recycled-${randomUUID()}`;
+    const replayed = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      { ...request, idempotencyKey: recycledKey },
+      operator.id,
+    );
+    expect(replayed.evidenceId).toBe(first.evidenceId);
+
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        {
+          ...request,
+          idempotencyKey: recycledKey,
+          snapshot: {
+            ...request.snapshot,
+            observedAt: new Date(Date.now() - HOUR_MS).toISOString(),
+          },
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementRequestConflictError);
+    expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
+  });
+
+  it("refuses a citation that no provider observation can vouch for", async () => {
+    const applicationId = applications.main;
+    const digest = sourceDigest(applicationId);
+
+    const authoredPlanKey = "authored-source-plan";
+    const authoredConnectionId = await createConnection(
+      applicationId,
+      authoredPlanKey,
+    );
+    await seedJourneyRevision(applicationId, authoredConnectionId);
+    const authoredPlan = await seedPlanRevision(
+      applicationId,
+      authoredConnectionId,
+      { planKey: authoredPlanKey },
+    );
+    // An operator-authored record: the generic write path is the only way to
+    // produce `human` provenance, and it can never attest a provider payload.
+    const authored = await recordEvidence(
+      applicationId,
+      "integration:statsig:provider_export",
+      [digest],
+      providerFor(authoredPlanKey),
+      "human",
+    );
+    const authoredResult = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, authoredPlan, {
+        snapshotPatches: { sourceEvidenceIds: [authored.id] },
+      }),
+      operator.id,
+    );
+    expect(authoredResult.decision.decision).toBe("inconclusive");
+    expect(authoredResult.decision.admissible).toBe(false);
+    expect(authoredResult.decision.issues.map((entry) => entry.code)).toContain(
+      "source.attestation_missing",
+    );
+
+    const foreignPlanKey = "foreign-provider-source-plan";
+    const foreignConnectionId = await createConnection(
+      applicationId,
+      foreignPlanKey,
+    );
+    await seedJourneyRevision(applicationId, foreignConnectionId);
+    const foreignPlan = await seedPlanRevision(
+      applicationId,
+      foreignConnectionId,
+      { planKey: foreignPlanKey },
+    );
+    // A real provider observation, but from a system that is not the provider
+    // owning the plan's connection.
+    const otherProvider = await recordEvidence(
+      applicationId,
+      "integration:amplitude:provider_export",
+      [digest],
+      "amplitude",
+    );
+    const foreignResult = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, foreignPlan, {
+        snapshotPatches: { sourceEvidenceIds: [otherProvider.id] },
+      }),
+      operator.id,
+    );
+    expect(foreignResult.decision.decision).toBe("inconclusive");
+    expect(foreignResult.decision.admissible).toBe(false);
+    expect(foreignResult.decision.issues.map((entry) => entry.code)).toContain(
+      "source.attestation_not_provider",
+    );
   });
 
   it("records a contradictory second result as inconclusive and never a win", async () => {

@@ -9,7 +9,10 @@ import {
   type LifecycleMeasurementSnapshot,
   type LifecycleMeasurementSnapshotStatus,
 } from "@lantern/contracts";
-import type { LifecycleMeasurementSourceState } from "@lantern/core";
+import {
+  isProviderProvenanceKind,
+  type LifecycleMeasurementSourceState,
+} from "@lantern/core";
 import type { Sql } from "postgres";
 import { canonicalSha256 } from "./canonical-json.js";
 import {
@@ -32,6 +35,15 @@ export class LifecycleMeasurementPlanConflictError extends Error {
 
 export class LifecycleMeasurementSnapshotConflictError extends Error {
   override readonly name = "LifecycleMeasurementSnapshotConflictError";
+}
+
+/**
+ * One request key was used for two different payloads. Idempotency keys are
+ * minted once per logical operation, so a key that names new content is a
+ * caller bug and is refused rather than silently writing a second result.
+ */
+export class LifecycleMeasurementRequestConflictError extends Error {
+  override readonly name = "LifecycleMeasurementRequestConflictError";
 }
 
 /**
@@ -129,6 +141,12 @@ export type LifecycleMeasurementAdmissionState = {
 
 export interface AdmitEvaluatedLifecycleMeasurementInput {
   applicationId: string;
+  /**
+   * Idempotency key of the logical ingest, already namespaced by the caller.
+   * Bound to the payload it first admitted so the same key cannot later carry
+   * a different snapshot.
+   */
+  requestId: string;
   snapshot: LifecycleMeasurementSnapshot;
   /**
    * Produces the decision and its evidence from state read under the lock. Runs
@@ -284,6 +302,67 @@ async function lockLifecycleMeasurementPlan(
   `;
 }
 
+type MeasurementRequestRow = {
+  target_id: string;
+  request_sha256: string;
+};
+
+/** The payload a request key already named, read through a caller's transaction. */
+async function readMeasurementRequest(
+  sql: Sql,
+  applicationId: string,
+  requestId: string,
+): Promise<{ targetId: string; requestSha256: string } | null> {
+  const rows = await sql<MeasurementRequestRow[]>`
+    SELECT target_id, request_sha256
+      FROM lifecycle_measurement_requests
+     WHERE application_id = ${applicationId}
+       AND request_id = ${requestId}
+  `;
+  const row = rows[0];
+  return row
+    ? { targetId: row.target_id, requestSha256: row.request_sha256 }
+    : null;
+}
+
+/**
+ * Binds a request key to the payload it admitted, refusing a key that already
+ * named different content. Called for every accepted request, including one
+ * answered by replay, so the key is spent on exactly one payload.
+ */
+async function bindMeasurementRequest(
+  sql: Sql,
+  input: {
+    applicationId: string;
+    requestId: string;
+    targetId: string;
+    requestSha256: string;
+  },
+): Promise<void> {
+  const claimed = await sql<Array<{ request_id: string }>>`
+    INSERT INTO lifecycle_measurement_requests (
+      application_id, request_id, target_id, request_sha256
+    ) VALUES (
+      ${input.applicationId}, ${input.requestId}, ${input.targetId},
+      ${input.requestSha256}
+    )
+    ON CONFLICT (application_id, request_id) DO NOTHING
+    RETURNING request_id
+  `;
+  if (claimed.length > 0) return;
+  // A concurrent writer bound this key first; it must name the same payload.
+  const existing = await readMeasurementRequest(
+    sql,
+    input.applicationId,
+    input.requestId,
+  );
+  if (existing?.requestSha256 !== input.requestSha256) {
+    throw new LifecycleMeasurementRequestConflictError(
+      `Measurement request ${input.requestId} was already used with different content`,
+    );
+  }
+}
+
 /** One committed plan revision, read through a caller's transaction. */
 export async function loadPlanRevisionWithSql(
   sql: Sql,
@@ -316,6 +395,36 @@ export async function latestPlanRevisionWithSql(
      LIMIT 1
   `;
   return rows[0] ? mapPlan(rows[0]) : null;
+}
+
+/** One plan revision by its own id, read through a caller's transaction. */
+async function loadPlanRevisionByIdWithSql(
+  sql: Sql,
+  applicationId: string,
+  id: string,
+): Promise<LifecycleMeasurementPlanRevision | null> {
+  const rows = await sql<PlanRow[]>`
+    SELECT ${sql.unsafe(PLAN_COLUMNS)}
+      FROM lifecycle_measurement_plans
+     WHERE application_id = ${applicationId}
+       AND id = ${id}
+  `;
+  return rows[0] ? mapPlan(rows[0]) : null;
+}
+
+/** One admitted snapshot by its own id, read through a caller's transaction. */
+async function loadSnapshotByIdWithSql(
+  sql: Sql,
+  applicationId: string,
+  id: string,
+): Promise<LifecycleMeasurementRecord | null> {
+  const rows = await sql<SnapshotRow[]>`
+    SELECT ${sql.unsafe(SNAPSHOT_COLUMNS)}
+      FROM lifecycle_measurement_snapshots
+     WHERE application_id = ${applicationId}
+       AND id = ${id}
+  `;
+  return rows[0] ? mapSnapshot(rows[0]) : null;
 }
 
 /** Admitted snapshots of one plan revision, read through a caller's transaction. */
@@ -385,6 +494,28 @@ export async function recordPlanRevisionWithSql(
     );
   }
 
+  // A request key names one payload. This is checked before the natural key, so
+  // a key whose first use replayed an already-committed revision is spent on
+  // that payload and cannot later carry a different one.
+  const recorded = await readMeasurementRequest(
+    sql,
+    input.applicationId,
+    input.requestId,
+  );
+  if (recorded) {
+    assertSameRequest(
+      recorded.requestSha256,
+      input.planSha256,
+      input.requestId,
+    );
+    const target = await loadPlanRevisionByIdWithSql(
+      sql,
+      input.applicationId,
+      recorded.targetId,
+    );
+    if (target) return { revision: target, replayed: true };
+  }
+
   const existingByRevision = await loadPlanRevisionWithSql(
     sql,
     input.applicationId,
@@ -392,21 +523,18 @@ export async function recordPlanRevisionWithSql(
     plan.revision,
   );
   if (existingByRevision) {
-    return resolveExistingPlanRevision(existingByRevision, input.planSha256);
-  }
-
-  const existingByRequestRows = await sql<PlanRow[]>`
-    SELECT ${sql.unsafe(PLAN_COLUMNS)}
-      FROM lifecycle_measurement_plans
-     WHERE application_id = ${input.applicationId}
-       AND request_id = ${input.requestId}
-  `;
-  const existingByRequest = existingByRequestRows[0];
-  if (existingByRequest) {
-    return resolveExistingPlanRevision(
-      mapPlan(existingByRequest),
+    assertSameRequest(
+      existingByRevision.planSha256,
       input.planSha256,
+      input.requestId,
     );
+    await bindMeasurementRequest(sql, {
+      applicationId: input.applicationId,
+      requestId: input.requestId,
+      targetId: existingByRevision.id,
+      requestSha256: input.planSha256,
+    });
+    return { revision: existingByRevision, replayed: true };
   }
 
   // Revisions of one key are ordered: a revision recorded after a newer one
@@ -442,19 +570,26 @@ export async function recordPlanRevisionWithSql(
       "Lifecycle measurement plan conflicted without a resolvable existing row",
     );
   }
+  await bindMeasurementRequest(sql, {
+    applicationId: input.applicationId,
+    requestId: input.requestId,
+    targetId: row.id,
+    requestSha256: input.planSha256,
+  });
   return { revision: mapPlan(row), replayed: false };
 }
 
-function resolveExistingPlanRevision(
-  existing: LifecycleMeasurementPlanRevision,
-  planSha256: string,
-): RecordLifecycleMeasurementPlanRevisionOutcome {
-  if (existing.planSha256 !== planSha256) {
-    throw new LifecycleMeasurementPlanConflictError(
-      "Lifecycle measurement plan revision already exists with different content",
+/** A request key already spent must name the same payload it first admitted. */
+function assertSameRequest(
+  existingSha256: string,
+  requestSha256: string,
+  requestId: string,
+): void {
+  if (existingSha256 !== requestSha256) {
+    throw new LifecycleMeasurementRequestConflictError(
+      `Measurement request ${requestId} was already used with different content`,
     );
   }
-  return { revision: existing, replayed: true };
 }
 
 /**
@@ -492,6 +627,25 @@ export async function admitEvaluatedMeasurementWithSql(
     );
   }
 
+  // A replay of an already-admitted request answers with what it admitted, and
+  // a key that names different content than it did before is refused. Resolved
+  // before the natural key, so a key whose first use was absorbed by another
+  // key's row is spent on that payload rather than free to carry a new one.
+  const recorded = await readMeasurementRequest(
+    sql,
+    input.applicationId,
+    input.requestId,
+  );
+  if (recorded) {
+    assertSameRequest(recorded.requestSha256, snapshotSha256, input.requestId);
+    const target = await loadSnapshotByIdWithSql(
+      sql,
+      input.applicationId,
+      recorded.targetId,
+    );
+    if (target) return resolveAdmittedSnapshot(target, snapshotSha256);
+  }
+
   // A provider result that is already admitted is the committed answer for its
   // revision. Resolve it before anything is written, so a repeat cannot append
   // a second evidence record for one provider snapshot.
@@ -503,6 +657,12 @@ export async function admitEvaluatedMeasurementWithSql(
     snapshot.providerSnapshotId,
   );
   if (alreadyAdmitted) {
+    await bindMeasurementRequest(sql, {
+      applicationId: input.applicationId,
+      requestId: input.requestId,
+      targetId: alreadyAdmitted.id,
+      requestSha256: snapshotSha256,
+    });
     return resolveAdmittedSnapshot(alreadyAdmitted, snapshotSha256);
   }
 
@@ -537,11 +697,19 @@ export async function admitEvaluatedMeasurementWithSql(
       sourceEvidenceId,
     );
     if (!source) continue;
+    // Only provider observations are projected: an operator-authored or
+    // Lantern-derived record must not be able to vouch for a provider payload.
+    const providerProvenance = source.provenance
+      .filter((entry) => isProviderProvenanceKind(entry.kind))
+      .map((entry) => ({
+        source: entry.source,
+        contentSha256: entry.contentSha256,
+      }));
     resolvedSources.push({
       id: source.id,
       source: source.source,
       observedAt: source.observedAt,
-      provenanceSha256: source.provenance.map((entry) => entry.contentSha256),
+      providerProvenance,
     });
   }
 
@@ -579,7 +747,15 @@ export async function admitEvaluatedMeasurementWithSql(
     RETURNING ${sql.unsafe(SNAPSHOT_COLUMNS)}
   `;
   const insertedRow = inserted[0];
-  if (insertedRow) return mapSnapshot(insertedRow);
+  if (insertedRow) {
+    await bindMeasurementRequest(sql, {
+      applicationId: input.applicationId,
+      requestId: input.requestId,
+      targetId: insertedRow.id,
+      requestSha256: snapshotSha256,
+    });
+    return mapSnapshot(insertedRow);
+  }
 
   // A concurrent writer won the insert. A row carrying this request's own
   // evidence id is this request's committed result, whatever state has moved
@@ -592,7 +768,15 @@ export async function admitEvaluatedMeasurementWithSql(
          AND evidence_id = ${evidence.id}
     `
   )[0];
-  if (existingByEvidence) return mapSnapshot(existingByEvidence);
+  if (existingByEvidence) {
+    await bindMeasurementRequest(sql, {
+      applicationId: input.applicationId,
+      requestId: input.requestId,
+      targetId: existingByEvidence.id,
+      requestSha256: snapshotSha256,
+    });
+    return mapSnapshot(existingByEvidence);
+  }
 
   const raced = await findSnapshotByProviderWithSql(
     sql,
@@ -606,6 +790,12 @@ export async function admitEvaluatedMeasurementWithSql(
       "Lifecycle measurement snapshot conflicted without a resolvable existing row",
     );
   }
+  await bindMeasurementRequest(sql, {
+    applicationId: input.applicationId,
+    requestId: input.requestId,
+    targetId: raced.id,
+    requestSha256: snapshotSha256,
+  });
   return resolveAdmittedSnapshot(raced, snapshotSha256);
 }
 

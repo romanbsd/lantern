@@ -4175,6 +4175,7 @@ export class OperatorCommandService {
     const store = this.lifecycleMeasurementStore();
     const stored = await store.admitEvaluatedMeasurement({
       applicationId,
+      requestId: evidenceId,
       snapshot: request.snapshot,
       evaluate: (state) => {
         const planRevision = state.planRevision;

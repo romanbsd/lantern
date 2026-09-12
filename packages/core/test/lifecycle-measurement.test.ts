@@ -190,6 +190,37 @@ describe("lifecycle holdout measurement evaluation", () => {
     }
   });
 
+  it("grades window agreement from the plan, not from provider timestamps", () => {
+    // A provider that stretches its exposure window by an hour cannot claim the
+    // plan horizon was reached: the span must equal the plan's declared hours.
+    const stretched = evaluate({
+      snapshot: {
+        exposureWindowEnd: "2026-09-08T01:00:00.000Z",
+        conversionWindowEnd: "2026-09-11T01:00:00.000Z",
+      },
+    });
+    expect(summarize(stretched.decision)).toEqual({
+      decision: "inconclusive",
+      admissible: false,
+      allowedUses: [],
+      issueCodes: ["window.exposure_mismatch"],
+    });
+
+    // A one-hour provider window cannot stand in for a 336-hour experiment: the
+    // elapsed interval is never read from the provider's own timestamps.
+    const shrunk = evaluate({
+      snapshot: {
+        exposureWindowEnd: "2026-08-25T01:00:00.000Z",
+        conversionWindowEnd: "2026-08-28T01:00:00.000Z",
+      },
+    });
+    expect(shrunk.decision.decision).not.toBe("candidate_win");
+    expect(shrunk.decision.admissible).toBe(false);
+    expect(summarize(shrunk.decision).issueCodes).toContain(
+      "window.exposure_mismatch",
+    );
+  });
+
   it("digests the plan revision and the snapshot canonically", () => {
     const { input } = evaluate();
     expect(lifecycleMeasurementPlanSha256(input.plan)).toMatch(

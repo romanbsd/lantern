@@ -356,8 +356,9 @@ export const LifecycleMeasurementSnapshotSchema = z
     providerSnapshotId: Sha256Schema,
     /**
      * Digest of the provider payload this result was calculated from. It is
-     * graded, not trusted: at least one cited source record must attest it in
-     * its own provenance, so a result cannot cite unrelated records.
+     * graded, not trusted: a cited source record must attest it as a provider
+     * observation made by the provider that owns the plan's connection, so a
+     * result cannot cite unrelated records or records Lantern authored.
      */
     sourceSha256: Sha256Schema,
     observedAt: IsoDateTimeSchema,
