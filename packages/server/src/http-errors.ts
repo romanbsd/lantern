@@ -59,6 +59,7 @@ import {
   SupportEventEndpointStateError,
   SupportInvestigationEndpointNotFoundError,
   SupportInvestigationEndpointStateError,
+  SupportInvestigationMalformedSnapshotError,
   LifecycleDeliveryRevisionConflictError,
   LifecycleDeliveryObservationConflictError,
 } from "@lantern/db";
@@ -270,6 +271,14 @@ export function classifyHttpError(
   if (error instanceof SupportProviderError) {
     return classifySupportProviderError(error);
   }
+  if (error instanceof SupportInvestigationMalformedSnapshotError) {
+    return {
+      status: 502,
+      eventType: "http.request.upstream_error",
+      logMessage: "Support provider snapshot could not be projected",
+      body: { error: error.name, message: error.message },
+    };
+  }
   return null;
 }
 
@@ -279,7 +288,12 @@ function classifySupportProviderError(
   const body = { error: error.name, message: error.message };
   switch (error.reasonCode) {
     case "not_found":
-      return knownError(error, 404, "http.request.not_found", "HTTP resource was not found");
+      return knownError(
+        error,
+        404,
+        "http.request.not_found",
+        "HTTP resource was not found",
+      );
     case "rate_limit":
       return {
         status: 429,

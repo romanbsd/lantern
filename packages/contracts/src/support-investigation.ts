@@ -19,10 +19,12 @@ export const supportInvestigationEvidenceSource =
 export const supportInvestigationReceiptRetentionDays = 90;
 
 // Chatwoot numeric identifiers as they appear in the REST API path segments.
+// Bounded to 15 digits so every id fits Number.MAX_SAFE_INTEGER (16 digits)
+// without precision loss when compared as a JS number.
 export const ExternalChatwootIdSchema = z
   .string()
   .trim()
-  .regex(/^[1-9][0-9]{0,17}$/);
+  .regex(/^[1-9][0-9]{0,14}$/);
 
 export const SupportInvestigationRequestSchema = z
   .object({
@@ -75,7 +77,11 @@ export const SupportInvestigationMessageViewSchema = z
     excerpt: z.string().max(supportEventTextByteLimit).nullable(),
     redactions: z.record(z.string(), z.number().int().nonnegative()),
     attachmentCount: z.number().int().min(0).max(100),
-    attachmentBytes: z.number().int().min(0).max(supportEventAttachmentByteLimit),
+    attachmentBytes: z
+      .number()
+      .int()
+      .min(0)
+      .max(supportEventAttachmentByteLimit),
     citedEvidenceId: z.uuid().nullable(),
     current: z.boolean(),
   })

@@ -99,6 +99,9 @@ export class SupportInvestigationEndpointNotFoundError extends Error {
 export class SupportInvestigationEndpointStateError extends Error {
   override readonly name = "SupportInvestigationEndpointStateError";
 }
+export class SupportInvestigationMalformedSnapshotError extends Error {
+  override readonly name = "SupportInvestigationMalformedSnapshotError";
+}
 
 export interface SupportInvestigationStore {
   resolveEndpoint(
@@ -209,6 +212,8 @@ async function requireAuthorizedEndpoint(
        AND endpoint.enabled
        AND connection.enabled
        AND connection.provider = endpoint.provider
+       AND connection.account_identity = ${endpoint.accountIdentity}
+       AND connection.secret_ref IS NOT DISTINCT FROM ${endpoint.secretRef}
        AND connection.capabilities @> ${transaction.json([
          chatwootConversationReadCapability,
        ])}
@@ -290,6 +295,12 @@ async function recordMessageReadInTransaction(
   const endpoint = input.endpoint;
   await requireAuthorizedEndpoint(transaction, endpoint);
   const snapshot = input.snapshot;
+  if (snapshot.providerUpdatedAt === null)
+    // Current-state ordering is monotonic on the provider's own updated
+    // timestamp; a snapshot missing it cannot be projected safely.
+    throw new SupportInvestigationMalformedSnapshotError(
+      "Support investigation message snapshot has no providerUpdatedAt",
+    );
 
   const content = SupportInvestigationEvidenceContentSchema.parse({
     kind: "support_investigation",
@@ -316,82 +327,106 @@ async function recordMessageReadInTransaction(
   });
   const contentSha256 = canonicalSha256(content);
 
-  const provenance: readonly Provenance[] = [
-    {
-      kind: "upstream",
-      source: "chatwoot_investigation_read",
-      observedAt: input.requestedAt,
-      contentSha256,
-      revision: `chatwoot-investigation-${String(endpoint.revision)}`,
-    },
-  ];
-  const evidence = parseCompanyDefinition<Evidence>("Evidence", {
-    id: randomUUID(),
-    type: "evidence",
-    schemaVersion: "1.0.0",
-    companyId: endpoint.companyId,
-    applicationId: endpoint.applicationId,
-    createdAt: input.requestedAt,
-    createdBy: { kind: "human", id: input.actorId },
-    traceId: input.traceId,
-    causationId: null,
-    correlationId: input.traceId,
-    provenance,
-    source: supportInvestigationEvidenceSource,
-    observedAt: snapshot.occurredAt ?? input.requestedAt,
-    content,
-    contentSha256,
-    confidence: 1,
-    sensitivity: "confidential",
-    artifactId: null,
-    expiresAt: retentionDeadline(input.requestedAt),
-  });
-  const stored = await recordEvidenceInTransaction(transaction, evidence);
-
-  // Serialize concurrent reads of the same provider message so the
-  // current-state upsert below observes a consistent prior row.
+  // Serialize concurrent reads of the same provider message, scoped by
+  // account, so the current-state comparison below observes a consistent
+  // prior row before deciding whether this read becomes current.
   await transaction`
     SELECT pg_advisory_xact_lock(
       hashtextextended(
-        ${`${endpoint.applicationId}:${endpoint.provider}:${snapshot.providerMessageId}`},
+        ${`${endpoint.applicationId}:${endpoint.provider}:${endpoint.externalAccountId}:${snapshot.providerMessageId}`},
         0
       )
     )
   `;
-  const upserted = await transaction<
-    Array<{ evidence_id: string; provider_updated_at: Date }>
-  >`
-    INSERT INTO support_investigation_message_state (
-      application_id, provider, provider_conversation_id, provider_message_id,
-      endpoint_id, provider_updated_at, content_sha256, evidence_id
-    ) VALUES (
-      ${endpoint.applicationId}, ${endpoint.provider},
-      ${snapshot.providerConversationId}, ${snapshot.providerMessageId},
-      ${endpoint.id}, ${snapshot.providerUpdatedAt}, ${contentSha256},
-      ${stored.id}
-    )
-    ON CONFLICT (application_id, provider, provider_message_id) DO UPDATE SET
-      endpoint_id = EXCLUDED.endpoint_id,
-      provider_updated_at = EXCLUDED.provider_updated_at,
-      content_sha256 = EXCLUDED.content_sha256,
-      evidence_id = EXCLUDED.evidence_id,
-      updated_at = clock_timestamp()
-    WHERE EXCLUDED.provider_updated_at > support_investigation_message_state.provider_updated_at
-       OR (EXCLUDED.provider_updated_at = support_investigation_message_state.provider_updated_at
-           AND EXCLUDED.content_sha256 > support_investigation_message_state.content_sha256)
-    RETURNING evidence_id, provider_updated_at
-  `;
-  const current =
-    upserted[0] ??
-    (
-      await transaction<Array<{ evidence_id: string }>>`
-        SELECT evidence_id FROM support_investigation_message_state
-         WHERE application_id = ${endpoint.applicationId}
-           AND provider = ${endpoint.provider}
-           AND provider_message_id = ${snapshot.providerMessageId}
-      `
-    )[0];
-  const isCurrent = current?.evidence_id === stored.id;
+  const existing = (
+    await transaction<
+      Array<{
+        evidence_id: string;
+        provider_updated_at: Date;
+        content_sha256: string;
+      }>
+    >`
+      SELECT evidence_id, provider_updated_at, content_sha256
+        FROM support_investigation_message_state
+       WHERE application_id = ${endpoint.applicationId}
+         AND provider = ${endpoint.provider}
+         AND external_account_id = ${endpoint.externalAccountId}
+         AND provider_message_id = ${snapshot.providerMessageId}
+    `
+  )[0];
+  const newTimestamp = new Date(snapshot.providerUpdatedAt).getTime();
+  const isCurrent = existing
+    ? newTimestamp > existing.provider_updated_at.getTime() ||
+      (newTimestamp === existing.provider_updated_at.getTime() &&
+        contentSha256 > existing.content_sha256)
+    : true;
+
+  // Only a read that becomes current is projected as evidence; a stale or
+  // duplicate read is recorded solely as an audit receipt citing whichever
+  // evidence is actually current, so immutable evidence is never polluted
+  // with observations that never became authoritative.
+  let citedEvidenceId: string;
+  if (isCurrent) {
+    const provenance: readonly Provenance[] = [
+      {
+        kind: "upstream",
+        source: "chatwoot_investigation_read",
+        observedAt: input.requestedAt,
+        contentSha256,
+        revision: `chatwoot-investigation-${String(endpoint.revision)}`,
+      },
+    ];
+    const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+      id: randomUUID(),
+      type: "evidence",
+      schemaVersion: "1.0.0",
+      companyId: endpoint.companyId,
+      applicationId: endpoint.applicationId,
+      createdAt: input.requestedAt,
+      createdBy: { kind: "human", id: input.actorId },
+      traceId: input.traceId,
+      causationId: null,
+      correlationId: input.traceId,
+      provenance,
+      source: supportInvestigationEvidenceSource,
+      observedAt: snapshot.occurredAt ?? input.requestedAt,
+      content,
+      contentSha256,
+      confidence: 1,
+      sensitivity: "confidential",
+      artifactId: null,
+      expiresAt: retentionDeadline(input.requestedAt),
+    });
+    const stored = await recordEvidenceInTransaction(transaction, evidence);
+    citedEvidenceId = stored.id;
+    await transaction`
+      INSERT INTO support_investigation_message_state (
+        application_id, provider, external_account_id,
+        provider_conversation_id, provider_message_id, endpoint_id,
+        provider_updated_at, content_sha256, evidence_id
+      ) VALUES (
+        ${endpoint.applicationId}, ${endpoint.provider},
+        ${endpoint.externalAccountId}, ${snapshot.providerConversationId},
+        ${snapshot.providerMessageId}, ${endpoint.id},
+        ${snapshot.providerUpdatedAt}, ${contentSha256}, ${stored.id}
+      )
+      ON CONFLICT (application_id, provider, external_account_id, provider_message_id)
+      DO UPDATE SET
+        endpoint_id = EXCLUDED.endpoint_id,
+        provider_updated_at = EXCLUDED.provider_updated_at,
+        content_sha256 = EXCLUDED.content_sha256,
+        evidence_id = EXCLUDED.evidence_id,
+        updated_at = clock_timestamp()
+    `;
+  } else {
+    // `existing` is guaranteed present here: isCurrent can only be false
+    // when a prior current revision was found above.
+    if (!existing)
+      throw new Error(
+        "Support investigation message read was stale with no prior state",
+      );
+    citedEvidenceId = existing.evidence_id;
+  }
 
   const receiptId = randomUUID();
   await transaction`
@@ -407,7 +442,7 @@ async function recordMessageReadInTransaction(
       ${endpoint.provider}, 'message', ${snapshot.providerConversationId},
       ${snapshot.providerMessageId}, ${input.actorId}, ${input.traceId},
       ${snapshot.occurredAt}, ${snapshot.providerUpdatedAt},
-      ${snapshot.contentState}, ${!isCurrent}, ${stored.id}, NULL,
+      ${snapshot.contentState}, ${!isCurrent}, ${citedEvidenceId}, NULL,
       ${input.requestedAt}, ${retentionDeadline(input.requestedAt)}
     )
   `;
@@ -426,7 +461,7 @@ async function recordMessageReadInTransaction(
       provider: endpoint.provider,
       providerConversationId: snapshot.providerConversationId,
       providerMessageId: snapshot.providerMessageId,
-      evidenceId: stored.id,
+      evidenceId: citedEvidenceId,
       current: isCurrent,
     },
     occurredAt: input.requestedAt,
@@ -446,7 +481,7 @@ async function recordMessageReadInTransaction(
     redactions: snapshot.redactions,
     attachmentCount: snapshot.attachmentCount,
     attachmentBytes: snapshot.attachmentBytes,
-    citedEvidenceId: stored.id,
+    citedEvidenceId,
     current: isCurrent,
   };
 }

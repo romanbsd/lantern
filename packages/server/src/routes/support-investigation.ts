@@ -199,6 +199,7 @@ function createChatwootProvider(
     token,
     dependencies.chatwootAllowedHosts,
     dependencies.chatwootTimeoutMs,
+    endpoint.externalEndpointId,
     fetch,
     dependencies.logger.child({ component: "chatwoot-support-investigation" }),
   );
