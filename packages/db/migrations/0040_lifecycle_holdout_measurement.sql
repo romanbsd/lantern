@@ -4,6 +4,10 @@
 -- calculation metadata, time bounds, source evidence ids, and digests cross
 -- this boundary: recipient identities, addresses, and device tokens never do.
 
+-- Plan and journey keys are the measurement contract's key shape, not only the
+-- base journey regex: a key also has to carry a letter and must not be an opaque
+-- hex token, so a row written directly in SQL can never carry a key the
+-- contract's readers refuse to map.
 CREATE TABLE lifecycle_measurement_plans (
   application_id uuid NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
   id uuid NOT NULL,
@@ -11,16 +15,26 @@ CREATE TABLE lifecycle_measurement_plans (
   plan_key text NOT NULL CHECK (
     length(plan_key) BETWEEN 2 AND 80
     AND plan_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+    AND plan_key ~ '[a-z]'
+    AND NOT (plan_key ~ '^[0-9a-f]{12,}$' AND plan_key ~ '[0-9]')
   ),
-  revision integer NOT NULL CHECK (revision > 0),
+  revision integer NOT NULL CHECK (revision BETWEEN 1 AND 1000000),
   journey_key text NOT NULL CHECK (
     length(journey_key) BETWEEN 2 AND 80
     AND journey_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+    AND journey_key ~ '[a-z]'
+    AND NOT (journey_key ~ '^[0-9a-f]{12,}$' AND journey_key ~ '[0-9]')
   ),
-  journey_revision integer NOT NULL CHECK (journey_revision > 0),
+  journey_revision integer NOT NULL
+    CHECK (journey_revision BETWEEN 1 AND 1000000),
   eligible_population_sha256 text NOT NULL
     CHECK (eligible_population_sha256 ~ '^[a-f0-9]{64}$'),
   plan jsonb NOT NULL,
+  -- The schema version the persisted plan was written under, so hydration can
+  -- refuse a plan whose parser no longer exists instead of misreading it.
+  plan_schema_version text NOT NULL CHECK (
+    plan_schema_version ~ '^[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}$'
+  ),
   request_id text NOT NULL CHECK (length(request_id) BETWEEN 16 AND 200),
   plan_sha256 text NOT NULL CHECK (plan_sha256 ~ '^[a-f0-9]{64}$'),
   created_by text NOT NULL,
@@ -44,13 +58,18 @@ CREATE TABLE lifecycle_measurement_snapshots (
   plan_key text NOT NULL CHECK (
     length(plan_key) BETWEEN 2 AND 80
     AND plan_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+    AND plan_key ~ '[a-z]'
+    AND NOT (plan_key ~ '^[0-9a-f]{12,}$' AND plan_key ~ '[0-9]')
   ),
-  plan_revision integer NOT NULL CHECK (plan_revision > 0),
+  plan_revision integer NOT NULL CHECK (plan_revision BETWEEN 1 AND 1000000),
   journey_key text NOT NULL CHECK (
     length(journey_key) BETWEEN 2 AND 80
     AND journey_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
+    AND journey_key ~ '[a-z]'
+    AND NOT (journey_key ~ '^[0-9a-f]{12,}$' AND journey_key ~ '[0-9]')
   ),
-  journey_revision integer NOT NULL CHECK (journey_revision > 0),
+  journey_revision integer NOT NULL
+    CHECK (journey_revision BETWEEN 1 AND 1000000),
   connection_id uuid NOT NULL,
   provider text NOT NULL CHECK (
     length(provider) BETWEEN 1 AND 120
@@ -67,6 +86,11 @@ CREATE TABLE lifecycle_measurement_snapshots (
   ),
   decision_detail jsonb NOT NULL,
   snapshot jsonb NOT NULL,
+  -- The schema version the persisted snapshot was written under; hydration
+  -- refuses a row this build cannot read the way it was written.
+  snapshot_schema_version text NOT NULL CHECK (
+    snapshot_schema_version ~ '^[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}$'
+  ),
   evidence_id uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (application_id, id),

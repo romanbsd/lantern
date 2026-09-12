@@ -3,6 +3,10 @@ import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  LIFECYCLE_MEASUREMENT_ADAPTER_REVISION,
+  LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION,
+  LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION,
+  lifecycleMeasurementAdapterRevision,
   lifecycleMeasurementCapability,
   lifecycleMeasurementScope,
 } from "@lantern/contracts";
@@ -11,8 +15,10 @@ import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
   LifecycleMeasurementPlanNotFoundError,
+  LifecycleMeasurementPlanVersionError,
   LifecycleMeasurementRequestConflictError,
   LifecycleMeasurementSnapshotConflictError,
+  LifecycleMeasurementSnapshotVersionError,
   PostgresApplicationStore,
   PostgresAuditStore,
   PostgresEvidenceStore,
@@ -28,6 +34,9 @@ import { OperatorCommandService } from "../src/operator-command-service.js";
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const HOUR_MS = 60 * 60 * 1_000;
 const MINUTE_MS = 60 * 1_000;
+/** The exposure and conversion windows the base fixture plan declares. */
+const PLAN_EXPOSURE_WINDOW_HOURS = 168;
+const PLAN_CONVERSION_WINDOW_HOURS = 72;
 
 if (!databaseUrl) {
   describe.skip("lifecycle measurement PostgreSQL integration", () => {
@@ -46,6 +55,17 @@ if (!databaseUrl) {
   let commands: OperatorCommandService;
   let connections: PostgresIntegrationConnectionStore;
   let evidence: PostgresEvidenceStore;
+
+  /**
+   * Every line the production recorder logs. The audit sink is best-effort, so
+   * the one thing this path writes to a log is a sink failure; capturing the
+   * destination rather than silencing it is what lets the privacy test assert
+   * that nothing recipient-shaped reaches a log either.
+   */
+  const capturedLogLines: string[] = [];
+  const captureLogLine = {
+    write: (line: string) => capturedLogLines.push(line),
+  };
 
   function journey(connectionId: string) {
     return {
@@ -91,8 +111,12 @@ if (!databaseUrl) {
       assignedUnit: "account",
       allocation: { treatmentPercent: 90, holdoutPercent: 10 },
       assignmentMethod: "deterministic_hash",
-      exposureWindowHours: 168,
-      conversionWindowHours: 72,
+      // The plan declares the instant its timeline opens before the result is
+      // seen; the snapshot that reads it takes its windows from the plan, so
+      // the two cannot disagree by a millisecond.
+      firstExposureWindowStart: planTimelineOrigin(),
+      exposureWindowHours: PLAN_EXPOSURE_WINDOW_HOURS,
+      conversionWindowHours: PLAN_CONVERSION_WINDOW_HOURS,
       primaryMetric: { metricKey: "activation_rate", direction: "increase" },
       guardrails: [],
       minimumSamplePerArm: 500,
@@ -104,32 +128,32 @@ if (!databaseUrl) {
       minimumConfidenceLevel: 0.95,
       // The horizon the fixtures observe: the 168h exposure window plus the
       // 72h conversion window, so their snapshot is a planned readout.
-      stopRule: { kind: "fixed_horizon", horizonHours: 240 },
+      stopRule: {
+        kind: "fixed_horizon",
+        horizonHours: PLAN_EXPOSURE_WINDOW_HOURS + PLAN_CONVERSION_WINDOW_HOURS,
+      },
       ...overrides,
     };
   }
 
   /**
-   * Windows anchored to the real clock: the evaluator fails closed on a
-   * provider timestamp beyond clock skew of the server, so a fixed calendar
-   * date would make these fixtures time bombs.
+   * The instant a plan's measurement timeline opens: the top of the current
+   * hour, set back by the whole period the plan measures, and by another day so
+   * its conversion window has closed before the readout is taken. The evaluator
+   * fails closed on a provider timestamp beyond clock skew of its own clock, so
+   * the fixtures anchor to the real clock rather than a calendar date; flooring
+   * to the hour also keeps a draft byte-identical across calls, so a retry under
+   * one request key replays instead of conflicting on changed content.
    */
-  function windowBoundaries(now = Date.now()) {
-    const observedAt = new Date(now);
-    const conversionWindowEnd = new Date(now - 24 * HOUR_MS);
-    const exposureWindowEnd = new Date(
-      conversionWindowEnd.getTime() - 72 * HOUR_MS,
-    );
-    const exposureWindowStart = new Date(
-      exposureWindowEnd.getTime() - 168 * HOUR_MS,
-    );
-    return {
-      exposureWindowStart: exposureWindowStart.toISOString(),
-      exposureWindowEnd: exposureWindowEnd.toISOString(),
-      conversionWindowEnd: conversionWindowEnd.toISOString(),
-      observedAt: observedAt.toISOString(),
-      computedAt: new Date(now - 6 * HOUR_MS).toISOString(),
-    };
+  function planTimelineOrigin(): string {
+    const closedHoursAgo = 24;
+    const opensAtMs =
+      Math.floor(Date.now() / HOUR_MS) * HOUR_MS -
+      (PLAN_EXPOSURE_WINDOW_HOURS +
+        PLAN_CONVERSION_WINDOW_HOURS +
+        closedHoursAgo) *
+        HOUR_MS;
+    return new Date(opensAtMs).toISOString();
   }
 
   /** One provider per plan key: a connection identity is unique per scope. */
@@ -162,15 +186,47 @@ if (!databaseUrl) {
     };
   }
 
+  /**
+   * The single period a fixture plan precommits, derived from the plan itself
+   * rather than from the clock at ingest time: a readout measures the timeline
+   * the plan declared, so a snapshot that recomputed the windows from its own
+   * clock could fall off the cadence between the two calls. Only the
+   * observation instant is the caller's clock — a readout is taken when it is
+   * taken.
+   */
+  function plannedWindows(plan: ReturnType<typeof planDraft>) {
+    const exposureWindowStart = new Date(
+      Date.parse(plan.firstExposureWindowStart),
+    );
+    const exposureWindowEnd = new Date(
+      exposureWindowStart.getTime() + plan.exposureWindowHours * HOUR_MS,
+    );
+    const conversionWindowEnd = new Date(
+      exposureWindowEnd.getTime() + plan.conversionWindowHours * HOUR_MS,
+    );
+    return {
+      exposureWindowStart: exposureWindowStart.toISOString(),
+      exposureWindowEnd: exposureWindowEnd.toISOString(),
+      conversionWindowEnd: conversionWindowEnd.toISOString(),
+      observedAt: new Date().toISOString(),
+      // A result computed before its own conversion window closed answers a
+      // different question, so the provider's timestamp is the close.
+      computedAt: conversionWindowEnd.toISOString(),
+    };
+  }
+
   function snapshot(
     plan: ReturnType<typeof planDraft>,
     applicationId: string,
     overrides: Record<string, unknown> = {},
   ) {
-    const { computedAt, ...windows } = windowBoundaries();
+    const { computedAt, ...windows } = plannedWindows(plan);
     const { result: resultOverrides, ...rest } = overrides;
     return {
       provider: providerFor(plan.planKey),
+      adapterRevision: lifecycleMeasurementAdapterRevision(
+        providerFor(plan.planKey),
+      ),
       providerSnapshotId: randomBytes(32).toString("hex"),
       sourceSha256: sourceDigest(applicationId),
       status: "complete",
@@ -256,12 +312,13 @@ if (!databaseUrl) {
     await sql`
       INSERT INTO lifecycle_measurement_plans (
         application_id, id, connection_id, plan_key, revision, journey_key,
-        journey_revision, eligible_population_sha256, plan, request_id,
-        plan_sha256, created_by, created_at
+        journey_revision, eligible_population_sha256, plan,
+        plan_schema_version, request_id, plan_sha256, created_by, created_at
       ) VALUES (
         ${applicationId}, ${randomUUID()}, ${connectionId}, ${plan.planKey},
         ${plan.revision}, ${plan.journeyKey}, ${plan.journeyRevision},
         ${plan.eligiblePopulationSha256}, ${sql.json(plan)},
+        ${LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION},
         ${`plan-revision-${plan.planKey}-${String(plan.revision)}-${randomUUID()}`},
         ${canonicalSha256(plan)}, ${operator.id},
         ${new Date(Date.now() - PLAN_DECLARED_AGO_MS).toISOString()}
@@ -299,6 +356,8 @@ if (!databaseUrl) {
     "reread-period-plan",
     "backwards-readout-plan",
     "privacy-plan",
+    "stale-plan-schema",
+    "stale-snapshot-schema",
   ] as const;
 
   /**
@@ -336,7 +395,9 @@ if (!databaseUrl) {
         secretRef: "STATSIG_CREDENTIAL",
         grantedScopes: [lifecycleMeasurementScope],
         accountIdentity: "acct-1",
-        manifestRevision: "statsig-holdout-1",
+        manifestRevision: lifecycleMeasurementAdapterRevision(
+          providerFor(planKey),
+        ),
       },
       operator.id,
     );
@@ -459,7 +520,11 @@ if (!databaseUrl) {
       // suite asserts, so it must be the row the production recorder writes.
       createAuditRecorder({
         audit: new PostgresAuditStore(sql),
-        logger: createLogger({ service: "lantern-test", level: "silent" }),
+        logger: createLogger({
+          service: "lantern-test",
+          level: "info",
+          destination: captureLogLine,
+        }),
         service: "lantern-server",
       }),
       undefined,
@@ -554,22 +619,33 @@ if (!databaseUrl) {
   const AGGREGATE_IDENTIFIER_SHAPES = [
     /^[0-9a-f]{64}$/i,
     /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i,
+    // A pinned adapter revision names a provider and its release
+    // (`statsig@2026.09.12`): provenance the contract itself mandates, and the
+    // only way a revision literal can carry an `@` without naming a mailbox.
+    new RegExp(
+      `^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*@${LIFECYCLE_MEASUREMENT_ADAPTER_REVISION.replace(/\./g, "\\.")}$`,
+    ),
   ];
 
   /**
    * Classifies a recorded string as recipient data, or `null` when it is not.
    * The classifier is deliberately narrow so it cannot fail on a legitimate
-   * aggregate: digests and UUIDs are excluded before anything else, and only
-   * strings that are unambiguously a mailbox, a dialable number, or a subject
-   * handle are reported. Known limitation: a dot-separated all-numeric string
-   * (`555.123.4567`) is shape-identical to a dotted version (`2026.09.12`), so
-   * period-separated runs are not treated as telephone numbers.
+   * aggregate: digests, UUIDs, pinned adapter revisions, and error stacks are
+   * excluded before anything else, and only strings that are unambiguously a
+   * mailbox, a dialable number, or a subject handle are reported. Known
+   * limitation: a dot-separated all-numeric string (`555.123.4567`) is
+   * shape-identical to a dotted version (`2026.09.12`), so period-separated runs
+   * are not treated as telephone numbers.
    */
   function recipientShape(value: string): string | null {
-    if (value.includes("@")) return "a mailbox";
     if (AGGREGATE_IDENTIFIER_SHAPES.some((shape) => shape.test(value))) {
       return null;
     }
+    // A stack names code locations, and this repository's own module paths
+    // carry `@` (scoped packages, pinned adapter revisions). The message the
+    // stack was raised with is a separate field and is still classified.
+    if (/\n\s+at /.test(value)) return null;
+    if (value.includes("@")) return "a mailbox";
     const digits = value.replace(/\D/g, "");
     if (digits.length >= 7 && /^[+(\d][\d\s()+-]*\d$/.test(value)) {
       return "a dialable number";
@@ -744,6 +820,41 @@ if (!databaseUrl) {
        WHERE evidence_id = ${result.evidenceId}
     `;
     expect(links[0]?.count).toBe("0");
+
+    // The audit sink is best-effort: a sink that is down is the one thing this
+    // path logs, and that line is where untrusted caller text would leak if the
+    // recorder logged its payload. Drive the failure and read what was written
+    // rather than assuming a silent logger hides it.
+    const failureLogs: string[] = [];
+    const failingRecorder = createAuditRecorder({
+      audit: {
+        record: async () => {
+          throw new Error("audit sink unavailable");
+        },
+      },
+      logger: createLogger({
+        service: "lantern-test",
+        level: "info",
+        destination: { write: (line: string) => failureLogs.push(line) },
+      }),
+      service: "lantern-server",
+    });
+    await failingRecorder({
+      eventType: "lifecycle.measurement_result_recorded",
+      message: "Lifecycle measurement result recorded",
+      applicationId,
+      metadata: { planKey, requestKeySha256: canonicalSha256(requestKey) },
+    });
+    expect(failureLogs).toHaveLength(1);
+    const failureLine = failureLogs[0] ?? "";
+    // The line names the event and the failed sink, and carries the key as the
+    // digest the audit row carries rather than the caller's raw text.
+    expect(failureLine).toContain("audit.write_failed");
+    expect(failureLine).toContain("lifecycle.measurement_result_recorded");
+    expect(failureLine).not.toContain(requestKey);
+    for (const line of [...capturedLogLines, ...failureLogs]) {
+      assertNoRecipientData(JSON.parse(line), "log line");
+    }
   });
 
   it("binds the snapshot provider column to the contract's provider key", async () => {
@@ -777,14 +888,15 @@ if (!databaseUrl) {
         application_id, id, plan_id, plan_key, plan_revision, journey_key,
         journey_revision, connection_id, provider, provider_snapshot_id,
         source_sha256, snapshot_sha256, observed_at, status, decision,
-        decision_detail, snapshot, evidence_id
+        decision_detail, snapshot, snapshot_schema_version, evidence_id
       ) VALUES (
         ${applicationId}, ${randomUUID()}, ${planId}, ${planKey},
         ${plan.revision}, ${plan.journeyKey}, ${plan.journeyRevision},
         ${connectionId}, ${provider}, ${randomBytes(32).toString("hex")},
         ${sourceDigest(applicationId)}, ${canonicalSha256({ provider })},
         ${new Date().toISOString()}, 'complete', 'inconclusive',
-        ${sql.json({})}, ${sql.json({})}, ${citation.id}
+        ${sql.json({})}, ${sql.json({})},
+        ${LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION}, ${citation.id}
       )
     `;
     await insertProvider("a");
@@ -1043,11 +1155,16 @@ if (!databaseUrl) {
     // plan's latency allowance spans more than one period, which is what lets a
     // second period be read at all: a period can only be observed once the one
     // before it has closed.
+    const base = Date.now();
     const plan = await seedPlanRevision(applicationId, connectionId, {
       planKey,
       exposureWindowHours: 24,
       conversionWindowHours: 24,
       dataLatencyAllowanceHours: 96,
+      // The timeline the looks are measured against, declared before either is
+      // read: the second look measures the period that opens one analysis
+      // interval after this instant, which is where the first one closes.
+      firstExposureWindowStart: new Date(base - 97 * HOUR_MS).toISOString(),
       // Two precommitted analyses, spaced one measured window apart, so the
       // second look measures the period that opens when the first one closes.
       // The plan commits to 90% across both looks, which is 95% for each.
@@ -1058,7 +1175,6 @@ if (!databaseUrl) {
         plannedLooks: 2,
       },
     });
-    const base = Date.now();
     // The first planned look measures the period that closed an hour before the
     // result is observed, and reports no effect yet, so the experiment stays
     // open.
@@ -1161,11 +1277,16 @@ if (!databaseUrl) {
       attributionWindowHours: 24,
     });
 
+    const base = Date.now();
     const plan = await seedPlanRevision(applicationId, connectionId, {
       planKey,
       exposureWindowHours: 24,
       conversionWindowHours: 24,
       dataLatencyAllowanceHours: 96,
+      // The timeline the looks are measured against, declared before either is
+      // read: the second look measures the period that opens one analysis
+      // interval after this instant, which is where the first one closes.
+      firstExposureWindowStart: new Date(base - 97 * HOUR_MS).toISOString(),
       // Two precommitted analyses, spaced one measured window apart, so the
       // second look measures the period that opens when the first one closes.
       // The plan commits to 90% across both looks, which is 95% for each.
@@ -1176,7 +1297,6 @@ if (!databaseUrl) {
         plannedLooks: 2,
       },
     });
-    const base = Date.now();
     const firstPeriod = periodWindows(base - 97 * HOUR_MS, base + MINUTE_MS);
     const first = await commands.ingestLifecycleMeasurementResult(
       applicationId,
@@ -1624,5 +1744,72 @@ if (!databaseUrl) {
     expect(result.decision.issues.map((entry) => entry.code)).toContain(
       "plan.not_precommitted",
     );
+  });
+
+  it("refuses a plan revision written under a schema version this build does not implement", async () => {
+    const applicationId = applications.main;
+    const planKey = "stale-plan-schema";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+
+    // Every field the plan's digest covers, and the version it was recorded
+    // under, are part of the revision. A build reading it back under a schema
+    // that would drop or reinterpret one of them grades a prediction nobody
+    // made, so the row is refused rather than reinterpreted.
+    await sql`
+      UPDATE lifecycle_measurement_plans
+         SET plan_schema_version = '1.0.0'
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        ingestRequest(applicationId, plan),
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementPlanVersionError);
+  });
+
+  it("refuses an admitted snapshot written under a schema version this build does not implement", async () => {
+    const applicationId = applications.main;
+    const planKey = "stale-snapshot-schema";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const request = ingestRequest(applicationId, plan);
+    const admitted = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      request,
+      operator.id,
+    );
+    expect(admitted.decision.decision).toBe("candidate_win");
+
+    await sql`
+      UPDATE lifecycle_measurement_snapshots
+         SET snapshot_schema_version = '1.0.0'
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+
+    // The same provider result re-offered under a fresh request key resolves
+    // against the row already admitted for its provider identity, so it reads
+    // the stored snapshot. A snapshot is immutable evidence: a row this build
+    // cannot read the way it was written is refused rather than re-graded under
+    // the current parser.
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        {
+          idempotencyKey: `lifecycle-holdout-${randomUUID()}`,
+          snapshot: request.snapshot,
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotVersionError);
   });
 }

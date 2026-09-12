@@ -1,6 +1,7 @@
 import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
+import { lifecycleMeasurementAdapterRevision } from "@lantern/contracts";
 import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
@@ -31,6 +32,9 @@ function plan() {
     assignedUnit: "account",
     allocation: { treatmentPercent: 90, holdoutPercent: 10 },
     assignmentMethod: "deterministic_hash",
+    // The plan declares when its timeline opens, and the snapshot below reads
+    // its windows from that instant.
+    firstExposureWindowStart: "2026-09-01T00:00:00.000Z",
     exposureWindowHours: 168,
     conversionWindowHours: 72,
     primaryMetric: { metricKey: "activation_rate", direction: "increase" },
@@ -47,6 +51,7 @@ function plan() {
 function snapshot() {
   return {
     provider: "statsig",
+    adapterRevision: lifecycleMeasurementAdapterRevision("statsig"),
     providerSnapshotId: "b".repeat(64),
     sourceSha256: "c".repeat(64),
     observedAt: "2026-09-12T00:00:00.000Z",
