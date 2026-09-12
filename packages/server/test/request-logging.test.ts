@@ -35,6 +35,38 @@ function appWithCapturedLogs() {
   return { app, lines };
 }
 
+function appRejectingBeforeRouting() {
+  const lines: string[] = [];
+  const destination = new Writable({
+    write(chunk: unknown, _encoding, callback) {
+      if (!Buffer.isBuffer(chunk) && typeof chunk !== "string") {
+        throw new Error("Unexpected logger output type");
+      }
+      lines.push(Buffer.isBuffer(chunk) ? chunk.toString() : chunk);
+      callback();
+    },
+  });
+  const logger = createLogger({
+    service: "lantern-server",
+    environment: "test",
+    level: "info",
+    destination,
+  });
+  const app = express();
+  app.set("trust proxy", 1);
+  app.use(requestLogging(logger));
+  // Simulates requireTrustedOrigin/requireOperator rejecting a request
+  // before it ever reaches a matched route, so request.route is undefined.
+  app.use((_request, response) => {
+    response.status(403).json({ error: "forbidden" });
+  });
+  app.get(
+    "/api/applications/:applicationId/support-investigation/connections/:connectionId/endpoints/:endpointId/conversations/:externalConversationId",
+    (_request, response) => response.json({ ok: true }),
+  );
+  return { app, lines };
+}
+
 describe("requestLogging", () => {
   it("propagates safe request IDs and records structured completion data", async () => {
     const { app, lines } = appWithCapturedLogs();
@@ -66,6 +98,31 @@ describe("requestLogging", () => {
     const event = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
     expect(event.path).toBe("/conversations/:externalConversationId");
     expect(JSON.stringify(event)).not.toContain("raw-external-id-12345");
+  });
+
+  it("redacts a support-investigation conversation id even when rejected before routing", async () => {
+    const { app, lines } = appRejectingBeforeRouting();
+    await request(app).get(
+      "/api/applications/app-1/support-investigation/connections/conn-1/endpoints/endpoint-1/conversations/12345",
+    );
+    const event = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+    expect(event.path).toBe(
+      "/api/applications/app-1/support-investigation/connections/conn-1/endpoints/endpoint-1/conversations/:externalConversationId",
+    );
+    expect(JSON.stringify(event)).not.toContain("12345");
+  });
+
+  it("redacts a support-investigation message id even when rejected before routing", async () => {
+    const { app, lines } = appRejectingBeforeRouting();
+    await request(app).get(
+      "/api/applications/app-1/support-investigation/connections/conn-1/endpoints/endpoint-1/conversations/12345/messages/67890",
+    );
+    const event = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+    expect(event.path).toBe(
+      "/api/applications/app-1/support-investigation/connections/conn-1/endpoints/endpoint-1/conversations/:externalConversationId/messages/:externalMessageId",
+    );
+    expect(JSON.stringify(event)).not.toContain("12345");
+    expect(JSON.stringify(event)).not.toContain("67890");
   });
 
   it("rejects unsafe correlation input and logs server failures as errors", async () => {

@@ -241,6 +241,32 @@ describe("ChatwootSupportProvider", () => {
     });
   });
 
+  it("classifies an undici connect-timeout as an outage, not malformed", async () => {
+    const client = provider((async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("Connect Timeout Error"), {
+          code: "UND_ERR_CONNECT_TIMEOUT",
+        }),
+      });
+    }) as unknown as typeof fetch);
+    await expect(client.getConversation("555")).rejects.toMatchObject({
+      reasonCode: "outage",
+    });
+  });
+
+  it("classifies an undici socket error as an outage, not malformed", async () => {
+    const client = provider((async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("other side closed"), {
+          code: "UND_ERR_SOCKET",
+        }),
+      });
+    }) as unknown as typeof fetch);
+    await expect(client.getConversation("555")).rejects.toMatchObject({
+      reasonCode: "outage",
+    });
+  });
+
   it("classifies a connection reset while streaming the body as an outage, not malformed", async () => {
     const client = provider(
       stub({ conversation: connectionResetDuringBodyRead() }),

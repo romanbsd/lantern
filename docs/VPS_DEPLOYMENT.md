@@ -336,7 +336,11 @@ The adapter follows Chatwoot's documented read-only
 The read-only conversation/message investigation API runs in the `server`
 process, not the worker, so set the same three `LANTERN_CHATWOOT_*` variables
 in `/etc/lantern/server.env` as well; the worker-only copy above is not
-sufficient for investigation requests.
+sufficient for investigation requests. It also requires the connection to
+carry `support.investigation.read` in addition to `evidence.collect.customer_voice`
+in its `capabilities`; the same `chatwoot.conversations.read` scope covers
+both. Without that added capability every investigation request resolves as
+not found.
 
 For delayed Google Play installs, acquisition, ratings history, and earnings,
 grant a dedicated service account access to the Play reporting bucket and keep
