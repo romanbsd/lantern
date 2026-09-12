@@ -68,14 +68,17 @@ export type LifecycleMeasurementRecordedVerdict = {
  * read out more than once — a sequential plan precommits to analyses on a
  * cadence, and a fixed-horizon plan can be read at interim points — so a second
  * result is not itself a contradiction, but the timeline it belongs to is: the
- * identity of the provider result, when it was observed, and the verdict it
- * already reached all constrain what a later readout may say.
+ * identity of the provider result, when it was observed, the period it
+ * measured, and the verdict it already reached all constrain what a later
+ * readout may say.
  */
 export type LifecycleMeasurementExistingSnapshot = {
   providerSnapshotId: string;
   snapshotSha256: string;
   /** When the admitted readout was observed. */
   observedAt: string;
+  /** When the period the admitted readout measured opened. */
+  exposureWindowStart: string;
   /** When the period the admitted readout measured ended. */
   conversionWindowEnd: string;
   /** The verdict the admitted readout reached. */
@@ -251,18 +254,31 @@ function reportedDecimals(value: number): number {
 /**
  * Largest discrepancy that rounding the given reported values to the decimals
  * the provider actually wrote can explain: half a unit in the last place each.
- * A reported zero carries no precision of its own, so it is graded at the
- * precision of the values it is compared with rather than at whole units.
+ * Values that are exact integers carry no rounding at all when every value
+ * compared is an integer — two counts of `10` and `9` differ by exactly `1`, so
+ * an effect of `2` is arithmetic the arms cannot express rather than a
+ * rounding artifact. A reported value with no fractional part of its own
+ * alongside a fractional one is graded at the fractional precision instead, so
+ * a rate of `1` reported next to `0.24` is not treated as a whole unit; a
+ * reported zero is the same case. Known limitation: a shortest decimal form
+ * cannot show whether `0.20` was written to one place or two, so a value's
+ * trailing zeros are not recoverable from the payload and its slack is the
+ * wider one.
  */
 function reportingSlack(...values: readonly number[]): number {
-  const precise = values.filter((value) => value !== 0);
-  const reference =
-    precise.length > 0
-      ? Math.max(...precise.map((value) => reportedDecimals(value)))
-      : 0;
+  if (values.every((value) => Number.isInteger(value))) return 0;
+  const precise = values.filter((value) => !Number.isInteger(value));
+  const reference = Math.max(
+    ...precise.map((value) => reportedDecimals(value)),
+  );
   return values.reduce(
     (total, value) =>
-      total + 0.5 * 10 ** -(value === 0 ? reference : reportedDecimals(value)),
+      total +
+      0.5 *
+        10 **
+          -(Number.isInteger(value) || value === 0
+            ? reference
+            : reportedDecimals(value)),
     0,
   );
 }
@@ -927,21 +943,25 @@ export function evaluateLifecycleMeasurement(
     );
   } else if (
     // The plan is a precommitment about which data may be looked at, so a
-    // readout has to measure a period that ends after every period already
-    // measured. Re-reading one period until the provider reports what the
-    // caller wants is the optional stopping the plan exists to rule out, and a
-    // later export of the same data is still the same data.
-    Number.isFinite(conversionWindowEndMs) &&
+    // readout may only measure a period no readout already admitted has
+    // measured. Re-reading a period until the provider reports what the caller
+    // wants is the optional stopping the plan exists to rule out, and a later
+    // export of the same data is still the same data. A measured period is
+    // bounded by its exposure window start and its conversion window end, and
+    // its duration is pinned to the plan, so sliding the window forward by any
+    // amount short of the whole period re-measures data already accounted for;
+    // a subsequent look has to be a fresh period.
+    Number.isFinite(exposureWindowStartMs) &&
     priorReadouts.some((prior) => {
-      const priorMs = Date.parse(prior.conversionWindowEnd);
-      return !Number.isFinite(priorMs) || priorMs >= conversionWindowEndMs;
+      const priorEndMs = Date.parse(prior.conversionWindowEnd);
+      return !Number.isFinite(priorEndMs) || exposureWindowStartMs < priorEndMs;
     })
   ) {
     issues.push(
       issue(
-        "window.not_advanced",
-        "snapshot.conversionWindowEnd",
-        "A readout must measure a period that ends after every period already measured",
+        "window.already_measured",
+        "snapshot.exposureWindowStart",
+        "A readout must measure a period no readout already admitted has measured",
       ),
     );
   }

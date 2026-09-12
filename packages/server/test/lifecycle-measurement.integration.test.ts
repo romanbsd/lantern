@@ -137,6 +137,31 @@ if (!databaseUrl) {
     return `statsig-${planKey}`;
   }
 
+  /**
+   * Windows for a plan whose exposure and conversion windows are one day each.
+   * A measured period runs from `periodStartMs` to the conversion window that
+   * closes a day after the exposure window ends. `observedAtMs` is separate
+   * because a readout of an already closed period may be taken at any point
+   * inside the plan's latency allowance, and the evaluator grades that instant
+   * against the cited evidence and its own clock.
+   */
+  function periodWindows(periodStartMs: number, observedAtMs: number) {
+    const exposureWindowStart = new Date(periodStartMs);
+    const exposureWindowEnd = new Date(periodStartMs + 24 * HOUR_MS);
+    const conversionWindowEnd = new Date(periodStartMs + 48 * HOUR_MS);
+    return {
+      windows: {
+        exposureWindowStart: exposureWindowStart.toISOString(),
+        exposureWindowEnd: exposureWindowEnd.toISOString(),
+        conversionWindowEnd: conversionWindowEnd.toISOString(),
+        observedAt: new Date(observedAtMs).toISOString(),
+      },
+      // A result computed before its own conversion window closed answers a
+      // different question, so the provider's timestamp is the close.
+      computedAt: conversionWindowEnd.toISOString(),
+    };
+  }
+
   function snapshot(
     plan: ReturnType<typeof planDraft>,
     applicationId: string,
@@ -471,14 +496,29 @@ if (!databaseUrl) {
   async function seedJourneyRevision(
     applicationId: string,
     connectionId: string,
-    options: { revision?: number; selectionPolicySha256?: string } = {},
+    options: {
+      revision?: number;
+      selectionPolicySha256?: string;
+      /** The journey's attribution window, which a plan's conversion window must match. */
+      attributionWindowHours?: number;
+    } = {},
   ): Promise<void> {
     const revision = options.revision ?? 1;
     const audienceEvidence = await recordEvidence(
       applicationId,
       "lifecycle:audience_dry_run",
     );
-    const draft = { ...journey(connectionId), revision };
+    const fixture = journey(connectionId);
+    const draft = {
+      ...fixture,
+      revision,
+      measurement: {
+        ...fixture.measurement,
+        ...(options.attributionWindowHours === undefined
+          ? {}
+          : { attributionWindowHours: options.attributionWindowHours }),
+      },
+    };
     await new PostgresLifecycleDeliveryStore(sql).recordRevision({
       applicationId,
       connectionId,
@@ -788,37 +828,37 @@ if (!databaseUrl) {
     );
   });
 
-  it("admits a later readout of a plan revision that has not settled", async () => {
+  it("admits a later readout of a period the plan has not measured", async () => {
     const applicationId = applications.main;
     const planKey = "sequential-readout-plan";
     const connectionId = await createConnection(applicationId, planKey);
-    await seedJourneyRevision(applicationId, connectionId);
+    await seedJourneyRevision(applicationId, connectionId, {
+      attributionWindowHours: 24,
+    });
 
-    // A sequential design analyses on its cadence: the 240h span is ten 24h
-    // intervals, so the first readout is a planned look that reports no effect
-    // yet and the experiment stays open.
+    // A sequential design with one-day windows analyses on its cadence, and the
+    // plan's latency allowance spans more than one period, which is what lets a
+    // second period be read at all: a period can only be observed once the one
+    // before it has closed.
     const plan = await seedPlanRevision(applicationId, connectionId, {
       planKey,
+      exposureWindowHours: 24,
+      conversionWindowHours: 24,
+      dataLatencyAllowanceHours: 96,
       stopRule: { kind: "sequential", analysisIntervalHours: 24 },
     });
-    // Each readout is a later look at a later period, which is what a
-    // sequential plan's cadence means: the first reports no effect yet and
-    // stays open. The second look is observed two minutes on, inside the
-    // clock-skew allowance, so both the observation instant and the measured
-    // period advance.
     const base = Date.now();
-    const firstReadout = windowBoundaries();
-    const secondReadout = windowBoundaries(base + 2 * MINUTE_MS);
+    // The first planned look measures the period that closed an hour before the
+    // result is observed, and reports no effect yet, so the experiment stays
+    // open.
+    const firstPeriod = periodWindows(base - 97 * HOUR_MS, base + MINUTE_MS);
     const first = await commands.ingestLifecycleMeasurementResult(
       applicationId,
       ingestRequest(applicationId, plan, {
         snapshotPatches: {
-          exposureWindowStart: firstReadout.exposureWindowStart,
-          exposureWindowEnd: firstReadout.exposureWindowEnd,
-          conversionWindowEnd: firstReadout.conversionWindowEnd,
-          observedAt: firstReadout.observedAt,
+          ...firstPeriod.windows,
           result: {
-            computedAt: firstReadout.computedAt,
+            computedAt: firstPeriod.computedAt,
             significance: {
               method: "two_proportion_z_test",
               confidenceLevel: 0.95,
@@ -834,14 +874,18 @@ if (!databaseUrl) {
     expect(first.decision.decision).toBe("continue");
     expect(first.decision.admissible).toBe(true);
 
+    // The second look measures the next period, which opens where the first one
+    // ended, so it accounts for data the plan has not looked at.
+    const secondPeriod = periodWindows(
+      base - 49 * HOUR_MS,
+      base + 2 * MINUTE_MS,
+    );
     const second = await commands.ingestLifecycleMeasurementResult(
       applicationId,
       ingestRequest(applicationId, plan, {
         snapshotPatches: {
-          exposureWindowStart: secondReadout.exposureWindowStart,
-          exposureWindowEnd: secondReadout.exposureWindowEnd,
-          conversionWindowEnd: secondReadout.conversionWindowEnd,
-          observedAt: secondReadout.observedAt,
+          ...secondPeriod.windows,
+          result: { computedAt: secondPeriod.computedAt },
         },
       }),
       operator.id,
@@ -898,31 +942,30 @@ if (!databaseUrl) {
     );
   });
 
-  it("refuses a readout of a period already measured", async () => {
+  it("refuses a readout that re-measures a period already measured", async () => {
     const applicationId = applications.main;
     const planKey = "reread-period-plan";
     const connectionId = await createConnection(applicationId, planKey);
-    await seedJourneyRevision(applicationId, connectionId);
+    await seedJourneyRevision(applicationId, connectionId, {
+      attributionWindowHours: 24,
+    });
 
     const plan = await seedPlanRevision(applicationId, connectionId, {
       planKey,
+      exposureWindowHours: 24,
+      conversionWindowHours: 24,
+      dataLatencyAllowanceHours: 96,
       stopRule: { kind: "sequential", analysisIntervalHours: 24 },
     });
     const base = Date.now();
-    const readout = windowBoundaries();
-    const patches = {
-      exposureWindowStart: readout.exposureWindowStart,
-      exposureWindowEnd: readout.exposureWindowEnd,
-      conversionWindowEnd: readout.conversionWindowEnd,
-    };
+    const firstPeriod = periodWindows(base - 97 * HOUR_MS, base + MINUTE_MS);
     const first = await commands.ingestLifecycleMeasurementResult(
       applicationId,
       ingestRequest(applicationId, plan, {
         snapshotPatches: {
-          ...patches,
-          observedAt: readout.observedAt,
+          ...firstPeriod.windows,
           result: {
-            computedAt: readout.computedAt,
+            computedAt: firstPeriod.computedAt,
             significance: {
               method: "two_proportion_z_test",
               confidenceLevel: 0.95,
@@ -937,22 +980,28 @@ if (!databaseUrl) {
     );
     expect(first.decision.decision).toBe("continue");
 
-    // A later export of the same period is the same data, so it cannot be read
-    // again in the hope that the provider reports something else: the
-    // observation instant advances but the measured period does not.
+    // A later export that slides the measured period forward by two minutes is
+    // the same data observed later, not a new look: the observation instant
+    // advances, so only the period it measured can refuse it. Re-reading the
+    // same data until the provider reports something else is the optional
+    // stopping the plan exists to rule out.
+    const slidPeriod = periodWindows(
+      base - 97 * HOUR_MS + 2 * MINUTE_MS,
+      base + 2 * MINUTE_MS,
+    );
     const second = await commands.ingestLifecycleMeasurementResult(
       applicationId,
       ingestRequest(applicationId, plan, {
         snapshotPatches: {
-          ...patches,
-          observedAt: new Date(base + 2 * MINUTE_MS).toISOString(),
+          ...slidPeriod.windows,
+          result: { computedAt: slidPeriod.computedAt },
         },
       }),
       operator.id,
     );
     expect(second.decision.admissible).toBe(false);
     expect(second.decision.issues.map((entry) => entry.code)).toContain(
-      "window.not_advanced",
+      "window.already_measured",
     );
   });
 
