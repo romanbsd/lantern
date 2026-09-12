@@ -457,11 +457,13 @@ export async function listAdmittedSnapshotsWithSql(
       provider_snapshot_id: string;
       snapshot_sha256: string;
       observed_at: Date;
+      exposure_window_start: string;
       conversion_window_end: string;
       decision_detail: unknown;
     }>
   >`
     SELECT provider_snapshot_id, snapshot_sha256, observed_at,
+           snapshot->>'exposureWindowStart' AS exposure_window_start,
            snapshot->>'conversionWindowEnd' AS conversion_window_end,
            decision_detail
       FROM lifecycle_measurement_snapshots
@@ -478,6 +480,7 @@ export async function listAdmittedSnapshotsWithSql(
       providerSnapshotId: row.provider_snapshot_id,
       snapshotSha256: row.snapshot_sha256,
       observedAt: row.observed_at.toISOString(),
+      exposureWindowStart: row.exposure_window_start,
       conversionWindowEnd: row.conversion_window_end,
       verdict: {
         decision: decision.decision,

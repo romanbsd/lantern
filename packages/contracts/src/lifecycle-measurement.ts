@@ -4,6 +4,7 @@ import {
   IdempotencyKeySchema,
   IntegrationConnectionIdSchema,
 } from "./identifiers.js";
+import { IntegrationProviderSchema } from "./integrations.js";
 import { LifecycleJourneyKeySchema } from "./lifecycle-engagement.js";
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -68,20 +69,42 @@ export const LifecycleMeasurementIdentifierSchema = z
 
 /**
  * Provider calculation version. Version-shaped rather than free text: a
- * sequence of dotted numbers with an optional build suffix, so a raw number a
+ * sequence of dotted number segments — each bounded to a length no account or
+ * device number reaches — with an optional build suffix, so a raw number a
  * provider might echo as a customer or device reference cannot be stored here.
  */
 export const LifecycleMeasurementVersionSchema = z
   .string()
   .trim()
-  .regex(/^[0-9]+(?:\.[0-9]+){1,3}(?:[-+][0-9A-Za-z]{1,8})?$/);
+  .regex(/^[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}(?:[-+][0-9A-Za-z]{1,8})?$/);
 
-export const LifecycleMeasurementProviderSchema = z
-  .string()
-  .trim()
-  .min(2)
-  .max(80)
-  .regex(/^[a-z0-9][a-z0-9._:-]*$/);
+/**
+ * Significance method, restricted to the vocabulary this domain reasons about.
+ * A provider's own method names are mapped into it by the adapter, because
+ * promoting a provider string into the domain would make an arbitrary caller
+ * string — including a handle shaped like `user:alice` — part of a persisted
+ * contract that no catalogue can check.
+ */
+export const LifecycleMeasurementSignificanceMethodSchema = z.enum([
+  "two_proportion_z_test",
+  "welch_t_test",
+  "mann_whitney_u_test",
+  "sequential_z_test",
+]);
+export type LifecycleMeasurementSignificanceMethod = z.infer<
+  typeof LifecycleMeasurementSignificanceMethodSchema
+>;
+
+/** Catalogued keys: journey, plan, and metric identities are names, never tokens. */
+export const LifecycleMeasurementKeySchema = LifecycleJourneyKeySchema.refine(
+  (value) =>
+    /[a-z]/i.test(value) && !LifecycleMeasurementHexTokenPattern.test(value),
+  {
+    message: "key must contain a letter and must not be an opaque token",
+  },
+);
+
+export const LifecycleMeasurementProviderSchema = IntegrationProviderSchema;
 
 export const LifecycleMeasurementAssignedUnitSchema = z.enum([
   "account",
@@ -186,12 +209,10 @@ export type LifecycleMeasurementStopRule = z.infer<
  */
 export const LifecycleMeasurementPlanDraftSchema = z
   .object({
-    planKey: LifecycleJourneyKeySchema.refine((value) => /[a-z]/i.test(value), {
-      message: "planKey must contain a letter",
-    }),
+    planKey: LifecycleMeasurementKeySchema,
     revision: z.number().int().positive().max(1_000_000),
     connectionId: IntegrationConnectionIdSchema,
-    journeyKey: LifecycleJourneyKeySchema,
+    journeyKey: LifecycleMeasurementKeySchema,
     journeyRevision: z.number().int().positive().max(1_000_000),
     eligiblePopulationSha256: Sha256Schema,
     assignedUnit: LifecycleMeasurementAssignedUnitSchema,
@@ -294,7 +315,7 @@ export type LifecycleMeasurementArms = z.infer<
  */
 export const LifecycleMeasurementSignificanceSchema = z
   .object({
-    method: LifecycleMeasurementIdentifierSchema,
+    method: LifecycleMeasurementSignificanceMethodSchema,
     confidenceLevel: z.number().gt(0).lt(1),
     significant: z.boolean(),
     pValue: z.number().gte(0).lte(1).nullable(),
@@ -390,9 +411,9 @@ export const LifecycleMeasurementSnapshotSchema = z
     sourceSha256: Sha256Schema,
     observedAt: IsoDateTimeSchema,
     status: LifecycleMeasurementSnapshotStatusSchema,
-    planKey: LifecycleJourneyKeySchema,
+    planKey: LifecycleMeasurementKeySchema,
     planRevision: z.number().int().positive().max(1_000_000),
-    journeyKey: LifecycleJourneyKeySchema,
+    journeyKey: LifecycleMeasurementKeySchema,
     journeyRevision: z.number().int().positive().max(1_000_000),
     assignmentMethod: LifecycleMeasurementAssignmentMethodSchema,
     exposureWindowStart: IsoDateTimeSchema,
@@ -605,10 +626,10 @@ export type LifecycleMeasurementResult = z.infer<
 
 export const LifecycleMeasurementPlanSummarySchema = z
   .object({
-    planKey: LifecycleJourneyKeySchema,
+    planKey: LifecycleMeasurementKeySchema,
     revision: z.number().int().positive(),
     connectionId: IntegrationConnectionIdSchema,
-    journeyKey: LifecycleJourneyKeySchema,
+    journeyKey: LifecycleMeasurementKeySchema,
     journeyRevision: z.number().int().positive(),
     eligiblePopulationSha256: Sha256Schema,
     createdAt: IsoDateTimeSchema,
@@ -632,9 +653,9 @@ export type LifecycleMeasurementPlanRecordResult = z.infer<
 export const LifecycleMeasurementResultSummarySchema = z
   .object({
     evidenceId: z.uuid(),
-    planKey: LifecycleJourneyKeySchema,
+    planKey: LifecycleMeasurementKeySchema,
     planRevision: z.number().int().positive(),
-    journeyKey: LifecycleJourneyKeySchema,
+    journeyKey: LifecycleMeasurementKeySchema,
     journeyRevision: z.number().int().positive(),
     provider: LifecycleMeasurementProviderSchema,
     providerSnapshotId: Sha256Schema,

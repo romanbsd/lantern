@@ -192,6 +192,9 @@ describe("lifecycle measurement plan", () => {
       providerResult({
         calculationVersion: "9f2b7c1d4e5a6b7c8d9e0f1a2b3c4d5e",
       }),
+      // A dialable number split across version segments is still a number.
+      providerResult({ calculationVersion: "1.5551234567" }),
+      providerResult({ calculationVersion: "15551234567.1" }),
       providerResult({
         significance: {
           method: "user:123",
@@ -212,6 +215,96 @@ describe("lifecycle measurement plan", () => {
       expect(
         LifecycleMeasurementSnapshotSchema.safeParse(snapshot({ result }))
           .success,
+      ).toBe(false);
+    }
+  });
+
+  it("rejects a significance method outside the catalogued vocabulary", () => {
+    for (const method of [
+      // Handles and names, not statistical methods.
+      "user:alice",
+      "alice.smith",
+      "alice",
+      // A provider's own method name has to be mapped by the adapter rather
+      // than promoted into the domain contract.
+      "statsig.sequential_test",
+      1,
+    ]) {
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(
+          snapshot({
+            result: providerResult({
+              significance: {
+                method,
+                confidenceLevel: 0.95,
+                significant: true,
+                pValue: 0.01,
+              },
+            }),
+          }),
+        ).success,
+      ).toBe(false);
+    }
+    for (const method of [
+      "two_proportion_z_test",
+      "welch_t_test",
+      "mann_whitney_u_test",
+      "sequential_z_test",
+    ]) {
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(
+          snapshot({
+            result: providerResult({
+              significance: {
+                method,
+                confidenceLevel: 0.95,
+                significant: true,
+                pValue: 0.01,
+              },
+            }),
+          }),
+        ).success,
+      ).toBe(true);
+    }
+  });
+
+  it("rejects a provider that is not a provider key", () => {
+    for (const provider of [
+      // The measurement provider is the connection's own provider key, so it
+      // has the same shape: a bare number, a handle, a mailbox, or a name
+      // cannot stand in for it.
+      "15551234567",
+      "user:alice",
+      "alice@example.com",
+      "First Last",
+      "9f2b7c1d4e5a6b7c8d9e0f1a2b3c4d5e",
+    ]) {
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(snapshot({ provider }))
+          .success,
+      ).toBe(false);
+    }
+  });
+
+  it("rejects a journey or plan key that is a number or an opaque token", () => {
+    for (const key of [
+      "15551234567",
+      "9f2b7c1d4e5a6b7c8d9e0f1a2b3c4d5e",
+      "abcdef123456789012",
+    ]) {
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(
+          snapshot({ journeyKey: key }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(snapshot({ planKey: key }))
+          .success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ journeyKey: key }),
+        ).success,
       ).toBe(false);
     }
   });
