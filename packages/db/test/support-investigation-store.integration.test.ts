@@ -298,11 +298,12 @@ if (!databaseUrl) {
        WHERE application_id = ${sporeId}
          AND provider_message_id = ${providerReference("message", "90211")}
        ORDER BY requested_at`;
-    // is_correction flags receipts that were stale when recorded (current =
-    // false); neither of these two reads was stale, so neither is flagged.
+    // is_correction flags a read that superseded a genuine prior current
+    // revision; the first read has no prior state (not a correction), the
+    // second read supersedes the first (a correction).
     expect(
       receipts.map((row: { is_correction: boolean }) => row.is_correction),
-    ).toEqual([false, false]);
+    ).toEqual([false, true]);
   });
 
   it("never lets a stale read become current", async () => {
