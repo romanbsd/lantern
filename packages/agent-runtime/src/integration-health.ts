@@ -40,6 +40,9 @@ import {
   DittofeedCredentialError,
   parseDittofeedCredential,
   type DittofeedCredential,
+  MastodonClient,
+  MastodonError,
+  type MastodonClientOptions,
 } from "@lantern/adapters";
 import type { IntegrationConnection } from "@lantern/company-model";
 import { resolveSecret, SecretResolutionError } from "@lantern/config";
@@ -95,6 +98,13 @@ import {
   lifecycleDeliveryCapability,
   lifecycleDeliveryProvider,
   lifecycleDeliveryScope,
+  mastodonProvider,
+  mastodonAdapterRevision,
+  mastodonPublicationCapability,
+  mastodonAccountsReadScope,
+  mastodonStatusesReadScope,
+  mastodonStatusesWriteScope,
+  parseMastodonAccountIdentity,
 } from "@lantern/contracts";
 import {
   PostgresIntegrationConnectionStore,
@@ -324,6 +334,7 @@ export function registerIntegrationHealthCapabilities(
   googlePlayTimeoutMs: number,
   googlePlayExportTimeoutMs: number,
   dittofeedTimeoutMs: number,
+  mastodonTimeoutMs: number,
   logger: LanternLogger,
 ): void {
   const store = new PostgresIntegrationConnectionStore(database.sql);
@@ -463,10 +474,95 @@ export function registerIntegrationHealthCapabilities(
       logger,
     }),
   );
+  registry.register(
+    mastodonProvider,
+    createMastodonIntegrationHealthChecker({
+      environment,
+      mastodonTimeoutMs,
+      logger,
+    }),
+  );
   runtime.register(
     integrationHealthCapability,
     createIntegrationHealthHandler({ store, registry }),
   );
+}
+
+export function createMastodonIntegrationHealthChecker(dependencies: {
+  environment: NodeJS.ProcessEnv;
+  mastodonTimeoutMs: number;
+  logger?: LanternLogger;
+  fetchImplementation?: typeof fetch;
+  dnsLookup?: MastodonClientOptions["dnsLookup"];
+}): IntegrationHealthChecker {
+  return async (connection, applicationId) => {
+    if (
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      connection.provider !== mastodonProvider ||
+      connection.manifestRevision !== mastodonAdapterRevision ||
+      !connection.secretRef ||
+      !connection.capabilities.includes(mastodonPublicationCapability)
+    )
+      throw new IntegrationHealthCheckError("configuration");
+    let identity: { host: string; accountId: string };
+    try {
+      identity = parseMastodonAccountIdentity(connection.accountIdentity);
+    } catch (error) {
+      throw new IntegrationHealthCheckError("configuration", null, {
+        cause: error,
+      });
+    }
+    if (
+      !connection.grantedScopes.includes(mastodonAccountsReadScope) ||
+      !connection.grantedScopes.includes(mastodonStatusesReadScope) ||
+      !connection.grantedScopes.includes(mastodonStatusesWriteScope)
+    )
+      throw new IntegrationHealthCheckError("authorization_scope");
+    let secret: string;
+    try {
+      secret = resolveSecret(dependencies.environment, {
+        name: connection.secretRef,
+      }).reveal();
+    } catch (error) {
+      if (error instanceof SecretResolutionError)
+        throw new IntegrationHealthCheckError("authentication", null, {
+          cause: error,
+        });
+      throw error;
+    }
+    try {
+      const account = await new MastodonClient(identity.host, secret, {
+        timeoutMs: dependencies.mastodonTimeoutMs,
+        ...(dependencies.fetchImplementation
+          ? { fetchImpl: dependencies.fetchImplementation }
+          : {}),
+        ...(dependencies.dnsLookup
+          ? { dnsLookup: dependencies.dnsLookup }
+          : {}),
+      }).verifyCredentials();
+      if (account.id !== identity.accountId)
+        throw new IntegrationHealthCheckError("configuration");
+    } catch (error) {
+      if (error instanceof IntegrationHealthCheckError) throw error;
+      if (error instanceof MastodonError) {
+        const kind =
+          error.kind === "network" ||
+          error.kind === "dns" ||
+          error.kind === "unreachable"
+            ? "outage"
+            : error.kind === "integrity"
+              ? "configuration"
+              : error.kind;
+        const retryAt =
+          error.retryAfterMs !== null
+            ? new Date(Date.now() + error.retryAfterMs)
+            : null;
+        throw new IntegrationHealthCheckError(kind, retryAt, { cause: error });
+      }
+      throw new IntegrationHealthCheckError("outage", null, { cause: error });
+    }
+  };
 }
 
 export function createAppMarketIntegrationHealthChecker(dependencies: {

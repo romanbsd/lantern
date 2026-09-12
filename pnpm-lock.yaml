@@ -161,6 +161,9 @@ importers:
       jose:
         specifier: 6.2.12
         version: 6.2.12
+      undici:
+        specifier: ^8.10.2
+        version: 8.10.2
       zod:
         specifier: ^4.5.4
         version: 4.5.4

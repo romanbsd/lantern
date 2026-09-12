@@ -94,6 +94,15 @@ import {
   googlePlayEditCommitScope,
   googlePlayListingPublicationCapability,
   googlePlayListingWriteScope,
+  type SocialPublicationProposalInput,
+  SocialPublicationActionRequestSchema,
+  SocialPublicationProposalInputSchema,
+  mastodonAccountsReadScope,
+  mastodonAdapterRevision,
+  mastodonPublicationCapability,
+  mastodonProvider,
+  mastodonStatusesReadScope,
+  mastodonStatusesWriteScope,
   type GooglePlayReleaseSubmissionProposalInput,
   GooglePlayReleaseSubmissionActionRequestSchema,
   GooglePlayReleaseSubmissionProposalInputSchema,
@@ -226,6 +235,7 @@ import {
   type AssetReviewStore,
   type IntegrationConnectionStore,
   type SupportEventStore,
+  type SocialPublisherReservationStore,
   RunScheduleNotFoundError,
   RunScheduleStateError,
   type RunScheduleStore,
@@ -256,6 +266,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   knownCapabilities,
   marketingRolePackRegistry,
+  mastodonRenderedStatusLength,
   schemaHash,
 } from "@lantern/agent-runtime";
 import {
@@ -264,6 +275,7 @@ import {
   buildLifecycleDeliveryActionRequest,
   canonicalJson,
   assessReleaseTrainObservation,
+  DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
   DELIVERY_GATE_EVIDENCE_SOURCE,
   evaluateDeliveryGate,
   evaluateLifecycleDeliveryPreview,
@@ -272,6 +284,7 @@ import {
   evaluateReleaseTrainEligibility,
   evaluateReleaseTrainReconciliation,
   evaluateReleaseTrainResume,
+  evaluateSocialPublishFrequency,
   finalizeLifecycleDryRunDecision,
   isReleaseTrainApprovalStatus,
   isReleaseTrainDispatchedStatus,
@@ -285,6 +298,9 @@ import {
   releaseTrainStageKeyEnteredAt,
   releaseTrainStateEnteredAt,
   selectReleaseTrainResumeObservation,
+  socialConstraintPack,
+  socialScheduleBeforeDeliverableDue,
+  socialScheduleOutsideCampaignWindow,
   validateScheduleInput,
   type ReleaseTrainEligibilityGate,
   type ReleaseTrainRecordedObservation,
@@ -319,6 +335,11 @@ export interface ExternalActionCommandStore {
      */
     guard?: (transaction: Sql) => Promise<void>,
   ): Promise<ExternalAction>;
+  findByIdempotencyKey(
+    applicationId: string,
+    actionType: string,
+    idempotencyKey: string,
+  ): Promise<ExternalAction | null>;
   list(applicationId: string): Promise<readonly ExternalAction[]>;
   pendingApprovals(
     applicationId: string,
@@ -342,6 +363,19 @@ export interface MemoryProjectionCommands {
   retry(applicationId: string): Promise<unknown>;
   rebuild(applicationId: string): Promise<unknown>;
 }
+
+// Statuses an unscheduled social-publication action can still resolve
+// *from* — it can be approved and published at any moment, so its
+// reservation must keep blocking new proposals for the same account
+// instead of aging out with the clock. Excludes the terminal statuses
+// (succeeded/failed/rejected/cancelled), where the action can no longer
+// publish.
+const SOCIAL_PUBLISH_UNRESOLVED_STATUSES = new Set([
+  "pending_approval",
+  "approved",
+  "executing",
+  "reconciling",
+]);
 
 export interface CustomerVoicePrivacyCommands {
   requestPrivacyAction(input: {
@@ -400,6 +434,7 @@ export class OperatorCommandService {
       PostgresEvidenceStore,
       "get" | "getNewestReleaseObservation" | "record"
     >,
+    private readonly socialPublisherReservations?: SocialPublisherReservationStore,
   ) {}
 
   async execute(
@@ -567,6 +602,12 @@ export class OperatorCommandService {
         );
       case "google_play_publication.propose":
         return this.proposeGooglePlayPublication(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "social_publication.propose":
+        return this.proposeSocialPublication(
           command.applicationId,
           command.input,
           actorId,
@@ -2308,6 +2349,364 @@ export class OperatorCommandService {
       },
     });
     return stored;
+  }
+
+  async proposeSocialPublication(
+    rawApplicationId: string,
+    rawInput: SocialPublicationProposalInput,
+    actorId: string,
+  ): Promise<ExternalAction> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const input = SocialPublicationProposalInputSchema.parse(rawInput);
+    const [application, connection, revision, companyId] = await Promise.all([
+      this.requireApplication(applicationId),
+      this.integrationStore().get(applicationId, input.connectionId),
+      this.socialExportStore().getRevision(
+        applicationId,
+        input.packageId,
+        input.revision,
+      ),
+      this.applications.companyId(applicationId),
+    ]);
+    if (!connection) {
+      throw new IntegrationConnectionNotFoundError(
+        "Integration connection not found",
+      );
+    }
+
+    // Hashed, not interpolated directly: SocialPublicationProposalInputSchema
+    // accepts requestId up to 200 chars, but connectionId + requestId
+    // concatenated can exceed the stored ExternalAction idempotencyKey's own
+    // 200-char schema limit, which would wrongly reject an otherwise-valid
+    // proposal. Hashing keeps the key's length fixed regardless of input size
+    // while staying deterministic per (connection, requestId) pair.
+    const idempotencyKey = `social-publication:${canonicalSha256({ connectionId: connection.id, requestId: input.requestId })}`;
+
+    // Resolved from the caller-controlled connectionId + requestId alone, so
+    // this lookup never depends on the connection's own mutable fields (e.g.
+    // accountIdentity changing after a reconnect). A genuine retry must
+    // short-circuit straight to the already-stored action before any of the
+    // mutable-state gating below runs, and before a *new* request — pinned
+    // to whatever the connection's accountIdentity happens to be right now —
+    // gets built and handed to propose(), which would otherwise reject the
+    // retry as an idempotency-key conflict instead of returning what the
+    // first call already produced.
+    // Only fields the caller actually controls decide whether a stored
+    // action is the same logical request; accountIdentity is server-derived
+    // and excluded on purpose.
+    const isSameRequest = (candidate: ExternalAction): boolean => {
+      const parsed = SocialPublicationActionRequestSchema.safeParse(
+        candidate.request,
+      );
+      return (
+        parsed.success &&
+        parsed.data.connectionId === connection.id &&
+        parsed.data.packageId === input.packageId &&
+        parsed.data.revision.revision === input.revision &&
+        parsed.data.scheduledAt === input.scheduledAt
+      );
+    };
+
+    const existingByIdempotencyKey =
+      await this.externalActions.findByIdempotencyKey(
+        applicationId,
+        mastodonPublicationCapability,
+        idempotencyKey,
+      );
+    if (existingByIdempotencyKey && isSameRequest(existingByIdempotencyKey)) {
+      return existingByIdempotencyKey;
+    }
+
+    const request = SocialPublicationActionRequestSchema.parse({
+      connectionId: connection.id,
+      accountIdentity: connection.accountIdentity,
+      packageId: input.packageId,
+      revision,
+      revisionSha256: revision.sha256,
+      scheduledAt: input.scheduledAt,
+    });
+    const requestSha256 = canonicalSha256(request);
+
+    if (
+      application.status !== "active" ||
+      !application.controls.externalActionsEnabled ||
+      !application.controls.publishingEnabled ||
+      revision.applicationId !== applicationId ||
+      connection.provider !== mastodonProvider ||
+      connection.scope !== "application" ||
+      connection.applicationId !== applicationId ||
+      !companyId ||
+      connection.companyId !== companyId ||
+      !connection.enabled ||
+      connection.health.status !== "healthy" ||
+      connection.manifestRevision !== mastodonAdapterRevision ||
+      !connection.secretRef ||
+      !connection.capabilities.includes(mastodonPublicationCapability) ||
+      !connection.grantedScopes.includes(mastodonAccountsReadScope) ||
+      !connection.grantedScopes.includes(mastodonStatusesReadScope) ||
+      !connection.grantedScopes.includes(mastodonStatusesWriteScope)
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection cannot publish official Mastodon posts for this application",
+      );
+    }
+    // revision.accountRef is the operator-facing account label the package
+    // was authored and approved for (surfaced in the approval preview as
+    // "Account: <ref>" — see packages/core/src/social-exports.ts). Nothing
+    // upstream ties that label to a specific connection, so without this
+    // check any healthy Mastodon connection on the application could
+    // publish a revision prepared for a different account. Pin it to the
+    // connection's own operator-assigned label.
+    if (
+      revision.accountRef !== null &&
+      revision.accountRef !== connection.displayName
+    ) {
+      throw new IntegrationConnectionStateError(
+        "Connection account does not match the package's approved account",
+      );
+    }
+
+    // revision.scheduledAt is the schedule baked into the approved package
+    // content itself. If it's set, this proposal must carry that exact
+    // schedule through: silently accepting a caller-omitted (null) or
+    // different scheduledAt here would let the execution-time binding
+    // check (which only enforces schedule drift when scheduledAt is
+    // non-null) treat the publication as immediately executable, bypassing
+    // the schedule the package was authored and approved against.
+    if (revision.scheduledAt !== null) {
+      if (input.scheduledAt !== revision.scheduledAt) {
+        throw new IntegrationConnectionStateError(
+          "Requested schedule does not match the package's approved schedule",
+        );
+      }
+    } else if (input.scheduledAt !== null) {
+      // The package itself was approved unscheduled, so nothing upstream
+      // has checked this caller-supplied schedule against the campaign
+      // window or deliverable due date the way package creation does
+      // (see validateSocialExportPackage). Without this, an approved but
+      // unscheduled post could be scheduled before its deliverable is due
+      // or after the campaign window — the execution-time check only
+      // enforces drift once a schedule already exists.
+      const campaignSnapshot =
+        await this.campaignStore().snapshot(applicationId);
+      const campaign = campaignSnapshot.campaigns.find(
+        (candidate) => candidate.id === revision.campaignId,
+      );
+      const deliverable = campaign?.deliverables.find(
+        (candidate) => candidate.id === revision.deliverableId,
+      );
+      if (
+        !campaign ||
+        !deliverable ||
+        socialScheduleOutsideCampaignWindow(input.scheduledAt, campaign) ||
+        socialScheduleBeforeDeliverableDue(input.scheduledAt, deliverable)
+      ) {
+        throw new IntegrationConnectionStateError(
+          "Requested schedule is outside the campaign window or before the deliverable is due",
+        );
+      }
+    }
+
+    // revision.copy alone was checked against the constraint pack's
+    // maxPostLength at package-approval time (see validateSocialExportPackage
+    // in social-exports.ts), but the status actually sent to Mastodon also
+    // appends the destination URL (see mastodonRenderedStatusLength), which
+    // counts as a fixed weight toward the limit regardless of its real
+    // length. Without this, a copy near the limit with a destination attached
+    // could be proposed and approved and only fail permanently once
+    // execute() re-checks the exact rendered text.
+    const constraintPack = socialConstraintPack(
+      revision.constraintPack.key,
+      revision.constraintPack.revision,
+    );
+    if (
+      constraintPack &&
+      mastodonRenderedStatusLength(revision) > constraintPack.maxPostLength
+    ) {
+      throw new IntegrationConnectionStateError(
+        `Rendered status exceeds ${String(constraintPack.maxPostLength)} characters`,
+      );
+    }
+
+    // ponytail: propose-side check is a fail-fast approximation keyed off
+    // ExternalAction.createdAt/scheduledAt (the domain model has no
+    // completedAt). The adapter's execute() re-checks against evidence
+    // recorded for actually-published statuses and is what actually
+    // enforces the policy.
+    //
+    // Checked and inserted under the same account-scoped advisory lock the
+    // execute-time adapter takes (see withPublicationLock in
+    // social-publisher-actions.ts): without it, two concurrent proposals for
+    // the same account could both read the same reservations, both pass,
+    // and both insert, recreating the exact collision this reservation is
+    // meant to prevent. Sharing the lock key with execute-time also closes
+    // the propose-vs-execute race, and — being a real Postgres advisory
+    // lock, not an in-process mutex — this holds across every server/worker
+    // process, not just this one.
+    // Tracks whether this call's lock body actually inserted a new action
+    // versus returning a concurrent winner's (see raceExisting below) — the
+    // audit event below must fire only for the former, or a losing racer
+    // would emit a second "publication_proposed" event for an action it
+    // never created.
+    // Plain object (not a bare local), matching the withPublicationLock
+    // pattern in social-publisher-actions.ts: a bare `let` mutated only
+    // inside the nested lock callback narrows back to its literal initial
+    // value at the read below, since TS's control-flow analysis doesn't
+    // follow effects across a function boundary.
+    const proposalState = { isNew: false };
+    const stored =
+      await this.socialPublisherReservationStore().withAccountReservationLock(
+        connection.companyId,
+        connection.accountIdentity,
+        async () => {
+          // Two concurrent submissions of the same logical request can both
+          // miss the pre-lock lookup above (neither has committed yet).
+          // Repeat it here, now serialized by the account lock, so the
+          // loser returns the winner's already-created action instead of a
+          // spurious rate-limit rejection caused by seeing it as a
+          // frequency-policy reservation.
+          const raceExisting = await this.externalActions.findByIdempotencyKey(
+            applicationId,
+            mastodonPublicationCapability,
+            idempotencyKey,
+          );
+          if (raceExisting && isSameRequest(raceExisting)) {
+            return raceExisting;
+          }
+          proposalState.isNew = true;
+
+          const candidateAt = input.scheduledAt ?? new Date().toISOString();
+          const recentTimestamps = await this.recentSocialPublishTimestamps(
+            connection.companyId,
+            connection.accountIdentity,
+          );
+          const frequency = evaluateSocialPublishFrequency(
+            recentTimestamps,
+            DEFAULT_SOCIAL_PUBLISH_FREQUENCY_POLICY,
+            candidateAt,
+          );
+          if (!frequency.allowed) {
+            throw new IntegrationConnectionStateError(
+              `Social publication rejected by frequency policy: ${frequency.reason}`,
+            );
+          }
+
+          const now = new Date().toISOString();
+          const action = parseCompanyDefinition<ExternalAction>(
+            "ExternalAction",
+            {
+              id: randomUUID(),
+              type: "external_action",
+              schemaVersion: "1.0.0",
+              companyId: connection.companyId,
+              applicationId,
+              createdAt: now,
+              createdBy: { kind: "human", id: actorId },
+              traceId: randomUUID(),
+              causationId: null,
+              correlationId: null,
+              provenance: [
+                {
+                  kind: "human",
+                  source: "payload-dashboard",
+                  observedAt: now,
+                  contentSha256: requestSha256,
+                },
+              ],
+              runId: null,
+              capability: mastodonPublicationCapability,
+              riskClass: 2,
+              status: "pending_approval",
+              request,
+              requestSha256,
+              idempotencyKey,
+              approvalId: randomUUID(),
+              providerReference: null,
+            },
+          );
+          return this.externalActions.propose(
+            action,
+            input.scheduledAt ?? null,
+          );
+        },
+      );
+    if (proposalState.isNew) {
+      await this.audit({
+        eventType: "social_publisher.publication_proposed",
+        message: "Official Mastodon publication proposed",
+        companyId: connection.companyId,
+        applicationId,
+        actor: { kind: "human", id: actorId },
+        metadata: {
+          actionId: stored.id,
+          approvalId: stored.approvalId,
+          connectionId: connection.id,
+          packageId: input.packageId,
+          revision: input.revision,
+          revisionSha256: revision.sha256,
+          requestSha256: stored.requestSha256,
+        },
+      });
+    }
+    return stored;
+  }
+
+  private async recentSocialPublishTimestamps(
+    companyId: string,
+    accountIdentity: string,
+  ): Promise<readonly string[]> {
+    const reservations =
+      await this.socialPublisherReservationStore().recentReservations(
+        companyId,
+        accountIdentity,
+      );
+    const now = new Date().toISOString();
+    const timestamps: string[] = [];
+    for (const reservation of reservations) {
+      const parsedRequest = SocialPublicationActionRequestSchema.safeParse(
+        reservation.request,
+      );
+      if (!parsedRequest.success) continue;
+      if (parsedRequest.data.scheduledAt !== null) {
+        // A frozen schedule reserves its actual publish instant, not the
+        // moment it was proposed: using createdAt for a scheduled action
+        // would make it look many hours closer to or further from another
+        // conflicting scheduled post than it really is, letting both pass
+        // this check.
+        timestamps.push(parsedRequest.data.scheduledAt);
+      } else if (SOCIAL_PUBLISH_UNRESOLVED_STATUSES.has(reservation.status)) {
+        // An unscheduled action can still be approved and published at any
+        // moment while unresolved: anchoring its reservation to createdAt
+        // would let it age out of minGapMs/the rolling window purely by the
+        // clock ticking, letting a new proposal claim the same slot while
+        // the unresolved one could still land. Pin it to "now" so it keeps
+        // blocking until it actually resolves (succeeds/fails/is rejected
+        // or cancelled).
+        timestamps.push(now);
+      } else if (
+        reservation.status === "succeeded" &&
+        reservation.completedAt
+      ) {
+        // A succeeded publish reserves its actual completion instant, not the
+        // moment it was proposed: an unscheduled proposal can sit in
+        // pending_approval/approved for an arbitrary time before executing
+        // (approval queues, scheduler delays), so createdAt could be far
+        // enough in the past to look clear of minGapMs/windowMs while the
+        // real publish only just landed, letting a new proposal silently
+        // violate the frequency policy it's meant to enforce.
+        timestamps.push(reservation.completedAt);
+      } else {
+        timestamps.push(reservation.createdAt);
+      }
+    }
+    return timestamps;
+  }
+
+  private socialPublisherReservationStore(): SocialPublisherReservationStore {
+    if (!this.socialPublisherReservations) {
+      throw new Error("Social publisher reservations are not configured");
+    }
+    return this.socialPublisherReservations;
   }
 
   async proposeGooglePlayPublication(

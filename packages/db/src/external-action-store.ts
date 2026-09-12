@@ -249,6 +249,26 @@ export class PostgresExternalActionStore {
     return mapAction(stored);
   }
 
+  async findByIdempotencyKey(
+    applicationId: string,
+    actionType: string,
+    idempotencyKey: string,
+  ): Promise<ExternalAction | null> {
+    const rows = await this.sql<ExternalActionRow[]>`
+      SELECT id, company_id, application_id, run_id, approval_id,
+             action_type, risk_class, request, idempotency_key,
+             request_sha256, status, created_at, trace_id, causation_id,
+             correlation_id, provenance, created_by_kind, created_by_id,
+             provider_reference
+        FROM external_actions
+       WHERE application_id = ${applicationId}
+         AND action_type = ${actionType}
+         AND idempotency_key = ${idempotencyKey}
+    `;
+    const row = rows[0];
+    return row ? mapAction(row) : null;
+  }
+
   async list(applicationId: string): Promise<readonly ExternalAction[]> {
     const rows = await this.sql<ExternalActionRow[]>`
       SELECT id, company_id, application_id, run_id, approval_id, action_type,
