@@ -333,6 +333,11 @@ approved label taxonomy per collection, such as `billing`, `app_crash`, and
 The adapter follows Chatwoot's documented read-only
 [conversations endpoint](https://developers.chatwoot.com/api-reference/conversations/conversations-list).
 
+The read-only conversation/message investigation API runs in the `server`
+process, not the worker, so set the same three `LANTERN_CHATWOOT_*` variables
+in `/etc/lantern/server.env` as well; the worker-only copy above is not
+sufficient for investigation requests.
+
 For delayed Google Play installs, acquisition, ratings history, and earnings,
 grant a dedicated service account access to the Play reporting bucket and keep
 that narrower credential in a separate application-specific file:
