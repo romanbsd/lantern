@@ -17,6 +17,9 @@ const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
  */
 export const lifecycleMeasurementCapability = "lifecycle.measurement.result";
 export const lifecycleMeasurementScope = "lifecycle.measurement.write";
+/** Evidence source owned by the measurement evaluator; reserved against generic writes. */
+export const LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE =
+  "lifecycle:measurement_result";
 export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.0.0";
 export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.0.0";
 export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.0.0";
@@ -27,17 +30,51 @@ export const LIFECYCLE_MEASUREMENT_MAX_DATA_LATENCY_HOURS = 24 * 90;
 export const LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS = 5 * 60 * 1_000;
 
 /**
- * Opaque provider-native identifier. The shape deliberately excludes `@` and
- * whitespace — the characters that signal an email address, phone number, or
- * other direct recipient identifier — so recipient data cannot be smuggled
- * through metric, guardrail, or calculation metadata.
+ * Metric, guardrail, or method identity. The shape rejects the lexical forms
+ * recipient data arrives in — `@` and whitespace are excluded outright, every
+ * dot/colon/underscore/hyphen-separated segment must carry a letter so a bare
+ * account number, phone number, or `user:123` cannot pose as an identifier,
+ * and a run of seven or more digits is refused as a dialable or account-length
+ * number. Metric identities are additionally resolved against the journey
+ * revision's declared measurement, so the value is a catalogued key rather
+ * than free text.
  */
+
+/** Mixed hex-and-digit run long enough to be an opaque device or account token. */
+const LifecycleMeasurementHexTokenPattern = /^(?=.*\d)[0-9a-f]{12,}$/i;
+
 export const LifecycleMeasurementIdentifierSchema = z
   .string()
   .trim()
   .min(2)
   .max(200)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/)
+  .refine(
+    (value) =>
+      !/\d{7}/.test(value) &&
+      value
+        .split(/[._:-]/)
+        .every(
+          (segment) =>
+            segment.length > 0 &&
+            /[a-z]/i.test(segment) &&
+            !LifecycleMeasurementHexTokenPattern.test(segment),
+        ),
+    {
+      message:
+        "identifier segments must contain a letter, must not carry a long digit run, and must not be an opaque token",
+    },
+  );
+
+/**
+ * Provider calculation version. Version-shaped rather than free text: a
+ * sequence of dotted numbers with an optional build suffix, so a raw number a
+ * provider might echo as a customer or device reference cannot be stored here.
+ */
+export const LifecycleMeasurementVersionSchema = z
+  .string()
+  .trim()
+  .regex(/^[0-9]+(?:\.[0-9]+){1,3}(?:[-+][A-Za-z0-9.]+)?$/);
 
 export const LifecycleMeasurementProviderSchema = z
   .string()
@@ -148,7 +185,9 @@ export type LifecycleMeasurementStopRule = z.infer<
  */
 export const LifecycleMeasurementPlanDraftSchema = z
   .object({
-    planKey: LifecycleJourneyKeySchema,
+    planKey: LifecycleJourneyKeySchema.refine((value) => /[a-z]/i.test(value), {
+      message: "planKey must contain a letter",
+    }),
     revision: z.number().int().positive().max(1_000_000),
     connectionId: IntegrationConnectionIdSchema,
     journeyKey: LifecycleJourneyKeySchema,
@@ -275,11 +314,21 @@ export type LifecycleMeasurementGuardrailResult = z.infer<
 export const LifecycleMeasurementProviderResultSchema = z
   .object({
     calculationId: Sha256Schema,
-    calculationVersion: LifecycleMeasurementIdentifierSchema,
+    calculationVersion: LifecycleMeasurementVersionSchema,
     computedAt: IsoDateTimeSchema,
     significance: LifecycleMeasurementSignificanceSchema,
     effect: LifecycleMeasurementEffectSchema,
-    guardrails: z.array(LifecycleMeasurementGuardrailResultSchema).max(20),
+    // One value per guardrail key: a duplicate would let a harmless copy
+    // shadow a harmful one when the evaluator grades the plan's guardrails.
+    guardrails: z
+      .array(LifecycleMeasurementGuardrailResultSchema)
+      .max(20)
+      .refine(
+        (guardrails) =>
+          new Set(guardrails.map((guardrail) => guardrail.metricKey)).size ===
+          guardrails.length,
+        { message: "guardrail metric keys must be unique" },
+      ),
     stopRuleSatisfied: z.boolean(),
   })
   .strict();

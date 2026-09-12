@@ -13,6 +13,7 @@ import {
   lifecycleMeasurementSnapshotSha256,
   type LifecycleMeasurementConnectionState,
   type LifecycleMeasurementEvaluationInput,
+  type LifecycleMeasurementJourneyState,
 } from "../src/lifecycle-measurement.js";
 
 type GoldenCase = {
@@ -46,7 +47,7 @@ const fixture = JSON.parse(
     snapshot: unknown;
     connection: LifecycleMeasurementConnectionState;
     evaluation: {
-      currentJourneyRevision: number | null;
+      journey: LifecycleMeasurementJourneyState | null;
       latestPlanRevision: number | null;
       existingSnapshots: readonly {
         providerSnapshotId: string;
@@ -67,6 +68,9 @@ function deepMerge(base: unknown, patch: unknown): unknown {
   if (base === null || typeof base !== "object" || Array.isArray(base)) {
     return patch;
   }
+  // The plan's stop rule is a tagged union: a patch that names a `kind`
+  // replaces the rule instead of merging into the base variant.
+  if ("kind" in (patch as Record<string, unknown>)) return patch;
   const merged: Record<string, unknown> = {
     ...(base as Record<string, unknown>),
   };
@@ -85,7 +89,7 @@ function evaluate(casePatch?: Record<string, unknown>) {
     plan: LifecycleMeasurementPlanDraftSchema.parse(merged.plan),
     snapshot: LifecycleMeasurementSnapshotSchema.parse(merged.snapshot),
     connection: merged.connection,
-    currentJourneyRevision: merged.evaluation.currentJourneyRevision,
+    journey: merged.evaluation.journey,
     latestPlanRevision: merged.evaluation.latestPlanRevision,
     existingSnapshots: merged.evaluation.existingSnapshots,
     resolvedSourceEvidenceIds: merged.evaluation.resolvedSourceEvidenceIds,
@@ -142,8 +146,8 @@ describe("lifecycle holdout measurement evaluation", () => {
 
   it("reports the exposed arm sizes it decided on", () => {
     const { decision } = evaluate();
-    expect(decision.treatmentExposed).toBe(8550);
-    expect(decision.holdoutExposed).toBe(950);
+    expect(decision.treatmentExposed).toBe(8640);
+    expect(decision.holdoutExposed).toBe(960);
   });
 
   it("sorts issues deterministically", () => {

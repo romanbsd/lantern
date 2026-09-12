@@ -161,6 +161,12 @@ export interface LifecycleDeliveryStore {
     connectionId: string,
     journeyKey: string,
   ): Promise<LifecycleJourneyRevision | null>;
+  latestRevisionInTransaction(
+    transaction: Sql,
+    applicationId: string,
+    connectionId: string,
+    journeyKey: string,
+  ): Promise<LifecycleJourneyRevision | null>;
   recordObservation(
     input: RecordLifecycleDeliveryObservationInput,
   ): Promise<LifecycleDeliveryObservationRecord>;
@@ -218,18 +224,26 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
     connectionId: string,
     journeyKey: string,
   ): Promise<LifecycleJourneyRevision | null> {
-    const rows = await this.sql<RevisionRow[]>`
-      SELECT id, application_id, connection_id, journey_key, revision,
-             selection_policy_sha256, audience_evidence_id, journey,
-             request_id, request_sha256, created_by, created_at
-        FROM lifecycle_journey_revisions
-       WHERE application_id = ${applicationId}
-         AND connection_id = ${connectionId}
-         AND journey_key = ${journeyKey}
-       ORDER BY revision DESC
-       LIMIT 1
-    `;
-    return rows[0] ? mapRevision(rows[0]) : null;
+    return latestRevisionWithSql(
+      this.sql,
+      applicationId,
+      connectionId,
+      journeyKey,
+    );
+  }
+
+  async latestRevisionInTransaction(
+    transaction: Sql,
+    applicationId: string,
+    connectionId: string,
+    journeyKey: string,
+  ): Promise<LifecycleJourneyRevision | null> {
+    return latestRevisionWithSql(
+      transaction,
+      applicationId,
+      connectionId,
+      journeyKey,
+    );
   }
 
   async recordObservation(
@@ -474,6 +488,31 @@ export async function recordRevisionWithSql(
     );
   }
   return mapRevision(existing);
+}
+
+/**
+ * Newest journey revision for one journey, read through a caller's transaction
+ * so a reader that must commit against the current revision sees it under the
+ * same lock as the writer that publishes the next one.
+ */
+export async function latestRevisionWithSql(
+  sql: Sql,
+  applicationId: string,
+  connectionId: string,
+  journeyKey: string,
+): Promise<LifecycleJourneyRevision | null> {
+  const rows = await sql<RevisionRow[]>`
+    SELECT id, application_id, connection_id, journey_key, revision,
+           selection_policy_sha256, audience_evidence_id, journey,
+           request_id, request_sha256, created_by, created_at
+      FROM lifecycle_journey_revisions
+     WHERE application_id = ${applicationId}
+       AND connection_id = ${connectionId}
+       AND journey_key = ${journeyKey}
+     ORDER BY revision DESC
+     LIMIT 1
+  `;
+  return rows[0] ? mapRevision(rows[0]) : null;
 }
 
 function mapRevision(row: RevisionRow): LifecycleJourneyRevision {

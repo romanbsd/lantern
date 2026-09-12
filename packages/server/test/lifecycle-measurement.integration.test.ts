@@ -94,7 +94,9 @@ if (!databaseUrl) {
       minimumExposureCoveragePercent: 95,
       sampleRatioTolerancePercent: 5,
       dataLatencyAllowanceHours: 48,
-      stopRule: { kind: "fixed_horizon", horizonHours: 336 },
+      // The horizon the fixtures observe: the 168h exposure window plus the
+      // 72h conversion window, so their snapshot is a planned readout.
+      stopRule: { kind: "fixed_horizon", horizonHours: 240 },
       ...overrides,
     };
   }
@@ -478,6 +480,17 @@ if (!databaseUrl) {
     expect(replay.decision).toEqual(first.decision);
     expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
 
+    // A replay answers what the request answered, not what the connection
+    // state would allow now.
+    await connections.setEnabled(applicationId, connectionId, false);
+    const afterDisable = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      request,
+      operator.id,
+    );
+    expect(afterDisable.evidenceId).toBe(first.evidenceId);
+    expect(afterDisable.decision).toEqual(first.decision);
+
     const changed = ingestRequest(applicationId, connectionId, {
       key,
       plan: { planKey },
@@ -631,6 +644,50 @@ if (!databaseUrl) {
     expect(
       rows.filter((row) => row.decision === "candidate_win").length,
     ).toBeLessThanOrEqual(1);
+    const wins = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_snapshots
+       WHERE application_id = ${applicationId}
+         AND plan_key = ${planKey}
+         AND decision = 'candidate_win'
+    `;
+    expect(wins[0]?.count).toBe("1");
+  });
+
+  it("serialises racing different snapshots for one plan revision", async () => {
+    const applicationId = applications.main;
+    const planKey = "racing-contradiction-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+
+    const settled = await Promise.allSettled([
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        ingestRequest(applicationId, connectionId, { plan: { planKey } }),
+        operator.id,
+      ),
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        ingestRequest(applicationId, connectionId, { plan: { planKey } }),
+        operator.id,
+      ),
+    ]);
+
+    // Whatever the interleaving: no request may be admitted as a second win,
+    // and a request that lost the race must have decided against the state the
+    // winner committed rather than against state it read before the lock.
+    for (const entry of settled) {
+      if (entry.status === "fulfilled") {
+        if (entry.value.decision.decision !== "candidate_win") {
+          expect(
+            entry.value.decision.issues.map((issue) => issue.code),
+          ).toContain("source.contradictory");
+        }
+      } else {
+        expect(entry.reason).toBeInstanceOf(
+          LifecycleMeasurementSnapshotConflictError,
+        );
+      }
+    }
     const wins = await sql<{ count: string }[]>`
       SELECT count(*) AS count FROM lifecycle_measurement_snapshots
        WHERE application_id = ${applicationId}

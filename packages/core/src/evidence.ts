@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   EvidenceReferenceSchema,
+  LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
   type EvidenceReference,
 } from "@lantern/contracts";
 import { DELIVERY_GATE_EVIDENCE_SOURCE } from "./delivery-gates.js";
@@ -28,6 +29,7 @@ export const RELEASE_OBJECT_EVIDENCE_SOURCES: readonly string[] = [
  */
 export const RESERVED_EVIDENCE_SOURCES: readonly string[] = [
   DELIVERY_GATE_EVIDENCE_SOURCE,
+  LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
   ...RELEASE_OBJECT_EVIDENCE_SOURCES,
 ];
 

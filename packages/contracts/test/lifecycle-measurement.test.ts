@@ -177,6 +177,13 @@ describe("lifecycle measurement plan", () => {
       "+15551234567",
       "First Last",
       "1 Main Street, Springfield",
+      // Lexical shapes that carry no `@` or whitespace but still name a
+      // person, a device, or an account rather than a metric.
+      "5551234567",
+      "u_123",
+      "user:123",
+      "2026-09-12",
+      "device.9f2b7c1d4e5a6b7c8d9e0f1a2b3c4d5e",
     ]) {
       expect(
         LifecycleMeasurementPlanDraftSchema.safeParse(
@@ -184,6 +191,14 @@ describe("lifecycle measurement plan", () => {
         ).success,
       ).toBe(false);
     }
+  });
+
+  it("rejects a plan key that carries no word", () => {
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({ planKey: "1234567890" }),
+      ).success,
+    ).toBe(false);
   });
 
   it("rejects unknown plan fields such as a per-recipient key", () => {
