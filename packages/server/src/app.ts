@@ -101,7 +101,7 @@ import { createApplicationsRouter } from "./routes/applications.js";
 import { createRunsRouter, type RunControl } from "./routes/runs.js";
 import { createEvidenceRouter } from "./routes/evidence.js";
 import { createExternalActionsRouter } from "./routes/external-actions.js";
-import { requestLogging } from "./request-logging.js";
+import { requestLogging, templatedPath } from "./request-logging.js";
 import { classifyHttpError } from "./http-errors.js";
 import { OperatorCommandService } from "./operator-command-service.js";
 import type { ExternalActionCommandStore } from "./operator-command-service.js";
@@ -640,7 +640,7 @@ export function createApp(options: {
         err: normalized,
         eventType: "http.request.unhandled_error",
         method: request.method,
-        path: request.path,
+        path: templatedPath(request),
       },
       "Unhandled HTTP request error",
     );

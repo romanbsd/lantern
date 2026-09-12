@@ -16,7 +16,7 @@ const traceParent = /^00-([a-f0-9]{32})-([a-f0-9]{16})-([a-f0-9]{2})$/i;
 // rather than the resolved request path, so raw path segments that carry
 // external/provider identifiers (Chatwoot conversation/message ids, etc.)
 // never reach telemetry spans or logs.
-function templatedPath(request: Parameters<RequestHandler>[0]): string {
+export function templatedPath(request: Parameters<RequestHandler>[0]): string {
   const routePath = (request.route as { path?: string } | undefined)?.path;
   return typeof routePath === "string"
     ? request.baseUrl + routePath

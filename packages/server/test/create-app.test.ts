@@ -6,7 +6,12 @@ import {
   OperatorApplicationSchema,
   type CreateApplicationRequest,
 } from "@lantern/contracts";
-import type { DatabaseClient, ApplicationStore } from "@lantern/db";
+import type {
+  DatabaseClient,
+  ApplicationStore,
+  SupportInvestigationStore,
+} from "@lantern/db";
+import { createLogger } from "@lantern/observability";
 import { createApp } from "../src/app.js";
 
 type AuthSession = {
@@ -182,6 +187,55 @@ describe("createApp", () => {
         delete process.env.LANTERN_CHATWOOT_TIMEOUT_MS;
       else process.env.LANTERN_CHATWOOT_TIMEOUT_MS = original;
     }
+  });
+
+  it("logs the templated route, not the raw path, for an unhandled error", async () => {
+    const database = buildDatabase({
+      applicationRows: [],
+      controlsByApplicationId: new Map(),
+      budgetsByApplicationId: new Map(),
+      shouldFailApplicationsQuery: false,
+    });
+    const lines: string[] = [];
+    const logger = createLogger({
+      service: "test",
+      level: "error",
+      destination: {
+        write: (chunk: string) => {
+          lines.push(chunk);
+        },
+      },
+    });
+    const supportInvestigationStore: SupportInvestigationStore = {
+      resolveEndpoint: async () => {
+        throw new Error("boom");
+      },
+      recordConversationRead: async () => {
+        throw new Error("unreachable");
+      },
+      recordMessageRead: async () => {
+        throw new Error("unreachable");
+      },
+      purgeExpiredReceipts: async () => 0,
+    };
+    const app = createApp({
+      database,
+      sessionResolver: async () => operator,
+      trustedOrigins: [trustedOrigin],
+      logger,
+      supportInvestigationStore,
+    });
+
+    const externalConversationId = "555";
+    const response = await request(app).get(
+      `/api/applications/${applicationId}/support-investigation/connections/b2222222-2222-4222-8222-222222222222/endpoints/c3333333-3333-4333-8333-333333333333/conversations/${externalConversationId}`,
+    );
+    expect(response.status).toBe(500);
+    const event = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+    expect(event.path).toBe(
+      "/connections/:connectionId/endpoints/:endpointId/conversations/:externalConversationId",
+    );
+    expect(JSON.stringify(event)).not.toContain(externalConversationId);
   });
 
   it("returns health status on /healthz without authentication", async () => {
