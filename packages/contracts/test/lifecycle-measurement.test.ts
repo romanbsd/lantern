@@ -23,6 +23,7 @@ function planDraft(overrides: Record<string, unknown> = {}) {
     assignedUnit: "account",
     allocation: { treatmentPercent: 90, holdoutPercent: 10 },
     assignmentMethod: "deterministic_hash",
+    firstExposureWindowStart: "2026-09-01T00:00:00.000Z",
     exposureWindowHours: 168,
     conversionWindowHours: 72,
     primaryMetric: { metricKey: "activation_rate", direction: "increase" },
@@ -74,6 +75,7 @@ function providerResult(overrides: Record<string, unknown> = {}) {
 function snapshot(overrides: Record<string, unknown> = {}) {
   return {
     provider: "statsig",
+    adapterRevision: "statsig@2026.09.12",
     providerSnapshotId: "b".repeat(64),
     sourceSha256: "c".repeat(64),
     observedAt: "2026-09-12T00:00:00.000Z",
@@ -195,6 +197,10 @@ describe("lifecycle measurement plan", () => {
       // A dialable number split across version segments is still a number.
       providerResult({ calculationVersion: "1.5551234567" }),
       providerResult({ calculationVersion: "15551234567.1" }),
+      // A telephone or subject number written with the dots a version uses: the
+      // grouping is what gives it away, since the shape is otherwise a version.
+      providerResult({ calculationVersion: "555.123.4567" }),
+      providerResult({ calculationVersion: "123.45.6789" }),
       providerResult({
         significance: {
           method: "user:123",
@@ -284,12 +290,49 @@ describe("lifecycle measurement plan", () => {
           .success,
       ).toBe(false);
     }
-    // A dotted provider key is a provider key: the evaluator refuses a snapshot
+    // A dotted provider key is a provider key: the adapter revision it carries
+    // has to name that same provider, and the evaluator refuses a snapshot
     // whose provider is not the plan connection's provider, so the value is
-    // bound to a catalogued connection rather than authored by the caller.
+    // bound to a registered connection rather than authored by the caller.
+    expect(
+      LifecycleMeasurementSnapshotSchema.safeParse(
+        snapshot({
+          provider: "alice.smith",
+          adapterRevision: "alice.smith@2026.09.12",
+        }),
+      ).success,
+    ).toBe(true);
+  });
+
+  it("rejects a result normalized under another provider's adapter revision", () => {
+    // The revision names the adapter that read the provider's export, so a
+    // result cannot borrow a catalogued revision from a different provider to
+    // look attested.
     expect(
       LifecycleMeasurementSnapshotSchema.safeParse(
         snapshot({ provider: "alice.smith" }),
+      ).success,
+    ).toBe(false);
+    for (const adapterRevision of [
+      // A pinned revision of the right provider but not the pinned one.
+      "statsig@2026.09.11",
+      // The pinned date under a provider the snapshot does not claim.
+      "amplitude@2026.09.12",
+      // Not a revision at all.
+      "statsig",
+      "statsig@2026-09-12",
+      "statsig@2026.09.12.1",
+      "Statsig@2026.09.12",
+    ]) {
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(
+          snapshot({ adapterRevision }),
+        ).success,
+      ).toBe(false);
+    }
+    expect(
+      LifecycleMeasurementSnapshotSchema.safeParse(
+        snapshot({ adapterRevision: "statsig@2026.09.12" }),
       ).success,
     ).toBe(true);
   });
@@ -428,6 +471,33 @@ describe("lifecycle measurement plan", () => {
     expect(parsed.success).toBe(false);
   });
 
+  it("requires the plan to precommit the instant its timeline opens", () => {
+    // A precommitted analysis count without a precommitted origin still leaves
+    // the caller free to choose which periods the looks measure after seeing
+    // earlier ones, which is the selection the count exists to rule out.
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({ firstExposureWindowStart: undefined }),
+      ).success,
+    ).toBe(false);
+    for (const firstExposureWindowStart of [
+      // A date with no time of day is not an instant a window can open at.
+      "today",
+      "2026-09-01",
+    ]) {
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ firstExposureWindowStart }),
+        ).success,
+      ).toBe(false);
+    }
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({ firstExposureWindowStart: "2026-09-01T00:00:00.000Z" }),
+      ).success,
+    ).toBe(true);
+  });
+
   it("requires the plan to precommit a confidence level", () => {
     expect(
       LifecycleMeasurementPlanDraftSchema.safeParse(
@@ -501,15 +571,20 @@ describe("lifecycle measurement plan", () => {
   });
 
   it("refuses a stop rule its own windows cannot carry out", () => {
-    // The windows measure 168 + 72 = 240 hours, and the measured span is pinned
-    // to the plan, so a horizon beyond it can never be reached and a cadence
-    // the span does not land on can never be read on. Both would leave the
-    // experiment open for good, so they are refused when the plan is recorded.
-    expect(
-      LifecycleMeasurementPlanDraftSchema.safeParse(
-        planDraft({ stopRule: { kind: "fixed_horizon", horizonHours: 241 } }),
-      ).success,
-    ).toBe(false);
+    // The windows measure 168 + 72 = 240 hours and the measured span is pinned
+    // to the plan, so a single fixed-horizon readout is the horizon elapsing at
+    // an instant its own windows measure: a longer horizon stops after the
+    // conversion window closed, and a shorter one reads data from beyond the
+    // stop it declares. A cadence the span does not land on can never be read
+    // on. Either way the experiment would never settle as planned, so both are
+    // refused when the plan is recorded.
+    for (const horizonHours of [241, 239]) {
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ stopRule: { kind: "fixed_horizon", horizonHours } }),
+        ).success,
+      ).toBe(false);
+    }
     expect(
       LifecycleMeasurementPlanDraftSchema.safeParse(
         planDraft({ stopRule: { kind: "fixed_horizon", horizonHours: 240 } }),

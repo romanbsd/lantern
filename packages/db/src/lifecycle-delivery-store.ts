@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import {
   LifecycleDeliveryObservationSchema,
   LifecycleJourneyDraftSchema,
@@ -195,7 +195,14 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
   async recordRevision(
     input: RecordLifecycleJourneyRevisionInput,
   ): Promise<LifecycleJourneyRevision> {
-    return recordRevisionWithSql(this.sql, input);
+    // The journey lock has to outlive the insert it serialises. Its own
+    // statement alone autocommits and releases the lock immediately, so the
+    // insert runs in a transaction that holds the lock until the revision is
+    // committed — otherwise a measurement admission could read revision N under
+    // the lock and commit a win after revision N + 1 lands.
+    return this.sql.begin(async (transaction) =>
+      recordRevisionWithSql(transaction, input),
+    );
   }
 
   async recordRevisionInTransaction(
@@ -415,7 +422,7 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
 }
 
 export async function releaseCommandWithSql(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   input: ClaimLifecycleDeliveryCommandInput,
 ): Promise<void> {
   await sql`
@@ -437,7 +444,7 @@ export async function releaseCommandWithSql(
  * is published in between.
  */
 export async function lockLifecycleJourney(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   applicationId: string,
   journeyKey: string,
 ): Promise<void> {
@@ -449,7 +456,7 @@ export async function lockLifecycleJourney(
 }
 
 export async function recordRevisionWithSql(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   input: RecordLifecycleJourneyRevisionInput,
 ): Promise<LifecycleJourneyRevision> {
   await lockLifecycleJourney(sql, input.applicationId, input.journeyKey);
@@ -515,7 +522,7 @@ export async function recordRevisionWithSql(
  * same lock as the writer that publishes the next one.
  */
 export async function latestRevisionWithSql(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   applicationId: string,
   connectionId: string,
   journeyKey: string,

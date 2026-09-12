@@ -21,9 +21,36 @@ export const lifecycleMeasurementScope = "lifecycle.measurement.write";
 /** Evidence source owned by the measurement evaluator; reserved against generic writes. */
 export const LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE =
   "lifecycle:measurement_result";
-export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.2.0";
-export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.2.0";
-export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.2.0";
+export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.3.0";
+export const LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION = "1.3.0";
+export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.3.0";
+export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.3.0";
+
+/**
+ * Revision of the adapter that normalizes one provider's experiment or
+ * analytics export into an aggregate snapshot. Every pinned adapter revision in
+ * this repository is provider-scoped — `dittofeed@2026.09.11`,
+ * `mastodon@1.0.0` — and a connection's `manifestRevision` names the adapter
+ * its data was read with, so the measurement revision is derived from the
+ * provider it normalizes rather than named once for all providers. A result
+ * therefore cannot be attested by a connection pinned to another provider's
+ * adapter revision, and every provider has exactly one revision whose results
+ * may be graded.
+ *
+ * What this does not do, stated rather than implied: no provider export reader
+ * exists in this repository, so nothing here parses the payload a result cites.
+ * The numbers a normalized result carries are attested by this revision and by
+ * the provider observation the result names, not recomputed from the export.
+ * Until a reader exists, a result is a claim by the pinned adapter rather than
+ * an independent reconciliation, and a caller citing a genuine observation can
+ * still submit numbers that observation does not contain.
+ */
+export const LIFECYCLE_MEASUREMENT_ADAPTER_REVISION = "2026.09.12";
+
+/** The one adapter revision whose normalized result a provider may be graded on. */
+export function lifecycleMeasurementAdapterRevision(provider: string): string {
+  return `${provider}@${LIFECYCLE_MEASUREMENT_ADAPTER_REVISION}`;
+}
 export const LIFECYCLE_MEASUREMENT_MAX_WINDOW_HOURS = 24 * 365;
 export const LIFECYCLE_MEASUREMENT_MAX_DATA_LATENCY_HOURS = 24 * 90;
 /**
@@ -75,21 +102,41 @@ export const LifecycleMeasurementIdentifierSchema = z
   );
 
 /**
+ * Digit groupings no provider version uses but a recipient reference does: a
+ * telephone number (`555.123.4567`) and a social-security number are the same
+ * shape as a dotted version, so the grouping itself is what has to be refused.
+ */
+const LifecycleMeasurementIdentifierNumberPattern =
+  /^\d{3}[.-]\d{2}[.-]\d{4}$|^v?\d{3}[.-]\d{3}[.-]\d{4}$/;
+
+/**
  * Provider calculation version. Version-shaped rather than free text: an
  * optional `v`, a sequence of dotted number segments each bounded to a length
  * no account or device number reaches, and an optional build or pre-release
  * suffix. Bounded segments reject the long numbers a provider might echo as a
- * customer or device reference, but a version and a dotted number are the same
- * shape, so a short number written with a dot in it remains storable here; the
- * durable fix is to resolve the version against an adapter-owned catalogue and
- * keep the raw provider string out of the domain, which no catalogue in this
- * repository provides yet.
+ * customer or device reference, and a separator-only run of ten or more digits
+ * — or a grouped `3-3-4` or `3-2-4` number — is refused outright, so a
+ * telephone or account number cannot be stored here merely because a version
+ * and a dotted number share a shape. Real versions are unaffected: `1.4.2`,
+ * `v3.1`, `2026.09.12`, and `2024.09.12.1` all pass. The durable fix is to
+ * resolve the version against an adapter-owned catalogue and keep the raw
+ * provider string out of the domain, which no catalogue in this repository
+ * provides yet.
  */
 export const LifecycleMeasurementVersionSchema = z
   .string()
   .trim()
   .regex(
     /^v?[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}(?:[-+][0-9A-Za-z][0-9A-Za-z.-]{0,15})?$/,
+  )
+  .refine(
+    (value) =>
+      !LifecycleMeasurementIdentifierNumberPattern.test(value) &&
+      value.replace(/\D/g, "").length < 10,
+    {
+      message:
+        "a calculation version must not be shaped like a telephone, account, or subject number",
+    },
   );
 
 /**
@@ -248,6 +295,15 @@ export const LifecycleMeasurementPlanDraftSchema = z
     assignedUnit: LifecycleMeasurementAssignedUnitSchema,
     allocation: LifecycleMeasurementAllocationSchema,
     assignmentMethod: LifecycleMeasurementAssignmentMethodSchema,
+    /**
+     * When the plan's timeline opens. Every readout measures a period fixed by
+     * this instant before the data is seen: the look at ordinal `n` measures
+     * the period that opens `n - 1` analysis intervals later. A precommitted
+     * look count without a precommitted timeline would leave the caller free to
+     * choose which periods to look at after seeing earlier ones, which is the
+     * adaptive selection the count exists to rule out.
+     */
+    firstExposureWindowStart: IsoDateTimeSchema,
     exposureWindowHours: z
       .number()
       .int()
@@ -298,11 +354,15 @@ export const LifecycleMeasurementPlanDraftSchema = z
     // close it.
     const measuredHours = plan.exposureWindowHours + plan.conversionWindowHours;
     if (plan.stopRule.kind === "fixed_horizon") {
-      if (plan.stopRule.horizonHours > measuredHours) {
+      // A fixed horizon is read once, when it elapses, and a readout only
+      // measures what the declared windows cover. A horizon shorter than the
+      // measured span would read before the conversion window closed; a longer
+      // one would stop at an instant the plan's windows never measure.
+      if (plan.stopRule.horizonHours !== measuredHours) {
         context.addIssue({
           code: "custom",
           path: ["stopRule", "horizonHours"],
-          message: `A ${String(plan.stopRule.horizonHours)}-hour horizon is longer than the ${String(measuredHours)} hours the declared windows measure`,
+          message: `A fixed horizon is the ${String(measuredHours)} hours the declared windows measure, not ${String(plan.stopRule.horizonHours)}`,
         });
       }
       return;
@@ -450,6 +510,20 @@ export type LifecycleMeasurementSnapshotStatus = z.infer<
 >;
 
 /**
+ * Shape of a pinned adapter revision: `<provider>@<year>.<month>.<day>`. The
+ * shape keeps anything but a revision out of the field; which revision is
+ * admissible is decided against the snapshot's own provider below.
+ */
+export const LifecycleMeasurementAdapterRevisionSchema = z
+  .string()
+  .trim()
+  .max(200)
+  .regex(
+    /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*@[0-9]{4}\.[0-9]{2}\.[0-9]{2}$/,
+    "an adapter revision is <provider>@<year>.<month>.<day>",
+  );
+
+/**
  * Aggregate provider snapshot. `no_data` and `incomplete` are distinct from a
  * discovered zero: a result the provider never produced cannot be admitted as
  * a successful empty measurement.
@@ -457,6 +531,16 @@ export type LifecycleMeasurementSnapshotStatus = z.infer<
 export const LifecycleMeasurementSnapshotSchema = z
   .object({
     provider: LifecycleMeasurementProviderSchema,
+    /**
+     * The pinned adapter revision that normalized the provider export into this
+     * aggregate. The field carries a revision, not free text, and the snapshot
+     * is refused unless it is exactly the revision pinned for its own provider,
+     * so an invented or stale normalizer cannot be named here. The evaluator
+     * additionally requires the plan's connection to be configured with this
+     * revision, so a result is graded only when the connection and the result
+     * agree on which adapter read the export.
+     */
+    adapterRevision: LifecycleMeasurementAdapterRevisionSchema,
     providerSnapshotId: Sha256Schema,
     /**
      * Digest of the provider payload this result was calculated from. It is
@@ -464,14 +548,19 @@ export const LifecycleMeasurementSnapshotSchema = z
      * observation made by the provider that owns the plan's connection, so a
      * result cannot cite unrelated records or records Lantern authored.
      *
-     * Known limitation, stated rather than implied: the digest binds a result
+     * Known limitations, stated rather than implied: the digest binds a result
      * to a payload those records attest, not to the population, unit, or
-     * account the payload covers. Lantern does not parse provider export
-     * schemas, so a provider payload for another population cannot be told
-     * apart from the one the plan names; what is enforced is that the plan's
-     * population digest is the journey revision's own recorded audience
-     * selection, and that some provider observation from the connection's
-     * provider vouches for the payload the result names.
+     * account the payload covers, and the aggregate numbers the result carries
+     * are attested by the pinned adapter revision rather than recomputed from
+     * the payload. Lantern does not parse provider export schemas, so a
+     * provider payload for another population cannot be told apart from the one
+     * the plan names, and a caller who cites a genuine provider observation can
+     * still submit numbers that observation does not contain; what is enforced
+     * is that the plan's population digest is the journey revision's own
+     * recorded audience selection, that some provider observation from the
+     * connection's provider vouches for the payload the result names, and that
+     * a catalogued adapter revision the connection is pinned to produced the
+     * normalized result.
      */
     sourceSha256: Sha256Schema,
     observedAt: IsoDateTimeSchema,
@@ -498,6 +587,19 @@ export const LifecycleMeasurementSnapshotSchema = z
   })
   .strict()
   .superRefine((value, context) => {
+    // The revision names the adapter that read this provider's export, so it
+    // has to be the revision pinned for the provider the snapshot claims. A
+    // result normalized under any other revision is not a catalogued reading of
+    // that provider, whatever the connection it is submitted through is pinned
+    // to.
+    const pinnedRevision = lifecycleMeasurementAdapterRevision(value.provider);
+    if (value.adapterRevision !== pinnedRevision) {
+      context.addIssue({
+        code: "custom",
+        path: ["adapterRevision"],
+        message: `A ${value.provider} result is normalized by ${pinnedRevision}, not ${value.adapterRevision}`,
+      });
+    }
     const start = Date.parse(value.exposureWindowStart);
     const exposureEnd = Date.parse(value.exposureWindowEnd);
     const conversionEnd = Date.parse(value.conversionWindowEnd);

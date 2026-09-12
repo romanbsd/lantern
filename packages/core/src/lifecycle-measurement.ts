@@ -17,16 +17,39 @@ import { isReservedEvidenceSource } from "./evidence.js";
 const HOUR_MS = 60 * 60 * 1_000;
 
 /**
- * Tolerance for comparisons between reported or derived floats — a p-value
- * against a significance level, a graded degradation against its threshold —
- * so a bound that is reached exactly is not decided by representation error.
+ * Whether a derived statistic exceeds a bound by more than the error of
+ * representing the two as binary floats. A bound that a value reaches exactly
+ * can land a few units in the last place on the wrong side of it — `23 / 40`
+ * is `0.5749999999999999`, and `|50 - 32.3|` is slightly over `17.7` — so an
+ * exact comparison decides a boundary by representation error. The tolerance is
+ * relative to the magnitudes involved, so it stays meaningful at a p-value of
+ * `1e-12` as well as at a percentage of `100`, and it never admits a value that
+ * is genuinely past the bound the way a fixed epsilon does.
  */
-const LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON = 1e-9;
+function exceedsRepresentationError(value: number, limit: number): boolean {
+  if (!(value > limit)) return false;
+  const scale = Math.max(Math.abs(value), Math.abs(limit));
+  return value - limit > scale * Number.EPSILON * 4;
+}
+
+/** The mirror of {@link exceedsRepresentationError} for a value below a floor. */
+function belowRepresentationError(value: number, floor: number): boolean {
+  if (!(value < floor)) return false;
+  const scale = Math.max(Math.abs(value), Math.abs(floor));
+  return floor - value > scale * Number.EPSILON * 4;
+}
 
 /** Structural connection projection; keeps core free of persistence types. */
 export type LifecycleMeasurementConnectionState = {
   id: string;
   provider: string;
+  /**
+   * The adapter revision this connection is pinned to. A normalized result
+   * names the adapter that produced it, and the connection has to be the one
+   * configured with that revision, so a result cannot be graded through a
+   * connection that was never pinned to the adapter claiming it.
+   */
+  manifestRevision: string;
   enabled: boolean;
   scope: "application" | "portfolio";
   capabilities: readonly string[];
@@ -251,33 +274,49 @@ function reportedDecimals(value: number): number {
 }
 
 /**
+ * Digits the reported values are written to, taken from the shortest decimal
+ * representation of the values that have a fractional part. Two integer values
+ * are exact: nothing about them was rounded.
+ */
+function referenceDecimalsOf(values: readonly number[]): number {
+  const precise = values.filter((value) => !Number.isInteger(value));
+  return precise.length === 0
+    ? 0
+    : Math.max(...precise.map((value) => reportedDecimals(value)));
+}
+
+/**
+ * Half a unit in the last place one reported value could be rounded by, at the
+ * precision the reported values are written to. A value with no fractional part
+ * of its own is graded at that shared precision rather than as exact, so an arm
+ * of `1` reported next to `0.24` is not treated as a whole unit; a reported
+ * zero is the same case.
+ */
+function decimalSlack(value: number, referenceDecimals: number): number {
+  if (Number.isInteger(value) && referenceDecimals === 0) return 0;
+  return (
+    0.5 *
+    10 **
+      -(Number.isInteger(value) || value === 0
+        ? referenceDecimals
+        : reportedDecimals(value))
+  );
+}
+
+/**
  * Largest discrepancy that rounding the given reported values to the decimals
  * the provider actually wrote can explain: half a unit in the last place each.
  * Values that are exact integers carry no rounding at all when every value
  * compared is an integer — two counts of `10` and `9` differ by exactly `1`, so
  * an effect of `2` is arithmetic the arms cannot express rather than a
- * rounding artifact. A reported value with no fractional part of its own
- * alongside a fractional one is graded at the fractional precision instead, so
- * a rate of `1` reported next to `0.24` is not treated as a whole unit; a
- * reported zero is the same case. Known limitation: a shortest decimal form
- * cannot show whether `0.20` was written to one place or two, so a value's
- * trailing zeros are not recoverable from the payload and its slack is the
- * wider one.
+ * rounding artifact. Known limitation: a shortest decimal form cannot show
+ * whether `0.20` was written to one place or two, so a value's trailing zeros
+ * are not recoverable from the payload and its slack is the wider one.
  */
 function reportingSlack(...values: readonly number[]): number {
-  if (values.every((value) => Number.isInteger(value))) return 0;
-  const precise = values.filter((value) => !Number.isInteger(value));
-  const reference = Math.max(
-    ...precise.map((value) => reportedDecimals(value)),
-  );
+  const reference = referenceDecimalsOf(values);
   return values.reduce(
-    (total, value) =>
-      total +
-      0.5 *
-        10 **
-          -(Number.isInteger(value) || value === 0
-            ? reference
-            : reportedDecimals(value)),
+    (total, value) => total + decimalSlack(value, reference),
     0,
   );
 }
@@ -344,6 +383,20 @@ export function evaluateLifecycleMeasurement(
         "connection.provider_mismatch",
         "snapshot.provider",
         "Connection provider is not the provider that produced the result",
+      ),
+    );
+  }
+  // The normalized result names the adapter revision that produced it, and the
+  // connection has to be pinned to that same revision. Otherwise a result
+  // normalized by one adapter revision would be graded through a connection
+  // configured for another, and the revision recorded in the evidence would
+  // describe something other than the deployment that read the export.
+  if (connection.manifestRevision !== snapshot.adapterRevision) {
+    issues.push(
+      issue(
+        "connection.manifest_revision_mismatch",
+        "snapshot.adapterRevision",
+        `Connection is pinned to ${connection.manifestRevision}, not the ${snapshot.adapterRevision} that normalized the result`,
       ),
     );
   }
@@ -703,7 +756,12 @@ export function evaluateLifecycleMeasurement(
       continue;
     }
     const coveragePercent = (arm.exposed / arm.assigned) * 100;
-    if (coveragePercent < plan.minimumExposureCoveragePercent) {
+    if (
+      belowRepresentationError(
+        coveragePercent,
+        plan.minimumExposureCoveragePercent,
+      )
+    ) {
       issues.push(
         issue(
           "coverage.insufficient",
@@ -731,9 +789,16 @@ export function evaluateLifecycleMeasurement(
   if (counted.assigned > 0) {
     const treatmentAssignSharePercent =
       (snapshot.arms.treatment.assigned / counted.assigned) * 100;
+    // The observed split is a quotient, and the plan's tolerance is a boundary
+    // it can reach exactly, so the deviation is graded with the tolerance of
+    // the arithmetic rather than with a raw comparison.
     if (
-      Math.abs(treatmentAssignSharePercent - plan.allocation.treatmentPercent) >
-      plan.sampleRatioTolerancePercent
+      exceedsRepresentationError(
+        Math.abs(
+          treatmentAssignSharePercent - plan.allocation.treatmentPercent,
+        ),
+        plan.sampleRatioTolerancePercent,
+      )
     ) {
       issues.push(
         issue(
@@ -962,6 +1027,30 @@ export function evaluateLifecycleMeasurement(
         "A readout must measure a period no readout already admitted has measured",
       ),
     );
+  } else if (
+    // The plan precommits its timeline, not only how many analyses it spends:
+    // the look at ordinal n measures the period that opens n - 1 analysis
+    // intervals after the plan's declared origin. Without this a caller could
+    // wait for a period that reads well and call it the next look, which is the
+    // adaptive selection the precommitted count exists to rule out. A
+    // fixed-horizon plan has one look, at its own origin.
+    Number.isFinite(exposureWindowStartMs) &&
+    Number.isFinite(Date.parse(plan.firstExposureWindowStart)) &&
+    exposureWindowStartMs !==
+      Date.parse(plan.firstExposureWindowStart) +
+        (lookIndex - 1) *
+          (plan.stopRule.kind === "sequential"
+            ? plan.stopRule.analysisIntervalHours
+            : 0) *
+          HOUR_MS
+  ) {
+    issues.push(
+      issue(
+        "window.off_schedule",
+        "snapshot.exposureWindowStart",
+        "A readout must measure the period the plan precommitted for this look",
+      ),
+    );
   } else if (priorReadouts.length >= plannedLooks(plan)) {
     // The plan precommitted how many analyses the experiment gets, so the looks
     // are spent rather than open-ended. Without this a plan could be read out
@@ -1016,12 +1105,11 @@ export function evaluateLifecycleMeasurement(
     // carry an effect of 0.45.
     const armDelta =
       snapshot.arms.treatment.metricValue - snapshot.arms.holdout.metricValue;
-    const roundingSlack =
-      reportingSlack(
-        snapshot.arms.treatment.metricValue,
-        snapshot.arms.holdout.metricValue,
-        effect.absoluteEffect,
-      ) + LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON;
+    const roundingSlack = reportingSlack(
+      snapshot.arms.treatment.metricValue,
+      snapshot.arms.holdout.metricValue,
+      effect.absoluteEffect,
+    );
     if (Math.sign(armDelta) !== Math.sign(effect.absoluteEffect)) {
       issues.push(
         issue(
@@ -1030,7 +1118,12 @@ export function evaluateLifecycleMeasurement(
           "Absolute effect disagrees with the reported arm values",
         ),
       );
-    } else if (Math.abs(effect.absoluteEffect - armDelta) > roundingSlack) {
+    } else if (
+      exceedsRepresentationError(
+        Math.abs(effect.absoluteEffect - armDelta),
+        roundingSlack,
+      )
+    ) {
       issues.push(
         issue(
           "effect.inconsistent",
@@ -1066,19 +1159,43 @@ export function evaluateLifecycleMeasurement(
           ),
         );
       } else {
-        const expectedPercent = (armDelta / Math.abs(holdoutValue)) * 100;
-        const relativeSlack =
-          (reportingSlack(
-            snapshot.arms.treatment.metricValue,
-            snapshot.arms.holdout.metricValue,
-          ) *
-            100) /
-            Math.abs(holdoutValue) +
-          reportingSlack(effect.relativeEffectPercent) +
-          LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON;
+        // A ratio of two provider-rounded numbers moves with the rounding of
+        // its denominator as much as with its numerator, so the interval the
+        // reported ratio may legitimately fall in is built from both arms —
+        // including the baseline extrema — rather than by scaling the numerator
+        // slack by the nominal baseline. Reported arms of `0.02` and `0.01` can
+        // honestly carry nearly `400%`: unrounded `0.0249` over `0.0051` is
+        // `388%` while both round to the reported values.
+        const treatmentValue = snapshot.arms.treatment.metricValue;
+        const armDecimals = referenceDecimalsOf([treatmentValue, holdoutValue]);
+        const armSlack = reportingSlack(treatmentValue, holdoutValue);
+        const holdoutSlack = decimalSlack(holdoutValue, armDecimals);
+        // The baseline interval never reaches zero: a reported value has as many
+        // decimals as its shortest form carries and is a multiple of the last of
+        // them, so half a unit in that place is at most half the value and its
+        // lowest rounding is at least half the value. An exactly zero baseline
+        // therefore has no ratio to grade and was already refused above; nothing
+        // else can put a zero in the denominator.
+        const baselineLow = holdoutValue - holdoutSlack;
+        const baselineHigh = holdoutValue + holdoutSlack;
+        const numeratorLow = armDelta - armSlack;
+        const numeratorHigh = armDelta + armSlack;
+        const expectedPercents = [numeratorLow, numeratorHigh].flatMap(
+          (numerator) =>
+            [baselineLow, baselineHigh].map(
+              (baseline) => (numerator / baseline) * 100,
+            ),
+        );
+        const ratioSlack = reportingSlack(effect.relativeEffectPercent);
         if (
-          Math.abs(effect.relativeEffectPercent - expectedPercent) >
-          relativeSlack
+          belowRepresentationError(
+            effect.relativeEffectPercent,
+            Math.min(...expectedPercents) - ratioSlack,
+          ) ||
+          exceedsRepresentationError(
+            effect.relativeEffectPercent,
+            Math.max(...expectedPercents) + ratioSlack,
+          )
         ) {
           issues.push(
             issue(
@@ -1098,8 +1215,7 @@ export function evaluateLifecycleMeasurement(
     const significance = result.significance;
     const requiredConfidence = requiredConfidenceLevel(plan);
     if (
-      significance.confidenceLevel <
-      requiredConfidence - LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON
+      belowRepresentationError(significance.confidenceLevel, requiredConfidence)
     ) {
       issues.push(
         issue(
@@ -1133,13 +1249,19 @@ export function evaluateLifecycleMeasurement(
     // The p-value is compared against the stricter of the level the provider
     // states and the level the plan's analyses require, so a result can be
     // neither weaker than the plan nor inconsistent with its own reported claim.
-    const allowedPValue =
-      Math.min(1 - significance.confidenceLevel, 1 - requiredConfidence) +
-      LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON;
+    // The comparison carries the tolerance of the arithmetic rather than a
+    // fixed epsilon: at a precommitted level of `1 - 1e-12` a fixed `1e-9`
+    // slack would admit a p-value a thousand times larger than the level the
+    // plan actually committed to.
+    const allowedPValue = Math.min(
+      1 - significance.confidenceLevel,
+      1 - requiredConfidence,
+    );
     if (
       significance.significant &&
       (intervalContainsZero ||
-        (significance.pValue !== null && significance.pValue > allowedPValue))
+        (significance.pValue !== null &&
+          exceedsRepresentationError(significance.pValue, allowedPValue)))
     ) {
       issues.push(
         issue(
@@ -1202,11 +1324,9 @@ export function evaluateLifecycleMeasurement(
       }
       // The degradation is derived from binary floats, so a threshold that a
       // guardrail reaches exactly is not exceeded by representation error: the
-      // comparison carries the same tolerance as the other derived statistics.
+      // comparison carries the tolerance of the arithmetic itself.
       if (
-        degradation >
-        guardrail.maxDegradationPercent +
-          LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON
+        exceedsRepresentationError(degradation, guardrail.maxDegradationPercent)
       ) {
         breachedGuardrails.push(guardrail.metricKey);
       }

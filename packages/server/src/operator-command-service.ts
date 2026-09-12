@@ -4195,6 +4195,7 @@ export class OperatorCommandService {
           connection: {
             id: connection.id,
             provider: connection.provider,
+            manifestRevision: connection.manifestRevision,
             enabled: connection.enabled,
             scope: connection.scope,
             capabilities: connection.capabilities,

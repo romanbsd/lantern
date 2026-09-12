@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Evidence, IntegrationConnection } from "@lantern/company-model";
 import {
+  LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION,
+  LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION,
   LifecycleMeasurementDecisionSchema,
   LifecycleMeasurementPlanDraftSchema,
   LifecycleMeasurementSnapshotSchema,
@@ -55,6 +57,26 @@ export class LifecycleMeasurementRequestConflictError extends Error {
  */
 export class LifecycleMeasurementPlanNotFoundError extends Error {
   override readonly name = "LifecycleMeasurementPlanNotFoundError";
+}
+
+/**
+ * A persisted plan revision was written under a schema version this build does
+ * not implement. Plan revisions are immutable and their digest is part of every
+ * verdict derived from them, so a row that cannot be read the way it was
+ * written is refused rather than reinterpreted.
+ */
+export class LifecycleMeasurementPlanVersionError extends Error {
+  override readonly name = "LifecycleMeasurementPlanVersionError";
+}
+
+/**
+ * A persisted snapshot was written under a schema version this build does not
+ * implement. A snapshot is immutable evidence: a newer build may add fields the
+ * evaluator grades, so reading an older row with the current parser would grade
+ * a result against fields its author never wrote.
+ */
+export class LifecycleMeasurementSnapshotVersionError extends Error {
+  override readonly name = "LifecycleMeasurementSnapshotVersionError";
 }
 
 export type LifecycleMeasurementPlanRevision = {
@@ -188,6 +210,7 @@ type PlanRow = {
   journey_revision: number;
   eligible_population_sha256: string;
   plan: unknown;
+  plan_schema_version: string;
   request_id: string;
   plan_sha256: string;
   created_by: string;
@@ -212,21 +235,22 @@ type SnapshotRow = {
   decision: LifecycleMeasurementDecision["decision"];
   decision_detail: unknown;
   snapshot: unknown;
+  snapshot_schema_version: string;
   evidence_id: string;
   created_at: Date;
 };
 
 const PLAN_COLUMNS = `
   id, application_id, connection_id, plan_key, revision, journey_key,
-  journey_revision, eligible_population_sha256, plan, request_id,
-  plan_sha256, created_by, created_at
+  journey_revision, eligible_population_sha256, plan, plan_schema_version,
+  request_id, plan_sha256, created_by, created_at
 `;
 
 const SNAPSHOT_COLUMNS = `
   id, application_id, plan_id, plan_key, plan_revision, journey_key,
   journey_revision, connection_id, provider, provider_snapshot_id,
   source_sha256, snapshot_sha256, observed_at, status, decision,
-  decision_detail, snapshot, evidence_id, created_at
+  decision_detail, snapshot, snapshot_schema_version, evidence_id, created_at
 `;
 
 export interface LifecycleMeasurementStore {
@@ -593,12 +617,13 @@ export async function recordPlanRevisionWithSql(
   const inserted = await sql<PlanRow[]>`
     INSERT INTO lifecycle_measurement_plans (
       application_id, id, connection_id, plan_key, revision, journey_key,
-      journey_revision, eligible_population_sha256, plan, request_id,
-      plan_sha256, created_by
+      journey_revision, eligible_population_sha256, plan, plan_schema_version,
+      request_id, plan_sha256, created_by
     ) VALUES (
       ${input.applicationId}, ${id}, ${plan.connectionId}, ${plan.planKey},
       ${plan.revision}, ${plan.journeyKey}, ${plan.journeyRevision},
-      ${plan.eligiblePopulationSha256}, ${sql.json(plan)}, ${input.requestId},
+      ${plan.eligiblePopulationSha256}, ${sql.json(plan)},
+      ${LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION}, ${input.requestId},
       ${input.planSha256}, ${input.createdBy}
     )
     RETURNING ${sql.unsafe(PLAN_COLUMNS)}
@@ -783,7 +808,7 @@ export async function admitEvaluatedMeasurementWithSql(
       application_id, id, plan_id, plan_key, plan_revision, journey_key,
       journey_revision, connection_id, provider, provider_snapshot_id,
       source_sha256, snapshot_sha256, observed_at, status, decision,
-      decision_detail, snapshot, evidence_id
+      decision_detail, snapshot, snapshot_schema_version, evidence_id
     ) VALUES (
       ${input.applicationId}, ${id}, ${planRevision.id}, ${snapshot.planKey},
       ${snapshot.planRevision}, ${snapshot.journeyKey},
@@ -791,7 +816,8 @@ export async function admitEvaluatedMeasurementWithSql(
       ${snapshot.provider}, ${snapshot.providerSnapshotId},
       ${snapshot.sourceSha256}, ${snapshotSha256}, ${snapshot.observedAt},
       ${snapshot.status}, ${decision.decision}, ${sql.json(decision)},
-      ${sql.json(snapshot)}, ${evidence.id}
+      ${sql.json(snapshot)}, ${LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION},
+      ${evidence.id}
     )
     ON CONFLICT DO NOTHING
     RETURNING ${sql.unsafe(SNAPSHOT_COLUMNS)}
@@ -874,6 +900,14 @@ function clampLimit(limit: number): number {
 }
 
 function mapPlan(row: PlanRow): LifecycleMeasurementPlanRevision {
+  // A plan is read back under the shape its author wrote. Schema versions are
+  // not forward/backward compatible: an older build would drop fields that the
+  // digest covers, so a revision this build cannot read is refused outright.
+  if (row.plan_schema_version !== LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION) {
+    throw new LifecycleMeasurementPlanVersionError(
+      `Lifecycle measurement plan ${row.plan_key} revision ${String(row.revision)} was recorded under schema version ${row.plan_schema_version}, not ${LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION}`,
+    );
+  }
   return {
     id: row.id,
     applicationId: row.application_id,
@@ -892,6 +926,16 @@ function mapPlan(row: PlanRow): LifecycleMeasurementPlanRevision {
 }
 
 function mapSnapshot(row: SnapshotRow): LifecycleMeasurementRecord {
+  // Same rule as a plan: a snapshot is read back under the shape it was written
+  // in, never reinterpreted under the current one.
+  if (
+    row.snapshot_schema_version !==
+    LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION
+  ) {
+    throw new LifecycleMeasurementSnapshotVersionError(
+      `Lifecycle measurement snapshot ${row.provider_snapshot_id} was recorded under schema version ${row.snapshot_schema_version}, not ${LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION}`,
+    );
+  }
   return {
     id: row.id,
     applicationId: row.application_id,
