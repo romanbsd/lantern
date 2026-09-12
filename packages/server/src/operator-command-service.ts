@@ -4247,35 +4247,45 @@ export class OperatorCommandService {
       },
     });
 
-    await this.audit({
-      eventType:
-        stored.decision.decision === "inconclusive"
-          ? "lifecycle.measurement_result.inconclusive"
-          : "lifecycle.measurement_result_recorded",
-      message: "Lifecycle holdout measurement result admitted",
-      companyId,
-      applicationId,
-      actor: { kind: "human", id: actorId },
-      metadata: {
-        evidenceId: stored.evidenceId,
-        planRevisionId: stored.planId,
-        planKey: stored.planKey,
-        planRevision: stored.planRevision,
-        journeyKey: stored.journeyKey,
-        journeyRevision: stored.journeyRevision,
-        connectionId: stored.connectionId,
-        provider: stored.provider,
-        providerSnapshotId: stored.providerSnapshotId,
-        status: stored.status,
-        decision: stored.decision.decision,
-        admissible: stored.decision.admissible,
-        issueCodes: stored.decision.issues.map((entry) => entry.code),
-        treatmentExposed: stored.decision.treatmentExposed,
-        holdoutExposed: stored.decision.holdoutExposed,
-      },
-    });
+    // Only the call that wrote the snapshot records an admission. A replay of
+    // one request key answers before the lock is taken, and two racing
+    // identical ingests both reach this point while only one of them commits,
+    // so auditing unconditionally would multiply the admission event for one
+    // admitted result.
+    if (stored.admitted) {
+      await this.audit({
+        eventType:
+          stored.record.decision.decision === "inconclusive"
+            ? "lifecycle.measurement_result.inconclusive"
+            : "lifecycle.measurement_result_recorded",
+        message: "Lifecycle holdout measurement result admitted",
+        companyId,
+        applicationId,
+        actor: { kind: "human", id: actorId },
+        metadata: {
+          evidenceId: stored.record.evidenceId,
+          planRevisionId: stored.record.planId,
+          planKey: stored.record.planKey,
+          planRevision: stored.record.planRevision,
+          journeyKey: stored.record.journeyKey,
+          journeyRevision: stored.record.journeyRevision,
+          connectionId: stored.record.connectionId,
+          provider: stored.record.provider,
+          providerSnapshotId: stored.record.providerSnapshotId,
+          status: stored.record.status,
+          decision: stored.record.decision.decision,
+          admissible: stored.record.decision.admissible,
+          issueCodes: stored.record.decision.issues.map((entry) => entry.code),
+          treatmentExposed: stored.record.decision.treatmentExposed,
+          holdoutExposed: stored.record.decision.holdoutExposed,
+        },
+      });
+    }
 
-    return { evidenceId: stored.evidenceId, decision: stored.decision };
+    return {
+      evidenceId: stored.record.evidenceId,
+      decision: stored.record.decision,
+    };
   }
 
   /**
