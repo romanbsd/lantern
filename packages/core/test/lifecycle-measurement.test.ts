@@ -101,11 +101,31 @@ function deepMerge(base: unknown, patch: unknown): unknown {
  * the readout attestation — intact. An id the base does not have is appended,
  * which is how the multi-record cases add a second export.
  */
+/**
+ * A cited record with both provenance sets present. The fixture states only the
+ * set the case it belongs to is about, so a record that declares neither is a
+ * record with no provider observation and no derived edge rather than one every
+ * use has to read defensively. The record is read as untrusted data, which is
+ * what the fixture JSON is.
+ */
+function withProvenanceSets(source: unknown): LifecycleMeasurementSourceState {
+  const record = source as Record<string, unknown>;
+  return {
+    ...(record as unknown as LifecycleMeasurementSourceState),
+    providerProvenance: Array.isArray(record.providerProvenance)
+      ? (record.providerProvenance as LifecycleMeasurementSourceState["providerProvenance"])
+      : [],
+    derivedProvenance: Array.isArray(record.derivedProvenance)
+      ? (record.derivedProvenance as LifecycleMeasurementSourceState["derivedProvenance"])
+      : [],
+  };
+}
+
 function mergeResolvedSources(
   base: readonly LifecycleMeasurementSourceState[],
   overrides: unknown,
 ): readonly LifecycleMeasurementSourceState[] {
-  if (!Array.isArray(overrides)) return base;
+  if (!Array.isArray(overrides)) return base.map(withProvenanceSets);
   const byId = new Map(base.map((source) => [source.id, source]));
   const added: LifecycleMeasurementSourceState[] = [];
   for (const override of overrides) {
@@ -120,7 +140,9 @@ function mergeResolvedSources(
       deepMerge(existing, override) as LifecycleMeasurementSourceState,
     );
   }
-  return [...base.map((source) => byId.get(source.id) ?? source), ...added];
+  return [...base.map((source) => byId.get(source.id) ?? source), ...added].map(
+    withProvenanceSets,
+  );
 }
 
 /**
@@ -280,6 +302,12 @@ function evaluate(casePatch?: Record<string, unknown>) {
               : citedEntry.contentSha256,
         };
       }),
+      // A derived edge names the record it was derived from and that record's
+      // own digest, so a case that patches the export payload sees the edge
+      // follow it the way the citation does.
+      derivedProvenance: source.derivedProvenance.map((entry) =>
+        substituteDigests(entry, digests),
+      ),
     };
   });
   const input: LifecycleMeasurementEvaluationInput = {
@@ -430,6 +458,74 @@ describe("lifecycle holdout measurement evaluation", () => {
     expect(fromResult.issueCodes).toContain("guardrail.primary_metric_overlap");
     expect(fromResult.decision).toBe("inconclusive");
     expect(fromResult.admissible).toBe(false);
+  });
+
+  it("refuses a readout attestation that claims the provider observed it", () => {
+    // The record is written by this repository's reader, which is what computed
+    // the readout digest the record names, so a provenance entry claiming the
+    // provider observed that digest is a claim the provider never made. What
+    // attests the readout is the derivation the record carries instead, so a
+    // record that only claims its own observation attests nothing.
+    const base = evaluate().input;
+    const sources = base.resolvedSources.map((source) =>
+      source.derivedProvenance.length > 0
+        ? {
+            ...source,
+            derivedProvenance: [],
+            providerProvenance: [
+              {
+                source: base.connection.provider,
+                contentSha256: source.contentSha256,
+                observedAt: base.snapshot.observedAt,
+              },
+            ],
+          }
+        : source,
+    );
+    const decision = summarize(
+      evaluateLifecycleMeasurement({ ...base, resolvedSources: sources }),
+    );
+    expect(decision.issueCodes).toContain("provider.result_unreconciled");
+    expect(decision.decision).toBe("inconclusive");
+  });
+
+  it("applies the cohort floor to the counts a stored plan reports", () => {
+    // The contract refuses a declared minimum below the floor, so this is the
+    // door for a revision an older build wrote: the floor is applied to the arm
+    // counts themselves rather than trusted to the plan's own number, because a
+    // verdict resting on an arm of one person is a description of that person.
+    const base = evaluate().input;
+    const arms = (holdoutExposed: number) => ({
+      treatment: {
+        assigned: 180,
+        exposed: 180,
+        conversions: 43,
+        metricValue: 0.24,
+      },
+      holdout: {
+        assigned: holdoutExposed,
+        exposed: holdoutExposed,
+        conversions: 4,
+        metricValue: 0.2,
+      },
+    });
+    const plan = { ...base.plan, minimumSamplePerArm: 1 };
+    const below = summarize(
+      evaluateLifecycleMeasurement({
+        ...base,
+        plan,
+        snapshot: { ...base.snapshot, arms: arms(29) },
+      }),
+    );
+    expect(below.issueCodes).toContain("sample.insufficient");
+    const atFloor = summarize(
+      evaluateLifecycleMeasurement({
+        ...base,
+        plan,
+        snapshot: { ...base.snapshot, arms: arms(30) },
+      }),
+    );
+    expect(atFloor.issueCodes).not.toContain("sample.insufficient");
   });
 
   it("sorts issues deterministically", () => {

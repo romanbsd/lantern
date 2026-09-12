@@ -4,6 +4,8 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   LIFECYCLE_MEASUREMENT_ADAPTER_REVISION,
+  LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
+  LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM,
   LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION,
   LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
   LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND,
@@ -454,12 +456,17 @@ if (!databaseUrl) {
       applicationId,
       value,
       plan.connectionId,
+      exported,
     );
     return {
       ...request,
       snapshot: {
         ...value,
-        sourceEvidenceIds: [...value.sourceEvidenceIds, exported, attestation],
+        sourceEvidenceIds: [
+          ...value.sourceEvidenceIds,
+          exported.id,
+          attestation,
+        ],
       },
     };
   }
@@ -663,7 +670,7 @@ if (!databaseUrl) {
     value: LifecycleMeasurementFixture,
     defect: CitedRecordDefect = {},
     arms?: unknown,
-  ): Promise<string> {
+  ): Promise<{ id: string; contentSha256: string; observedAt: string }> {
     const content = providerExportPayload(value, plan, arms);
     // The instant the readout reports, which the provider observation shares:
     // an export observed after the result it carries is refused. The record's
@@ -671,50 +678,55 @@ if (!databaseUrl) {
     // export moves the provider observation instead, which is the instant that
     // vouches for the numbers.
     const observedAt = value.observedAt;
-    return (
-      await evidence.record({
-        id: randomUUID(),
-        type: "evidence",
-        schemaVersion: "1.0.0",
-        companyId,
-        applicationId,
-        createdAt: observedAt,
-        createdBy: { kind: "service", id: "statsig-adapter" },
-        traceId: randomUUID(),
-        causationId: null,
-        correlationId: null,
-        provenance: [
-          {
-            kind: defect.provenanceKind ?? "tool",
-            source: defect.provenanceSource ?? providerFor(value.planKey),
-            observedAt: defect.provenanceObservedAt ?? observedAt,
-            contentSha256: canonicalSha256(content),
-            revision: null,
-          },
-        ],
-        source: LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
-        observedAt,
-        content,
-        contentSha256: canonicalSha256(content),
-        confidence: 1,
-        sensitivity: "internal",
-        artifactId: null,
-        expiresAt: null,
-      })
-    ).id;
+    const recorded = await evidence.record({
+      id: randomUUID(),
+      type: "evidence",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: observedAt,
+      createdBy: { kind: "service", id: "statsig-adapter" },
+      traceId: randomUUID(),
+      causationId: null,
+      correlationId: null,
+      provenance: [
+        {
+          kind: defect.provenanceKind ?? "tool",
+          source: defect.provenanceSource ?? providerFor(value.planKey),
+          observedAt: defect.provenanceObservedAt ?? observedAt,
+          contentSha256: canonicalSha256(content),
+          revision: null,
+        },
+      ],
+      source: LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
+      observedAt,
+      content,
+      contentSha256: canonicalSha256(content),
+      confidence: 1,
+      sensitivity: "internal",
+      artifactId: null,
+      expiresAt: null,
+    });
+    return {
+      id: recorded.id,
+      contentSha256: recorded.contentSha256,
+      observedAt: recorded.observedAt,
+    };
   }
 
   /**
-   * The provider-authored attestation of one normalized readout, recorded by a
-   * service and attested in its own provenance by the connection's provider at
-   * the instant the readout was observed. The evaluator refuses a result whose
-   * readout no provider record vouches for, so a snapshot is only admissible
-   * once this record exists and is cited.
+   * The attestation of one normalized readout, recorded by the reader that
+   * normalized it. Its own provenance is a derived edge to the export record it
+   * was normalized from — the record the provider does attest — rather than a
+   * claim that the provider observed a digest this repository computed. The
+   * evaluator refuses a result whose readout no such chain vouches for, so a
+   * snapshot is only admissible once this record exists and is cited.
    */
   async function recordReadoutAttestation(
     applicationId: string,
     value: LifecycleMeasurementFixture,
     connectionId: string,
+    exportRecord: { id: string; contentSha256: string; observedAt: string },
   ): Promise<string> {
     const id = randomUUID();
     const content = {
@@ -744,10 +756,10 @@ if (!databaseUrl) {
         correlationId: null,
         provenance: [
           {
-            kind: "tool",
-            source: providerFor(value.planKey),
-            observedAt,
-            contentSha256: canonicalSha256(content),
+            kind: "evidence",
+            source: exportRecord.id,
+            observedAt: exportRecord.observedAt,
+            contentSha256: exportRecord.contentSha256,
             revision: null,
           },
         ],
@@ -959,6 +971,45 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND plan_key = ${planKey}
        ORDER BY plan_revision, id
     `;
+  }
+
+  /**
+   * Every durable row a refused readout would have had to commit: the snapshot
+   * under its plan key, the result evidence written beside that snapshot, and
+   * the request key bound to the refused payload. A rejection that left any of
+   * them behind would let a later retry replay a decision no evaluation
+   * produced, so a case asserts the tables rather than only the answer.
+   */
+  async function committedResultRows(
+    applicationId: string,
+    planKey: string,
+    snapshotSha256: string,
+  ) {
+    const rows = await sql<
+      { snapshots: string; evidence: string; requests: string }[]
+    >`
+      SELECT
+        (SELECT count(*) FROM lifecycle_measurement_snapshots
+          WHERE application_id = ${applicationId}
+            AND plan_key = ${planKey}) AS snapshots,
+        (SELECT count(*) FROM evidence_records
+          WHERE application_id = ${applicationId}
+            AND source = ${LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE}
+            AND content->'snapshot'->>'planKey' = ${planKey}) AS evidence,
+        (SELECT count(*) FROM lifecycle_measurement_requests
+          WHERE application_id = ${applicationId}
+            AND request_sha256 = ${snapshotSha256}) AS requests
+    `;
+    return rows[0];
+  }
+
+  /** Every measurement request key the application has bound, in total. */
+  async function measurementRequestCount(applicationId: string) {
+    const rows = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_requests
+       WHERE application_id = ${applicationId}
+    `;
+    return rows[0]?.count;
   }
 
   /** Shapes of the aggregate identifiers a measurement record legitimately holds. */
@@ -1802,6 +1853,70 @@ if (!databaseUrl) {
     }
   });
 
+  it("refuses a plan that watches none of the guardrails its revision declares", async () => {
+    const applicationId = applications.main;
+    const planKey = "omitted-guardrail-plan";
+    const guardrailKey = "member_retention_rate";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId, {
+      guardrailKeys: [guardrailKey],
+    });
+
+    // A journey revision states what its experiment has to watch, and a plan is
+    // a prediction about that revision. Resolution is one-way, so a plan that
+    // watches none of the declared guardrails would be committed and then draw
+    // the same verdict as one that watched them and saw no movement; the
+    // revision the guardrail belongs to is the one the plan measures.
+    const requestsBefore = await measurementRequestCount(applicationId);
+    await expect(
+      commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        {
+          idempotencyKey: `lifecycle-omitted-guardrail-plan-${randomUUID()}`,
+          plan: planDraft(connectionId, {
+            planKey,
+            firstExposureWindowStart: new Date(
+              Date.now() + 24 * HOUR_MS,
+            ).toISOString(),
+          }),
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementMetricNotCataloguedError);
+    await expect(
+      commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        {
+          idempotencyKey: `lifecycle-underpowered-plan-${randomUUID()}`,
+          plan: planDraft(connectionId, {
+            planKey,
+            firstExposureWindowStart: new Date(
+              Date.now() + 24 * HOUR_MS,
+            ).toISOString(),
+            guardrails: [
+              {
+                metricKey: guardrailKey,
+                direction: "decrease",
+                maxDegradationPercent: 10,
+              },
+            ],
+            minimumSamplePerArm:
+              LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM - 1,
+          }),
+        },
+        operator.id,
+      ),
+    ).rejects.toThrow();
+
+    // Neither refusal left a revision or a request key behind.
+    const planRows = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    expect(planRows[0]?.count).toBe("0");
+    expect(await measurementRequestCount(applicationId)).toBe(requestsBefore);
+  });
+
   it("refuses a plan whose journey revision the delivery port does not own", async () => {
     const applicationId = applications.main;
     const planKey = "journey-gate-plan";
@@ -2164,13 +2279,24 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND id = ${connectionId}
     `;
 
+    const request = await ingestRequest(applicationId, plan);
     await expect(
       commands.ingestLifecycleMeasurementResult(
         applicationId,
-        await ingestRequest(applicationId, plan),
+        request,
         operator.id,
       ),
     ).rejects.toBeInstanceOf(LifecycleMeasurementExperimentMismatchError);
+
+    // The refusal is durable as well as answered: no snapshot, no result
+    // evidence, and no request key bound to the payload a retry would resubmit.
+    expect(
+      await committedResultRows(
+        applicationId,
+        planKey,
+        canonicalSha256(request.snapshot),
+      ),
+    ).toEqual({ snapshots: "0", evidence: "0", requests: "0" });
   });
 
   it("takes a metric exemption only from the revision a record measures", async () => {
@@ -2230,6 +2356,7 @@ if (!databaseUrl) {
     // declaration would be in time if the instant were read when the
     // transaction began...
     const windowStart = Date.now() + 1_000;
+    const requestsBefore = await measurementRequestCount(applicationId);
     const held = await sql.reserve();
     try {
       await held`BEGIN`;
@@ -2257,6 +2384,15 @@ if (!databaseUrl) {
     } finally {
       await held.release();
     }
+
+    // The wait ended in a refusal, not in a late recording: no plan row under
+    // the key, and no request key bound that a retry could answer with.
+    const planRows = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    expect(planRows[0]?.count).toBe("0");
+    expect(await measurementRequestCount(applicationId)).toBe(requestsBefore);
   });
 
   it("records a harmful guardrail reading as a stop_harm result", async () => {

@@ -18,6 +18,7 @@ import {
   isProviderProvenanceKind,
   lifecycleMeasurementExperimentSha256,
   lifecycleMeasurementJourneyMetricCatalogue,
+  lifecycleMeasurementOmittedGuardrails,
   lifecycleMeasurementPlanMetricCatalogue,
   lifecycleMeasurementPlanSha256,
   lifecycleMeasurementResultMetricCatalogue,
@@ -867,11 +868,12 @@ export async function recordPlanRevisionWithSql(
       `Lifecycle measurement plan ${plan.planKey} revision ${String(plan.revision)} measures journey revision ${String(plan.journeyRevision)}, but revision ${String(journeyRevision.revision)} is current`,
     );
   }
+  const journeyCatalogue = lifecycleMeasurementJourneyMetricCatalogue(
+    journeyRevision.journey.measurement,
+  );
   const uncatalogued = lifecycleMeasurementUncataloguedMetrics(
     lifecycleMeasurementPlanMetricCatalogue(plan),
-    lifecycleMeasurementJourneyMetricCatalogue(
-      journeyRevision.journey.measurement,
-    ),
+    journeyCatalogue,
   );
   if (uncatalogued.primaryMetricKey !== null) {
     throw new LifecycleMeasurementMetricNotCataloguedError(
@@ -881,6 +883,19 @@ export async function recordPlanRevisionWithSql(
   if (uncatalogued.guardrailKeys.length > 0) {
     throw new LifecycleMeasurementMetricNotCataloguedError(
       `Guardrail ${uncatalogued.guardrailKeys.join(", ")} is not declared by journey revision ${String(journeyRevision.revision)}`,
+    );
+  }
+  // Resolution is one-way, so a plan that watches none of the guardrails its
+  // journey revision declares would be committed and then draw the same verdict
+  // as one that watched them and saw no movement. The revision declares what
+  // the experiment has to watch, and a plan is a prediction about that revision.
+  const omittedGuardrails = lifecycleMeasurementOmittedGuardrails(
+    plan,
+    journeyCatalogue,
+  );
+  if (omittedGuardrails.length > 0) {
+    throw new LifecycleMeasurementMetricNotCataloguedError(
+      `Plan does not guard the metric ${omittedGuardrails.join(", ")} journey revision ${String(journeyRevision.revision)} declares`,
     );
   }
 
@@ -1206,6 +1221,17 @@ export async function admitEvaluatedMeasurementWithSql(
         contentSha256: entry.contentSha256,
         observedAt: entry.observedAt,
       }));
+    // Derived edges are projected too, and kept apart from the observations: a
+    // record Lantern wrote from a provider answer attests the readout by naming
+    // the record it was normalized out of, and grading has to resolve that
+    // citation rather than read the record's own digest as a provider's.
+    const derivedProvenance = source.provenance
+      .filter((entry) => entry.kind === "evidence" || entry.kind === "model")
+      .map((entry) => ({
+        sourceRecordId: entry.source,
+        contentSha256: entry.contentSha256,
+        observedAt: entry.observedAt,
+      }));
     resolvedSources.push({
       id: source.id,
       source: source.source,
@@ -1214,6 +1240,7 @@ export async function admitEvaluatedMeasurementWithSql(
       authorKind: source.createdBy.kind,
       content: source.content,
       providerProvenance,
+      derivedProvenance,
     });
   }
 

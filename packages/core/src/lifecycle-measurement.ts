@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   LIFECYCLE_MEASUREMENT_CLOCK_SKEW_MS,
   LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION,
+  LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM,
   LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION,
   LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
   LifecycleMeasurementProviderExportSchema,
@@ -151,6 +152,20 @@ export type LifecycleMeasurementSourceProvenance = {
 };
 
 /**
+ * One record a cited record was derived from, named the way a derived edge
+ * names it: the id of the record rehydrating the edge returns, and that
+ * record's own content digest.
+ */
+export type LifecycleMeasurementSourceDerivation = {
+  /** Id of the cited record this one was derived from. */
+  sourceRecordId: string;
+  /** That record's own content digest, not one of the observations it attests. */
+  contentSha256: string;
+  /** When the record this one was derived from was observed. */
+  observedAt: string;
+};
+
+/**
  * The cited source record as it rehydrated in this application. A verdict is
  * only as good as the records it cites, so the citation is graded on what the
  * record is — its source, who wrote it, when it was observed, and the provider
@@ -184,6 +199,15 @@ export type LifecycleMeasurementSourceState = {
   content: unknown;
   /** Provider observations the record attests in its own provenance. */
   providerProvenance: readonly LifecycleMeasurementSourceProvenance[];
+  /**
+   * Records this one was derived from, in its own provenance. A record Lantern
+   * wrote about a provider answer is not itself a provider observation, so what
+   * makes its content stand for the provider's numbers is the chain it carries:
+   * the derived edges name the provider-attested record the content was
+   * normalized out of, and grading resolves that edge rather than reading the
+   * record's own digest as if the provider had vouched for it.
+   */
+  derivedProvenance: readonly LifecycleMeasurementSourceDerivation[];
 };
 
 export type LifecycleMeasurementEvaluationInput = {
@@ -557,6 +581,26 @@ export function lifecycleMeasurementUncataloguedMetrics(
 }
 
 /**
+ * Guardrail metrics a journey revision declares that a plan does not watch.
+ * Resolving metric identity is one-way — it refuses a key no catalogue declares
+ * — and a plan that watches none of the guardrails its journey declared would
+ * otherwise be admitted, then draw the same verdict as a plan that watched them
+ * and saw no movement: a guardrail that degraded would be unmeasured rather
+ * than reported, and the experiment could reach a candidate win while the harm
+ * the journey asked to be watched went unread. A plan is a prediction about a
+ * journey revision, so it watches what that revision declares.
+ */
+export function lifecycleMeasurementOmittedGuardrails(
+  plan: Pick<LifecycleMeasurementPlanDraft, "guardrails">,
+  journey: Pick<LifecycleMeasurementJourneyState, "guardrailKeys">,
+): readonly string[] {
+  const watched = new Set(
+    plan.guardrails.map((guardrail) => guardrail.metricKey),
+  );
+  return journey.guardrailKeys.filter((key) => !watched.has(key));
+}
+
+/**
  * Confidence every analysis must be calculated at for the plan's committed
  * level to hold across all of its looks. Several analyses at one level are not
  * one claim at that level: each look is another chance for noise to clear it,
@@ -768,6 +812,18 @@ export function evaluateLifecycleMeasurement(
           "metric.guardrail_not_catalogued",
           "plan.guardrails",
           `Guardrail ${metricKey} is not declared by the journey revision`,
+        ),
+      );
+    }
+    for (const metricKey of lifecycleMeasurementOmittedGuardrails(
+      plan,
+      lifecycleMeasurementJourneyMetricCatalogue(journey),
+    )) {
+      issues.push(
+        issue(
+          "metric.guardrail_omitted",
+          "plan.guardrails",
+          `Plan does not guard the metric ${metricKey} its journey revision declares`,
         ),
       );
     }
@@ -1091,9 +1147,18 @@ export function evaluateLifecycleMeasurement(
     );
   }
 
+  // The floor is a property of the measurement rather than a preference of the
+  // plan, so it is applied to the counts a readout reports and not only to the
+  // declared minimum: an arm of a handful of units is a description of the
+  // people in it, and a plan revision written before the floor existed cannot
+  // make a verdict rest on one.
+  const requiredSamplePerArm = Math.max(
+    plan.minimumSamplePerArm,
+    LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM,
+  );
   if (
-    counted.treatment < plan.minimumSamplePerArm ||
-    counted.holdout < plan.minimumSamplePerArm
+    counted.treatment < requiredSamplePerArm ||
+    counted.holdout < requiredSamplePerArm
   ) {
     issues.push(
       issue(
@@ -1225,21 +1290,27 @@ export function evaluateLifecycleMeasurement(
   // One cited record has to carry a structured readout attestation that binds
   // the connection's provider and connection id, the adapter revision, the
   // export digest, and this snapshot's readout digest; the record has to be
-  // authored by a service or an agent rather than an operator, its declared
-  // content digest has to be the digest of the content it actually carries, and
-  // the provider has to attest that record's own digest. `resultSha256` has to
-  // be the digest of the readout this snapshot carries, so a caller cannot name
-  // a digest some other readout has.
+  // authored by a service or an agent rather than an operator, and its declared
+  // content digest has to be the digest of the content it actually carries.
+  // `resultSha256` has to be the digest of the readout this snapshot carries,
+  // so a caller cannot name a digest some other readout has.
   //
   // An attestation is also a claim about a moment, so it has to fall in the
   // window in which it could be a record of this readout: at or after the later
   // of the conversion window closing and the provider computing the result —
   // before either, the readout it names did not exist — and no later than the
-  // instant this snapshot was observed. Both the record's own observation and
-  // the provider observation that vouches for it have to fall in that window,
-  // because either one alone is what a reader would take as the evidence. Any
-  // of those failing is the same defect: the aggregate is a number no provider
-  // record vouches for, so no verdict can rest on it.
+  // instant this snapshot was observed.
+  //
+  // What the attestation rests on is a derivation rather than its own digest.
+  // The record is written by this repository's reader, which computed the
+  // readout digest it names, so it is not a provider observation and cannot say
+  // the provider vouched for a digest the provider never saw: a record whose
+  // provenance claims that is refused here. It attests the readout by naming
+  // the record it was normalized out of — a derived edge to the retained export
+  // — and the provider's part of the chain is that export record, which has to
+  // carry a provider observation of its own content digest. Any of those
+  // failing is the same defect: the aggregate is a number no provider record
+  // vouches for, so no verdict can rest on it.
   const computedAtMs =
     snapshot.result === null
       ? Number.NaN
@@ -1257,38 +1328,51 @@ export function evaluateLifecycleMeasurement(
     return true;
   };
   const readoutSha256 = lifecycleMeasurementReadoutSha256(snapshot);
-  const readoutAttestations = citedSources.flatMap((source) => {
-    if (source.authorKind === "human") return [];
-    if (!attestsReadoutAt(source.observedAt)) return [];
+  // The records the provider vouched for: a retained export whose own content
+  // digest a provider observation from the plan connection's provider attests,
+  // at an instant the readout could have been drawn. Naming the export source
+  // is not enough — every record here is written by Lantern, so what makes one
+  // a provider record is that the provider observed it.
+  const providerAttestedExports = new Set(
+    citedSources
+      .filter(
+        (source) =>
+          source.source === LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE &&
+          attestingProviderObservations(source).length > 0,
+      )
+      .map((source) => source.id),
+  );
+  const readoutAttested = citedSources.some((source) => {
+    if (source.authorKind === "human") return false;
+    if (!attestsReadoutAt(source.observedAt)) return false;
+    // A record that declares a provider observation of itself is claiming
+    // something the provider never did: the digest it would vouche for is one
+    // this repository computed.
+    if (source.providerProvenance.length > 0) return false;
     const attestation = LifecycleMeasurementReadoutAttestationSchema.safeParse(
       source.content,
     );
-    if (!attestation.success) return [];
-    if (canonicalSha256(source.content) !== source.contentSha256) return [];
+    if (!attestation.success) return false;
+    if (canonicalSha256(source.content) !== source.contentSha256) return false;
     const value = attestation.data;
-    if (value.provider !== connection.provider) return [];
-    if (value.connectionId !== connection.id) return [];
-    if (value.adapterRevision !== snapshot.adapterRevision) return [];
-    if (value.sourceSha256 !== snapshot.sourceSha256) return [];
-    if (value.resultSha256 !== snapshot.resultSha256) return [];
-    return [
-      source.providerProvenance.filter(
-        (entry) =>
-          entry.source === connection.provider &&
-          entry.contentSha256 === source.contentSha256 &&
-          attestsReadoutAt(entry.observedAt),
-      ),
-    ];
+    if (value.provider !== connection.provider) return false;
+    if (value.connectionId !== connection.id) return false;
+    if (value.adapterRevision !== snapshot.adapterRevision) return false;
+    if (value.sourceSha256 !== snapshot.sourceSha256) return false;
+    if (value.resultSha256 !== snapshot.resultSha256) return false;
+    return source.derivedProvenance.some(
+      (edge) =>
+        edge.contentSha256 === snapshot.sourceSha256 &&
+        attestsReadoutAt(edge.observedAt) &&
+        providerAttestedExports.has(edge.sourceRecordId),
+    );
   });
-  if (
-    readoutSha256 !== snapshot.resultSha256 ||
-    !readoutAttestations.some((attestations) => attestations.length > 0)
-  ) {
+  if (readoutSha256 !== snapshot.resultSha256 || !readoutAttested) {
     issues.push(
       issue(
         "provider.result_unreconciled",
         "snapshot.resultSha256",
-        "The normalized readout is not the readout a provider observation from the plan connection's provider attests",
+        "The normalized readout is not the readout a record derived from a provider observation from the plan connection's provider attests",
       ),
     );
   }

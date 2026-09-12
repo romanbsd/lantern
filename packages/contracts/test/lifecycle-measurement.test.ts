@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM,
   LifecycleMeasurementAllocationSchema,
   LifecycleMeasurementDecisionSchema,
   LifecycleMeasurementExperimentReferenceSchema,
@@ -154,6 +155,27 @@ describe("lifecycle measurement plan", () => {
       holdoutPercent: 10,
     });
     expect(parsed.primaryMetric.metricKey).toBe("activation_rate");
+  });
+
+  it("refuses a plan whose arm floor would measure one person", () => {
+    // The floor is the smallest arm a two-arm aggregate says anything about, so
+    // a plan may raise it and may not lower it: `minimumSamplePerArm: 1` would
+    // let a verdict rest on a single assigned unit, which is a description of
+    // an identified person rather than a population.
+    for (const minimumSamplePerArm of [1, 29]) {
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ minimumSamplePerArm }),
+        ).success,
+      ).toBe(false);
+    }
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({
+          minimumSamplePerArm: LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM,
+        }),
+      ).success,
+    ).toBe(true);
   });
 
   it("requires the allocation to account for the whole population", () => {
@@ -343,6 +365,15 @@ describe("lifecycle measurement plan", () => {
       providerResult({ calculationVersion: "1.2.3+xcustomer-alice" }),
       providerResult({ calculationVersion: "1.2.3+x9f2b7c1d4e5a6b" }),
       providerResult({ calculationVersion: "1.2.3+build555.123.4567" }),
+      // A label declares the counter beside it, not a group beside that: a
+      // suffix carrying anything else is graded the way an unlabelled one is,
+      // so a reference written next to a declared counter is still refused, and
+      // so is an unlabelled run of the length a local number has.
+      providerResult({
+        calculationVersion: "1.2.3+build.1234567.555.123.4567",
+      }),
+      providerResult({ calculationVersion: "1.2.3+1234567" }),
+      providerResult({ calculationVersion: "1.2.3+build.1234567890" }),
       // The label on the other end, and on both ends at once: the group is
       // graded with its ends' letter runs cut back a letter at a time, so a
       // suffix label written against the reference does not hide it.
@@ -908,6 +939,17 @@ describe("lifecycle measurement plan", () => {
       // A dated release with a build counter: the core carries ten digits, and
       // a date is what explains them.
       "2026.09.12.10",
+      // A run of seven or more digits is a counter when the label beside it
+      // says so, written separated or glued, and refused when nothing declares
+      // it: release tooling writes all four of these.
+      "1.2.3+build.1234567",
+      "1.2.3+build1234567",
+      "1.2.3+ci.1234567",
+      "1.2.3+release.1234567",
+      // A short commit-shaped suffix is a label rather than a token, and stays
+      // admitted because the token pattern needs the twelve characters an
+      // account or device id is.
+      "1.2.3+abcdef1",
     ]) {
       expect(
         LifecycleMeasurementSnapshotSchema.safeParse(
