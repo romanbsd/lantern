@@ -15,6 +15,7 @@ import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
   LifecycleMeasurementPlanNotFoundError,
+  LifecycleMeasurementPlanPostHocError,
   LifecycleMeasurementPlanVersionError,
   LifecycleMeasurementRequestConflictError,
   LifecycleMeasurementSnapshotConflictError,
@@ -301,12 +302,14 @@ if (!databaseUrl) {
    * experiment was designed. Every fixture window is in the past, so a plan
    * whose declaration instant is "now" would be a post-hoc plan and could never
    * produce a verdict; the declaration instant is written explicitly to stand
-   * for the design that preceded the run.
+   * for the design that preceded the run. A test that needs a row the command
+   * itself would refuse passes the instant rather than the default.
    */
   async function seedPlanRevision(
     applicationId: string,
     connectionId: string,
     overrides: Record<string, unknown> = {},
+    options: { declaredAtMs?: number } = {},
   ): Promise<ReturnType<typeof planDraft>> {
     const plan = planDraft(connectionId, overrides);
     await sql`
@@ -321,7 +324,7 @@ if (!databaseUrl) {
         ${LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION},
         ${`plan-revision-${plan.planKey}-${String(plan.revision)}-${randomUUID()}`},
         ${canonicalSha256(plan)}, ${operator.id},
-        ${new Date(Date.now() - PLAN_DECLARED_AGO_MS).toISOString()}
+        ${new Date(options.declaredAtMs ?? Date.now() - PLAN_DECLARED_AGO_MS).toISOString()}
       )
     `;
     return plan;
@@ -357,6 +360,9 @@ if (!databaseUrl) {
     "backwards-readout-plan",
     "privacy-plan",
     "canary-plan",
+    "classifier-plan",
+    "ordering-plan",
+    "provenance-plan",
     "stale-plan-schema",
     "stale-snapshot-schema",
   ] as const;
@@ -639,35 +645,62 @@ if (!databaseUrl) {
   }
 
   /**
+   * The one field that may hold a value equal to a connection's own pinned
+   * revision, and the field a connection manifest carries it in. An exemption
+   * that ignores where a value occurred would excuse any recorded string that
+   * happens to equal a revision — including a mailbox, once a revision is
+   * added whose text is one.
+   */
+  const ADAPTER_REVISION_KEYS = ["adapterRevision", "manifestRevision"];
+
+  /**
+   * A raised-message frame: an `at` line that carries a code location, either
+   * as `(<path>:<line>:<column>)` or as a bare `<path>:<line>`. Indented text
+   * that names no location is not a frame, so it stays classified instead of
+   * being stripped away.
+   */
+  const STACK_FRAME_SHAPE = /^\s+at .*(?::\d+(?::\d+)?|\([^)]*\))\s*$/;
+
+  /**
    * Classifies a recorded string as recipient data, or `null` when it is not.
    * The classifier is deliberately narrow so it cannot fail on a legitimate
-   * aggregate: digests, UUIDs, and the pinned adapter revisions a connection
-   * declares are excluded before anything else, and only strings that are
+   * aggregate: digests, UUIDs, and a pinned adapter revision in the field that
+   * declares one are excluded before anything else, and only strings that are
    * unambiguously a mailbox, a dialable number, or a subject handle are
-   * reported. Known limitation: a dot-separated all-numeric string
-   * (`555.123.4567`) is shape-identical to a dotted version (`2026.09.12`), so
-   * period-separated runs are not treated as telephone numbers.
+   * reported.
    */
   function recipientShape(
     value: string,
+    path: readonly string[],
     knownRevisions: ReadonlySet<string>,
   ): string | null {
-    if (knownRevisions.has(value)) return null;
+    if (
+      knownRevisions.has(value) &&
+      ADAPTER_REVISION_KEYS.includes(path[path.length - 1] ?? "")
+    ) {
+      return null;
+    }
     if (AGGREGATE_IDENTIFIER_SHAPES.some((shape) => shape.test(value))) {
       return null;
     }
-    // A stack is a raised message followed by code-location frames, and this
-    // repository's own module paths carry `@` (scoped packages, pnpm store
-    // paths). Frames are removed before anything else is classified, so a
-    // mailbox the message carries cannot hide behind them: the text
-    // `alice@example.com\n  at handler` is reported as the mailbox it is.
+    // Frames are removed before anything else is classified, so a mailbox the
+    // message carries cannot hide behind them: the text
+    // `alice@example.com\n  at handler (/app/dist/x.js:12:34)` is reported as
+    // the mailbox it is. Only a line that carries a code location counts as a
+    // frame, so `    at alice@example.com` is classified rather than erased.
     const text = value
       .split("\n")
-      .filter((line) => !/^\s+at /.test(line))
+      .filter((line) => !STACK_FRAME_SHAPE.test(line))
       .join("\n");
     if (text.includes("@")) return "a mailbox";
     const digits = text.replace(/\D/g, "");
     if (digits.length >= 7 && /^[+(\d][\d\s()+-]*\d$/.test(text)) {
+      return "a dialable number";
+    }
+    // A number written with the dots a version uses: the same grouping the
+    // contract's version field refuses, so a record that reached storage
+    // through a path that did not apply the contract is still reported.
+    if (/^v?\d{1,4}(?:[.-]\d{1,4}){2,3}$/.test(text) && digits.length >= 10) {
       return "a dialable number";
     }
     if (
@@ -682,25 +715,25 @@ if (!databaseUrl) {
 
   function collectRecordedStrings(value: unknown): {
     keys: string[];
-    values: string[];
+    values: { path: string[]; value: string }[];
   } {
     const keys: string[] = [];
-    const values: string[] = [];
-    const walk = (child: unknown): void => {
+    const values: { path: string[]; value: string }[] = [];
+    const walk = (child: unknown, path: string[]): void => {
       if (Array.isArray(child)) {
-        for (const item of child) walk(item);
+        for (const item of child) walk(item, path);
         return;
       }
       if (child === null || typeof child !== "object") {
-        if (typeof child === "string") values.push(child);
+        if (typeof child === "string") values.push({ path, value: child });
         return;
       }
       for (const [key, nested] of Object.entries(child)) {
         keys.push(key);
-        walk(nested);
+        walk(nested, [...path, key]);
       }
     };
-    walk(value);
+    walk(value, []);
     return { keys, values };
   }
 
@@ -734,13 +767,89 @@ if (!databaseUrl) {
         forbidden,
       );
     }
-    for (const value of values) {
+    for (const { path, value } of values) {
       expect(
-        recipientShape(value, knownRevisions),
+        recipientShape(value, path, knownRevisions),
         `${label} carries ${value}`,
       ).toBeNull();
     }
   }
+
+  it("classifies the shapes a durable record must never carry", async () => {
+    const applicationId = applications.main;
+    const connectionId = await createConnection(
+      applicationId,
+      "classifier-plan",
+    );
+    const [connection] = await sql<{ manifest_revision: string }[]>`
+      SELECT manifest_revision FROM integration_connections
+       WHERE application_id = ${applicationId} AND id = ${connectionId}
+    `;
+    const pinnedRevision = connection?.manifest_revision;
+    if (!pinnedRevision) {
+      throw new Error("the classifier connection was not pinned to a revision");
+    }
+    const known = await knownAdapterRevisions();
+    const canary = "alice.smith@example.com";
+
+    // A pinned revision is exempt by exact value in the field that declares it,
+    // and nowhere else: the same literal with a mailbox where the provider
+    // belongs is a mailbox, and so is the pinned revision in another field.
+    expect(known.has(pinnedRevision)).toBe(true);
+    expect(
+      recipientShape(pinnedRevision, ["snapshot", "adapterRevision"], known),
+    ).toBeNull();
+    expect(
+      recipientShape(
+        `alice.smith@${LIFECYCLE_MEASUREMENT_ADAPTER_REVISION}`,
+        ["snapshot", "adapterRevision"],
+        known,
+      ),
+    ).toBe("a mailbox");
+    expect(
+      recipientShape(pinnedRevision, ["snapshot", "calculationVersion"], known),
+    ).toBe("a mailbox");
+
+    // A frame is an `at` line that carries a code location. An indented line
+    // that names none is recorded text, so stripping it would erase the
+    // mailbox it holds.
+    expect(
+      recipientShape(
+        "Error: boom\n    at handler (/app/x.ts:1)",
+        ["message"],
+        known,
+      ),
+    ).toBeNull();
+    expect(
+      recipientShape(
+        `${canary}\n    at handler (/app/x.ts:1)`,
+        ["message"],
+        known,
+      ),
+    ).toBe("a mailbox");
+    expect(recipientShape("    at alice@example.com", ["message"], known)).toBe(
+      "a mailbox",
+    );
+    expect(
+      recipientShape(
+        "user:1234567890\n    at handler (/app/x.ts:1)",
+        ["message"],
+        known,
+      ),
+    ).toBe("a subject handle");
+
+    // A number written with the dots a version uses is a number, not a version.
+    expect(
+      recipientShape(
+        "1234.567.8901",
+        ["snapshot", "calculationVersion"],
+        known,
+      ),
+    ).toBe("a dialable number");
+    expect(
+      recipientShape("2026.09.12", ["snapshot", "calculationVersion"], known),
+    ).toBeNull();
+  });
 
   it("admits an admissible candidate win and lists it", async () => {
     const applicationId = applications.main;
@@ -787,15 +896,21 @@ if (!databaseUrl) {
 
     // The request key is the one caller-authored string on this path, so it
     // stands in for a hostile caller. Revision 1 is recorded through the
-    // production command, which is what writes the plan audit row; revision 2
-    // is the design that preceded the measured period, and the result is
-    // admitted against it.
+    // production command, which is what writes the plan audit row; its window
+    // opens in the future, because a plan declared after its own window opened
+    // is refused rather than recorded. Revision 2 is the design that preceded
+    // the measured period, and the result is admitted against it.
     const requestKey = `lifecycle-holdout-plan-${randomUUID()}`;
     const recorded = await commands.recordLifecycleMeasurementPlan(
       applicationId,
       {
         idempotencyKey: requestKey,
-        plan: planDraft(connectionId, { planKey }),
+        plan: planDraft(connectionId, {
+          planKey,
+          firstExposureWindowStart: new Date(
+            Date.now() + 24 * HOUR_MS,
+          ).toISOString(),
+        }),
       },
       operator.id,
     );
@@ -893,30 +1008,9 @@ if (!databaseUrl) {
       planKey,
     });
 
-    // The classifier's own exclusions, checked against the counterexamples it
-    // was widened for: a pinned revision is exempt by exact value, the same
-    // literal with a mailbox where the provider belongs is not, and a stack's
-    // frames are excluded while the message it was raised with is classified.
+    // The classifier's own counterexamples are asserted in the test above;
+    // this one measures the writable fields of the command itself.
     const canary = "alice.smith@example.com";
-    const known = await knownAdapterRevisions();
-    const pinned = lifecycleMeasurementAdapterRevision(providerFor(planKey));
-    expect(known.has(pinned)).toBe(true);
-    expect(recipientShape(pinned, known)).toBeNull();
-    expect(
-      recipientShape(
-        `alice.smith@${LIFECYCLE_MEASUREMENT_ADAPTER_REVISION}`,
-        known,
-      ),
-    ).toBe("a mailbox");
-    expect(
-      recipientShape("Error: boom\n    at handler (/app/x.ts:1)", known),
-    ).toBeNull();
-    expect(
-      recipientShape(`${canary}\n    at handler (/app/x.ts:1)`, known),
-    ).toBe("a mailbox");
-    expect(
-      recipientShape("user:1234567890\n    at handler (/app/x.ts:1)", known),
-    ).toBe("a subject handle");
 
     // A mailbox-shaped value in every field the caller can write. Each is
     // either refused by the field's own contract or, if a field could hold it,
@@ -1852,55 +1946,163 @@ if (!databaseUrl) {
     );
   });
 
-  it("refuses a plan revision recorded after its own exposure window opened", async () => {
+  it("refuses a plan revision declared after its own exposure window opened", async () => {
     const applicationId = applications.main;
     const planKey = "post-hoc-plan";
     const connectionId = await createConnection(applicationId, planKey);
     await seedJourneyRevision(applicationId, connectionId);
 
-    // Recorded through the production command right now, while the fixture's
-    // exposure window opened days ago: a prediction cannot be authored after
-    // the experiment it predicts.
-    const recorded = await commands.recordLifecycleMeasurementPlan(
-      applicationId,
-      {
-        idempotencyKey: `plan-${randomUUID()}`,
-        plan: planDraft(connectionId, { planKey }),
-      },
-      operator.id,
-    );
-    expect(recorded.replayed).toBe(false);
+    // Every fixture window is in the past, so a plan recorded right now predicts
+    // an experiment that already ran: a prediction cannot be authored after the
+    // experiment it predicts, and the revision is refused before anything is
+    // written rather than committed as a precommitted plan.
+    await expect(
+      commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        {
+          idempotencyKey: `plan-${randomUUID()}`,
+          plan: planDraft(connectionId, { planKey }),
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementPlanPostHocError);
 
+    const plans = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    expect(plans[0]?.count).toBe("0");
+
+    // A plan declared before its window opens is committed, and re-recording
+    // that request replays the revision it admitted: the prediction was made in
+    // time, and the replay is not re-judged against a clock that has since
+    // passed the window.
     const replayKey = `plan-replay-${randomUUID()}`;
+    // One draft, reused: a replay has to name the same bytes, and a window
+    // recomputed per call would differ by milliseconds and conflict instead.
+    const declaredAheadPlan = planDraft(connectionId, {
+      planKey: "post-hoc-replay",
+      firstExposureWindowStart: new Date(
+        Date.now() + 24 * HOUR_MS,
+      ).toISOString(),
+    });
     const first = await commands.recordLifecycleMeasurementPlan(
       applicationId,
-      {
-        idempotencyKey: replayKey,
-        plan: planDraft(connectionId, { planKey: "post-hoc-replay" }),
-      },
+      { idempotencyKey: replayKey, plan: declaredAheadPlan },
       operator.id,
     );
     const replay = await commands.recordLifecycleMeasurementPlan(
       applicationId,
-      {
-        idempotencyKey: replayKey,
-        plan: planDraft(connectionId, { planKey: "post-hoc-replay" }),
-      },
+      { idempotencyKey: replayKey, plan: declaredAheadPlan },
       operator.id,
     );
     expect(first.replayed).toBe(false);
     expect(replay.replayed).toBe(true);
     expect(replay.plan.createdAt).toBe(first.plan.createdAt);
 
+    // The same rule is enforced where a verdict is derived, not only where the
+    // plan is written: a row that reached storage by another path is graded
+    // against the prediction it makes, and a post-hoc one cannot produce a
+    // verdict.
+    const bypassed = await seedPlanRevision(
+      applicationId,
+      connectionId,
+      { planKey },
+      { declaredAtMs: Date.now() },
+    );
     const result = await commands.ingestLifecycleMeasurementResult(
       applicationId,
-      ingestRequest(applicationId, planDraft(connectionId, { planKey })),
+      ingestRequest(applicationId, bypassed),
       operator.id,
     );
     expect(result.decision.decision).toBe("inconclusive");
     expect(result.decision.issues.map((entry) => entry.code)).toContain(
       "plan.not_precommitted",
     );
+  });
+
+  it("resolves a spent request key before validating the payload it now names", async () => {
+    const applicationId = applications.main;
+    const planKey = "ordering-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+
+    const requestKey = `plan-${randomUUID()}`;
+    const declaredAhead = new Date(Date.now() + 24 * HOUR_MS).toISOString();
+    const first = await commands.recordLifecycleMeasurementPlan(
+      applicationId,
+      {
+        idempotencyKey: requestKey,
+        plan: planDraft(connectionId, {
+          planKey,
+          firstExposureWindowStart: declaredAhead,
+        }),
+      },
+      operator.id,
+    );
+    expect(first.replayed).toBe(false);
+
+    // The key is spent on that payload, and the only difference in the second
+    // one is a connection that does not exist. The ledger is what decides: the
+    // key names different content, so the request is the idempotency conflict
+    // it is — not a report that the connection is missing, which is a fact
+    // about the new payload and not about the request being repeated.
+    await expect(
+      commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        {
+          idempotencyKey: requestKey,
+          plan: planDraft(randomUUID(), {
+            planKey,
+            firstExposureWindowStart: declaredAhead,
+          }),
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementRequestConflictError);
+  });
+
+  it("records one provenance edge per cited record, carrying its own digest", async () => {
+    const applicationId = applications.main;
+    const planKey = "provenance-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const cited = sourceEvidence(applicationId, planKey);
+
+    // The same record cited twice is one source, and the decision is derived
+    // from it: a provenance edge names the record a consumer rehydrates, so it
+    // carries that record's own digest rather than one of the observations the
+    // record attests.
+    const result = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, plan, {
+        snapshotPatches: { sourceEvidenceIds: [cited, cited] },
+      }),
+      operator.id,
+    );
+    expect(result.decision.decision).toBe("candidate_win");
+
+    const [citedRow] = await sql<{ content_sha256: string }[]>`
+      SELECT content_sha256 FROM evidence_records
+       WHERE application_id = ${applicationId} AND id = ${cited}
+    `;
+    const [derivedRow] = await sql<{ provenance: unknown }[]>`
+      SELECT provenance
+        FROM evidence_records
+       WHERE application_id = ${applicationId} AND id = ${result.evidenceId}
+    `;
+    expect(derivedRow?.provenance).toEqual([
+      {
+        kind: "evidence",
+        source: cited,
+        observedAt: expect.any(String),
+        contentSha256: citedRow?.content_sha256,
+        revision: String(plan.revision),
+      },
+    ]);
   });
 
   it("refuses a plan revision written under a schema version this build does not implement", async () => {

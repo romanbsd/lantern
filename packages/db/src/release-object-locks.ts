@@ -43,6 +43,10 @@ export function releaseObjectIdentityFromContent(
  * transaction may insert a newer record between the check and the commit. The
  * recorder of those records therefore takes this lock too, so a transition
  * holding it cannot be overtaken for the release it is deciding on.
+ *
+ * The handle is a union because the release-train callers pass a handle they
+ * type as `Sql`; the lock is advisory-transaction-scoped, so it is only
+ * meaningful when that handle is a transaction in flight.
  */
 export async function lockReleaseObjectEvidence(
   tx: Sql | TransactionSql,

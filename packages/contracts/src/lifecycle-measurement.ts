@@ -111,18 +111,39 @@ const LifecycleMeasurementIdentifierNumberPattern =
   /^v?(?:\d{3}[.-]\d{2}[.-]\d{4}|\d{3}[.-]\d{3}[.-]\d{4})$/;
 
 /**
+ * A build stamp a provider appends to a version: a calendar date and an
+ * optional counter. The date is what distinguishes the digits from an account
+ * or telephone number — `2026091201` is `2026-09-12` plus counter `01`, while
+ * `5551234567` carries no such structure and stays refused.
+ */
+const LifecycleMeasurementBuildStampPattern =
+  /^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{0,2}$/;
+
+/**
+ * Digits a version carries before any build or pre-release suffix. A version is
+ * written with a few short number groups; a recipient reference written with
+ * separators carries at least ten digits in the same field, and the count is
+ * what separates `2026.09.12` and `2024.09.12.1` from `1234.567.8901` (a
+ * dialable number) without guessing at the grouping.
+ */
+function versionCoreDigits(value: string): number {
+  const [core = value] = value.split(/[+-]/, 1);
+  return core.replace(/\D/g, "").length;
+}
+
+/**
  * Provider calculation version. Version-shaped rather than free text: an
  * optional `v`, a sequence of dotted number segments each bounded to a length
  * no account or device number reaches, and an optional build or pre-release
  * suffix. Bounded segments reject the long numbers a provider might echo as a
- * customer or device reference, and a contiguous run of ten or more digits — or
- * a grouped `3-3-4` or `3-2-4` number — is refused outright, so a telephone or
- * account number cannot be stored here merely because a version and a dotted
- * number share a shape. Real versions are unaffected: `1.4.2`, `v3.1`,
- * `2026.09.12`, `2024.09.12.1`, and `1.2.3+20260912` all pass. The durable fix
- * is to resolve the version against an adapter-owned catalogue and keep the raw
- * provider string out of the domain, which no catalogue in this repository
- * provides yet.
+ * customer or device reference, and a value whose groups carry ten or more
+ * digits — a grouped `3-3-4`, `3-2-4`, or `4-3-4` number — is refused outright,
+ * so a telephone or account number cannot be stored here merely because a
+ * version and a dotted number share a shape. A suffix may carry a ten-digit
+ * build stamp, but only a date-shaped one: `1.2.3+2026091201` is a version,
+ * `1.2.3+5551234567` is a dialable number. The durable fix is to resolve the
+ * version against an adapter-owned catalogue and keep the raw provider string
+ * out of the domain, which no catalogue in this repository provides yet.
  */
 export const LifecycleMeasurementVersionSchema = z
   .string()
@@ -133,7 +154,10 @@ export const LifecycleMeasurementVersionSchema = z
   .refine(
     (value) =>
       !LifecycleMeasurementIdentifierNumberPattern.test(value) &&
-      !/\d{10,}/.test(value),
+      versionCoreDigits(value) < 10 &&
+      [...value.matchAll(/\d{10,}/g)].every(([run]) =>
+        LifecycleMeasurementBuildStampPattern.test(run),
+      ),
     {
       message:
         "a calculation version must not be shaped like a telephone, account, or subject number",
@@ -454,7 +478,12 @@ export type LifecycleMeasurementSignificance = z.infer<
 export const LifecycleMeasurementEffectSchema = z
   .object({
     absoluteEffect: z.number(),
-    relativeEffectPercent: z.number().nullable(),
+    /**
+     * Change relative to the holdout baseline. Both arms are non-negative
+     * metrics, so a baseline-corrected change cannot fall below `-100%`: a
+     * reported value below it is not a ratio of the two reported arms.
+     */
+    relativeEffectPercent: z.number().gte(-100).nullable(),
     confidenceInterval: z
       .object({ lower: z.number(), upper: z.number() })
       .strict(),
@@ -494,6 +523,14 @@ export const LifecycleMeasurementProviderResultSchema = z
           guardrails.length,
         { message: "guardrail metric keys must be unique" },
       ),
+    /**
+     * The stopping rule the provider reports for its own calculation, recorded
+     * as diagnostic metadata. It carries no decisional weight: the plan's
+     * precommitted analyses decide when the experiment is over, so a flag a
+     * caller supplies neither vetoes a significant result the plan's own
+     * criterion admitted nor ends an experiment that still has a look to
+     * spend.
+     */
     stopRuleSatisfied: z.boolean(),
   })
   .strict();

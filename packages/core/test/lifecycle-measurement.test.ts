@@ -5,6 +5,8 @@ import {
   LifecycleMeasurementPlanDraftSchema,
   LifecycleMeasurementSnapshotSchema,
   type LifecycleMeasurementIssue,
+  type LifecycleMeasurementProviderResult,
+  type LifecycleMeasurementSnapshot,
 } from "@lantern/contracts";
 import {
   buildLifecycleMeasurementEvidenceContent,
@@ -186,6 +188,35 @@ describe("lifecycle holdout measurement evaluation", () => {
         expect(decision.allowedUses).toEqual([]);
       }
     }
+  });
+
+  it("clamps a zero treatment arm's ratio interval at the metric's own floor", () => {
+    // A treatment arm is a non-negative metric, so no corner of the rounding
+    // interval around it lies below zero, and no reported change can fall below
+    // the -100% its own metric bounds. The contract refuses a relative effect
+    // past that floor; a state built without passing through the contract still
+    // cannot have one admitted from a corner the metric cannot reach.
+    const base = evaluate().input;
+    const snapshot: LifecycleMeasurementSnapshot = {
+      ...base.snapshot,
+      arms: {
+        treatment: { ...base.snapshot.arms.treatment, metricValue: 0 },
+        holdout: { ...base.snapshot.arms.holdout, metricValue: 0.01 },
+      },
+      result: {
+        ...(base.snapshot.result as LifecycleMeasurementProviderResult),
+        effect: {
+          absoluteEffect: -0.01,
+          relativeEffectPercent: -120,
+          confidenceInterval: { lower: -0.015, upper: -0.005 },
+        },
+      },
+    };
+    const decision = evaluateLifecycleMeasurement({ ...base, snapshot });
+    expect(decision.decision).toBe("inconclusive");
+    expect(decision.issues.map((entry) => entry.code)).toContain(
+      "effect.inconsistent",
+    );
   });
 
   it("grades window agreement from the plan, not from provider timestamps", () => {

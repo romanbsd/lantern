@@ -61,6 +61,7 @@ import {
   LifecycleDeliveryObservationConflictError,
   LifecycleMeasurementPlanConflictError,
   LifecycleMeasurementPlanNotFoundError,
+  LifecycleMeasurementPlanPostHocError,
   LifecycleMeasurementRequestConflictError,
   LifecycleMeasurementSnapshotConflictError,
 } from "@lantern/db";
@@ -213,6 +214,7 @@ export function classifyHttpError(
     error instanceof LifecycleDeliveryRevisionConflictError ||
     error instanceof LifecycleDeliveryObservationConflictError ||
     error instanceof LifecycleMeasurementPlanConflictError ||
+    error instanceof LifecycleMeasurementPlanPostHocError ||
     error instanceof LifecycleMeasurementSnapshotConflictError ||
     error instanceof LifecycleMeasurementRequestConflictError
   ) {

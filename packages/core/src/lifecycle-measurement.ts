@@ -156,6 +156,13 @@ export type LifecycleMeasurementSourceState = {
   id: string;
   source: string;
   observedAt: string;
+  /**
+   * Digest of the record's own content. A record derived from this citation
+   * names the cited record itself, so its provenance edge has to carry this
+   * digest: a consumer that rehydrates the edge compares it against the
+   * record's own, not against one of the observations the record attests.
+   */
+  contentSha256: string;
   /** Provider observations the record attests in its own provenance. */
   providerProvenance: readonly LifecycleMeasurementSourceProvenance[];
 };
@@ -1176,9 +1183,14 @@ export function evaluateLifecycleMeasurement(
         // them, so half a unit in that place is at most half the value and its
         // lowest rounding is at least half the value. An exactly zero baseline
         // therefore has no ratio to grade and was already refused above; nothing
-        // else can put a zero in the denominator.
+        // else can put a zero in the denominator. The treatment corner is
+        // clamped at zero for the same reason: an arm metric is non-negative, so
+        // a rounding slack that would carry it below zero cannot stand for a
+        // value the provider could have measured — without the clamp a reported
+        // treatment of zero reports a change below the -100% its own metric
+        // bounds.
         const expectedPercents = [
-          treatmentValue - treatmentSlack,
+          Math.max(0, treatmentValue - treatmentSlack),
           treatmentValue + treatmentSlack,
         ].flatMap((treatment) =>
           [holdoutValue - holdoutSlack, holdoutValue + holdoutSlack].map(
@@ -1338,24 +1350,18 @@ export function evaluateLifecycleMeasurement(
     if (breachedGuardrails.length > 0) {
       kind = "stop_harm";
     } else if (result.significance.significant) {
-      // A provider-significant effect is terminal only when the provider also
-      // reports its own stopping rule satisfied; otherwise the result does not
-      // answer the plan's question.
-      if (!result.stopRuleSatisfied) {
-        issues.push(
-          issue(
-            "stop_rule.not_satisfied",
-            "snapshot.result.stopRuleSatisfied",
-            "Provider reports its stopping rule is not satisfied",
-          ),
-        );
-      } else {
-        const improved =
-          plan.primaryMetric.direction === "increase"
-            ? result.effect.absoluteEffect > 0
-            : result.effect.absoluteEffect < 0;
-        kind = improved ? "candidate_win" : "stop_harm";
-      }
+      // A significant effect at a precommitted analysis settles the
+      // experiment: the plan's own criterion was met at the confidence it
+      // precommitted for this look, so there is nothing left to wait for. The
+      // provider's `stopRuleSatisfied` flag is diagnostic and cannot veto this,
+      // which would otherwise leave a spent look with no terminal verdict at
+      // all: the experiment cannot continue, and a later readout is refused by
+      // ordering and multiplicity.
+      const improved =
+        plan.primaryMetric.direction === "increase"
+          ? result.effect.absoluteEffect > 0
+          : result.effect.absoluteEffect < 0;
+      kind = improved ? "candidate_win" : "stop_harm";
     } else if (lookIndex < plannedLooks(plan)) {
       // A non-significant analysis leaves the experiment open while the plan
       // still has an analysis to spend. The provider's own stopping-rule flag
@@ -1369,7 +1375,7 @@ export function evaluateLifecycleMeasurement(
       issues.push(
         issue(
           "experiment.inconclusive_at_stop_rule",
-          "snapshot.result.stopRuleSatisfied",
+          "snapshot.result",
           "The plan's analyses are spent without a provider-significant effect",
         ),
       );
