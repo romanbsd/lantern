@@ -530,9 +530,17 @@ export function createSocialPublisherActionAdapter(dependencies: {
               publishAt.toISOString(),
             );
             if (!frequency.allowed) {
-              throw permanent(
-                `social_publication_rate_limited_${frequency.reason}`,
+              // Retryable, not permanent: another approved action may have
+              // published between this action's proposal and its turn at
+              // the lock, denying it for only the remaining gap/window
+              // duration. Failing outright would silently drop an
+              // already-approved publication instead of letting the runtime
+              // retry it once that duration elapses.
+              throw new ExternalActionExecutionError(
                 `Social publication rejected by frequency policy: ${frequency.reason}`,
+                `social_publication_rate_limited_${frequency.reason}`,
+                true,
+                false,
               );
             }
 
@@ -625,6 +633,16 @@ export function createSocialPublisherActionAdapter(dependencies: {
             }
 
             let observedAt: string;
+            // Captured fresh right after the provider call actually
+            // completes, not reused from the pre-publish publishAt:
+            // credential-verification retries, the authority-stabilization
+            // loop, or a bounded rate-limit wait can all delay the actual
+            // publish well past publishAt, and this is the value persisted
+            // as evidence.createdAt and fed back into the *next* proposal's
+            // frequency-policy check — using the stale pre-publish instant
+            // would let that next check see a shorter gap than actually
+            // elapsed.
+            let publishedAt: Date;
             let statusId: string;
             let statusUrl: string;
             let permalink: string | null;
@@ -636,13 +654,11 @@ export function createSocialPublisherActionAdapter(dependencies: {
                 action.idempotencyKey,
                 signal,
               );
-              // status.created_at is Mastodon's own publish timestamp, not the
-              // local pre-publish clock: credential-verification retries, the
-              // authority-stabilization loop, or a bounded rate-limit wait can
-              // all delay the actual publish well past publishAt, and this
-              // value becomes the input to the *next* proposal's
-              // frequency-policy check.
+              // status.created_at (Mastodon's own publish timestamp) is kept
+              // as the untrusted provenance/observedAt value, distinct from
+              // the trusted local publishedAt above.
               observedAt = status.created_at;
+              publishedAt = now();
               statusId = status.id;
               statusUrl = status.url ?? status.uri;
               permalink = status.url ?? null;
@@ -692,6 +708,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
                 );
               }
               observedAt = recovered.created_at;
+              publishedAt = now();
               statusId = recovered.id;
               statusUrl = recovered.url ?? recovered.uri;
               permalink = recovered.url ?? null;
@@ -740,7 +757,7 @@ export function createSocialPublisherActionAdapter(dependencies: {
                 schemaVersion: "1.0.0",
                 companyId: action.companyId,
                 applicationId: action.applicationId,
-                createdAt: publishAt.toISOString(),
+                createdAt: publishedAt.toISOString(),
                 createdBy: { kind: "service", id: "social-publisher" },
                 traceId: action.traceId,
                 causationId: action.id,

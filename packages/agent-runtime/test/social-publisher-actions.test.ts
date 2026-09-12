@@ -393,6 +393,41 @@ describe("Social publisher (Mastodon) external action", () => {
     });
   });
 
+  it("records createdAt from the local clock read after the provider call resolves, not the pre-publish clock", async () => {
+    // now() is called many times before publishing (fail-fast binding load,
+    // the frequency pre-check, and the authority-stabilization loop) and
+    // once more right after the provider call resolves. Flip the mock's
+    // return value the moment postStatus resolves, standing in for
+    // credential-retry/rate-limit delay between those two reads, so any
+    // regression back to the pre-publish clock is caught.
+    const prePublish = new Date("2026-09-09T12:00:00.000Z");
+    const postPublish = new Date("2026-09-09T12:10:00.000Z");
+    let published = false;
+    const test = harness({
+      now: () => (published ? postPublish : prePublish),
+      postStatus: vi.fn(async () => {
+        published = true;
+        return {
+          id: "status-1",
+          url: "https://mastodon.social/@spore/status-1",
+          uri: "https://mastodon.social/@spore/status-1",
+          content: "<p>Spore makes the first grow calm.</p>",
+          created_at: "2026-09-09T12:05:00.000Z",
+          account: {
+            id: "42",
+            username: "spore",
+            acct: "spore",
+            url: "https://mastodon.social/@spore",
+          },
+        };
+      }),
+    });
+    await run(test);
+    expect(test.recorded[0]).toMatchObject({
+      createdAt: postPublish.toISOString(),
+    });
+  });
+
   it("refuses a connection bound to a different Mastodon account", async () => {
     const test = harness({
       connection: {
@@ -660,6 +695,7 @@ describe("Social publisher (Mastodon) external action", () => {
     });
     await expect(run(test)).rejects.toMatchObject({
       code: "social_publication_rate_limited_window_limit",
+      retryable: true,
     });
     expect(test.postStatus).not.toHaveBeenCalled();
   });
