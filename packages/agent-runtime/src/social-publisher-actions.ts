@@ -29,6 +29,8 @@ import {
   evaluateSocialPublishFrequency,
   socialCodePointLength,
   socialConstraintPack,
+  socialScheduleBeforeDeliverableDue,
+  socialScheduleOutsideCampaignWindow,
   validateSocialPublicationBinding,
   type SocialPublishFrequencyPolicy,
 } from "@lantern/core";
@@ -349,19 +351,37 @@ export function createSocialPublisherActionAdapter(dependencies: {
         "Campaign deliverable has changed since this package was built",
       );
     }
+    const executingAt = now().toISOString();
     const binding = validateSocialPublicationBinding({
       pinnedRevisionSha256: request.revisionSha256,
       currentRevisionSha256: currentRevision.sha256,
       pinnedRevisionNumber: request.revision.revision,
       latestRevisionNumber: head.revision,
       scheduledAt: request.scheduledAt,
-      executingAt: now().toISOString(),
+      executingAt,
       scheduleDriftToleranceMs,
     });
     if (!binding.valid) {
       throw permanent(
         `social_publication_${binding.reason}`,
         `Social publication binding check failed: ${binding.reason}`,
+      );
+    }
+    // A null scheduledAt ("publish now") skips validateSocialPublicationBinding's
+    // own schedule-drift check entirely, so nothing above validates the actual
+    // execution time against the campaign's window or the deliverable's due
+    // date — and unlike the propose-time check (operator-command-service.ts),
+    // this action may sit queued for a while before executing, during which
+    // the campaign calendar can change. Re-check here with the live snapshot
+    // already fetched above.
+    if (
+      request.scheduledAt === null &&
+      (socialScheduleOutsideCampaignWindow(executingAt, campaign) ||
+        socialScheduleBeforeDeliverableDue(executingAt, deliverable))
+    ) {
+      throw permanent(
+        "social_publication_outside_campaign_schedule",
+        "Publication time is outside the campaign window or before the deliverable is due",
       );
     }
   }
@@ -437,304 +457,332 @@ export function createSocialPublisherActionAdapter(dependencies: {
       // frequency check reads recorded evidence, so an unrecorded publish
       // would look like it never happened and let a second post through
       // despite the minimum gap.
-      return dependencies.withPublicationLock(
-        action.companyId,
-        request.accountIdentity,
-        async () => {
-          const unresolvedState = await dependencies.hasUnresolvedPublication(
-            action.companyId,
-            request.accountIdentity,
-            action.id,
-          );
-          if (unresolvedState === "unresolved") {
-            throw permanent(
-              "social_publication_unresolved_prior_outcome",
-              "A prior Mastodon publication on this account has an unresolved outcome and must be reconciled before another can be sent",
-            );
-          }
-          if (unresolvedState === "in_flight") {
-            // Another worker's action on this account is between releasing
-            // the lock and the runtime flipping its row off 'executing' — a
-            // transient window, not a real conflict. Retry rather than
-            // permanently failing a queued action that never got a chance
-            // to run.
-            throw new ExternalActionExecutionError(
-              "Another Mastodon publication on this account is still executing",
-              "social_publication_prior_execution_in_progress",
-              true,
-              false,
-            );
-          }
-
-          // Computed after acquiring the lock: reading "now" before waiting
-          // for the lock would let a queued action evaluate the frequency
-          // policy against a stale candidate time once its turn arrives.
-          const publishAt = now();
-          const sinceIso = new Date(
-            publishAt.getTime() - policy.windowMs,
-          ).toISOString();
-          const recentTimestamps =
-            await dependencies.loadRecentPublishTimestamps(
+      // fn() below can fully succeed (Mastodon publish + evidence recorded)
+      // and still have the surrounding advisory-lock transaction's own COMMIT
+      // fail afterward (e.g. a transient connection drop). That failure has
+      // nothing to do with whether the publish happened — it already did —
+      // so once fn() has produced its result, any later failure here must be
+      // treated the same as evidence.record() failing above: reconciliation-
+      // required, never an ordinary failure a caller might retry into a
+      // duplicate post.
+      // Plain object (not a bare local) so TS's control-flow narrowing
+      // doesn't collapse the read in the catch block below back to the
+      // initializer's literal `false` — the mutation happens inside the
+      // nested withPublicationLock callback, outside this function's own
+      // flow graph.
+      const state = { publishSucceeded: false };
+      try {
+        return await dependencies.withPublicationLock(
+          action.companyId,
+          request.accountIdentity,
+          async () => {
+            const unresolvedState = await dependencies.hasUnresolvedPublication(
               action.companyId,
               request.accountIdentity,
-              sinceIso,
+              action.id,
             );
-          const frequency = evaluateSocialPublishFrequency(
-            recentTimestamps,
-            policy,
-            publishAt.toISOString(),
-          );
-          if (!frequency.allowed) {
-            throw permanent(
-              `social_publication_rate_limited_${frequency.reason}`,
-              `Social publication rejected by frequency policy: ${frequency.reason}`,
-            );
-          }
-
-          // Authoritative pass, immediately before publishing: this action
-          // can queue behind another connection holder for an arbitrary
-          // amount of time, during which application/connection kill
-          // switches, the manifest revision, the connection's secretRef, or
-          // the package revision can all change out from under the
-          // fail-fast snapshot taken before the lock was acquired. Reload
-          // and re-validate everything here, as close as possible to the
-          // external write, since current state is authoritative.
-          let authorizedConnection = await loadAuthorizedConnection(
-            action,
-            request,
-          );
-          await loadRevisionBinding(action, request);
-
-          const loadClientFor = (secretRef: string) => {
-            let secret: string;
-            try {
-              secret = dependencies.loadSecret(secretRef);
-            } catch (error) {
-              if (error instanceof SecretResolutionError) {
-                throw permanent(
-                  "credential_unavailable",
-                  "Mastodon credential is unavailable",
-                );
-              }
-              throw error;
+            if (unresolvedState === "unresolved") {
+              throw permanent(
+                "social_publication_unresolved_prior_outcome",
+                "A prior Mastodon publication on this account has an unresolved outcome and must be reconciled before another can be sent",
+              );
             }
-            return dependencies.createClient(host, secret);
-          };
-
-          let client = loadClientFor(authorizedConnection.secretRef);
-
-          // Re-verify the credential immediately before publishing: if
-          // secretRef was rotated to a different account's token after the
-          // last health check, posting now would publish as, and record
-          // evidence attributed to, the wrong account.
-          let verified = await verifyAccountIdentity(client, signal);
-          if (verified.id !== accountId) {
-            throw permanent(
-              "social_publication_account_mismatch",
-              "Mastodon credential no longer matches the connection's configured account",
-            );
-          }
-
-          // verifyAccountIdentity is itself a network call of unbounded-but-
-          // timeout-bounded duration, during which a kill switch, revision,
-          // or the secretRef can change again — including a second rotation
-          // landing during the re-verification triggered by the first one.
-          // Keep re-checking authority and re-verifying the credential until
-          // two consecutive checks agree that the secretRef is stable,
-          // rather than stopping after a single re-check; if it never
-          // stabilizes, fail closed instead of publishing with a client that
-          // was already stale by the time it was built.
-          const MAX_AUTHORITY_STABILIZATION_ATTEMPTS = 3;
-          for (
-            let attempt = 0;
-            attempt < MAX_AUTHORITY_STABILIZATION_ATTEMPTS;
-            attempt += 1
-          ) {
-            const reloadedConnection = await loadAuthorizedConnection(
-              action,
-              request,
-            );
-            await loadRevisionBinding(action, request);
-            const stable =
-              reloadedConnection.secretRef === authorizedConnection.secretRef;
-            authorizedConnection = reloadedConnection;
-            if (stable) {
-              break;
-            }
-            if (attempt === MAX_AUTHORITY_STABILIZATION_ATTEMPTS - 1) {
+            if (unresolvedState === "in_flight") {
+              // Another worker's action on this account is between releasing
+              // the lock and the runtime flipping its row off 'executing' — a
+              // transient window, not a real conflict. Retry rather than
+              // permanently failing a queued action that never got a chance
+              // to run.
               throw new ExternalActionExecutionError(
-                "Mastodon connection credential kept rotating and authority could not be stabilized before publishing",
-                "social_publication_authority_unstable",
+                "Another Mastodon publication on this account is still executing",
+                "social_publication_prior_execution_in_progress",
                 true,
                 false,
               );
             }
-            client = loadClientFor(authorizedConnection.secretRef);
-            verified = await verifyAccountIdentity(client, signal);
+
+            // Computed after acquiring the lock: reading "now" before waiting
+            // for the lock would let a queued action evaluate the frequency
+            // policy against a stale candidate time once its turn arrives.
+            const publishAt = now();
+            const sinceIso = new Date(
+              publishAt.getTime() - policy.windowMs,
+            ).toISOString();
+            const recentTimestamps =
+              await dependencies.loadRecentPublishTimestamps(
+                action.companyId,
+                request.accountIdentity,
+                sinceIso,
+              );
+            const frequency = evaluateSocialPublishFrequency(
+              recentTimestamps,
+              policy,
+              publishAt.toISOString(),
+            );
+            if (!frequency.allowed) {
+              throw permanent(
+                `social_publication_rate_limited_${frequency.reason}`,
+                `Social publication rejected by frequency policy: ${frequency.reason}`,
+              );
+            }
+
+            // Authoritative pass, immediately before publishing: this action
+            // can queue behind another connection holder for an arbitrary
+            // amount of time, during which application/connection kill
+            // switches, the manifest revision, the connection's secretRef, or
+            // the package revision can all change out from under the
+            // fail-fast snapshot taken before the lock was acquired. Reload
+            // and re-validate everything here, as close as possible to the
+            // external write, since current state is authoritative.
+            let authorizedConnection = await loadAuthorizedConnection(
+              action,
+              request,
+            );
+            await loadRevisionBinding(action, request);
+
+            const loadClientFor = (secretRef: string) => {
+              let secret: string;
+              try {
+                secret = dependencies.loadSecret(secretRef);
+              } catch (error) {
+                if (error instanceof SecretResolutionError) {
+                  throw permanent(
+                    "credential_unavailable",
+                    "Mastodon credential is unavailable",
+                  );
+                }
+                throw error;
+              }
+              return dependencies.createClient(host, secret);
+            };
+
+            let client = loadClientFor(authorizedConnection.secretRef);
+
+            // Re-verify the credential immediately before publishing: if
+            // secretRef was rotated to a different account's token after the
+            // last health check, posting now would publish as, and record
+            // evidence attributed to, the wrong account.
+            let verified = await verifyAccountIdentity(client, signal);
             if (verified.id !== accountId) {
               throw permanent(
                 "social_publication_account_mismatch",
                 "Mastodon credential no longer matches the connection's configured account",
               );
             }
-          }
 
-          let observedAt: string;
-          let statusId: string;
-          let statusUrl: string;
-          let permalink: string | null;
-          let recoveredViaReconciliation = false;
-          try {
-            const status = await postStatusHonoringRateLimit(
-              client,
-              statusText,
-              action.idempotencyKey,
-              signal,
-            );
-            // status.created_at is Mastodon's own publish timestamp, not the
-            // local pre-publish clock: credential-verification retries, the
-            // authority-stabilization loop, or a bounded rate-limit wait can
-            // all delay the actual publish well past publishAt, and this
-            // value becomes the input to the *next* proposal's
-            // frequency-policy check.
-            observedAt = status.created_at;
-            statusId = status.id;
-            statusUrl = status.url ?? status.uri;
-            permalink = status.url ?? null;
-          } catch (error) {
-            const ambiguous =
-              (error instanceof DOMException &&
-                error.name === "TimeoutError") ||
-              // kind "network" is a mid-request failure (reset, generic I/O
-              // error) that leaves whether the request landed unresolved.
-              // kind "dns"/"unreachable" are provably pre-send (resolution
-              // never completed, or the connection was refused/handshake
-              // failed) and deliberately excluded here: they must not force
-              // reconciliation, or a persistently unreachable instance would
-              // permanently strand the action in "reconciling".
-              (error instanceof MastodonError && error.kind === "network") ||
-              // A 2xx response with an unparsable/invalid body: the HTTP
-              // call itself succeeded, so the status may have actually been
-              // created — only the confirmation could not be read. Do not
-              // treat this the same as a definite non-2xx rejection.
-              (error instanceof MastodonError &&
-                error.kind === "integrity" &&
-                error.statusCode !== null &&
-                error.statusCode >= 200 &&
-                error.statusCode < 300);
-            if (!ambiguous) {
-              if (error instanceof MastodonError) {
-                throw sanitizedMastodonFailure(error);
+            // verifyAccountIdentity is itself a network call of unbounded-but-
+            // timeout-bounded duration, during which a kill switch, revision,
+            // or the secretRef can change again — including a second rotation
+            // landing during the re-verification triggered by the first one.
+            // Keep re-checking authority and re-verifying the credential until
+            // two consecutive checks agree that the secretRef is stable,
+            // rather than stopping after a single re-check; if it never
+            // stabilizes, fail closed instead of publishing with a client that
+            // was already stale by the time it was built.
+            const MAX_AUTHORITY_STABILIZATION_ATTEMPTS = 3;
+            for (
+              let attempt = 0;
+              attempt < MAX_AUTHORITY_STABILIZATION_ATTEMPTS;
+              attempt += 1
+            ) {
+              const reloadedConnection = await loadAuthorizedConnection(
+                action,
+                request,
+              );
+              await loadRevisionBinding(action, request);
+              const stable =
+                reloadedConnection.secretRef === authorizedConnection.secretRef;
+              authorizedConnection = reloadedConnection;
+              if (stable) {
+                break;
               }
-              throw error;
+              if (attempt === MAX_AUTHORITY_STABILIZATION_ATTEMPTS - 1) {
+                throw new ExternalActionExecutionError(
+                  "Mastodon connection credential kept rotating and authority could not be stabilized before publishing",
+                  "social_publication_authority_unstable",
+                  true,
+                  false,
+                );
+              }
+              client = loadClientFor(authorizedConnection.secretRef);
+              verified = await verifyAccountIdentity(client, signal);
+              if (verified.id !== accountId) {
+                throw permanent(
+                  "social_publication_account_mismatch",
+                  "Mastodon credential no longer matches the connection's configured account",
+                );
+              }
             }
-            // Publish call itself failed ambiguously (timeout/network).
-            // Before deciding retry vs. fail, check whether the status
-            // actually landed — never fire a second publish without ruling
-            // that out first.
-            const recovered = await recoverViaReconciliation(
-              client,
-              accountId,
-              statusText,
-              publishAt,
-            ).catch(() => null);
-            if (!recovered) {
+
+            let observedAt: string;
+            let statusId: string;
+            let statusUrl: string;
+            let permalink: string | null;
+            let recoveredViaReconciliation = false;
+            try {
+              const status = await postStatusHonoringRateLimit(
+                client,
+                statusText,
+                action.idempotencyKey,
+                signal,
+              );
+              // status.created_at is Mastodon's own publish timestamp, not the
+              // local pre-publish clock: credential-verification retries, the
+              // authority-stabilization loop, or a bounded rate-limit wait can
+              // all delay the actual publish well past publishAt, and this
+              // value becomes the input to the *next* proposal's
+              // frequency-policy check.
+              observedAt = status.created_at;
+              statusId = status.id;
+              statusUrl = status.url ?? status.uri;
+              permalink = status.url ?? null;
+            } catch (error) {
+              const ambiguous =
+                (error instanceof DOMException &&
+                  error.name === "TimeoutError") ||
+                // kind "network" is a mid-request failure (reset, generic I/O
+                // error) that leaves whether the request landed unresolved.
+                // kind "dns"/"unreachable" are provably pre-send (resolution
+                // never completed, or the connection was refused/handshake
+                // failed) and deliberately excluded here: they must not force
+                // reconciliation, or a persistently unreachable instance would
+                // permanently strand the action in "reconciling".
+                (error instanceof MastodonError && error.kind === "network") ||
+                // A 2xx response with an unparsable/invalid body: the HTTP
+                // call itself succeeded, so the status may have actually been
+                // created — only the confirmation could not be read. Do not
+                // treat this the same as a definite non-2xx rejection.
+                (error instanceof MastodonError &&
+                  error.kind === "integrity" &&
+                  error.statusCode !== null &&
+                  error.statusCode >= 200 &&
+                  error.statusCode < 300);
+              if (!ambiguous) {
+                if (error instanceof MastodonError) {
+                  throw sanitizedMastodonFailure(error);
+                }
+                throw error;
+              }
+              // Publish call itself failed ambiguously (timeout/network).
+              // Before deciding retry vs. fail, check whether the status
+              // actually landed — never fire a second publish without ruling
+              // that out first.
+              const recovered = await recoverViaReconciliation(
+                client,
+                accountId,
+                statusText,
+                publishAt,
+              ).catch(() => null);
+              if (!recovered) {
+                throw new ExternalActionExecutionError(
+                  "Mastodon publish outcome is ambiguous and could not be reconciled",
+                  "social_publication_outcome_unknown",
+                  false,
+                  true,
+                );
+              }
+              observedAt = recovered.created_at;
+              statusId = recovered.id;
+              statusUrl = recovered.url ?? recovered.uri;
+              permalink = recovered.url ?? null;
+              recoveredViaReconciliation = true;
+            }
+
+            const publication: MastodonPublicationResult = {
+              provider: mastodonProvider,
+              adapterRevision: mastodonAdapterRevision,
+              observedAt,
+              kind: "status_publication",
+              packageId: request.packageId,
+              revision: request.revision.revision,
+              revisionSha256: request.revisionSha256,
+              accountIdentity: request.accountIdentity,
+              statusId,
+              statusUrl,
+              permalink,
+              contentDigestSha256: canonicalSha256(statusText),
+              recoveredViaReconciliation,
+            };
+
+            // Mastodon already accepted the post by this point. Everything
+            // below — building the evidence content/envelope and persisting
+            // it — must be treated as one post-write operation: a schema
+            // failure while building the envelope is exactly as unsafe as
+            // evidence.record() itself failing (classifying either as a
+            // normal failure would let the runtime retry and double-post),
+            // so both are forced into reconciliation the same way.
+            let evidence: Evidence;
+            try {
+              const content = SocialPublicationEvidenceContentSchema.parse({
+                ...publication,
+                schemaVersion: "1.0.0",
+                epistemicStatus: "source_claim",
+                captureMethod: "mastodon_rest_api",
+                untrusted: true,
+              });
+              const contentSha256 = canonicalSha256(content);
+              const evidenceId = deterministicUuid(
+                `social-publisher:${action.id}:${contentSha256}`,
+              );
+              evidence = parseCompanyDefinition<Evidence>("Evidence", {
+                id: evidenceId,
+                type: "evidence",
+                schemaVersion: "1.0.0",
+                companyId: action.companyId,
+                applicationId: action.applicationId,
+                createdAt: publishAt.toISOString(),
+                createdBy: { kind: "service", id: "social-publisher" },
+                traceId: action.traceId,
+                causationId: action.id,
+                correlationId: action.correlationId ?? action.id,
+                provenance: [
+                  {
+                    kind: "tool",
+                    source: mastodonProvider,
+                    observedAt,
+                    contentSha256: canonicalSha256(publication),
+                    revision: mastodonAdapterRevision,
+                  },
+                ],
+                source: SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
+                observedAt,
+                content: content as JsonValue,
+                contentSha256,
+                confidence: 1,
+                sensitivity: "internal",
+                artifactId: null,
+                expiresAt: null,
+              });
+              await dependencies.evidence.record(evidence);
+            } catch (error) {
               throw new ExternalActionExecutionError(
-                "Mastodon publish outcome is ambiguous and could not be reconciled",
-                "social_publication_outcome_unknown",
+                "Mastodon status was published but recording evidence failed",
+                "social_publication_evidence_unrecorded",
                 false,
                 true,
+                { cause: error },
               );
             }
-            observedAt = recovered.created_at;
-            statusId = recovered.id;
-            statusUrl = recovered.url ?? recovered.uri;
-            permalink = recovered.url ?? null;
-            recoveredViaReconciliation = true;
-          }
 
-          const publication: MastodonPublicationResult = {
-            provider: mastodonProvider,
-            adapterRevision: mastodonAdapterRevision,
-            observedAt,
-            kind: "status_publication",
-            packageId: request.packageId,
-            revision: request.revision.revision,
-            revisionSha256: request.revisionSha256,
-            accountIdentity: request.accountIdentity,
-            statusId,
-            statusUrl,
-            permalink,
-            contentDigestSha256: canonicalSha256(statusText),
-            recoveredViaReconciliation,
-          };
-
-          // Mastodon already accepted the post by this point. Everything
-          // below — building the evidence content/envelope and persisting
-          // it — must be treated as one post-write operation: a schema
-          // failure while building the envelope is exactly as unsafe as
-          // evidence.record() itself failing (classifying either as a
-          // normal failure would let the runtime retry and double-post),
-          // so both are forced into reconciliation the same way.
-          let evidence: Evidence;
-          try {
-            const content = SocialPublicationEvidenceContentSchema.parse({
-              ...publication,
-              schemaVersion: "1.0.0",
-              epistemicStatus: "source_claim",
-              captureMethod: "mastodon_rest_api",
-              untrusted: true,
-            });
-            const contentSha256 = canonicalSha256(content);
-            const evidenceId = deterministicUuid(
-              `social-publisher:${action.id}:${contentSha256}`,
-            );
-            evidence = parseCompanyDefinition<Evidence>("Evidence", {
-              id: evidenceId,
-              type: "evidence",
-              schemaVersion: "1.0.0",
-              companyId: action.companyId,
-              applicationId: action.applicationId,
-              createdAt: publishAt.toISOString(),
-              createdBy: { kind: "service", id: "social-publisher" },
-              traceId: action.traceId,
-              causationId: action.id,
-              correlationId: action.correlationId ?? action.id,
-              provenance: [
-                {
-                  kind: "tool",
-                  source: mastodonProvider,
-                  observedAt,
-                  contentSha256: canonicalSha256(publication),
-                  revision: mastodonAdapterRevision,
-                },
-              ],
-              source: SOCIAL_OFFICIAL_PUBLICATION_SOURCE,
-              observedAt,
-              content: content as JsonValue,
-              contentSha256,
-              confidence: 1,
-              sensitivity: "internal",
-              artifactId: null,
-              expiresAt: null,
-            });
-            await dependencies.evidence.record(evidence);
-          } catch (error) {
-            throw new ExternalActionExecutionError(
-              "Mastodon status was published but recording evidence failed",
-              "social_publication_evidence_unrecorded",
-              false,
-              true,
-              { cause: error },
-            );
-          }
-
-          return {
-            response: { publication, evidenceId: evidence.id },
-            providerReference: `${host}:${statusId}`,
-          };
-        },
-      );
+            state.publishSucceeded = true;
+            return {
+              response: { publication, evidenceId: evidence.id },
+              providerReference: `${host}:${statusId}`,
+            };
+          },
+        );
+      } catch (error) {
+        if (state.publishSucceeded) {
+          throw new ExternalActionExecutionError(
+            "Mastodon status was published and evidence recorded, but the publication lock's transaction failed to commit",
+            "social_publication_commit_unresolved",
+            false,
+            true,
+            { cause: error },
+          );
+        }
+        throw error;
+      }
     },
   };
 }

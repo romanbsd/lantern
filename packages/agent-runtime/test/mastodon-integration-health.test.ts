@@ -101,6 +101,35 @@ describe("Mastodon integration health", () => {
     },
   );
 
+  it("preserves the provider's Retry-After as retryAt on a rate limit", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-08T12:00:00.000Z"));
+    try {
+      const error = await checker(
+        async () =>
+          new Response("rate limited", {
+            status: 429,
+            headers: { "Retry-After": "30" },
+          }),
+      )(connection, applicationId).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(IntegrationHealthCheckError);
+      expect((error as IntegrationHealthCheckError).kind).toBe("rate_limit");
+      expect((error as IntegrationHealthCheckError).retryAt).toEqual(
+        new Date("2026-09-08T12:00:30.000Z"),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves retryAt null when the provider omits Retry-After", async () => {
+    const error = await checker(
+      async () => new Response("rate limited", { status: 429 }),
+    )(connection, applicationId).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(IntegrationHealthCheckError);
+    expect((error as IntegrationHealthCheckError).retryAt).toBeNull();
+  });
+
   it.each([
     { provider: "other" },
     { scope: "portfolio" },

@@ -471,7 +471,11 @@ export function createMastodonIntegrationHealthChecker(dependencies: {
             : error.kind === "integrity"
               ? "configuration"
               : error.kind;
-        throw new IntegrationHealthCheckError(kind, null, { cause: error });
+        const retryAt =
+          error.retryAfterMs !== null
+            ? new Date(Date.now() + error.retryAfterMs)
+            : null;
+        throw new IntegrationHealthCheckError(kind, retryAt, { cause: error });
       }
       throw new IntegrationHealthCheckError("outage", null, { cause: error });
     }
