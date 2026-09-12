@@ -248,7 +248,11 @@ export const LifecycleMeasurementArmSchema = z
     /**
      * Provider-computed metric for the arm. A rate or a count, never a raw
      * value and never a signed delta: an arm cannot carry a negative rate or a
-     * negative number of conversions.
+     * negative number of conversions. The metric is the provider's, over the
+     * denominator the provider's own metric definition names, so Lantern does
+     * not derive it from `conversions` and `exposed` and does not grade the two
+     * against each other; only the direction and magnitude the provider reports
+     * for its own metric are reconciled with each other.
      */
     metricValue: z.number().nonnegative(),
   })
@@ -373,6 +377,15 @@ export const LifecycleMeasurementSnapshotSchema = z
      * graded, not trusted: a cited source record must attest it as a provider
      * observation made by the provider that owns the plan's connection, so a
      * result cannot cite unrelated records or records Lantern authored.
+     *
+     * Known limitation, stated rather than implied: the digest binds a result
+     * to a payload those records attest, not to the population, unit, or
+     * account the payload covers. Lantern does not parse provider export
+     * schemas, so a provider payload for another population cannot be told
+     * apart from the one the plan names; what is enforced is that the plan's
+     * population digest is the journey revision's own recorded audience
+     * selection, and that some provider observation from the connection's
+     * provider vouches for the payload the result names.
      */
     sourceSha256: Sha256Schema,
     observedAt: IsoDateTimeSchema,

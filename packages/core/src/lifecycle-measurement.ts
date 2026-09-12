@@ -55,14 +55,50 @@ export type LifecycleMeasurementJourneyState = {
 };
 
 /**
- * An aggregate snapshot already admitted for the same plan revision. A second,
- * different provider result for one plan revision makes the measurement
- * contradictory: neither result can be trusted as the experiment outcome.
+ * The verdict a readout already reached, as much of it as decides whether the
+ * experiment is still open.
+ */
+export type LifecycleMeasurementRecordedVerdict = {
+  decision: LifecycleMeasurementDecisionKind;
+  issueCodes: readonly string[];
+};
+
+/**
+ * A readout already admitted for the same plan revision. A plan revision is
+ * read out more than once — a sequential plan precommits to analyses on a
+ * cadence, and a fixed-horizon plan can be read at interim points — so a second
+ * result is not itself a contradiction, but the timeline it belongs to is: the
+ * identity of the provider result, when it was observed, and the verdict it
+ * already reached all constrain what a later readout may say.
  */
 export type LifecycleMeasurementExistingSnapshot = {
   providerSnapshotId: string;
   snapshotSha256: string;
+  /** When the admitted readout was observed. */
+  observedAt: string;
+  /** When the period the admitted readout measured ended. */
+  conversionWindowEnd: string;
+  /** The verdict the admitted readout reached. */
+  verdict: LifecycleMeasurementRecordedVerdict;
 };
+
+/**
+ * Whether a recorded verdict ends the experiment rather than inviting another
+ * readout. A winning or harmful effect settles it, and so does a plan rule that
+ * closed without one; a refusal, a `continue`, and an effect read before its
+ * planned readout point all leave the experiment open.
+ */
+function verdictEndsExperiment(
+  verdict: LifecycleMeasurementRecordedVerdict,
+): boolean {
+  if (
+    verdict.decision === "candidate_win" ||
+    verdict.decision === "stop_harm"
+  ) {
+    return true;
+  }
+  return verdict.issueCodes.includes("experiment.inconclusive_at_stop_rule");
+}
 
 /**
  * Provenance kinds that record an observation of an external system. Only these
@@ -194,6 +230,41 @@ function guardrailDegradationPercent(input: {
 function observedAtOrAfter(value: string, instantMs: number): boolean {
   const observedAtMs = Date.parse(value);
   return Number.isFinite(observedAtMs) && observedAtMs >= instantMs;
+}
+
+/**
+ * Digits the provider wrote after the decimal point, read off the shortest
+ * decimal representation of the number. Exponent notation is unwound so `1e-7`
+ * counts as seven decimals rather than none.
+ */
+function reportedDecimals(value: number): number {
+  const text = String(Math.abs(value));
+  const exponentIndex = text.indexOf("e");
+  const mantissa = exponentIndex >= 0 ? text.slice(0, exponentIndex) : text;
+  const exponent =
+    exponentIndex >= 0 ? Number(text.slice(exponentIndex + 1)) : 0;
+  const pointIndex = mantissa.indexOf(".");
+  const decimals = pointIndex >= 0 ? mantissa.length - pointIndex - 1 : 0;
+  return Math.max(0, decimals - exponent);
+}
+
+/**
+ * Largest discrepancy that rounding the given reported values to the decimals
+ * the provider actually wrote can explain: half a unit in the last place each.
+ * A reported zero carries no precision of its own, so it is graded at the
+ * precision of the values it is compared with rather than at whole units.
+ */
+function reportingSlack(...values: readonly number[]): number {
+  const precise = values.filter((value) => value !== 0);
+  const reference =
+    precise.length > 0
+      ? Math.max(...precise.map((value) => reportedDecimals(value)))
+      : 0;
+  return values.reduce(
+    (total, value) =>
+      total + 0.5 * 10 ** -(value === 0 ? reference : reportedDecimals(value)),
+    0,
+  );
 }
 
 /**
@@ -716,44 +787,54 @@ export function evaluateLifecycleMeasurement(
     );
   }
   const snapshotObservedAtMs = Date.parse(snapshot.observedAt);
-  if (
-    Number.isFinite(snapshotObservedAtMs) &&
-    citedSources.some((source) => {
-      const observedAtMs = Date.parse(source.observedAt);
-      return (
-        Number.isFinite(observedAtMs) && observedAtMs > snapshotObservedAtMs
-      );
-    })
-  ) {
-    issues.push(
-      issue(
-        "source.after_result",
-        "snapshot.sourceEvidenceIds",
-        "A cited source record was observed after the result it supports",
-      ),
-    );
-  }
   // The digest of the provider payload the result was calculated from must be
   // attested by a provider observation recorded on a cited source, and that
   // observation must come from the provider that owns the plan's connection.
   // Resolving an id is not enough: a human-authored or Lantern-derived record
   // cannot vouch for a provider's numbers.
-  const attestsDeclaredDigest = (source: LifecycleMeasurementSourceState) =>
-    source.providerProvenance.some(
+  const attestingObservations = (source: LifecycleMeasurementSourceState) =>
+    source.providerProvenance.filter(
       (entry) => entry.contentSha256 === snapshot.sourceSha256,
     );
   const attestingProviderObservations = (
     source: LifecycleMeasurementSourceState,
   ) =>
-    source.providerProvenance.filter(
-      (entry) =>
-        entry.contentSha256 === snapshot.sourceSha256 &&
-        entry.source === connection.provider,
+    attestingObservations(source).filter(
+      (entry) => entry.source === connection.provider,
     );
   const citedAsProvider = citedSources.filter(
     (source) => attestingProviderObservations(source).length > 0,
   );
-  if (!citedSources.some(attestsDeclaredDigest)) {
+  // A citation cannot vouch for a result that did not exist when it was drawn,
+  // and a future timestamp cannot be a record of anything. Every instant that
+  // vouches for the declared digest — the cited record's own observation and
+  // every provider observation attesting that digest — is graded against the
+  // result, so provenance minted in the result's future is refused.
+  const observedAfterResult = (value: string) => {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) && ms > snapshotObservedAtMs;
+  };
+  if (
+    Number.isFinite(snapshotObservedAtMs) &&
+    citedSources.some(
+      (source) =>
+        observedAfterResult(source.observedAt) ||
+        attestingObservations(source).some((entry) =>
+          observedAfterResult(entry.observedAt),
+        ),
+    )
+  ) {
+    issues.push(
+      issue(
+        "source.after_result",
+        "snapshot.sourceEvidenceIds",
+        "A cited source observation postdates the result it supports",
+      ),
+    );
+  }
+  if (
+    !citedSources.some((source) => attestingObservations(source).length > 0)
+  ) {
     issues.push(
       issue(
         "source.attestation_missing",
@@ -772,14 +853,15 @@ export function evaluateLifecycleMeasurement(
   } else if (
     Number.isFinite(conversionWindowEndMs) &&
     // An export drawn before the conversion window closed cannot contain the
-    // outcome it is cited for, and a fresh record label does not help: the
-    // cited record's own observation instant and each attesting provider
-    // observation are graded separately, and an observation with no usable
-    // timestamp proves nothing.
-    !citedAsProvider.some(
+    // outcome it is cited for, and a fresh record label does not help. Every
+    // vouching record and every provider observation attesting the declared
+    // digest has to postdate the window it reports on, because a single stale
+    // observation alongside a fresh one is still an export that closed early,
+    // and an observation with no usable timestamp proves nothing.
+    !citedAsProvider.every(
       (source) =>
         observedAtOrAfter(source.observedAt, conversionWindowEndMs) &&
-        attestingProviderObservations(source).some((entry) =>
+        attestingProviderObservations(source).every((entry) =>
           observedAtOrAfter(entry.observedAt, conversionWindowEndMs),
         ),
     )
@@ -788,24 +870,78 @@ export function evaluateLifecycleMeasurement(
       issue(
         "source.before_window_close",
         "snapshot.sourceEvidenceIds",
-        "No attesting source observation is at or after the conversion window it reports on",
+        "An attesting source observation predates the conversion window it reports on",
       ),
     );
   }
 
   const snapshotSha256 = lifecycleMeasurementSnapshotSha256(snapshot);
+  // A later readout of a revision that is still open is allowed, but only
+  // forward: it may not reuse a provider result identity for different content,
+  // it may not re-open an experiment that is already settled, and it may not
+  // look at data the experiment has already looked at. Anything else would let a
+  // weaker result displace a stronger one, or let a decided experiment be
+  // re-read until it says something else.
+  const priorReadouts = input.existingSnapshots.filter(
+    (prior) => prior.providerSnapshotId !== snapshot.providerSnapshotId,
+  );
   if (
     input.existingSnapshots.some(
-      (existing) =>
-        existing.providerSnapshotId !== snapshot.providerSnapshotId ||
-        existing.snapshotSha256 !== snapshotSha256,
+      (prior) =>
+        prior.providerSnapshotId === snapshot.providerSnapshotId &&
+        prior.snapshotSha256 !== snapshotSha256,
     )
   ) {
     issues.push(
       issue(
         "source.contradictory",
         "snapshot.providerSnapshotId",
-        "A different snapshot is already admitted for this plan revision",
+        "A different payload is already admitted under this provider snapshot id",
+      ),
+    );
+  } else if (
+    input.existingSnapshots.some((prior) =>
+      verdictEndsExperiment(prior.verdict),
+    )
+  ) {
+    issues.push(
+      issue(
+        "experiment.already_decided",
+        "snapshot.providerSnapshotId",
+        "The experiment is already settled for this plan revision",
+      ),
+    );
+  } else if (
+    Number.isFinite(observedAtMs) &&
+    priorReadouts.some((prior) => {
+      const priorMs = Date.parse(prior.observedAt);
+      return !Number.isFinite(priorMs) || priorMs >= observedAtMs;
+    })
+  ) {
+    issues.push(
+      issue(
+        "source.not_newer",
+        "snapshot.observedAt",
+        "A readout must be observed after every readout already admitted",
+      ),
+    );
+  } else if (
+    // The plan is a precommitment about which data may be looked at, so a
+    // readout has to measure a period that ends after every period already
+    // measured. Re-reading one period until the provider reports what the
+    // caller wants is the optional stopping the plan exists to rule out, and a
+    // later export of the same data is still the same data.
+    Number.isFinite(conversionWindowEndMs) &&
+    priorReadouts.some((prior) => {
+      const priorMs = Date.parse(prior.conversionWindowEnd);
+      return !Number.isFinite(priorMs) || priorMs >= conversionWindowEndMs;
+    })
+  ) {
+    issues.push(
+      issue(
+        "window.not_advanced",
+        "snapshot.conversionWindowEnd",
+        "A readout must measure a period that ends after every period already measured",
       ),
     );
   }
@@ -839,14 +975,22 @@ export function evaluateLifecycleMeasurement(
       );
     }
     // The absolute effect is the difference between the two arm values. A
-    // direction that contradicts the arms, or a magnitude larger than the
-    // difference those values can express, makes the aggregate arithmetically
-    // impossible for the arms it reports; the direction is reported first
-    // because it subsumes the magnitude when the signs disagree.
+    // direction that contradicts the arms, or a magnitude those values cannot
+    // express once the reporting precision of each of the three numbers is
+    // allowed for, makes the aggregate arithmetically impossible for the arms
+    // it reports; the direction is reported first because it subsumes the
+    // magnitude when the signs disagree. The arms are provider-rounded values,
+    // so the comparison is a difference within rounding slack — never a
+    // comparison against their sum, which would let two arms of 0.24 and 0.22
+    // carry an effect of 0.45.
     const armDelta =
       snapshot.arms.treatment.metricValue - snapshot.arms.holdout.metricValue;
-    const armMagnitude =
-      snapshot.arms.treatment.metricValue + snapshot.arms.holdout.metricValue;
+    const roundingSlack =
+      reportingSlack(
+        snapshot.arms.treatment.metricValue,
+        snapshot.arms.holdout.metricValue,
+        effect.absoluteEffect,
+      ) + LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON;
     if (Math.sign(armDelta) !== Math.sign(effect.absoluteEffect)) {
       issues.push(
         issue(
@@ -855,15 +999,12 @@ export function evaluateLifecycleMeasurement(
           "Absolute effect disagrees with the reported arm values",
         ),
       );
-    } else if (
-      Math.abs(effect.absoluteEffect) >
-      armMagnitude + LIFECYCLE_MEASUREMENT_STATISTIC_EPSILON
-    ) {
+    } else if (Math.abs(effect.absoluteEffect - armDelta) > roundingSlack) {
       issues.push(
         issue(
           "effect.inconsistent",
           "snapshot.result.effect.absoluteEffect",
-          "Absolute effect is larger than the reported arm values can express",
+          "Absolute effect is not the difference between the reported arm values",
         ),
       );
     }

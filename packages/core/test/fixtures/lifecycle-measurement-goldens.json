@@ -631,13 +631,19 @@
       }
     },
     {
-      "name": "a contradictory second source for the same plan revision is inconclusive",
+      "name": "a second payload under one provider snapshot id is refused",
       "patch": {
         "evaluation": {
           "existingSnapshots": [
             {
-              "providerSnapshotId": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-              "snapshotSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+              "providerSnapshotId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "snapshotSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "observedAt": "2026-09-11T18:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              },
+              "conversionWindowEnd": "2026-09-10T00:00:00.000Z"
             }
           ]
         }
@@ -656,7 +662,13 @@
           "existingSnapshots": [
             {
               "providerSnapshotId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-              "snapshotSha256": "REPLAYED_SNAPSHOT_SHA256"
+              "snapshotSha256": "REPLAYED_SNAPSHOT_SHA256",
+              "observedAt": "2026-09-12T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              },
+              "conversionWindowEnd": "2026-09-10T00:00:00.000Z"
             }
           ]
         }
@@ -1528,6 +1540,228 @@
         "admissible": false,
         "allowedUses": [],
         "issueCodes": ["effect.inconsistent"]
+      }
+    },
+    {
+      "name": "a later readout after a continuing verdict can win",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
+              "snapshotSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "observedAt": "2026-09-11T18:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              },
+              "conversionWindowEnd": "2026-09-10T00:00:00.000Z"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a readout of an experiment that already settled is refused",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "2222222222222222222222222222222222222222222222222222222222222222",
+              "snapshotSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+              "observedAt": "2026-09-11T18:00:00.000Z",
+              "verdict": {
+                "decision": "candidate_win",
+                "issueCodes": []
+              },
+              "conversionWindowEnd": "2026-09-10T00:00:00.000Z"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["experiment.already_decided"]
+      }
+    },
+    {
+      "name": "a readout of an experiment that closed at its stop rule is refused",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "3333333333333333333333333333333333333333333333333333333333333333",
+              "snapshotSha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "observedAt": "2026-09-11T18:00:00.000Z",
+              "verdict": {
+                "decision": "inconclusive",
+                "issueCodes": ["experiment.inconclusive_at_stop_rule"]
+              },
+              "conversionWindowEnd": "2026-09-10T00:00:00.000Z"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["experiment.already_decided"]
+      }
+    },
+    {
+      "name": "a readout of an experiment refused so far can be read again",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "4444444444444444444444444444444444444444444444444444444444444444",
+              "snapshotSha256": "4444444444444444444444444444444444444444444444444444444444444444",
+              "observedAt": "2026-09-11T18:00:00.000Z",
+              "verdict": {
+                "decision": "inconclusive",
+                "issueCodes": ["stop_rule.not_reached"]
+              },
+              "conversionWindowEnd": "2026-09-10T00:00:00.000Z"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a readout observed before a readout already admitted is refused",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "5555555555555555555555555555555555555555555555555555555555555555",
+              "snapshotSha256": "5555555555555555555555555555555555555555555555555555555555555555",
+              "observedAt": "2026-09-12T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              },
+              "conversionWindowEnd": "2026-09-10T00:00:00.000Z"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["source.not_newer"]
+      }
+    },
+    {
+      "name": "an attesting provider observation after the result is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "integration:statsig:provider_export",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "observedAt": "2026-09-12T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["source.after_result"]
+      }
+    },
+    {
+      "name": "a stale attesting observation alongside a fresh record is refused",
+      "patch": {
+        "snapshot": {
+          "sourceEvidenceIds": [
+            "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+            "7c9d4a2b-5e6f-4a1b-8c2d-9e0f1a2b3c4d"
+          ]
+        },
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "integration:statsig:provider_export",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "id": "7c9d4a2b-5e6f-4a1b-8c2d-9e0f1a2b3c4d",
+              "source": "integration:statsig:provider_export",
+              "observedAt": "2026-09-10T00:00:00.000Z",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "observedAt": "2026-09-10T00:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["source.before_window_close"]
+      }
+    },
+    {
+      "name": "a readout of a period already measured is refused",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "6666666666666666666666666666666666666666666666666666666666666666",
+              "snapshotSha256": "6666666666666666666666666666666666666666666666666666666666666666",
+              "observedAt": "2026-09-11T12:00:00.000Z",
+              "conversionWindowEnd": "2026-09-11T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["window.not_advanced"]
       }
     }
   ]

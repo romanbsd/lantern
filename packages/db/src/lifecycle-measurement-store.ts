@@ -11,6 +11,7 @@ import {
 } from "@lantern/contracts";
 import {
   isProviderProvenanceKind,
+  type LifecycleMeasurementExistingSnapshot,
   type LifecycleMeasurementSourceState,
 } from "@lantern/core";
 import type { Sql } from "postgres";
@@ -95,11 +96,14 @@ export type LifecycleMeasurementRecord = {
   createdAt: string;
 };
 
-/** Cheap projection used to detect a contradictory second snapshot. */
-export type LifecycleMeasurementAdmittedSnapshot = {
-  providerSnapshotId: string;
-  snapshotSha256: string;
-};
+/**
+ * A readout already admitted for the plan revision. The identity of the
+ * provider result, when it was observed, and the verdict it reached are what
+ * constrain a later readout, so each is projected and the decision policy is
+ * applied in the evaluator rather than in SQL.
+ */
+export type LifecycleMeasurementAdmittedSnapshot =
+  LifecycleMeasurementExistingSnapshot;
 
 export interface RecordLifecycleMeasurementPlanRevisionInput {
   id?: string;
@@ -114,6 +118,17 @@ export type RecordLifecycleMeasurementPlanRevisionOutcome = {
   revision: LifecycleMeasurementPlanRevision;
   /** True when the revision was already committed under this request. */
   replayed: boolean;
+};
+
+/**
+ * A readout admission. `admitted` is true only for the call that wrote the
+ * snapshot: a replay of one request key, a repeated provider result, and a
+ * concurrent loser all answer with the row that already committed, and must not
+ * report themselves as the admission.
+ */
+export type AdmitEvaluatedLifecycleMeasurementOutcome = {
+  record: LifecycleMeasurementRecord;
+  admitted: boolean;
 };
 
 /**
@@ -224,7 +239,7 @@ export interface LifecycleMeasurementStore {
   ): Promise<readonly LifecycleMeasurementPlanRevision[]>;
   admitEvaluatedMeasurement(
     input: AdmitEvaluatedLifecycleMeasurementInput,
-  ): Promise<LifecycleMeasurementRecord>;
+  ): Promise<AdmitEvaluatedLifecycleMeasurementOutcome>;
   listSnapshots(
     applicationId: string,
     limit?: number,
@@ -258,7 +273,7 @@ export class PostgresLifecycleMeasurementStore implements LifecycleMeasurementSt
 
   async admitEvaluatedMeasurement(
     input: AdmitEvaluatedLifecycleMeasurementInput,
-  ): Promise<LifecycleMeasurementRecord> {
+  ): Promise<AdmitEvaluatedLifecycleMeasurementOutcome> {
     return this.sql.begin(async (rawTransaction) => {
       return admitEvaluatedMeasurementWithSql(
         rawTransaction as unknown as Sql,
@@ -434,21 +449,42 @@ export async function listAdmittedSnapshotsWithSql(
   planKey: string,
   planRevision: number,
 ): Promise<readonly LifecycleMeasurementAdmittedSnapshot[]> {
+  // Every readout is read, not just the newest few: whether one of them already
+  // settled the experiment is a question about all of them, and a settled
+  // readout is exactly the one a bound would hide.
   const rows = await sql<
-    Array<{ provider_snapshot_id: string; snapshot_sha256: string }>
+    Array<{
+      provider_snapshot_id: string;
+      snapshot_sha256: string;
+      observed_at: Date;
+      conversion_window_end: string;
+      decision_detail: unknown;
+    }>
   >`
-    SELECT provider_snapshot_id, snapshot_sha256
+    SELECT provider_snapshot_id, snapshot_sha256, observed_at,
+           snapshot->>'conversionWindowEnd' AS conversion_window_end,
+           decision_detail
       FROM lifecycle_measurement_snapshots
      WHERE application_id = ${applicationId}
        AND plan_key = ${planKey}
        AND plan_revision = ${planRevision}
      ORDER BY observed_at DESC, id
-     LIMIT 20
   `;
-  return rows.map((row) => ({
-    providerSnapshotId: row.provider_snapshot_id,
-    snapshotSha256: row.snapshot_sha256,
-  }));
+  return rows.map((row) => {
+    const decision = LifecycleMeasurementDecisionSchema.parse(
+      row.decision_detail,
+    );
+    return {
+      providerSnapshotId: row.provider_snapshot_id,
+      snapshotSha256: row.snapshot_sha256,
+      observedAt: row.observed_at.toISOString(),
+      conversionWindowEnd: row.conversion_window_end,
+      verdict: {
+        decision: decision.decision,
+        issueCodes: decision.issues.map((entry) => entry.code),
+      },
+    };
+  });
 }
 
 /** One admitted snapshot by its provider identity, read through a caller's transaction. */
@@ -599,13 +635,13 @@ function assertSameRequest(
  * advisory lock, so a restart cannot leave an admitted decision without its
  * cited record and two racing admissions cannot both decide from the same
  * stale state. Repeated identical writes return the original row; a second
- * provider result for one revision is recorded as a contradiction rather than
- * overwriting the first.
+ * provider result under one provider snapshot identity is recorded as a
+ * contradiction rather than overwriting the first.
  */
 export async function admitEvaluatedMeasurementWithSql(
   sql: Sql,
   input: AdmitEvaluatedLifecycleMeasurementInput,
-): Promise<LifecycleMeasurementRecord> {
+): Promise<AdmitEvaluatedLifecycleMeasurementOutcome> {
   const snapshot = LifecycleMeasurementSnapshotSchema.parse(input.snapshot);
   const snapshotSha256 = canonicalSha256(snapshot);
 
@@ -643,7 +679,12 @@ export async function admitEvaluatedMeasurementWithSql(
       input.applicationId,
       recorded.targetId,
     );
-    if (target) return resolveAdmittedSnapshot(target, snapshotSha256);
+    if (target) {
+      return {
+        record: resolveAdmittedSnapshot(target, snapshotSha256),
+        admitted: false,
+      };
+    }
   }
 
   // A provider result that is already admitted is the committed answer for its
@@ -663,7 +704,10 @@ export async function admitEvaluatedMeasurementWithSql(
       targetId: alreadyAdmitted.id,
       requestSha256: snapshotSha256,
     });
-    return resolveAdmittedSnapshot(alreadyAdmitted, snapshotSha256);
+    return {
+      record: resolveAdmittedSnapshot(alreadyAdmitted, snapshotSha256),
+      admitted: false,
+    };
   }
 
   await lockLifecycleJourney(sql, input.applicationId, planRevision.journeyKey);
@@ -757,7 +801,7 @@ export async function admitEvaluatedMeasurementWithSql(
       targetId: insertedRow.id,
       requestSha256: snapshotSha256,
     });
-    return mapSnapshot(insertedRow);
+    return { record: mapSnapshot(insertedRow), admitted: true };
   }
 
   // A concurrent writer won the insert. A row carrying this request's own
@@ -778,7 +822,7 @@ export async function admitEvaluatedMeasurementWithSql(
       targetId: existingByEvidence.id,
       requestSha256: snapshotSha256,
     });
-    return mapSnapshot(existingByEvidence);
+    return { record: mapSnapshot(existingByEvidence), admitted: false };
   }
 
   const raced = await findSnapshotByProviderWithSql(
@@ -799,7 +843,10 @@ export async function admitEvaluatedMeasurementWithSql(
     targetId: raced.id,
     requestSha256: snapshotSha256,
   });
-  return resolveAdmittedSnapshot(raced, snapshotSha256);
+  return {
+    record: resolveAdmittedSnapshot(raced, snapshotSha256),
+    admitted: false,
+  };
 }
 
 /**

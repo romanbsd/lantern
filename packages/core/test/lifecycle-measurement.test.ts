@@ -13,6 +13,7 @@ import {
   lifecycleMeasurementSnapshotSha256,
   type LifecycleMeasurementConnectionState,
   type LifecycleMeasurementEvaluationInput,
+  type LifecycleMeasurementExistingSnapshot,
   type LifecycleMeasurementJourneyState,
   type LifecycleMeasurementSourceState,
 } from "../src/lifecycle-measurement.js";
@@ -51,10 +52,7 @@ const fixture = JSON.parse(
       planDeclaredAt: string;
       journey: LifecycleMeasurementJourneyState | null;
       latestPlanRevision: number | null;
-      existingSnapshots: readonly {
-        providerSnapshotId: string;
-        snapshotSha256: string;
-      }[];
+      existingSnapshots: readonly LifecycleMeasurementExistingSnapshot[];
       resolvedSources: readonly LifecycleMeasurementSourceState[];
       evaluatedAt: string;
     };

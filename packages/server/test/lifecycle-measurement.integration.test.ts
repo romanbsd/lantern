@@ -14,6 +14,7 @@ import {
   LifecycleMeasurementRequestConflictError,
   LifecycleMeasurementSnapshotConflictError,
   PostgresApplicationStore,
+  PostgresAuditStore,
   PostgresEvidenceStore,
   PostgresExternalActionStore,
   PostgresIntegrationConnectionStore,
@@ -21,10 +22,12 @@ import {
   PostgresLifecycleMeasurementStore,
   canonicalSha256,
 } from "@lantern/db";
+import { createAuditRecorder, createLogger } from "@lantern/observability";
 import { OperatorCommandService } from "../src/operator-command-service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const HOUR_MS = 60 * 60 * 1_000;
+const MINUTE_MS = 60 * 1_000;
 
 if (!databaseUrl) {
   describe.skip("lifecycle measurement PostgreSQL integration", () => {
@@ -140,6 +143,7 @@ if (!databaseUrl) {
     overrides: Record<string, unknown> = {},
   ) {
     const { computedAt, ...windows } = windowBoundaries();
+    const { result: resultOverrides, ...rest } = overrides;
     return {
       provider: providerFor(plan.planKey),
       providerSnapshotId: randomBytes(32).toString("hex"),
@@ -184,9 +188,10 @@ if (!databaseUrl) {
         },
         guardrails: [],
         stopRuleSatisfied: true,
+        ...((resultOverrides as Record<string, unknown> | undefined) ?? {}),
       },
       ...windows,
-      ...overrides,
+      ...rest,
     };
   }
 
@@ -264,6 +269,10 @@ if (!databaseUrl) {
     "foreign-provider-source-plan",
     "stale-source-plan",
     "foreign-population-plan",
+    "sequential-readout-plan",
+    "settled-plan",
+    "reread-period-plan",
+    "backwards-readout-plan",
   ] as const;
 
   /**
@@ -420,7 +429,13 @@ if (!databaseUrl) {
       new PostgresApplicationStore(sql),
       { list: async () => [] } as never,
       new PostgresExternalActionStore(sql),
-      async () => undefined,
+      // The audit sink is real here: the admission event is part of what this
+      // suite asserts, so it must be the row the production recorder writes.
+      createAuditRecorder({
+        audit: new PostgresAuditStore(sql),
+        logger: createLogger({ service: "lantern-test", level: "silent" }),
+        service: "lantern-server",
+      }),
       undefined,
       connections,
       undefined,
@@ -773,9 +788,80 @@ if (!databaseUrl) {
     );
   });
 
-  it("records a contradictory second result as inconclusive and never a win", async () => {
+  it("admits a later readout of a plan revision that has not settled", async () => {
     const applicationId = applications.main;
-    const planKey = "contradiction-plan";
+    const planKey = "sequential-readout-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+
+    // A sequential design analyses on its cadence: the 240h span is ten 24h
+    // intervals, so the first readout is a planned look that reports no effect
+    // yet and the experiment stays open.
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+      stopRule: { kind: "sequential", analysisIntervalHours: 24 },
+    });
+    // Each readout is a later look at a later period, which is what a
+    // sequential plan's cadence means: the first reports no effect yet and
+    // stays open. The second look is observed two minutes on, inside the
+    // clock-skew allowance, so both the observation instant and the measured
+    // period advance.
+    const base = Date.now();
+    const firstReadout = windowBoundaries();
+    const secondReadout = windowBoundaries(base + 2 * MINUTE_MS);
+    const first = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, plan, {
+        snapshotPatches: {
+          exposureWindowStart: firstReadout.exposureWindowStart,
+          exposureWindowEnd: firstReadout.exposureWindowEnd,
+          conversionWindowEnd: firstReadout.conversionWindowEnd,
+          observedAt: firstReadout.observedAt,
+          result: {
+            computedAt: firstReadout.computedAt,
+            significance: {
+              method: "two_proportion_z_test",
+              confidenceLevel: 0.95,
+              significant: false,
+              pValue: 0.42,
+            },
+            stopRuleSatisfied: false,
+          },
+        },
+      }),
+      operator.id,
+    );
+    expect(first.decision.decision).toBe("continue");
+    expect(first.decision.admissible).toBe(true);
+
+    const second = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, plan, {
+        snapshotPatches: {
+          exposureWindowStart: secondReadout.exposureWindowStart,
+          exposureWindowEnd: secondReadout.exposureWindowEnd,
+          conversionWindowEnd: secondReadout.conversionWindowEnd,
+          observedAt: secondReadout.observedAt,
+        },
+      }),
+      operator.id,
+    );
+    expect(second.decision.decision).toBe("candidate_win");
+    expect(second.decision.admissible).toBe(true);
+    expect(second.evidenceId).not.toBe(first.evidenceId);
+
+    const rows = await snapshotRows(applicationId, planKey);
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.decision).sort()).toEqual([
+      "candidate_win",
+      "continue",
+    ]);
+    expect(new Set(rows.map((row) => row.provider_snapshot_id)).size).toBe(2);
+  });
+
+  it("refuses a second readout once the plan revision has settled", async () => {
+    const applicationId = applications.main;
+    const planKey = "settled-plan";
     const connectionId = await createConnection(applicationId, planKey);
     await seedJourneyRevision(applicationId, connectionId);
 
@@ -793,7 +879,7 @@ if (!databaseUrl) {
       applicationId,
       ingestRequest(applicationId, plan, {
         snapshotPatches: {
-          observedAt: new Date(Date.now() - HOUR_MS).toISOString(),
+          observedAt: new Date(Date.now() + MINUTE_MS).toISOString(),
         },
       }),
       operator.id,
@@ -801,7 +887,7 @@ if (!databaseUrl) {
     expect(second.decision.decision).toBe("inconclusive");
     expect(second.decision.admissible).toBe(false);
     expect(second.decision.issues.map((entry) => entry.code)).toContain(
-      "source.contradictory",
+      "experiment.already_decided",
     );
     expect(second.decision.allowedUses).toEqual([]);
 
@@ -809,6 +895,110 @@ if (!databaseUrl) {
     expect(rows).toHaveLength(2);
     expect(rows.filter((row) => row.decision === "candidate_win")).toHaveLength(
       1,
+    );
+  });
+
+  it("refuses a readout of a period already measured", async () => {
+    const applicationId = applications.main;
+    const planKey = "reread-period-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+      stopRule: { kind: "sequential", analysisIntervalHours: 24 },
+    });
+    const base = Date.now();
+    const readout = windowBoundaries();
+    const patches = {
+      exposureWindowStart: readout.exposureWindowStart,
+      exposureWindowEnd: readout.exposureWindowEnd,
+      conversionWindowEnd: readout.conversionWindowEnd,
+    };
+    const first = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, plan, {
+        snapshotPatches: {
+          ...patches,
+          observedAt: readout.observedAt,
+          result: {
+            computedAt: readout.computedAt,
+            significance: {
+              method: "two_proportion_z_test",
+              confidenceLevel: 0.95,
+              significant: false,
+              pValue: 0.42,
+            },
+            stopRuleSatisfied: false,
+          },
+        },
+      }),
+      operator.id,
+    );
+    expect(first.decision.decision).toBe("continue");
+
+    // A later export of the same period is the same data, so it cannot be read
+    // again in the hope that the provider reports something else: the
+    // observation instant advances but the measured period does not.
+    const second = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, plan, {
+        snapshotPatches: {
+          ...patches,
+          observedAt: new Date(base + 2 * MINUTE_MS).toISOString(),
+        },
+      }),
+      operator.id,
+    );
+    expect(second.decision.admissible).toBe(false);
+    expect(second.decision.issues.map((entry) => entry.code)).toContain(
+      "window.not_advanced",
+    );
+  });
+
+  it("refuses a readout observed before a readout already admitted", async () => {
+    const applicationId = applications.main;
+    const planKey = "backwards-readout-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+      stopRule: { kind: "sequential", analysisIntervalHours: 24 },
+    });
+    const observedAt = Date.now();
+    const first = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, plan, {
+        snapshotPatches: {
+          observedAt: new Date(observedAt).toISOString(),
+          result: {
+            significance: {
+              method: "two_proportion_z_test",
+              confidenceLevel: 0.95,
+              significant: false,
+              pValue: 0.42,
+            },
+            stopRuleSatisfied: false,
+          },
+        },
+      }),
+      operator.id,
+    );
+    expect(first.decision.decision).toBe("continue");
+
+    const second = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      ingestRequest(applicationId, plan, {
+        snapshotPatches: {
+          observedAt: new Date(observedAt - MINUTE_MS).toISOString(),
+        },
+      }),
+      operator.id,
+    );
+    expect(second.decision.admissible).toBe(false);
+    expect(second.decision.issues.map((entry) => entry.code)).toContain(
+      "source.not_newer",
     );
   });
 
@@ -892,12 +1082,18 @@ if (!databaseUrl) {
          AND id = ${[...evidenceIds][0] ?? ""}
     `;
     expect(admitted[0]?.count).toBe("1");
+    // One logical admission means one admission event. A racing duplicate
+    // answers with the row that already committed, so it must not record an
+    // admission of its own.
     const events = await sql<{ count: string }[]>`
       SELECT count(*) AS count
-        FROM evidence_records
+        FROM audit_events
        WHERE application_id = ${applicationId}
-         AND source = 'lifecycle:measurement_result'
-         AND content->'plan'->>'planKey' = ${planKey}
+         AND event_type IN (
+           'lifecycle.measurement_result_recorded',
+           'lifecycle.measurement_result.inconclusive'
+         )
+         AND metadata->>'planKey' = ${planKey}
     `;
     expect(events[0]?.count).toBe("1");
   });
@@ -968,20 +1164,22 @@ if (!databaseUrl) {
 
     // Whatever the interleaving: no request may be admitted as a second win,
     // and a request that lost the race must have decided against the state the
-    // winner committed rather than against state it read before the lock.
-    for (const entry of settled) {
-      if (entry.status === "fulfilled") {
-        if (entry.value.decision.decision !== "candidate_win") {
-          expect(
-            entry.value.decision.issues.map((issue) => issue.code),
-          ).toContain("source.contradictory");
-        }
-      } else {
-        expect(entry.reason).toBeInstanceOf(
-          LifecycleMeasurementSnapshotConflictError,
-        );
-      }
-    }
+    // winner committed rather than against state it read before the lock, so it
+    // sees the winner's settled verdict.
+    const decisions = settled.flatMap((entry) =>
+      entry.status === "fulfilled" ? [entry.value.decision] : [],
+    );
+    expect(
+      decisions.filter((decision) => decision.decision === "candidate_win"),
+    ).toHaveLength(1);
+    const refused = decisions.filter(
+      (decision) => decision.decision !== "candidate_win",
+    );
+    expect(refused).toHaveLength(1);
+    expect(refused[0]?.admissible).toBe(false);
+    expect(refused[0]?.issues.map((issue) => issue.code)).toContain(
+      "experiment.already_decided",
+    );
     const wins = await sql<{ count: string }[]>`
       SELECT count(*) AS count FROM lifecycle_measurement_snapshots
        WHERE application_id = ${applicationId}
