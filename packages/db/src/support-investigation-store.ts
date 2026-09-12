@@ -442,10 +442,17 @@ async function recordMessageReadInTransaction(
     untrusted: true,
   });
   // This is a candidate/comparison digest (always hashed with isCorrection
-  // false) used for the tie-break formula and stored in message_state so
-  // future reads compare against a correction-status-independent basis; see
-  // evidenceContentSha256 below for the hash actually persisted as evidence.
-  const contentSha256 = canonicalSha256(content);
+  // false, and without endpointId/endpointRevision) used for the tie-break
+  // formula and stored in message_state so future reads compare against a
+  // correction-status-independent, endpoint-identity-independent basis: a
+  // read that rebinds the same unchanged message to a rotated endpoint or
+  // revision must not perturb the tie-break outcome. See evidenceContentSha256
+  // below for the hash actually persisted as evidence, which does include
+  // those fields.
+  const comparableContent: Record<string, unknown> = { ...content };
+  delete comparableContent.endpointId;
+  delete comparableContent.endpointRevision;
+  const contentSha256 = canonicalSha256(comparableContent);
 
   // Serialize concurrent reads of the same provider message, scoped by
   // account, so the current-state comparison below observes a consistent

@@ -228,7 +228,7 @@ describe("createApp", () => {
 
     const externalConversationId = "555";
     const response = await request(app)
-      .get(
+      .post(
         `/api/applications/${applicationId}/support-investigation/connections/b2222222-2222-4222-8222-222222222222/endpoints/c3333333-3333-4333-8333-333333333333/conversations/${externalConversationId}`,
       )
       .set("Origin", trustedOrigin);

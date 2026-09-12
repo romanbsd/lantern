@@ -502,6 +502,46 @@ if (!databaseUrl) {
     );
   });
 
+  it("re-reading unchanged content across an endpoint revision bump does not flip the tie-break", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3015",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    const providerMessageId = providerReference("message", "90221");
+    const sameTimestamp = "2026-08-30T06:00:00.000Z";
+    const first = await store.recordMessageRead(
+      messageInput(endpoint, {
+        providerMessageId,
+        providerUpdatedAt: sameTimestamp,
+      }),
+    );
+    expect(first.current).toBe(true);
+
+    await sql`UPDATE integration_connection_endpoints
+       SET revision = revision + 1
+       WHERE id = ${endpointId}`;
+    const rotatedEndpoint = await resolveEndpoint(store, sporeId, endpointId);
+    expect(rotatedEndpoint.revision).toBe(endpoint.revision + 1);
+
+    // Same message content, same timestamp, only the endpoint's own revision
+    // changed: the tie-break comparison must ignore endpointId/endpointRevision,
+    // so this re-read stays a non-current duplicate citing the first evidence
+    // rather than nondeterministically flipping current based on which
+    // endpoint revision happened to perform the read.
+    const second = await store.recordMessageRead(
+      messageInput(rotatedEndpoint, {
+        providerMessageId,
+        providerUpdatedAt: sameTimestamp,
+      }),
+    );
+    expect(second.current).toBe(false);
+    expect(second.citedEvidenceId).toBe(first.citedEvidenceId);
+  });
+
   it("rejects a message investigation once the connection secret is rotated mid-request", async () => {
     const store = new PostgresSupportInvestigationStore(sql);
     const endpointId = await insertEndpoint(
