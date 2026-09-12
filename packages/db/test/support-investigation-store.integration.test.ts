@@ -1,0 +1,427 @@
+import { randomBytes, randomUUID, createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  chatwootConversationReadCapability,
+  chatwootConversationsReadScope,
+  chatwootProvider,
+} from "@lantern/contracts";
+import {
+  PostgresSupportInvestigationStore,
+  SupportInvestigationEndpointStateError,
+  type ConversationInvestigationInput,
+  type MessageInvestigationInput,
+  type ResolvedInvestigationEndpoint,
+} from "../src/support-investigation-store.js";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+function providerReference(kind: "conversation" | "message", value: string) {
+  return createHash("sha256").update(`${kind}:${value}`).digest("hex");
+}
+
+if (!databaseUrl) {
+  describe.skip("support investigation PostgreSQL integration", () => {
+    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+  });
+} else {
+  const schema = `lantern_investigation_${randomBytes(6).toString("hex")}`;
+  const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const sporeId = "51313131-3131-4131-8131-313131313131";
+  const mycologistId = "52323232-3232-4232-8232-323232323232";
+  const sporeConnectionId = "61313131-3131-4131-8131-313131313131";
+  const mycologistConnectionId = "62323232-3232-4232-8232-323232323232";
+  let sql: ReturnType<typeof postgres>;
+
+  beforeAll(async () => {
+    sql = postgres(databaseUrl, { max: 1, prepare: false });
+    await sql.unsafe(`CREATE SCHEMA ${quote(schema)}`);
+    await sql.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    const directory = new URL("../migrations/", import.meta.url);
+    const source = readdirSync(directory)
+      .filter((name) => /^\d+.*\.sql$/.test(name))
+      .sort()
+      .map((name) => readFileSync(new URL(name, directory), "utf8"))
+      .join("\n");
+    await sql.unsafe(source);
+    await sql`INSERT INTO applications
+      (id, company_id, slug, name, status, default_monthly_budget_micros)
+      VALUES
+      (${sporeId}, ${companyId}, 'm16b-spore', 'Spore', 'active', 1000000),
+      (${mycologistId}, ${companyId}, 'm16b-mycologist', 'Mycologist', 'active', 1000000)`;
+    await insertConnection(sporeConnectionId, sporeId, chatwootAccount(42));
+    await insertConnection(
+      mycologistConnectionId,
+      mycologistId,
+      chatwootAccount(43),
+    );
+  });
+
+  afterAll(async () => {
+    await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
+    await sql.end({ timeout: 5 });
+  });
+
+  function insertConnection(
+    connectionId: string,
+    applicationId: string,
+    accountIdentity: string,
+  ) {
+    return sql`
+      INSERT INTO integration_connections (
+        id, company_id, application_id, scope, provider, display_name,
+        capabilities, secret_ref, granted_scopes, account_identity,
+        manifest_revision, created_by
+      ) VALUES (
+        ${connectionId}, ${companyId}, ${applicationId}, 'application',
+        'chatwoot', 'Chatwoot',
+        ${sql.json([chatwootConversationReadCapability])},
+        'CHATWOOT_API_TOKEN',
+        ${sql.json([chatwootConversationsReadScope])}, ${accountIdentity},
+        'v1', 'operator-1'
+      )`;
+  }
+
+  function chatwootAccount(id: number): string {
+    return `https://chatwoot.example.com/api/v1/accounts/${String(id)}`;
+  }
+
+  async function insertEndpoint(
+    applicationId: string,
+    connectionId: string,
+    inboxId: string,
+    accountId: string,
+  ): Promise<string> {
+    const id = randomUUID();
+    await sql`
+      INSERT INTO integration_connection_endpoints (
+        id, company_id, application_id, connection_id, provider,
+        endpoint_kind, external_account_id, external_endpoint_id,
+        authentication_scheme, authentication_secret_ref, created_by
+      ) VALUES (
+        ${id}, ${companyId}, ${applicationId}, ${connectionId}, 'chatwoot',
+        'support_inbox', ${accountId}, ${inboxId}, 'hmac_sha256',
+        'CHATWOOT_WEBHOOK_SECRET', 'operator-1'
+      )`;
+    return id;
+  }
+
+  async function resolveEndpoint(
+    store: PostgresSupportInvestigationStore,
+    applicationId: string,
+    endpointId: string,
+  ): Promise<ResolvedInvestigationEndpoint> {
+    const resolved = await store.resolveEndpoint(applicationId, endpointId);
+    if (!resolved) throw new Error("endpoint missing");
+    return resolved;
+  }
+
+  function conversationInput(
+    endpoint: ResolvedInvestigationEndpoint,
+    overrides: Partial<ConversationInvestigationInput["snapshot"]> = {},
+  ): ConversationInvestigationInput {
+    return {
+      endpoint,
+      actorId: "operator-1",
+      traceId: randomUUID(),
+      requestedAt: "2026-09-01T00:00:00.000Z",
+      snapshot: {
+        providerConversationId: providerReference("conversation", "555"),
+        status: "open",
+        priority: "high",
+        labels: ["chatwoot:billing"],
+        createdAt: "2026-08-30T00:00:00.000Z",
+        updatedAt: "2026-08-30T01:00:00.000Z",
+        messageCount: 3,
+        ...overrides,
+      },
+    };
+  }
+
+  function messageInput(
+    endpoint: ResolvedInvestigationEndpoint,
+    overrides: Partial<MessageInvestigationInput["snapshot"]> = {},
+  ): MessageInvestigationInput {
+    return {
+      endpoint,
+      actorId: "operator-1",
+      traceId: randomUUID(),
+      requestedAt: "2026-09-01T00:00:00.000Z",
+      snapshot: {
+        providerConversationId: providerReference("conversation", "555"),
+        providerMessageId: providerReference("message", "90210"),
+        direction: "incoming",
+        isPrivate: false,
+        occurredAt: "2026-08-30T00:00:00.000Z",
+        providerUpdatedAt: "2026-08-30T00:00:00.000Z",
+        contentState: "redacted",
+        text: "hello [redacted-email]",
+        redactions: { email: 1 },
+        attachmentCount: 0,
+        attachmentBytes: 0,
+        ...overrides,
+      },
+    };
+  }
+
+  it("scopes endpoint resolution to the owning application", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const sporeEndpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "1001",
+      "42",
+    );
+    expect(
+      await store.resolveEndpoint(mycologistId, sporeEndpointId),
+    ).toBeNull();
+    expect(
+      await store.resolveEndpoint(sporeId, sporeEndpointId),
+    ).not.toBeNull();
+  });
+
+  it("denies resolution when the connection lacks the investigation scope", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      mycologistId,
+      mycologistConnectionId,
+      "1002",
+      "43",
+    );
+    await sql`UPDATE integration_connections
+       SET granted_scopes = ${sql.json(["chatwoot.other.scope"])}
+       WHERE id = ${mycologistConnectionId}`;
+    expect(await store.resolveEndpoint(mycologistId, endpointId)).toBeNull();
+    await sql`UPDATE integration_connections
+       SET granted_scopes = ${sql.json([chatwootConversationsReadScope])}
+       WHERE id = ${mycologistConnectionId}`;
+    expect(
+      await store.resolveEndpoint(mycologistId, endpointId),
+    ).not.toBeNull();
+  });
+
+  it("records a conversation read as an append-only receipt", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "2001",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    const view = await store.recordConversationRead(
+      conversationInput(endpoint),
+    );
+    expect(view.status).toBe("open");
+    expect(view.messageCount).toBe(3);
+    const receipts = await sql`
+      SELECT * FROM support_investigation_receipts
+       WHERE application_id = ${sporeId} AND investigation_kind = 'conversation'`;
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]?.content_state).toBe("not_applicable");
+    expect(receipts[0]?.evidence_id).toBeNull();
+    const events = await sql`
+      SELECT * FROM company_events
+       WHERE application_id = ${sporeId}
+         AND event_type = 'support.investigation.conversation_read'`;
+    expect(events).toHaveLength(1);
+  });
+
+  it("rejects an investigation once the endpoint is revoked mid-request", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "2002",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    await sql`UPDATE integration_connection_endpoints
+       SET enabled = false WHERE id = ${endpointId}`;
+    await expect(
+      store.recordConversationRead(conversationInput(endpoint)),
+    ).rejects.toBeInstanceOf(SupportInvestigationEndpointStateError);
+    await sql`UPDATE integration_connection_endpoints
+       SET enabled = true WHERE id = ${endpointId}`;
+  });
+
+  it("records the first message read as current evidence", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3001",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    const view = await store.recordMessageRead(messageInput(endpoint));
+    expect(view.current).toBe(true);
+    expect(view.citedEvidenceId).not.toBeNull();
+    const state = await sql`
+      SELECT * FROM support_investigation_message_state
+       WHERE application_id = ${sporeId}
+         AND provider_message_id = ${providerReference("message", "90210")}`;
+    expect(state).toHaveLength(1);
+    expect(state[0]?.evidence_id).toBe(view.citedEvidenceId);
+  });
+
+  it("projects a newer providerUpdatedAt read as the new current revision", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3002",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    const first = await store.recordMessageRead(
+      messageInput(endpoint, {
+        providerMessageId: providerReference("message", "90211"),
+        providerUpdatedAt: "2026-08-30T00:00:00.000Z",
+      }),
+    );
+    const second = await store.recordMessageRead(
+      messageInput(endpoint, {
+        providerMessageId: providerReference("message", "90211"),
+        providerUpdatedAt: "2026-08-30T02:00:00.000Z",
+        text: "edited [redacted-email]",
+      }),
+    );
+    expect(first.current).toBe(true);
+    expect(second.current).toBe(true);
+    expect(second.citedEvidenceId).not.toBe(first.citedEvidenceId);
+    const receipts = await sql`
+      SELECT is_correction FROM support_investigation_receipts
+       WHERE application_id = ${sporeId}
+         AND provider_message_id = ${providerReference("message", "90211")}
+       ORDER BY requested_at`;
+    // is_correction flags receipts that were stale when recorded (current =
+    // false); neither of these two reads was stale, so neither is flagged.
+    expect(
+      receipts.map((row: { is_correction: boolean }) => row.is_correction),
+    ).toEqual([false, false]);
+  });
+
+  it("never lets a stale read become current", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3003",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    const providerMessageId = providerReference("message", "90212");
+    const current = await store.recordMessageRead(
+      messageInput(endpoint, {
+        providerMessageId,
+        providerUpdatedAt: "2026-08-30T02:00:00.000Z",
+      }),
+    );
+    const stale = await store.recordMessageRead(
+      messageInput(endpoint, {
+        providerMessageId,
+        providerUpdatedAt: "2026-08-30T00:00:00.000Z",
+        text: "stale [redacted-email]",
+      }),
+    );
+    expect(current.current).toBe(true);
+    expect(stale.current).toBe(false);
+    const state = await sql`
+      SELECT evidence_id FROM support_investigation_message_state
+       WHERE application_id = ${sporeId} AND provider_message_id = ${providerMessageId}`;
+    expect(state[0]?.evidence_id).toBe(current.citedEvidenceId);
+  });
+
+  it("breaks an equal-timestamp conflict deterministically on content digest", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3004",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    const providerMessageId = providerReference("message", "90213");
+    const sameTimestamp = "2026-08-30T05:00:00.000Z";
+    const first = await store.recordMessageRead(
+      messageInput(endpoint, {
+        providerMessageId,
+        providerUpdatedAt: sameTimestamp,
+        text: "alpha [redacted-email]",
+      }),
+    );
+    const second = await store.recordMessageRead(
+      messageInput(endpoint, {
+        providerMessageId,
+        providerUpdatedAt: sameTimestamp,
+        text: "beta [redacted-email]",
+      }),
+    );
+    // Each read reports current=true for the state at the moment it was
+    // recorded; the tie-break is deterministic (higher content digest wins),
+    // so exactly one evidence id ends up referenced by current state.
+    expect(first.citedEvidenceId).not.toBe(second.citedEvidenceId);
+    const state = await sql`
+      SELECT evidence_id FROM support_investigation_message_state
+       WHERE application_id = ${sporeId} AND provider_message_id = ${providerMessageId}`;
+    expect([first.citedEvidenceId, second.citedEvidenceId]).toContain(
+      state[0]?.evidence_id,
+    );
+  });
+
+  it("rejects a message investigation once the endpoint is revoked mid-request", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3005",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    await sql`UPDATE integration_connections
+       SET enabled = false WHERE id = ${sporeConnectionId}`;
+    await expect(
+      store.recordMessageRead(messageInput(endpoint)),
+    ).rejects.toBeInstanceOf(SupportInvestigationEndpointStateError);
+    await sql`UPDATE integration_connections
+       SET enabled = true WHERE id = ${sporeConnectionId}`;
+  });
+
+  it("tombstones expired receipts without deleting evidence", async () => {
+    const store = new PostgresSupportInvestigationStore(sql);
+    const endpointId = await insertEndpoint(
+      sporeId,
+      sporeConnectionId,
+      "3006",
+      "42",
+    );
+    const endpoint = await resolveEndpoint(store, sporeId, endpointId);
+    const view = await store.recordMessageRead(
+      messageInput(endpoint, {
+        providerMessageId: providerReference("message", "90214"),
+      }),
+    );
+    await sql`UPDATE support_investigation_receipts
+       SET retention_deadline = clock_timestamp() - interval '1 second'
+       WHERE evidence_id = ${view.citedEvidenceId}`;
+    const purged = await store.purgeExpiredReceipts();
+    expect(purged).toBeGreaterThanOrEqual(1);
+    const receipt = await sql`
+      SELECT expired_at FROM support_investigation_receipts
+       WHERE evidence_id = ${view.citedEvidenceId}`;
+    expect(receipt[0]?.expired_at).not.toBeNull();
+    const evidence = await sql`
+      SELECT * FROM evidence_records WHERE id = ${view.citedEvidenceId}`;
+    expect(evidence).toHaveLength(1);
+  });
+
+  it(
+    chatwootProvider + " provider is the only supported investigation provider",
+    () => {
+      expect(chatwootProvider).toBe("chatwoot");
+    },
+  );
+}

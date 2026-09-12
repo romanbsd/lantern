@@ -36,6 +36,7 @@ import {
   PostgresScheduleStore,
   PostgresCustomerVoiceStore,
   PostgresSupportEventStore,
+  PostgresSupportInvestigationStore,
   PostgresCampaignStore,
   PostgresEveFleetStore,
   PostgresStoreListingStore,
@@ -56,6 +57,7 @@ import {
   type LifecycleDeliveryStore,
   type IntegrationConnectionStore,
   type SupportEventStore,
+  type SupportInvestigationStore,
   type OpenSoulTaskStore,
   type OpportunityPlanningStore,
   type RunScheduleStore,
@@ -113,6 +115,7 @@ import { createLifecycleEngagementRouter } from "./routes/lifecycle-engagement.j
 import { createLifecycleDeliveryRouter } from "./routes/lifecycle-delivery.js";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
 import { createChatwootWebhookRouter } from "./routes/chatwoot-webhooks.js";
+import { createSupportInvestigationRouter } from "./routes/support-investigation.js";
 import { createOpenSoulTasksRouter } from "./routes/opensoul-tasks.js";
 import { OpenSoulTaskService } from "./opensoul-task-service.js";
 import { createSchedulesRouter } from "./routes/schedules.js";
@@ -153,6 +156,9 @@ export function createApp(options: {
   campaignStore?: CampaignStore;
   integrationConnectionStore?: IntegrationConnectionStore;
   supportEventStore?: SupportEventStore;
+  supportInvestigationStore?: SupportInvestigationStore;
+  chatwootAllowedHosts?: readonly string[];
+  chatwootTimeoutMs?: number;
   webhookPublicBaseUrl?: string;
   budgetStore?: BudgetReservationStore;
   runControl?: RunControl;
@@ -223,6 +229,18 @@ export function createApp(options: {
   const supportEventStore =
     options.supportEventStore ??
     new PostgresSupportEventStore(options.database.sql);
+  const supportInvestigationStore =
+    options.supportInvestigationStore ??
+    new PostgresSupportInvestigationStore(options.database.sql);
+  const chatwootAllowedHosts =
+    options.chatwootAllowedHosts ??
+    (process.env.LANTERN_CHATWOOT_ALLOWED_HOSTS ?? "")
+      .split(",")
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean);
+  const chatwootTimeoutMs =
+    options.chatwootTimeoutMs ??
+    Number(process.env.LANTERN_CHATWOOT_TIMEOUT_MS ?? "30000");
   const openSoulTaskStore =
     options.openSoulTaskStore ??
     new PostgresOpenSoulTaskStore(options.database.sql);
@@ -481,6 +499,16 @@ export function createApp(options: {
       supportEventStore,
       options.webhookPublicBaseUrl ?? "http://127.0.0.1:3210",
     ),
+  );
+  app.use(
+    "/api/applications/:applicationId/support-investigation",
+    createSupportInvestigationRouter({
+      store: supportInvestigationStore,
+      environment: process.env,
+      chatwootAllowedHosts,
+      chatwootTimeoutMs,
+      logger: logger.child({ component: "support-investigation" }),
+    }),
   );
   app.use(
     "/api/applications/:applicationId/schedules",

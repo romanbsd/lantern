@@ -88,6 +88,13 @@ export const SupportEventReceiptIdSchema = z
   .brand<"SupportEventReceiptId">();
 export type SupportEventReceiptId = z.infer<typeof SupportEventReceiptIdSchema>;
 
+export const SupportInvestigationReceiptIdSchema = z
+  .uuid()
+  .brand<"SupportInvestigationReceiptId">();
+export type SupportInvestigationReceiptId = z.infer<
+  typeof SupportInvestigationReceiptIdSchema
+>;
+
 export const IdempotencyKeySchema = z
   .string()
   .min(16)

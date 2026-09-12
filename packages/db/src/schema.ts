@@ -2649,6 +2649,114 @@ export const supportEventReceipts = pgTable(
   ],
 );
 
+export const supportInvestigationReceipts = pgTable(
+  "support_investigation_receipts",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    companyId: uuid("company_id").notNull(),
+    endpointId: uuid("endpoint_id").notNull(),
+    endpointRevision: integer("endpoint_revision").notNull(),
+    connectionId: uuid("connection_id").notNull(),
+    provider: text("provider").notNull(),
+    investigationKind: text("investigation_kind")
+      .$type<"conversation" | "message">()
+      .notNull(),
+    providerConversationId: text("provider_conversation_id").notNull(),
+    providerMessageId: text("provider_message_id"),
+    requestedBy: text("requested_by").notNull(),
+    traceId: text("trace_id").notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }),
+    providerUpdatedAt: timestamp("provider_updated_at", { withTimezone: true }),
+    contentState: text("content_state")
+      .$type<"redacted" | "withheld" | "content_free" | "not_applicable">()
+      .notNull(),
+    isCorrection: boolean("is_correction").notNull().default(false),
+    evidenceId: uuid("evidence_id"),
+    reasonCode: text("reason_code"),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull(),
+    retentionDeadline: timestamp("retention_deadline", {
+      withTimezone: true,
+    }).notNull(),
+    expiredAt: timestamp("expired_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "support_investigation_receipts_application_fk",
+      columns: [table.companyId, table.applicationId],
+      foreignColumns: [applications.companyId, applications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "support_investigation_receipts_endpoint_fk",
+      columns: [table.applicationId, table.endpointId],
+      foreignColumns: [
+        integrationConnectionEndpoints.applicationId,
+        integrationConnectionEndpoints.id,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "support_investigation_receipts_connection_fk",
+      columns: [table.applicationId, table.connectionId],
+      foreignColumns: [
+        integrationConnections.applicationId,
+        integrationConnections.id,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "support_investigation_receipts_evidence_fk",
+      columns: [table.applicationId, table.evidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+    index("support_investigation_receipts_endpoint_idx").on(
+      table.applicationId,
+      table.endpointId,
+      table.requestedAt,
+      table.id,
+    ),
+  ],
+);
+
+export const supportInvestigationMessageState = pgTable(
+  "support_investigation_message_state",
+  {
+    applicationId: uuid("application_id").notNull(),
+    provider: text("provider").notNull(),
+    providerConversationId: text("provider_conversation_id").notNull(),
+    providerMessageId: text("provider_message_id").notNull(),
+    endpointId: uuid("endpoint_id").notNull(),
+    providerUpdatedAt: timestamp("provider_updated_at", {
+      withTimezone: true,
+    }).notNull(),
+    contentSha256: text("content_sha256").notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.provider, table.providerMessageId],
+    }),
+    foreignKey({
+      name: "support_investigation_message_state_endpoint_fk",
+      columns: [table.applicationId, table.endpointId],
+      foreignColumns: [
+        integrationConnectionEndpoints.applicationId,
+        integrationConnectionEndpoints.id,
+      ],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "support_investigation_message_state_evidence_fk",
+      columns: [table.applicationId, table.evidenceId],
+      foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
+    }).onDelete("restrict"),
+  ],
+);
+
 export const productFeedbackSubmissions = pgTable(
   "product_feedback_submissions",
   {
