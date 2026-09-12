@@ -230,6 +230,11 @@ function harness(
     recentStatuses?: MastodonClientLike["recentStatuses"];
     loadSecret?: (reference: string) => string;
     loadRecentPublishTimestamps?: () => Promise<readonly string[]>;
+    policy?: {
+      maxPostsPerWindow: number;
+      windowMs: number;
+      minGapMs: number;
+    };
     hasUnresolvedPublication?: () => Promise<"clear" | "unresolved">;
     recordEvidence?: (evidence: Evidence) => Promise<Evidence>;
     withPublicationLock?: (
@@ -309,6 +314,7 @@ function harness(
     loadRecentPublishTimestamps: vi.fn(
       overrides.loadRecentPublishTimestamps ?? (async () => []),
     ),
+    policy: overrides.policy,
     hasUnresolvedPublication: vi.fn(
       overrides.hasUnresolvedPublication ?? (async () => "clear" as const),
     ),
@@ -696,6 +702,47 @@ describe("Social publisher (Mastodon) external action", () => {
       retryable: true,
     });
     expect(test.postStatus).not.toHaveBeenCalled();
+  });
+
+  it("honors the frequency policy's own minimum-gap wait and publishes once it clears", async () => {
+    const test = harness({
+      policy: {
+        maxPostsPerWindow: 5,
+        windowMs: 24 * 60 * 60 * 1_000,
+        minGapMs: 50,
+      },
+    });
+    test.dependencies.loadRecentPublishTimestamps
+      .mockResolvedValueOnce(["2026-09-09T12:05:00.970Z"])
+      .mockResolvedValueOnce([]);
+    await expect(run(test)).resolves.toMatchObject({
+      response: { publication: { statusId: "status-1" } },
+    });
+    expect(test.postStatus).toHaveBeenCalledOnce();
+    expect(test.dependencies.loadRecentPublishTimestamps).toHaveBeenCalledTimes(
+      2,
+    );
+  });
+
+  it("still denies once the minimum-gap wait elapses if the account is still not clear", async () => {
+    const test = harness({
+      policy: {
+        maxPostsPerWindow: 5,
+        windowMs: 24 * 60 * 60 * 1_000,
+        minGapMs: 50,
+      },
+    });
+    test.dependencies.loadRecentPublishTimestamps
+      .mockResolvedValueOnce(["2026-09-09T12:05:00.970Z"])
+      .mockResolvedValueOnce(["2026-09-09T12:05:00.990Z"]);
+    await expect(run(test)).rejects.toMatchObject({
+      code: "social_publication_rate_limited_min_gap",
+      retryable: true,
+    });
+    expect(test.postStatus).not.toHaveBeenCalled();
+    expect(test.dependencies.loadRecentPublishTimestamps).toHaveBeenCalledTimes(
+      2,
+    );
   });
 
   it("honors a bounded Retry-After window and retries the same publish once", async () => {

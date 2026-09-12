@@ -504,21 +504,40 @@ export function createSocialPublisherActionAdapter(dependencies: {
             // Computed after acquiring the lock: reading "now" before waiting
             // for the lock would let a queued action evaluate the frequency
             // policy against a stale candidate time once its turn arrives.
-            const publishAt = now();
-            const sinceIso = new Date(
-              publishAt.getTime() - policy.windowMs,
-            ).toISOString();
-            const recentTimestamps =
-              await dependencies.loadRecentPublishTimestamps(
-                action.companyId,
-                request.accountIdentity,
-                sinceIso,
+            let publishAt = now();
+            const loadFrequency = async (at: Date) =>
+              evaluateSocialPublishFrequency(
+                await dependencies.loadRecentPublishTimestamps(
+                  action.companyId,
+                  request.accountIdentity,
+                  new Date(at.getTime() - policy.windowMs).toISOString(),
+                ),
+                policy,
+                at.toISOString(),
               );
-            const frequency = evaluateSocialPublishFrequency(
-              recentTimestamps,
-              policy,
-              publishAt.toISOString(),
-            );
+            let frequency = await loadFrequency(publishAt);
+            if (!frequency.allowed && frequency.reason === "min_gap") {
+              // Bounded by policy.minGapMs (a small, operator-tunable
+              // constant) — unlike "window_limit", which can require
+              // waiting up to a full windowMs (24h by default) and isn't
+              // safe to hold this lock/execution attempt open for. The
+              // shared external-action retry scheduler
+              // (external-action-runtime.ts) is out of scope for this slice
+              // and only applies a generic capped exponential backoff,
+              // unaware of the policy's own gap — a scheduled publish that
+              // lands just inside the gap (e.g. the prior post ran a few
+              // minutes late) would otherwise exhaust every retry and
+              // permanently drop an already-approved post.
+              try {
+                await delay(frequency.retryAfterMs, signal);
+                publishAt = now();
+                frequency = await loadFrequency(publishAt);
+              } catch {
+                // Cut short by the execution timeout, not by anything this
+                // action did — fall through to the same retryable rejection
+                // below so the generic retry scheduler still gets a shot.
+              }
+            }
             if (!frequency.allowed) {
               // Retryable, not permanent: another approved action may have
               // published between this action's proposal and its turn at

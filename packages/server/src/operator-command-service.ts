@@ -280,6 +280,19 @@ export interface MemoryProjectionCommands {
   rebuild(applicationId: string): Promise<unknown>;
 }
 
+// Statuses an unscheduled social-publication action can still resolve
+// *from* — it can be approved and published at any moment, so its
+// reservation must keep blocking new proposals for the same account
+// instead of aging out with the clock. Excludes the terminal statuses
+// (succeeded/failed/rejected/cancelled), where the action can no longer
+// publish.
+const SOCIAL_PUBLISH_UNRESOLVED_STATUSES = new Set([
+  "pending_approval",
+  "approved",
+  "executing",
+  "reconciling",
+]);
+
 export interface CustomerVoicePrivacyCommands {
   requestPrivacyAction(input: {
     companyId: string;
@@ -2407,6 +2420,17 @@ export class OperatorCommandService {
     // the propose-vs-execute race, and — being a real Postgres advisory
     // lock, not an in-process mutex — this holds across every server/worker
     // process, not just this one.
+    // Tracks whether this call's lock body actually inserted a new action
+    // versus returning a concurrent winner's (see raceExisting below) — the
+    // audit event below must fire only for the former, or a losing racer
+    // would emit a second "publication_proposed" event for an action it
+    // never created.
+    // Plain object (not a bare local), matching the withPublicationLock
+    // pattern in social-publisher-actions.ts: a bare `let` mutated only
+    // inside the nested lock callback narrows back to its literal initial
+    // value at the read below, since TS's control-flow analysis doesn't
+    // follow effects across a function boundary.
+    const proposalState = { isNew: false };
     const stored =
       await this.socialPublisherReservationStore().withAccountReservationLock(
         connection.companyId,
@@ -2426,6 +2450,7 @@ export class OperatorCommandService {
           if (raceExisting && isSameRequest(raceExisting)) {
             return raceExisting;
           }
+          proposalState.isNew = true;
 
           const candidateAt = input.scheduledAt ?? new Date().toISOString();
           const recentTimestamps = await this.recentSocialPublishTimestamps(
@@ -2482,22 +2507,24 @@ export class OperatorCommandService {
           );
         },
       );
-    await this.audit({
-      eventType: "social_publisher.publication_proposed",
-      message: "Official Mastodon publication proposed",
-      companyId: connection.companyId,
-      applicationId,
-      actor: { kind: "human", id: actorId },
-      metadata: {
-        actionId: stored.id,
-        approvalId: stored.approvalId,
-        connectionId: connection.id,
-        packageId: input.packageId,
-        revision: input.revision,
-        revisionSha256: revision.sha256,
-        requestSha256: stored.requestSha256,
-      },
-    });
+    if (proposalState.isNew) {
+      await this.audit({
+        eventType: "social_publisher.publication_proposed",
+        message: "Official Mastodon publication proposed",
+        companyId: connection.companyId,
+        applicationId,
+        actor: { kind: "human", id: actorId },
+        metadata: {
+          actionId: stored.id,
+          approvalId: stored.approvalId,
+          connectionId: connection.id,
+          packageId: input.packageId,
+          revision: input.revision,
+          revisionSha256: revision.sha256,
+          requestSha256: stored.requestSha256,
+        },
+      });
+    }
     return stored;
   }
 
@@ -2510,18 +2537,32 @@ export class OperatorCommandService {
         companyId,
         accountIdentity,
       );
+    const now = new Date().toISOString();
     const timestamps: string[] = [];
     for (const reservation of reservations) {
       const parsedRequest = SocialPublicationActionRequestSchema.safeParse(
         reservation.request,
       );
       if (!parsedRequest.success) continue;
-      // A frozen schedule reserves its actual publish instant, not the
-      // moment it was proposed: using createdAt for a scheduled action
-      // would make it look many hours closer to or further from another
-      // conflicting scheduled post than it really is, letting both pass
-      // this check.
-      timestamps.push(parsedRequest.data.scheduledAt ?? reservation.createdAt);
+      if (parsedRequest.data.scheduledAt !== null) {
+        // A frozen schedule reserves its actual publish instant, not the
+        // moment it was proposed: using createdAt for a scheduled action
+        // would make it look many hours closer to or further from another
+        // conflicting scheduled post than it really is, letting both pass
+        // this check.
+        timestamps.push(parsedRequest.data.scheduledAt);
+      } else if (SOCIAL_PUBLISH_UNRESOLVED_STATUSES.has(reservation.status)) {
+        // An unscheduled action can still be approved and published at any
+        // moment while unresolved: anchoring its reservation to createdAt
+        // would let it age out of minGapMs/the rolling window purely by the
+        // clock ticking, letting a new proposal claim the same slot while
+        // the unresolved one could still land. Pin it to "now" so it keeps
+        // blocking until it actually resolves (succeeds/fails/is rejected
+        // or cancelled).
+        timestamps.push(now);
+      } else {
+        timestamps.push(reservation.createdAt);
+      }
     }
     return timestamps;
   }
