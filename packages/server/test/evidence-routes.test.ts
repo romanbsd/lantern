@@ -71,6 +71,8 @@ describe("evidence routes", () => {
       "google-play-mcp:release-lifecycle",
       "release-train:guardrail_sample",
       "lifecycle:measurement_result",
+      "lifecycle:measurement_provider_export",
+      "lifecycle:measurement_normalized_readout",
     ]) {
       const inserted: unknown[][] = [];
       const audit = vi.fn(async () => undefined);

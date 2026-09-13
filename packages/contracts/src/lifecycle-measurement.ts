@@ -13,8 +13,12 @@ const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
  * Provider-neutral lifecycle holdout measurement. Lantern ingests normalized
  * aggregate results from the configured experiment or analytics provider and
  * applies only its own deterministic admissibility and decision policy; it
- * never computes significance and never stores or accepts recipient-level
- * identities, addresses, or device tokens.
+ * never computes significance and never stores or accepts a recipient
+ * identifier in a shape this contract recognizes as one — a subject-namespaced
+ * handle, an address, a device token, or a digit run no version carries. The
+ * names no shape separates from a measurement's own words are the exception,
+ * and are stated where the pattern that draws the line is defined:
+ * {@link LifecycleMeasurementSubjectReferencePattern}.
  */
 export const lifecycleMeasurementCapability = "lifecycle.measurement.result";
 export const lifecycleMeasurementScope = "lifecycle.measurement.write";
@@ -831,9 +835,28 @@ function refineLifecycleMeasurementPlan(
     | "stopRule"
     | "primaryMetric"
     | "guardrails"
+    | "allocation"
+    | "sampleRatioTolerancePercent"
   >,
   context: z.RefinementCtx,
 ): void {
+  // A sample-ratio tolerance that reaches the smaller arm's own share refuses
+  // nothing: the observed share of that arm can move by its whole size — every
+  // unit assigned to the other arm — and still sit inside the tolerance, so the
+  // plan would precommit a check its own worst case passes. The bound is the
+  // smaller share rather than the schema's 100, because what makes the check
+  // worth precommitting is that some splits fail it.
+  const smallerSharePercent = Math.min(
+    plan.allocation.treatmentPercent,
+    plan.allocation.holdoutPercent,
+  );
+  if (plan.sampleRatioTolerancePercent >= smallerSharePercent) {
+    context.addIssue({
+      code: "custom",
+      path: ["sampleRatioTolerancePercent"],
+      message: `A sample-ratio tolerance of ${String(plan.sampleRatioTolerancePercent)} percent admits any split of a ${String(smallerSharePercent)} percent arm, so it refuses nothing`,
+    });
+  }
   // A metric cannot be its own guardrail: the plan's primary values are read
   // from the arms and its guardrail values from the provider's guardrail
   // report, so one key in both places states two values for one measurement and
@@ -1080,10 +1103,20 @@ export const LifecycleMeasurementSnapshotSchema = z
     adapterRevision: LifecycleMeasurementAdapterRevisionSchema,
     providerSnapshotId: Sha256Schema,
     /**
-     * Digest of the provider payload this result was calculated from. It is
-     * graded, not trusted: a cited source record must attest it as a provider
-     * observation made by the provider that owns the plan's connection, so a
-     * result cannot cite unrelated records or records Lantern authored.
+     * Digest of the retained export record this result was read from — the
+     * payload the citation names, over which the record's own content digest
+     * and the readout below are both taken. It is graded, not trusted: a cited
+     * source record carrying this digest has to hold that payload, and the
+     * record has to declare the digest of the provider answer it was projected
+     * from, which a provider observation from the provider that owns the plan's
+     * connection attests. A result therefore cannot cite unrelated records or
+     * records Lantern authored.
+     *
+     * The export is this repository's projection of the answer rather than the
+     * answer's own bytes: the recipient-shaped reference the provider echoed is
+     * replaced by a digest. What the provider vouches for is the answer it
+     * gave, named by the `providerResponseSha256` the record declares, so no
+     * record's own content digest stands in for a provider observation.
      *
      * Known limitations, stated rather than implied: the digest binds a result
      * to a payload those records attest, not to the population, unit, or
@@ -1091,9 +1124,11 @@ export const LifecycleMeasurementSnapshotSchema = z
      * schemas, so a provider payload for another population cannot be told
      * apart from the one the plan names; what is enforced is that the plan's
      * population digest is the journey revision's own recorded audience
-     * selection, that some provider observation from the connection's provider
-     * vouches for the payload the result names, and that a catalogued adapter
-     * revision the connection is pinned to produced the normalized result.
+     * selection, that the assignment configuration the answer states is the
+     * plan's precommitted one, that some provider observation from the
+     * connection's provider vouches for the answer the result names, and that a
+     * catalogued adapter revision the connection is pinned to produced the
+     * normalized result.
      */
     sourceSha256: Sha256Schema,
     /**
@@ -1216,12 +1251,18 @@ function assertMeasuresAgree(
       if (
         counts.assigned !== 0 ||
         counts.exposed !== 0 ||
-        counts.conversions !== 0
+        counts.conversions !== 0 ||
+        // A metric value is an observation of the metric, so a status that says
+        // nothing was observed cannot carry one: the record would state that no
+        // data was collected and, in the same breath, a number collected from
+        // it, and the number would outlive the reader that wrote it.
+        counts.metricValue !== 0
       ) {
         context.addIssue({
           code: "custom",
           path: ["arms", arm],
-          message: "no_data snapshots must not carry arm counts",
+          message:
+            "no_data snapshots must not carry arm counts or a metric value",
         });
       }
     }
@@ -1352,10 +1393,21 @@ export type LifecycleMeasurementProviderResultEnvelope = z.infer<
  * the readout a snapshot declares takes its identity from here, and evidence
  * that carries the numbers without carrying what they were computed for would
  * leave the identity resting on the reader that projected them.
+ *
+ * `providerResponseSha256` is the digest of the answer as it was validated,
+ * before this projection: the provider's own statement, with the experiment
+ * reference in it and none of the renaming above. It is what the record's
+ * provenance attests as the upstream observation, because the provider neither
+ * emitted nor observed the projection — a digest of a payload this repository
+ * composed cannot be a provider's account of what it answered, and a record
+ * that recorded one as upstream would rest a verdict on an attestation
+ * stronger than the evidence supports. The digest is not reversible into the
+ * reference it covers, and the record still carries only the projection.
  */
 export const LifecycleMeasurementProviderExportSchema = z
   .object({
     experimentSha256: Sha256Schema,
+    providerResponseSha256: Sha256Schema,
     configuration: LifecycleMeasurementProviderConfigurationSchema,
     periodStart: IsoDateTimeSchema,
     periodEnd: IsoDateTimeSchema,
@@ -1367,6 +1419,21 @@ export type LifecycleMeasurementProviderExport = z.infer<
   typeof LifecycleMeasurementProviderExportSchema
 >;
 
+/**
+ * The one field of a retained export that a provider observation is held to: the
+ * digest of the answer the record was projected from.
+ *
+ * It is read from the record's content on its own rather than through the export
+ * schema, because whether the rest of the record is a well-formed export is
+ * graded where the record is reconciled with the readout, and a record whose
+ * payload does not reconcile is refused there: the question this answers is only
+ * which provider answer the record says it was projected from, so that an
+ * observation attesting that answer can be required. A record that declares no
+ * such digest declares nothing, whatever else its content holds.
+ */
+export const LifecycleMeasurementProviderResponseDeclarationSchema =
+  z.looseObject({ providerResponseSha256: Sha256Schema });
+
 /** Content kind of a structured normalized-readout attestation record. */
 export const LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND =
   "lifecycle.measurement.readout_attestation";
@@ -1377,11 +1444,11 @@ export const LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND =
  * digest, and normalized-readout digest it observed together. The evaluator
  * requires one cited record carrying exactly this content, authored by a
  * service or an agent rather than an operator, and that record has to derive
- * from the export record the provider observed. The record is not itself a
- * provider observation and cannot claim to be one: the reader computed the
- * readout digest it names, so a provenance edge attributing this content to the
- * provider is refused. What the provider vouched for is the export, and the
- * chain runs through it. It binds the connection and adapter revision as values
+ * from the export record whose declared answer the provider observed. The
+ * record is not itself a provider observation and cannot claim to be one: the
+ * reader computed the readout digest it names, so a provenance edge attributing
+ * this content to the provider is refused. What the provider vouched for is the
+ * answer the export was projected from, and the chain runs through the export. It binds the connection and adapter revision as values
  * rather than relying on the surrounding snapshot fields agreeing by luck.
  *
  * The residual is stated rather than implied: the domain enforces that a
@@ -1397,7 +1464,11 @@ export const LifecycleMeasurementReadoutAttestationSchema = z
     provider: LifecycleMeasurementProviderSchema,
     connectionId: IntegrationConnectionIdSchema,
     adapterRevision: LifecycleMeasurementAdapterRevisionSchema,
-    /** Digest of the provider export the readout was normalized out of. */
+    /**
+     * Digest of the retained export record the readout was normalized out of:
+     * the record's own content, which is this repository's projection of the
+     * provider's answer rather than the answer itself.
+     */
     sourceSha256: Sha256Schema,
     /** Digest the normalized readout itself carries as `resultSha256`. */
     resultSha256: Sha256Schema,

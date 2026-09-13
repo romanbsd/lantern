@@ -195,6 +195,22 @@ describe("lifecycle measurement plan", () => {
     ).toEqual(["holdoutPercent"]);
   });
 
+  it("refuses a sample-ratio tolerance that would refuse nothing", () => {
+    // Every unit assigned to the other arm moves the observed share of the
+    // smaller arm by its whole size, so a tolerance that reaches that share is
+    // satisfied by the worst split the experiment could produce.
+    const vacuous = LifecycleMeasurementPlanDraftSchema.safeParse(
+      planDraft({ sampleRatioTolerancePercent: 10 }),
+    );
+    expect(vacuous.success).toBe(false);
+    expect(firstIssuePaths(vacuous)).toEqual(["sampleRatioTolerancePercent"]);
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({ sampleRatioTolerancePercent: 9 }),
+      ).success,
+    ).toBe(true);
+  });
+
   it("rejects a plan or result that uses the primary metric as a guardrail", () => {
     // The primary value is read from the arms and the guardrail value from the
     // provider's guardrail report, and nothing reconciles the two: one key in
@@ -1219,6 +1235,39 @@ describe("lifecycle measurement snapshot", () => {
         }),
       ).success,
     ).toBe(true);
+  });
+
+  it("does not let a metric value masquerade as telemetry that was never read", () => {
+    // A status that says nothing was observed cannot carry an observed value,
+    // even when the counts beside it are zero: the number would outlive the
+    // reader that wrote it and no counts would contradict it.
+    const missing = {
+      status: "no_data",
+      result: null,
+      arms: {
+        treatment: {
+          assigned: 0,
+          exposed: 0,
+          conversions: 0,
+          metricValue: 0,
+        },
+        holdout: {
+          assigned: 0,
+          exposed: 0,
+          conversions: 0,
+          metricValue: 0,
+        },
+      },
+    };
+    const valued = LifecycleMeasurementSnapshotSchema.safeParse({
+      ...snapshot(missing),
+      arms: {
+        ...missing.arms,
+        holdout: { ...missing.arms.holdout, metricValue: 17 },
+      },
+    });
+    expect(valued.success).toBe(false);
+    expect(firstIssuePaths(valued)).toEqual(["arms.holdout"]);
   });
 
   it("requires a provider result for a measured snapshot", () => {

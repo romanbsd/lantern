@@ -20,6 +20,7 @@ import {
   canonicalSha256,
   lifecycleMeasurementExperimentSha256,
   lifecycleMeasurementLookWindow,
+  lifecycleMeasurementProviderResponseSha256,
   lifecycleMeasurementReadoutSha256,
 } from "@lantern/core";
 import {
@@ -283,6 +284,9 @@ function setup(overrides: Overrides = {}) {
     LifecycleMeasurementCollectionDependencies["ingest"]
   >[0][] = [];
   const progress: Record<string, unknown>[] = [];
+  // The answers the port handed back, so a test can digest the same envelope
+  // the handler did when it asserts what the retained record attests.
+  const answers: LifecycleMeasurementProviderResultEnvelope[] = [];
 
   const port: LifecycleMeasurementResultsPort | null = overrides.portMissing
     ? null
@@ -348,12 +352,12 @@ function setup(overrides: Overrides = {}) {
               input.signal.addEventListener("abort", abort, { once: true });
             });
           }
-          return {
-            payload: (overrides.returnedPayload ?? {
-              ...envelopeFor(input.request, overrides.answer ?? {}),
-              aggregate: overrides.returnedAggregate ?? aggregate,
-            }) as LifecycleMeasurementProviderResultEnvelope,
-          };
+          const payload = (overrides.returnedPayload ?? {
+            ...envelopeFor(input.request, overrides.answer ?? {}),
+            aggregate: overrides.returnedAggregate ?? aggregate,
+          }) as LifecycleMeasurementProviderResultEnvelope;
+          answers.push(payload);
+          return { payload };
         },
       };
 
@@ -403,6 +407,7 @@ function setup(overrides: Overrides = {}) {
     ingests,
     progress,
     ingest,
+    answers,
   };
 }
 
@@ -468,6 +473,12 @@ describe("lifecycle measurement collection capability", () => {
       experimentSha256: lifecycleMeasurementExperimentSha256(
         connection.accountIdentity,
       ),
+      // The answer the record was projected from, declared so a provider
+      // observation can be held to something the provider stated rather than to
+      // the digest of this projection.
+      providerResponseSha256: lifecycleMeasurementProviderResponseSha256(
+        harness.answers[0]!,
+      ),
       configuration: {
         planKey: plan.planKey,
         planRevision: plan.revision,
@@ -490,13 +501,20 @@ describe("lifecycle measurement collection capability", () => {
     expect(exportRecord?.contentSha256).toBe(
       canonicalSha256(exportRecord?.content),
     );
+    // What the provider observed is its answer, not this record: the record's
+    // own digest is a digest of the projection, and a provenance naming it
+    // would claim an observation of a payload the provider never emitted.
+    const providerResponseSha256 = lifecycleMeasurementProviderResponseSha256(
+      harness.answers[0]!,
+    );
+    expect(providerResponseSha256).not.toBe(exportRecord?.contentSha256);
     expect(exportRecord?.observedAt).toBe(observedAt);
     expect(exportRecord?.provenance).toEqual([
       {
         kind: "upstream",
         source: provider,
         observedAt,
-        contentSha256: canonicalSha256(exportRecord?.content),
+        contentSha256: providerResponseSha256,
         revision: lifecycleMeasurementAdapterRevision(provider),
       },
     ]);

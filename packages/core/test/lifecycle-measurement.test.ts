@@ -58,6 +58,19 @@ const EXPORT_SENTINEL = "EXPORT_SHA256";
 // compared against anything in that case, because the citation is refused on
 // its source name first.
 const EXPORT_FALLBACK = "0".repeat(64);
+// The digest of the provider's answer, which is what a provider observation
+// attests and what the retained record declares it was projected from. The
+// answer itself is deliberately not retained, so the harness cannot compute
+// this value from anything it holds: it is a fixed digest, and a case that
+// wants the record and its observation to disagree declares a concrete digest
+// rather than the sentinel.
+const PROVIDER_RESPONSE_SENTINEL = "PROVIDER_RESPONSE_SHA256";
+const PROVIDER_RESPONSE_SHA256 = "d4".repeat(32);
+// A cited record that carries the projected payload the harness computes, which
+// is how a case states a second record of one provider answer — the same
+// export retained again, so the record declares the answer it was projected
+// from rather than restating a payload the case would have to keep in step.
+const PAYLOAD_SENTINEL = "EXPORT_PAYLOAD";
 const fixture = JSON.parse(rawFixture) as {
   base: {
     plan: unknown;
@@ -162,6 +175,9 @@ function substituteDigests<T>(
   if (typeof value === "string") {
     if (value === EXPORT_SENTINEL) return digests.exportSha256 as T;
     if (value === READOUT_SENTINEL) return digests.readoutSha256 as T;
+    if (value === PROVIDER_RESPONSE_SENTINEL) {
+      return PROVIDER_RESPONSE_SHA256 as T;
+    }
     return value;
   }
   if (Array.isArray(value)) {
@@ -195,6 +211,14 @@ function projectExportPayload(
 ): unknown {
   return deepMerge(
     {
+      /**
+       * The digest of the answer this record was projected from. The provider
+       * never observed the record, so the fixture declares a real answer digest
+       * here rather than a digest of the payload: a case that wants the record
+       * to claim an answer no provider observation attests, or to name its own
+       * content as the upstream observation, overrides this field.
+       */
+      providerResponseSha256: PROVIDER_RESPONSE_SHA256,
       // The export states the measurement the numbers were computed for, and
       // the evaluator requires it of the record the readout cites: the
       // revision digest is the one thing the readout cannot declare back, so
@@ -277,7 +301,9 @@ function evaluate(casePatch?: Record<string, unknown>) {
       : mergedSources.map((source) =>
           source.id === EXPORT_CARRIER_ID
             ? { ...source, content: exportPayload }
-            : source,
+            : source.content === PAYLOAD_SENTINEL
+              ? { ...source, content: exportPayload }
+              : source,
         );
   // The readout digest is a claim about the readout the snapshot declares, so
   // the harness computes it from the snapshot the case actually patches rather
