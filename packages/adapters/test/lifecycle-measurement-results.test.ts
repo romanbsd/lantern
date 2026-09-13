@@ -156,6 +156,19 @@ describe("parseLifecycleMeasurementResultsCredential", () => {
         JSON.stringify({ baseUrl: "https://s.example.com" }),
       ),
     ).toThrow(LifecycleMeasurementResultsCredentialError);
+
+    for (const baseUrl of [
+      "http://s.example.com",
+      "https://user:secret@s.example.com",
+      "https://s.example.com?tenant=other",
+      "https://s.example.com#fragment",
+    ]) {
+      expect(() =>
+        parseLifecycleMeasurementResultsCredential(
+          JSON.stringify({ baseUrl, apiKey: "secret-api-key" }),
+        ),
+      ).toThrow(LifecycleMeasurementResultsCredentialError);
+    }
   });
 });
 
