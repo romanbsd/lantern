@@ -36,7 +36,16 @@ export const LIFECYCLE_MEASUREMENT_RESULTS_MAX_BODY_BYTES = 12 * 1_024;
 
 export const lifecycleMeasurementResultsCredentialSchema = z
   .object({
-    baseUrl: z.url(),
+    baseUrl: z.url().refine((value) => {
+      const url = new URL(value);
+      return (
+        url.protocol === "https:" &&
+        url.username === "" &&
+        url.password === "" &&
+        url.search === "" &&
+        url.hash === ""
+      );
+    }, "baseUrl must be a credential-free HTTPS URL without query or fragment"),
     apiKey: z.string().trim().min(8).max(500),
   })
   .strict();

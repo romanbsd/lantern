@@ -503,14 +503,14 @@ async function main(): Promise<void> {
     logger.child({ component: "aso-connect-inspection" }),
   );
   registerMarketClaimCapability(runtime, database);
-  // The reader's provider credential travels in the connection's secret, so
-  // like the GA4/Search Console collectors this needs no worker config of its
-  // own; a connection without a resolvable secret simply reads nothing.
+  // The provider credential travels in the connection's secret. The request
+  // deadline remains an operator-owned worker setting rather than a provider
+  // or agent choice.
   registerLifecycleMeasurementCollectionCapability(
     runtime,
     database,
     environment,
-    15_000,
+    config.lifecycleMeasurementTimeoutMs,
     logger.child({ component: "lifecycle-measurement-collection" }),
   );
   registerIntegrationHealthCapabilities(

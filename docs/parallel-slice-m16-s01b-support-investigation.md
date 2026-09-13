@@ -1,5 +1,27 @@
 # Parallel implementation plan: M16-S01b read-only support investigation
 
+Status: **implemented and locally tested; credentialed Chatwoot proof pending**.
+
+## Reconciled implementation
+
+The merged slice provides exact conversation and message reads through a
+provider-neutral `SupportProvider` and bounded Chatwoot adapter. POST-based read
+commands require trusted origin plus a caller idempotency key, resolve the
+application/connection/account/inbox binding before provider access, and replay
+completed reads without calling Chatwoot again.
+
+Lantern records application-scoped immutable evidence, hashed provider
+references, additive message corrections, deterministic current-state
+projection, audit/company events, and short-lived investigation receipts.
+Expiry redacts sensitive receipt linkage while retaining a non-sensitive audit
+tombstone. Raw contacts and attachment bytes are not retained, private or
+security-sensitive content is withheld, and retrieved text remains inert data.
+
+This slice intentionally implements exact reads only. Provider search/list,
+cross-domain case correlation, notes, labels, assignment, status changes,
+customer-visible replies, and AgentBot participation remain later slices. A
+credentialed canary against an application-bound Chatwoot inbox is still needed.
+
 ## Outcome and ownership
 
 Add a provider-neutral `SupportProvider` read port, a bounded Chatwoot implementation, and immutable correction/current-state projection. Own support investigation contracts/adapter/store/route files. Do not add customer-visible writes and do not edit lifecycle, social, or engineering-gate modules.

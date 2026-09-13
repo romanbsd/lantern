@@ -1,17 +1,35 @@
-# Parallel implementation plan: M11-S02a official social publisher
+# M11-S02a official social publisher
 
-## Outcome and ownership
+Status: **implemented and fixture-tested with Mastodon; real canary pending**.
 
-Add one provider-neutral social publishing port and one canary official API adapter selected at dispatch time from current API viability. Own new social publisher adapter/service/store/route files; reuse M11-S01 packages read-only and do not edit lifecycle, support, or engineering-gate modules.
+## Delivered behavior
 
-## Slice
+Lantern uses a provider-neutral publication contract and a first official API
+adapter for Mastodon. Creative packages remain Lantern state; Mastodon is an
+application-bound actuator.
 
-- Bind an application to one exact provider account through least-privilege OAuth/OIDC credentials referenced outside PostgreSQL content and logs.
-- Stage media and render an exact preview from an immutable export package revision.
-- Require approval of account, revision digest, schedule, copy/media digest, and expected remote operation.
-- Reuse one idempotency key through retries; on timeout, query remote state before retrying and preserve ambiguous outcomes.
-- Enforce per-account rate and frequency policy deterministically and ingest publication status as evidence.
+- `OperatorCommandService` validates the immutable export-package revision,
+  destination, account binding, media, copy, schedule, connection health,
+  application state, approval subject, and kill switch before proposing the
+  external action.
+- The worker revalidates mutable state immediately before publication.
+- A company-and-account-scoped PostgreSQL lock serializes frequency checks and
+  publishing across processes and application bindings of the same account.
+- A stable hashed idempotency key survives retries. Uncertain writes query
+  recent remote statuses before any retry; unresolved outcomes block another
+  publication for that account.
+- Provider timestamps, remote identifiers, status URLs, and request lineage are
+  recorded as immutable evidence without storing credentials.
+- Mastodon-specific URL weighting, status limits, rate-limit timing, and remote
+  HTML normalization stay inside the adapter/runtime boundary.
 
-## Tests and done
+## Verification and remaining proof
 
-Test wrong-account and cross-application access, stale package/approval, deleted credential, media mismatch, scheduled-time drift, duplicate submit, ambiguous timeout, provider rejection, rate limit, kill switch, and no credential/body leakage. The canary publishes only to a dedicated test account after approval. No listening, replies, DMs, or multi-network abstraction expansion belongs in this slice.
+The focused suites cover cross-application and wrong-account access, stale
+packages and approvals, missing credentials, copy and media mismatch, schedule
+drift, duplicate submission, ambiguous timeout reconciliation, rate limits,
+frequency policy, kill switches, and secret/body-safe failures.
+
+No listening, replies, direct messages, or multi-network expansion is included.
+Production proof requires an approved post to a dedicated canary account,
+followed by independent retrieval and evidence reconciliation.

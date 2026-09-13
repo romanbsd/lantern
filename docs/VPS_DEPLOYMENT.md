@@ -342,6 +342,24 @@ in its `capabilities`; the same `chatwoot.conversations.read` scope covers
 both. Without that added capability every investigation request resolves as
 not found.
 
+For holdout-based lifecycle measurement, bind a capability-scoped integration
+connection with capability `lifecycle.measurement.result`, scope
+`lifecycle.measurement.write`, and `manifestRevision`
+`<provider>@2026.09.12`. Its `accountIdentity` is the provider-side experiment
+reference. Point `secretRef` at an application-specific file containing:
+
+```json
+{ "baseUrl": "https://measurement.example.com", "apiKey": "replace-me" }
+```
+
+Set `LANTERN_LIFECYCLE_MEASUREMENT_TIMEOUT_MS` in `/etc/lantern/worker.env`
+(default `30000`). The endpoint must implement Lantern's pinned
+`GET /api/v1/measurement-aggregates` aggregate envelope; Lantern sends the
+precommitted plan identity and windows, retains no recipient identifiers, and
+does not calculate statistical significance. A connection alone does not start
+collection: schedule or enqueue `lifecycle.measurement.collect` with the exact
+plan revision and planned look index.
+
 For delayed Google Play installs, acquisition, ratings history, and earnings,
 grant a dedicated service account access to the Play reporting bucket and keep
 that narrower credential in a separate application-specific file:

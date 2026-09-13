@@ -1,6 +1,6 @@
 # Autonomous mobile-app company milestone plan
 
-Status: approved direction; implementation roadmap revised 2026-09-06
+Status: approved direction; implementation roadmap reconciled 2026-09-12
 
 Delivery: M01 through M07-S03 and the prerequisite M04-S05 are complete at the
 levels stated below. M08-S01a's provider-neutral read-side workspace is locally
@@ -105,6 +105,20 @@ This baseline does **not** claim that Paperclip/OpenSoul is production-
 deployed, that store writes, lifecycle, social, or ad adapters are live, that
 Eve mid-turn restart or credentialed role turns are production-proven, or that
 G2's independently measured owned-content loop has been live-exercised.
+
+## Current independent implementation wave
+
+M09-S03a and M16-S01b have now merged. The following branches can start from
+that reconciled baseline and run concurrently. Each owns distinct modules and a
+reserved migration; workers should leave shared barrel exports, route
+registration, package lock changes, and milestone status edits to one final
+integration pass.
+
+| Slice                                                                   | Independent responsibility                        | Reserved migration |
+| ----------------------------------------------------------------------- | ------------------------------------------------- | ------------------ |
+| [M10-S02a](parallel-slice-m10-s02a-attribution-confidence-evaluator.md) | Attribution evidence grading, without causal math | `0042`             |
+| [M11-S03a](parallel-slice-m11-s03a-social-listening-evidence.md)        | Read-only public mention/reply evidence           | `0043`             |
+| [M15-S01a](parallel-slice-m15-s01a-repository-ci-evidence.md)           | Read-only repository and CI evidence              | `0044`             |
 
 ## Invariants and component boundaries
 
@@ -1476,6 +1490,8 @@ recipient data never enters Lantern logs, prompts, or Mnemon.
 
 Parallel handoff: [M09-S02a implementation plan](parallel-slice-m09-s02a-lifecycle-delivery-port.md).
 
+Status: **implemented and fixture-tested; real Dittofeed canary pending**.
+
 Build: pin Dittofeed as the default first adapter when no ESP already exists
 (MIT, self-hostable journeys across email/push/SMS; optional Compose profile,
 not default VPS). If an application already runs Customer.io, OneSignal, or
@@ -1490,6 +1506,11 @@ Exit: test then small approved cohort completes idempotently with suppression
 and delivery evidence.
 
 ### M09-S03 — Holdout-based lifecycle measurement
+
+Parallel handoff: [M09-S03a implementation plan](parallel-slice-m09-s03a-lifecycle-holdout-measurement.md).
+
+Status: **implemented and locally/PostgreSQL tested; credentialed aggregate
+results provider proof pending**.
 
 Build: eligible population, random holdout, exposure window, conversion,
 guardrails, and stop rule; aggregate assignment/outcome ingestion; sample-ratio
@@ -1524,6 +1545,8 @@ pinned provider result artifacts; peeking or stale provider windows cannot
 silently win; Lantern never becomes the runtime flag evaluator.
 
 ### M10-S02 — Attribution and causal confidence
+
+Parallel handoff: [M10-S02a implementation plan](parallel-slice-m10-s02a-attribution-confidence-evaluator.md).
 
 Build: attribution models/windows, identity coverage, contamination, and grades;
 reconcile action exposure with outcomes; preserve conflicting sources and
@@ -1561,6 +1584,8 @@ write.
 
 Parallel handoff: [M11-S02a implementation plan](parallel-slice-m11-s02a-official-social-publisher.md).
 
+Status: **implemented and fixture-tested with Mastodon; real canary pending**.
+
 Build: choose one platform by business/API viability as the canary; least-
 privilege OAuth and account binding; staged media/preview; exact publish and
 ambiguous-result reconciliation; engagement evidence; per-account
@@ -1576,6 +1601,8 @@ Exit: dry run, approval, schedule, cancellation, timeout, duplicate prevention,
 and canary account all pass.
 
 ### M11-S03 — Listening and response workflow
+
+Parallel foundation handoff: [M11-S03a implementation plan](parallel-slice-m11-s03a-social-listening-evidence.md).
 
 Build: official mention/comment/review ingestion; AppFollow optional for
 review-inbox reply workflows; uncertain urgency/topic/sentiment
@@ -1697,6 +1724,8 @@ Goal: extend governed work from growth into mobile product delivery.
 
 ### M15-S01 — Repository and issue adapters
 
+Parallel foundation handoff: [M15-S01a implementation plan](parallel-slice-m15-s01a-repository-ci-evidence.md).
+
 Build: bind repositories, branches, issue projects, CI, and owners to apps;
 least-privilege GitHub issue/PR/status adapters (official API/MCP); immutable
 commit/diff/review/check/artifact evidence; Paperclip/OpenSoul mapping;
@@ -1731,6 +1760,9 @@ failures are classified and never called passes.
 
 Parallel handoff: [M15-S04a implementation plan](parallel-slice-m15-s04a-release-rollback-state-machine.md).
 
+Status: **state machine implemented and PostgreSQL concurrency-tested;
+staged-rollout provider actuator pending**.
+
 Build: environments, trains, gates, phased rollout, monitoring, rollback;
 signed/checksummed CI artifacts; M08 store submission and M06 promotion
 coordination; provider reconciliation and guardrail stop; production action-time
@@ -1745,8 +1777,9 @@ Goal: add remaining departments without isolated models or agent silos.
 
 ### M16-S01 — Support and incident intake
 
-Status: **planned; the M05-S02 read-only Chatwoot support-theme sensor is a
-tested precursor, not completion of this slice**.
+Status: **in progress; M16-S01a passive webhook evidence and M16-S01b exact
+read-only investigation are implemented and locally tested. Credentialed
+Chatwoot proof and M16-S01c through M16-S01e remain**.
 
 Build: in-house product-feedback intake is already the M05 path (no Fider).
 For support conversations, prefer Chatwoot or an existing support adapter
@@ -1786,6 +1819,9 @@ events create no customer-voice evidence.
 **M16-S01b — Read-only support investigation.**
 
 Parallel handoff: [M16-S01b implementation plan](parallel-slice-m16-s01b-support-investigation.md).
+
+Status: **implemented and locally/PostgreSQL tested; credentialed Chatwoot
+proof pending**.
 
 Introduce the provider-neutral
 read side of `SupportProvider`: get/list/search conversations and retrieve the

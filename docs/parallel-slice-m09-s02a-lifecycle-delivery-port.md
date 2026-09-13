@@ -1,27 +1,45 @@
-# Parallel implementation plan: M09-S02a lifecycle delivery port
+# M09-S02a lifecycle delivery port
 
-## Outcome and ownership
+Status: **implemented and fixture-tested; real Dittofeed canary pending**.
 
-Implement the provider-neutral lifecycle delivery application service and a Dittofeed adapter without changing social, engineering-gate, or support modules. Own new lifecycle delivery contracts/core/store/route files and narrowly extend `OperatorCommandService`; do not edit Chatwoot, social exports, or delivery gates.
+## Delivered behavior
+
+Lantern now owns the application-scoped intent, journey revision, preview,
+approval, idempotency claim, aggregate observations, and audit trail. Dittofeed
+owns recipient membership, consent identities, suppression data, addresses, and
+device tokens.
 
 ```mermaid
 flowchart LR
-  A[Approved journey revision] --> S[LifecycleDeliveryService]
-  S --> P[Preview and policy]
-  P --> X[ExternalAction approval]
-  X --> D[Dittofeed adapter]
-  D --> R[Remote reconciliation]
-  R --> E[(Aggregate delivery evidence)]
+  J[Approved journey revision] --> P[Preview and policy checks]
+  P --> X[ExternalAction and approval]
+  X --> W[Worker action adapter]
+  W --> D[Dittofeed port]
+  D --> R[Reconciliation]
+  R --> E[(Aggregate evidence)]
 ```
 
-## Slice
+The implementation includes:
 
-- Define exact create, update, pause, test-send, and small-cohort schedule commands with one application scope and stable idempotency key.
-- Keep recipient membership, consent identities, suppression lists, addresses, and device tokens in Dittofeed.
-- Bind every mutation to the M09-S01 journey/selection-policy digest and a healthy capability-scoped integration connection.
-- Route consequential writes through preview, approval, `ExternalAction`, request/response evidence, and get-before-retry reconciliation.
-- Persist aggregate accepted, delivered, failed, unsubscribed, suppressed, and paused observations with provider timestamps and source digests.
+- provider-neutral contracts and deterministic validation;
+- durable journey revisions, per-operation command claims, and aggregate
+  delivery observations in PostgreSQL;
+- preview and proposal routes through `OperatorCommandService`;
+- approved `ExternalAction` execution in the worker through the Dittofeed
+  adapter, including follow-up observation actions;
+- connection health, application lifecycle, kill-switch, revision, audience
+  evidence, and schedule-window checks at proposal and execution time;
+- bounded error handling, stable idempotency, and get-before-retry treatment of
+  ambiguous outcomes.
 
-## Tests and done
+## Verification and remaining proof
 
-Prove cross-application isolation; disabled/degraded connections; stale approval; changed journey after approval; duplicate and conflicting retries; timeout-after-write reconciliation; provider 429/5xx; no-data versus zero; kill switch; and log/prompt absence of recipient data. Finish with focused tests, serialized real-PostgreSQL tests, production build, and `./scripts/quality.sh`. Do not claim production readiness without a real Dittofeed canary.
+Unit and route suites cover scope isolation, stale revisions and evidence,
+disabled or degraded connections, duplicate and conflicting requests,
+ambiguous writes, provider failures, kill switches, and `no_data` versus zero.
+PostgreSQL suites cover durable claims, observations, and end-to-end proposal
+idempotency.
+
+This is not production-proven until a dedicated Dittofeed tenant completes an
+approved test-send and small-cohort schedule and Lantern reconciles the remote
+state plus aggregate delivery evidence.

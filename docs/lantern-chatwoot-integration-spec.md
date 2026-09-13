@@ -1,6 +1,8 @@
 # Lantern ↔ Chatwoot Integration Specification
 
-**Status:** Accepted architecture; implementation is partial\
+**Status:** Accepted architecture; M16-S01a passive evidence and M16-S01b exact
+read-only investigation are implemented and locally tested; credentialed
+Chatwoot proof and mutation/AgentBot slices remain\
 **Audience:** Codex / Lantern maintainers\
 **Scope:** Customer support, communication, evidence ingestion,
 agent-assisted support, and human handoff.
