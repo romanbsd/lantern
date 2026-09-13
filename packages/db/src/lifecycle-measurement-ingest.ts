@@ -197,6 +197,12 @@ export async function ingestLifecycleMeasurementResult(
     result: {
       evidenceId: stored.record.evidenceId,
       decision: stored.record.decision,
+      // A row this call did not write is a result that already committed,
+      // whether it was there before the call began or a concurrent writer
+      // committed it first. Both answer with the committed verdict and report
+      // it as a replay, which is what the audit and progress events beside this
+      // result already distinguish.
+      replayed: !stored.admitted,
     },
     admitted: stored.admitted ? stored.record : null,
   };
@@ -219,7 +225,11 @@ function replayCommittedResult(
       `Lifecycle measurement result ${evidenceId} already exists with different content`,
     );
   }
-  return { evidenceId: existing.id, decision: existingContent.decision };
+  return {
+    evidenceId: existing.id,
+    decision: existingContent.decision,
+    replayed: true,
+  };
 }
 
 /**

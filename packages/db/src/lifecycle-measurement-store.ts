@@ -101,10 +101,12 @@ export class LifecycleMeasurementPlanIntegrityError extends Error {
 }
 
 /**
- * A persisted snapshot does not hash to the digest stored beside it. The digest
- * is the identity a repeated write is answered from and the one a citation
- * resolves to, so a row that no longer hashes to its own identity is refused
- * rather than answered as a committed verdict.
+ * A persisted snapshot does not match what it says about itself: it no longer
+ * hashes to the digest stored beside it, or the verdict it reports is not the
+ * verdict of the evidence record it cites. The digest is the identity a
+ * repeated write is answered from and the one a citation resolves to, and the
+ * cited record is where the verdict came from, so a row that disagrees with
+ * either is refused rather than answered as a committed verdict.
  */
 export class LifecycleMeasurementSnapshotIntegrityError extends Error {
   override readonly name = "LifecycleMeasurementSnapshotIntegrityError";
@@ -392,6 +394,7 @@ type SnapshotRow = {
   status: LifecycleMeasurementSnapshotStatus;
   decision: LifecycleMeasurementDecision["decision"];
   decision_detail: unknown;
+  decision_evidence: unknown;
   snapshot: unknown;
   snapshot_schema_version: string;
   evidence_id: string;
@@ -404,11 +407,31 @@ const PLAN_COLUMNS = `
   request_id, plan_sha256, created_by, created_at
 `;
 
+/**
+ * The verdict the snapshot row carries is a copy of the one inside the evidence
+ * record it cites, and that record is the immutable one: the row's own copy
+ * decides whether a later readout may still admit and whether the portfolio
+ * reports the experiment as settled. A row whose copy had been rewritten would
+ * report a verdict nothing supports while the snapshot and the evidence it
+ * cites both stayed untouched, so every read of a row reads the original back
+ * beside the copy. The subquery names the table from the outside rather than
+ * aliasing it because the same list is used for a read and for the `RETURNING`
+ * of the write that creates the pair.
+ */
+const SNAPSHOT_DECISION_EVIDENCE = `(
+  SELECT evidence.content->'decision'
+    FROM evidence_records evidence
+   WHERE
+    evidence.application_id = lifecycle_measurement_snapshots.application_id
+    AND evidence.id = lifecycle_measurement_snapshots.evidence_id
+) AS decision_evidence`;
+
 const SNAPSHOT_COLUMNS = `
   id, application_id, plan_id, plan_key, plan_revision, journey_key,
   journey_revision, connection_id, provider, provider_snapshot_id,
   source_sha256, snapshot_sha256, observed_at, status, decision,
-  decision_detail, snapshot, snapshot_schema_version, evidence_id, created_at
+  decision_detail, snapshot, snapshot_schema_version, evidence_id, created_at,
+  ${SNAPSHOT_DECISION_EVIDENCE}
 `;
 
 export interface LifecycleMeasurementStore {
@@ -663,21 +686,8 @@ export async function listAdmittedSnapshotsWithSql(
   // Every readout is read, not just the newest few: whether one of them already
   // settled the experiment is a question about all of them, and a settled
   // readout is exactly the one a bound would hide.
-  const rows = await sql<
-    Array<{
-      provider_snapshot_id: string;
-      snapshot_sha256: string;
-      observed_at: Date;
-      exposure_window_start: string;
-      conversion_window_end: string;
-      decision_detail: unknown;
-      snapshot_schema_version: string;
-    }>
-  >`
-    SELECT provider_snapshot_id, snapshot_sha256, observed_at,
-           snapshot->>'exposureWindowStart' AS exposure_window_start,
-           snapshot->>'conversionWindowEnd' AS conversion_window_end,
-           decision_detail, snapshot_schema_version
+  const rows = await sql<SnapshotRow[]>`
+    SELECT ${sql.unsafe(SNAPSHOT_COLUMNS)}
       FROM lifecycle_measurement_snapshots
      WHERE application_id = ${applicationId}
        AND plan_key = ${planKey}
@@ -685,31 +695,24 @@ export async function listAdmittedSnapshotsWithSql(
      ORDER BY observed_at DESC, id
   `;
   return rows.map((row) => {
-    // A prior look the current parser cannot read is not a prior look. Its
-    // projected decision, window, and instant come from a document written
-    // under a shape this build does not implement, so counting it would let a
-    // stale row close the experiment or turn a fresh readout into a later look.
-    // Refused the way the same row is refused when it is read by id.
-    if (
-      row.snapshot_schema_version !==
-      LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION
-    ) {
-      throw new LifecycleMeasurementSnapshotVersionError(
-        `Lifecycle measurement snapshot ${row.provider_snapshot_id} was recorded under schema version ${row.snapshot_schema_version}, not ${LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION}`,
-      );
-    }
-    const decision = LifecycleMeasurementDecisionSchema.parse(
-      row.decision_detail,
-    );
+    // Read through the same hydration as every other read, not projected
+    // straight out of the columns: this path asks whether the experiment is
+    // already settled, and the answer it gets has to be a row this build can
+    // stand behind. A row whose schema version it cannot read is not a prior
+    // look, and neither is one whose retained identity or cited verdict
+    // disagrees with what it reports — counting either would let a stale or
+    // rewritten row close the experiment or turn a fresh readout into a later
+    // look.
+    const record = mapSnapshot(row);
     return {
-      providerSnapshotId: row.provider_snapshot_id,
-      snapshotSha256: row.snapshot_sha256,
-      observedAt: row.observed_at.toISOString(),
-      exposureWindowStart: row.exposure_window_start,
-      conversionWindowEnd: row.conversion_window_end,
+      providerSnapshotId: record.providerSnapshotId,
+      snapshotSha256: record.snapshotSha256,
+      observedAt: record.observedAt,
+      exposureWindowStart: record.snapshot.exposureWindowStart,
+      conversionWindowEnd: record.snapshot.conversionWindowEnd,
       verdict: {
-        decision: decision.decision,
-        issueCodes: decision.issues.map((entry) => entry.code),
+        decision: record.decision.decision,
+        issueCodes: record.decision.issues.map((entry) => entry.code),
       },
     };
   });
@@ -1500,6 +1503,23 @@ function mapSnapshot(row: SnapshotRow): LifecycleMeasurementRecord {
   if (snapshotSha256 !== row.snapshot_sha256) {
     throw new LifecycleMeasurementSnapshotIntegrityError(
       `Lifecycle measurement snapshot ${row.provider_snapshot_id} does not hash to the digest it was stored under`,
+    );
+  }
+  // The verdict is the other thing a row reports about itself, and the record
+  // it cites is where that verdict came from: the evidence is immutable, the
+  // copy is not covered by any digest, and the copy is what reads report. A
+  // rewritten copy would let a settled experiment read as open, or an open one
+  // as settled, without either the snapshot or its evidence changing. The two
+  // are compared as the database returned them rather than as any parser
+  // reshaped them, so a row is refused for disagreeing, not for being written
+  // in a shape hydration would normalize anyway.
+  if (
+    row.decision_evidence === null ||
+    canonicalSha256(row.decision_evidence) !==
+      canonicalSha256(row.decision_detail)
+  ) {
+    throw new LifecycleMeasurementSnapshotIntegrityError(
+      `Lifecycle measurement snapshot ${row.provider_snapshot_id} reports a verdict its cited evidence ${row.evidence_id} does not carry`,
     );
   }
   return {

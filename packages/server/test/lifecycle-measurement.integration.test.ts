@@ -563,6 +563,7 @@ if (!databaseUrl) {
     "stale-snapshot-schema",
     "tampered-plan-digest",
     "tampered-snapshot-digest",
+    "rewritten-verdict-plan",
     "stale-prior-look",
     "catalogue-plan",
     "unreconciled-export-plan",
@@ -2371,8 +2372,12 @@ if (!databaseUrl) {
       request,
       operator.id,
     );
+    expect(first.replayed).toBe(false);
     expect(replay.evidenceId).toBe(first.evidenceId);
     expect(replay.decision).toEqual(first.decision);
+    // The replay answered with the committed result; it did not record one, and
+    // reports that so the transport does not answer a retry as a new admission.
+    expect(replay.replayed).toBe(true);
     expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
 
     // A replay answers what the request answered, not what the connection
@@ -2423,6 +2428,9 @@ if (!databaseUrl) {
       operator.id,
     );
     expect(replayed.evidenceId).toBe(first.evidenceId);
+    // Absorbed by the snapshot the first key admitted, so nothing was recorded
+    // under the recycled key either.
+    expect(replayed.replayed).toBe(true);
 
     await expect(
       commands.ingestLifecycleMeasurementResult(
@@ -3981,6 +3989,90 @@ if (!databaseUrl) {
         operator.id,
       ),
     ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotIntegrityError);
+  });
+
+  it("refuses a snapshot whose verdict is not the one its cited evidence carries", async () => {
+    // The second application: this case reads whole-application surfaces, and
+    // the shared one carries the deliberately tampered rows other cases leave
+    // behind, which those reads would refuse first for their own reasons.
+    const applicationId = applications.other;
+    const planKey = "rewritten-verdict-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId, {
+      attributionWindowHours: 24,
+    });
+    const base = Date.now();
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+      exposureWindowHours: 24,
+      conversionWindowHours: 24,
+      dataLatencyAllowanceHours: 96,
+      firstExposureWindowStart: new Date(base - 97 * HOUR_MS).toISOString(),
+      // Two precommitted analyses commit to one level across both looks, so the
+      // level each look is graded at is half of the interval's total.
+      minimumConfidenceLevel: 0.9,
+      stopRule: {
+        kind: "sequential",
+        analysisIntervalHours: 48,
+        plannedLooks: 2,
+      },
+    });
+    // The first planned look reports no effect yet, so the experiment is open.
+    const openPeriod = periodWindows(base - 97 * HOUR_MS, base + MINUTE_MS);
+    const open = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      await ingestRequest(applicationId, plan, {
+        snapshotPatches: {
+          ...openPeriod.windows,
+          result: {
+            computedAt: openPeriod.computedAt,
+            significance: {
+              method: "two_proportion_z_test",
+              confidenceLevel: 0.95,
+              significant: false,
+              pValue: 0.42,
+            },
+            stopRuleSatisfied: false,
+          },
+        },
+      }),
+      operator.id,
+    );
+    expect(open.decision.decision).toBe("continue");
+
+    // The verdict a row reports is a copy of the one the immutable evidence
+    // record it cites concluded, and that copy is what readers ask whether the
+    // experiment is still open. Rewriting it to a terminal win — with the
+    // document beside it agreeing, so the column and the verdict still match —
+    // leaves both the snapshot and the evidence untouched and would report a
+    // settled experiment that nothing settled.
+    await sql`
+      UPDATE lifecycle_measurement_snapshots
+         SET decision = 'candidate_win',
+             decision_detail = jsonb_set(
+               decision_detail, '{decision}', to_jsonb('candidate_win'::text)
+             )
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+
+    // The portfolio reads the verdict from the row.
+    await expect(
+      commands.listLifecycleMeasurements(applicationId),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotIntegrityError);
+
+    // A later readout decides whether it may admit at all from the same rows,
+    // and the lightweight prior-look projection is not a way around the check:
+    // a rewritten win must not be readable as one the evidence supports.
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        await ingestRequest(applicationId, plan, {
+          key: `lifecycle-holdout-${randomUUID()}`,
+        }),
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotIntegrityError);
+    expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
   });
 
   it("collects one provider readout through the worker capability into an admissible verdict", async () => {
