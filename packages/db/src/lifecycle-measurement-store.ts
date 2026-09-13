@@ -361,7 +361,22 @@ export interface AdmitEvaluatedLifecycleMeasurementInput {
       }>;
 }
 
-type PlanRow = {
+/**
+ * The four fields that identify one plan revision: the document, the schema
+ * version it was written under, the digest stored beside it, and the instant it
+ * was declared. Every read of a revision hydrates from these — a plan read, and
+ * a snapshot's citation of the revision its verdict was derived from — because a
+ * citation is a claim about the revision, and three fields agreeing while the
+ * fourth is rewritten describes a revision nobody recorded.
+ */
+type PlanIdentityRow = {
+  plan: unknown;
+  plan_schema_version: string;
+  plan_sha256: string;
+  created_at: Date;
+};
+
+type PlanRow = PlanIdentityRow & {
   id: string;
   application_id: string;
   connection_id: string;
@@ -370,12 +385,8 @@ type PlanRow = {
   journey_key: string;
   journey_revision: number;
   eligible_population_sha256: string;
-  plan: unknown;
-  plan_schema_version: string;
   request_id: string;
-  plan_sha256: string;
   created_by: string;
-  created_at: Date;
 };
 
 type SnapshotRow = {
@@ -397,7 +408,10 @@ type SnapshotRow = {
   decision_detail: unknown;
   evidence_content: unknown;
   evidence_content_sha256: string;
+  plan_document: unknown;
+  plan_schema_version: string;
   plan_sha256: string;
+  plan_declared_at: Date;
   snapshot: unknown;
   snapshot_schema_version: string;
   evidence_id: string;
@@ -412,15 +426,19 @@ const PLAN_COLUMNS = `
 
 /**
  * What a snapshot row is a copy of, read back beside it: the evidence record it
- * cites, and the plan row it names. A snapshot's own columns are what a reader
- * resolves it by, but the verdict was derived from the cited record and the
- * plan identity it copies belongs to the plan row, so both are read with the
+ * cites, and the plan revision it names. A snapshot's own columns are what a
+ * reader resolves it by, but the verdict was derived from the cited record and
+ * the plan identity it copies belongs to the plan row, so both are read with the
  * row rather than trusted to agree with it. The evidence is read whole, with
  * its stored digest, because the verdict is only as trustworthy as the record
  * that carries it: a copy checked against a record that is itself unchecked
- * proves nothing. The subqueries name the table from the outside rather than
- * aliasing it because the same list is used for a read and for the `RETURNING`
- * of the write that creates the pair.
+ * proves nothing. The revision is read as the four fields that identify it —
+ * document, schema version, digest, and declaration instant — because a citation
+ * is a claim about a revision, and a row checked against the digest beside that
+ * revision is checked against a value rather than against the revision it names.
+ * The subqueries name the table from the outside rather than aliasing it because
+ * the same list is used for a read and for the `RETURNING` of the write that
+ * creates the pair.
  */
 const SNAPSHOT_CITED_COLUMNS = `(
   SELECT evidence.content
@@ -436,13 +454,26 @@ const SNAPSHOT_CITED_COLUMNS = `(
     evidence.application_id = lifecycle_measurement_snapshots.application_id
     AND evidence.id = lifecycle_measurement_snapshots.evidence_id
 ) AS evidence_content_sha256,
-(
-  SELECT plan.plan_sha256
-    FROM lifecycle_measurement_plans plan
+${citedPlanColumn("plan", "plan_document")},
+${citedPlanColumn("plan_schema_version", "plan_schema_version")},
+${citedPlanColumn("plan_sha256", "plan_sha256")},
+${citedPlanColumn("created_at", "plan_declared_at")}`;
+
+/**
+ * One field of the plan revision a snapshot cites, read beside the row through
+ * the revision the row names. The binding is written once so the four reads
+ * cannot drift apart: each is the same revision, resolved the same way, and a
+ * single reader of the wrong column would silently identify a different one.
+ */
+function citedPlanColumn(column: string, alias: string): string {
+  return `(
+  SELECT cited_plan.${column}
+    FROM lifecycle_measurement_plans cited_plan
    WHERE
-    plan.application_id = lifecycle_measurement_snapshots.application_id
-    AND plan.id = lifecycle_measurement_snapshots.plan_id
-) AS plan_sha256`;
+    cited_plan.application_id = lifecycle_measurement_snapshots.application_id
+    AND cited_plan.id = lifecycle_measurement_snapshots.plan_id
+) AS ${alias}`;
+}
 
 const SNAPSHOT_COLUMNS = `
   id, application_id, plan_id, plan_key, plan_revision, journey_key,
@@ -1504,26 +1535,45 @@ function clampLimit(limit: number): number {
   return Math.min(Math.max(Math.trunc(limit), 1), 500);
 }
 
-function mapPlan(row: PlanRow): LifecycleMeasurementPlanRevision {
-  // A plan is read back under the shape its author wrote. Schema versions are
-  // not forward/backward compatible: an older build would drop fields that the
-  // digest covers, so a revision this build cannot read is refused outright.
+/**
+ * One plan revision read back under the shape it was recorded in, with the
+ * digest recomputed from the document rather than taken from the column beside
+ * it. Both rules govern every read of a revision, whoever is reading it: schema
+ * versions are not forward/backward compatible, so an older build would drop
+ * fields the digest covers and reinterpret a prediction nobody made, and the
+ * digest is an identity rather than a copy of one, so a row that no longer
+ * hashes to its own identity is refused instead of returned as the revision
+ * every verdict derived from it was graded against. `label` names the row the
+ * way the reader reached it, so a refusal says which reader found it.
+ */
+function hydratePlanRevision(
+  row: PlanIdentityRow,
+  label: string,
+): {
+  plan: LifecycleMeasurementPlanDraft;
+  planSha256: string;
+  declaredAt: string;
+} {
   if (row.plan_schema_version !== LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION) {
     throw new LifecycleMeasurementPlanVersionError(
-      `Lifecycle measurement plan ${row.plan_key} revision ${String(row.revision)} was recorded under schema version ${row.plan_schema_version}, not ${LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION}`,
+      `${label} was recorded under schema version ${row.plan_schema_version}, not ${LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION}`,
     );
   }
-  // The digest beside the revision is an identity, not a copy of one: the
-  // evaluator grades a result against the plan revision it recomputes, so the
-  // digest is derived from the document rather than returned from the column,
-  // and a row that no longer hashes to its own identity is refused.
-  const storedPlan = LifecycleMeasurementPlanDraftSchema.parse(row.plan);
-  const planSha256 = lifecycleMeasurementPlanSha256(storedPlan);
+  const plan = LifecycleMeasurementPlanDraftSchema.parse(row.plan);
+  const planSha256 = lifecycleMeasurementPlanSha256(plan);
   if (planSha256 !== row.plan_sha256) {
     throw new LifecycleMeasurementPlanIntegrityError(
-      `Lifecycle measurement plan ${row.plan_key} revision ${String(row.revision)} does not hash to the digest it was stored under`,
+      `${label} does not hash to the digest it was stored under`,
     );
   }
+  return { plan, planSha256, declaredAt: row.created_at.toISOString() };
+}
+
+function mapPlan(row: PlanRow): LifecycleMeasurementPlanRevision {
+  const { plan, planSha256, declaredAt } = hydratePlanRevision(
+    row,
+    `Lifecycle measurement plan ${row.plan_key} revision ${String(row.revision)}`,
+  );
   return {
     id: row.id,
     applicationId: row.application_id,
@@ -1533,11 +1583,11 @@ function mapPlan(row: PlanRow): LifecycleMeasurementPlanRevision {
     journeyKey: row.journey_key,
     journeyRevision: row.journey_revision,
     eligiblePopulationSha256: row.eligible_population_sha256,
-    plan: storedPlan,
+    plan,
     requestId: row.request_id,
     planSha256,
     createdBy: row.created_by,
-    createdAt: row.created_at.toISOString(),
+    createdAt: declaredAt,
   };
 }
 
@@ -1564,14 +1614,16 @@ function mapSnapshot(row: SnapshotRow): LifecycleMeasurementRecord {
     );
   }
   // The cited record is read back whole, with the digest it was stored under,
-  // and the plan row it names is read back beside it. A row's verdict is a copy
-  // of what that record concluded and its plan identity is a copy of that row's
-  // columns, so a copy rewritten to a verdict nothing concluded — an open
-  // experiment reported as settled, or a settled one as open — would report an
-  // outcome of its own while the snapshot and the evidence both stayed
-  // untouched. A record that no longer hashes to its own digest is not evidence
-  // for anything the row says either, so it is refused before it is read as the
-  // original: the copy is checked against a record that is itself checked.
+  // and the plan revision it names is hydrated beside it — the document, the
+  // schema version, the digest, and the declaration instant it claims. A row's
+  // verdict is a copy of what that record concluded and its plan identity is a
+  // copy of that row's columns, so a copy rewritten to a verdict nothing
+  // concluded — an open experiment reported as settled, or a settled one as open
+  // — would report an outcome of its own while the snapshot and the evidence
+  // both stayed untouched. A record that no longer hashes to its own digest is
+  // not evidence for anything the row says either, so it is refused before it is
+  // read as the original: the copy is checked against a record that is itself
+  // checked.
   if (canonicalSha256(row.evidence_content) !== row.evidence_content_sha256) {
     throw new LifecycleMeasurementSnapshotIntegrityError(
       `Lifecycle measurement snapshot ${row.provider_snapshot_id} cites evidence ${row.evidence_id}, which does not hash to the digest it was stored under`,
@@ -1585,9 +1637,41 @@ function mapSnapshot(row: SnapshotRow): LifecycleMeasurementRecord {
       `Lifecycle measurement snapshot ${row.provider_snapshot_id} cites evidence ${row.evidence_id}, which was derived from plan revision ${cited.planRevisionId} rather than ${row.plan_id}`,
     );
   }
-  if (cited.planSha256 !== row.plan_sha256) {
+  // What the verdict was graded against is the revision, not a digest the row
+  // agrees with: the citation is checked against the hydrated revision, so a
+  // record rewritten to carry another plan — or to claim another digest,
+  // declaration instant, or evaluator than the revision and verdict beside it
+  // hold — is refused rather than reported as a verdict that revision produced.
+  const citedPlan = hydratePlanRevision(
+    {
+      plan: row.plan_document,
+      plan_schema_version: row.plan_schema_version,
+      plan_sha256: row.plan_sha256,
+      created_at: row.plan_declared_at,
+    },
+    `Lifecycle measurement snapshot ${row.provider_snapshot_id} cites plan revision ${row.plan_id}, which`,
+  );
+  if (canonicalSha256(cited.plan) !== citedPlan.planSha256) {
     throw new LifecycleMeasurementSnapshotIntegrityError(
-      `Lifecycle measurement snapshot ${row.provider_snapshot_id} cites evidence ${row.evidence_id}, which was graded against plan digest ${cited.planSha256} rather than ${row.plan_sha256}`,
+      `Lifecycle measurement snapshot ${row.provider_snapshot_id} cites evidence ${row.evidence_id}, which carries a plan other than plan revision ${row.plan_id}`,
+    );
+  }
+  if (cited.planSha256 !== citedPlan.planSha256) {
+    throw new LifecycleMeasurementSnapshotIntegrityError(
+      `Lifecycle measurement snapshot ${row.provider_snapshot_id} cites evidence ${row.evidence_id}, which was graded against plan digest ${cited.planSha256} rather than ${citedPlan.planSha256}`,
+    );
+  }
+  if (cited.planDeclaredAt !== citedPlan.declaredAt) {
+    throw new LifecycleMeasurementSnapshotIntegrityError(
+      `Lifecycle measurement snapshot ${row.provider_snapshot_id} cites evidence ${row.evidence_id}, which declares plan revision ${row.plan_id} at ${cited.planDeclaredAt} rather than ${citedPlan.declaredAt}`,
+    );
+  }
+  // The verdict and the record carrying it name one evaluator, since both were
+  // written by the evaluation that derived the one from the other; a record
+  // whose two disagree describes an evaluation that never ran.
+  if (cited.evaluatorVersion !== cited.decision.evaluatorVersion) {
+    throw new LifecycleMeasurementSnapshotIntegrityError(
+      `Lifecycle measurement snapshot ${row.provider_snapshot_id} cites evidence ${row.evidence_id}, whose verdict was evaluated by ${cited.decision.evaluatorVersion} while the record names evaluator ${cited.evaluatorVersion}`,
     );
   }
   if (canonicalSha256(cited.snapshot) !== snapshotSha256) {

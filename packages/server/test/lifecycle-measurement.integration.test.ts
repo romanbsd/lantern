@@ -21,8 +21,17 @@ import {
   type LifecycleMeasurementSnapshot,
 } from "@lantern/contracts";
 import type { Evidence, Run } from "@lantern/company-model";
-import { createLifecycleMeasurementCollectionHandler } from "@lantern/agent-runtime";
-import type { LifecycleMeasurementResultsRequest } from "@lantern/adapters";
+import {
+  AgentWorkerRuntime,
+  createLifecycleMeasurementCollectionHandler,
+  type AgentJobHandler,
+  type AgentTaskState,
+  type AgentTransport,
+} from "@lantern/agent-runtime";
+import {
+  HttpLifecycleMeasurementResultsClient,
+  type LifecycleMeasurementResultsRequest,
+} from "@lantern/adapters";
 import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
@@ -48,6 +57,7 @@ import {
   PostgresIntegrationConnectionStore,
   PostgresLifecycleDeliveryStore,
   PostgresLifecycleMeasurementStore,
+  PostgresRunStore,
   canonicalSha256,
   ingestLifecycleMeasurementResult,
   loadPlanRevisionWithSql,
@@ -502,6 +512,32 @@ if (!databaseUrl) {
   }
 
   /**
+   * Rewrites one cited evidence record as a coherent forgery: the content is
+   * replaced with what the rewrite returns and the digest covering it is
+   * recomputed, so the record still hashes to the digest stored beside it. A
+   * tamper the record's own digest would catch is a different case; these are
+   * the rewrites only the binding to the revision can refuse.
+   */
+  async function rewriteEvidenceContent(
+    applicationId: string,
+    evidenceId: string,
+    rewrite: (content: Record<string, unknown>) => Record<string, unknown>,
+  ): Promise<void> {
+    const [row] = await sql<{ content: Record<string, unknown> }[]>`
+      SELECT content FROM evidence_records
+       WHERE application_id = ${applicationId} AND id = ${evidenceId}
+    `;
+    if (!row) throw new Error("the cited evidence record was not found");
+    const forged = rewrite(row.content);
+    await sql`
+      UPDATE evidence_records
+         SET content = ${sql.json(forged)},
+             content_sha256 = ${canonicalSha256(forged)}
+       WHERE application_id = ${applicationId} AND id = ${evidenceId}
+    `;
+  }
+
+  /**
    * Seeds a committed plan revision as if it had been recorded when the
    * experiment was designed. Every fixture window is in the past, so a plan
    * whose declaration instant is "now" would be a post-hoc plan and could never
@@ -590,6 +626,10 @@ if (!databaseUrl) {
     "rewritten-evidence-plan",
     "replayed-evidence-plan",
     "forged-evidence-plan",
+    "swapped-plan-document",
+    "rehashed-plan-revision",
+    "backdated-declaration",
+    "mismatched-evaluator",
     "stale-prior-look",
     "catalogue-plan",
     "unreconciled-export-plan",
@@ -1487,6 +1527,37 @@ if (!databaseUrl) {
       isCancellationRequested: async () => false,
     });
     return { value, stages };
+  }
+
+  // The runtime hands its execution path to the transport, so capturing that
+  // path is how this suite drives a run through the runtime's own state
+  // machine instead of calling the handler directly. Everything but that path
+  // is left unimplemented on purpose: nothing here queues, cancels, or recovers
+  // anything.
+  class CapturingTransport implements AgentTransport {
+    handler: AgentJobHandler | null = null;
+
+    async start(): Promise<void> {}
+    async stop(): Promise<void> {}
+    async enqueue(): Promise<string> {
+      throw new Error("the composed worker does not enqueue runs");
+    }
+    async work(handler: AgentJobHandler): Promise<void> {
+      this.handler = handler;
+    }
+    async cancel(): Promise<void> {}
+    async recover(): Promise<AgentTaskState> {
+      return "created";
+    }
+    async health(): Promise<{ ready: boolean; queueDepth: number }> {
+      return { ready: true, queueDepth: 0 };
+    }
+    async execute(runId: string): Promise<void> {
+      if (!this.handler) {
+        throw new Error("the composing runtime was not started");
+      }
+      await this.handler({ jobId: runId, runId, retryCount: 0, retryLimit: 0 });
+    }
   }
 
   it("classifies the shapes a durable record must never carry", async () => {
@@ -4280,6 +4351,186 @@ if (!databaseUrl) {
     ).rejects.toThrow(/derived from plan revision/);
   });
 
+  it("refuses a citation that carries a plan other than the revision it names", async () => {
+    const applicationId = applications.main;
+    const planKey = "swapped-plan-document";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const request = await ingestRequest(applicationId, plan);
+    const admitted = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      request,
+      operator.id,
+    );
+    expect(admitted.decision.decision).toBe("candidate_win");
+
+    // The verdict was graded against plan revision `plan_id`, and the document
+    // the record carries is that revision. A coherent rewrite of the document —
+    // digest and all, so the record still hashes to itself — claims a verdict
+    // evaluated against a plan the revision it is cited by does not hold: the
+    // sample floor, the windows, and the stop rule beside it would all describe
+    // a prediction nobody made while the revision, the snapshot, and the verdict
+    // stayed untouched. Only the revision's own document can say otherwise.
+    await rewriteEvidenceContent(
+      applicationId,
+      admitted.evidenceId,
+      (content) => ({
+        ...content,
+        plan: {
+          ...(content.plan as Record<string, unknown>),
+          minimumSamplePerArm: 1_000,
+        },
+      }),
+    );
+
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        {
+          idempotencyKey: request.idempotencyKey,
+          snapshot: request.snapshot,
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotIntegrityError);
+    expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
+  });
+
+  it("refuses a citation whose plan revision no longer hashes to the digest it claims", async () => {
+    const applicationId = applications.main;
+    const planKey = "rehashed-plan-revision";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const request = await ingestRequest(applicationId, plan);
+    const admitted = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      request,
+      operator.id,
+    );
+    expect(admitted.decision.decision).toBe("candidate_win");
+
+    // The digest beside a revision is an identity, not a copy of one, so every
+    // read recomputes it from the document. Rewriting the digest the revision
+    // stores and the digest the citation claims to agree with each other leaves
+    // the plan this verdict was graded against naming a document the revision
+    // does not hold — the replay answers from the row, so it is this read that
+    // has to refuse it rather than hand back a verdict the revision cannot
+    // vouch for.
+    const forgedPlanSha256 = canonicalSha256({
+      ...plan,
+      minimumSamplePerArm: 1_000,
+    });
+    await sql`
+      UPDATE lifecycle_measurement_plans
+         SET plan_sha256 = ${forgedPlanSha256}
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    await rewriteEvidenceContent(
+      applicationId,
+      admitted.evidenceId,
+      (content) => ({ ...content, planSha256: forgedPlanSha256 }),
+    );
+
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        {
+          idempotencyKey: request.idempotencyKey,
+          snapshot: request.snapshot,
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementPlanIntegrityError);
+    expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
+  });
+
+  it("refuses a citation that declares the revision at another instant", async () => {
+    const applicationId = applications.main;
+    const planKey = "backdated-declaration";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const request = await ingestRequest(applicationId, plan);
+    const admitted = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      request,
+      operator.id,
+    );
+    expect(admitted.decision.decision).toBe("candidate_win");
+
+    // The declaration instant is the precommitment anchor: it is what says the
+    // plan preceded the data, and the evaluator grades post-hoc plans from it.
+    // A record that reports another instant for the revision it names claims the
+    // prediction was made at a time the revision was not declared.
+    await rewriteEvidenceContent(
+      applicationId,
+      admitted.evidenceId,
+      (content) => ({
+        ...content,
+        planDeclaredAt: new Date(
+          Date.parse(String(content.planDeclaredAt)) - HOUR_MS,
+        ).toISOString(),
+      }),
+    );
+
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        {
+          idempotencyKey: request.idempotencyKey,
+          snapshot: request.snapshot,
+        },
+        operator.id,
+      ),
+    ).rejects.toThrow(/declares plan revision .* rather than/);
+  });
+
+  it("refuses a citation whose verdict names another evaluator than the record does", async () => {
+    const applicationId = applications.main;
+    const planKey = "mismatched-evaluator";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const request = await ingestRequest(applicationId, plan);
+    const admitted = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      request,
+      operator.id,
+    );
+    expect(admitted.decision.decision).toBe("candidate_win");
+
+    // The record and the verdict it carries name one evaluator, because one
+    // evaluation wrote both. A rewrite that names another describes a verdict
+    // this record's evaluator never produced, and the version a verdict was
+    // graded under is what its issues are read in.
+    await rewriteEvidenceContent(
+      applicationId,
+      admitted.evidenceId,
+      (content) => ({ ...content, evaluatorVersion: "1.0.0" }),
+    );
+
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        {
+          idempotencyKey: request.idempotencyKey,
+          snapshot: request.snapshot,
+        },
+        operator.id,
+      ),
+    ).rejects.toThrow(/was evaluated by .* while the record names evaluator/);
+  });
+
   it("collects one provider readout through the worker capability into an admissible verdict", async () => {
     const applicationId = applications.main;
     const planKey = "collected-plan";
@@ -4432,6 +4683,131 @@ if (!databaseUrl) {
         content_sha256: row.content_sha256,
       })),
     );
+  });
+
+  it("retains a cancelled run's outcome instead of failing it when the read is aborted", async () => {
+    const applicationId = applications.main;
+    const planKey = "cancelled-read-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+
+    const run = await seedMeasurementRun({
+      applicationId,
+      connectionId,
+      plan,
+      lookIndex: 1,
+    });
+    let requested: URL | null = null;
+    // The provider answers slowly, and the cancellation lands while it is still
+    // answering: the run is already cancelled, through the same store the
+    // runtime's own cancellation predicate reads, by the time the read's abort
+    // reaches the adapter.
+    const fetchImplementation: typeof fetch = async (input, init) => {
+      requested = input instanceof URL ? input : new URL(String(input));
+      await sql`
+        UPDATE agent_runs
+           SET status = 'cancelled', cancel_requested_at = now(),
+               completed_at = now()
+         WHERE id = ${run.id}
+      `;
+      return await new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal ?? null;
+        const abort = (): void => {
+          const error = new Error("The operation was aborted");
+          error.name = "AbortError";
+          reject(error);
+        };
+        if (signal?.aborted === true) {
+          abort();
+          return;
+        }
+        signal?.addEventListener("abort", abort, { once: true });
+      });
+    };
+    const measurements = new PostgresLifecycleMeasurementStore(sql);
+    const handler = createLifecycleMeasurementCollectionHandler({
+      connections,
+      plans: {
+        getPlanRevision: (application, key, revision) =>
+          loadPlanRevisionWithSql(sql, application, key, revision),
+      },
+      measurementResults: () =>
+        new HttpLifecycleMeasurementResultsClient(
+          { baseUrl: "https://statsig.test/", apiKey: "measurement-key-123" },
+          30_000,
+          fetchImplementation,
+        ),
+      ingest: (admission) =>
+        ingestLifecycleMeasurementResult(
+          { measurements },
+          {
+            applicationId: admission.applicationId,
+            companyId: admission.companyId,
+            request: {
+              idempotencyKey: admission.idempotencyKey,
+              snapshot: admission.snapshot,
+              traceId: admission.traceId,
+              causationId: admission.causationId,
+              correlationId: admission.correlationId,
+            },
+            actor: admission.actor,
+            sourceRecords: admission.sourceRecords,
+          },
+        ),
+    });
+    const transport = new CapturingTransport();
+    const runtime = new AgentWorkerRuntime(
+      new PostgresRunStore(sql),
+      transport,
+    );
+    runtime.register(lifecycleMeasurementCollectionCapability, handler);
+    await runtime.start();
+
+    // The runtime's own execution path, with its own cancellation predicate
+    // reading the store: a cancellation that arrives while the read is in flight
+    // is the state this composes, and the read it aborts is not a provider
+    // refusal to report as a failure — the production store refuses to fail a
+    // run it already holds as cancelled.
+    await expect(transport.execute(run.id)).resolves.toBeUndefined();
+
+    const [stored] = await sql<
+      {
+        status: string;
+        output: Record<string, unknown> | null;
+        error: unknown;
+      }[]
+    >`
+      SELECT status, output, error FROM agent_runs WHERE id = ${run.id}
+    `;
+    expect(stored?.status).toBe("cancelled");
+    expect(stored?.error).toBeNull();
+    expect(stored?.output).toMatchObject({
+      cancelled: true,
+      connectionId,
+      planKey,
+      planRevision: plan.revision,
+      lookIndex: 1,
+    });
+    // The run retained its outcome on the cancelled-output path rather than
+    // being failed, and the lifecycle message beside it is the one that path
+    // writes.
+    const messages = await sql<{ kind: string; payload: unknown }[]>`
+      SELECT kind, payload FROM agent_messages
+       WHERE run_id = ${run.id}
+       ORDER BY sequence
+    `;
+    expect(messages.at(-1)?.kind).toBe("result");
+    expect(messages.at(-1)?.payload).toMatchObject({
+      cancelledAfterExecution: true,
+      output: { cancelled: true },
+    });
+    // The provider was asked, and nothing was written from the answer it never
+    // gave: no readout for a period the run stopped measuring, and no verdict.
+    expect(requested?.pathname).toContain("measurement-aggregates");
+    expect(await snapshotRows(applicationId, planKey)).toHaveLength(0);
   });
 
   it("replays a second run that reads the identical provider snapshot", async () => {
