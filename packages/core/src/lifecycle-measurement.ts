@@ -1333,15 +1333,23 @@ export function evaluateLifecycleMeasurement(
   // exactly: the provider's snapshot identity, instant, status, arm counts, and
   // result, over the period the plan's windows fix, and the configuration the
   // record states the numbers were computed for: an export that carried the
-  // arms for another metric, population, unit, or assignment under this
-  // readout's citation would otherwise reconcile, and the digest the verdict
-  // rests on would cover a measurement the record does not claim to have made.
+  // arms for another metric, population, unit, assignment, or plan revision
+  // under this readout's citation would otherwise reconcile, and the digest the
+  // verdict rests on would cover a measurement the record does not claim to
+  // have made.
   const reconcilesReadout = (value: LifecycleMeasurementProviderExport) =>
     value.periodStart === snapshot.exposureWindowStart &&
     value.periodEnd === snapshot.exposureWindowEnd &&
     value.conversionWindowEnd === snapshot.conversionWindowEnd &&
     value.configuration.planKey === snapshot.planKey &&
     value.configuration.planRevision === snapshot.planRevision &&
+    // The revision digest is compared against the hydrated plan rather than
+    // against a field of the readout: the snapshot does not carry it, and the
+    // plan this evaluation is grading against is the authoritative document, so
+    // an export that names another revision is refused at the source that can
+    // settle which revision the numbers were computed for.
+    value.configuration.planRevisionSha256 ===
+      lifecycleMeasurementPlanSha256(plan) &&
     value.configuration.primaryMetricKey === snapshot.primaryMetricKey &&
     value.configuration.eligiblePopulationSha256 ===
       snapshot.eligiblePopulationSha256 &&

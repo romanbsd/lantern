@@ -516,13 +516,33 @@ function assertAggregateResponse(
     );
   }
   const value = response.data;
-  // The answer has to state the measurement it is about, field for field what
-  // was asked: the measured half cannot be checked here, but what it was
-  // measured over can, and an answer computed for another metric, population,
-  // unit, assignment, revision, experiment, or period is refused rather than
-  // relabeled as the plan's. Naming the field is what makes the refusal
-  // actionable — an answer that disagrees is either a reader's mistake or a
-  // provider's, and the two are told apart by which field moved.
+  assertLifecycleMeasurementAnswerMatchesRequest(request, value);
+  return value;
+}
+
+/**
+ * Grades an answer against the read it answers, throwing the same refusal the
+ * reader raises.
+ *
+ * The measured half of an answer cannot be checked anywhere — it is the
+ * provider's, and nothing here can recompute it — but what it was *about* can
+ * be, and an answer computed for another metric, population, unit, assignment,
+ * revision, experiment, or period is refused rather than relabeled as the
+ * plan's. Naming the field is what makes the refusal actionable: an answer that
+ * disagrees is either a reader's mistake or a provider's, and the two are told
+ * apart by which field moved.
+ *
+ * It is exported because the comparison binds the answer, not one reader. A
+ * `LifecycleMeasurementResultsPort` is a seam a caller supplies, so a handler
+ * that validated only the shape of what it was handed would let a reader that
+ * skipped the comparison hand back an answer about another measurement and have
+ * it filed under the plan's identity — the boundary has to hold whatever
+ * answers.
+ */
+export function assertLifecycleMeasurementAnswerMatchesRequest(
+  request: LifecycleMeasurementResultsRequest,
+  value: LifecycleMeasurementProviderResultEnvelope,
+): void {
   const disagreements = [
     value.experiment === request.experiment ? null : "experiment",
     value.configuration.planKey === request.planKey ? null : "planKey",
@@ -558,7 +578,6 @@ function assertAggregateResponse(
       false,
     );
   }
-  return value;
 }
 
 function ensureTrailingSlash(baseUrl: string): string {
