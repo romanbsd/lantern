@@ -578,6 +578,14 @@ async function readAggregate(
  * into evidence. The experiment is retained as a digest instead, and the
  * provider observation carries the digest of this record so the evaluator can
  * require the export to be vouched for by the connection's provider.
+ *
+ * The id is a function of the record rather than of the run that read it — the
+ * application, the provider snapshot identity, and the retained payload's
+ * digest — because the citations a snapshot names are part of the snapshot's
+ * own digest. Two runs reading the identical provider answer have to produce
+ * the same record, so that admitting the second one replays the first; an id
+ * that moved with the run would make the same provider answer look like
+ * different content and be refused as a contradiction.
  */
 function exportEvidenceRecord(input: {
   run: EvidenceRunContext;
@@ -588,7 +596,7 @@ function exportEvidenceRecord(input: {
 }): Evidence {
   return parseCompanyDefinition<Evidence>("Evidence", {
     id: deterministicUuid(
-      `${input.run.id}:lifecycle-measurement-export:${input.payload.aggregate.providerSnapshotId}`,
+      `${input.run.applicationId}:lifecycle-measurement-export:${input.payload.aggregate.providerSnapshotId}:${input.sourceSha256}`,
     ),
     type: "evidence",
     schemaVersion: "1.0.0",
@@ -633,6 +641,11 @@ function exportEvidenceRecord(input: {
  * statement about a result that already existed, which says nothing about
  * whether the provider produced it, and the evaluator refuses one that is not
  * at or after the conversion window it reports on and the calculation it names.
+ *
+ * The id is the application plus the digest of the content, not the run: the
+ * attestation is cited by the snapshot, so its id is part of the snapshot's
+ * digest, and a run-scoped id would make a second run's read of the identical
+ * provider answer a contradiction rather than a replay.
  */
 function attestationRecord(input: {
   run: EvidenceRunContext;
@@ -657,7 +670,7 @@ function attestationRecord(input: {
   const contentSha256 = canonicalSha256(content);
   return parseCompanyDefinition<Evidence>("Evidence", {
     id: deterministicUuid(
-      `${input.run.id}:lifecycle-measurement-attestation:${contentSha256}`,
+      `${input.run.applicationId}:lifecycle-measurement-attestation:${contentSha256}`,
     ),
     type: "evidence",
     schemaVersion: "1.0.0",

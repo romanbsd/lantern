@@ -131,6 +131,14 @@ CREATE TABLE lifecycle_measurement_snapshots (
     decision IN ('inconclusive', 'continue', 'stop_harm', 'candidate_win')
   ),
   decision_detail jsonb NOT NULL,
+  -- The denormalized decision column is the one the single-win index and the
+  -- uniqueness of a provider result are keyed by, while readers take the
+  -- verdict from the document. A row where the two disagree would be indexed as
+  -- a verdict it does not carry, so the column is bound to the document it
+  -- summarizes rather than trusted to agree by construction.
+  CONSTRAINT lifecycle_measurement_snapshots_verdict_check CHECK (
+    decision_detail->>'decision' IS NOT DISTINCT FROM decision
+  ),
   snapshot jsonb NOT NULL,
   -- The same agreement between the document and its denormalized identities as
   -- the plan table requires, so a snapshot written directly in SQL cannot carry
@@ -159,6 +167,15 @@ CREATE TABLE lifecycle_measurement_snapshots (
     FOREIGN KEY (application_id, plan_id)
     REFERENCES lifecycle_measurement_plans(application_id, id)
     ON DELETE RESTRICT,
+  -- The denormalized plan identity is bound to the plan row it names, not only
+  -- to the document it repeats. `plan_id` alone leaves the plan key and
+  -- revision free to describe another plan, which would let two rows claim the
+  -- winning verdict of one revision under two identities and slip past both
+  -- the single-win index and the one-result-per-revision rule.
+  CONSTRAINT lifecycle_measurement_snapshots_plan_identity_fk
+    FOREIGN KEY (application_id, plan_key, plan_revision)
+    REFERENCES lifecycle_measurement_plans(application_id, plan_key, revision)
+    ON DELETE RESTRICT,
   CONSTRAINT lifecycle_measurement_snapshots_evidence_fk
     FOREIGN KEY (application_id, evidence_id)
     REFERENCES evidence_records(application_id, id) ON DELETE RESTRICT,
@@ -171,10 +188,12 @@ CREATE TABLE lifecycle_measurement_snapshots (
 -- At most one candidate win per plan revision. Sequential contradictory
 -- results are recorded as inconclusive evidence, but if two winning results
 -- race, the loser is refused here rather than both claiming the experiment.
--- Keyed by plan key and revision rather than plan id: two submissions of one
--- plan revision through different connections are the same experiment.
+-- Keyed by the plan row the snapshot is bound to: the plan key and revision
+-- columns are denormalized copies, and a copy is what the foreign key above
+-- makes them agree with, so the plan identity is what the index actually
+-- enforces.
 CREATE UNIQUE INDEX lifecycle_measurement_snapshots_single_win_idx
-  ON lifecycle_measurement_snapshots (application_id, plan_key, plan_revision)
+  ON lifecycle_measurement_snapshots (application_id, plan_id)
   WHERE decision = 'candidate_win';
 
 CREATE INDEX lifecycle_measurement_snapshots_plan_idx

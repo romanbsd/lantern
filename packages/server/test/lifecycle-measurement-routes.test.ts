@@ -10,6 +10,7 @@ import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
   LifecycleMeasurementConnectionOwnershipError,
+  LifecycleMeasurementExperimentReferenceError,
   LifecycleMeasurementJourneyMismatchError,
   LifecycleMeasurementPlanNotFoundError,
   LifecycleMeasurementSnapshotConflictError,
@@ -384,6 +385,7 @@ describe("lifecycle measurement routes", () => {
       new LifecycleMeasurementConnectionOwnershipError("portfolio-scoped"),
       new LifecycleMeasurementJourneyMismatchError("window"),
       new LifecycleMeasurementJourneyMismatchError("population"),
+      new LifecycleMeasurementExperimentReferenceError("not-a-reference"),
     ];
     for (const error of uncollectable) {
       const app = measurementApp({

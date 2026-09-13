@@ -1121,6 +1121,63 @@
       }
     },
     {
+      "name": "a readout past the plan's precommitted looks is exhausted, not off schedule",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 444,
+            "plannedLooks": 2
+          },
+          "firstExposureWindowStart": "2026-07-20T00:00:00.000Z",
+          "minimumConfidenceLevel": 0.9
+        },
+        "snapshot": {
+          "result": {
+            "significance": {
+              "significant": false
+            }
+          }
+        },
+        "evaluation": {
+          "planDeclaredAt": "2026-07-19T00:00:00.000Z",
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "2222222222222222222222222222222222222222222222222222222222222222",
+              "snapshotSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+              "observedAt": "2026-08-07T00:00:00.000Z",
+              "exposureWindowStart": "2026-07-20T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-06T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            },
+            {
+              "providerSnapshotId": "3333333333333333333333333333333333333333333333333333333333333333",
+              "snapshotSha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "observedAt": "2026-08-25T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-07T12:00:00.000Z",
+              "conversionWindowEnd": "2026-08-24T12:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "readout.exhausted"
+        ]
+      }
+    },
+    {
       "name": "the last precommitted analysis without significance closes the experiment",
       "patch": {
         "plan": {

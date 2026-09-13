@@ -1280,6 +1280,182 @@ if (!databaseUrl) {
     }
   }
 
+  /**
+   * The aggregate half of a readout as the pinned reader normalizes it:
+   * computed when the conversion window closed and observed now. Fixed rather
+   * than generated, so two runs collecting one look read the identical provider
+   * snapshot and the second one has to be the first one's replay.
+   */
+  function providerAggregate(input: {
+    providerSnapshotId: string;
+    observedAt: string;
+    computedAt: string;
+  }): LifecycleMeasurementProviderAggregate {
+    return {
+      providerSnapshotId: input.providerSnapshotId,
+      observedAt: input.observedAt,
+      status: "complete",
+      arms: {
+        treatment: {
+          assigned: 9000,
+          exposed: 8550,
+          conversions: 2052,
+          metricValue: 0.24,
+        },
+        holdout: {
+          assigned: 1000,
+          exposed: 950,
+          conversions: 209,
+          metricValue: 0.22,
+        },
+      },
+      result: {
+        calculationId: randomBytes(32).toString("hex"),
+        calculationVersion: "1.4.2",
+        computedAt: input.computedAt,
+        significance: {
+          method: "two_proportion_z_test",
+          confidenceLevel: 0.95,
+          significant: true,
+          pValue: 0.008,
+        },
+        effect: {
+          absoluteEffect: 0.02,
+          relativeEffectPercent: 9.09,
+          confidenceInterval: { lower: 0.005, upper: 0.035 },
+        },
+        guardrails: [],
+        stopRuleSatisfied: true,
+      },
+    };
+  }
+
+  /**
+   * The worker capability over the real stores with the provider substituted:
+   * it answers with one fixed aggregate, so every run collecting the same look
+   * reads the identical provider snapshot through the identical code path. The
+   * plan, the connection, the evidence records, the admission, and the verdict
+   * are all production.
+   */
+  function measurementCollector(input: {
+    aggregate: LifecycleMeasurementProviderAggregate;
+    reads?: LifecycleMeasurementResultsRequest[];
+  }) {
+    const measurements = new PostgresLifecycleMeasurementStore(sql);
+    return createLifecycleMeasurementCollectionHandler({
+      connections,
+      plans: {
+        getPlanRevision: (application, key, revision) =>
+          loadPlanRevisionWithSql(sql, application, key, revision),
+      },
+      measurementResults: () => ({
+        read: async (port) => {
+          input.reads?.push(port.request);
+          return {
+            payload: {
+              experiment: port.request.experiment,
+              periodStart: port.request.exposureWindowStart,
+              periodEnd: port.request.exposureWindowEnd,
+              conversionWindowEnd: port.request.conversionWindowEnd,
+              aggregate: input.aggregate,
+            },
+            aggregate: input.aggregate,
+          };
+        },
+      }),
+      ingest: (admission) =>
+        ingestLifecycleMeasurementResult(
+          { measurements, evidence },
+          {
+            applicationId: admission.applicationId,
+            companyId: admission.companyId,
+            request: {
+              idempotencyKey: admission.idempotencyKey,
+              snapshot: admission.snapshot,
+              traceId: admission.traceId,
+              causationId: admission.causationId,
+              correlationId: admission.correlationId,
+            },
+            actor: admission.actor,
+            sourceRecords: admission.sourceRecords,
+          },
+        ),
+    });
+  }
+
+  /**
+   * A distinct run the capability works on behalf of, committed as a run row:
+   * the evidence it mints carries the run as its causation, and the event log
+   * references it. Two calls are two runs of one look, so their request keys
+   * differ — which is the whole point of a case that reads one provider
+   * snapshot twice.
+   */
+  async function seedMeasurementRun(input: {
+    applicationId: string;
+    connectionId: string;
+    plan: ReturnType<typeof planDraft>;
+    lookIndex: number;
+  }): Promise<Run> {
+    const run: Run = {
+      id: randomUUID(),
+      type: "run",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId: input.applicationId,
+      createdAt: new Date().toISOString(),
+      createdBy: { kind: "human", id: operator.id },
+      traceId: randomUUID(),
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      role: "lifecycle-measurement-collector",
+      capability: lifecycleMeasurementCollectionCapability,
+      status: "running",
+      input: {
+        connectionId: input.connectionId,
+        planKey: input.plan.planKey,
+        planRevision: input.plan.revision,
+        lookIndex: input.lookIndex,
+      },
+      parentRunId: null,
+      startedAt: new Date().toISOString(),
+      completedAt: null,
+      output: null,
+      error: null,
+    };
+    await sql`
+      INSERT INTO agent_runs (
+        id, company_id, application_id, role, capability, status, input,
+        idempotency_key, trace_id, requested_by_kind, requested_by_id, started_at
+      ) VALUES (
+        ${run.id}, ${companyId}, ${input.applicationId}, ${run.role},
+        ${run.capability}, 'running', ${sql.json(run.input)},
+        ${`lifecycle-measurement-${run.id}`}, ${run.traceId}, 'human',
+        ${operator.id}, now()
+      )
+    `;
+    return run;
+  }
+
+  async function collectMeasurement(
+    handler: ReturnType<typeof createLifecycleMeasurementCollectionHandler>,
+    run: Run,
+  ): Promise<{
+    value: Awaited<
+      ReturnType<ReturnType<typeof createLifecycleMeasurementCollectionHandler>>
+    >;
+    stages: string[];
+  }> {
+    const stages: string[] = [];
+    const value = await handler({
+      run,
+      progress: async (payload) =>
+        void stages.push((payload as { stage: string }).stage),
+      isCancellationRequested: async () => false,
+    });
+    return { value, stages };
+  }
+
   it("classifies the shapes a durable record must never carry", async () => {
     const applicationId = applications.main;
     const connectionId = await createConnection(
@@ -2126,7 +2302,7 @@ if (!databaseUrl) {
         ${connectionId}, ${provider}, ${randomBytes(32).toString("hex")},
         ${sourceDigest(applicationId)}, ${canonicalSha256({ provider })},
         ${observedAt}, 'complete', 'inconclusive',
-        ${sql.json({})},
+        ${sql.json({ decision: "inconclusive" })},
         ${sql.json({
           provider,
           planKey,
@@ -3004,6 +3180,104 @@ if (!databaseUrl) {
     expect(wins[0]?.count).toBe("1");
   });
 
+  it("refuses a snapshot row whose plan identity or verdict it does not carry", async () => {
+    // The winning verdict's uniqueness and the plan's result are enforced on
+    // denormalized columns, while readers take the plan and the verdict from
+    // the documents beside them. A row whose columns describe something other
+    // than the rows it references would be indexed as a verdict it does not
+    // carry, or claim a revision that does not exist, so the database itself
+    // has to refuse the disagreement rather than leave it to every reader.
+    const applicationId = applications.main;
+    const planKey = "contradiction-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      await ingestRequest(applicationId, plan),
+      operator.id,
+    );
+    const [admitted] = await sql<{ id: string }[]>`
+      SELECT id FROM lifecycle_measurement_snapshots
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    const admittedId = admitted?.id;
+    if (!admittedId) throw new Error("fixture snapshot was not admitted");
+
+    /**
+     * A copy of the admitted snapshot with one column patched, and the
+     * documents that column summarizes patched to agree with it — so each case
+     * gets exactly one thing wrong and the constraint it asserts is the one
+     * that refuses the row.
+     */
+    const copySnapshot = (options: {
+      providerSnapshotId: string;
+      decision: string;
+      documentDecision?: string;
+      planRevisionDelta?: number;
+    }) => {
+      const delta = options.planRevisionDelta ?? 0;
+      const revision = plan.revision + delta;
+      const documentDecision = options.documentDecision ?? options.decision;
+      return sql`
+      INSERT INTO lifecycle_measurement_snapshots (
+        application_id, id, plan_id, plan_key, plan_revision, journey_key,
+        journey_revision, connection_id, provider, provider_snapshot_id,
+        source_sha256, snapshot_sha256, observed_at, status, decision,
+        decision_detail, snapshot, snapshot_schema_version, evidence_id
+      )
+      SELECT application_id, gen_random_uuid(), plan_id, plan_key,
+             ${revision}::integer, journey_key, journey_revision,
+             connection_id, provider, ${options.providerSnapshotId},
+             source_sha256, snapshot_sha256, observed_at, status,
+             ${options.decision},
+             jsonb_set(
+               decision_detail, '{decision}', to_jsonb(${documentDecision}::text)
+             ),
+             ${
+               delta === 0
+                 ? sql`snapshot`
+                 : sql`jsonb_set(snapshot, '{planRevision}', to_jsonb(${String(revision)}::text))`
+             },
+             snapshot_schema_version, evidence_id
+        FROM lifecycle_measurement_snapshots
+       WHERE application_id = ${applicationId} AND id = ${admittedId}
+    `;
+    };
+
+    // A revision no plan row carries: the denormalized identity is bound to the
+    // plan it names, not free to describe one that was never recorded. The
+    // verdict is left non-winning so the identity is the only thing the row
+    // gets wrong.
+    await expect(
+      copySnapshot({
+        providerSnapshotId: "b".repeat(64),
+        decision: "inconclusive",
+        planRevisionDelta: 1,
+      }),
+    ).rejects.toThrow(/plan_identity_fk/);
+
+    // A second win for the plan row the first one already claimed, recorded
+    // under a provider snapshot of its own so only the win index can refuse it.
+    await expect(
+      copySnapshot({
+        providerSnapshotId: "c".repeat(64),
+        decision: "candidate_win",
+      }),
+    ).rejects.toThrow(/single_win_idx/);
+
+    // A verdict column that disagrees with the document readers grade from.
+    await expect(
+      copySnapshot({
+        providerSnapshotId: "d".repeat(64),
+        decision: "candidate_win",
+        documentDecision: "inconclusive",
+      }),
+    ).rejects.toThrow(/verdict_check/);
+  });
+
   it("serialises racing different snapshots for one plan revision", async () => {
     const applicationId = applications.main;
     const planKey = "racing-contradiction-plan";
@@ -3574,143 +3848,20 @@ if (!databaseUrl) {
     expect(window).not.toBeNull();
     const providerSnapshotId = randomBytes(32).toString("hex");
     const observedAt = new Date().toISOString();
-    // The aggregate half of a readout, as the pinned reader normalizes it:
-    // computed when the conversion window closed and observed now. Only the
-    // provider is substituted here — the plan revision, the connection, the
-    // evidence records, the admission, and the verdict are all production.
-    const aggregate: LifecycleMeasurementProviderAggregate = {
+    const aggregate = providerAggregate({
       providerSnapshotId,
       observedAt,
-      status: "complete",
-      arms: {
-        treatment: {
-          assigned: 9000,
-          exposed: 8550,
-          conversions: 2052,
-          metricValue: 0.24,
-        },
-        holdout: {
-          assigned: 1000,
-          exposed: 950,
-          conversions: 209,
-          metricValue: 0.22,
-        },
-      },
-      result: {
-        calculationId: randomBytes(32).toString("hex"),
-        calculationVersion: "1.4.2",
-        computedAt: window?.conversionWindowEnd ?? observedAt,
-        significance: {
-          method: "two_proportion_z_test",
-          confidenceLevel: 0.95,
-          significant: true,
-          pValue: 0.008,
-        },
-        effect: {
-          absoluteEffect: 0.02,
-          relativeEffectPercent: 9.09,
-          confidenceInterval: { lower: 0.005, upper: 0.035 },
-        },
-        guardrails: [],
-        stopRuleSatisfied: true,
-      },
-    };
-    const reads: LifecycleMeasurementResultsRequest[] = [];
-    const measurements = new PostgresLifecycleMeasurementStore(sql);
-    const handler = createLifecycleMeasurementCollectionHandler({
-      connections,
-      plans: {
-        getPlanRevision: (application, key, revision) =>
-          loadPlanRevisionWithSql(sql, application, key, revision),
-      },
-      measurementResults: () => ({
-        read: async (input) => {
-          reads.push(input.request);
-          // The provider's answer: the period and experiment it was asked
-          // about, echoed, and the aggregate. A reader cannot hand back a
-          // payload the envelope schema does not admit, so this is also the
-          // record the admission retains as the export.
-          return {
-            payload: {
-              experiment: input.request.experiment,
-              periodStart: input.request.exposureWindowStart,
-              periodEnd: input.request.exposureWindowEnd,
-              conversionWindowEnd: input.request.conversionWindowEnd,
-              aggregate,
-            },
-            aggregate,
-          };
-        },
-      }),
-      ingest: (input) =>
-        ingestLifecycleMeasurementResult(
-          { measurements, evidence },
-          {
-            applicationId: input.applicationId,
-            companyId: input.companyId,
-            request: {
-              idempotencyKey: input.idempotencyKey,
-              snapshot: input.snapshot,
-              traceId: input.traceId,
-              causationId: input.causationId,
-              correlationId: input.correlationId,
-            },
-            actor: input.actor,
-            sourceRecords: input.sourceRecords,
-          },
-        ),
+      computedAt: window?.conversionWindowEnd ?? observedAt,
     });
-
-    const run: Run = {
-      id: randomUUID(),
-      type: "run",
-      schemaVersion: "1.0.0",
-      companyId,
+    const reads: LifecycleMeasurementResultsRequest[] = [];
+    const handler = measurementCollector({ aggregate, reads });
+    const run = await seedMeasurementRun({
       applicationId,
-      createdAt: new Date().toISOString(),
-      createdBy: { kind: "human", id: operator.id },
-      traceId: randomUUID(),
-      causationId: null,
-      correlationId: null,
-      provenance: [],
-      role: "lifecycle-measurement-collector",
-      capability: lifecycleMeasurementCollectionCapability,
-      status: "running",
-      input: {
-        connectionId,
-        planKey,
-        planRevision: plan.revision,
-        lookIndex: 1,
-      },
-      parentRunId: null,
-      startedAt: new Date().toISOString(),
-      completedAt: null,
-      output: null,
-      error: null,
-    };
-    // The run the capability works on behalf of: the evidence it mints carries
-    // the run as its causation, and the event log references it.
-    await sql`
-      INSERT INTO agent_runs (
-        id, company_id, application_id, role, capability, status, input,
-        idempotency_key, trace_id, requested_by_kind, requested_by_id, started_at
-      ) VALUES (
-        ${run.id}, ${companyId}, ${applicationId}, ${run.role},
-        ${run.capability}, 'running', ${sql.json(run.input)},
-        ${`lifecycle-measurement-${run.id}`}, ${run.traceId}, 'human',
-        ${operator.id}, now()
-      )
-    `;
-    const progress: Record<string, unknown>[] = [];
-    const collect = async () =>
-      handler({
-        run,
-        progress: async (payload) =>
-          void progress.push(payload as Record<string, unknown>),
-        isCancellationRequested: async () => false,
-      });
-
-    const output = await collect();
+      connectionId,
+      plan,
+      lookIndex: 1,
+    });
+    const { value: output, stages } = await collectMeasurement(handler, run);
 
     // The reader was asked for exactly the period the committed plan fixed.
     expect(reads).toEqual([
@@ -3734,7 +3885,7 @@ if (!databaseUrl) {
       admissible: true,
       issueCodes: [],
     });
-    expect(progress.map((event) => event.stage)).toEqual([
+    expect(stages).toEqual([
       "provider_collection_started",
       "measurement_result_admitted",
     ]);
@@ -3816,13 +3967,12 @@ if (!databaseUrl) {
     // Reading the same look again submits the same payload under the same
     // request key, so it answers the committed verdict rather than admitting a
     // second result.
-    expect(await collect()).toMatchObject({
+    const replay = await collectMeasurement(handler, run);
+    expect(replay.value).toMatchObject({
       decision: "candidate_win",
       admissible: true,
     });
-    expect(progress.map((event) => event.stage)).toEqual([
-      "provider_collection_started",
-      "measurement_result_admitted",
+    expect(replay.stages).toEqual([
       "provider_collection_started",
       "measurement_result_replayed",
     ]);
@@ -3837,5 +3987,82 @@ if (!databaseUrl) {
         content_sha256: row.content_sha256,
       })),
     );
+  });
+
+  it("replays a second run that reads the identical provider snapshot", async () => {
+    // The provider snapshot identity is the natural key of a result, so a
+    // second run reading the same answer has to answer with the committed
+    // verdict. That only holds if the citations the snapshot names are a
+    // function of the provider's answer: a record identified by the run that
+    // read it would change the snapshot's own digest, and an identical provider
+    // answer would be refused as a contradiction.
+    const applicationId = applications.main;
+    const planKey = "two-run-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const window = lifecycleMeasurementLookWindow(plan, 1);
+    expect(window).not.toBeNull();
+    const providerSnapshotId = randomBytes(32).toString("hex");
+    const observedAt = new Date().toISOString();
+    const aggregate = providerAggregate({
+      providerSnapshotId,
+      observedAt,
+      computedAt: window?.conversionWindowEnd ?? observedAt,
+    });
+    const handler = measurementCollector({ aggregate });
+
+    const first = await collectMeasurement(
+      handler,
+      await seedMeasurementRun({
+        applicationId,
+        connectionId,
+        plan,
+        lookIndex: 1,
+      }),
+    );
+    expect(first.value).toMatchObject({
+      decision: "candidate_win",
+      admissible: true,
+      issueCodes: [],
+    });
+    expect(first.stages).toEqual([
+      "provider_collection_started",
+      "measurement_result_admitted",
+    ]);
+
+    // A different run, so a different request key and different run metadata —
+    // the same look, the same provider answer.
+    const second = await collectMeasurement(
+      handler,
+      await seedMeasurementRun({
+        applicationId,
+        connectionId,
+        plan,
+        lookIndex: 1,
+      }),
+    );
+    expect(second.value).toMatchObject({
+      decision: "candidate_win",
+      admissible: true,
+      issueCodes: [],
+    });
+    expect(second.stages).toEqual([
+      "provider_collection_started",
+      "measurement_result_replayed",
+    ]);
+    expect(await snapshotRows(applicationId, planKey)).toEqual([
+      {
+        decision: "candidate_win",
+        plan_revision: plan.revision,
+        provider_snapshot_id: providerSnapshotId,
+      },
+    ]);
+    // The second run cited the same records rather than appending its own: the
+    // export under the provider's snapshot identity, the attestation under its
+    // own content digest.
+    expect(await citedEvidence(applicationId, planKey)).toHaveLength(2);
   });
 }

@@ -1074,9 +1074,9 @@ export const LifecycleMeasurementSnapshotSchema = z
      * numbers, bounds, and provider metadata below, digested without the
      * citations that vouch for them. It is graded, not trusted — it has to be
      * the digest of the readout the snapshot itself carries, and a cited
-     * provider-authored `LifecycleMeasurementReadoutAttestation` record has to
-     * bind this digest to the connection's provider, connection, adapter
-     * revision, and export digest whose own digest that provider attests.
+     * `LifecycleMeasurementReadoutAttestation` record has to bind this digest
+     * to the connection's provider, connection, adapter revision, and export
+     * digest, and to derive from the export record the provider observed.
      * Without this a caller could cite a genuine provider observation and
      * submit numbers that observation never contained, which the payload digest
      * alone cannot detect: a payload digest says which export was read, not
@@ -1305,22 +1305,24 @@ export const LIFECYCLE_MEASUREMENT_READOUT_ATTESTATION_KIND =
   "lifecycle.measurement.readout_attestation";
 
 /**
- * What a provider observation attests about one normalized readout: not that
- * some export existed, but which provider, connection, adapter revision, export
- * digest, and normalized-readout digest were observed together. The evaluator
+ * What Lantern's reader records about one normalized readout: not that some
+ * export existed, but which provider, connection, adapter revision, export
+ * digest, and normalized-readout digest it observed together. The evaluator
  * requires one cited record carrying exactly this content, authored by a
- * service or an agent rather than an operator, and the provider has to attest
- * that record's own digest — so the aggregate's numbers rest on a record the
- * provider vouched for rather than on the caller's declaration about its own
- * result. It binds the connection and adapter revision as values rather than
- * relying on the surrounding snapshot fields agreeing by luck.
+ * service or an agent rather than an operator, and that record has to derive
+ * from the export record the provider observed. The record is not itself a
+ * provider observation and cannot claim to be one: the reader computed the
+ * readout digest it names, so a provenance edge attributing this content to the
+ * provider is refused. What the provider vouched for is the export, and the
+ * chain runs through it. It binds the connection and adapter revision as values
+ * rather than relying on the surrounding snapshot fields agreeing by luck.
  *
  * The residual is stated rather than implied: the domain enforces that a
- * readout is attested by a record whose own digest a provider observation
- * vouches for, not that the numbers were re-derived from the export by a second
- * Lantern process. The pinned reader in `@lantern/adapters` is what produces
- * this content in the worker, and a reconciliation that recomputes the readout
- * independently of that reader remains out of scope.
+ * readout is attested by a record derived from a provider-attested export, not
+ * that the numbers were re-derived from the export by a second Lantern process.
+ * The pinned reader in `@lantern/adapters` is what produces this content in the
+ * worker, and a reconciliation that recomputes the readout independently of
+ * that reader remains out of scope.
  */
 export const LifecycleMeasurementReadoutAttestationSchema = z
   .object({
