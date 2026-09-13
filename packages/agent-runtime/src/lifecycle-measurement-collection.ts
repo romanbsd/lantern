@@ -1,6 +1,7 @@
 import {
   HttpLifecycleMeasurementResultsClient,
   parseLifecycleMeasurementResultsCredential,
+  assertLifecycleMeasurementAnswerMatchesRequest,
   LifecycleMeasurementResultsCredentialError,
   LifecycleMeasurementResultsError,
   type LifecycleMeasurementResultsPort,
@@ -236,12 +237,18 @@ export function createLifecycleMeasurementCollectionHandler(
       connection.provider,
     );
     // The provider's answer as it is retained: the reference it echoed is
-    // projected to the digest of the identity the read was made for, so no
-    // recipient-shaped provider string reaches evidence, and the aggregate is
-    // the one the envelope carries rather than a second value read from
-    // somewhere else.
+    // projected to a digest, so no recipient-shaped provider string reaches
+    // evidence, and the aggregate is the one the envelope carries rather than a
+    // second value read from somewhere else. The digest is taken from the
+    // answer's own statement of the experiment, not from the one this call
+    // asked for, so a record cannot be written that names the requested
+    // experiment while carrying another one's numbers: the answer has already
+    // been held to the request, and what is retained is what it said.
+    const answeredExperimentSha256 = lifecycleMeasurementExperimentSha256(
+      read.payload.experiment,
+    );
     const retainedExport = LifecycleMeasurementProviderExportSchema.parse({
-      experimentSha256,
+      experimentSha256: answeredExperimentSha256,
       configuration: read.payload.configuration,
       periodStart: read.payload.periodStart,
       periodEnd: read.payload.periodEnd,
@@ -599,26 +606,37 @@ async function readAggregate(
     }
     throw error;
   }
+  let payload: LifecycleMeasurementProviderResultEnvelope;
   try {
     // A reader that is not this one is not trusted with what becomes the
-    // retained export: the envelope is re-graded here, and the aggregate is
-    // taken from it rather than from a second field a reader could disagree
-    // with itself about.
-    return {
-      kind: "read",
-      payload: LifecycleMeasurementProviderResultEnvelopeSchema.parse(
-        read.payload,
-      ),
-    };
+    // retained export: the envelope is re-graded here, the aggregate is taken
+    // from it rather than from a second field a reader could disagree with
+    // itself about, and the answer is held to the read it answers rather than
+    // only to its own shape. The port is a seam a caller supplies, so a reader
+    // that skipped the comparison could otherwise hand back an answer about
+    // another measurement and have this handler file it under the plan's
+    // identity; the same comparison the pinned reader makes is made here, from
+    // the one implementation, so neither is the only thing standing behind it.
+    payload = LifecycleMeasurementProviderResultEnvelopeSchema.parse(
+      read.payload,
+    );
+    assertLifecycleMeasurementAnswerMatchesRequest(request, payload);
   } catch (error) {
-    // A reader that handed back something other than a normalized aggregate
-    // will not hand back a better one on a second attempt, so the run stops
-    // here instead of re-asking the provider for the same wrong shape.
+    // A reader that handed back something other than a normalized aggregate, or
+    // an answer about another measurement, will not hand back a better one on a
+    // second attempt, so the run stops here instead of re-asking the provider
+    // for the same wrong answer. The refusal's own account of what disagreed is
+    // kept: which field moved is what tells a reader's mistake from a
+    // provider's.
+    if (error instanceof LifecycleMeasurementResultsError) {
+      throw new NonRetryableAgentError(error.message, { cause: error });
+    }
     throw new NonRetryableAgentError(
       "Lifecycle measurement provider response is not a normalized aggregate",
       { cause: error },
     );
   }
+  return { kind: "read", payload };
 }
 
 /**

@@ -18,6 +18,7 @@ import {
   lifecycleMeasurementCollectionCapability,
   lifecycleMeasurementScope,
   type LifecycleMeasurementProviderAggregate,
+  type LifecycleMeasurementProviderConfiguration,
   type LifecycleMeasurementSnapshot,
 } from "@lantern/contracts";
 import type { Evidence, Run } from "@lantern/company-model";
@@ -1451,6 +1452,13 @@ if (!databaseUrl) {
   function measurementCollector(input: {
     aggregate: LifecycleMeasurementProviderAggregate;
     reads?: LifecycleMeasurementResultsRequest[];
+    // A reader that answers something other than what it was asked, which is
+    // what the port boundary is for: the override moves one field of the answer
+    // while the read stays the read the run made.
+    answer?: {
+      experiment?: string;
+      configuration?: Partial<LifecycleMeasurementProviderConfiguration>;
+    };
   }) {
     const measurements = new PostgresLifecycleMeasurementStore(sql);
     return createLifecycleMeasurementCollectionHandler({
@@ -1468,7 +1476,7 @@ if (!databaseUrl) {
           // could hold to the plan.
           return {
             payload: {
-              experiment: port.request.experiment,
+              experiment: input.answer?.experiment ?? port.request.experiment,
               configuration: {
                 planKey: port.request.planKey,
                 planRevision: port.request.planRevision,
@@ -1477,6 +1485,7 @@ if (!databaseUrl) {
                 eligiblePopulationSha256: port.request.eligiblePopulationSha256,
                 assignedUnit: port.request.assignedUnit,
                 assignmentMethod: port.request.assignmentMethod,
+                ...input.answer?.configuration,
               },
               periodStart: port.request.exposureWindowStart,
               periodEnd: port.request.exposureWindowEnd,
@@ -5132,5 +5141,47 @@ if (!databaseUrl) {
       { plan_key: firstKey, provider: providerFor(firstKey) },
       { plan_key: secondKey, provider: providerFor(secondKey) },
     ]);
+  });
+
+  it("refuses a port answer about another measurement rather than filing it", async () => {
+    // The port is a seam the caller supplies, and the answer is what becomes
+    // the retained export the readout cites. An answer computed for another
+    // metric is not a measurement of this plan however well its counts fit, so
+    // the run stops at the answer instead of admitting a verdict under a plan
+    // identity nothing observed — the readout would otherwise cite a
+    // measurement it never made.
+    const applicationId = applications.main;
+    const planKey = "port-answer-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const window = lifecycleMeasurementLookWindow(plan, 1);
+    expect(window).not.toBeNull();
+    const observedAt = new Date().toISOString();
+    const handler = measurementCollector({
+      aggregate: providerAggregate({
+        providerSnapshotId: randomBytes(32).toString("hex"),
+        observedAt,
+        computedAt: window?.conversionWindowEnd ?? observedAt,
+      }),
+      answer: { configuration: { primaryMetricKey: "purchase_rate" } },
+    });
+
+    await expect(
+      collectMeasurement(
+        handler,
+        await seedMeasurementRun({
+          applicationId,
+          connectionId,
+          plan,
+          lookIndex: 1,
+        }),
+      ),
+    ).rejects.toThrow(/primaryMetricKey/);
+    // Nothing was filed against the revision: a refused answer leaves no
+    // snapshot for a later look to be graded against.
+    expect(await snapshotRows(applicationId, planKey)).toHaveLength(0);
   });
 }

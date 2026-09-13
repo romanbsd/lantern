@@ -165,10 +165,13 @@ const aggregate: LifecycleMeasurementProviderAggregate = {
  */
 function envelopeFor(
   request: LifecycleMeasurementResultsRequest,
-  configuration: Partial<LifecycleMeasurementProviderConfiguration> = {},
+  answer: {
+    experiment?: string;
+    configuration?: Partial<LifecycleMeasurementProviderConfiguration>;
+  } = {},
 ): LifecycleMeasurementProviderResultEnvelope {
   return {
-    experiment: request.experiment,
+    experiment: answer.experiment ?? request.experiment,
     configuration: {
       planKey: request.planKey,
       planRevision: request.planRevision,
@@ -177,7 +180,7 @@ function envelopeFor(
       eligiblePopulationSha256: request.eligiblePopulationSha256,
       assignedUnit: request.assignedUnit,
       assignmentMethod: request.assignmentMethod,
-      ...configuration,
+      ...(answer.configuration ?? {}),
     },
     periodStart: request.exposureWindowStart,
     periodEnd: request.exposureWindowEnd,
@@ -255,10 +258,14 @@ type Overrides = {
   returnedAggregate?: unknown;
   returnedPayload?: unknown;
   /**
-   * Fields the answer states differently from the request, so a case can see
-   * what the handler does with an answer a pinned reader would have refused.
+   * What the answer states about itself, when it is not what the request asked
+   * for: a case can then see what the handler does with an answer a pinned
+   * reader would have refused.
    */
-  answerConfiguration?: Partial<LifecycleMeasurementProviderConfiguration>;
+  answer?: {
+    experiment?: string;
+    configuration?: Partial<LifecycleMeasurementProviderConfiguration>;
+  };
   replay?: boolean;
   hangUntilAborted?: boolean;
   /**
@@ -343,10 +350,7 @@ function setup(overrides: Overrides = {}) {
           }
           return {
             payload: (overrides.returnedPayload ?? {
-              ...envelopeFor(
-                input.request,
-                overrides.answerConfiguration ?? {},
-              ),
+              ...envelopeFor(input.request, overrides.answer ?? {}),
               aggregate: overrides.returnedAggregate ?? aggregate,
             }) as LifecycleMeasurementProviderResultEnvelope,
           };
@@ -840,31 +844,42 @@ describe("lifecycle measurement collection capability", () => {
     expect(submitted?.snapshot.sourceSha256).toBe(exportRecord?.contentSha256);
   });
 
-  it("declares the measurement the answer stated, not the one the plan names", async () => {
-    // The reader refuses an answer about another measurement before this
-    // handler sees it, and the handler does not repair one: the readout
-    // declares what the answer stated, so the evaluator comparing the readout
-    // against the plan is a check between two sources rather than the plan
-    // against itself. Taking the identity from the plan here would grade a
-    // provider's numbers under a metric it did not compute them for, and
-    // nothing downstream could tell the two apart.
+  it("refuses an answer about another measurement rather than relabeling it", async () => {
+    // A port is a seam a caller supplies, so the comparison that makes an
+    // answer a statement about the plan's measurement is made here as well as
+    // in the pinned reader. A handler that only graded the shape of what it was
+    // handed would file an answer computed for another metric under the plan's
+    // identity, and the readout it retained would name a measurement nothing
+    // computed the numbers for.
     const harness = setup({
-      answerConfiguration: { primaryMetricKey: "purchase_rate" },
+      answer: { configuration: { primaryMetricKey: "purchase_rate" } },
     });
 
-    await invoke(harness);
+    const error = await refusal(harness);
 
-    const submitted = harness.ingests[0];
-    const [exportRecord] = submitted?.sourceRecords ?? [];
-    expect(exportRecord?.content).toMatchObject({
-      configuration: { primaryMetricKey: "purchase_rate" },
+    expect(isNonRetryableAgentError(error)).toBe(true);
+    // Which field moved is kept: it is what tells a reader's mistake from a
+    // provider's.
+    expect((error as Error).message).toContain("primaryMetricKey");
+    expect((error as Error).message).not.toContain("purchase_rate");
+    expect(harness.ingests).toHaveLength(0);
+  });
+
+  it("refuses an answer about another experiment than the read was made for", async () => {
+    // The experiment is the one field the plan cannot settle on its own: the
+    // connection's identity is caller configuration that can be updated in
+    // place, so the answer is held to the read that asked, and the digest
+    // retained is the answer's own statement of what it measured rather than
+    // the one this run asked for.
+    const harness = setup({
+      answer: { experiment: "experiment/another-holdout" },
     });
-    expect(submitted?.snapshot).toMatchObject({
-      primaryMetricKey: "purchase_rate",
-    });
-    expect(submitted?.snapshot.primaryMetricKey).not.toBe(
-      plan.primaryMetric.metricKey,
-    );
+
+    const error = await refusal(harness);
+
+    expect(isNonRetryableAgentError(error)).toBe(true);
+    expect((error as Error).message).toContain("experiment");
+    expect(harness.ingests).toHaveLength(0);
   });
 
   it("aborts the provider read when the run was cancelled", async () => {

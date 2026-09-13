@@ -1821,6 +1821,33 @@
       }
     },
     {
+      "name": "an export computed for another plan revision than the plan is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "content": {
+                "configuration": {
+                  "planRevisionSha256": "f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.export_unreconciled",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
       "name": "an export computed for another metric than the readout declares is refused",
       "patch": {
         "evaluation": {
