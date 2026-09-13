@@ -2095,6 +2095,78 @@
       }
     },
     {
+      "name": "a stale observation from another source beside a fresh provider observation is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-12T00:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-12T00:00:00.000Z"
+                },
+                {
+                  "source": "amplitude",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-10T00:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.before_window_close"
+        ]
+      }
+    },
+    {
+      "name": "an observation from another source drawn before the result was computed is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-12T00:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-12T00:00:00.000Z"
+                },
+                {
+                  "source": "amplitude",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.before_result"
+        ]
+      }
+    },
+    {
       "name": "a significance level weaker than the plan precommitted is inconclusive",
       "patch": {
         "snapshot": {
