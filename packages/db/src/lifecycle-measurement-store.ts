@@ -171,6 +171,32 @@ export class LifecycleMeasurementPlanPostHocError extends Error {
   override readonly name = "LifecycleMeasurementPlanPostHocError";
 }
 
+/**
+ * A plan recorded against a connection this application does not own
+ * exclusively. The collection worker reads a result only through a connection
+ * scoped to the selected application, so a plan measured through a
+ * portfolio-scoped connection can never be collected: recording it would commit
+ * a prediction that no readout can reach, and neither the plan nor its revision
+ * can be changed afterwards. Refused at the mutation boundary rather than
+ * persisted as an uncollectable precommitment.
+ */
+export class LifecycleMeasurementConnectionOwnershipError extends Error {
+  override readonly name = "LifecycleMeasurementConnectionOwnershipError";
+}
+
+/**
+ * A plan whose measurement contract disagrees with the journey revision it
+ * measures. The revision owns the attribution window its audiences are measured
+ * over and the audience selection it was published under, and a plan is graded
+ * against those values: a plan that states a different window or population is
+ * refused by the evaluator, and since both records are immutable the revision
+ * could never produce a verdict. Refused here rather than persisted as a
+ * prediction nothing can grade.
+ */
+export class LifecycleMeasurementJourneyMismatchError extends Error {
+  override readonly name = "LifecycleMeasurementJourneyMismatchError";
+}
+
 export type LifecycleMeasurementPlanRevision = {
   id: string;
   applicationId: string;
@@ -791,6 +817,26 @@ export async function recordPlanRevisionWithSql(
     return { revision: existingByRevision, replayed: true };
   }
 
+  // A measurement connection is one this application owns exclusively. The
+  // share read admits the whole company's connections, portfolio-scoped ones
+  // included, because other callers legitimately read those; collection is not
+  // one of them — the worker reads a result only through a connection scoped to
+  // the selected application and owned by it — so a plan recorded against a
+  // portfolio-scoped connection is a prediction nothing could ever collect.
+  // Scope and ownership are both asserted here rather than inferred from the
+  // reader's predicate, which lives in another module and grades visibility
+  // rather than collection. Resolved after the replay paths above, so
+  // re-recording a revision whose connection was re-scoped afterwards stays
+  // stable.
+  if (
+    connection.scope !== "application" ||
+    connection.applicationId !== input.applicationId
+  ) {
+    throw new LifecycleMeasurementConnectionOwnershipError(
+      `Lifecycle measurement plan ${declaration.planKey} revision ${String(declaration.revision)} names integration connection ${connection.id}, which is portfolio-scoped or owned by another application, so a result read through it could never be admitted`,
+    );
+  }
+
   // The experiment a plan predicts about is the identity its connection names,
   // and only the recording service reads it: a caller cannot declare an
   // identity it does not own, and cannot declare a digest that is not the one
@@ -896,6 +942,27 @@ export async function recordPlanRevisionWithSql(
   if (omittedGuardrails.length > 0) {
     throw new LifecycleMeasurementMetricNotCataloguedError(
       `Plan does not guard the metric ${omittedGuardrails.join(", ")} journey revision ${String(journeyRevision.revision)} declares`,
+    );
+  }
+  // Two more values the revision owns, and the plan has to adopt rather than
+  // state: the attribution window the revision measures its audiences over, and
+  // the audience selection it was published under. Both are graded against the
+  // plan at admission, so a plan that states either differently is a revision
+  // the evaluator refuses forever — and the plan and its journey revision are
+  // both immutable, so there is no later write that could repair it. Checked
+  // under the journey lock beside the catalogue, so the values the plan is
+  // graded against cannot move between this read and the insert.
+  if (
+    plan.conversionWindowHours !==
+    journeyRevision.journey.measurement.attributionWindowHours
+  ) {
+    throw new LifecycleMeasurementJourneyMismatchError(
+      `Lifecycle measurement plan ${plan.planKey} revision ${String(plan.revision)} converts over ${String(plan.conversionWindowHours)} hours, but journey revision ${String(journeyRevision.revision)} attributes over ${String(journeyRevision.journey.measurement.attributionWindowHours)}`,
+    );
+  }
+  if (plan.eligiblePopulationSha256 !== journeyRevision.selectionPolicySha256) {
+    throw new LifecycleMeasurementJourneyMismatchError(
+      `Lifecycle measurement plan ${plan.planKey} revision ${String(plan.revision)} measures eligible population ${plan.eligiblePopulationSha256}, but journey revision ${String(journeyRevision.revision)} was recorded under audience selection ${journeyRevision.selectionPolicySha256}`,
     );
   }
 

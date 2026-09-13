@@ -14,6 +14,7 @@ import {
   type LifecycleMeasurementEvidenceContent,
   type LifecycleMeasurementIssue,
   type LifecycleMeasurementPlanDraft,
+  type LifecycleMeasurementProviderExport,
   type LifecycleMeasurementSnapshot,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "./canonical-json.js";
@@ -1306,11 +1307,11 @@ export function evaluateLifecycleMeasurement(
   // readout digest it names, so it is not a provider observation and cannot say
   // the provider vouched for a digest the provider never saw: a record whose
   // provenance claims that is refused here. It attests the readout by naming
-  // the record it was normalized out of — a derived edge to the retained export
-  // — and the provider's part of the chain is that export record, which has to
-  // carry a provider observation of its own content digest. Any of those
-  // failing is the same defect: the aggregate is a number no provider record
-  // vouches for, so no verdict can rest on it.
+  // the record it was normalized out of — a derived edge to the export record
+  // whose own digest the provider observed — and that record has to be one the
+  // provider's answer is actually read from, not merely one whose provenance
+  // repeats the digest. Any of those failing is the same defect: the aggregate
+  // is a number no provider record vouches for, so no verdict can rest on it.
   const computedAtMs =
     snapshot.result === null
       ? Number.NaN
@@ -1328,19 +1329,62 @@ export function evaluateLifecycleMeasurement(
     return true;
   };
   const readoutSha256 = lifecycleMeasurementReadoutSha256(snapshot);
-  // The records the provider vouched for: a retained export whose own content
-  // digest a provider observation from the plan connection's provider attests,
-  // at an instant the readout could have been drawn. Naming the export source
-  // is not enough — every record here is written by Lantern, so what makes one
-  // a provider record is that the provider observed it.
+  // Whether a retained export projects into this readout's measured half
+  // exactly: the provider's snapshot identity, instant, status, arm counts, and
+  // result, over the period the plan's windows fix.
+  const reconcilesReadout = (value: LifecycleMeasurementProviderExport) =>
+    value.periodStart === snapshot.exposureWindowStart &&
+    value.periodEnd === snapshot.exposureWindowEnd &&
+    value.conversionWindowEnd === snapshot.conversionWindowEnd &&
+    value.aggregate.providerSnapshotId === snapshot.providerSnapshotId &&
+    value.aggregate.observedAt === snapshot.observedAt &&
+    value.aggregate.status === snapshot.status &&
+    canonicalSha256(value.aggregate.arms) === canonicalSha256(snapshot.arms) &&
+    canonicalSha256(value.aggregate.result) ===
+      canonicalSha256(snapshot.result);
+  // The cited records that can be the export this readout was read from. Three
+  // properties have to hold of one record: its own content digest is the
+  // declared source digest, so the bytes are retained rather than merely named
+  // in some record's provenance; its payload projects into this readout
+  // exactly, so the aggregate can be recomputed from the record that carries
+  // it; and a provider observation from the plan connection's provider attests
+  // that record's own content digest. Naming the export source is not enough —
+  // every record here is written by Lantern, so what makes one a provider
+  // record is that the provider observed it.
+  //
+  // All three have to hold of the same record. Graded apart, a record could
+  // declare the cited digest in its provenance while the retained bytes sit in
+  // a different record, and an attestation naming the first would resolve to a
+  // chain no single record supports: the verdict would rest on numbers no
+  // provider-attested record states. The attestation therefore has to name one
+  // of these records, and the reconciliation below reads the same set.
+  const readoutExports = citedSources.flatMap((source) => {
+    if (source.source !== LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE) {
+      return [];
+    }
+    if (source.contentSha256 !== snapshot.sourceSha256) return [];
+    // A record that declares the cited digest without carrying a payload
+    // attests nothing: it cannot be the record the aggregate is read from, and
+    // a digest has no canonical form to compare.
+    if (source.content === null || source.content === undefined) return [];
+    if (canonicalSha256(source.content) !== source.contentSha256) return [];
+    const parsed = LifecycleMeasurementProviderExportSchema.safeParse(
+      source.content,
+    );
+    if (!parsed.success) return [];
+    if (!reconcilesReadout(parsed.data)) return [];
+    return [
+      {
+        id: source.id,
+        value: parsed.data,
+        providerAttested: attestingProviderObservations(source).length > 0,
+      },
+    ];
+  });
   const providerAttestedExports = new Set(
-    citedSources
-      .filter(
-        (source) =>
-          source.source === LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE &&
-          attestingProviderObservations(source).length > 0,
-      )
-      .map((source) => source.id),
+    readoutExports
+      .filter((entry) => entry.providerAttested)
+      .map((entry) => entry.id),
   );
   const readoutAttested = citedSources.some((source) => {
     if (source.authorKind === "human") return false;
@@ -1384,38 +1428,10 @@ export function evaluateLifecycleMeasurement(
   // status, arm counts, and result — and the period it records has to be the
   // period the plan's windows fix. Otherwise the aggregate is a number no
   // retained provider record states, and nothing could recompute the verdict
-  // from durable state.
-  const retainedExport = citedSources
-    .filter(
-      (source) =>
-        source.source === LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE &&
-        source.contentSha256 === snapshot.sourceSha256 &&
-        // A record that declares the cited digest without carrying a payload
-        // attests nothing: it cannot be the record the aggregate is read from,
-        // and a digest has no canonical form to compare.
-        source.content !== null &&
-        source.content !== undefined &&
-        canonicalSha256(source.content) === source.contentSha256,
-    )
-    .flatMap((source) => {
-      const parsed = LifecycleMeasurementProviderExportSchema.safeParse(
-        source.content,
-      );
-      return parsed.success ? [parsed.data] : [];
-    })
-    .find(
-      (value) =>
-        value.periodStart === snapshot.exposureWindowStart &&
-        value.periodEnd === snapshot.exposureWindowEnd &&
-        value.conversionWindowEnd === snapshot.conversionWindowEnd &&
-        value.aggregate.providerSnapshotId === snapshot.providerSnapshotId &&
-        value.aggregate.observedAt === snapshot.observedAt &&
-        value.aggregate.status === snapshot.status &&
-        canonicalSha256(value.aggregate.arms) ===
-          canonicalSha256(snapshot.arms) &&
-        canonicalSha256(value.aggregate.result) ===
-          canonicalSha256(snapshot.result),
-    );
+  // from durable state. Whether the provider observed the record is graded as
+  // part of the attestation above, so a record that carries the right bytes and
+  // no provider observation is refused there rather than reaching a verdict.
+  const retainedExport = readoutExports[0]?.value ?? null;
   if (!retainedExport) {
     issues.push(
       issue(

@@ -1734,7 +1734,8 @@
         "allowedUses": [],
         "issueCodes": [
           "experiment.inconclusive_at_stop_rule",
-          "provider.export_unreconciled"
+          "provider.export_unreconciled",
+          "provider.result_unreconciled"
         ]
       }
     },
@@ -2787,6 +2788,65 @@
                   "sourceRecordId": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
                   "contentSha256": "ATTESTATION_SHA256",
                   "observedAt": "2026-09-11T18:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "an attestation derived from a record that only repeats the digest is refused",
+      "patch": {
+        "snapshot": {
+          "sourceEvidenceIds": [
+            "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+            "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+            "9d5e3b71-4c62-4a0d-8f11-2b7c9e6a4d50"
+          ]
+        },
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "9d5e3b71-4c62-4a0d-8f11-2b7c9e6a4d50",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-12T00:00:00.000Z",
+              "authorKind": "service",
+              "contentSha256": "ATTESTATION_SHA256",
+              "content": {
+                "experimentSha256": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                "aggregate": {
+                  "result": {
+                    "effect": {
+                      "absoluteEffect": 0.02
+                    }
+                  }
+                }
+              },
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "EXPORT_SHA256",
+                  "observedAt": "2026-09-12T00:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "derivedProvenance": [
+                {
+                  "sourceRecordId": "9d5e3b71-4c62-4a0d-8f11-2b7c9e6a4d50",
+                  "contentSha256": "EXPORT_SHA256",
+                  "observedAt": "2026-09-12T00:00:00.000Z"
                 }
               ]
             }

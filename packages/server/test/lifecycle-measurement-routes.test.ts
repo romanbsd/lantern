@@ -9,6 +9,8 @@ import { lifecycleMeasurementReadoutSha256 } from "@lantern/core";
 import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
+  LifecycleMeasurementConnectionOwnershipError,
+  LifecycleMeasurementJourneyMismatchError,
   LifecycleMeasurementPlanNotFoundError,
   LifecycleMeasurementSnapshotConflictError,
 } from "@lantern/db";
@@ -370,6 +372,30 @@ describe("lifecycle measurement routes", () => {
       .send(body());
 
     expect(response.status).toBe(409);
+  });
+
+  it("surfaces an uncollectable plan as a 409 conflict rather than a 500", async () => {
+    // A plan the recording service refuses for the state of the world it names
+    // — a connection the application does not own, or a window or population the
+    // journey revision does not declare — is a caller-visible conflict. An
+    // unmapped error would answer 500 and hide a refusal the caller could act
+    // on, so the mapping is asserted for each one.
+    const uncollectable = [
+      new LifecycleMeasurementConnectionOwnershipError("portfolio-scoped"),
+      new LifecycleMeasurementJourneyMismatchError("window"),
+      new LifecycleMeasurementJourneyMismatchError("population"),
+    ];
+    for (const error of uncollectable) {
+      const app = measurementApp({
+        recordLifecycleMeasurementPlan: vi.fn(async () => {
+          throw error;
+        }),
+      });
+      const response = await request(app)
+        .post(`/applications/${applicationId}/lifecycle/measurements/plans`)
+        .send(planBody());
+      expect(response.status).toBe(409);
+    }
   });
 });
 

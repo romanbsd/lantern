@@ -59,7 +59,9 @@ import {
   SupportEventEndpointStateError,
   LifecycleDeliveryRevisionConflictError,
   LifecycleDeliveryObservationConflictError,
+  LifecycleMeasurementConnectionOwnershipError,
   LifecycleMeasurementExperimentMismatchError,
+  LifecycleMeasurementJourneyMismatchError,
   LifecycleMeasurementJourneyNotFoundError,
   LifecycleMeasurementJourneySupersededError,
   LifecycleMeasurementMetricNotCataloguedError,
@@ -222,6 +224,8 @@ export function classifyHttpError(
     error instanceof LifecycleMeasurementPlanPostHocError ||
     error instanceof LifecycleMeasurementExperimentMismatchError ||
     error instanceof LifecycleMeasurementJourneySupersededError ||
+    error instanceof LifecycleMeasurementJourneyMismatchError ||
+    error instanceof LifecycleMeasurementConnectionOwnershipError ||
     error instanceof LifecycleMeasurementMetricNotCataloguedError ||
     error instanceof LifecycleMeasurementSnapshotConflictError ||
     error instanceof LifecycleMeasurementRequestConflictError
