@@ -3777,6 +3777,51 @@ if (!databaseUrl) {
     expect(replay.replayed).toBe(true);
   });
 
+  it("replays a recorded revision whose connection is no longer visible", async () => {
+    const applicationId = applications.main;
+    const planKey = "replay-without-connection";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const declaredAhead = new Date(Date.now() + 24 * HOUR_MS).toISOString();
+    const plan = planDraft(connectionId, {
+      planKey,
+      firstExposureWindowStart: declaredAhead,
+    });
+    const first = await commands.recordLifecycleMeasurementPlan(
+      applicationId,
+      { idempotencyKey: `plan-${randomUUID()}`, plan },
+      operator.id,
+    );
+    expect(first.replayed).toBe(false);
+
+    // The connection moves to the other application in the company, so this one
+    // can no longer see it. Nothing about a recorded revision is resolved from
+    // the connection at read time, so a fresh key carrying the same declaration
+    // still answers with the revision that was recorded: a replay that needed a
+    // connection the recorded prediction does not depend on would make the one
+    // immutable path in this store depend on current state.
+    await sql`
+      UPDATE integration_connections
+         SET application_id = ${applications.other}
+       WHERE application_id = ${applicationId} AND id = ${connectionId}
+    `;
+
+    const replay = await commands.recordLifecycleMeasurementPlan(
+      applicationId,
+      { idempotencyKey: `plan-${randomUUID()}`, plan },
+      operator.id,
+    );
+    expect(replay.replayed).toBe(true);
+    expect(replay.plan.revision).toBe(first.plan.revision);
+    expect(replay.plan.createdAt).toBe(first.plan.createdAt);
+    // The replay answered: it did not record a second revision under the key.
+    const [recorded] = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    expect(recorded?.count).toBe("1");
+  });
+
   it("refuses a fresh result when a prior look was written under an unreadable schema version", async () => {
     const applicationId = applications.main;
     const planKey = "stale-prior-look";
@@ -4491,6 +4536,8 @@ if (!databaseUrl) {
         operator.id,
       ),
     ).rejects.toThrow(/declares plan revision .* rather than/);
+    // Refused the replay without writing: the admitted row is still the only one.
+    expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
   });
 
   it("refuses a citation whose verdict names another evaluator than the record does", async () => {
@@ -4529,6 +4576,8 @@ if (!databaseUrl) {
         operator.id,
       ),
     ).rejects.toThrow(/was evaluated by .* while the record names evaluator/);
+    // Refused the replay without writing: the admitted row is still the only one.
+    expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
   });
 
   it("collects one provider readout through the worker capability into an admissible verdict", async () => {
@@ -4701,18 +4750,15 @@ if (!databaseUrl) {
       lookIndex: 1,
     });
     let requested: URL | null = null;
+    const runs = new PostgresRunStore(sql);
     // The provider answers slowly, and the cancellation lands while it is still
-    // answering: the run is already cancelled, through the same store the
-    // runtime's own cancellation predicate reads, by the time the read's abort
-    // reaches the adapter.
+    // answering: the run is already cancelled, through the same method an
+    // operator's cancellation calls and the same store the runtime's own
+    // cancellation predicate reads, by the time the read's abort reaches the
+    // adapter.
     const fetchImplementation: typeof fetch = async (input, init) => {
       requested = input instanceof URL ? input : new URL(String(input));
-      await sql`
-        UPDATE agent_runs
-           SET status = 'cancelled', cancel_requested_at = now(),
-               completed_at = now()
-         WHERE id = ${run.id}
-      `;
+      await runs.requestCancellation(run.id, operator.id);
       return await new Promise<Response>((_resolve, reject) => {
         const signal = init?.signal ?? null;
         const abort = (): void => {
@@ -4759,10 +4805,7 @@ if (!databaseUrl) {
         ),
     });
     const transport = new CapturingTransport();
-    const runtime = new AgentWorkerRuntime(
-      new PostgresRunStore(sql),
-      transport,
-    );
+    const runtime = new AgentWorkerRuntime(runs, transport);
     runtime.register(lifecycleMeasurementCollectionCapability, handler);
     await runtime.start();
 
@@ -4776,13 +4819,18 @@ if (!databaseUrl) {
     const [stored] = await sql<
       {
         status: string;
+        cancelled_by: string | null;
         output: Record<string, unknown> | null;
         error: unknown;
       }[]
     >`
-      SELECT status, output, error FROM agent_runs WHERE id = ${run.id}
+      SELECT status, cancelled_by, output, error
+        FROM agent_runs WHERE id = ${run.id}
     `;
     expect(stored?.status).toBe("cancelled");
+    // The cancellation is the one the store's own method writes, attribution
+    // included, rather than a status a test set behind its back.
+    expect(stored?.cancelled_by).toBe(operator.id);
     expect(stored?.error).toBeNull();
     expect(stored?.output).toMatchObject({
       cancelled: true,

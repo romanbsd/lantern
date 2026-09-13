@@ -861,11 +861,12 @@ export async function recordPlanRevisionWithSql(
   const declaration = LifecycleMeasurementPlanDeclarationSchema.parse(
     input.plan,
   );
+  // Both replays are resolved before anything the payload asserts about current
+  // state: the request ledger below, and the revision the natural key names.
   // A request key is bound to the payload the caller submitted, which is the
   // declaration: the experiment the revision pins is not something a caller
-  // states, so it cannot be part of the content a key identifies. That binding
-  // is resolved before anything the payload asserts about current state, so a
-  // key that is already spent answers with what it admitted even if the
+  // states, so it cannot be part of the content a key identifies. A key that is
+  // already spent therefore answers with what it admitted even if the
   // connection it named has since been disabled or removed.
   const declarationSha256 = canonicalSha256(declaration);
   await lockLifecycleMeasurementPlan(
@@ -893,18 +894,15 @@ export async function recordPlanRevisionWithSql(
     if (target) return { revision: target, replayed: true };
   }
 
-  // A plan is only meaningful against a connection this application can see.
-  const connection = await readConnectionForShareWithSql(
-    sql,
-    input.applicationId,
-    declaration.connectionId,
-  );
-  if (!connection) {
-    throw new IntegrationConnectionNotFoundError(
-      `Integration connection ${declaration.connectionId} was not found for application ${input.applicationId}`,
-    );
-  }
-
+  // A key that is spent on this declaration is not the only replay. The natural
+  // key is resolved here, before anything the payload asserts about current
+  // state, for the same reason the ledger is: a recorded revision is immutable
+  // and nothing about it is resolved from the connection at read time, so a
+  // fresh key carrying the same declaration answers with what was recorded even
+  // if the connection it named has since been removed or re-scoped. The
+  // comparison is over the declarations, because the experiment the stored
+  // revision pins is derived rather than declared: a revision recorded before
+  // the connection's identity changed is still the same prediction.
   const existingByRevision = await loadPlanRevisionWithSql(
     sql,
     input.applicationId,
@@ -912,12 +910,6 @@ export async function recordPlanRevisionWithSql(
     declaration.revision,
   );
   if (existingByRevision) {
-    // The request key is unspent here, so what conflicts is the natural key:
-    // the revision is immutable and a fresh key cannot carry new content for
-    // it. Reported as the plan conflict it is, not as request-key reuse. The
-    // comparison is over the declarations, because the experiment the stored
-    // revision pins is derived rather than declared: a revision recorded
-    // before the connection's identity changed is still the same prediction.
     if (planDeclarationSha256(existingByRevision.plan) !== declarationSha256) {
       throw new LifecycleMeasurementPlanConflictError(
         `Lifecycle measurement plan ${declaration.planKey} revision ${String(declaration.revision)} is already recorded with different content`,
@@ -930,6 +922,18 @@ export async function recordPlanRevisionWithSql(
       requestSha256: declarationSha256,
     });
     return { revision: existingByRevision, replayed: true };
+  }
+
+  // A plan is only meaningful against a connection this application can see.
+  const connection = await readConnectionForShareWithSql(
+    sql,
+    input.applicationId,
+    declaration.connectionId,
+  );
+  if (!connection) {
+    throw new IntegrationConnectionNotFoundError(
+      `Integration connection ${declaration.connectionId} was not found for application ${input.applicationId}`,
+    );
   }
 
   // A measurement connection is one this application owns exclusively. The
