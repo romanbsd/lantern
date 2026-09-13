@@ -1287,6 +1287,21 @@ export function evaluateLifecycleMeasurement(
   const citedAsProvider = citedSources.filter(
     (source) => attestingProviderObservations(source).length > 0,
   );
+  // Whether a record and every observation attesting the answer it declares is
+  // no earlier than the given instant. The quantifier is every matching
+  // observation and not only the connection provider's: a matching observation
+  // is one that claims to have recorded this same answer, so if it was drawn
+  // before the bound then something is citing an export taken before the period
+  // it reports on, whichever system recorded it. An observation with no usable
+  // timestamp fails the bound rather than passing it.
+  const attestsAnswerAtOrAfter = (
+    source: LifecycleMeasurementSourceState,
+    instantMs: number,
+  ): boolean =>
+    observedAtOrAfter(source.observedAt, instantMs) &&
+    attestingObservations(source).every((entry) =>
+      observedAtOrAfter(entry.observedAt, instantMs),
+    );
   // A citation cannot vouch for a result that did not exist when it was drawn,
   // and a future timestamp cannot be a record of anything. Every instant that
   // vouches for the declared digest — the cited record's own observation and
@@ -1336,16 +1351,12 @@ export function evaluateLifecycleMeasurement(
     Number.isFinite(conversionWindowEndMs) &&
     // An export drawn before the conversion window closed cannot contain the
     // outcome it is cited for, and a fresh record label does not help. Every
-    // vouching record and every provider observation attesting the declared
-    // digest has to postdate the window it reports on, because a single stale
-    // observation alongside a fresh one is still an export that closed early,
-    // and an observation with no usable timestamp proves nothing.
-    !citedAsProvider.every(
-      (source) =>
-        observedAtOrAfter(source.observedAt, conversionWindowEndMs) &&
-        attestingProviderObservations(source).every((entry) =>
-          observedAtOrAfter(entry.observedAt, conversionWindowEndMs),
-        ),
+    // vouching record and every observation attesting the declared digest has to
+    // postdate the window it reports on, because a single stale observation
+    // alongside a fresh one is still an export that closed early, and an
+    // observation with no usable timestamp proves nothing.
+    !citedAsProvider.every((source) =>
+      attestsAnswerAtOrAfter(source, conversionWindowEndMs),
     )
   ) {
     issues.push(
@@ -1359,17 +1370,13 @@ export function evaluateLifecycleMeasurement(
     Number.isFinite(computedAtMs) &&
     // Closing after the window is not enough: an export drawn before the moment
     // it says the result was computed cannot carry that result, so the record
-    // and every provider observation attesting its declared answer have to be
-    // drawn no earlier than the computation they report. A fresh window label
-    // over counts taken six hours before the provider computed them is the same
-    // defect as one taken before the window closed, and a record with no usable
-    // timestamp proves nothing either way.
-    !citedAsProvider.every(
-      (source) =>
-        observedAtOrAfter(source.observedAt, computedAtMs) &&
-        attestingProviderObservations(source).every((entry) =>
-          observedAtOrAfter(entry.observedAt, computedAtMs),
-        ),
+    // and every observation attesting its declared answer have to be drawn no
+    // earlier than the computation they report. A fresh window label over counts
+    // taken six hours before the provider computed them is the same defect as
+    // one taken before the window closed, and a record with no usable timestamp
+    // proves nothing either way.
+    !citedAsProvider.every((source) =>
+      attestsAnswerAtOrAfter(source, computedAtMs),
     )
   ) {
     issues.push(
