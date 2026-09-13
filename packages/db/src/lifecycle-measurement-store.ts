@@ -91,6 +91,26 @@ export class LifecycleMeasurementSnapshotVersionError extends Error {
 }
 
 /**
+ * A persisted plan revision does not hash to the digest stored beside it. The
+ * digest identifies the revision every verdict derived from it was graded
+ * against, so a row that no longer hashes to its own identity is refused rather
+ * than handed back as a prediction nobody made.
+ */
+export class LifecycleMeasurementPlanIntegrityError extends Error {
+  override readonly name = "LifecycleMeasurementPlanIntegrityError";
+}
+
+/**
+ * A persisted snapshot does not hash to the digest stored beside it. The digest
+ * is the identity a repeated write is answered from and the one a citation
+ * resolves to, so a row that no longer hashes to its own identity is refused
+ * rather than answered as a committed verdict.
+ */
+export class LifecycleMeasurementSnapshotIntegrityError extends Error {
+  override readonly name = "LifecycleMeasurementSnapshotIntegrityError";
+}
+
+/**
  * The journey revision a plan measures is not recorded. The journey revision is
  * the catalogue a plan's metric identity is resolved against, so a plan naming
  * a revision nobody wrote cannot be resolved and is refused rather than
@@ -1432,6 +1452,17 @@ function mapPlan(row: PlanRow): LifecycleMeasurementPlanRevision {
       `Lifecycle measurement plan ${row.plan_key} revision ${String(row.revision)} was recorded under schema version ${row.plan_schema_version}, not ${LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION}`,
     );
   }
+  // The digest beside the revision is an identity, not a copy of one: the
+  // evaluator grades a result against the plan revision it recomputes, so the
+  // digest is derived from the document rather than returned from the column,
+  // and a row that no longer hashes to its own identity is refused.
+  const storedPlan = LifecycleMeasurementPlanDraftSchema.parse(row.plan);
+  const planSha256 = lifecycleMeasurementPlanSha256(storedPlan);
+  if (planSha256 !== row.plan_sha256) {
+    throw new LifecycleMeasurementPlanIntegrityError(
+      `Lifecycle measurement plan ${row.plan_key} revision ${String(row.revision)} does not hash to the digest it was stored under`,
+    );
+  }
   return {
     id: row.id,
     applicationId: row.application_id,
@@ -1441,9 +1472,9 @@ function mapPlan(row: PlanRow): LifecycleMeasurementPlanRevision {
     journeyKey: row.journey_key,
     journeyRevision: row.journey_revision,
     eligiblePopulationSha256: row.eligible_population_sha256,
-    plan: LifecycleMeasurementPlanDraftSchema.parse(row.plan),
+    plan: storedPlan,
     requestId: row.request_id,
-    planSha256: row.plan_sha256,
+    planSha256,
     createdBy: row.created_by,
     createdAt: row.created_at.toISOString(),
   };
@@ -1460,6 +1491,17 @@ function mapSnapshot(row: SnapshotRow): LifecycleMeasurementRecord {
       `Lifecycle measurement snapshot ${row.provider_snapshot_id} was recorded under schema version ${row.snapshot_schema_version}, not ${LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION}`,
     );
   }
+  // The same rule as a plan, and the reason the argument is stored at all: a
+  // repeated write is answered from the digest, not from the row, so the digest
+  // is recomputed from the document the row retains and a row that no longer
+  // hashes to its own identity is refused rather than answered as a verdict.
+  const storedSnapshot = LifecycleMeasurementSnapshotSchema.parse(row.snapshot);
+  const snapshotSha256 = canonicalSha256(storedSnapshot);
+  if (snapshotSha256 !== row.snapshot_sha256) {
+    throw new LifecycleMeasurementSnapshotIntegrityError(
+      `Lifecycle measurement snapshot ${row.provider_snapshot_id} does not hash to the digest it was stored under`,
+    );
+  }
   return {
     id: row.id,
     applicationId: row.application_id,
@@ -1472,10 +1514,10 @@ function mapSnapshot(row: SnapshotRow): LifecycleMeasurementRecord {
     provider: row.provider,
     providerSnapshotId: row.provider_snapshot_id,
     sourceSha256: row.source_sha256,
-    snapshotSha256: row.snapshot_sha256,
+    snapshotSha256,
     observedAt: row.observed_at.toISOString(),
     status: row.status,
-    snapshot: LifecycleMeasurementSnapshotSchema.parse(row.snapshot),
+    snapshot: storedSnapshot,
     decision: LifecycleMeasurementDecisionSchema.parse(row.decision_detail),
     evidenceId: row.evidence_id,
     createdAt: row.created_at.toISOString(),
