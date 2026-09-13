@@ -296,6 +296,17 @@ function setup(overrides: Overrides = {}) {
             });
           }
           if (overrides.failure) throw overrides.failure;
+          // The pinned reader refuses a read it was handed an already-aborted
+          // signal rather than asking the provider, so a port that answered
+          // anyway would make a pre-dispatch cancellation look like a read that
+          // produced an aggregate.
+          if (input.signal.aborted) {
+            throw new LifecycleMeasurementResultsError(
+              "Lifecycle measurement read was cancelled before dispatch",
+              "timeout",
+              false,
+            );
+          }
           if (overrides.hangUntilAborted) {
             // A read that is still waiting on the provider when the abort
             // arrives, so the outcome depends on the abort reaching it rather
@@ -797,10 +808,25 @@ describe("lifecycle measurement collection capability", () => {
   it("aborts the provider read when the run was cancelled", async () => {
     const harness = setup();
 
-    await invoke(harness, runFor(1), true);
+    const output = await invoke(harness, runFor(1), true);
 
+    // The read is not made: the reader is handed an already-aborted signal and
+    // refuses it, so the provider is never asked for a period the run no longer
+    // wants.
     expect(harness.signals).toHaveLength(1);
     expect(harness.signals[0]?.aborted).toBe(true);
+    // The cancellation is the run's outcome rather than a failure: no readout
+    // is produced for a read nobody made, and the run reports what happened
+    // instead of raising a provider error the run store would refuse to record
+    // for a run it already holds as cancelled.
+    expect(harness.ingests).toHaveLength(0);
+    expect(output).toMatchObject({
+      cancelled: true,
+      connectionId,
+      planKey,
+      planRevision: plan.revision,
+      lookIndex: 1,
+    });
   });
 
   it("aborts a provider read that is still in flight when the run is cancelled", async () => {
@@ -810,17 +836,25 @@ describe("lifecycle measurement collection capability", () => {
     // The first poll is the one made before the read is dispatched, and it
     // answers "not cancelled": the cancellation only arrives afterwards, while
     // the read is waiting, which is the state the watcher exists to cover.
-    const outcome = harness.handler({
+    const output = await harness.handler({
       run: runFor(1),
       progress: async (event) =>
         void harness.progress.push(event as Record<string, unknown>),
       isCancellationRequested: async () => ++polls > 1,
     });
 
-    await expect(outcome).rejects.toThrow("provider read aborted in flight");
+    // The read the abort ended produced no answer, so the run reports the
+    // cancellation: the same outcome as a run cancelled before its read was
+    // dispatched, rather than a provider failure raised by this handler's own
+    // abort.
+    expect(output).toMatchObject({ cancelled: true, lookIndex: 1 });
     expect(polls).toBeGreaterThan(1);
     expect(harness.signals).toHaveLength(1);
     expect(harness.signals[0]?.aborted).toBe(true);
+    expect(harness.ingests).toHaveLength(0);
+    expect(harness.progress.map((entry) => entry.stage)).toEqual([
+      "provider_collection_started",
+    ]);
   });
 
   it("dispatches the read when the cancellation state cannot be read", async () => {

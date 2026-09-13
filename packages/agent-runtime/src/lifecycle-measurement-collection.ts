@@ -203,6 +203,25 @@ export function createLifecycleMeasurementCollectionHandler(
     const read = await readAggregate(port, request, {
       isCancellationRequested,
     });
+    if (read.kind === "cancelled") {
+      // The run was cancelled while the read was in flight, so nothing was read
+      // and nothing is ingested: no evidence for a readout nobody took, and no
+      // verdict for an experiment nobody measured. Reported as this run's
+      // output rather than as a failure, because the run is already cancelled —
+      // the store refuses to fail it, and the runtime retains the output a
+      // cancelled run produced rather than treating the cancellation as an
+      // execution error.
+      return {
+        cancelled: true,
+        provider: connection.provider,
+        connectionId: connection.id,
+        planKey: planRevision.planKey,
+        planRevision: planRevision.revision,
+        lookIndex: input.lookIndex,
+        periodStart: window.exposureWindowStart,
+        conversionWindowEnd: window.conversionWindowEnd,
+      };
+    }
     const adapterRevision = lifecycleMeasurementAdapterRevision(
       connection.provider,
     );
@@ -483,6 +502,21 @@ async function waitForPoll(
 }
 
 /**
+ * What one provider read answered: the graded envelope it produced, or the
+ * cancellation that stopped it from producing one. A read this handler aborted
+ * because the run was cancelled is not a provider refusal, so it is reported as
+ * the cancellation it is rather than raised as a failure: the run store refuses
+ * to fail a run that is already cancelled, and a verdict about an experiment
+ * nobody measured is not something to record either.
+ */
+type AggregateReadOutcome =
+  | {
+      readonly kind: "read";
+      readonly payload: LifecycleMeasurementProviderResultEnvelope;
+    }
+  | { readonly kind: "cancelled" };
+
+/**
  * A non-retryable provider refusal ends the run: retrying a credential the
  * provider rejected, an experiment it does not have, or a response that is not
  * an aggregate cannot change the answer. Everything else propagates as
@@ -492,7 +526,7 @@ async function readAggregate(
   port: LifecycleMeasurementResultsPort,
   request: LifecycleMeasurementResultsRequest,
   cancellation: { isCancellationRequested: () => Promise<boolean> },
-): Promise<{ payload: LifecycleMeasurementProviderResultEnvelope }> {
+): Promise<AggregateReadOutcome> {
   const controller = new AbortController();
   // Cancellation reaches the read in both of the states it can arrive in: the
   // check here covers a run that was already cancelled when the read was
@@ -540,6 +574,14 @@ async function readAggregate(
   try {
     read = await pending;
   } catch (error) {
+    // A read this call ended for a cancellation is the cancellation, whatever
+    // the adapter's own error says. The signal is the record of who ended the
+    // read — this call is the only thing that aborts it — and the error cannot
+    // be: an adapter reports a cancelled read, a timed-out one, and an
+    // unreadable one through the same type. The run no longer wants an answer,
+    // and the store it would be reported to refuses to fail a run it already
+    // holds as cancelled.
+    if (controller.signal.aborted) return { kind: "cancelled" };
     if (error instanceof LifecycleMeasurementResultsError && !error.retryable) {
       throw new NonRetryableAgentError(error.message, { cause: error });
     }
@@ -551,6 +593,7 @@ async function readAggregate(
     // taken from it rather than from a second field a reader could disagree
     // with itself about.
     return {
+      kind: "read",
       payload: LifecycleMeasurementProviderResultEnvelopeSchema.parse(
         read.payload,
       ),

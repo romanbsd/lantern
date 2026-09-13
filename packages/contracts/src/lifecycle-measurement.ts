@@ -170,6 +170,17 @@ export const LifecycleMeasurementMetricKeySchema = z
  * this pattern: a metric whose words open with one of these names is admitted
  * when the revision that declares it names it, and a handle is refused because
  * no revision declares one.
+ *
+ * This is a filter over the shapes it can recognize, and it is not exhaustive
+ * over the names a caller may choose: a bare person name written as a key —
+ * `alice-smith`, with no subject namespace, no long digit run, and no opaque
+ * token — is shaped exactly like the words a measurement is named with, so no
+ * pattern over the value separates the two and the key is admitted. That
+ * residual is deliberate and stays: what the key should be is not recoverable
+ * from the key. The guarantee for those names is that a key is only ever
+ * declared by an operator through the audited precommit command and reviewed
+ * there as the name of the thing measured; this schema reports nothing about
+ * the difference.
  */
 const LifecycleMeasurementSubjectReferencePattern =
   /^(?:user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player|tel|phone|mobile|msisdn)(?:[-._:][0-9a-z]+)+$/i;
