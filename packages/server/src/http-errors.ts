@@ -62,6 +62,18 @@ import {
   SupportInvestigationMalformedSnapshotError,
   LifecycleDeliveryRevisionConflictError,
   LifecycleDeliveryObservationConflictError,
+  LifecycleMeasurementConnectionOwnershipError,
+  LifecycleMeasurementExperimentMismatchError,
+  LifecycleMeasurementExperimentReferenceError,
+  LifecycleMeasurementJourneyMismatchError,
+  LifecycleMeasurementJourneyNotFoundError,
+  LifecycleMeasurementJourneySupersededError,
+  LifecycleMeasurementMetricNotCataloguedError,
+  LifecycleMeasurementPlanConflictError,
+  LifecycleMeasurementPlanNotFoundError,
+  LifecycleMeasurementPlanPostHocError,
+  LifecycleMeasurementRequestConflictError,
+  LifecycleMeasurementSnapshotConflictError,
 } from "@lantern/db";
 import { SupportProviderError } from "@lantern/adapters";
 import { ZodError } from "zod";
@@ -165,6 +177,8 @@ export function classifyHttpError(
     error instanceof BilledToolCallNotFoundError ||
     error instanceof ReleaseArtifactNotFoundError ||
     error instanceof ReleaseTrainNotFoundError ||
+    error instanceof LifecycleMeasurementPlanNotFoundError ||
+    error instanceof LifecycleMeasurementJourneyNotFoundError ||
     error instanceof SocialExportNotFoundError
   ) {
     return knownError(
@@ -213,7 +227,17 @@ export function classifyHttpError(
     error instanceof SocialConstraintPackNotFoundError ||
     error instanceof EvidenceIdempotencyConflictError ||
     error instanceof LifecycleDeliveryRevisionConflictError ||
-    error instanceof LifecycleDeliveryObservationConflictError
+    error instanceof LifecycleDeliveryObservationConflictError ||
+    error instanceof LifecycleMeasurementPlanConflictError ||
+    error instanceof LifecycleMeasurementPlanPostHocError ||
+    error instanceof LifecycleMeasurementExperimentReferenceError ||
+    error instanceof LifecycleMeasurementExperimentMismatchError ||
+    error instanceof LifecycleMeasurementJourneySupersededError ||
+    error instanceof LifecycleMeasurementJourneyMismatchError ||
+    error instanceof LifecycleMeasurementConnectionOwnershipError ||
+    error instanceof LifecycleMeasurementMetricNotCataloguedError ||
+    error instanceof LifecycleMeasurementSnapshotConflictError ||
+    error instanceof LifecycleMeasurementRequestConflictError
   ) {
     return knownError(
       error,

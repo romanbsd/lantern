@@ -1,0 +1,3174 @@
+{
+  "base": {
+    "plan": {
+      "planKey": "onboarding-holdout",
+      "revision": 1,
+      "connectionId": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
+      "journeyKey": "onboarding-day-1",
+      "journeyRevision": 1,
+      "experimentSha256": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+      "eligiblePopulationSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "assignedUnit": "account",
+      "allocation": {
+        "treatmentPercent": 90,
+        "holdoutPercent": 10
+      },
+      "assignmentMethod": "deterministic_hash",
+      "assignmentConfigurationSha256": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "firstExposureWindowStart": "2026-08-25T00:00:00.000Z",
+      "exposureWindowHours": 336,
+      "conversionWindowHours": 72,
+      "primaryMetric": {
+        "metricKey": "activation_rate",
+        "direction": "increase"
+      },
+      "guardrails": [
+        {
+          "metricKey": "unsubscribe_rate",
+          "direction": "decrease",
+          "maxDegradationPercent": 10
+        }
+      ],
+      "minimumSamplePerArm": 500,
+      "minimumExposureCoveragePercent": 95,
+      "sampleRatioTolerancePercent": 5,
+      "dataLatencyAllowanceHours": 48,
+      "minimumConfidenceLevel": 0.95,
+      "stopRule": {
+        "kind": "fixed_horizon",
+        "horizonHours": 408
+      }
+    },
+    "snapshot": {
+      "provider": "statsig",
+      "adapterRevision": "statsig@2026.09.12",
+      "providerSnapshotId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sourceSha256": "EXPORT_SHA256",
+      "resultSha256": "RESULT_SHA256",
+      "observedAt": "2026-09-12T00:00:00.000Z",
+      "status": "complete",
+      "planKey": "onboarding-holdout",
+      "planRevision": 1,
+      "journeyKey": "onboarding-day-1",
+      "journeyRevision": 1,
+      "assignmentMethod": "deterministic_hash",
+      "exposureWindowStart": "2026-08-25T00:00:00.000Z",
+      "exposureWindowEnd": "2026-09-08T00:00:00.000Z",
+      "conversionWindowEnd": "2026-09-11T00:00:00.000Z",
+      "primaryMetricKey": "activation_rate",
+      "arms": {
+        "treatment": {
+          "assigned": 9000,
+          "exposed": 8640,
+          "conversions": 2074,
+          "metricValue": 0.24
+        },
+        "holdout": {
+          "assigned": 1000,
+          "exposed": 960,
+          "conversions": 211,
+          "metricValue": 0.22
+        }
+      },
+      "result": {
+        "calculationId": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "calculationVersion": "1.4.2",
+        "computedAt": "2026-09-11T12:00:00.000Z",
+        "significance": {
+          "method": "two_proportion_z_test",
+          "confidenceLevel": 0.95,
+          "significant": true,
+          "pValue": 0.008
+        },
+        "effect": {
+          "absoluteEffect": 0.02,
+          "relativeEffectPercent": 9.09,
+          "confidenceInterval": {
+            "lower": 0.005,
+            "upper": 0.035
+          }
+        },
+        "guardrails": [
+          {
+            "metricKey": "unsubscribe_rate",
+            "treatmentValue": 0.0042,
+            "holdoutValue": 0.0042
+          }
+        ],
+        "stopRuleSatisfied": true
+      },
+      "sourceEvidenceIds": [
+        "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+        "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34"
+      ],
+      "eligiblePopulationSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "assignedUnit": "account"
+    },
+    "connection": {
+      "id": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
+      "provider": "statsig",
+      "manifestRevision": "statsig@2026.09.12",
+      "enabled": true,
+      "scope": "application",
+      "capabilities": ["lifecycle.measurement.result"],
+      "grantedScopes": ["lifecycle.measurement.write"],
+      "health": {
+        "status": "healthy"
+      }
+    },
+    "evaluation": {
+      "journey": {
+        "revision": 1,
+        "metricKey": "activation_rate",
+        "guardrailKeys": ["unsubscribe_rate"],
+        "attributionWindowHours": 72,
+        "selectionPolicySha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "latestPlanRevision": 1,
+      "existingSnapshots": [],
+      "evaluatedAt": "2026-09-12T00:00:00.000Z",
+      "planDeclaredAt": "2026-08-24T12:00:00.000Z",
+      "resolvedSources": [
+        {
+          "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+          "source": "lifecycle:measurement_provider_export",
+          "observedAt": "2026-09-12T00:00:00.000Z",
+          "contentSha256": "EXPORT_SHA256",
+          "authorKind": "service",
+          "providerProvenance": [
+            {
+              "source": "statsig",
+              "contentSha256": "PROVIDER_RESPONSE_SHA256",
+              "observedAt": "2026-09-12T00:00:00.000Z"
+            }
+          ],
+          "content": {
+            "experimentSha256": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1"
+          }
+        },
+        {
+          "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+          "source": "lifecycle:measurement_normalized_readout",
+          "observedAt": "2026-09-11T18:00:00.000Z",
+          "contentSha256": "ATTESTATION_SHA256",
+          "authorKind": "service",
+          "content": {
+            "kind": "lifecycle.measurement.readout_attestation",
+            "provider": "statsig",
+            "connectionId": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
+            "adapterRevision": "statsig@2026.09.12",
+            "sourceSha256": "EXPORT_SHA256",
+            "resultSha256": "RESULT_SHA256"
+          },
+          "derivedProvenance": [
+            {
+              "sourceRecordId": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "contentSha256": "EXPORT_SHA256",
+              "observedAt": "2026-09-12T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "admissible provider-significant lift in the desired direction is a candidate win",
+      "patch": {},
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a non-significant analysis of a plan with looks left continues",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 3
+          },
+          "minimumConfidenceLevel": 0.85
+        },
+        "snapshot": {
+          "result": {
+            "significance": {
+              "significant": false
+            },
+            "stopRuleSatisfied": false
+          }
+        }
+      },
+      "expected": {
+        "decision": "continue",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a provider stop rule cannot end a sequential plan before its looks are spent",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 3
+          },
+          "minimumConfidenceLevel": 0.85
+        },
+        "snapshot": {
+          "result": {
+            "significance": {
+              "significant": false
+            },
+            "stopRuleSatisfied": true
+          }
+        }
+      },
+      "expected": {
+        "decision": "continue",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "reaching the stop rule without a significant effect is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "significance": {
+              "significant": false
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": ["experiment.inconclusive_at_stop_rule"]
+      }
+    },
+    {
+      "name": "a significant effect against the desired direction stops for harm",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "metricValue": 0.22
+            },
+            "holdout": {
+              "metricValue": 0.24
+            }
+          },
+          "result": {
+            "effect": {
+              "absoluteEffect": -0.02,
+              "relativeEffectPercent": -9.09,
+              "confidenceInterval": {
+                "lower": -0.035,
+                "upper": -0.005
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "stop_harm",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a breached guardrail stops for harm even when the primary metric wins",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 0.006,
+                "holdoutValue": 0.0042
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "stop_harm",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a guardrail reported at a zero baseline fails closed",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 0.0042,
+                "holdoutValue": 0
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "guardrail.baseline_zero"
+        ]
+      }
+    },
+    {
+      "name": "a planned guardrail the provider never reported fails closed",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "guardrails": []
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "guardrail.missing"
+        ]
+      }
+    },
+    {
+      "name": "missing telemetry is never a win",
+      "patch": {
+        "snapshot": {
+          "status": "no_data",
+          "result": null,
+          "arms": {
+            "treatment": {
+              "assigned": 0,
+              "exposed": 0,
+              "conversions": 0,
+              "metricValue": 0
+            },
+            "holdout": {
+              "assigned": 0,
+              "exposed": 0,
+              "conversions": 0,
+              "metricValue": 0
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "coverage.no_assignment",
+          "coverage.no_exposure",
+          "experiment.inconclusive_at_stop_rule",
+          "provider.no_data",
+          "sample.insufficient"
+        ]
+      }
+    },
+    {
+      "name": "incomplete provider data is never a win",
+      "patch": {
+        "snapshot": {
+          "status": "incomplete"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.data_incomplete"
+        ]
+      }
+    },
+    {
+      "name": "a discovered zero is never a win",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "assigned": 0,
+              "exposed": 0,
+              "conversions": 0,
+              "metricValue": 0
+            },
+            "holdout": {
+              "assigned": 0,
+              "exposed": 0,
+              "conversions": 0,
+              "metricValue": 0
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "coverage.no_assignment",
+          "coverage.no_exposure",
+          "effect.inconsistent",
+          "effect.relative_baseline_zero",
+          "experiment.inconclusive_at_stop_rule",
+          "sample.insufficient"
+        ]
+      }
+    },
+    {
+      "name": "a result that arrived beyond the data-latency allowance is inconclusive",
+      "patch": {
+        "snapshot": {
+          "observedAt": "2026-09-13T01:00:00.000Z"
+        },
+        "evaluation": {
+          "evaluatedAt": "2026-09-13T01:00:00.000Z"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "result.late_data",
+          "result.late_ingest"
+        ]
+      }
+    },
+    {
+      "name": "a window that closed long before this evaluation is inconclusive",
+      "patch": {
+        "evaluation": {
+          "evaluatedAt": "2026-09-13T01:00:00.000Z"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "result.late_ingest"
+        ]
+      }
+    },
+    {
+      "name": "an unclosed conversion window is inconclusive",
+      "patch": {
+        "snapshot": {
+          "observedAt": "2026-09-10T00:00:00.000Z",
+          "result": {
+            "computedAt": "2026-09-10T00:00:00.000Z"
+          }
+        },
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-10T00:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-10T00:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "observedAt": "2026-09-10T00:00:00.000Z",
+              "derivedProvenance": [
+                {
+                  "sourceRecordId": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+                  "contentSha256": "EXPORT_SHA256",
+                  "observedAt": "2026-09-10T00:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_stale",
+          "provider.result_unreconciled",
+          "source.before_window_close",
+          "window.not_closed"
+        ]
+      }
+    },
+    {
+      "name": "an exposure window that disagrees with the plan is inconclusive",
+      "patch": {
+        "snapshot": {
+          "exposureWindowEnd": "2026-09-07T23:00:00.000Z",
+          "conversionWindowEnd": "2026-09-10T23:00:00.000Z"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "window.exposure_mismatch"
+        ]
+      }
+    },
+    {
+      "name": "a conversion window that disagrees with the plan is inconclusive",
+      "patch": {
+        "snapshot": {
+          "conversionWindowEnd": "2026-09-10T23:00:00.000Z"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "window.conversion_mismatch"
+        ]
+      }
+    },
+    {
+      "name": "a provider result observed beyond clock skew is inconclusive",
+      "patch": {
+        "plan": {
+          "dataLatencyAllowanceHours": 96
+        },
+        "snapshot": {
+          "observedAt": "2026-09-12T03:00:00.000Z"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "result.observed_in_future"
+        ]
+      }
+    },
+    {
+      "name": "a result computed before the conversion window closed is stale",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "computedAt": "2026-09-05T00:00:00.000Z"
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_stale"
+        ]
+      }
+    },
+    {
+      "name": "a result computed after the snapshot was observed is stale",
+      "patch": {
+        "snapshot": {
+          "observedAt": "2026-09-11T06:00:00.000Z",
+          "result": {
+            "computedAt": "2026-09-11T12:00:00.000Z"
+          }
+        },
+        "evaluation": {
+          "evaluatedAt": "2026-09-11T06:00:00.000Z",
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "derivedProvenance": [
+                {
+                  "sourceRecordId": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+                  "contentSha256": "EXPORT_SHA256",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.export_unreconciled",
+          "provider.result_stale",
+          "provider.result_unreconciled",
+          "source.before_result"
+        ]
+      }
+    },
+    {
+      "name": "exposure coverage below the plan minimum is graded per arm",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "exposed": 8000
+            },
+            "holdout": {
+              "exposed": 900
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "coverage.insufficient",
+          "coverage.insufficient",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "a fully exposed treatment arm cannot carry an under-covered holdout",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "assigned": 9000,
+              "exposed": 9000,
+              "conversions": 2160
+            },
+            "holdout": {
+              "assigned": 1000,
+              "exposed": 900,
+              "conversions": 198
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "coverage.insufficient",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "a sample-ratio mismatch is inconclusive",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "assigned": 6000,
+              "exposed": 5760,
+              "conversions": 1382,
+              "metricValue": 0.24
+            },
+            "holdout": {
+              "assigned": 4000,
+              "exposed": 3840,
+              "conversions": 806,
+              "metricValue": 0.22
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "sample_ratio.mismatch"
+        ]
+      }
+    },
+    {
+      "name": "an arm below the minimum sample is inconclusive",
+      "patch": {
+        "plan": {
+          "minimumExposureCoveragePercent": 90
+        },
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "assigned": 950,
+              "exposed": 900,
+              "conversions": 216,
+              "metricValue": 0.24
+            },
+            "holdout": {
+              "assigned": 106,
+              "exposed": 100,
+              "conversions": 22,
+              "metricValue": 0.22
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "sample.insufficient"
+        ]
+      }
+    },
+    {
+      "name": "a cited source that does not resolve in this application is inconclusive",
+      "patch": {
+        "snapshot": {
+          "sourceEvidenceIds": [
+            "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+            "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+            "7c9d4a2b-5e6f-4a1b-8c2d-9e0f1a2b3c4d"
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "citation.unresolved",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "a second payload under one provider snapshot id is refused",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "snapshotSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "observedAt": "2026-09-11T18:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-09-10T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.contradictory"
+        ]
+      }
+    },
+    {
+      "name": "re-admitting the identical snapshot is not a contradiction",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "snapshotSha256": "REPLAYED_SNAPSHOT_SHA256",
+              "observedAt": "2026-09-12T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-09-10T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a superseded plan revision is inconclusive",
+      "patch": {
+        "evaluation": {
+          "latestPlanRevision": 2
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "plan.superseded"
+        ]
+      }
+    },
+    {
+      "name": "a plan measuring a superseded journey revision is inconclusive",
+      "patch": {
+        "evaluation": {
+          "journey": {
+            "revision": 2
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "journey.superseded"
+        ]
+      }
+    },
+    {
+      "name": "a plan whose journey has no recorded revision is inconclusive",
+      "patch": {
+        "evaluation": {
+          "journey": null
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "journey.not_found"
+        ]
+      }
+    },
+    {
+      "name": "a plan metric the journey revision does not declare is inconclusive",
+      "patch": {
+        "evaluation": {
+          "journey": {
+            "metricKey": "activation"
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "metric.not_catalogued"
+        ]
+      }
+    },
+    {
+      "name": "a plan guardrail the journey revision does not declare is inconclusive",
+      "patch": {
+        "evaluation": {
+          "journey": {
+            "guardrailKeys": []
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "metric.guardrail_not_catalogued"
+        ]
+      }
+    },
+    {
+      "name": "a plan that omits a guardrail the journey revision declares is refused",
+      "patch": {
+        "plan": {
+          "guardrails": []
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "metric.guardrail_omitted"
+        ]
+      }
+    },
+    {
+      "name": "a conversion window that is not the journey attribution window is inconclusive",
+      "patch": {
+        "evaluation": {
+          "journey": {
+            "attributionWindowHours": 48
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "metric.attribution_window_mismatch"
+        ]
+      }
+    },
+    {
+      "name": "a connection from another application is inconclusive",
+      "patch": {
+        "connection": {
+          "id": "9a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "connection.mismatch",
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a portfolio-scoped connection is inconclusive",
+      "patch": {
+        "connection": {
+          "scope": "portfolio"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "connection.scope_not_application",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "a connection from another provider is inconclusive",
+      "patch": {
+        "connection": {
+          "provider": "amplitude"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "connection.provider_mismatch",
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled",
+          "source.attestation_not_provider"
+        ]
+      }
+    },
+    {
+      "name": "a disabled connection is inconclusive",
+      "patch": {
+        "connection": {
+          "enabled": false
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "connection.disabled",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "a connection without the measurement capability is inconclusive",
+      "patch": {
+        "connection": {
+          "capabilities": []
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "connection.capability_missing",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "a connection without the measurement write scope is inconclusive",
+      "patch": {
+        "connection": {
+          "grantedScopes": []
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "connection.scope_missing",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "an unhealthy connection is inconclusive",
+      "patch": {
+        "connection": {
+          "health": {
+            "status": "rate_limited"
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "connection.not_healthy",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "a readout beyond the analyses the plan precommitted is refused",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
+              "snapshotSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "observedAt": "2026-08-26T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-25T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "readout.exhausted"
+        ]
+      }
+    },
+    {
+      "name": "a readout past the plan's precommitted looks is exhausted, not off schedule",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 444,
+            "plannedLooks": 2
+          },
+          "firstExposureWindowStart": "2026-07-20T00:00:00.000Z",
+          "minimumConfidenceLevel": 0.9
+        },
+        "snapshot": {
+          "result": {
+            "significance": {
+              "significant": false
+            }
+          }
+        },
+        "evaluation": {
+          "planDeclaredAt": "2026-07-19T00:00:00.000Z",
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "2222222222222222222222222222222222222222222222222222222222222222",
+              "snapshotSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+              "observedAt": "2026-08-07T00:00:00.000Z",
+              "exposureWindowStart": "2026-07-20T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-06T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            },
+            {
+              "providerSnapshotId": "3333333333333333333333333333333333333333333333333333333333333333",
+              "snapshotSha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "observedAt": "2026-08-25T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-07T12:00:00.000Z",
+              "conversionWindowEnd": "2026-08-24T12:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "readout.exhausted"
+        ]
+      }
+    },
+    {
+      "name": "the last precommitted analysis without significance closes the experiment",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "firstExposureWindowStart": "2026-08-08T00:00:00.000Z",
+          "minimumConfidenceLevel": 0.9
+        },
+        "evaluation": {
+          "planDeclaredAt": "2026-08-07T00:00:00.000Z",
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
+              "snapshotSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "observedAt": "2026-08-26T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-25T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        },
+        "snapshot": {
+          "result": {
+            "significance": {
+              "significant": false
+            },
+            "stopRuleSatisfied": false
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": ["experiment.inconclusive_at_stop_rule"]
+      }
+    },
+    {
+      "name": "a second analysis calculated at the whole plan's level is refused",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "minimumConfidenceLevel": 0.95
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["significance.confidence_below_plan"]
+      }
+    },
+    {
+      "name": "a provider stopping-rule flag cannot veto a significant effect",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "stopRuleSatisfied": false
+          }
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a provider stopping-rule flag cannot veto a significant effect at a precommitted look",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 3
+          },
+          "minimumConfidenceLevel": 0.85
+        },
+        "snapshot": {
+          "result": {
+            "stopRuleSatisfied": false
+          }
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a significant analysis of a multi-look plan wins",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "minimumConfidenceLevel": 0.9
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a plan that precommits several analyses cannot use a provider's sequential method",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "minimumConfidenceLevel": 0.9
+        },
+        "snapshot": {
+          "result": {
+            "significance": {
+              "method": "sequential_z_test"
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": ["significance.method_not_preplanned"]
+      }
+    },
+    {
+      "name": "a provider-significant zero effect establishes no direction",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "metricValue": 0.24
+            },
+            "holdout": {
+              "metricValue": 0.24
+            }
+          },
+          "result": {
+            "effect": {
+              "absoluteEffect": 0,
+              "relativeEffectPercent": 0,
+              "confidenceInterval": {
+                "lower": -0.01,
+                "upper": 0.01
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "effect.zero",
+          "experiment.inconclusive_at_stop_rule",
+          "significance.inconsistent"
+        ]
+      }
+    },
+    {
+      "name": "an effect outside its own confidence interval is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "effect": {
+              "confidenceInterval": {
+                "lower": 0.03,
+                "upper": 0.05
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "effect.inconsistent",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "an effect that contradicts the reported arm values is inconclusive",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "metricValue": 0.2
+            },
+            "holdout": {
+              "metricValue": 0.22
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "effect.inconsistent",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "an effect that contradicts its own relative effect is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "effect": {
+              "relativeEffectPercent": -9.09
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "effect.inconsistent",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "several independent inadmissibilities are all reported",
+      "patch": {
+        "plan": {
+          "minimumExposureCoveragePercent": 99
+        },
+        "snapshot": {
+          "status": "incomplete",
+          "observedAt": "2026-09-13T01:00:00.000Z"
+        },
+        "connection": {
+          "enabled": false
+        },
+        "evaluation": {
+          "evaluatedAt": "2026-09-13T01:00:00.000Z"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "connection.disabled",
+          "coverage.insufficient",
+          "coverage.insufficient",
+          "experiment.inconclusive_at_stop_rule",
+          "provider.data_incomplete",
+          "result.late_data",
+          "result.late_ingest"
+        ]
+      }
+    },
+    {
+      "name": "a plan revision declared after its exposure window opened cannot win",
+      "patch": {
+        "evaluation": {
+          "planDeclaredAt": "2026-08-30T00:00:00.000Z"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "plan.not_precommitted"
+        ]
+      }
+    },
+    {
+      "name": "a snapshot that measures a different journey is inconclusive",
+      "patch": {
+        "snapshot": {
+          "journeyKey": "onboarding-day-2"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "snapshot.journey_mismatch"
+        ]
+      }
+    },
+    {
+      "name": "a snapshot that measures a different journey revision is inconclusive",
+      "patch": {
+        "snapshot": {
+          "journeyRevision": 2
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "snapshot.journey_mismatch"
+        ]
+      }
+    },
+    {
+      "name": "a snapshot that assigns units by another method is inconclusive",
+      "patch": {
+        "snapshot": {
+          "assignmentMethod": "time_split"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "snapshot.assignment_method_mismatch"
+        ]
+      }
+    },
+    {
+      "name": "a snapshot that measures another primary metric is inconclusive",
+      "patch": {
+        "snapshot": {
+          "primaryMetricKey": "retention_rate"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "snapshot.primary_metric_mismatch"
+        ]
+      }
+    },
+    {
+      "name": "a snapshot computed over another eligible population is inconclusive",
+      "patch": {
+        "snapshot": {
+          "eligiblePopulationSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "snapshot.eligible_population_mismatch"
+        ]
+      }
+    },
+    {
+      "name": "a snapshot that randomized another unit is inconclusive",
+      "patch": {
+        "snapshot": {
+          "assignedUnit": "device"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "snapshot.assigned_unit_mismatch"
+        ]
+      }
+    },
+    {
+      "name": "a guardrail the plan never declared is refused",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 0.0042,
+                "holdoutValue": 0.0042
+              },
+              {
+                "metricKey": "complaint_rate",
+                "treatmentValue": 0.0001,
+                "holdoutValue": 0.0001
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "guardrail.unplanned"
+        ]
+      }
+    },
+    {
+      "name": "a source record that is itself a Lantern-derived record is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_result",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.export_unreconciled",
+          "provider.result_unreconciled",
+          "source.before_result",
+          "source.reserved"
+        ]
+      }
+    },
+    {
+      "name": "a source record observed after the result it supports is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-12T06:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.after_result",
+          "source.before_result"
+        ]
+      }
+    },
+    {
+      "name": "a source set that does not attest the declared digest is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled",
+          "source.attestation_missing"
+        ]
+      }
+    },
+    {
+      "name": "a provider observation of the record's own content is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-12T00:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "EXPORT_SHA256",
+                  "observedAt": "2026-09-12T00:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled",
+          "source.attestation_missing"
+        ]
+      }
+    },
+    {
+      "name": "a source record whose provenance is only a human write is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": []
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled",
+          "source.attestation_missing"
+        ]
+      }
+    },
+    {
+      "name": "a source record attested by another provider's observation is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "ga4",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled",
+          "source.attestation_not_provider"
+        ]
+      }
+    },
+    {
+      "name": "an export that reports other numbers than the readout is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "content": {
+                "experimentSha256": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+                "aggregate": {
+                  "result": {
+                    "effect": {
+                      "absoluteEffect": 0.05
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.export_unreconciled",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "an export read for another experiment than the plan precommitted is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "content": {
+                "experimentSha256": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.experiment_mismatch"
+        ]
+      }
+    },
+    {
+      "name": "an export computed for another plan revision than the plan is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "content": {
+                "configuration": {
+                  "planRevisionSha256": "f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.export_unreconciled",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "an export computed for another metric than the readout declares is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "content": {
+                "configuration": {
+                  "primaryMetricKey": "purchase_rate"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.export_unreconciled",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "an export computed for another assignment than the plan precommitted is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "content": {
+                "configuration": {
+                  "assignmentConfigurationSha256": "d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.export_unreconciled",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a claim of significance the provider's own p-value contradicts is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "significance": {
+              "pValue": 0.9
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "significance.inconsistent"
+        ]
+      }
+    },
+    {
+      "name": "a claim of significance contradicted by its own interval is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "effect": {
+              "confidenceInterval": {
+                "lower": -0.01,
+                "upper": 0.05
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "significance.inconsistent"
+        ]
+      }
+    },
+    {
+      "name": "a plan population that is not the journey audience selection is inconclusive",
+      "patch": {
+        "evaluation": {
+          "journey": {
+            "selectionPolicySha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "population.not_journey_selection"
+        ]
+      }
+    },
+    {
+      "name": "a provider observation drawn before the conversion window closed is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-10T00:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.before_window_close"
+        ]
+      }
+    },
+    {
+      "name": "a source record observed before the conversion window closed is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-10T00:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.before_window_close"
+        ]
+      }
+    },
+    {
+      "name": "an export drawn after the conversion window closed but before the result was computed is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.before_result"
+        ]
+      }
+    },
+    {
+      "name": "a stale observation from another source beside a fresh provider observation is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-12T00:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-12T00:00:00.000Z"
+                },
+                {
+                  "source": "amplitude",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-10T00:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.before_window_close"
+        ]
+      }
+    },
+    {
+      "name": "an observation from another source drawn before the result was computed is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-12T00:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-12T00:00:00.000Z"
+                },
+                {
+                  "source": "amplitude",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.before_result"
+        ]
+      }
+    },
+    {
+      "name": "a significance level weaker than the plan precommitted is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "significance": {
+              "confidenceLevel": 0.01,
+              "significant": true,
+              "pValue": 0.98
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "significance.confidence_below_plan",
+          "significance.inconsistent"
+        ]
+      }
+    },
+    {
+      "name": "a fixed horizon the provider calls unfinished is still over",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "significance": {
+              "significant": false
+            },
+            "stopRuleSatisfied": false
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": ["experiment.inconclusive_at_stop_rule"]
+      }
+    },
+    {
+      "name": "an absolute effect larger than the reported arm values is inconclusive",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "effect": {
+              "absoluteEffect": 1.5,
+              "relativeEffectPercent": 681.82,
+              "confidenceInterval": {
+                "lower": 1.4,
+                "upper": 1.6
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "effect.inconsistent",
+          "effect.inconsistent",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "a zero treatment arm cannot carry a relative effect below its own metric bound",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "metricValue": 0
+            },
+            "holdout": {
+              "metricValue": 0.01
+            }
+          },
+          "result": {
+            "effect": {
+              "absoluteEffect": -0.01,
+              "relativeEffectPercent": -100,
+              "confidenceInterval": {
+                "lower": -0.015,
+                "upper": -0.005
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "stop_harm",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a later readout of a period the plan has not measured can win",
+      "patch": {
+        "evaluation": {
+          "planDeclaredAt": "2026-08-07T00:00:00.000Z",
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
+              "snapshotSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "observedAt": "2026-08-26T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-25T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        },
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "firstExposureWindowStart": "2026-08-08T00:00:00.000Z",
+          "minimumConfidenceLevel": 0.9
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a readout of an experiment that already settled is refused",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "2222222222222222222222222222222222222222222222222222222222222222",
+              "snapshotSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+              "observedAt": "2026-09-11T18:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-09-10T00:00:00.000Z",
+              "verdict": {
+                "decision": "candidate_win",
+                "issueCodes": []
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.already_decided",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "a readout of an experiment that closed at its stop rule is refused",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "3333333333333333333333333333333333333333333333333333333333333333",
+              "snapshotSha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "observedAt": "2026-09-11T18:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-09-10T00:00:00.000Z",
+              "verdict": {
+                "decision": "inconclusive",
+                "issueCodes": ["experiment.inconclusive_at_stop_rule"]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.already_decided",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "a readout of an experiment refused so far can be read again",
+      "patch": {
+        "evaluation": {
+          "planDeclaredAt": "2026-08-07T00:00:00.000Z",
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "4444444444444444444444444444444444444444444444444444444444444444",
+              "snapshotSha256": "4444444444444444444444444444444444444444444444444444444444444444",
+              "observedAt": "2026-08-26T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-25T00:00:00.000Z",
+              "verdict": {
+                "decision": "inconclusive",
+                "issueCodes": ["significance.confidence_below_plan"]
+              }
+            }
+          ]
+        },
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "firstExposureWindowStart": "2026-08-08T00:00:00.000Z",
+          "minimumConfidenceLevel": 0.9
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a readout observed before a readout already admitted is refused",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "5555555555555555555555555555555555555555555555555555555555555555",
+              "snapshotSha256": "5555555555555555555555555555555555555555555555555555555555555555",
+              "observedAt": "2026-09-12T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-09-10T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.not_newer"
+        ]
+      }
+    },
+    {
+      "name": "an attesting provider observation after the result is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-12T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.after_result",
+          "source.before_result"
+        ]
+      }
+    },
+    {
+      "name": "a stale attesting observation alongside a fresh record is refused",
+      "patch": {
+        "snapshot": {
+          "sourceEvidenceIds": [
+            "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+            "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+            "7c9d4a2b-5e6f-4a1b-8c2d-9e0f1a2b3c4d"
+          ]
+        },
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-11T06:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-11T06:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "id": "7c9d4a2b-5e6f-4a1b-8c2d-9e0f1a2b3c4d",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-10T00:00:00.000Z",
+              "contentSha256": "EXPORT_SHA256",
+              "content": "EXPORT_PAYLOAD",
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-10T00:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "source.before_window_close"
+        ]
+      }
+    },
+    {
+      "name": "a readout of a period already measured is refused",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "6666666666666666666666666666666666666666666666666666666666666666",
+              "snapshotSha256": "6666666666666666666666666666666666666666666666666666666666666666",
+              "observedAt": "2026-09-11T12:00:00.000Z",
+              "exposureWindowStart": "2026-08-25T00:00:00.000Z",
+              "conversionWindowEnd": "2026-09-11T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "window.already_measured"
+        ]
+      }
+    },
+    {
+      "name": "a readout that slides the measured period forward by two minutes is refused",
+      "patch": {
+        "evaluation": {
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "7777777777777777777777777777777777777777777777777777777777777777",
+              "snapshotSha256": "7777777777777777777777777777777777777777777777777777777777777777",
+              "observedAt": "2026-09-11T18:00:00.000Z",
+              "exposureWindowStart": "2026-08-25T00:02:00.000Z",
+              "conversionWindowEnd": "2026-09-11T00:02:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "window.already_measured"
+        ]
+      }
+    },
+    {
+      "name": "an absolute effect the integer arm values cannot express is inconclusive",
+      "patch": {
+        "snapshot": {
+          "arms": {
+            "treatment": {
+              "assigned": 9000,
+              "exposed": 8640,
+              "conversions": 2074,
+              "metricValue": 10
+            },
+            "holdout": {
+              "assigned": 1000,
+              "exposed": 960,
+              "conversions": 211,
+              "metricValue": 9
+            }
+          },
+          "result": {
+            "effect": {
+              "absoluteEffect": 2,
+              "relativeEffectPercent": null,
+              "confidenceInterval": {
+                "lower": 1,
+                "upper": 3
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "effect.inconsistent",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "an absolute effect within the reported rounding is admissible",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "effect": {
+              "absoluteEffect": 0.021,
+              "relativeEffectPercent": 9.09,
+              "confidenceInterval": {
+                "lower": 0.005,
+                "upper": 0.035
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a guardrail exactly at its permitted degradation is not a breach",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 1.1,
+                "holdoutValue": 1
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a guardrail past its permitted degradation stops the experiment",
+      "patch": {
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 1.1001,
+                "holdoutValue": 1
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "stop_harm",
+        "admissible": true,
+        "allowedUses": [],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "an increase-direction guardrail at its permitted degradation is not a breach",
+      "patch": {
+        "plan": {
+          "guardrails": [
+            {
+              "metricKey": "unsubscribe_rate",
+              "direction": "increase",
+              "maxDegradationPercent": 10
+            }
+          ]
+        },
+        "snapshot": {
+          "result": {
+            "guardrails": [
+              {
+                "metricKey": "unsubscribe_rate",
+                "treatmentValue": 9,
+                "holdoutValue": 10
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "decision": "candidate_win",
+        "admissible": true,
+        "allowedUses": ["experiment_decision_evidence"],
+        "issueCodes": []
+      }
+    },
+    {
+      "name": "a later analysis of a period the plan did not precommit is refused",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "minimumConfidenceLevel": 0.9,
+          "firstExposureWindowStart": "2026-08-08T00:00:00.000Z"
+        },
+        "evaluation": {
+          "planDeclaredAt": "2026-08-07T00:00:00.000Z",
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
+              "snapshotSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "observedAt": "2026-08-26T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-25T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        },
+        "snapshot": {
+          "exposureWindowStart": "2026-08-25T05:00:00.000Z",
+          "exposureWindowEnd": "2026-09-08T05:00:00.000Z",
+          "conversionWindowEnd": "2026-09-11T05:00:00.000Z"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "window.off_schedule"
+        ]
+      }
+    },
+    {
+      "name": "a fixed-horizon plan reads only the period it precommitted",
+      "patch": {
+        "snapshot": {
+          "exposureWindowStart": "2026-08-25T05:00:00.000Z",
+          "exposureWindowEnd": "2026-09-08T05:00:00.000Z",
+          "conversionWindowEnd": "2026-09-11T05:00:00.000Z"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "window.off_schedule"
+        ]
+      }
+    },
+    {
+      "name": "a connection pinned to another adapter revision cannot grade the result",
+      "patch": {
+        "connection": {
+          "manifestRevision": "statsig@2026.09.11"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "connection.manifest_revision_mismatch",
+          "experiment.inconclusive_at_stop_rule"
+        ]
+      }
+    },
+    {
+      "name": "a final sequential analysis without telemetry closes the experiment",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "firstExposureWindowStart": "2026-08-08T00:00:00.000Z",
+          "minimumConfidenceLevel": 0.9
+        },
+        "evaluation": {
+          "planDeclaredAt": "2026-08-07T00:00:00.000Z",
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
+              "snapshotSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "observedAt": "2026-08-26T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-25T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        },
+        "snapshot": {
+          "status": "no_data",
+          "result": null,
+          "arms": {
+            "treatment": {
+              "assigned": 0,
+              "exposed": 0,
+              "conversions": 0,
+              "metricValue": 0
+            },
+            "holdout": {
+              "assigned": 0,
+              "exposed": 0,
+              "conversions": 0,
+              "metricValue": 0
+            }
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "coverage.no_assignment",
+          "coverage.no_exposure",
+          "experiment.inconclusive_at_stop_rule",
+          "provider.no_data",
+          "sample.insufficient"
+        ]
+      }
+    },
+    {
+      "name": "a final sequential analysis missing a guardrail closes the experiment",
+      "patch": {
+        "plan": {
+          "stopRule": {
+            "kind": "sequential",
+            "analysisIntervalHours": 408,
+            "plannedLooks": 2
+          },
+          "firstExposureWindowStart": "2026-08-08T00:00:00.000Z",
+          "minimumConfidenceLevel": 0.9
+        },
+        "evaluation": {
+          "planDeclaredAt": "2026-08-07T00:00:00.000Z",
+          "existingSnapshots": [
+            {
+              "providerSnapshotId": "1111111111111111111111111111111111111111111111111111111111111111",
+              "snapshotSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "observedAt": "2026-08-26T00:00:00.000Z",
+              "exposureWindowStart": "2026-08-08T00:00:00.000Z",
+              "conversionWindowEnd": "2026-08-25T00:00:00.000Z",
+              "verdict": {
+                "decision": "continue",
+                "issueCodes": []
+              }
+            }
+          ]
+        },
+        "snapshot": {
+          "result": {
+            "guardrails": []
+          }
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "guardrail.missing"
+        ]
+      }
+    },
+    {
+      "name": "a readout attested by an operator-authored record is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "authorKind": "human"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout attestation that declares another connection is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "content": {
+                "kind": "lifecycle.measurement.readout_attestation",
+                "provider": "statsig",
+                "connectionId": "11111111-2222-4333-8444-555555555555",
+                "adapterRevision": "statsig@2026.09.12",
+                "sourceSha256": "EXPORT_SHA256",
+                "resultSha256": "RESULT_SHA256"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout attestation that declares another adapter revision is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "content": {
+                "kind": "lifecycle.measurement.readout_attestation",
+                "provider": "statsig",
+                "connectionId": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
+                "adapterRevision": "statsig@2026.09.10",
+                "sourceSha256": "EXPORT_SHA256",
+                "resultSha256": "RESULT_SHA256"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout attestation that declares another export digest is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "content": {
+                "kind": "lifecycle.measurement.readout_attestation",
+                "provider": "statsig",
+                "connectionId": "3f2a1c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b",
+                "adapterRevision": "statsig@2026.09.12",
+                "sourceSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "resultSha256": "RESULT_SHA256"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout attestation whose declared content digest is not its own is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "contentSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout whose declared digest is not the readout it carries is refused",
+      "patch": {
+        "snapshot": {
+          "resultSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout the citation set does not attest is refused",
+      "patch": {
+        "snapshot": {
+          "sourceEvidenceIds": ["0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77"]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout attestation derived from a record the provider does not attest is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "derivedProvenance": [
+                {
+                  "sourceRecordId": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+                  "contentSha256": "ATTESTATION_SHA256",
+                  "observedAt": "2026-09-11T18:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "an attestation derived from a record that only repeats the digest is refused",
+      "patch": {
+        "snapshot": {
+          "sourceEvidenceIds": [
+            "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+            "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+            "9d5e3b71-4c62-4a0d-8f11-2b7c9e6a4d50"
+          ]
+        },
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "9d5e3b71-4c62-4a0d-8f11-2b7c9e6a4d50",
+              "source": "lifecycle:measurement_provider_export",
+              "observedAt": "2026-09-12T00:00:00.000Z",
+              "authorKind": "service",
+              "contentSha256": "ATTESTATION_SHA256",
+              "content": {
+                "experimentSha256": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                "aggregate": {
+                  "result": {
+                    "effect": {
+                      "absoluteEffect": 0.02
+                    }
+                  }
+                }
+              },
+              "providerProvenance": [
+                {
+                  "source": "statsig",
+                  "contentSha256": "PROVIDER_RESPONSE_SHA256",
+                  "observedAt": "2026-09-12T00:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "derivedProvenance": [
+                {
+                  "sourceRecordId": "9d5e3b71-4c62-4a0d-8f11-2b7c9e6a4d50",
+                  "contentSha256": "EXPORT_SHA256",
+                  "observedAt": "2026-09-12T00:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "a readout attestation drawn after the result it reports on is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "7c4d2a90-1f5b-4e77-9b2c-6d8e0f1a2b34",
+              "derivedProvenance": [
+                {
+                  "sourceRecordId": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+                  "contentSha256": "EXPORT_SHA256",
+                  "observedAt": "2026-09-12T06:00:00.000Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.result_unreconciled"
+        ]
+      }
+    }
+  ]
+}

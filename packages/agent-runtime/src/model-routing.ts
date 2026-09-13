@@ -1,6 +1,7 @@
 import {
   appMarketCollectionCapability,
   googlePlayReleaseLifecycleCollectionCapability,
+  lifecycleMeasurementCollectionCapability,
 } from "@lantern/contracts";
 
 export const marketingCapabilities = [
@@ -31,6 +32,7 @@ export const evidenceCollectionCapabilities = [
   "measurement.collect.store_reports",
   appMarketCollectionCapability,
   googlePlayReleaseLifecycleCollectionCapability,
+  lifecycleMeasurementCollectionCapability,
 ] as const;
 
 export const integrationCapabilities = ["integration.health.check"] as const;

@@ -1,4 +1,5 @@
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
+import { requireTransactionHandle } from "./transaction-handle.js";
 
 /**
  * A release object as the provider identifies it. Records that describe the
@@ -43,12 +44,18 @@ export function releaseObjectIdentityFromContent(
  * transaction may insert a newer record between the check and the commit. The
  * recorder of those records therefore takes this lock too, so a transition
  * holding it cannot be overtaken for the release it is deciding on.
+ *
+ * The handle is a union because the release-train callers pass a handle they
+ * type as `Sql`; the lock is advisory-transaction-scoped, so it is only
+ * meaningful when that handle is a transaction in flight, and one that is not
+ * is refused rather than taking a lock that outlives nothing.
  */
 export async function lockReleaseObjectEvidence(
-  tx: Sql,
+  tx: Sql | TransactionSql,
   applicationId: string,
   release: ReleaseObjectIdentity,
 ): Promise<void> {
+  requireTransactionHandle(tx, "lockReleaseObjectEvidence");
   await tx`
     SELECT pg_advisory_xact_lock(
       hashtextextended(
