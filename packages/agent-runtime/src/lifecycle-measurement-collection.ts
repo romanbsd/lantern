@@ -187,9 +187,11 @@ export function createLifecycleMeasurementCollectionHandler(
     }
     // The configuration the read is for is the plan revision's, and it is sent
     // so the answer can state what it computed for: the reader refuses an
-    // answer about another metric, population, unit, or assignment rather than
-    // letting the plan's identity be written over numbers computed for
-    // something else.
+    // answer about another metric, population, unit, or assignment method
+    // rather than letting the plan's identity be written over numbers computed
+    // for something else. The assignment the arms were drawn from is not sent —
+    // an identity this call hands over is one the answer can only echo — so it
+    // is held to the plan below, from the answer's own statement.
     const request: LifecycleMeasurementResultsRequest = {
       experiment: experiment.data,
       planKey: planRevision.planKey,
@@ -199,8 +201,6 @@ export function createLifecycleMeasurementCollectionHandler(
       eligiblePopulationSha256: planRevision.plan.eligiblePopulationSha256,
       assignedUnit: planRevision.plan.assignedUnit,
       assignmentMethod: planRevision.plan.assignmentMethod,
-      assignmentConfigurationSha256:
-        planRevision.plan.assignmentConfigurationSha256,
       exposureWindowStart: window.exposureWindowStart,
       exposureWindowEnd: window.exposureWindowEnd,
       conversionWindowEnd: window.conversionWindowEnd,
@@ -239,6 +239,22 @@ export function createLifecycleMeasurementCollectionHandler(
     const adapterRevision = lifecycleMeasurementAdapterRevision(
       connection.provider,
     );
+    // The arms are counts of one assignment, and the plan precommitted which:
+    // the answer states the configuration the provider aggregated under, and it
+    // is the answer that has to agree with the plan. Nothing in the read said
+    // which assignment to state, so a provider that randomized another one
+    // cannot return the plan's identity without stating a configuration of its
+    // own that does not say so, and a report that does not agree is refused
+    // here rather than filed and graded as the plan's measurement.
+    const answeredAssignment =
+      read.payload.configuration.assignmentConfigurationSha256;
+    if (
+      answeredAssignment !== planRevision.plan.assignmentConfigurationSha256
+    ) {
+      throw new NonRetryableAgentError(
+        `Lifecycle measurement answer states another assignment than plan ${planRevision.planKey} revision ${String(planRevision.revision)} precommitted`,
+      );
+    }
     // The provider's answer as it is retained: the reference it echoed is
     // projected to a digest, so no recipient-shaped provider string reaches
     // evidence, and the aggregate is the one the envelope carries rather than a

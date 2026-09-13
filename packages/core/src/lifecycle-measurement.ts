@@ -1242,6 +1242,14 @@ export function evaluateLifecycleMeasurement(
     );
   }
   const snapshotObservedAtMs = Date.parse(snapshot.observedAt);
+  // The instant the provider says it computed the result this snapshot carries.
+  // Provenance is graded against it below, and so is the attestation that
+  // vouches for the readout: a record drawn before its own result was computed
+  // cannot be a record of that result.
+  const computedAtMs =
+    snapshot.result === null
+      ? Number.NaN
+      : Date.parse(snapshot.result.computedAt);
   // The answer a retained export was normalized from must be attested by a
   // provider observation recorded on that same record, and that observation
   // must come from the provider that owns the plan's connection. Resolving an
@@ -1347,6 +1355,30 @@ export function evaluateLifecycleMeasurement(
         "An attesting source observation predates the conversion window it reports on",
       ),
     );
+  } else if (
+    Number.isFinite(computedAtMs) &&
+    // Closing after the window is not enough: an export drawn before the moment
+    // it says the result was computed cannot carry that result, so the record
+    // and every provider observation attesting its declared answer have to be
+    // drawn no earlier than the computation they report. A fresh window label
+    // over counts taken six hours before the provider computed them is the same
+    // defect as one taken before the window closed, and a record with no usable
+    // timestamp proves nothing either way.
+    !citedAsProvider.every(
+      (source) =>
+        observedAtOrAfter(source.observedAt, computedAtMs) &&
+        attestingProviderObservations(source).every((entry) =>
+          observedAtOrAfter(entry.observedAt, computedAtMs),
+        ),
+    )
+  ) {
+    issues.push(
+      issue(
+        "source.before_result",
+        "snapshot.sourceEvidenceIds",
+        "An attesting source observation predates the result it vouches for",
+      ),
+    );
   }
 
   // The numbers are attested too, not only the export they claim to come from.
@@ -1375,10 +1407,6 @@ export function evaluateLifecycleMeasurement(
   // provenance repeats the digest. Any of those failing is the same defect: the
   // aggregate is a number no provider record vouches for, so no verdict can
   // rest on it.
-  const computedAtMs =
-    snapshot.result === null
-      ? Number.NaN
-      : Date.parse(snapshot.result.computedAt);
   const attestsReadoutAt = (observedAt: string): boolean => {
     const ms = Date.parse(observedAt);
     if (!Number.isFinite(ms)) return false;

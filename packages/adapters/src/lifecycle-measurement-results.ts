@@ -102,6 +102,16 @@ export class LifecycleMeasurementResultsError extends Error {
  * the plan precommitted rather than for whatever it would default to, and so
  * the answer can state what it computed for and be refused if that is not what
  * was asked.
+ *
+ * The assignment the arms were drawn from is deliberately not among the fields
+ * sent. That identity is the provider's own record of the configuration it
+ * randomized under, and an identity this call hands over is one the answer can
+ * only echo: a provider aggregating arms a different seed, rule version, or arm
+ * mapping produced would state the requested identity over the other
+ * assignment's counts, and the plan's own precommitment would be the only thing
+ * the comparison ever read. The read names the plan revision that precommits
+ * the assignment instead, and the answer states the assignment it aggregated
+ * under, which the caller holds to that precommitment.
  */
 export type LifecycleMeasurementResultsRequest = {
   experiment: string;
@@ -112,13 +122,6 @@ export type LifecycleMeasurementResultsRequest = {
   eligiblePopulationSha256: string;
   assignedUnit: string;
   assignmentMethod: string;
-  /**
-   * The assignment the arms must have been drawn from, sent so the provider
-   * answers for the assignment the plan precommitted: the arms are counts of
-   * one assignment, and a result computed under another one is refused rather
-   * than reported as the plan's.
-   */
-  assignmentConfigurationSha256: string;
   exposureWindowStart: string;
   exposureWindowEnd: string;
   conversionWindowEnd: string;
@@ -180,10 +183,6 @@ export class HttpLifecycleMeasurementResultsClient implements LifecycleMeasureme
     );
     url.searchParams.set("assignedUnit", input.request.assignedUnit);
     url.searchParams.set("assignmentMethod", input.request.assignmentMethod);
-    url.searchParams.set(
-      "assignmentConfigurationSha256",
-      input.request.assignmentConfigurationSha256,
-    );
     url.searchParams.set("periodStart", input.request.exposureWindowStart);
     url.searchParams.set("periodEnd", input.request.exposureWindowEnd);
     url.searchParams.set(
@@ -537,11 +536,16 @@ function assertAggregateResponse(
  *
  * The measured half of an answer cannot be checked anywhere — it is the
  * provider's, and nothing here can recompute it — but what it was *about* can
- * be, and an answer computed for another metric, population, unit, assignment,
- * revision, experiment, or period is refused rather than relabeled as the
- * plan's. Naming the field is what makes the refusal actionable: an answer that
- * disagrees is either a reader's mistake or a provider's, and the two are told
- * apart by which field moved.
+ * be, and an answer computed for another metric, population, unit, assignment
+ * method, revision, experiment, or period is refused rather than relabeled as
+ * the plan's. Naming the field is what makes the refusal actionable: an answer
+ * that disagrees is either a reader's mistake or a provider's, and the two are
+ * told apart by which field moved.
+ *
+ * The assignment identity is not among the fields compared here, because it is
+ * not among the fields asked for: it is the provider's own statement of the
+ * configuration it randomized under, so the caller holds it to the plan
+ * revision's precommitment rather than to a value this call supplied.
  *
  * It is exported because the comparison binds the answer, not one reader. A
  * `LifecycleMeasurementResultsPort` is a seam a caller supplies, so a handler
@@ -576,10 +580,6 @@ export function assertLifecycleMeasurementAnswerMatchesRequest(
     value.configuration.assignmentMethod === request.assignmentMethod
       ? null
       : "assignmentMethod",
-    value.configuration.assignmentConfigurationSha256 ===
-    request.assignmentConfigurationSha256
-      ? null
-      : "assignmentConfigurationSha256",
     value.periodStart === request.exposureWindowStart ? null : "periodStart",
     value.periodEnd === request.exposureWindowEnd ? null : "periodEnd",
     value.conversionWindowEnd === request.conversionWindowEnd

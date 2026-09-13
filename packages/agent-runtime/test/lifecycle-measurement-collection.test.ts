@@ -163,7 +163,10 @@ const aggregate: LifecycleMeasurementProviderAggregate = {
  * it was asked about, echoed, and the aggregate it read. Built from the request
  * because the look's windows and the plan's configuration are what the request
  * fixes; a case that needs the answer to state another configuration overrides
- * the field it moves, which is the shape a reader refuses.
+ * the field it moves, which is the shape a reader refuses. The assignment
+ * identity is not a request field, so it is taken from the plan the read named:
+ * the answer states the assignment the provider says it aggregated under, and
+ * the handler holds that statement to the plan's own.
  */
 function envelopeFor(
   request: LifecycleMeasurementResultsRequest,
@@ -182,7 +185,7 @@ function envelopeFor(
       eligiblePopulationSha256: request.eligiblePopulationSha256,
       assignedUnit: request.assignedUnit,
       assignmentMethod: request.assignmentMethod,
-      assignmentConfigurationSha256: request.assignmentConfigurationSha256,
+      assignmentConfigurationSha256: plan.assignmentConfigurationSha256,
       ...(answer.configuration ?? {}),
     },
     periodStart: request.exposureWindowStart,
@@ -223,7 +226,7 @@ const decision: LifecycleMeasurementDecision = {
   admissible: true,
   issues: [],
   allowedUses: ["experiment_decision_evidence"],
-  evaluatorVersion: "1.5.0",
+  evaluatorVersion: "1.6.0",
   treatmentExposed: 880,
   holdoutExposed: 96,
 };
@@ -440,7 +443,11 @@ describe("lifecycle measurement collection capability", () => {
     const output = await invoke(harness);
 
     // The provider is asked for exactly the period the committed plan fixed for
-    // this ordinal, under the plan revision's own identity and digest.
+    // this ordinal, under the plan revision's own identity and digest. The
+    // assignment identity is deliberately absent: the read names the plan
+    // revision that precommitted the assignment, and the answer states the
+    // assignment it aggregated under, so the two are held to each other instead
+    // of one of them being echoed off what the read handed over.
     const window = lifecycleMeasurementLookWindow(plan, 1);
     expect(window).not.toBeNull();
     expect(harness.requests).toEqual([
@@ -453,7 +460,6 @@ describe("lifecycle measurement collection capability", () => {
         eligiblePopulationSha256: plan.eligiblePopulationSha256,
         assignedUnit: plan.assignedUnit,
         assignmentMethod: plan.assignmentMethod,
-        assignmentConfigurationSha256: plan.assignmentConfigurationSha256,
         exposureWindowStart: window?.exposureWindowStart,
         exposureWindowEnd: window?.exposureWindowEnd,
         conversionWindowEnd: window?.conversionWindowEnd,
@@ -901,6 +907,32 @@ describe("lifecycle measurement collection capability", () => {
 
     expect(isNonRetryableAgentError(error)).toBe(true);
     expect((error as Error).message).toContain("experiment");
+    expect(harness.ingests).toHaveLength(0);
+  });
+
+  it("refuses an answer drawn from another assignment than the plan precommitted", async () => {
+    // The assignment method says how units are assigned; the identity says
+    // which assignment was made. A provider can report the same population,
+    // unit, method, and allocation while aggregating an assignment another seed
+    // or rule version put together, and then the plan's number would be a
+    // measurement of something the plan never precommitted. The plan is the one
+    // record that fixed the assignment before the data was seen, so the
+    // answer's own statement of it is held to the plan's, and a mismatch is a
+    // refusal rather than a readout — nothing is retained to be filed later.
+    const harness = setup({
+      answer: {
+        configuration: { assignmentConfigurationSha256: "9f".repeat(32) },
+      },
+    });
+
+    const error = await refusal(harness);
+
+    expect(isNonRetryableAgentError(error)).toBe(true);
+    expect((error as Error).message).toContain(planKey);
+    expect((error as Error).message).toContain("assignment");
+    // Which statement disagreed is named by the plan it is held to, not by the
+    // digest the answer offered.
+    expect((error as Error).message).not.toContain("9f".repeat(32));
     expect(harness.ingests).toHaveLength(0);
   });
 

@@ -432,7 +432,7 @@ describe("lifecycle holdout measurement evaluation", () => {
       summarize(decision),
     );
     expect(JSON.stringify(input)).toBe(before);
-    expect(decision.evaluatorVersion).toBe("1.5.0");
+    expect(decision.evaluatorVersion).toBe("1.6.0");
   });
 
   it("reports the exposed arm sizes it decided on", () => {

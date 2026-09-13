@@ -25,6 +25,7 @@ import type { Evidence, Run } from "@lantern/company-model";
 import {
   AgentWorkerRuntime,
   createLifecycleMeasurementCollectionHandler,
+  isNonRetryableAgentError,
   type AgentJobHandler,
   type AgentTaskState,
   type AgentTransport,
@@ -1499,7 +1500,14 @@ if (!databaseUrl) {
       experiment?: string;
       configuration?: Partial<LifecycleMeasurementProviderConfiguration>;
     };
+    // The assignment the stub provider says it aggregated under. The read does
+    // not ask for one, so the answer states it here, as the plan's own record
+    // holds it: the default is the assignment the fixture plans precommit, and
+    // a case that moves it is an answer drawn from another assignment.
+    assignmentConfigurationSha256?: string;
   }) {
+    const answeredAssignment =
+      input.assignmentConfigurationSha256 ?? ASSIGNMENT_CONFIGURATION_SHA256;
     const measurements = new PostgresLifecycleMeasurementStore(sql);
     return createLifecycleMeasurementCollectionHandler({
       connections,
@@ -1525,8 +1533,7 @@ if (!databaseUrl) {
                 eligiblePopulationSha256: port.request.eligiblePopulationSha256,
                 assignedUnit: port.request.assignedUnit,
                 assignmentMethod: port.request.assignmentMethod,
-                assignmentConfigurationSha256:
-                  port.request.assignmentConfigurationSha256,
+                assignmentConfigurationSha256: answeredAssignment,
                 ...input.answer?.configuration,
               },
               periodStart: port.request.exposureWindowStart,
@@ -4299,6 +4306,93 @@ if (!databaseUrl) {
     ).rejects.toBeInstanceOf(LifecycleMeasurementPlanIntegrityError);
   });
 
+  it("refuses a plan row whose document omits or nulls an identity digest", async () => {
+    const applicationId = applications.main;
+    const planKey = "unstated-identity-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    await seedPlanRevision(applicationId, connectionId, { planKey });
+
+    // The document's identity digests are the only conjuncts of the row's
+    // identity check that read their key and nothing else, so they are the only
+    // ones a missing or JSON-null field leaves NULL — and a CHECK treats NULL as
+    // satisfied. Left unguarded, exactly the documents the check exists to
+    // refuse would be admitted: a plan with no experiment digest cannot be
+    // resolved against a connection, and a plan with no assignment digest can
+    // never be held to the assignment an answer states. The two shapes are
+    // graded separately, because dropping a key and writing a JSON null reach
+    // the same NULL by different routes.
+    const refused: [string, () => Promise<unknown>][] = [
+      [
+        "omitting the experiment digest",
+        () => sql`
+          UPDATE lifecycle_measurement_plans
+             SET plan = plan - 'experimentSha256'
+           WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+        `,
+      ],
+      [
+        "nulling the experiment digest",
+        () => sql`
+          UPDATE lifecycle_measurement_plans
+             SET plan = jsonb_set(plan, '{experimentSha256}', 'null'::jsonb)
+           WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+        `,
+      ],
+      [
+        "omitting the assignment identity",
+        () => sql`
+          UPDATE lifecycle_measurement_plans
+             SET plan = plan - 'assignmentConfigurationSha256'
+           WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+        `,
+      ],
+      [
+        "nulling the assignment identity",
+        () => sql`
+          UPDATE lifecycle_measurement_plans
+             SET plan = jsonb_set(
+               plan, '{assignmentConfigurationSha256}', 'null'::jsonb
+             )
+           WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+        `,
+      ],
+      // A digest that is present but not a digest is refused by the same
+      // conjunct, so the guard is not a check that admits every present value.
+      [
+        "writing a non-digest experiment value",
+        () => sql`
+          UPDATE lifecycle_measurement_plans
+             SET plan = jsonb_set(
+               plan, '{experimentSha256}', to_jsonb('not-a-digest'::text)
+             )
+           WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+        `,
+      ],
+    ];
+
+    for (const [description, update] of refused) {
+      await expect(update(), `${description} was admitted`).rejects.toThrow(
+        /document_identity_check/,
+      );
+    }
+
+    // A field the identity check does not cover is still writable, so the
+    // refusals above are the identity conjuncts biting rather than the row
+    // being unwritable for some other reason.
+    await sql`
+      UPDATE lifecycle_measurement_plans
+         SET plan = jsonb_set(plan, '{minimumSamplePerArm}', to_jsonb(1000))
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    const [row] = await sql<{ minimumSamplePerArm: number }[]>`
+      SELECT (plan->>'minimumSamplePerArm')::integer AS "minimumSamplePerArm"
+        FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    expect(row?.minimumSamplePerArm).toBe(1000);
+  });
+
   it("refuses an admitted snapshot that does not hash to the digest stored beside it", async () => {
     const applicationId = applications.main;
     const planKey = "tampered-snapshot-digest";
@@ -4807,12 +4901,14 @@ if (!databaseUrl) {
         planRevisionSha256: canonicalSha256(plan),
         // The read states the measurement it wants, not only the period: the
         // answer states what it computed for, and a read that asked for
-        // nothing would leave nothing to refuse an answer about.
+        // nothing would leave nothing to refuse an answer about. The assignment
+        // identity is not asked for — an identity the read hands over is one
+        // the answer can only echo back — so the plan revision the read named
+        // is what the answer's own statement of it is held to.
         primaryMetricKey: plan.primaryMetric.metricKey,
         eligiblePopulationSha256: plan.eligiblePopulationSha256,
         assignedUnit: plan.assignedUnit,
         assignmentMethod: plan.assignmentMethod,
-        assignmentConfigurationSha256: plan.assignmentConfigurationSha256,
         exposureWindowStart: window?.exposureWindowStart,
         exposureWindowEnd: window?.exposureWindowEnd,
         conversionWindowEnd: window?.conversionWindowEnd,
@@ -5284,6 +5380,53 @@ if (!databaseUrl) {
     ).rejects.toThrow(/primaryMetricKey/);
     // Nothing was filed against the revision: a refused answer leaves no
     // snapshot for a later look to be graded against.
+    expect(await snapshotRows(applicationId, planKey)).toHaveLength(0);
+  });
+
+  it("refuses a port answer drawn from another assignment rather than filing it", async () => {
+    // The port is a seam the caller supplies, so an answer can reach the
+    // admission without a pinned reader having compared it to the read. The
+    // assignment the plan precommitted is what makes the arms a measurement of
+    // the plan's own experiment: a provider reporting this population, unit,
+    // method, and allocation while aggregating an assignment another seed or
+    // rule version put together would otherwise be filed as the plan's
+    // measurement. The comparison is made here, against the revision the read
+    // named, and a mismatch stops the run with the revision still unfiled.
+    const applicationId = applications.main;
+    const planKey = "port-assignment-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const window = lifecycleMeasurementLookWindow(plan, 1);
+    expect(window).not.toBeNull();
+    const observedAt = new Date().toISOString();
+    const handler = measurementCollector({
+      aggregate: providerAggregate({
+        providerSnapshotId: randomBytes(32).toString("hex"),
+        observedAt,
+        computedAt: window?.conversionWindowEnd ?? observedAt,
+      }),
+      assignmentConfigurationSha256: "9f".repeat(32),
+    });
+
+    const error = await collectMeasurement(
+      handler,
+      await seedMeasurementRun({
+        applicationId,
+        connectionId,
+        plan,
+        lookIndex: 1,
+      }),
+    ).catch((caught: unknown) => caught);
+
+    expect(isNonRetryableAgentError(error)).toBe(true);
+    // The plan revision is named as the record the answer's statement was held
+    // to, and the digest the answer offered is not logged.
+    expect((error as Error).message).toContain(planKey);
+    expect((error as Error).message).toContain("assignment");
+    expect((error as Error).message).not.toContain("9f".repeat(32));
     expect(await snapshotRows(applicationId, planKey)).toHaveLength(0);
   });
 }
