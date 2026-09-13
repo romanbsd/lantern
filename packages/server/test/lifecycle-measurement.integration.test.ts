@@ -32,12 +32,14 @@ import {
   LifecycleMeasurementJourneyNotFoundError,
   LifecycleMeasurementJourneySupersededError,
   LifecycleMeasurementMetricNotCataloguedError,
+  LifecycleMeasurementPlanIntegrityError,
   LifecycleMeasurementPlanNotFoundError,
   LifecycleMeasurementPlanConflictError,
   LifecycleMeasurementPlanPostHocError,
   LifecycleMeasurementPlanVersionError,
   LifecycleMeasurementRequestConflictError,
   LifecycleMeasurementSnapshotConflictError,
+  LifecycleMeasurementSnapshotIntegrityError,
   LifecycleMeasurementSnapshotVersionError,
   PostgresApplicationStore,
   PostgresAuditStore,
@@ -559,6 +561,8 @@ if (!databaseUrl) {
     "provenance-plan",
     "stale-plan-schema",
     "stale-snapshot-schema",
+    "tampered-plan-digest",
+    "tampered-snapshot-digest",
     "stale-prior-look",
     "catalogue-plan",
     "unreconciled-export-plan",
@@ -2287,10 +2291,14 @@ if (!databaseUrl) {
     // key and one at the 120-character maximum are both storable, so a
     // capability-scoped connection whose provider passes contracts is never
     // refused by the database as an unhandled failure. The document carries the
-    // identities its columns do, because the table also refuses a row whose
-    // document disagrees with them.
+    // identities its columns do — the provider, the snapshot identity and
+    // payload digest it is keyed by, and the status it reports — because the
+    // table also refuses a row whose document disagrees with them.
     const observedAt = new Date();
-    const insertProvider = (provider: string) => sql`
+    const insertProvider = (provider: string) => {
+      const providerSnapshotId = randomBytes(32).toString("hex");
+      const sourceSha256 = sourceDigest(applicationId);
+      return sql`
       INSERT INTO lifecycle_measurement_snapshots (
         application_id, id, plan_id, plan_key, plan_revision, journey_key,
         journey_revision, connection_id, provider, provider_snapshot_id,
@@ -2299,12 +2307,15 @@ if (!databaseUrl) {
       ) VALUES (
         ${applicationId}, ${randomUUID()}, ${planId}, ${planKey},
         ${plan.revision}, ${plan.journeyKey}, ${plan.journeyRevision},
-        ${connectionId}, ${provider}, ${randomBytes(32).toString("hex")},
-        ${sourceDigest(applicationId)}, ${canonicalSha256({ provider })},
+        ${connectionId}, ${provider}, ${providerSnapshotId},
+        ${sourceSha256}, ${canonicalSha256({ provider })},
         ${observedAt}, 'complete', 'inconclusive',
         ${sql.json({ decision: "inconclusive" })},
         ${sql.json({
           provider,
+          providerSnapshotId,
+          sourceSha256,
+          status: "complete",
           planKey,
           planRevision: plan.revision,
           journeyKey: plan.journeyKey,
@@ -2314,6 +2325,7 @@ if (!databaseUrl) {
         ${LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION}, ${citation.id}
       )
     `;
+    };
     await insertProvider("a");
     await insertProvider(`a${"b".repeat(119)}`);
     for (const invalid of [
@@ -3207,20 +3219,37 @@ if (!databaseUrl) {
     if (!admittedId) throw new Error("fixture snapshot was not admitted");
 
     /**
-     * A copy of the admitted snapshot with one column patched, and the
-     * documents that column summarizes patched to agree with it — so each case
-     * gets exactly one thing wrong and the constraint it asserts is the one
-     * that refuses the row.
+     * A copy of the admitted snapshot with the columns a case patches and the
+     * document patched to agree with them — the plan identity it copies and the
+     * provider snapshot identity it is stored under. Each case gets exactly one
+     * thing wrong, so the constraint it asserts is the one that refuses the
+     * row; a case about the two halves of a row disagreeing states the document
+     * itself instead.
      */
     const copySnapshot = (options: {
       providerSnapshotId: string;
       decision: string;
       documentDecision?: string;
-      planRevisionDelta?: number;
+      planKey?: string;
+      planRevision?: number;
+      /** The document this row carries, where a case is about it disagreeing. */
+      document?: ReturnType<typeof sql>;
     }) => {
-      const delta = options.planRevisionDelta ?? 0;
-      const revision = plan.revision + delta;
+      const planKey = options.planKey ?? plan.planKey;
+      const revision = options.planRevision ?? plan.revision;
       const documentDecision = options.documentDecision ?? options.decision;
+      const identityPatch = sql`
+        jsonb_set(
+          jsonb_set(
+            jsonb_set(
+              snapshot, '{planKey}', to_jsonb(${planKey}::text)
+            ),
+            '{planRevision}', to_jsonb(${String(revision)}::text)
+          ),
+          '{providerSnapshotId}',
+          to_jsonb(${options.providerSnapshotId}::text)
+        )
+      `;
       return sql`
       INSERT INTO lifecycle_measurement_snapshots (
         application_id, id, plan_id, plan_key, plan_revision, journey_key,
@@ -3228,7 +3257,7 @@ if (!databaseUrl) {
         source_sha256, snapshot_sha256, observed_at, status, decision,
         decision_detail, snapshot, snapshot_schema_version, evidence_id
       )
-      SELECT application_id, gen_random_uuid(), plan_id, plan_key,
+      SELECT application_id, gen_random_uuid(), plan_id, ${planKey}::text,
              ${revision}::integer, journey_key, journey_revision,
              connection_id, provider, ${options.providerSnapshotId},
              source_sha256, snapshot_sha256, observed_at, status,
@@ -3236,11 +3265,7 @@ if (!databaseUrl) {
              jsonb_set(
                decision_detail, '{decision}', to_jsonb(${documentDecision}::text)
              ),
-             ${
-               delta === 0
-                 ? sql`snapshot`
-                 : sql`jsonb_set(snapshot, '{planRevision}', to_jsonb(${String(revision)}::text))`
-             },
+             ${options.document ?? identityPatch},
              snapshot_schema_version, evidence_id
         FROM lifecycle_measurement_snapshots
        WHERE application_id = ${applicationId} AND id = ${admittedId}
@@ -3255,7 +3280,31 @@ if (!databaseUrl) {
       copySnapshot({
         providerSnapshotId: "b".repeat(64),
         decision: "inconclusive",
-        planRevisionDelta: 1,
+        planRevision: plan.revision + 1,
+      }),
+    ).rejects.toThrow(/plan_identity_fk/);
+
+    // The identity of one plan row under the id of another: the key and the
+    // revision exist, they just belong to a different plan than the row names.
+    // Two foreign keys — one for the id, one for the key and revision — would
+    // each find a valid row here, so a winning verdict could be indexed under
+    // one plan while claiming another's revision. The plan identity is one
+    // row's, and this is the case that says so.
+    const otherPlanKey = "cross-link-plan";
+    const otherConnectionId = await createConnection(
+      applicationId,
+      otherPlanKey,
+    );
+    await seedJourneyRevision(applicationId, otherConnectionId);
+    await seedPlanRevision(applicationId, otherConnectionId, {
+      planKey: otherPlanKey,
+    });
+    await expect(
+      copySnapshot({
+        providerSnapshotId: "e".repeat(64),
+        decision: "inconclusive",
+        planKey: otherPlanKey,
+        planRevision: 1,
       }),
     ).rejects.toThrow(/plan_identity_fk/);
 
@@ -3276,6 +3325,39 @@ if (!databaseUrl) {
         documentDecision: "inconclusive",
       }),
     ).rejects.toThrow(/verdict_check/);
+
+    // The identities a reader resolves the row by are columns too, and they have
+    // to be the ones the document carries: the snapshot identity a repeated
+    // result is recognized under, the payload digest a readout cites, and the
+    // status a listing reports. A row whose column says one thing while the
+    // document it grades says another answers with one result and grades
+    // another, so the database refuses the disagreement here rather than
+    // leaving it to every reader to notice.
+    await expect(
+      copySnapshot({
+        providerSnapshotId: "f".repeat(64),
+        decision: "inconclusive",
+        document: sql`snapshot`,
+      }),
+    ).rejects.toThrow(/document_identity_check/);
+    await expect(
+      copySnapshot({
+        providerSnapshotId: "1".repeat(64),
+        decision: "inconclusive",
+        document: sql`jsonb_set(
+          snapshot, '{sourceSha256}', to_jsonb(${"2".repeat(64)}::text)
+        )`,
+      }),
+    ).rejects.toThrow(/document_identity_check/);
+    await expect(
+      copySnapshot({
+        providerSnapshotId: "3".repeat(64),
+        decision: "inconclusive",
+        document: sql`jsonb_set(
+          snapshot, '{status}', to_jsonb(${"no_data"}::text)
+        )`,
+      }),
+    ).rejects.toThrow(/document_identity_check/);
   });
 
   it("serialises racing different snapshots for one plan revision", async () => {
@@ -3835,6 +3917,72 @@ if (!databaseUrl) {
     ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotVersionError);
   });
 
+  it("refuses a plan revision that does not hash to the digest stored beside it", async () => {
+    const applicationId = applications.main;
+    const planKey = "tampered-plan-digest";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+
+    // The digest is the identity of the revision every verdict derived from it
+    // was graded against, and readers recompute it from the document rather
+    // than taking the column's word for it. A row whose digest no longer names
+    // the document beside it would grade a result against a prediction nobody
+    // wrote, so it is refused instead of read back.
+    await sql`
+      UPDATE lifecycle_measurement_plans
+         SET plan_sha256 = ${"0".repeat(64)}
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        await ingestRequest(applicationId, plan),
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementPlanIntegrityError);
+  });
+
+  it("refuses an admitted snapshot that does not hash to the digest stored beside it", async () => {
+    const applicationId = applications.main;
+    const planKey = "tampered-snapshot-digest";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const request = await ingestRequest(applicationId, plan);
+    const admitted = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      request,
+      operator.id,
+    );
+    expect(admitted.decision.decision).toBe("candidate_win");
+
+    // The digest is what a repeated write is answered from, so it is recomputed
+    // from the retained document rather than read back: a row that no longer
+    // hashes to its own identity cannot be answered as the verdict it committed.
+    await sql`
+      UPDATE lifecycle_measurement_snapshots
+         SET snapshot_sha256 = ${"0".repeat(64)}
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        {
+          idempotencyKey: `lifecycle-holdout-${randomUUID()}`,
+          snapshot: request.snapshot,
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotIntegrityError);
+  });
+
   it("collects one provider readout through the worker capability into an admissible verdict", async () => {
     const applicationId = applications.main;
     const planKey = "collected-plan";
@@ -4064,5 +4212,102 @@ if (!databaseUrl) {
     // export under the provider's snapshot identity, the attestation under its
     // own content digest.
     expect(await citedEvidence(applicationId, planKey)).toHaveLength(2);
+  });
+
+  it("keeps two providers' identical exports apart instead of citing one for the other", async () => {
+    // An export record's identity is a function of the record — the provider
+    // that produced it, the adapter revision that normalized it, the provider
+    // snapshot identity, and the payload's digest — because evidence recorded
+    // under an identity that already exists is kept as the row that exists,
+    // provenance and all. Two providers whose exports normalize to the same
+    // payload under the same snapshot identity would otherwise share one
+    // record, and the second provider's result would cite an observation
+    // attributed to the first and be graded inconclusive for citing a foreign
+    // provider's evidence.
+    const applicationId = applications.main;
+    const firstKey = "dual-provider-first";
+    const secondKey = "dual-provider-second";
+    const firstConnectionId = await createConnection(applicationId, firstKey);
+    await seedJourneyRevision(applicationId, firstConnectionId);
+    const secondConnectionId = await createConnection(applicationId, secondKey);
+    await seedJourneyRevision(applicationId, secondConnectionId);
+
+    // One timeline for both plans, so the two measure the same period and their
+    // retained payloads are byte-identical: the provider is the only thing the
+    // case moves.
+    const origin = planTimelineOrigin();
+    const firstPlan = await seedPlanRevision(applicationId, firstConnectionId, {
+      planKey: firstKey,
+      firstExposureWindowStart: origin,
+    });
+    const secondPlan = await seedPlanRevision(
+      applicationId,
+      secondConnectionId,
+      { planKey: secondKey, firstExposureWindowStart: origin },
+    );
+    const window = lifecycleMeasurementLookWindow(firstPlan, 1);
+    expect(window).not.toBeNull();
+
+    // One provider snapshot, read by both connections: the same aggregate
+    // object, so the payload each reader retains is the same byte string.
+    const providerSnapshotId = randomBytes(32).toString("hex");
+    const observedAt = new Date().toISOString();
+    const aggregate = providerAggregate({
+      providerSnapshotId,
+      observedAt,
+      computedAt: window?.conversionWindowEnd ?? observedAt,
+    });
+    const handler = measurementCollector({ aggregate });
+
+    const first = await collectMeasurement(
+      handler,
+      await seedMeasurementRun({
+        applicationId,
+        connectionId: firstConnectionId,
+        plan: firstPlan,
+        lookIndex: 1,
+      }),
+    );
+    const second = await collectMeasurement(
+      handler,
+      await seedMeasurementRun({
+        applicationId,
+        connectionId: secondConnectionId,
+        plan: secondPlan,
+        lookIndex: 1,
+      }),
+    );
+    for (const collection of [first, second]) {
+      expect(collection.value).toMatchObject({
+        decision: "candidate_win",
+        admissible: true,
+        issueCodes: [],
+      });
+      expect(collection.stages).toEqual([
+        "provider_collection_started",
+        "measurement_result_admitted",
+      ]);
+    }
+
+    // Each verdict rests on the export its own provider observed.
+    const citedExports = await sql<{ plan_key: string; provider: string }[]>`
+      SELECT snapshot.plan_key, export.provenance->0->>'source' AS provider
+        FROM lifecycle_measurement_snapshots snapshot
+        JOIN evidence_records export
+          ON export.application_id = snapshot.application_id
+         AND export.id::text IN (
+               SELECT jsonb_array_elements_text(
+                 snapshot.snapshot->'sourceEvidenceIds'
+               )
+             )
+       WHERE snapshot.application_id = ${applicationId}
+         AND snapshot.plan_key IN (${firstKey}, ${secondKey})
+         AND export.source = ${LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE}
+       ORDER BY snapshot.plan_key
+    `;
+    expect(citedExports).toEqual([
+      { plan_key: firstKey, provider: providerFor(firstKey) },
+      { plan_key: secondKey, provider: providerFor(secondKey) },
+    ]);
   });
 }

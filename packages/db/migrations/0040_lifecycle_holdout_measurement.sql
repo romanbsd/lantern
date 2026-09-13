@@ -76,7 +76,17 @@ CREATE TABLE lifecycle_measurement_plans (
   CONSTRAINT lifecycle_measurement_plans_revision_unique
     UNIQUE (application_id, plan_key, revision),
   CONSTRAINT lifecycle_measurement_plans_request_unique
-    UNIQUE (application_id, request_id)
+    UNIQUE (application_id, request_id),
+  -- The identity a snapshot copies is one plan row's, fields and all, so the
+  -- fields a copy is made of are unique only together with the row they name.
+  -- A key covering `(application_id, id)` alone would leave the copied plan
+  -- key, revision, journey, and connection free to describe another revision
+  -- under this row's id.
+  CONSTRAINT lifecycle_measurement_plans_identity_unique
+    UNIQUE (
+      application_id, id, plan_key, revision, journey_key, journey_revision,
+      connection_id
+    )
 );
 
 CREATE INDEX lifecycle_measurement_plans_latest_idx
@@ -143,10 +153,20 @@ CREATE TABLE lifecycle_measurement_snapshots (
   -- The same agreement between the document and its denormalized identities as
   -- the plan table requires, so a snapshot written directly in SQL cannot carry
   -- a clean plan, journey, or provider column and a handle inside the document.
+  -- The columns a query resolves a snapshot by are covered too, not only the
+  -- ones a constraint keys it by: the natural key a repeated result is
+  -- recognized under, the source digest a readout cites, and the status a
+  -- listing reports are read from the columns, while the verdict is graded from
+  -- the document, so a row where those disagree answers with one result and
+  -- grades another.
   CONSTRAINT lifecycle_measurement_snapshots_document_identity_check CHECK (
     snapshot->>'planKey' IS NOT DISTINCT FROM plan_key
     AND snapshot->>'journeyKey' IS NOT DISTINCT FROM journey_key
     AND snapshot->>'provider' IS NOT DISTINCT FROM provider
+    AND snapshot->>'providerSnapshotId'
+      IS NOT DISTINCT FROM provider_snapshot_id
+    AND snapshot->>'sourceSha256' IS NOT DISTINCT FROM source_sha256
+    AND snapshot->>'status' IS NOT DISTINCT FROM status
     AND (snapshot->>'planRevision') ~ '^[0-9]{1,6}$'
     AND (snapshot->>'planRevision')::integer IS NOT DISTINCT FROM plan_revision
     AND (snapshot->>'journeyRevision') ~ '^[0-9]{1,6}$'
@@ -163,18 +183,24 @@ CREATE TABLE lifecycle_measurement_snapshots (
   evidence_id uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (application_id, id),
-  CONSTRAINT lifecycle_measurement_snapshots_plan_fk
-    FOREIGN KEY (application_id, plan_id)
-    REFERENCES lifecycle_measurement_plans(application_id, id)
-    ON DELETE RESTRICT,
-  -- The denormalized plan identity is bound to the plan row it names, not only
-  -- to the document it repeats. `plan_id` alone leaves the plan key and
-  -- revision free to describe another plan, which would let two rows claim the
-  -- winning verdict of one revision under two identities and slip past both
-  -- the single-win index and the one-result-per-revision rule.
+  -- Every denormalized identity this row copies is bound to one plan row, not
+  -- only to the document beside it. `plan_id` alone leaves the plan key,
+  -- revision, journey, and connection free to describe another revision, which
+  -- would let two rows claim the winning verdict of one revision under two
+  -- identities and slip past both the single-win index and the
+  -- one-result-per-revision rule. Independent foreign keys cannot close that:
+  -- each one finds a different valid row, so a snapshot could name this plan by
+  -- id while naming another plan's key, revision, journey, and connection. One
+  -- composite key is what makes them the identity of a single row.
   CONSTRAINT lifecycle_measurement_snapshots_plan_identity_fk
-    FOREIGN KEY (application_id, plan_key, plan_revision)
-    REFERENCES lifecycle_measurement_plans(application_id, plan_key, revision)
+    FOREIGN KEY (
+      application_id, plan_id, plan_key, plan_revision, journey_key,
+      journey_revision, connection_id
+    )
+    REFERENCES lifecycle_measurement_plans (
+      application_id, id, plan_key, revision, journey_key, journey_revision,
+      connection_id
+    )
     ON DELETE RESTRICT,
   CONSTRAINT lifecycle_measurement_snapshots_evidence_fk
     FOREIGN KEY (application_id, evidence_id)

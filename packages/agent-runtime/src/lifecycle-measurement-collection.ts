@@ -580,12 +580,25 @@ async function readAggregate(
  * require the export to be vouched for by the connection's provider.
  *
  * The id is a function of the record rather than of the run that read it — the
- * application, the provider snapshot identity, and the retained payload's
+ * application, the provider that produced the export, the adapter revision that
+ * normalized it, the provider snapshot identity, and the retained payload's
  * digest — because the citations a snapshot names are part of the snapshot's
  * own digest. Two runs reading the identical provider answer have to produce
  * the same record, so that admitting the second one replays the first; an id
  * that moved with the run would make the same provider answer look like
  * different content and be refused as a contradiction.
+ *
+ * The provider and the adapter revision are part of that identity because the
+ * provenance the record carries is not: evidence with the same id and content
+ * is kept as the row that already exists, so two providers whose exports
+ * normalize to the same payload under the same snapshot identity would share
+ * one record, and the second provider's result would cite an observation
+ * attributed to the first and be graded inconclusive. The revision is a
+ * property of the normalizer, so a re-run under a newer one has to retain its
+ * own record rather than inherit provenance naming the older one. The catalogue
+ * pins one revision per provider, so a change of revision arrives as a change
+ * of provider and the provider is what a test can move; naming the revision
+ * keeps the identity right for a catalogue that ever pins a second one.
  */
 function exportEvidenceRecord(input: {
   run: EvidenceRunContext;
@@ -596,7 +609,7 @@ function exportEvidenceRecord(input: {
 }): Evidence {
   return parseCompanyDefinition<Evidence>("Evidence", {
     id: deterministicUuid(
-      `${input.run.applicationId}:lifecycle-measurement-export:${input.payload.aggregate.providerSnapshotId}:${input.sourceSha256}`,
+      `${input.run.applicationId}:lifecycle-measurement-export:${input.connection.provider}:${input.adapterRevision}:${input.payload.aggregate.providerSnapshotId}:${input.sourceSha256}`,
     ),
     type: "evidence",
     schemaVersion: "1.0.0",
