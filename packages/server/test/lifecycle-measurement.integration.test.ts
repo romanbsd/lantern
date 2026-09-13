@@ -87,6 +87,16 @@ const PLAN_CONVERSION_WINDOW_HOURS = 72;
  */
 const PROVIDER_RESPONSE_SHA256 = "d4".repeat(32);
 
+/**
+ * The assignment the fixture plans precommit and their exports state. It is the
+ * identity the provider randomizes under — a digest of its experiment revision,
+ * rule, seed material, arm mapping, and allocation — so these tests can only
+ * declare one; what they grade is that the plan's declaration and the answer
+ * agree, and a case about an export drawn from another assignment states its
+ * own digest.
+ */
+const ASSIGNMENT_CONFIGURATION_SHA256 = "c3".repeat(32);
+
 if (!databaseUrl) {
   describe.skip("lifecycle measurement PostgreSQL integration", () => {
     it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
@@ -160,6 +170,7 @@ if (!databaseUrl) {
       assignedUnit: "account",
       allocation: { treatmentPercent: 90, holdoutPercent: 10 },
       assignmentMethod: "deterministic_hash",
+      assignmentConfigurationSha256: ASSIGNMENT_CONFIGURATION_SHA256,
       // The plan declares the instant its timeline opens before the result is
       // seen; the snapshot that reads it takes its windows from the plan, so
       // the two cannot disagree by a millisecond.
@@ -315,11 +326,13 @@ if (!databaseUrl) {
       providerResponseSha256: PROVIDER_RESPONSE_SHA256,
       // Projected from the readout like the period and the aggregate, so a case
       // that patches the readout is not also making a claim about what the
-      // export computed for. The revision digest is the one thing the readout
-      // cannot state back, and it is the digest the revision was seeded under.
-      // A case about the record's own configuration states the fields it moves
-      // here, which is how an export that disagrees with the readout is written
-      // without the two being one projection.
+      // export computed for. The two things the readout cannot state back are
+      // the revision digest, which is the digest the revision was seeded under,
+      // and the assignment the arms were drawn from, which the provider names
+      // and the readout never restates. A case about the record's own
+      // configuration states the fields it moves here, which is how an export
+      // that disagrees with the readout is written without the two being one
+      // projection.
       configuration: {
         planKey: value.planKey,
         planRevision: value.planRevision,
@@ -328,6 +341,7 @@ if (!databaseUrl) {
         eligiblePopulationSha256: value.eligiblePopulationSha256,
         assignedUnit: value.assignedUnit,
         assignmentMethod: value.assignmentMethod,
+        assignmentConfigurationSha256: plan.assignmentConfigurationSha256,
         ...((configuration as Record<string, unknown> | undefined) ?? {}),
       },
       periodStart: value.exposureWindowStart,
@@ -695,6 +709,7 @@ if (!databaseUrl) {
     "connection-change-plan",
     "guardrail-harm-plan",
     "self-attested-export-plan",
+    "foreign-assignment-plan",
   ] as const;
 
   /**
@@ -1510,6 +1525,8 @@ if (!databaseUrl) {
                 eligiblePopulationSha256: port.request.eligiblePopulationSha256,
                 assignedUnit: port.request.assignedUnit,
                 assignmentMethod: port.request.assignmentMethod,
+                assignmentConfigurationSha256:
+                  port.request.assignmentConfigurationSha256,
                 ...input.answer?.configuration,
               },
               periodStart: port.request.exposureWindowStart,
@@ -2816,6 +2833,38 @@ if (!databaseUrl) {
       applicationId,
       await ingestRequest(applicationId, plan, {
         exportedConfiguration: { primaryMetricKey: "purchase_rate" },
+      }),
+      operator.id,
+    );
+
+    expect(result.decision.decision).toBe("inconclusive");
+    expect(result.decision.admissible).toBe(false);
+    expect(result.decision.issues.map((entry) => entry.code)).toContain(
+      "provider.export_unreconciled",
+    );
+  });
+
+  it("refuses a snapshot whose cited export was drawn from another assignment", async () => {
+    const applicationId = applications.main;
+    const planKey = "foreign-assignment-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+
+    // The arms are counts of one assignment, and the identity of that
+    // assignment is the provider's: a result computed under another seed, rule
+    // version, or arm mapping reports the same population, unit, method, and
+    // allocation as this plan and would reconcile on every one of them. The
+    // plan precommitted which assignment its arms are drawn from, so an export
+    // that states another one is an export of a different measurement.
+    const result = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      await ingestRequest(applicationId, plan, {
+        exportedConfiguration: {
+          assignmentConfigurationSha256: "9f".repeat(32),
+        },
       }),
       operator.id,
     );
@@ -4763,6 +4812,7 @@ if (!databaseUrl) {
         eligiblePopulationSha256: plan.eligiblePopulationSha256,
         assignedUnit: plan.assignedUnit,
         assignmentMethod: plan.assignmentMethod,
+        assignmentConfigurationSha256: plan.assignmentConfigurationSha256,
         exposureWindowStart: window?.exposureWindowStart,
         exposureWindowEnd: window?.exposureWindowEnd,
         conversionWindowEnd: window?.conversionWindowEnd,
@@ -4865,6 +4915,7 @@ if (!databaseUrl) {
         eligiblePopulationSha256: plan.eligiblePopulationSha256,
         assignedUnit: plan.assignedUnit,
         assignmentMethod: plan.assignmentMethod,
+        assignmentConfigurationSha256: plan.assignmentConfigurationSha256,
       },
       periodStart: window?.exposureWindowStart,
       periodEnd: window?.exposureWindowEnd,

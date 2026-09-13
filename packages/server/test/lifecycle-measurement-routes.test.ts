@@ -39,6 +39,7 @@ function plan() {
     assignedUnit: "account",
     allocation: { treatmentPercent: 90, holdoutPercent: 10 },
     assignmentMethod: "deterministic_hash",
+    assignmentConfigurationSha256: "c3".repeat(32),
     // The plan declares when its timeline opens, and the snapshot below reads
     // its windows from that instant.
     firstExposureWindowStart: "2026-09-01T00:00:00.000Z",

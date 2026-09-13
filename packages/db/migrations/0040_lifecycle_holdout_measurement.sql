@@ -75,6 +75,11 @@ CREATE TABLE lifecycle_measurement_plans (
     -- carrying anything else would leave a plan whose experiment cannot be
     -- resolved, or one whose field holds a recipient-shaped value.
     AND (plan->>'experimentSha256') ~ '^[a-f0-9]{64}$'
+    -- The assignment the arms have to be drawn from is the plan author's
+    -- declaration, and the row keeps it a digest like the rest of the identity
+    -- fields: the answer is refused unless it states the same assignment, which
+    -- is only checkable while the declaration is a digest and not free text.
+    AND (plan->>'assignmentConfigurationSha256') ~ '^[a-f0-9]{64}$'
   ),
   -- The schema version the persisted plan was written under, so hydration can
   -- refuse a plan whose parser no longer exists instead of misreading it.

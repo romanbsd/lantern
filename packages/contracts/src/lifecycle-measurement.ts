@@ -42,9 +42,15 @@ export const LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE =
   "lifecycle:measurement_provider_export";
 export const LIFECYCLE_MEASUREMENT_READOUT_SOURCE =
   "lifecycle:measurement_normalized_readout";
-export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.4.0";
+// The plan document gained the assignment identity the provider randomizes
+// under, and the evidence document embeds the plan document, so both move: a row
+// written under the old shape carries no such field and is refused by the
+// version it was written under instead of being read as if it did. The snapshot
+// document and the verdict's own shape are unchanged, so their versions stay
+// where they were.
+export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.5.0";
 export const LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION = "1.4.0";
-export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.5.0";
+export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.6.0";
 export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.5.0";
 
 /**
@@ -757,6 +763,31 @@ const LifecycleMeasurementPlanObjectSchema = z
     allocation: LifecycleMeasurementAllocationSchema,
     assignmentMethod: LifecycleMeasurementAssignmentMethodSchema,
     /**
+     * The identity of the assignment the arms are drawn from, as the provider
+     * names it: an opaque digest over the provider's immutable experiment
+     * revision, the assignment rule and the version or seed material it is run
+     * with, the treatment/holdout mapping, and the allocation. Declared by the
+     * plan's author from the provider's own record of the configuration it
+     * randomized under, alongside the population and unit it randomized.
+     *
+     * Nothing else here identifies that assignment. A provider can report the
+     * same population, unit, allocation, and method while aggregating units
+     * that a different seed, a different rule version, or a different arm
+     * mapping put in the other arm, and every field the answer is compared on
+     * would still agree. The plan precommits what the arms must have been drawn
+     * from, so a result drawn from anything else states another identity and is
+     * refused instead of being relabeled as the planned assignment.
+     *
+     * The digest has to be the provider's rather than one this repository
+     * computed out of these fields: a digest of the plan would restate the
+     * precommitment and identify nothing. Whoever records the plan is the party
+     * that obtained it, so the one thing this cannot establish is that the
+     * identity names a real provider configuration — what it does establish is
+     * that the answer's assignment was fixed before the data was seen, and that
+     * a provider answering for another assignment fails closed.
+     */
+    assignmentConfigurationSha256: Sha256Schema,
+    /**
      * When the plan's timeline opens. Every readout measures a period fixed by
      * this instant before the data is seen: the look at ordinal `n` measures
      * the period that opens `n - 1` analysis intervals later. A precommitted
@@ -1327,8 +1358,8 @@ export type LifecycleMeasurementProviderAggregate = z.infer<
  * of an answer cannot be checked against anything Lantern holds — it is the
  * provider's, and nothing here can recompute it — but what the answer is
  * *about* can be: the plan revision it was read for, the metric it aggregated,
- * the population and randomization it aggregated over, and the unit that was
- * assigned. An answer that states another configuration is refused rather than
+ * the population, assignment, and unit it aggregated over, and the experiment
+ * and period it covers. An answer that states another configuration is refused rather than
  * relabeled, which is the only way a normalization mistake becomes visible:
  * arms and a conversion count raised for the wrong metric are otherwise
  * indistinguishable from the measurement the plan predicted.
@@ -1347,6 +1378,14 @@ export const LifecycleMeasurementProviderConfigurationSchema = z
     eligiblePopulationSha256: Sha256Schema,
     assignedUnit: LifecycleMeasurementAssignedUnitSchema,
     assignmentMethod: LifecycleMeasurementAssignmentMethodSchema,
+    /**
+     * The assignment the arms were produced under, as the provider names it:
+     * the identity the plan precommitted, stated by the answer so a reader can
+     * refuse a result computed for another assignment rather than relabel it.
+     * The method above says how units are assigned; this says which assignment
+     * was made, which is what the arms are counts of.
+     */
+    assignmentConfigurationSha256: Sha256Schema,
   })
   .strict();
 export type LifecycleMeasurementProviderConfiguration = z.infer<

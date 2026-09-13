@@ -112,6 +112,13 @@ export type LifecycleMeasurementResultsRequest = {
   eligiblePopulationSha256: string;
   assignedUnit: string;
   assignmentMethod: string;
+  /**
+   * The assignment the arms must have been drawn from, sent so the provider
+   * answers for the assignment the plan precommitted: the arms are counts of
+   * one assignment, and a result computed under another one is refused rather
+   * than reported as the plan's.
+   */
+  assignmentConfigurationSha256: string;
   exposureWindowStart: string;
   exposureWindowEnd: string;
   conversionWindowEnd: string;
@@ -173,6 +180,10 @@ export class HttpLifecycleMeasurementResultsClient implements LifecycleMeasureme
     );
     url.searchParams.set("assignedUnit", input.request.assignedUnit);
     url.searchParams.set("assignmentMethod", input.request.assignmentMethod);
+    url.searchParams.set(
+      "assignmentConfigurationSha256",
+      input.request.assignmentConfigurationSha256,
+    );
     url.searchParams.set("periodStart", input.request.exposureWindowStart);
     url.searchParams.set("periodEnd", input.request.exposureWindowEnd);
     url.searchParams.set(
@@ -565,6 +576,10 @@ export function assertLifecycleMeasurementAnswerMatchesRequest(
     value.configuration.assignmentMethod === request.assignmentMethod
       ? null
       : "assignmentMethod",
+    value.configuration.assignmentConfigurationSha256 ===
+    request.assignmentConfigurationSha256
+      ? null
+      : "assignmentConfigurationSha256",
     value.periodStart === request.exposureWindowStart ? null : "periodStart",
     value.periodEnd === request.exposureWindowEnd ? null : "periodEnd",
     value.conversionWindowEnd === request.conversionWindowEnd
