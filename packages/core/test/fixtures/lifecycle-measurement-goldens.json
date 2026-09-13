@@ -14,6 +14,7 @@
         "holdoutPercent": 10
       },
       "assignmentMethod": "deterministic_hash",
+      "assignmentConfigurationSha256": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
       "firstExposureWindowStart": "2026-08-25T00:00:00.000Z",
       "exposureWindowHours": 336,
       "conversionWindowHours": 72,
@@ -1889,6 +1890,33 @@
               "content": {
                 "configuration": {
                   "primaryMetricKey": "purchase_rate"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "decision": "inconclusive",
+        "admissible": false,
+        "allowedUses": [],
+        "issueCodes": [
+          "experiment.inconclusive_at_stop_rule",
+          "provider.export_unreconciled",
+          "provider.result_unreconciled"
+        ]
+      }
+    },
+    {
+      "name": "an export computed for another assignment than the plan precommitted is refused",
+      "patch": {
+        "evaluation": {
+          "resolvedSources": [
+            {
+              "id": "0b6b1f5e-9a0e-4c31-9c1f-3a3a2b0d5e77",
+              "content": {
+                "configuration": {
+                  "assignmentConfigurationSha256": "d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9"
                 }
               }
             }

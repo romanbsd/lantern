@@ -199,6 +199,8 @@ export function createLifecycleMeasurementCollectionHandler(
       eligiblePopulationSha256: planRevision.plan.eligiblePopulationSha256,
       assignedUnit: planRevision.plan.assignedUnit,
       assignmentMethod: planRevision.plan.assignmentMethod,
+      assignmentConfigurationSha256:
+        planRevision.plan.assignmentConfigurationSha256,
       exposureWindowStart: window.exposureWindowStart,
       exposureWindowEnd: window.exposureWindowEnd,
       conversionWindowEnd: window.conversionWindowEnd,

@@ -27,6 +27,7 @@ function planDraft(overrides: Record<string, unknown> = {}) {
     assignedUnit: "account",
     allocation: { treatmentPercent: 90, holdoutPercent: 10 },
     assignmentMethod: "deterministic_hash",
+    assignmentConfigurationSha256: "c3".repeat(32),
     firstExposureWindowStart: "2026-09-01T00:00:00.000Z",
     exposureWindowHours: 168,
     conversionWindowHours: 72,

@@ -208,6 +208,7 @@ function projectExportPayload(
   readout: Record<string, unknown>,
   declared: unknown,
   planRevisionSha256: string,
+  assignmentConfigurationSha256: string,
 ): unknown {
   return deepMerge(
     {
@@ -231,6 +232,11 @@ function projectExportPayload(
         eligiblePopulationSha256: readout.eligiblePopulationSha256,
         assignedUnit: readout.assignedUnit,
         assignmentMethod: readout.assignmentMethod,
+        // The assignment the arms were drawn from is stated by the provider,
+        // never by the readout, so like the revision digest the fixture
+        // supplies it from the plan the case holds: a case that wants the
+        // answer to have measured another assignment overrides this field.
+        assignmentConfigurationSha256,
       },
       periodStart: readout.exposureWindowStart,
       periodEnd: readout.exposureWindowEnd,
@@ -281,15 +287,20 @@ function evaluate(casePatch?: Record<string, unknown>) {
   const carrier = mergedSources.find(
     (source) => source.id === EXPORT_CARRIER_ID,
   );
+  // The plan the case holds is parsed before the projection because the export
+  // states both the digest of the plan revision it was computed under and the
+  // assignment the arms were drawn from, and neither can be read back off the
+  // readout: a case that wants the export to have measured another assignment
+  // overrides the projected field.
+  const projectedPlan = LifecycleMeasurementPlanDraftSchema.parse(merged.plan);
   const exportPayload =
     carrier === undefined
       ? undefined
       : projectExportPayload(
           declaredReadout,
           carrier.content,
-          lifecycleMeasurementPlanSha256(
-            LifecycleMeasurementPlanDraftSchema.parse(merged.plan),
-          ),
+          lifecycleMeasurementPlanSha256(projectedPlan),
+          projectedPlan.assignmentConfigurationSha256,
         );
   const exportSha256 =
     exportPayload === undefined
@@ -749,7 +760,7 @@ describe("lifecycle holdout measurement evaluation", () => {
       decision,
     });
     expect(content.epistemicStatus).toBe("inference");
-    expect(content.schemaVersion).toBe("1.5.0");
+    expect(content.schemaVersion).toBe("1.6.0");
     expect(LifecycleMeasurementEvidenceContentSchema.parse(content)).toEqual(
       content,
     );

@@ -1418,6 +1418,16 @@ export function evaluateLifecycleMeasurement(
       snapshot.eligiblePopulationSha256 &&
     value.configuration.assignedUnit === snapshot.assignedUnit &&
     value.configuration.assignmentMethod === snapshot.assignmentMethod &&
+    // The arms are counts of one assignment, and the plan precommitted which:
+    // a provider reporting another assignment's arms under this plan's
+    // population, unit, and method would otherwise reconcile, because the
+    // counts alone cannot say what they are counts of. Like the revision
+    // digest above it is compared against the hydrated plan rather than against
+    // a field of the readout, which is this repository's projection of the
+    // answer: the precommitment belongs to the plan, and the record the readout
+    // cites states what the provider randomized under.
+    value.configuration.assignmentConfigurationSha256 ===
+      plan.assignmentConfigurationSha256 &&
     value.aggregate.providerSnapshotId === snapshot.providerSnapshotId &&
     value.aggregate.observedAt === snapshot.observedAt &&
     value.aggregate.status === snapshot.status &&
