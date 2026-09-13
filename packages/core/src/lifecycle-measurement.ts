@@ -1539,10 +1539,12 @@ export function evaluateLifecycleMeasurement(
     // adaptive selection the precommitted count exists to rule out. A
     // fixed-horizon plan has one look, at its own origin.
     Number.isFinite(exposureWindowStartMs) &&
-    // The schedule is compared against the plan's own timeline, not against
-    // how many looks the plan precommitted: a readout past the last precommitted
-    // look is a spent plan (`readout.exhausted` below), and calling it
-    // off-schedule would report the wrong reason.
+    // A look past the last one the plan precommitted has no precommitted period
+    // to be on or off schedule against: the plan is spent, and `readout.exhausted`
+    // below is the reason. Only looks the plan actually precommitted are
+    // compared against its timeline, so the schedule check never invents a
+    // period the plan never declared.
+    lookIndex <= plannedLooks(plan) &&
     Number.isFinite(lifecycleMeasurementLookStartMs(plan, lookIndex)) &&
     lifecycleMeasurementLookStartMs(plan, lookIndex) !== exposureWindowStartMs
   ) {
