@@ -177,10 +177,11 @@ export const LifecycleMeasurementMetricKeySchema = z
  * token — is shaped exactly like the words a measurement is named with, so no
  * pattern over the value separates the two and the key is admitted. That
  * residual is deliberate and stays: what the key should be is not recoverable
- * from the key. The guarantee for those names is that a key is only ever
- * declared by an operator through the audited precommit command and reviewed
- * there as the name of the thing measured; this schema reports nothing about
- * the difference.
+ * from the key. What holds for those names is attribution rather than
+ * validation — a key is only ever declared by an operator through the audited
+ * precommit command, so a name that should never have been a key is traceable
+ * to the operator who declared it — and this schema reports nothing about the
+ * difference, nor does anything on this path refuse it.
  */
 const LifecycleMeasurementSubjectReferencePattern =
   /^(?:user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player|tel|phone|mobile|msisdn)(?:[-._:][0-9a-z]+)+$/i;
