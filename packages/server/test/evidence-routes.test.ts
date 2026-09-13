@@ -70,6 +70,9 @@ describe("evidence routes", () => {
       "engineering:delivery_gate",
       "google-play-mcp:release-lifecycle",
       "release-train:guardrail_sample",
+      "lifecycle:measurement_result",
+      "lifecycle:measurement_provider_export",
+      "lifecycle:measurement_normalized_readout",
     ]) {
       const inserted: unknown[][] = [];
       const audit = vi.fn(async () => undefined);
@@ -201,6 +204,9 @@ function database(inserted: unknown[][]): DatabaseClient {
       ];
     }) as typeof sql;
     transaction.json = (value: unknown) => value as never;
+    // The callback receives a transaction in flight, which the write path
+    // detects by the savepoint a pool handle cannot open.
+    transaction.savepoint = (() => Promise.resolve()) as never;
     // postgres.js exposes a highly generic callback result at this fake boundary.
     // eslint-disable-next-line @typescript-eslint/no-unsafe-return
     return callback(transaction);

@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import type { Evidence } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
 import { isReleaseObjectEvidenceSource } from "@lantern/core";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
+import { requireTransactionHandle } from "./transaction-handle.js";
 import {
   lockReleaseObjectEvidence,
   releaseObjectIdentityFromContent,
@@ -80,7 +81,7 @@ export class PostgresEvidenceStore {
 
   async record(raw: Evidence): Promise<Evidence> {
     return this.sql.begin(async (rawTransaction) => {
-      return recordEvidenceInTransaction(rawTransaction as unknown as Sql, raw);
+      return recordEvidenceInTransaction(rawTransaction, raw);
     });
   }
 
@@ -225,7 +226,7 @@ export class PostgresEvidenceStore {
  * leaving the transaction that serialises it.
  */
 export async function readEvidenceInTransaction(
-  transaction: Sql,
+  transaction: Sql | TransactionSql,
   applicationId: string,
   id: string,
 ): Promise<Evidence | null> {
@@ -242,10 +243,22 @@ export async function readEvidenceInTransaction(
   return rows[0] ? mapEvidence(rows[0]) : null;
 }
 
+/**
+ * Records one immutable evidence record inside the caller's transaction: the
+ * insert, the `evidence.recorded` event, and — for a release-object record —
+ * the lock it queues behind are one atomic write, so the handle has to be a
+ * transaction in flight. Every statement here belongs to that write, so the
+ * guard is unconditional; a pool-level handle would autocommit the record and
+ * its event separately and release any lock as soon as its statement returned.
+ * Several callers hold a transaction they type as `Sql` — those stores predate
+ * the `TransactionSql` distinction — so the parameter stays a union and the
+ * runtime check, not the type, is what refuses a pool connection.
+ */
 export async function recordEvidenceInTransaction(
-  transaction: Sql,
+  transaction: Sql | TransactionSql,
   raw: Evidence,
 ): Promise<Evidence> {
+  requireTransactionHandle(transaction, "recordEvidenceInTransaction");
   const evidence = parseCompanyDefinition<Evidence>("Evidence", raw);
   const contentBytes = Buffer.byteLength(canonicalJson(evidence.content));
   if (contentBytes > MAX_EVIDENCE_CONTENT_BYTES) {

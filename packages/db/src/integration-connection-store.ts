@@ -11,7 +11,7 @@ import {
   type IntegrationConnectionPatch,
   type IntegrationHealthStatus,
 } from "@lantern/contracts";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 
 type ConnectionRow = {
   id: string;
@@ -233,6 +233,33 @@ export class PostgresIntegrationConnectionStore implements IntegrationConnection
       ORDER BY connection.scope, connection.provider
     `;
   }
+}
+
+/**
+ * Reads one visible connection inside a caller's transaction, taking a share
+ * lock on the row: a writer that disables, re-scopes, or re-scopes health on
+ * this connection cannot commit until the caller's transaction ends, so an
+ * authorization decision made from this read cannot be invalidated afterwards.
+ * The handle is a transaction because the lock it takes lasts only that long: a
+ * pool-level read would release the share lock as soon as the statement
+ * returned, and the caller would decide from a row another writer is already
+ * free to change.
+ */
+export async function readConnectionForShareWithSql(
+  sql: TransactionSql,
+  applicationId: string,
+  connectionId: string,
+): Promise<IntegrationConnection | null> {
+  IntegrationConnectionIdSchema.parse(connectionId);
+  const rows = await sql<ConnectionRow[]>`
+    SELECT connection.* FROM integration_connections connection
+    JOIN applications context ON context.id = ${applicationId}
+    WHERE connection.company_id = context.company_id
+      AND (connection.application_id = context.id OR connection.scope = 'portfolio')
+      AND connection.id = ${connectionId}
+    FOR SHARE OF connection
+  `;
+  return rows[0] ? mapConnection(rows[0]) : null;
 }
 
 function mapConnection(row: ConnectionRow): IntegrationConnection {

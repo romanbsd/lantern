@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 
 export type CompanyEventInput = {
   companyId: string;
@@ -38,7 +38,7 @@ type CompanyEventRow = {
 };
 
 export async function insertCompanyEvent(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   event: CompanyEventInput,
 ): Promise<CompanyEvent> {
   const rows = await sql<CompanyEventRow[]>`

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import {
   LifecycleDeliveryObservationSchema,
   LifecycleJourneyDraftSchema,
@@ -149,7 +149,7 @@ export interface LifecycleDeliveryStore {
     input: RecordLifecycleJourneyRevisionInput,
   ): Promise<LifecycleJourneyRevision>;
   recordRevisionInTransaction(
-    transaction: Sql,
+    transaction: TransactionSql,
     input: RecordLifecycleJourneyRevisionInput,
   ): Promise<LifecycleJourneyRevision>;
   getRevision(
@@ -157,6 +157,12 @@ export interface LifecycleDeliveryStore {
     revisionId: string,
   ): Promise<LifecycleJourneyRevision | null>;
   latestRevision(
+    applicationId: string,
+    connectionId: string,
+    journeyKey: string,
+  ): Promise<LifecycleJourneyRevision | null>;
+  latestRevisionInTransaction(
+    transaction: TransactionSql,
     applicationId: string,
     connectionId: string,
     journeyKey: string,
@@ -178,7 +184,7 @@ export interface LifecycleDeliveryStore {
   ): Promise<void>;
   releaseCommand(input: ClaimLifecycleDeliveryCommandInput): Promise<void>;
   releaseCommandInTransaction(
-    transaction: Sql,
+    transaction: TransactionSql,
     input: ClaimLifecycleDeliveryCommandInput,
   ): Promise<void>;
 }
@@ -189,11 +195,18 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
   async recordRevision(
     input: RecordLifecycleJourneyRevisionInput,
   ): Promise<LifecycleJourneyRevision> {
-    return recordRevisionWithSql(this.sql, input);
+    // The journey lock has to outlive the insert it serialises. Its own
+    // statement alone autocommits and releases the lock immediately, so the
+    // insert runs in a transaction that holds the lock until the revision is
+    // committed — otherwise a measurement admission could read revision N under
+    // the lock and commit a win after revision N + 1 lands.
+    return this.sql.begin(async (transaction) =>
+      recordRevisionWithSql(transaction, input),
+    );
   }
 
   async recordRevisionInTransaction(
-    transaction: Sql,
+    transaction: TransactionSql,
     input: RecordLifecycleJourneyRevisionInput,
   ): Promise<LifecycleJourneyRevision> {
     return recordRevisionWithSql(transaction, input);
@@ -218,18 +231,26 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
     connectionId: string,
     journeyKey: string,
   ): Promise<LifecycleJourneyRevision | null> {
-    const rows = await this.sql<RevisionRow[]>`
-      SELECT id, application_id, connection_id, journey_key, revision,
-             selection_policy_sha256, audience_evidence_id, journey,
-             request_id, request_sha256, created_by, created_at
-        FROM lifecycle_journey_revisions
-       WHERE application_id = ${applicationId}
-         AND connection_id = ${connectionId}
-         AND journey_key = ${journeyKey}
-       ORDER BY revision DESC
-       LIMIT 1
-    `;
-    return rows[0] ? mapRevision(rows[0]) : null;
+    return latestRevisionWithSql(
+      this.sql,
+      applicationId,
+      connectionId,
+      journeyKey,
+    );
+  }
+
+  async latestRevisionInTransaction(
+    transaction: TransactionSql,
+    applicationId: string,
+    connectionId: string,
+    journeyKey: string,
+  ): Promise<LifecycleJourneyRevision | null> {
+    return latestRevisionWithSql(
+      transaction,
+      applicationId,
+      connectionId,
+      journeyKey,
+    );
   }
 
   async recordObservation(
@@ -393,7 +414,7 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
   }
 
   async releaseCommandInTransaction(
-    transaction: Sql,
+    transaction: TransactionSql,
     input: ClaimLifecycleDeliveryCommandInput,
   ): Promise<void> {
     await releaseCommandWithSql(transaction, input);
@@ -401,7 +422,7 @@ export class PostgresLifecycleDeliveryStore implements LifecycleDeliveryStore {
 }
 
 export async function releaseCommandWithSql(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   input: ClaimLifecycleDeliveryCommandInput,
 ): Promise<void> {
   await sql`
@@ -416,10 +437,31 @@ export async function releaseCommandWithSql(
   `;
 }
 
+/**
+ * Serialises the publishers of one journey against the readers that have to
+ * commit against the revision they read. A reader that holds this for its
+ * transaction cannot observe revision N and then commit while revision N + 1
+ * is published in between. The lock is transaction-scoped, so it is taken on a
+ * caller's transaction only: over a pool connection the lock would be released
+ * as soon as its own statement committed, before the work it guards.
+ */
+export async function lockLifecycleJourney(
+  sql: TransactionSql,
+  applicationId: string,
+  journeyKey: string,
+): Promise<void> {
+  await sql`
+    SELECT pg_advisory_xact_lock(
+      hashtextextended(${`lifecycle_journey:${applicationId}:${journeyKey}`}, 0)
+    )
+  `;
+}
+
 export async function recordRevisionWithSql(
-  sql: Sql,
+  sql: TransactionSql,
   input: RecordLifecycleJourneyRevisionInput,
 ): Promise<LifecycleJourneyRevision> {
+  await lockLifecycleJourney(sql, input.applicationId, input.journeyKey);
   const id = input.id ?? randomUUID();
   const journey = LifecycleJourneyDraftSchema.parse(input.journey);
   const inserted = await sql<RevisionRow[]>`
@@ -474,6 +516,31 @@ export async function recordRevisionWithSql(
     );
   }
   return mapRevision(existing);
+}
+
+/**
+ * Newest journey revision for one journey, read through a caller's transaction
+ * so a reader that must commit against the current revision sees it under the
+ * same lock as the writer that publishes the next one.
+ */
+export async function latestRevisionWithSql(
+  sql: Sql | TransactionSql,
+  applicationId: string,
+  connectionId: string,
+  journeyKey: string,
+): Promise<LifecycleJourneyRevision | null> {
+  const rows = await sql<RevisionRow[]>`
+    SELECT id, application_id, connection_id, journey_key, revision,
+           selection_policy_sha256, audience_evidence_id, journey,
+           request_id, request_sha256, created_by, created_at
+      FROM lifecycle_journey_revisions
+     WHERE application_id = ${applicationId}
+       AND connection_id = ${connectionId}
+       AND journey_key = ${journeyKey}
+     ORDER BY revision DESC
+     LIMIT 1
+  `;
+  return rows[0] ? mapRevision(rows[0]) : null;
 }
 
 function mapRevision(row: RevisionRow): LifecycleJourneyRevision {

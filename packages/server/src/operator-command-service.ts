@@ -222,6 +222,14 @@ import {
   type ReleaseTrainProviderState,
   type ReleaseTrainRollbackApproval,
   type ReleaseTrainRolloutStage,
+  LifecycleMeasurementPlanRecordRequestSchema,
+  LifecycleMeasurementPlanRecordResultSchema,
+  LifecycleMeasurementPortfolioSchema,
+  type LifecycleMeasurementPlanRecordRequest,
+  type LifecycleMeasurementPlanRecordResult,
+  type LifecycleMeasurementPortfolio,
+  type LifecycleMeasurementResult,
+  type LifecycleMeasurementResultIngestRequest,
 } from "@lantern/contracts";
 import {
   ApplicationNotFoundError,
@@ -259,6 +267,8 @@ import {
   type ReleaseTrainStore,
   type PostgresEvidenceStore,
   type LifecycleDeliveryStore,
+  type LifecycleMeasurementStore,
+  ingestLifecycleMeasurementResult,
 } from "@lantern/db";
 import type { Approval } from "@lantern/contracts";
 import type { AuditRecorder } from "@lantern/observability";
@@ -312,7 +322,7 @@ import {
   evaluateContentReview,
 } from "@lantern/product-policies";
 import { z } from "zod";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import type { RunControl } from "./routes/runs.js";
 import type {
   PayloadDraftService,
@@ -351,12 +361,20 @@ export interface ExternalActionCommandStore {
     actorId: string,
     reason: string | null,
     onResolved?: (
-      transaction: Sql,
+      transaction: TransactionSql,
       action: ExternalAction,
       status: "approved" | "rejected",
     ) => Promise<void>,
   ): Promise<ExternalAction>;
 }
+
+/**
+ * Namespace the plan-recording request id is derived from. It is deliberately
+ * not an evidence source: a plan revision is a prediction, and predictions are
+ * not evidence.
+ */
+const LIFECYCLE_MEASUREMENT_PLAN_REQUEST_NAMESPACE =
+  "lifecycle.measurement.plan";
 
 export interface MemoryProjectionCommands {
   status(applicationId: string): Promise<unknown>;
@@ -435,6 +453,7 @@ export class OperatorCommandService {
       "get" | "getNewestReleaseObservation" | "record"
     >,
     private readonly socialPublisherReservations?: SocialPublisherReservationStore,
+    private readonly lifecycleMeasurement?: LifecycleMeasurementStore,
   ) {}
 
   async execute(
@@ -3549,7 +3568,7 @@ export class OperatorCommandService {
     const lifecycleDeliveryStore = this.lifecycleDelivery;
     let onResolved:
       | ((
-          transaction: Sql,
+          transaction: TransactionSql,
           action: ExternalAction,
           status: "approved" | "rejected",
         ) => Promise<void>)
@@ -4026,6 +4045,185 @@ export class OperatorCommandService {
     });
 
     return { evidenceId: stored.id, decision };
+  }
+
+  /**
+   * Commits one measurement plan revision before any result exists. The plan is
+   * the falsifiable prediction a later result is graded against, so it is
+   * recorded on its own: a result can never carry the plan that judges it, and
+   * a plan declared after its own exposure window opened is refused here rather
+   * than committed as a prediction nobody could have made. The store applies
+   * the same clock-skew rule the evaluator applies to the persisted
+   * declaration, so a revision this command accepts is one a later readout can
+   * still grade.
+   */
+  async recordLifecycleMeasurementPlan(
+    rawApplicationId: string,
+    rawRequest: LifecycleMeasurementPlanRecordRequest,
+    actorId: string,
+  ): Promise<LifecycleMeasurementPlanRecordResult> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    await this.requireApplication(applicationId);
+    const request =
+      LifecycleMeasurementPlanRecordRequestSchema.parse(rawRequest);
+    const companyId = await this.applications.companyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+
+    const store = this.lifecycleMeasurementStore();
+    const outcome = await store.recordPlanRevision({
+      applicationId,
+      plan: request.plan,
+      // The plan key, revision, and request are the identity of the recording;
+      // a retry with the same key and content replays instead of conflicting.
+      requestId: deriveIdempotentEvidenceId(
+        applicationId,
+        LIFECYCLE_MEASUREMENT_PLAN_REQUEST_NAMESPACE,
+        request.idempotencyKey,
+      ),
+      createdBy: actorId,
+    });
+
+    await this.audit({
+      eventType: outcome.replayed
+        ? "lifecycle.measurement_plan.replayed"
+        : "lifecycle.measurement_plan.recorded",
+      message: "Lifecycle measurement plan revision committed",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        planRevisionId: outcome.revision.id,
+        planKey: outcome.revision.planKey,
+        revision: outcome.revision.revision,
+        connectionId: outcome.revision.connectionId,
+        journeyKey: outcome.revision.journeyKey,
+        journeyRevision: outcome.revision.journeyRevision,
+        eligiblePopulationSha256: outcome.revision.eligiblePopulationSha256,
+        planSha256: outcome.revision.planSha256,
+        replayed: outcome.replayed,
+        // The key is caller-authored text, and an audit row is a log line: a
+        // digest identifies the recording for support without putting a
+        // possibly recipient-shaped string into durable operational records.
+        idempotencyKeySha256: canonicalSha256(request.idempotencyKey),
+      },
+    });
+
+    return LifecycleMeasurementPlanRecordResultSchema.parse({
+      plan: {
+        planKey: outcome.revision.planKey,
+        revision: outcome.revision.revision,
+        connectionId: outcome.revision.connectionId,
+        journeyKey: outcome.revision.journeyKey,
+        journeyRevision: outcome.revision.journeyRevision,
+        eligiblePopulationSha256: outcome.revision.eligiblePopulationSha256,
+        createdAt: outcome.revision.createdAt,
+      },
+      replayed: outcome.replayed,
+    });
+  }
+
+  /**
+   * Ingests one normalized provider aggregate result against an already
+   * committed plan revision. The admission itself lives in
+   * `@lantern/db`'s `ingestLifecycleMeasurementResult` so the operator command
+   * and the worker's provider reader submit through one path; this method adds
+   * the transport's own concerns: the application has to exist, and the
+   * admission is audited here.
+   */
+  async ingestLifecycleMeasurementResult(
+    rawApplicationId: string,
+    rawRequest: LifecycleMeasurementResultIngestRequest,
+    actorId: string,
+  ): Promise<LifecycleMeasurementResult> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    await this.requireApplication(applicationId);
+    const companyId = await this.applications.companyId(applicationId);
+    if (!companyId) throw missingApplication(applicationId);
+
+    const outcome = await ingestLifecycleMeasurementResult(
+      { measurements: this.lifecycleMeasurementStore() },
+      {
+        applicationId,
+        request: rawRequest,
+        actor: { kind: "human", id: actorId },
+      },
+    );
+
+    const admitted = outcome.admitted;
+    if (admitted) {
+      await this.audit({
+        eventType:
+          admitted.decision.decision === "inconclusive"
+            ? "lifecycle.measurement_result.inconclusive"
+            : "lifecycle.measurement_result_recorded",
+        message: "Lifecycle holdout measurement result admitted",
+        companyId,
+        applicationId,
+        actor: { kind: "human", id: actorId },
+        metadata: {
+          evidenceId: admitted.evidenceId,
+          planRevisionId: admitted.planId,
+          planKey: admitted.planKey,
+          planRevision: admitted.planRevision,
+          journeyKey: admitted.journeyKey,
+          journeyRevision: admitted.journeyRevision,
+          connectionId: admitted.connectionId,
+          provider: admitted.provider,
+          providerSnapshotId: admitted.providerSnapshotId,
+          status: admitted.status,
+          decision: admitted.decision.decision,
+          admissible: admitted.decision.admissible,
+          issueCodes: admitted.decision.issues.map((entry) => entry.code),
+          treatmentExposed: admitted.decision.treatmentExposed,
+          holdoutExposed: admitted.decision.holdoutExposed,
+        },
+      });
+    }
+
+    return outcome.result;
+  }
+
+  async listLifecycleMeasurements(
+    rawApplicationId: string,
+  ): Promise<LifecycleMeasurementPortfolio> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    await this.requireApplication(applicationId);
+    const store = this.lifecycleMeasurementStore();
+    const [plans, snapshots] = await Promise.all([
+      store.listPlanRevisions(applicationId),
+      store.listSnapshots(applicationId),
+    ]);
+    return LifecycleMeasurementPortfolioSchema.parse({
+      plans: plans.map((plan) => ({
+        planKey: plan.planKey,
+        revision: plan.revision,
+        connectionId: plan.connectionId,
+        journeyKey: plan.journeyKey,
+        journeyRevision: plan.journeyRevision,
+        eligiblePopulationSha256: plan.eligiblePopulationSha256,
+        createdAt: plan.createdAt,
+      })),
+      results: snapshots.map((snapshot) => ({
+        evidenceId: snapshot.evidenceId,
+        planKey: snapshot.planKey,
+        planRevision: snapshot.planRevision,
+        journeyKey: snapshot.journeyKey,
+        journeyRevision: snapshot.journeyRevision,
+        provider: snapshot.provider,
+        providerSnapshotId: snapshot.providerSnapshotId,
+        observedAt: snapshot.observedAt,
+        status: snapshot.status,
+        decision: snapshot.decision,
+        createdAt: snapshot.createdAt,
+      })),
+    });
+  }
+
+  private lifecycleMeasurementStore(): LifecycleMeasurementStore {
+    if (!this.lifecycleMeasurement) {
+      throw new Error("Lifecycle measurement store is not configured");
+    }
+    return this.lifecycleMeasurement;
   }
 
   private lifecycleDeliveryStore(): LifecycleDeliveryStore {

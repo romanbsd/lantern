@@ -30,6 +30,7 @@ import {
   PostgresExternalActionStore,
   PostgresLifecycleStore,
   PostgresLifecycleDeliveryStore,
+  PostgresLifecycleMeasurementStore,
   PostgresIntegrationConnectionStore,
   PostgresOpenSoulTaskStore,
   PostgresOpportunityPlanningStore,
@@ -55,6 +56,7 @@ import {
   type AssetReviewStore,
   type LifecycleStore,
   type LifecycleDeliveryStore,
+  type LifecycleMeasurementStore,
   type IntegrationConnectionStore,
   type SupportEventStore,
   type SupportInvestigationStore,
@@ -113,6 +115,7 @@ import { EveFleetService } from "./eve-fleet-service.js";
 import { createLifecycleRouter } from "./routes/lifecycle.js";
 import { createLifecycleEngagementRouter } from "./routes/lifecycle-engagement.js";
 import { createLifecycleDeliveryRouter } from "./routes/lifecycle-delivery.js";
+import { createLifecycleMeasurementRouter } from "./routes/lifecycle-measurement.js";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
 import { createChatwootWebhookRouter } from "./routes/chatwoot-webhooks.js";
 import { createSupportInvestigationRouter } from "./routes/support-investigation.js";
@@ -165,6 +168,7 @@ export function createApp(options: {
   externalActionStore?: ExternalActionCommandStore;
   lifecycleStore?: LifecycleStore;
   lifecycleDeliveryStore?: LifecycleDeliveryStore;
+  lifecycleMeasurementStore?: LifecycleMeasurementStore;
   opportunityPlanningStore?: OpportunityPlanningStore;
   campaignStore?: CampaignStore;
   integrationConnectionStore?: IntegrationConnectionStore;
@@ -231,6 +235,9 @@ export function createApp(options: {
   const lifecycleDeliveryStore =
     options.lifecycleDeliveryStore ??
     new PostgresLifecycleDeliveryStore(options.database.sql);
+  const lifecycleMeasurementStore =
+    options.lifecycleMeasurementStore ??
+    new PostgresLifecycleMeasurementStore(options.database.sql);
   const opportunityPlanningStore =
     options.opportunityPlanningStore ??
     new PostgresOpportunityPlanningStore(options.database.sql);
@@ -393,6 +400,7 @@ export function createApp(options: {
     releaseTrainStore,
     evidence,
     socialPublisherReservationStore,
+    lifecycleMeasurementStore,
   );
   if (options.payloadCommandSecrets?.length) {
     app.use(
@@ -555,6 +563,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/lifecycle",
     createLifecycleDeliveryRouter(commands),
+  );
+  app.use(
+    "/api/applications/:applicationId/lifecycle",
+    createLifecycleMeasurementRouter(commands),
   );
   app.use(
     "/api/applications/:applicationId/opportunity-planning",

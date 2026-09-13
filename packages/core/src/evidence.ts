@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import {
   EvidenceReferenceSchema,
+  LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
+  LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
+  LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
   type EvidenceReference,
 } from "@lantern/contracts";
 import { DELIVERY_GATE_EVIDENCE_SOURCE } from "./delivery-gates.js";
@@ -25,9 +28,19 @@ export const RELEASE_OBJECT_EVIDENCE_SOURCES: readonly string[] = [
  * the generic evidence write path must not mint them: an attributed caller
  * could otherwise author a record that its consumer reads as a service fact.
  * Each one has — or must gain — a dedicated producer instead.
+ *
+ * The measurement sources are all three of that kind: the verdict record is
+ * written by the evaluator, and the retained provider export and the readout
+ * attestation by the worker capability that read the provider. The two that
+ * this slice's own evaluator reads as citations are named separately where
+ * citations are graded, because being reserved is what keeps them out of a
+ * generic write rather than what makes them unreadable.
  */
 export const RESERVED_EVIDENCE_SOURCES: readonly string[] = [
   DELIVERY_GATE_EVIDENCE_SOURCE,
+  LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
+  LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
+  LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
   ...RELEASE_OBJECT_EVIDENCE_SOURCES,
 ];
 
