@@ -26,7 +26,9 @@ import type { LifecycleMeasurementResultsRequest } from "@lantern/adapters";
 import {
   EvidenceIdempotencyConflictError,
   IntegrationConnectionNotFoundError,
+  LifecycleMeasurementConnectionOwnershipError,
   LifecycleMeasurementExperimentMismatchError,
+  LifecycleMeasurementJourneyMismatchError,
   LifecycleMeasurementJourneyNotFoundError,
   LifecycleMeasurementJourneySupersededError,
   LifecycleMeasurementMetricNotCataloguedError,
@@ -615,6 +617,35 @@ if (!databaseUrl) {
       message: null,
       retryAt: null,
     });
+    return connection.id;
+  }
+
+  /**
+   * A company-scoped connection this application can see but does not own. The
+   * collection worker reads a result only through a connection scoped to the
+   * selected application, so a plan recorded against this one could never be
+   * collected: the connection is the defect a case is about, not the plan.
+   */
+  async function createPortfolioConnection(
+    applicationId: string,
+    planKey = "portfolio-holdout",
+  ): Promise<string> {
+    const connection = await connections.create(
+      applicationId,
+      {
+        scope: "portfolio",
+        provider: providerFor(planKey),
+        displayName: "Statsig portfolio",
+        capabilities: [lifecycleMeasurementCapability],
+        secretRef: "STATSIG_CREDENTIAL",
+        grantedScopes: [lifecycleMeasurementScope],
+        accountIdentity: "experiment/portfolio-holdout",
+        manifestRevision: lifecycleMeasurementAdapterRevision(
+          providerFor(planKey),
+        ),
+      },
+      operator.id,
+    );
     return connection.id;
   }
 
@@ -1963,6 +1994,97 @@ if (!databaseUrl) {
     expect(plans[0]?.count).toBe("0");
   });
 
+  it("refuses a plan measured through a connection this application does not own", async () => {
+    const applicationId = applications.main;
+    const planKey = "portfolio-connection-plan";
+    const connectionId = await createPortfolioConnection(
+      applicationId,
+      planKey,
+    );
+    // A journey revision is recorded for the portfolio connection, so the plan
+    // has a catalogue, a population, and an experiment to resolve: what refuses
+    // it is the connection, not the absence of a journey.
+    await seedJourneyRevision(applicationId, connectionId);
+
+    // Collection reads a result only through a connection scoped to the
+    // selected application, so a portfolio-scoped connection is one no readout
+    // can ever arrive through. Both the plan and its revision are immutable, so
+    // recording one would commit a prediction nothing could collect.
+    const requestsBefore = await measurementRequestCount(applicationId);
+    await expect(
+      commands.recordLifecycleMeasurementPlan(
+        applicationId,
+        {
+          idempotencyKey: `lifecycle-portfolio-connection-plan-${randomUUID()}`,
+          plan: planDraft(connectionId, {
+            planKey,
+            firstExposureWindowStart: new Date(
+              Date.now() + 24 * HOUR_MS,
+            ).toISOString(),
+          }),
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementConnectionOwnershipError);
+
+    const planRows = await sql<{ count: string }[]>`
+      SELECT count(*) AS count FROM lifecycle_measurement_plans
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    expect(planRows[0]?.count).toBe("0");
+    expect(await measurementRequestCount(applicationId)).toBe(requestsBefore);
+  });
+
+  it("refuses a plan whose window or population is not the journey revision's", async () => {
+    const applicationId = applications.main;
+    // The revision owns the attribution window its audiences are measured over
+    // and the audience selection it was published under, and a plan is graded
+    // against both. A plan that states either differently is refused by the
+    // evaluator, and since the plan and the journey revision are both immutable
+    // it could never reach a verdict — so it is refused at the mutation
+    // boundary rather than committed as a prediction nothing can grade.
+    const recordAgainst = async (
+      planKey: string,
+      journey: {
+        attributionWindowHours?: number;
+        selectionPolicySha256?: string;
+      },
+    ): Promise<void> => {
+      const connectionId = await createConnection(applicationId, planKey);
+      await seedJourneyRevision(applicationId, connectionId, journey);
+      await expect(
+        commands.recordLifecycleMeasurementPlan(
+          applicationId,
+          {
+            idempotencyKey: `lifecycle-${planKey}-${randomUUID()}`,
+            plan: planDraft(connectionId, {
+              planKey,
+              firstExposureWindowStart: new Date(
+                Date.now() + 24 * HOUR_MS,
+              ).toISOString(),
+            }),
+          },
+          operator.id,
+        ),
+      ).rejects.toBeInstanceOf(LifecycleMeasurementJourneyMismatchError);
+      const planRows = await sql<{ count: string }[]>`
+        SELECT count(*) AS count FROM lifecycle_measurement_plans
+         WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+      `;
+      expect(planRows[0]?.count).toBe("0");
+    };
+
+    const requestsBefore = await measurementRequestCount(applicationId);
+    // The revision attributes over 24 hours; the plan converts over the 72 its
+    // own windows declare.
+    await recordAgainst("journey-window-plan", { attributionWindowHours: 24 });
+    // The revision was recorded under audience selection b…; the plan names a…
+    await recordAgainst("journey-population-plan", {
+      selectionPolicySha256: "b".repeat(64),
+    });
+    expect(await measurementRequestCount(applicationId)).toBe(requestsBefore);
+  });
+
   it("binds the snapshot provider column to the contract's provider key", async () => {
     const applicationId = applications.main;
     const planKey = "provider-column-plan";
@@ -2279,6 +2401,7 @@ if (!databaseUrl) {
        WHERE application_id = ${applicationId} AND id = ${connectionId}
     `;
 
+    const requestsBefore = await measurementRequestCount(applicationId);
     const request = await ingestRequest(applicationId, plan);
     await expect(
       commands.ingestLifecycleMeasurementResult(
@@ -2290,6 +2413,9 @@ if (!databaseUrl) {
 
     // The refusal is durable as well as answered: no snapshot, no result
     // evidence, and no request key bound to the payload a retry would resubmit.
+    // Counting rows bound to the payload's digest alone would read zero for a
+    // request bound to some other digest, so the application's total is compared
+    // as well: no row was bound, whatever digest it would have carried.
     expect(
       await committedResultRows(
         applicationId,
@@ -2297,6 +2423,7 @@ if (!databaseUrl) {
         canonicalSha256(request.snapshot),
       ),
     ).toEqual({ snapshots: "0", evidence: "0", requests: "0" });
+    expect(await measurementRequestCount(applicationId)).toBe(requestsBefore);
   });
 
   it("takes a metric exemption only from the revision a record measures", async () => {
