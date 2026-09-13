@@ -191,9 +191,23 @@ function substituteDigests<T>(
 function projectExportPayload(
   readout: Record<string, unknown>,
   declared: unknown,
+  planRevisionSha256: string,
 ): unknown {
   return deepMerge(
     {
+      // The export states the measurement the numbers were computed for, and
+      // the evaluator requires it of the record the readout cites: the
+      // revision digest is the one thing the readout cannot declare back, so
+      // the fixture supplies it from the plan it holds.
+      configuration: {
+        planKey: readout.planKey,
+        planRevision: readout.planRevision,
+        planRevisionSha256,
+        primaryMetricKey: readout.primaryMetricKey,
+        eligiblePopulationSha256: readout.eligiblePopulationSha256,
+        assignedUnit: readout.assignedUnit,
+        assignmentMethod: readout.assignmentMethod,
+      },
       periodStart: readout.exposureWindowStart,
       periodEnd: readout.exposureWindowEnd,
       conversionWindowEnd: readout.conversionWindowEnd,
@@ -246,7 +260,13 @@ function evaluate(casePatch?: Record<string, unknown>) {
   const exportPayload =
     carrier === undefined
       ? undefined
-      : projectExportPayload(declaredReadout, carrier.content);
+      : projectExportPayload(
+          declaredReadout,
+          carrier.content,
+          lifecycleMeasurementPlanSha256(
+            LifecycleMeasurementPlanDraftSchema.parse(merged.plan),
+          ),
+        );
   const exportSha256 =
     exportPayload === undefined
       ? EXPORT_FALLBACK

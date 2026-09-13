@@ -19,6 +19,10 @@ const request: LifecycleMeasurementResultsRequest = {
   planKey: "onboarding-holdout",
   planRevision: 2,
   planRevisionSha256: "a".repeat(64),
+  primaryMetricKey: "activation_rate",
+  eligiblePopulationSha256: "d".repeat(64),
+  assignedUnit: "account",
+  assignmentMethod: "deterministic_hash",
   exposureWindowStart: "2026-09-10T00:00:00.000Z",
   exposureWindowEnd: "2026-09-11T00:00:00.000Z",
   conversionWindowEnd: "2026-09-12T00:00:00.000Z",
@@ -27,6 +31,15 @@ const request: LifecycleMeasurementResultsRequest = {
 function aggregate(overrides: Record<string, unknown> = {}): unknown {
   return {
     experiment: request.experiment,
+    configuration: {
+      planKey: request.planKey,
+      planRevision: request.planRevision,
+      planRevisionSha256: request.planRevisionSha256,
+      primaryMetricKey: request.primaryMetricKey,
+      eligiblePopulationSha256: request.eligiblePopulationSha256,
+      assignedUnit: request.assignedUnit,
+      assignmentMethod: request.assignmentMethod,
+    },
     periodStart: request.exposureWindowStart,
     periodEnd: request.exposureWindowEnd,
     conversionWindowEnd: request.conversionWindowEnd,
@@ -155,10 +168,18 @@ describe("HttpLifecycleMeasurementResultsClient", () => {
       planKey: "onboarding-holdout",
       planRevision: "2",
       planRevisionSha256: "a".repeat(64),
+      primaryMetricKey: "activation_rate",
+      eligiblePopulationSha256: "d".repeat(64),
+      assignedUnit: "account",
+      assignmentMethod: "deterministic_hash",
       periodStart: request.exposureWindowStart,
       periodEnd: request.exposureWindowEnd,
       conversionWindowEnd: request.conversionWindowEnd,
     });
+    // The request names the measurement, not only the period: the answer states
+    // what it computed for, and a reader that did not ask for one would have
+    // nothing to refuse it against.
+    expect(Object.keys(Object.fromEntries(url.searchParams))).toHaveLength(11);
     expect(calls[0]?.headers.authorization).toBe("Bearer api-key-12345678");
     // One read answers with one value: the envelope, whose own aggregate is
     // the only aggregate a caller can evaluate.
@@ -196,7 +217,87 @@ describe("HttpLifecycleMeasurementResultsClient", () => {
     );
     await expect(
       client(fetch).read({ request, signal: new AbortController().signal }),
-    ).rejects.toThrow(/different experiment or period/);
+    ).rejects.toThrow(/periodStart/);
+  });
+
+  it("refuses an answer computed for another metric rather than relabeling it", async () => {
+    // The counts cannot be recomputed here, so an answer computed for another
+    // metric is indistinguishable from the plan's measurement once the metric's
+    // name has been written over it. The name the answer states is the only
+    // thing that tells them apart, and the field is named back so a reader's
+    // mistake and a provider's are told apart.
+    const { fetch } = fakeFetch(() =>
+      jsonResponse({
+        ...(aggregate() as Record<string, unknown>),
+        configuration: {
+          ...(aggregate() as { configuration: Record<string, unknown> })
+            .configuration,
+          primaryMetricKey: "purchase_rate",
+        },
+      }),
+    );
+    await expect(
+      client(fetch).read({ request, signal: new AbortController().signal }),
+    ).rejects.toThrow(/primaryMetricKey/);
+  });
+
+  it("refuses an answer computed over another population", async () => {
+    const { fetch } = fakeFetch(() =>
+      jsonResponse({
+        ...(aggregate() as Record<string, unknown>),
+        configuration: {
+          ...(aggregate() as { configuration: Record<string, unknown> })
+            .configuration,
+          eligiblePopulationSha256: "f".repeat(64),
+        },
+      }),
+    );
+    await expect(
+      client(fetch).read({ request, signal: new AbortController().signal }),
+    ).rejects.toThrow(/eligiblePopulationSha256/);
+  });
+
+  it("refuses an answer computed for another assignment", async () => {
+    const { fetch } = fakeFetch(() =>
+      jsonResponse({
+        ...(aggregate() as Record<string, unknown>),
+        configuration: {
+          ...(aggregate() as { configuration: Record<string, unknown> })
+            .configuration,
+          assignmentMethod: "randomized_unit",
+        },
+      }),
+    );
+    await expect(
+      client(fetch).read({ request, signal: new AbortController().signal }),
+    ).rejects.toThrow(/assignmentMethod/);
+  });
+
+  it("refuses an answer that names another plan revision", async () => {
+    const { fetch } = fakeFetch(() =>
+      jsonResponse({
+        ...(aggregate() as Record<string, unknown>),
+        configuration: {
+          ...(aggregate() as { configuration: Record<string, unknown> })
+            .configuration,
+          planRevisionSha256: "e".repeat(64),
+        },
+      }),
+    );
+    await expect(
+      client(fetch).read({ request, signal: new AbortController().signal }),
+    ).rejects.toThrow(/planRevisionSha256/);
+  });
+
+  it("refuses an answer whose configuration is missing rather than assuming the plan's", async () => {
+    const withoutConfiguration: Record<string, unknown> = {
+      ...(aggregate() as Record<string, unknown>),
+    };
+    delete withoutConfiguration.configuration;
+    const { fetch } = fakeFetch(() => jsonResponse(withoutConfiguration));
+    await expect(
+      client(fetch).read({ request, signal: new AbortController().signal }),
+    ).rejects.toThrow(LifecycleMeasurementResultsError);
   });
 
   it("refuses a response that is not a normalized aggregate", async () => {

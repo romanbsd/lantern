@@ -29,6 +29,7 @@ import {
   lifecycleMeasurementScope,
   type IdempotencyKey,
   type LifecycleMeasurementProviderAggregate,
+  type LifecycleMeasurementProviderConfiguration,
   type LifecycleMeasurementProviderExport,
   type LifecycleMeasurementProviderResultEnvelope,
   type LifecycleMeasurementSnapshot,
@@ -182,11 +183,20 @@ export function createLifecycleMeasurementCollectionHandler(
         `Lifecycle measurement connection ${connection.id} no longer names the experiment plan ${planRevision.planKey} revision ${String(planRevision.revision)} precommitted; a new plan revision is required`,
       );
     }
+    // The configuration the read is for is the plan revision's, and it is sent
+    // so the answer can state what it computed for: the reader refuses an
+    // answer about another metric, population, unit, or assignment rather than
+    // letting the plan's identity be written over numbers computed for
+    // something else.
     const request: LifecycleMeasurementResultsRequest = {
       experiment: experiment.data,
       planKey: planRevision.planKey,
       planRevision: planRevision.revision,
       planRevisionSha256: planRevision.planSha256,
+      primaryMetricKey: planRevision.plan.primaryMetric.metricKey,
+      eligiblePopulationSha256: planRevision.plan.eligiblePopulationSha256,
+      assignedUnit: planRevision.plan.assignedUnit,
+      assignmentMethod: planRevision.plan.assignmentMethod,
       exposureWindowStart: window.exposureWindowStart,
       exposureWindowEnd: window.exposureWindowEnd,
       conversionWindowEnd: window.conversionWindowEnd,
@@ -232,6 +242,7 @@ export function createLifecycleMeasurementCollectionHandler(
     // somewhere else.
     const retainedExport = LifecycleMeasurementProviderExportSchema.parse({
       experimentSha256,
+      configuration: read.payload.configuration,
       periodStart: read.payload.periodStart,
       periodEnd: read.payload.periodEnd,
       conversionWindowEnd: read.payload.conversionWindowEnd,
@@ -250,10 +261,11 @@ export function createLifecycleMeasurementCollectionHandler(
       connection,
       adapterRevision,
       aggregate: retainedExport.aggregate,
+      configuration: retainedExport.configuration,
       sourceSha256: exportEvidence.contentSha256,
-      exposureWindowStart: window.exposureWindowStart,
-      exposureWindowEnd: window.exposureWindowEnd,
-      conversionWindowEnd: window.conversionWindowEnd,
+      exposureWindowStart: retainedExport.periodStart,
+      exposureWindowEnd: retainedExport.periodEnd,
+      conversionWindowEnd: retainedExport.conversionWindowEnd,
     });
     const attestation = attestationRecord({
       run,
@@ -765,16 +777,21 @@ type EvidenceRunContext = {
 
 /**
  * The readout a snapshot declares, minus its digest and the citations that
- * vouch for it. Every identity field is taken from the committed plan revision
- * and only the measured half comes from the provider, so a run cannot restate
- * the prediction it is graded against; the evaluator re-reads the same plan
- * revision and compares.
+ * vouch for it. The measured half comes from the provider, and so does the
+ * configuration it was computed for: what the readout declares is what the
+ * answer stated, and the reader refused any answer that stated a configuration
+ * other than the plan revision's, so the evaluator's comparison of this readout
+ * against the plan is a check between two sources rather than a plan compared
+ * with itself. The journey identity is the exception and is the plan's, because
+ * the read asks about an experiment under a plan revision rather than about a
+ * journey: the revision the answer identified is what holds it.
  */
 function buildReadout(input: {
   planRevision: LifecycleMeasurementPlanRevision;
   connection: IntegrationConnection;
   adapterRevision: string;
   aggregate: LifecycleMeasurementProviderAggregate;
+  configuration: LifecycleMeasurementProviderConfiguration;
   sourceSha256: string;
   exposureWindowStart: string;
   exposureWindowEnd: string;
@@ -788,17 +805,17 @@ function buildReadout(input: {
     sourceSha256: input.sourceSha256,
     observedAt: input.aggregate.observedAt,
     status: input.aggregate.status,
-    planKey: plan.planKey,
-    planRevision: plan.revision,
+    planKey: input.configuration.planKey,
+    planRevision: input.configuration.planRevision,
     journeyKey: plan.journeyKey,
     journeyRevision: plan.journeyRevision,
-    assignmentMethod: plan.assignmentMethod,
+    assignmentMethod: input.configuration.assignmentMethod,
     exposureWindowStart: input.exposureWindowStart,
     exposureWindowEnd: input.exposureWindowEnd,
     conversionWindowEnd: input.conversionWindowEnd,
-    primaryMetricKey: plan.primaryMetric.metricKey,
-    eligiblePopulationSha256: plan.eligiblePopulationSha256,
-    assignedUnit: plan.assignedUnit,
+    primaryMetricKey: input.configuration.primaryMetricKey,
+    eligiblePopulationSha256: input.configuration.eligiblePopulationSha256,
+    assignedUnit: input.configuration.assignedUnit,
     arms: input.aggregate.arms,
     result: input.aggregate.result,
   };
