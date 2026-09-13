@@ -39,6 +39,7 @@ import {
   canonicalSha256,
   lifecycleMeasurementExperimentSha256,
   lifecycleMeasurementLookWindow,
+  lifecycleMeasurementProviderResponseSha256,
   lifecycleMeasurementReadoutDigest,
   type LifecycleMeasurementReadout,
 } from "@lantern/core";
@@ -247,8 +248,18 @@ export function createLifecycleMeasurementCollectionHandler(
     const answeredExperimentSha256 = lifecycleMeasurementExperimentSha256(
       read.payload.experiment,
     );
+    // What the provider observed is the answer it gave, not the record this
+    // handler writes: the record is this repository's projection of the answer,
+    // so its own digest is one the provider neither emitted nor saw. The
+    // digest is taken over the validated answer rather than over the bytes the
+    // reader received, so a reader that re-encoded the same answer yields the
+    // same observation and any pinned reader produces the same record.
+    const providerResponseSha256 = lifecycleMeasurementProviderResponseSha256(
+      read.payload,
+    );
     const retainedExport = LifecycleMeasurementProviderExportSchema.parse({
       experimentSha256: answeredExperimentSha256,
+      providerResponseSha256,
       configuration: read.payload.configuration,
       periodStart: read.payload.periodStart,
       periodEnd: read.payload.periodEnd,
@@ -262,6 +273,7 @@ export function createLifecycleMeasurementCollectionHandler(
       adapterRevision,
       payload: retainedExport,
       sourceSha256,
+      providerResponseSha256,
     });
     const readout = buildReadout({
       planRevision,
@@ -646,9 +658,11 @@ async function readAggregate(
  * own bytes nor its envelope: an unvalidated body is a free-form provider
  * string, and the envelope carries the experiment reference the read was made
  * for, so retaining it would put whatever the connection was configured with
- * into evidence. The experiment is retained as a digest instead, and the
- * provider observation carries the digest of this record so the evaluator can
- * require the export to be vouched for by the connection's provider.
+ * into evidence. The experiment is retained as a digest instead, and the record
+ * declares the digest of the answer it was projected from, which its provider
+ * observation attests: the evaluator requires the export to be vouched for by
+ * the connection's provider on that digest, and refuses a record whose
+ * provenance names the record's own content, which the provider never observed.
  *
  * The id is a function of the record rather than of the run that read it — the
  * application, the provider that produced the export, the adapter revision that
@@ -677,6 +691,12 @@ function exportEvidenceRecord(input: {
   adapterRevision: string;
   payload: LifecycleMeasurementProviderExport;
   sourceSha256: string;
+  /**
+   * Digest of the provider answer the payload was projected from, which is what
+   * the provenance entry attests. The record's own content digest names the
+   * projection, and the provider never observed it.
+   */
+  providerResponseSha256: string;
 }): Evidence {
   return parseCompanyDefinition<Evidence>("Evidence", {
     id: deterministicUuid(
@@ -696,7 +716,7 @@ function exportEvidenceRecord(input: {
         kind: "upstream" as const,
         source: input.connection.provider,
         observedAt: input.payload.aggregate.observedAt,
-        contentSha256: input.sourceSha256,
+        contentSha256: input.providerResponseSha256,
         revision: input.adapterRevision,
       },
     ],

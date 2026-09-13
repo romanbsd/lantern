@@ -77,6 +77,15 @@ const MINUTE_MS = 60 * 1_000;
 /** The exposure and conversion windows the base fixture plan declares. */
 const PLAN_EXPOSURE_WINDOW_HOURS = 168;
 const PLAN_CONVERSION_WINDOW_HOURS = 72;
+/**
+ * The digest of the provider answer a fixture export claims to have been
+ * projected from. These tests write the record rather than reading a provider,
+ * so the answer is not retained and its digest is a value the fixture states:
+ * what the evaluator grades is that the record declares it and that a provider
+ * observation attests it, and a case about a record that attests something else
+ * states its own digest.
+ */
+const PROVIDER_RESPONSE_SHA256 = "d4".repeat(32);
 
 if (!databaseUrl) {
   describe.skip("lifecycle measurement PostgreSQL integration", () => {
@@ -211,6 +220,13 @@ if (!databaseUrl) {
     provenanceKind?: "tool" | "human";
     provenanceSource?: string;
     provenanceObservedAt?: string;
+    /**
+     * What the vouching observation names: the answer digest the record
+     * declares, or the digest of the record's own content. The second is the
+     * shape the evaluator refuses, because the provider never observed the
+     * projection Lantern composed out of its answer.
+     */
+    provenanceNames?: "declared_answer" | "own_content";
   };
 
   /**
@@ -292,6 +308,11 @@ if (!databaseUrl) {
   ) {
     return {
       experimentSha256: plan.experimentSha256,
+      // The answer the record was projected from, declared so the evaluator can
+      // hold a provider observation to something the provider actually stated:
+      // the record's own content digest is a digest of this projection, which
+      // the provider neither emitted nor observed.
+      providerResponseSha256: PROVIDER_RESPONSE_SHA256,
       // Projected from the readout like the period and the aggregate, so a case
       // that patches the readout is not also making a claim about what the
       // export computed for. The revision digest is the one thing the readout
@@ -673,6 +694,7 @@ if (!databaseUrl) {
     "foreign-configuration-plan",
     "connection-change-plan",
     "guardrail-harm-plan",
+    "self-attested-export-plan",
   ] as const;
 
   /**
@@ -835,7 +857,10 @@ if (!databaseUrl) {
           kind: defect.provenanceKind ?? "tool",
           source: defect.provenanceSource ?? providerFor(value.planKey),
           observedAt: defect.provenanceObservedAt ?? observedAt,
-          contentSha256: canonicalSha256(content),
+          contentSha256:
+            defect.provenanceNames === "own_content"
+              ? canonicalSha256(content)
+              : PROVIDER_RESPONSE_SHA256,
           revision: null,
         },
       ],
@@ -904,7 +929,7 @@ if (!databaseUrl) {
             revision: null,
           },
         ],
-        source: "integration:statsig:normalized_readout",
+        source: LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
         observedAt,
         content,
         contentSha256: canonicalSha256(content),
@@ -2704,6 +2729,32 @@ if (!databaseUrl) {
     expect(result.decision.admissible).toBe(false);
     expect(result.decision.issues.map((entry) => entry.code)).toContain(
       "source.before_window_close",
+    );
+  });
+
+  it("refuses a provider observation of the record's own projection", async () => {
+    const applicationId = applications.main;
+    const planKey = "self-attested-export-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    // The record is written by the reader, so its byte digest is a digest of
+    // Lantern's projection of the answer. A provenance naming that digest
+    // claims the provider observed a payload it neither emitted nor saw, and
+    // the readout that rests on it has no provider attestation at all.
+    const result = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      await ingestRequest(applicationId, plan, {
+        citedRecord: { provenanceNames: "own_content" },
+      }),
+      operator.id,
+    );
+    expect(result.decision.decision).toBe("inconclusive");
+    expect(result.decision.admissible).toBe(false);
+    expect(result.decision.issues.map((entry) => entry.code)).toContain(
+      "source.attestation_missing",
     );
   });
 

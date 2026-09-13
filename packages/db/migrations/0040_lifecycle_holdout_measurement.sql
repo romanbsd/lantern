@@ -2,7 +2,11 @@
 -- Lantern persists immutable measurement plan revisions and the admission of
 -- normalized aggregate provider results. Only counts, rates, provider
 -- calculation metadata, time bounds, source evidence ids, and digests cross
--- this boundary: recipient identities, addresses, and device tokens never do.
+-- this boundary: no recipient-shaped name the contract's classifiers recognize
+-- does -- not an address, not a device token, not a key opening with a subject
+-- namespace -- and a name no shape separates from a measurement's own words is
+-- admitted by the contract's stated residual, not by this schema being silent
+-- about it.
 
 -- Plan and journey keys are the measurement contract's key shape, not only the
 -- base journey regex: a key also has to carry a letter and must not be an opaque

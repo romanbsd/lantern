@@ -5,7 +5,9 @@ import {
   LIFECYCLE_MEASUREMENT_MINIMUM_COHORT_PER_ARM,
   LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION,
   LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
+  LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
   LifecycleMeasurementProviderExportSchema,
+  LifecycleMeasurementProviderResponseDeclarationSchema,
   LifecycleMeasurementReadoutAttestationSchema,
   lifecycleMeasurementCapability,
   lifecycleMeasurementScope,
@@ -16,11 +18,26 @@ import {
   type LifecycleMeasurementPlanDraft,
   type LifecycleMeasurementProviderExport,
   type LifecycleMeasurementSnapshot,
+  type LifecycleMeasurementProviderResultEnvelope,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "./canonical-json.js";
 import { isReservedEvidenceSource } from "./evidence.js";
 
 const HOUR_MS = 60 * 60 * 1_000;
+
+/**
+ * Evidence sources written by the reader that collects a measurement: the
+ * retained provider export a readout was normalized from, and the attestation
+ * that binds the readout's digest to it. Both are reserved against the generic
+ * evidence write path — an attributed caller must not be able to author a
+ * record a verdict reads as a service fact — and both are exactly what a
+ * measurement snapshot cites, so the citation rule that refuses a reserved
+ * record refuses every reserved source except these two.
+ */
+const MEASUREMENT_READER_EVIDENCE_SOURCES: readonly string[] = [
+  LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,
+  LIFECYCLE_MEASUREMENT_READOUT_SOURCE,
+];
 
 /**
  * Whether a derived statistic exceeds a bound by more than the error of
@@ -268,6 +285,21 @@ export function lifecycleMeasurementExperimentSha256(
   reference: string,
 ): string {
   return createHash("sha256").update(reference, "utf8").digest("hex");
+}
+
+/**
+ * Digest of the provider's answer before this repository projected it: every
+ * field the provider stated for the measurement, including the experiment
+ * reference the retained export replaces with a digest. It is taken over the
+ * validated answer rather than over the bytes a reader received, so a reader
+ * that re-encoded the same answer cannot change what the record says the
+ * provider observed, and it is taken before the projection so the upstream
+ * observation a record attests is not a digest of the record itself.
+ */
+export function lifecycleMeasurementProviderResponseSha256(
+  answer: LifecycleMeasurementProviderResultEnvelope,
+): string {
+  return canonicalSha256(answer);
 }
 
 /** Canonical digest of one aggregate provider snapshot. */
@@ -1184,12 +1216,23 @@ export function evaluateLifecycleMeasurement(
   }
   // A verdict may rest on raw provider records, never on a Lantern-derived
   // authorization-bearing record: otherwise one measurement result could be
-  // minted purely from another one.
+  // minted purely from another one. The measurement's own reader is the
+  // exception, and only because its records are graded rather than trusted:
+  // the retained export is the record the numbers are recomputed from and the
+  // attestation is the claim that binds them, so both are read below against
+  // the snapshot and the plan. A verdict record remains a refusal wherever it
+  // is cited, including from another verdict.
   const citedSources = snapshot.sourceEvidenceIds.flatMap((id) => {
     const source = resolved.get(id);
     return source ? [source] : [];
   });
-  if (citedSources.some((source) => isReservedEvidenceSource(source.source))) {
+  if (
+    citedSources.some(
+      (source) =>
+        isReservedEvidenceSource(source.source) &&
+        !MEASUREMENT_READER_EVIDENCE_SOURCES.includes(source.source),
+    )
+  ) {
     issues.push(
       issue(
         "source.reserved",
@@ -1199,15 +1242,34 @@ export function evaluateLifecycleMeasurement(
     );
   }
   const snapshotObservedAtMs = Date.parse(snapshot.observedAt);
-  // The digest of the provider payload the result was calculated from must be
-  // attested by a provider observation recorded on a cited source, and that
-  // observation must come from the provider that owns the plan's connection.
-  // Resolving an id is not enough: a human-authored or Lantern-derived record
-  // cannot vouch for a provider's numbers.
-  const attestingObservations = (source: LifecycleMeasurementSourceState) =>
-    source.providerProvenance.filter(
-      (entry) => entry.contentSha256 === snapshot.sourceSha256,
+  // The answer a retained export was normalized from must be attested by a
+  // provider observation recorded on that same record, and that observation
+  // must come from the provider that owns the plan's connection. Resolving an
+  // id is not enough: a human-authored or Lantern-derived record cannot vouch
+  // for a provider's numbers.
+  //
+  // What the observation attests is the answer the record declares, not the
+  // record's own content: the content is this repository's projection of the
+  // answer, so a record that named its own digest as the upstream observation
+  // would claim the provider observed a payload Lantern composed. The answer's
+  // digest is the one field of the record a provider's read is the source of,
+  // and the record has to declare it before anything can vouch for it.
+  const declaredProviderResponseSha256 = (
+    source: LifecycleMeasurementSourceState,
+  ): string | null => {
+    const parsed =
+      LifecycleMeasurementProviderResponseDeclarationSchema.safeParse(
+        source.content,
+      );
+    return parsed.success ? parsed.data.providerResponseSha256 : null;
+  };
+  const attestingObservations = (source: LifecycleMeasurementSourceState) => {
+    const declared = declaredProviderResponseSha256(source);
+    if (declared === null) return [];
+    return source.providerProvenance.filter(
+      (entry) => entry.contentSha256 === declared,
     );
+  };
   const attestingProviderObservations = (
     source: LifecycleMeasurementSourceState,
   ) =>
@@ -1251,7 +1313,7 @@ export function evaluateLifecycleMeasurement(
       issue(
         "source.attestation_missing",
         "snapshot.sourceSha256",
-        "No cited source record attests the declared source digest",
+        "No cited source record declares a provider answer that any observation attests",
       ),
     );
   } else if (citedAsProvider.length === 0) {
@@ -1259,7 +1321,7 @@ export function evaluateLifecycleMeasurement(
       issue(
         "source.attestation_not_provider",
         "snapshot.sourceSha256",
-        "The declared source digest is attested only outside a provider observation from the plan connection's provider",
+        "The provider answer a cited record declares is attested only outside a provider observation from the plan connection's provider",
       ),
     );
   } else if (
@@ -1308,10 +1370,11 @@ export function evaluateLifecycleMeasurement(
   // the provider vouched for a digest the provider never saw: a record whose
   // provenance claims that is refused here. It attests the readout by naming
   // the record it was normalized out of — a derived edge to the export record
-  // whose own digest the provider observed — and that record has to be one the
-  // provider's answer is actually read from, not merely one whose provenance
-  // repeats the digest. Any of those failing is the same defect: the aggregate
-  // is a number no provider record vouches for, so no verdict can rest on it.
+  // whose declared answer the provider observed — and that record has to be one
+  // the provider's answer is actually read from, not merely one whose
+  // provenance repeats the digest. Any of those failing is the same defect: the
+  // aggregate is a number no provider record vouches for, so no verdict can
+  // rest on it.
   const computedAtMs =
     snapshot.result === null
       ? Number.NaN
@@ -1366,10 +1429,12 @@ export function evaluateLifecycleMeasurement(
   // declared source digest, so the bytes are retained rather than merely named
   // in some record's provenance; its payload projects into this readout
   // exactly, so the aggregate can be recomputed from the record that carries
-  // it; and a provider observation from the plan connection's provider attests
-  // that record's own content digest. Naming the export source is not enough —
-  // every record here is written by Lantern, so what makes one a provider
-  // record is that the provider observed it.
+  // it; and it declares a provider answer digest that a provider observation
+  // from the plan connection's provider attests. Naming the export source is
+  // not enough — every record here is written by Lantern, so what makes one a
+  // provider record is that the provider observed the answer the record says it
+  // was projected from, not the record's own digest, which the provider neither
+  // emitted nor saw.
   //
   // All three have to hold of the same record. Graded apart, a record could
   // declare the cited digest in its provenance while the retained bytes sit in
@@ -1440,16 +1505,17 @@ export function evaluateLifecycleMeasurement(
     );
   }
 
-  // The retained export is the only account of what the provider reported, so
-  // the numbers a verdict rests on have to be the numbers it carries. An export
-  // the snapshot cites under its own source digest must project into the
-  // readout's measured half exactly — the provider's snapshot identity, instant,
-  // status, arm counts, and result — and the period it records has to be the
-  // period the plan's windows fix. Otherwise the aggregate is a number no
-  // retained provider record states, and nothing could recompute the verdict
-  // from durable state. Whether the provider observed the record is graded as
-  // part of the attestation above, so a record that carries the right bytes and
-  // no provider observation is refused there rather than reaching a verdict.
+  // The retained export is the only durable account of what the provider
+  // answered, so the numbers a verdict rests on have to be the numbers it
+  // carries. An export the snapshot cites under its own source digest must
+  // project into the readout's measured half exactly — the provider's snapshot
+  // identity, instant, status, arm counts, and result — and the period it
+  // records has to be the period the plan's windows fix. Otherwise the
+  // aggregate is a number no retained provider record states, and nothing could
+  // recompute the verdict from durable state. Whether the provider observed the
+  // answer the record declares is graded as part of the attestation above, so a
+  // record that carries the right bytes and no provider observation is refused
+  // there rather than reaching a verdict.
   const retainedExport = readoutExports[0]?.value ?? null;
   if (!retainedExport) {
     issues.push(
