@@ -454,11 +454,6 @@ export class OperatorCommandService {
     >,
     private readonly socialPublisherReservations?: SocialPublisherReservationStore,
     private readonly lifecycleMeasurement?: LifecycleMeasurementStore,
-    /** Read half only: the measurement store writes its own evidence in-transaction. */
-    private readonly lifecycleMeasurementEvidence?: Pick<
-      PostgresEvidenceStore,
-      "get"
-    >,
   ) {}
 
   async execute(
@@ -4146,10 +4141,7 @@ export class OperatorCommandService {
     if (!companyId) throw missingApplication(applicationId);
 
     const outcome = await ingestLifecycleMeasurementResult(
-      {
-        measurements: this.lifecycleMeasurementStore(),
-        evidence: this.requireLifecycleMeasurementEvidence(),
-      },
+      { measurements: this.lifecycleMeasurementStore() },
       {
         applicationId,
         request: rawRequest,
@@ -4232,16 +4224,6 @@ export class OperatorCommandService {
       throw new Error("Lifecycle measurement store is not configured");
     }
     return this.lifecycleMeasurement;
-  }
-
-  private requireLifecycleMeasurementEvidence(): Pick<
-    PostgresEvidenceStore,
-    "get"
-  > {
-    if (!this.lifecycleMeasurementEvidence) {
-      throw new Error("Lifecycle measurement evidence store is not configured");
-    }
-    return this.lifecycleMeasurementEvidence;
   }
 
   private lifecycleDeliveryStore(): LifecycleDeliveryStore {

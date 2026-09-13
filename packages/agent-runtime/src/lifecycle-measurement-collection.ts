@@ -43,7 +43,6 @@ import {
 import {
   ingestLifecycleMeasurementResult,
   loadPlanRevisionWithSql,
-  PostgresEvidenceStore,
   PostgresIntegrationConnectionStore,
   PostgresLifecycleMeasurementStore,
   type DatabaseClient,
@@ -307,7 +306,6 @@ export function registerLifecycleMeasurementCollectionCapability(
 ): void {
   const connections = new PostgresIntegrationConnectionStore(database.sql);
   const measurements = new PostgresLifecycleMeasurementStore(database.sql);
-  const evidence = new PostgresEvidenceStore(database.sql);
   runtime.register(
     lifecycleMeasurementCollectionCapability,
     createLifecycleMeasurementCollectionHandler({
@@ -348,7 +346,7 @@ export function registerLifecycleMeasurementCollectionCapability(
       },
       ingest: (input) =>
         ingestLifecycleMeasurementResult(
-          { measurements, evidence },
+          { measurements },
           {
             applicationId: input.applicationId,
             request: {

@@ -6,8 +6,9 @@
 
 -- Plan and journey keys are the measurement contract's key shape, not only the
 -- base journey regex: a key also has to carry a letter and must not be an opaque
--- hex token, so a row written directly in SQL can never carry a key the
--- contract's readers refuse to map.
+-- hex token, a subject reference, or a run of seven or more digits, so a row
+-- written directly in SQL can never carry a key the contract's readers refuse to
+-- map.
 CREATE TABLE lifecycle_measurement_plans (
   application_id uuid NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
   id uuid NOT NULL,
@@ -16,22 +17,32 @@ CREATE TABLE lifecycle_measurement_plans (
     length(plan_key) BETWEEN 2 AND 80
     AND plan_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
     AND plan_key ~ '[a-z]'
+    -- The contract's long-digit-run refinement, mirrored: seven or more
+    -- digits in a row is a dialable or account-length number, and a key is
+    -- not only stored — it names the row in audit, progress, and adapter
+    -- logs and travels to the provider as a query parameter.
+    AND plan_key !~ '[0-9]{7}'
     AND NOT (plan_key ~ '^[0-9a-f]{12,}$' AND plan_key ~ '[0-9]')
     -- The contract's subject-reference refinement, mirrored: a key that
     -- opens with a subject namespace is recipient-shaped however plausible
     -- it looks, so a row written directly in SQL cannot carry one either.
-    AND NOT (plan_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)(?:[-._:][0-9a-z]+)+$')
+    AND NOT (plan_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player|tel|phone|mobile|msisdn)(?:[-._:][0-9a-z]+)+$')
   ),
   revision integer NOT NULL CHECK (revision BETWEEN 1 AND 1000000),
   journey_key text NOT NULL CHECK (
     length(journey_key) BETWEEN 2 AND 80
     AND journey_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
     AND journey_key ~ '[a-z]'
+    -- The contract's long-digit-run refinement, mirrored: seven or more
+    -- digits in a row is a dialable or account-length number, and a key is
+    -- not only stored — it names the row in audit, progress, and adapter
+    -- logs and travels to the provider as a query parameter.
+    AND journey_key !~ '[0-9]{7}'
     AND NOT (journey_key ~ '^[0-9a-f]{12,}$' AND journey_key ~ '[0-9]')
     -- The contract's subject-reference refinement, mirrored: a key that
     -- opens with a subject namespace is recipient-shaped however plausible
     -- it looks, so a row written directly in SQL cannot carry one either.
-    AND NOT (journey_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)(?:[-._:][0-9a-z]+)+$')
+    AND NOT (journey_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player|tel|phone|mobile|msisdn)(?:[-._:][0-9a-z]+)+$')
   ),
   journey_revision integer NOT NULL
     CHECK (journey_revision BETWEEN 1 AND 1000000),
@@ -100,22 +111,32 @@ CREATE TABLE lifecycle_measurement_snapshots (
     length(plan_key) BETWEEN 2 AND 80
     AND plan_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
     AND plan_key ~ '[a-z]'
+    -- The contract's long-digit-run refinement, mirrored: seven or more
+    -- digits in a row is a dialable or account-length number, and a key is
+    -- not only stored — it names the row in audit, progress, and adapter
+    -- logs and travels to the provider as a query parameter.
+    AND plan_key !~ '[0-9]{7}'
     AND NOT (plan_key ~ '^[0-9a-f]{12,}$' AND plan_key ~ '[0-9]')
     -- The contract's subject-reference refinement, mirrored: a key that
     -- opens with a subject namespace is recipient-shaped however plausible
     -- it looks, so a row written directly in SQL cannot carry one either.
-    AND NOT (plan_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)(?:[-._:][0-9a-z]+)+$')
+    AND NOT (plan_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player|tel|phone|mobile|msisdn)(?:[-._:][0-9a-z]+)+$')
   ),
   plan_revision integer NOT NULL CHECK (plan_revision BETWEEN 1 AND 1000000),
   journey_key text NOT NULL CHECK (
     length(journey_key) BETWEEN 2 AND 80
     AND journey_key ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'
     AND journey_key ~ '[a-z]'
+    -- The contract's long-digit-run refinement, mirrored: seven or more
+    -- digits in a row is a dialable or account-length number, and a key is
+    -- not only stored — it names the row in audit, progress, and adapter
+    -- logs and travels to the provider as a query parameter.
+    AND journey_key !~ '[0-9]{7}'
     AND NOT (journey_key ~ '^[0-9a-f]{12,}$' AND journey_key ~ '[0-9]')
     -- The contract's subject-reference refinement, mirrored: a key that
     -- opens with a subject namespace is recipient-shaped however plausible
     -- it looks, so a row written directly in SQL cannot carry one either.
-    AND NOT (journey_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)(?:[-._:][0-9a-z]+)+$')
+    AND NOT (journey_key ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player|tel|phone|mobile|msisdn)(?:[-._:][0-9a-z]+)+$')
   ),
   journey_revision integer NOT NULL
     CHECK (journey_revision BETWEEN 1 AND 1000000),
@@ -127,7 +148,7 @@ CREATE TABLE lifecycle_measurement_snapshots (
     -- after a subject is recipient data once the snapshot is stored, whatever
     -- the connection it was submitted through claims, and the long digit run
     -- and opaque token the contract refuses are refused here too.
-    AND NOT (provider ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)(?:[-._:][0-9a-z]+)+$')
+    AND NOT (provider ~* '^(user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player|tel|phone|mobile|msisdn)(?:[-._:][0-9a-z]+)+$')
     AND provider !~ '[0-9]{7}'
     AND NOT (provider ~ '^[0-9a-f]{12,}$' AND provider ~ '[0-9]')
   ),
