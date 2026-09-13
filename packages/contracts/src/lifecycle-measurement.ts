@@ -1500,6 +1500,14 @@ export const LifecycleMeasurementResultSchema = z
   .object({
     evidenceId: z.uuid(),
     decision: LifecycleMeasurementDecisionSchema,
+    /**
+     * Whether this submission admitted a result or answered with one that had
+     * already committed. The verdict of a replay is the same verdict, so the
+     * bit is not part of what was decided: it is reported beside it so a
+     * transport can answer a retry without claiming to have recorded a second
+     * result, the way a replayed plan revision is answered.
+     */
+    replayed: z.boolean(),
   })
   .strict();
 export type LifecycleMeasurementResult = z.infer<

@@ -189,6 +189,7 @@ describe("lifecycle measurement routes", () => {
     const ingestFn = vi.fn(async () => ({
       evidenceId: sourceEvidenceId,
       decision: decision(),
+      replayed: false,
     }));
     const app = measurementApp({ ingestLifecycleMeasurementResult: ingestFn });
 
@@ -200,6 +201,7 @@ describe("lifecycle measurement routes", () => {
     expect(response.body).toMatchObject({
       evidenceId: sourceEvidenceId,
       decision: { decision: "candidate_win" },
+      replayed: false,
     });
     expect(ingestFn).toHaveBeenCalledWith(
       applicationId,
@@ -208,6 +210,32 @@ describe("lifecycle measurement routes", () => {
       }),
       operator.id,
     );
+  });
+
+  it("answers a replayed result under 200 without claiming a second admission", async () => {
+    // The retry submits the same payload and gets the verdict the first
+    // admission committed, but no result was recorded this time. Reporting 201
+    // would say a second result was admitted, which is exactly what the
+    // idempotency key exists to prevent, so the transport reports what the
+    // admission did.
+    const app = measurementApp({
+      ingestLifecycleMeasurementResult: vi.fn(async () => ({
+        evidenceId: sourceEvidenceId,
+        decision: decision(),
+        replayed: true,
+      })),
+    });
+
+    const response = await request(app)
+      .post(`/applications/${applicationId}/lifecycle/measurements/results`)
+      .send(body());
+
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({
+      evidenceId: sourceEvidenceId,
+      decision: { decision: "candidate_win" },
+      replayed: true,
+    });
   });
 
   it("commits a plan revision before any result exists", async () => {

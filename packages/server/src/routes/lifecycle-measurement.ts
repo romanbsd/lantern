@@ -55,7 +55,9 @@ export function createLifecycleMeasurementRouter(
         input,
         operatorFrom(response).id,
       );
-      response.status(201).json(result);
+      // A retry that answered with an already-committed result did not create
+      // one, and says so rather than reporting a second admission.
+      response.status(result.replayed ? 200 : 201).json(result);
     },
   );
 
