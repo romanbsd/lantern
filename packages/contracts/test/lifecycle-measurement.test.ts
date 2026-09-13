@@ -669,6 +669,50 @@ describe("lifecycle measurement plan", () => {
     ).toBe(true);
   });
 
+  it("rejects a key that carries a recipient's number rather than a name", () => {
+    // A key is not only stored: the plan row carries it, the decision evidence
+    // derived from the plan cites it, audit, progress, and adapter logs name
+    // it, and the provider receives it as a query parameter. A run of seven or
+    // more digits is a telephone or account number rather than a word, and a
+    // namespace a contact point is written under is refused with the
+    // namespaces a person is written under.
+    for (const key of [
+      "phone-972501234567",
+      "holdout-20260912",
+      "activation-1234567",
+      "tel-alice",
+      "mobile-alice",
+      "msisdn-alice",
+    ]) {
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ planKey: key }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementPlanDraftSchema.safeParse(
+          planDraft({ journeyKey: key }),
+        ).success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(snapshot({ planKey: key }))
+          .success,
+      ).toBe(false);
+      expect(
+        LifecycleMeasurementSnapshotSchema.safeParse(
+          snapshot({ journeyKey: key }),
+        ).success,
+      ).toBe(false);
+    }
+    // The bound is a run of digits, not digits: a key that separates them the
+    // way a date is written still names the thing it measures.
+    expect(
+      LifecycleMeasurementPlanDraftSchema.safeParse(
+        planDraft({ planKey: "holdout-2026-09-12" }),
+      ).success,
+    ).toBe(true);
+  });
+
   it("rejects a handle in every field a namespace can open", () => {
     // The subject pattern is the fail-closed edge for the fields no catalogue
     // resolves — a plan key, a journey key, a provider identity — so it has to

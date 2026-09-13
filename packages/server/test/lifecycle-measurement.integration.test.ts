@@ -479,6 +479,29 @@ if (!databaseUrl) {
   const PLAN_DECLARED_AGO_MS = 288 * HOUR_MS;
 
   /**
+   * A verdict rewritten in place to `stop_harm`: the decision field, the
+   * admissibility a harm reading reports, and the uses only a candidate win
+   * authorizes. The rewrite is a verdict the decision schema admits rather than
+   * a malformed one, so a case built on it measures whether a row is read the
+   * way it was written rather than whether its text parses. `verdict` is the
+   * document holding the decision — the snapshot's own column, or the decision
+   * nested inside evidence content.
+   */
+  function asStopHarm(verdict: ReturnType<typeof sql>) {
+    return sql`
+      jsonb_set(
+        jsonb_set(
+          jsonb_set(${verdict}, '{decision}', to_jsonb('stop_harm'::text)),
+          '{admissible}',
+          'true'::jsonb
+        ),
+        '{allowedUses}',
+        '[]'::jsonb
+      )
+    `;
+  }
+
+  /**
    * Seeds a committed plan revision as if it had been recorded when the
    * experiment was designed. Every fixture window is in the past, so a plan
    * whose declaration instant is "now" would be a post-hoc plan and could never
@@ -564,6 +587,9 @@ if (!databaseUrl) {
     "tampered-plan-digest",
     "tampered-snapshot-digest",
     "rewritten-verdict-plan",
+    "rewritten-evidence-plan",
+    "replayed-evidence-plan",
+    "forged-evidence-plan",
     "stale-prior-look",
     "catalogue-plan",
     "unreconciled-export-plan",
@@ -1208,9 +1234,11 @@ if (!databaseUrl) {
     // the canary is what reports a record that reached storage through a path
     // that did not apply the contract, so it cannot be the narrower list. It
     // matches a prefix rather than the whole value, because the handle may
-    // carry several tokens — `customer_alice_smith`, `member-alice-smith`.
+    // carry several tokens — `customer_alice_smith`, `member-alice-smith` —
+    // and a key written under a contact-point namespace carries the number or
+    // handle it identifies the same way.
     if (
-      /^(?:user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)[:_.-][0-9a-z]/i.test(
+      /^(?:user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player|tel|phone|mobile|msisdn)[:_.-][0-9a-z]/i.test(
         text,
       )
     ) {
@@ -1370,7 +1398,7 @@ if (!databaseUrl) {
       }),
       ingest: (admission) =>
         ingestLifecycleMeasurementResult(
-          { measurements, evidence },
+          { measurements },
           {
             applicationId: admission.applicationId,
             companyId: admission.companyId,
@@ -1594,6 +1622,15 @@ if (!databaseUrl) {
     expect(recipientShape("account-alice", ["plan", "planKey"], known)).toBe(
       "a subject handle",
     );
+    // A key is not only stored: it names the row in audit, progress, and
+    // adapter logs and travels to the provider, so a number written into one
+    // under a contact-point namespace is reported wherever a handle is.
+    expect(
+      recipientShape("phone-972501234567", ["plan", "planKey"], known),
+    ).toBe("a subject handle");
+    expect(recipientShape("tel-alice", ["snapshot", "journeyKey"], known)).toBe(
+      "a subject handle",
+    );
 
     // A number written with the dots a version uses is a number, not a version.
     expect(
@@ -1786,13 +1823,15 @@ if (!databaseUrl) {
     // this one measures the writable fields of the command itself.
     //
     // A mailbox, a subject handle, a dialable number written with the dots a
-    // version uses, and an opaque token: each shape a durable record must never
+    // version uses, a number written into a key under a contact-point
+    // namespace, and an opaque token: each shape a durable record must never
     // carry, and none of them a value any of these fields could legitimately
     // hold.
     const canaries = [
       "alice.smith@example.com",
       "customer-alice",
       "555.123.4567",
+      "phone-972501234567",
       "9f2b7c1d4e5a6b7c8d9e0f1a2b3c4d5e",
     ];
 
@@ -4073,6 +4112,172 @@ if (!databaseUrl) {
       ),
     ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotIntegrityError);
     expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
+  });
+
+  it("refuses a verdict whose rewritten evidence no longer hashes to its digest", async () => {
+    const applicationId = applications.main;
+    const planKey = "rewritten-evidence-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const request = await ingestRequest(applicationId, plan);
+    const admitted = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      request,
+      operator.id,
+    );
+    expect(admitted.decision.decision).toBe("candidate_win");
+
+    // The verdict a snapshot reports is the one the immutable evidence record
+    // it cites concluded, and that record's digest is what says the content
+    // beside it is the content it was written with. Rewriting the decision
+    // inside the content, and the snapshot's two verdict fields to agree with
+    // it, leaves the digest covering the original text: the row still reports
+    // one coherent verdict — a harm reading the decision schema admits, not a
+    // malformed one — and nothing but recomputing the digest can tell.
+    await sql`
+      UPDATE evidence_records
+         SET content = jsonb_set(
+               content, '{decision}', ${asStopHarm(sql`content->'decision'`)}
+             )
+       WHERE application_id = ${applicationId} AND id = ${admitted.evidenceId}
+    `;
+    await sql`
+      UPDATE lifecycle_measurement_snapshots
+         SET decision = 'stop_harm',
+             decision_detail = ${asStopHarm(sql`decision_detail`)}
+       WHERE application_id = ${applicationId} AND plan_key = ${planKey}
+    `;
+    const [tampered] = await sql<
+      { content: unknown; content_sha256: string }[]
+    >`
+      SELECT content, content_sha256 FROM evidence_records
+       WHERE application_id = ${applicationId} AND id = ${admitted.evidenceId}
+    `;
+    // The tamper is real and the digest is the stale one, so the reading has to
+    // recompute it rather than take the column's word for the content it
+    // covers.
+    expect(canonicalSha256(tampered?.content)).not.toBe(
+      tampered?.content_sha256,
+    );
+
+    // A repeated submission is answered from the row its key committed, and
+    // that row is read the way it was written: answering from the cited
+    // evidence record directly would return the rewritten `stop_harm` as the
+    // committed verdict of an experiment nothing stopped.
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        {
+          idempotencyKey: request.idempotencyKey,
+          snapshot: request.snapshot,
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotIntegrityError);
+
+    // Nor is it a prior look: a fresh readout cannot be graded against a
+    // verdict whose own evidence no longer vouches for it.
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        await ingestRequest(applicationId, plan, {
+          key: `lifecycle-holdout-${randomUUID()}`,
+        }),
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotIntegrityError);
+  });
+
+  it("resolves a replay through the row that committed rather than the evidence it cites", async () => {
+    const applicationId = applications.main;
+    const planKey = "replayed-evidence-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const request = await ingestRequest(applicationId, plan);
+    const admitted = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      request,
+      operator.id,
+    );
+    expect(admitted.decision.decision).toBe("candidate_win");
+
+    // Rewrite only the decision inside the cited evidence, leaving the snapshot
+    // and the stored digest alone: this is the verdict a replay served from the
+    // evidence record would hand back, and the content no longer hashes to the
+    // digest the record was written under.
+    await sql`
+      UPDATE evidence_records
+         SET content = jsonb_set(
+               content, '{decision}', ${asStopHarm(sql`content->'decision'`)}
+             )
+       WHERE application_id = ${applicationId} AND id = ${admitted.evidenceId}
+    `;
+
+    // The retry answers what the original request answered, and a verdict whose
+    // evidence does not hash to its own digest is not what it answered.
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        {
+          idempotencyKey: request.idempotencyKey,
+          snapshot: request.snapshot,
+        },
+        operator.id,
+      ),
+    ).rejects.toBeInstanceOf(LifecycleMeasurementSnapshotIntegrityError);
+    expect(await snapshotRows(applicationId, planKey)).toHaveLength(1);
+  });
+
+  it("refuses evidence that names a plan revision other than the one it is cited by", async () => {
+    const applicationId = applications.main;
+    const planKey = "forged-evidence-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+    const request = await ingestRequest(applicationId, plan);
+    const admitted = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      request,
+      operator.id,
+    );
+    expect(admitted.decision.decision).toBe("candidate_win");
+
+    // A citation is bound to the plan row that cites it: the digest, the plan
+    // identity, the snapshot, and the verdict all have to name the pair that
+    // was persisted, not merely agree with each other. This forgery is
+    // coherent — the content and the digest covering it are rewritten
+    // together, and the snapshot and verdict beside it are left valid — so
+    // nothing but the identity binding refuses it.
+    const [row] = await sql<{ content: Record<string, unknown> }[]>`
+      SELECT content FROM evidence_records
+       WHERE application_id = ${applicationId} AND id = ${admitted.evidenceId}
+    `;
+    const forged = { ...row?.content, planRevisionId: randomUUID() };
+    await sql`
+      UPDATE evidence_records
+         SET content = ${sql.json(forged)},
+             content_sha256 = ${canonicalSha256(forged)}
+       WHERE application_id = ${applicationId} AND id = ${admitted.evidenceId}
+    `;
+
+    await expect(
+      commands.ingestLifecycleMeasurementResult(
+        applicationId,
+        {
+          idempotencyKey: request.idempotencyKey,
+          snapshot: request.snapshot,
+        },
+        operator.id,
+      ),
+    ).rejects.toThrow(/derived from plan revision/);
   });
 
   it("collects one provider readout through the worker capability into an admissible verdict", async () => {

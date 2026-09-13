@@ -370,7 +370,6 @@ export function createApp(options: {
     evidence,
     socialPublisherReservationStore,
     lifecycleMeasurementStore,
-    evidence,
   );
   if (options.payloadCommandSecrets?.length) {
     app.use(

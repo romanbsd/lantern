@@ -148,9 +148,11 @@ export const LifecycleMeasurementMetricKeySchema = z
 
 /**
  * A key that names a recipient rather than a catalogued thing: a namespace that
- * identifies people — `user`, `account`, `customer`, `recipient`, … — followed
- * by the handle it identifies, written the way a handle is. `customer-alice`,
- * `account.alice`, `user:alice`, and `customer_alice` are durable recipient
+ * identifies people — `user`, `account`, `customer`, `recipient`, … — or the
+ * contact point one is reached at — `tel`, `phone`, `mobile`, `msisdn` —
+ * followed by the handle it identifies, written the way a handle is.
+ * `customer-alice`, `account.alice`, `user:alice`, and `customer_alice` are
+ * durable recipient
  * data once a plan is stored, and the shape cannot tell `account-alice` from a
  * plausible metric called `account-activation`, so an ambiguous key is refused
  * rather than stored: name the key after the journey or metric it measures
@@ -170,7 +172,7 @@ export const LifecycleMeasurementMetricKeySchema = z
  * no revision declares one.
  */
 const LifecycleMeasurementSubjectReferencePattern =
-  /^(?:user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player)(?:[-._:][0-9a-z]+)+$/i;
+  /^(?:user|usr|uid|acct|account|device|subscriber|profile|recipient|customer|contact|member|buyer|shopper|lead|patient|employee|student|guest|attendee|person|individual|identity|handle|visitor|player|tel|phone|mobile|msisdn)(?:[-._:][0-9a-z]+)+$/i;
 
 /**
  * Digit groupings no provider version uses but a recipient reference does: a
@@ -499,15 +501,28 @@ export type LifecycleMeasurementSignificanceMethod = z.infer<
   typeof LifecycleMeasurementSignificanceMethodSchema
 >;
 
-/** Catalogued keys: journey, plan, and metric identities are names, never tokens. */
+/**
+ * Catalogued keys: journey, plan, and metric identities are names, never tokens.
+ *
+ * The shape is the journey key a revision declares plus the hygiene a name that
+ * a caller chooses and this domain persists as written needs. A key is not
+ * merely stored: it names the row in audit, progress, and adapter logs and
+ * travels to the provider as a query parameter, so a run of seven or more
+ * digits written into one — a telephone or account number, the shape a key
+ * would never legitimately need — is refused here exactly as
+ * {@link LifecycleMeasurementProviderSchema} refuses it, and the namespaces that
+ * identify a person's contact point rather than a thing are refused as
+ * recipient references.
+ */
 export const LifecycleMeasurementKeySchema = LifecycleJourneyKeySchema.refine(
   (value) =>
     /[a-z]/i.test(value) &&
+    !/\d{7}/.test(value) &&
     !LifecycleMeasurementHexTokenPattern.test(value) &&
     !LifecycleMeasurementSubjectReferencePattern.test(value),
   {
     message:
-      "key must contain a letter, must not be an opaque token, and must not name a recipient",
+      "key must contain a letter, must not carry a long digit run or an opaque token, and must not name a recipient",
   },
 );
 

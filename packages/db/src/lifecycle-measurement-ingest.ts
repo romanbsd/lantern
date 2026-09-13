@@ -3,7 +3,6 @@ import type { Evidence } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
 import {
   LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
-  LifecycleMeasurementEvidenceContentSchema,
   LifecycleMeasurementResultIngestRequestSchema,
   type LifecycleMeasurementResult,
   type LifecycleMeasurementResultIngestRequest,
@@ -18,7 +17,6 @@ import { canonicalSha256 } from "./canonical-json.js";
 import {
   deriveIdempotentEvidenceId,
   EvidenceIdempotencyConflictError,
-  type PostgresEvidenceStore,
 } from "./evidence-store.js";
 import { IntegrationConnectionNotFoundError } from "./integration-connection-store.js";
 import type { LifecycleJourneyRevision } from "./lifecycle-delivery-store.js";
@@ -65,7 +63,6 @@ export type LifecycleMeasurementIngestOutcome = {
 
 export type LifecycleMeasurementIngestDependencies = {
   measurements: LifecycleMeasurementStore;
-  evidence: Pick<PostgresEvidenceStore, "get">;
 };
 
 /**
@@ -102,10 +99,29 @@ export async function ingestLifecycleMeasurementResult(
     request.idempotencyKey,
   );
   const requestDigest = canonicalSha256(request.snapshot);
-  const existing = await dependencies.evidence.get(applicationId, evidenceId);
-  if (existing) {
+  // A repeated submission is answered from the result that committed under the
+  // key, not from the evidence record the key would have written. The evidence
+  // is where the verdict came from, but only the snapshot row is what a reader
+  // resolves a result by, and only its hydration reconciles the two and
+  // recomputes the digests they were stored under. Answering from the evidence
+  // alone would hand back a verdict read straight out of a record whose own
+  // digest was never checked against it.
+  const replay = await dependencies.measurements.findAdmittedSnapshotByEvidence(
+    applicationId,
+    evidenceId,
+  );
+  if (replay) {
+    if (replay.snapshotSha256 !== requestDigest) {
+      throw new EvidenceIdempotencyConflictError(
+        `Lifecycle measurement result ${evidenceId} already exists with different content`,
+      );
+    }
     return {
-      result: replayCommittedResult(existing, requestDigest, evidenceId),
+      result: {
+        evidenceId: replay.evidenceId,
+        decision: replay.decision,
+        replayed: true,
+      },
       admitted: null,
     };
   }
@@ -205,30 +221,6 @@ export async function ingestLifecycleMeasurementResult(
       replayed: !stored.admitted,
     },
     admitted: stored.admitted ? stored.record : null,
-  };
-}
-
-/**
- * A replay may only answer the request that committed. Different content under
- * the same idempotency key is a contradiction, never a second admission.
- */
-function replayCommittedResult(
-  existing: Evidence,
-  requestDigest: string,
-  evidenceId: string,
-): LifecycleMeasurementResult {
-  const existingContent = LifecycleMeasurementEvidenceContentSchema.parse(
-    existing.content,
-  );
-  if (canonicalSha256(existingContent.snapshot) !== requestDigest) {
-    throw new EvidenceIdempotencyConflictError(
-      `Lifecycle measurement result ${evidenceId} already exists with different content`,
-    );
-  }
-  return {
-    evidenceId: existing.id,
-    decision: existingContent.decision,
-    replayed: true,
   };
 }
 
