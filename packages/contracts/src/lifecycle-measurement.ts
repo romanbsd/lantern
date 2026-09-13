@@ -1238,12 +1238,13 @@ function assertMeasuresAgree(
  * The provider-supplied half of a normalized readout: what a pinned adapter
  * reader returns for one measurement period, before Lantern binds it to the
  * plan revision that fixed the period, the population, and the metric. It
- * deliberately carries no plan identity — the identity a readout declares is
- * taken from the committed plan revision, never from the provider or the
- * caller — no `adapterRevision`, because which normalizer read the export is a
- * property of the reader Lantern ran, and no `sourceSha256`, because the digest
- * of the payload is taken by the reader over the bytes it retained rather than
- * accepted from the provider's claim about its own response.
+ * carries no identity of its own — the configuration it was computed for is
+ * stated once, by the envelope around it, and the identity a readout declares
+ * comes from there rather than from a claim made twice — no `adapterRevision`,
+ * because which normalizer read the export is a property of the reader Lantern
+ * ran, and no `sourceSha256`, because the digest of the payload is taken by the
+ * reader over the bytes it retained rather than accepted from the provider's
+ * claim about its own response.
  */
 export const LifecycleMeasurementProviderAggregateSchema = z
   .object({
@@ -1281,9 +1282,41 @@ export type LifecycleMeasurementProviderAggregate = z.infer<
 >;
 
 /**
- * The envelope one aggregate read answers with: the experiment and period the
- * provider answered for, echoed so a reader can refuse a response about
- * another period rather than relabel it, and the normalized aggregate itself.
+ * The configuration a provider answer says it computed for. The measured half
+ * of an answer cannot be checked against anything Lantern holds — it is the
+ * provider's, and nothing here can recompute it — but what the answer is
+ * *about* can be: the plan revision it was read for, the metric it aggregated,
+ * the population and randomization it aggregated over, and the unit that was
+ * assigned. An answer that states another configuration is refused rather than
+ * relabeled, which is the only way a normalization mistake becomes visible:
+ * arms and a conversion count raised for the wrong metric are otherwise
+ * indistinguishable from the measurement the plan predicted.
+ *
+ * The digest is the identity of the record the answer was read for, and the
+ * named fields are what an adapter validates it against — a digest alone
+ * establishes that the answer claims the requested revision, not what it
+ * computed.
+ */
+export const LifecycleMeasurementProviderConfigurationSchema = z
+  .object({
+    planKey: LifecycleMeasurementKeySchema,
+    planRevision: z.number().int().positive().max(1_000_000),
+    planRevisionSha256: Sha256Schema,
+    primaryMetricKey: LifecycleMeasurementMetricKeySchema,
+    eligiblePopulationSha256: Sha256Schema,
+    assignedUnit: LifecycleMeasurementAssignedUnitSchema,
+    assignmentMethod: LifecycleMeasurementAssignmentMethodSchema,
+  })
+  .strict();
+export type LifecycleMeasurementProviderConfiguration = z.infer<
+  typeof LifecycleMeasurementProviderConfigurationSchema
+>;
+
+/**
+ * The envelope one aggregate read answers with: the experiment, period, and
+ * configuration the provider answered for, echoed so a reader can refuse a
+ * response about another experiment, period, metric, population, unit, or
+ * assignment rather than relabel it, and the normalized aggregate itself.
  *
  * This is the provider's own answer, held in memory long enough to grade it and
  * project it — it is not what is retained. `experiment` is the raw identity the
@@ -1294,6 +1327,7 @@ export type LifecycleMeasurementProviderAggregate = z.infer<
 export const LifecycleMeasurementProviderResultEnvelopeSchema = z
   .object({
     experiment: LifecycleMeasurementExperimentReferenceSchema,
+    configuration: LifecycleMeasurementProviderConfigurationSchema,
     periodStart: IsoDateTimeSchema,
     periodEnd: IsoDateTimeSchema,
     conversionWindowEnd: IsoDateTimeSchema,
@@ -1313,10 +1347,16 @@ export type LifecycleMeasurementProviderResultEnvelope = z.infer<
  * digest of it is not reversible into one and still answers which experiment a
  * verdict measured. The evaluation compares this digest with the one the plan
  * revision precommitted.
+ *
+ * The configuration the answer stated is retained beside it rather than dropped:
+ * the readout a snapshot declares takes its identity from here, and evidence
+ * that carries the numbers without carrying what they were computed for would
+ * leave the identity resting on the reader that projected them.
  */
 export const LifecycleMeasurementProviderExportSchema = z
   .object({
     experimentSha256: Sha256Schema,
+    configuration: LifecycleMeasurementProviderConfigurationSchema,
     periodStart: IsoDateTimeSchema,
     periodEnd: IsoDateTimeSchema,
     conversionWindowEnd: IsoDateTimeSchema,

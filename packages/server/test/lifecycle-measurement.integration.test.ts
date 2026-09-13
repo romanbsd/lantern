@@ -276,19 +276,38 @@ if (!databaseUrl) {
 
   /**
    * The payload the provider's own record of this period carries: the readout's
-   * measured half, the period the plan's windows fix, and the experiment the
-   * connection names. The evaluator recomputes the verdict from this record, so
-   * the readout cites it under its canonical digest — the fixture writes the
-   * record and the readout from one projection, which is what makes the two a
-   * statement about one provider read rather than two.
+   * measured half, the period the plan's windows fix, the configuration that
+   * half was computed for, and the experiment the connection names. The
+   * evaluator recomputes the verdict from this record, so the readout cites it
+   * under its canonical digest — the fixture writes the record and the readout
+   * from one projection, which is what makes the two a statement about one
+   * provider read rather than two.
    */
   function providerExportPayload(
     value: LifecycleMeasurementFixture,
     plan: ReturnType<typeof planDraft>,
     arms?: unknown,
+    configuration?: unknown,
   ) {
     return {
       experimentSha256: plan.experimentSha256,
+      // Projected from the readout like the period and the aggregate, so a case
+      // that patches the readout is not also making a claim about what the
+      // export computed for. The revision digest is the one thing the readout
+      // cannot state back, and it is the digest the revision was seeded under.
+      // A case about the record's own configuration states the fields it moves
+      // here, which is how an export that disagrees with the readout is written
+      // without the two being one projection.
+      configuration: {
+        planKey: value.planKey,
+        planRevision: value.planRevision,
+        planRevisionSha256: canonicalSha256(plan),
+        primaryMetricKey: value.primaryMetricKey,
+        eligiblePopulationSha256: value.eligiblePopulationSha256,
+        assignedUnit: value.assignedUnit,
+        assignmentMethod: value.assignmentMethod,
+        ...((configuration as Record<string, unknown> | undefined) ?? {}),
+      },
       periodStart: value.exposureWindowStart,
       periodEnd: value.exposureWindowEnd,
       conversionWindowEnd: value.conversionWindowEnd,
@@ -311,7 +330,12 @@ if (!databaseUrl) {
     overrides: Record<string, unknown> = {},
   ): LifecycleMeasurementFixture {
     const { computedAt, ...windows } = plannedWindows(plan);
-    const { result: resultOverrides, exportedArms, ...rest } = overrides;
+    const {
+      result: resultOverrides,
+      exportedArms,
+      exportedConfiguration,
+      ...rest
+    } = overrides;
     const readout = {
       provider: providerFor(plan.planKey),
       adapterRevision: lifecycleMeasurementAdapterRevision(
@@ -380,6 +404,7 @@ if (!databaseUrl) {
               readout as unknown as LifecycleMeasurementFixture,
               plan,
               exportedArms,
+              exportedConfiguration,
             ),
           );
     const cited = { ...readout, sourceSha256 };
@@ -427,6 +452,12 @@ if (!databaseUrl) {
        * makes the two independently stated.
        */
       exportedArms?: unknown;
+      /**
+       * The configuration the provider's retained record states it computed
+       * for, when it is not the readout's, stated the same way and for the same
+       * reason.
+       */
+      exportedConfiguration?: unknown;
     } = {},
   ) {
     const patches: Record<string, unknown> = {
@@ -434,6 +465,9 @@ if (!databaseUrl) {
     };
     if (options.exportedArms !== undefined) {
       patches.exportedArms = options.exportedArms;
+    }
+    if (options.exportedConfiguration !== undefined) {
+      patches.exportedConfiguration = options.exportedConfiguration;
     }
     return {
       idempotencyKey: options.key ?? `lifecycle-holdout-${randomUUID()}`,
@@ -449,6 +483,7 @@ if (!databaseUrl) {
       snapshotPatches?: Record<string, unknown>;
       citedRecord?: CitedRecordDefect;
       exportedArms?: unknown;
+      exportedConfiguration?: unknown;
     } = {},
   ) {
     const request = snapshotRequest(applicationId, plan, options);
@@ -465,6 +500,7 @@ if (!databaseUrl) {
       value,
       options.citedRecord,
       options.exportedArms,
+      options.exportedConfiguration,
     );
     const attestation = await recordReadoutAttestation(
       applicationId,
@@ -633,6 +669,7 @@ if (!databaseUrl) {
     "stale-prior-look",
     "catalogue-plan",
     "unreconciled-export-plan",
+    "foreign-configuration-plan",
     "connection-change-plan",
     "guardrail-harm-plan",
   ] as const;
@@ -772,8 +809,9 @@ if (!databaseUrl) {
     value: LifecycleMeasurementFixture,
     defect: CitedRecordDefect = {},
     arms?: unknown,
+    configuration?: unknown,
   ): Promise<{ id: string; contentSha256: string; observedAt: string }> {
-    const content = providerExportPayload(value, plan, arms);
+    const content = providerExportPayload(value, plan, arms, configuration);
     // The instant the readout reports, which the provider observation shares:
     // an export observed after the result it carries is refused. The record's
     // own timestamp stays the readout's instant; a case that is about a stale
@@ -1424,9 +1462,22 @@ if (!databaseUrl) {
       measurementResults: () => ({
         read: async (port) => {
           input.reads?.push(port.request);
+          // The answer states the measurement it computed for, which is what a
+          // pinned reader refuses to disagree with: a stub that answered
+          // without the configuration would be an answer nothing downstream
+          // could hold to the plan.
           return {
             payload: {
               experiment: port.request.experiment,
+              configuration: {
+                planKey: port.request.planKey,
+                planRevision: port.request.planRevision,
+                planRevisionSha256: port.request.planRevisionSha256,
+                primaryMetricKey: port.request.primaryMetricKey,
+                eligiblePopulationSha256: port.request.eligiblePopulationSha256,
+                assignedUnit: port.request.assignedUnit,
+                assignmentMethod: port.request.assignmentMethod,
+              },
               periodStart: port.request.exposureWindowStart,
               periodEnd: port.request.exposureWindowEnd,
               conversionWindowEnd: port.request.conversionWindowEnd,
@@ -2675,6 +2726,36 @@ if (!databaseUrl) {
           },
           holdout: arms.holdout,
         },
+      }),
+      operator.id,
+    );
+
+    expect(result.decision.decision).toBe("inconclusive");
+    expect(result.decision.admissible).toBe(false);
+    expect(result.decision.issues.map((entry) => entry.code)).toContain(
+      "provider.export_unreconciled",
+    );
+  });
+
+  it("refuses a snapshot whose cited export was computed for another metric", async () => {
+    const applicationId = applications.main;
+    const planKey = "foreign-configuration-plan";
+    const connectionId = await createConnection(applicationId, planKey);
+    await seedJourneyRevision(applicationId, connectionId);
+    const plan = await seedPlanRevision(applicationId, connectionId, {
+      planKey,
+    });
+
+    // The numbers are the provider's and nothing here can recompute them, but
+    // what they were computed for can be read back off the record that carries
+    // them: an export that states another metric than the readout declares is
+    // an export of a different measurement, and admitting it would let a
+    // verdict be promoted on counts no record states were measured for this
+    // one.
+    const result = await commands.ingestLifecycleMeasurementResult(
+      applicationId,
+      await ingestRequest(applicationId, plan, {
+        exportedConfiguration: { primaryMetricKey: "purchase_rate" },
       }),
       operator.id,
     );
@@ -4615,6 +4696,13 @@ if (!databaseUrl) {
         planKey,
         planRevision: plan.revision,
         planRevisionSha256: canonicalSha256(plan),
+        // The read states the measurement it wants, not only the period: the
+        // answer states what it computed for, and a read that asked for
+        // nothing would leave nothing to refuse an answer about.
+        primaryMetricKey: plan.primaryMetric.metricKey,
+        eligiblePopulationSha256: plan.eligiblePopulationSha256,
+        assignedUnit: plan.assignedUnit,
+        assignmentMethod: plan.assignmentMethod,
         exposureWindowStart: window?.exposureWindowStart,
         exposureWindowEnd: window?.exposureWindowEnd,
         conversionWindowEnd: window?.conversionWindowEnd,
@@ -4704,6 +4792,20 @@ if (!databaseUrl) {
       experimentSha256: lifecycleMeasurementExperimentSha256(
         "experiment/onboarding-holdout",
       ),
+      // What the numbers were computed for is retained beside them: an export
+      // that carried the counts without the configuration they were measured
+      // over would leave the identity of a durable verdict resting on the
+      // reader that projected it, and the evaluator requires the record the
+      // readout cites to state the measurement the readout declares.
+      configuration: {
+        planKey,
+        planRevision: plan.revision,
+        planRevisionSha256: canonicalSha256(plan),
+        primaryMetricKey: plan.primaryMetric.metricKey,
+        eligiblePopulationSha256: plan.eligiblePopulationSha256,
+        assignedUnit: plan.assignedUnit,
+        assignmentMethod: plan.assignmentMethod,
+      },
       periodStart: window?.exposureWindowStart,
       periodEnd: window?.exposureWindowEnd,
       conversionWindowEnd: window?.conversionWindowEnd,

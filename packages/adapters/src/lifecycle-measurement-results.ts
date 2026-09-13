@@ -95,16 +95,23 @@ export class LifecycleMeasurementResultsError extends Error {
 }
 
 /**
- * One measurement period of one provider experiment. `experiment` is the
- * provider-side identity the connection declares; the windows and the revision
- * digest are the plan's own declared values, sent so the provider can answer for
- * the precommitted period rather than for whatever period it would default to.
+ * One measurement period of one provider experiment, and the configuration the
+ * read is for. `experiment` is the provider-side identity the connection
+ * declares; everything else is the plan's own declared configuration, sent so
+ * the provider can answer for the precommitted period and for the measurement
+ * the plan precommitted rather than for whatever it would default to, and so
+ * the answer can state what it computed for and be refused if that is not what
+ * was asked.
  */
 export type LifecycleMeasurementResultsRequest = {
   experiment: string;
   planKey: string;
   planRevision: number;
   planRevisionSha256: string;
+  primaryMetricKey: string;
+  eligiblePopulationSha256: string;
+  assignedUnit: string;
+  assignmentMethod: string;
   exposureWindowStart: string;
   exposureWindowEnd: string;
   conversionWindowEnd: string;
@@ -159,6 +166,13 @@ export class HttpLifecycleMeasurementResultsClient implements LifecycleMeasureme
       "planRevisionSha256",
       input.request.planRevisionSha256,
     );
+    url.searchParams.set("primaryMetricKey", input.request.primaryMetricKey);
+    url.searchParams.set(
+      "eligiblePopulationSha256",
+      input.request.eligiblePopulationSha256,
+    );
+    url.searchParams.set("assignedUnit", input.request.assignedUnit);
+    url.searchParams.set("assignmentMethod", input.request.assignmentMethod);
     url.searchParams.set("periodStart", input.request.exposureWindowStart);
     url.searchParams.set("periodEnd", input.request.exposureWindowEnd);
     url.searchParams.set(
@@ -502,15 +516,44 @@ function assertAggregateResponse(
     );
   }
   const value = response.data;
-  const echoed = [
-    value.experiment === request.experiment,
-    value.periodStart === request.exposureWindowStart,
-    value.periodEnd === request.exposureWindowEnd,
-    value.conversionWindowEnd === request.conversionWindowEnd,
-  ].every((matches) => matches);
-  if (!echoed) {
+  // The answer has to state the measurement it is about, field for field what
+  // was asked: the measured half cannot be checked here, but what it was
+  // measured over can, and an answer computed for another metric, population,
+  // unit, assignment, revision, experiment, or period is refused rather than
+  // relabeled as the plan's. Naming the field is what makes the refusal
+  // actionable — an answer that disagrees is either a reader's mistake or a
+  // provider's, and the two are told apart by which field moved.
+  const disagreements = [
+    value.experiment === request.experiment ? null : "experiment",
+    value.configuration.planKey === request.planKey ? null : "planKey",
+    value.configuration.planRevision === request.planRevision
+      ? null
+      : "planRevision",
+    value.configuration.planRevisionSha256 === request.planRevisionSha256
+      ? null
+      : "planRevisionSha256",
+    value.configuration.primaryMetricKey === request.primaryMetricKey
+      ? null
+      : "primaryMetricKey",
+    value.configuration.eligiblePopulationSha256 ===
+    request.eligiblePopulationSha256
+      ? null
+      : "eligiblePopulationSha256",
+    value.configuration.assignedUnit === request.assignedUnit
+      ? null
+      : "assignedUnit",
+    value.configuration.assignmentMethod === request.assignmentMethod
+      ? null
+      : "assignmentMethod",
+    value.periodStart === request.exposureWindowStart ? null : "periodStart",
+    value.periodEnd === request.exposureWindowEnd ? null : "periodEnd",
+    value.conversionWindowEnd === request.conversionWindowEnd
+      ? null
+      : "conversionWindowEnd",
+  ].filter((field) => field !== null);
+  if (disagreements.length > 0) {
     throw new LifecycleMeasurementResultsError(
-      "Lifecycle measurement provider answered for a different experiment or period than the plan precommitted",
+      `Lifecycle measurement provider answered for a measurement the plan did not precommit: ${disagreements.join(", ")}`,
       "invalid_response",
       false,
     );

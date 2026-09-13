@@ -12,6 +12,7 @@ import {
   type LifecycleMeasurementDecision,
   type LifecycleMeasurementPlanDraft,
   type LifecycleMeasurementProviderAggregate,
+  type LifecycleMeasurementProviderConfiguration,
   type LifecycleMeasurementProviderResultEnvelope,
   type LifecycleMeasurementSnapshot,
 } from "@lantern/contracts";
@@ -156,15 +157,28 @@ const aggregate: LifecycleMeasurementProviderAggregate = {
 };
 
 /**
- * The envelope a reader hands back: the period and experiment it was asked
- * about, echoed, and the aggregate it read. Built from the request because the
- * look's windows are what the request fixes.
+ * The envelope a reader hands back: the configuration, period, and experiment
+ * it was asked about, echoed, and the aggregate it read. Built from the request
+ * because the look's windows and the plan's configuration are what the request
+ * fixes; a case that needs the answer to state another configuration overrides
+ * the field it moves, which is the shape a reader refuses.
  */
 function envelopeFor(
   request: LifecycleMeasurementResultsRequest,
+  configuration: Partial<LifecycleMeasurementProviderConfiguration> = {},
 ): LifecycleMeasurementProviderResultEnvelope {
   return {
     experiment: request.experiment,
+    configuration: {
+      planKey: request.planKey,
+      planRevision: request.planRevision,
+      planRevisionSha256: request.planRevisionSha256,
+      primaryMetricKey: request.primaryMetricKey,
+      eligiblePopulationSha256: request.eligiblePopulationSha256,
+      assignedUnit: request.assignedUnit,
+      assignmentMethod: request.assignmentMethod,
+      ...configuration,
+    },
     periodStart: request.exposureWindowStart,
     periodEnd: request.exposureWindowEnd,
     conversionWindowEnd: request.conversionWindowEnd,
@@ -240,6 +254,11 @@ type Overrides = {
   failure?: Error;
   returnedAggregate?: unknown;
   returnedPayload?: unknown;
+  /**
+   * Fields the answer states differently from the request, so a case can see
+   * what the handler does with an answer a pinned reader would have refused.
+   */
+  answerConfiguration?: Partial<LifecycleMeasurementProviderConfiguration>;
   replay?: boolean;
   hangUntilAborted?: boolean;
   /**
@@ -324,7 +343,10 @@ function setup(overrides: Overrides = {}) {
           }
           return {
             payload: (overrides.returnedPayload ?? {
-              ...envelopeFor(input.request),
+              ...envelopeFor(
+                input.request,
+                overrides.answerConfiguration ?? {},
+              ),
               aggregate: overrides.returnedAggregate ?? aggregate,
             }) as LifecycleMeasurementProviderResultEnvelope,
           };
@@ -416,6 +438,10 @@ describe("lifecycle measurement collection capability", () => {
         planKey,
         planRevision: plan.revision,
         planRevisionSha256: planRevision.planSha256,
+        primaryMetricKey: plan.primaryMetric.metricKey,
+        eligiblePopulationSha256: plan.eligiblePopulationSha256,
+        assignedUnit: plan.assignedUnit,
+        assignmentMethod: plan.assignmentMethod,
         exposureWindowStart: window?.exposureWindowStart,
         exposureWindowEnd: window?.exposureWindowEnd,
         conversionWindowEnd: window?.conversionWindowEnd,
@@ -438,6 +464,15 @@ describe("lifecycle measurement collection capability", () => {
       experimentSha256: lifecycleMeasurementExperimentSha256(
         connection.accountIdentity,
       ),
+      configuration: {
+        planKey: plan.planKey,
+        planRevision: plan.revision,
+        planRevisionSha256: planRevision.planSha256,
+        primaryMetricKey: plan.primaryMetric.metricKey,
+        eligiblePopulationSha256: plan.eligiblePopulationSha256,
+        assignedUnit: plan.assignedUnit,
+        assignmentMethod: plan.assignmentMethod,
+      },
       periodStart: window?.exposureWindowStart,
       periodEnd: window?.exposureWindowEnd,
       conversionWindowEnd: window?.conversionWindowEnd,
@@ -803,6 +838,33 @@ describe("lifecycle measurement collection capability", () => {
     // aggregate the verdict was evaluated over is the one rehydrating that
     // record returns.
     expect(submitted?.snapshot.sourceSha256).toBe(exportRecord?.contentSha256);
+  });
+
+  it("declares the measurement the answer stated, not the one the plan names", async () => {
+    // The reader refuses an answer about another measurement before this
+    // handler sees it, and the handler does not repair one: the readout
+    // declares what the answer stated, so the evaluator comparing the readout
+    // against the plan is a check between two sources rather than the plan
+    // against itself. Taking the identity from the plan here would grade a
+    // provider's numbers under a metric it did not compute them for, and
+    // nothing downstream could tell the two apart.
+    const harness = setup({
+      answerConfiguration: { primaryMetricKey: "purchase_rate" },
+    });
+
+    await invoke(harness);
+
+    const submitted = harness.ingests[0];
+    const [exportRecord] = submitted?.sourceRecords ?? [];
+    expect(exportRecord?.content).toMatchObject({
+      configuration: { primaryMetricKey: "purchase_rate" },
+    });
+    expect(submitted?.snapshot).toMatchObject({
+      primaryMetricKey: "purchase_rate",
+    });
+    expect(submitted?.snapshot.primaryMetricKey).not.toBe(
+      plan.primaryMetric.metricKey,
+    );
   });
 
   it("aborts the provider read when the run was cancelled", async () => {
