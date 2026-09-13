@@ -47,11 +47,14 @@ export const LIFECYCLE_MEASUREMENT_READOUT_SOURCE =
 // written under the old shape carries no such field and is refused by the
 // version it was written under instead of being read as if it did. The snapshot
 // document and the verdict's own shape are unchanged, so their versions stay
-// where they were.
+// where they were. The evaluator moves with them for its own reason: a retention
+// cited before the moment the provider says it computed the result is now
+// refused, so a verdict reached under the earlier rules is not the verdict these
+// rules would reach and is re-derived rather than served.
 export const LIFECYCLE_MEASUREMENT_PLAN_SCHEMA_VERSION = "1.5.0";
 export const LIFECYCLE_MEASUREMENT_SNAPSHOT_SCHEMA_VERSION = "1.4.0";
 export const LIFECYCLE_MEASUREMENT_EVIDENCE_SCHEMA_VERSION = "1.6.0";
-export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.5.0";
+export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.6.0";
 
 /**
  * Revision of the adapter that normalizes one provider's experiment or
@@ -780,11 +783,15 @@ const LifecycleMeasurementPlanObjectSchema = z
      *
      * The digest has to be the provider's rather than one this repository
      * computed out of these fields: a digest of the plan would restate the
-     * precommitment and identify nothing. Whoever records the plan is the party
-     * that obtained it, so the one thing this cannot establish is that the
-     * identity names a real provider configuration — what it does establish is
-     * that the answer's assignment was fixed before the data was seen, and that
-     * a provider answering for another assignment fails closed.
+     * precommitment and identify nothing. Nor does the read send it — an
+     * identity the read hands over is one an answer can only echo back — so
+     * what an answer states is the assignment the provider says it aggregated
+     * under, and the two statements are held to each other rather than one of
+     * them being read off the other. Whoever records the plan is the party that
+     * obtained the digest, so the one thing this cannot establish is that it
+     * names a real provider configuration; what it does establish is that the
+     * answer's assignment was fixed before the data was seen, and that a
+     * provider answering for another assignment fails closed.
      */
     assignmentConfigurationSha256: Sha256Schema,
     /**
@@ -1383,7 +1390,11 @@ export const LifecycleMeasurementProviderConfigurationSchema = z
      * the identity the plan precommitted, stated by the answer so a reader can
      * refuse a result computed for another assignment rather than relabel it.
      * The method above says how units are assigned; this says which assignment
-     * was made, which is what the arms are counts of.
+     * was made, which is what the arms are counts of. Unlike the fields above,
+     * the read never sends it: it is the provider's statement of its own
+     * randomized configuration rather than one the reader asked for and can be
+     * handed back, so the caller can hold the answer to the plan the read named
+     * instead of to something the read itself supplied.
      */
     assignmentConfigurationSha256: Sha256Schema,
   })
@@ -1394,9 +1405,12 @@ export type LifecycleMeasurementProviderConfiguration = z.infer<
 
 /**
  * The envelope one aggregate read answers with: the experiment, period, and
- * configuration the provider answered for, echoed so a reader can refuse a
+ * configuration the provider answered for, stated back so a reader can refuse a
  * response about another experiment, period, metric, population, unit, or
- * assignment rather than relabel it, and the normalized aggregate itself.
+ * assignment method rather than relabel it, and the normalized aggregate
+ * itself. The assignment identity is stated by the answer rather than sent by
+ * the read, so it is held to the plan the read named rather than to the read's
+ * own request.
  *
  * This is the provider's own answer, held in memory long enough to grade it and
  * project it — it is not what is retained. `experiment` is the raw identity the

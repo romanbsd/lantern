@@ -74,12 +74,22 @@ CREATE TABLE lifecycle_measurement_plans (
     -- digest is what a read is checked against before dispatch: a document
     -- carrying anything else would leave a plan whose experiment cannot be
     -- resolved, or one whose field holds a recipient-shaped value.
-    AND (plan->>'experimentSha256') ~ '^[a-f0-9]{64}$'
+    --
+    -- These two are the only conjuncts that read their key and nothing else, so
+    -- they are the only ones a missing or JSON-null field leaves NULL: a bare
+    -- regex against a missing key evaluates to NULL, and a CHECK treats NULL as
+    -- satisfied, which would admit exactly the document the check exists to
+    -- refuse. The fields above survive a missing key because a false conjunct
+    -- settles the conjunction, and the integer casts below because a NULL cast
+    -- is not distinct from a NOT NULL column.
+    AND COALESCE((plan->>'experimentSha256') ~ '^[a-f0-9]{64}$', false)
     -- The assignment the arms have to be drawn from is the plan author's
     -- declaration, and the row keeps it a digest like the rest of the identity
     -- fields: the answer is refused unless it states the same assignment, which
     -- is only checkable while the declaration is a digest and not free text.
-    AND (plan->>'assignmentConfigurationSha256') ~ '^[a-f0-9]{64}$'
+    AND COALESCE(
+      (plan->>'assignmentConfigurationSha256') ~ '^[a-f0-9]{64}$', false
+    )
   ),
   -- The schema version the persisted plan was written under, so hydration can
   -- refuse a plan whose parser no longer exists instead of misreading it.

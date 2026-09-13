@@ -14,6 +14,10 @@ const credential = {
   apiKey: "api-key-12345678",
 };
 
+// The assignment the provider says it aggregated under. It is not a request
+// field: the read does not ask for one, so this is the answer's own statement.
+const assignmentConfigurationSha256 = "c3".repeat(32);
+
 const request: LifecycleMeasurementResultsRequest = {
   experiment: "experiment/onboarding-holdout",
   planKey: "onboarding-holdout",
@@ -23,7 +27,6 @@ const request: LifecycleMeasurementResultsRequest = {
   eligiblePopulationSha256: "d".repeat(64),
   assignedUnit: "account",
   assignmentMethod: "deterministic_hash",
-  assignmentConfigurationSha256: "c3".repeat(32),
   exposureWindowStart: "2026-09-10T00:00:00.000Z",
   exposureWindowEnd: "2026-09-11T00:00:00.000Z",
   conversionWindowEnd: "2026-09-12T00:00:00.000Z",
@@ -40,7 +43,7 @@ function aggregate(overrides: Record<string, unknown> = {}): unknown {
       eligiblePopulationSha256: request.eligiblePopulationSha256,
       assignedUnit: request.assignedUnit,
       assignmentMethod: request.assignmentMethod,
-      assignmentConfigurationSha256: request.assignmentConfigurationSha256,
+      assignmentConfigurationSha256,
     },
     periodStart: request.exposureWindowStart,
     periodEnd: request.exposureWindowEnd,
@@ -174,15 +177,17 @@ describe("HttpLifecycleMeasurementResultsClient", () => {
       eligiblePopulationSha256: "d".repeat(64),
       assignedUnit: "account",
       assignmentMethod: "deterministic_hash",
-      assignmentConfigurationSha256: request.assignmentConfigurationSha256,
       periodStart: request.exposureWindowStart,
       periodEnd: request.exposureWindowEnd,
       conversionWindowEnd: request.conversionWindowEnd,
     });
     // The request names the measurement, not only the period: the answer states
     // what it computed for, and a reader that did not ask for one would have
-    // nothing to refuse it against.
-    expect(Object.keys(Object.fromEntries(url.searchParams))).toHaveLength(12);
+    // nothing to refuse it against. The assignment identity is not among the
+    // parameters asked for: an identity the read hands over is one the answer
+    // can only echo back, so it is left to the answer to state and to the
+    // plan's own record to hold it to.
+    expect(Object.keys(Object.fromEntries(url.searchParams))).toHaveLength(11);
     expect(calls[0]?.headers.authorization).toBe("Bearer api-key-12345678");
     // One read answers with one value: the envelope, whose own aggregate is
     // the only aggregate a caller can evaluate.
@@ -274,26 +279,6 @@ describe("HttpLifecycleMeasurementResultsClient", () => {
     await expect(
       client(fetch).read({ request, signal: new AbortController().signal }),
     ).rejects.toThrow(/assignmentMethod/);
-  });
-
-  it("refuses an answer whose arms were drawn from another assignment", async () => {
-    // The method says how units are assigned; this says which assignment was
-    // made. A provider could report the same population, unit, method, and
-    // allocation while aggregating an assignment another seed put together, so
-    // the identity the plan precommitted is what the arms are checked against.
-    const { fetch } = fakeFetch(() =>
-      jsonResponse({
-        ...(aggregate() as Record<string, unknown>),
-        configuration: {
-          ...(aggregate() as { configuration: Record<string, unknown> })
-            .configuration,
-          assignmentConfigurationSha256: "9f".repeat(32),
-        },
-      }),
-    );
-    await expect(
-      client(fetch).read({ request, signal: new AbortController().signal }),
-    ).rejects.toThrow(/assignmentConfigurationSha256/);
   });
 
   it("refuses an answer that names another plan revision", async () => {
