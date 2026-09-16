@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@lantern/contracts": "workspace:*",
-    "cron-parser": "5.10.0",
+    "cron-parser": "5.10.1",
     "json-canonicalize": "3.0.0",
     "microdiff": "1.6.0"
   },
