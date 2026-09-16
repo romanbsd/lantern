@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@lantern/contracts": "workspace:*",
-    "better-auth": "^1.7.3",
+    "better-auth": "^1.7.4",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
