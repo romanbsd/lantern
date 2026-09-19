@@ -9,9 +9,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/openai": "4.0.60",
+    "@ai-sdk/openai": "^4.0.70",
     "@lantern/agent-runtime": "workspace:*",
-    "eve": "0.52.2"
+    "eve": "^0.61.1"
   },
   "devDependencies": {
     "typescript": "^6.0.3"

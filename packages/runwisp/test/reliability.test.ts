@@ -107,14 +107,14 @@ describe("dummy process fleet supervision", () => {
   });
 });
 
-describe("runwisp pin smoke", () => {
-  it("has a pinned runwisp dependency at 0.16.3", async () => {
+describe("runwisp dependency smoke", () => {
+  it("declares the reviewed runwisp 0.16.4 range", async () => {
     const packageJson = JSON.parse(
       await import("node:fs/promises").then((fs) =>
         fs.readFile(new URL("../package.json", import.meta.url), "utf8"),
       ),
     ) as { dependencies: { runwisp: string } };
-    expect(packageJson.dependencies.runwisp).toBe("0.16.3");
+    expect(packageJson.dependencies.runwisp).toBe("^0.16.4");
   });
 });
 

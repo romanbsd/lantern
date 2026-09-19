@@ -39,18 +39,20 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 ## Eve
 
 - Source: `https://github.com/vercel/eve`
-- Published package reviewed on 2026-09-08: `eve@0.52.2`; Node `>=24`;
-  Apache-2.0. The package is exact-pinned and its tarball integrity is retained
-  in `pnpm-lock.yaml`. npm does not expose `gitHead` and upstream has no matching
-  `0.52.2` tag, so the package artifact plus integrity—not an invented commit—is
-  the reproducible source identity for this slice.
+- Published package reviewed on 2026-09-20: `eve@0.61.1`; Node `>=24`;
+  Apache-2.0. Lantern declares the operator-requested compatible range
+  `^0.61.1`, while `pnpm-lock.yaml` retains the exact resolved artifact and
+  integrity for reproducible deployments.
 - Runtime: filesystem-first TypeScript agent framework with instructions,
   skills, typed tools, MCP connections, channels, schedules, subagents, durable
   sessions, compiled artifacts, and evals.
 - Integration decision: use for all newly created organizational agents behind
-  a Lantern-owned run/session facade. Resolve the latest version again when the
-  implementation slice starts, review it, and pin the package plus upstream
-  revision. Do not float `latest` in production.
+  a Lantern-owned run/session facade. Resolve and review upgrades explicitly;
+  do not float `latest` in production. Eve 0.61 removed the former `task_update`
+  framework tool, so Lantern validates only current built-ins and keeps progress
+  reporting in its durable run/message audit path. Eve's nested `agentRouter`
+  is intentionally not enabled: RunWisp-managed role services and Lantern child
+  runs remain the authoritative fleet and delegation model.
 - Authority boundary: Eve may execute reasoning and agent-local workflow;
   Lantern remains authoritative for application scope, runs, budgets, evidence,
   policy, approvals, external actions, and audit.
