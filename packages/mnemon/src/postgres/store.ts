@@ -10,6 +10,7 @@ import {
   MAX_ENTITY_LINKS,
   MAX_TEMPORAL_PROXIMITY,
   MAX_TOTAL_ENTITY_EDGES,
+  RRF_K,
   SEARCH_FTS_WEIGHT,
   SEARCH_KEYWORD_WEIGHT,
   VECTOR_ANCHOR_MIN_COSINE,
@@ -377,7 +378,7 @@ export class PostgresMnemonStore implements MnemonStore {
       ),
       fused AS (
           SELECT id,
-                 sum(1.0 / (60.0 + rank)) AS raw_score,
+                 sum(1.0 / (${RRF_K} + rank)) AS raw_score,
                  array_agg(DISTINCT signal ORDER BY signal) AS signals
           FROM signals
           GROUP BY id
@@ -504,7 +505,7 @@ export class PostgresMnemonStore implements MnemonStore {
       insightId:
         row.insight_id == null ? null : dbString(row.insight_id, "insight_id"),
       detail: (row.detail ?? {}) as Record<string, unknown>,
-      createdAt: asDate(row.created_at),
+      createdAt: asDate(row.created_at, "created_at"),
     }));
   }
 
@@ -715,13 +716,13 @@ export class PostgresMnemonStore implements MnemonStore {
         context.latestSameSource = {
           id: dbString(row.id, "id"),
           content: dbString(row.content, "content"),
-          createdAt: asDate(row.created_at),
+          createdAt: asDate(row.created_at, "created_at"),
         };
       } else if (bucket === "window" && row.id) {
         context.recentWithin24h.push({
           id: dbString(row.id, "id"),
           content: dbString(row.content, "content"),
-          createdAt: asDate(row.created_at),
+          createdAt: asDate(row.created_at, "created_at"),
         });
       } else if (bucket === "causal" && row.id) {
         context.causalPrevious.push({
@@ -894,7 +895,7 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
         ) VALUES (
           $1, $2::uuid, $3, $4, $5, $6::text[], $7, $8, $9::jsonb, $10::jsonb, $11, $12::jsonb, $13, $14, $15, $16::vector, $17
         )
-        RETURNING ${insightSelect(false)}
+        RETURNING ${insightSelect(true)}
         `,
         [
           this.namespace,
@@ -921,7 +922,6 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
         throw new MnemonDatabaseError("insert did not return an insight");
       }
       const inserted = mapInsightRow(row);
-      inserted.embedding = record.embedding;
       return inserted;
     } catch (error) {
       const code = (error as { code?: string }).code;
@@ -959,7 +959,7 @@ class PostgresMnemonStoreTx implements MnemonStoreTx {
         embedding = EXCLUDED.embedding,
         effective_importance = EXCLUDED.effective_importance
       WHERE ${this.s}.insights.managed = true
-      RETURNING ${insightSelect(false)}
+      RETURNING ${insightSelect(true)}
       `,
       [
         this.namespace,

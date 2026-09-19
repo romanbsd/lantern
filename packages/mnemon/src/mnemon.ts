@@ -207,14 +207,14 @@ class MnemonService implements Mnemon {
     const normalized = normalizeContent(validated.content);
     const hash = contentHash(normalized);
 
-    let embedding: number[] | undefined;
-    if (this.config.embeddingProvider) {
-      embedding = await this.embed(validated.content, "document");
-    }
-
     const exact = await this.store.findExactDuplicate(hash);
     if (exact) {
       return this.skipDuplicate(exact, now);
+    }
+
+    let embedding: number[] | undefined;
+    if (this.config.embeddingProvider) {
+      embedding = await this.embed(validated.content, "document");
     }
 
     const near = await this.findNearDuplicates(validated.content, embedding);
@@ -586,11 +586,11 @@ class MnemonService implements Mnemon {
       throw new MnemonNotFoundError(`insight ${id} not found`, id);
     }
     const maxDepth = Math.min(
-      options?.maxDepth ?? DEFAULT_RELATED_DEPTH,
+      Math.max(options?.maxDepth ?? DEFAULT_RELATED_DEPTH, 1),
       MAX_RELATED_DEPTH,
     );
     const limit = Math.min(
-      options?.limit ?? DEFAULT_RELATED_LIMIT,
+      Math.max(options?.limit ?? DEFAULT_RELATED_LIMIT, 1),
       MAX_RELATED_LIMIT,
     );
     const walked = await this.store.walkRelated({
@@ -715,8 +715,21 @@ class MnemonService implements Mnemon {
 
   async close(): Promise<void> {
     this.closed = true;
+    let initializationError: unknown;
+    try {
+      await this.initPromise;
+    } catch (error) {
+      initializationError = error;
+    }
     if (this.ownsPool) {
       await this.pool.end();
+    }
+    if (initializationError) {
+      if (initializationError instanceof Error) throw initializationError;
+      throw new MnemonConfigurationError(
+        "mnemon initialization failed during close",
+        { cause: initializationError },
+      );
     }
   }
 
@@ -755,7 +768,7 @@ class MnemonService implements Mnemon {
       tx.appendOp(
         "remember_skipped",
         existing.id,
-        { duplicate_of: existing.id },
+        { duplicate_of: duplicateOf ?? existing.id },
         now,
       ),
     );

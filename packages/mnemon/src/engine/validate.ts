@@ -2,6 +2,7 @@ import { MnemonValidationError } from "../errors.js";
 import {
   EDGE_TYPES,
   INSIGHT_CATEGORIES,
+  RECALL_INTENTS,
   type EdgeType,
   type InsightCategory,
   type RecallIntent,
@@ -36,9 +37,9 @@ export interface ValidatedRemember {
 }
 
 export function validateMetadata(
-  value: Record<string, unknown> | undefined,
+  value: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> {
-  if (value === undefined) return {};
+  if (value == null) return {};
   if (typeof value !== "object" || Array.isArray(value)) {
     fail("metadata", "invalid", "metadata must be an object");
   }
@@ -261,17 +262,15 @@ export function validateRecallInput(
     MAX_CONTENT_CODE_POINTS,
   );
   const limit = requireLimit(input.limit ?? defaultLimit, MAX_RECALL_LIMIT);
-  if (
-    input.intent &&
-    !["WHY", "WHEN", "ENTITY", "GENERAL"].includes(input.intent)
-  ) {
+  if (input.intent && !RECALL_INTENTS.includes(input.intent)) {
     fail("intent", "invalid_enum", `invalid intent "${input.intent}"`);
   }
   const brief = input.brief === true;
-  const excerptChars = input.excerptChars ?? DEFAULT_BRIEF_EXCERPT_CHARS;
-  if (brief && (!Number.isInteger(excerptChars) || excerptChars <= 0)) {
-    fail("excerptChars", "out_of_range", "excerptChars must be greater than 0");
-  }
+  const excerptChars = requireLimit(
+    input.excerptChars ?? DEFAULT_BRIEF_EXCERPT_CHARS,
+    MAX_CONTENT_CODE_POINTS,
+    "excerptChars",
+  );
   return {
     query,
     limit,
@@ -372,7 +371,7 @@ export function validateLinkInput(input: {
 }): ValidatedLink {
   const sourceId = validateUuid(input.sourceId, "sourceId");
   const targetId = validateUuid(input.targetId, "targetId");
-  if (sourceId === targetId) {
+  if (sourceId.toLowerCase() === targetId.toLowerCase()) {
     fail("targetId", "self_link", "cannot link an insight to itself");
   }
   if (!EDGE_TYPES.includes(input.edgeType)) {

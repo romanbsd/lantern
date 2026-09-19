@@ -122,6 +122,17 @@ describe("Go Diff classifier (suggestion only)", () => {
     );
   });
 
+  it("classifies negation as CONFLICT even at duplicate token similarity", () => {
+    expect(
+      classifySuggestion(
+        0.95,
+        0.95,
+        "no longer supports Python 2",
+        "supports Python 2",
+      ),
+    ).toBe("CONFLICT");
+  });
+
   it("does not treat bare 'not' as CONFLICT", () => {
     expect(
       classifySuggestion(
@@ -162,5 +173,21 @@ describe("Go Diff classifier (suggestion only)", () => {
     );
     expect(result.suggestion).toBe("DUPLICATE");
     expect(result.matches[0]?.id).toBe("1");
+  });
+
+  it("promotes CONFLICT over a lower-ranked DUPLICATE", () => {
+    const result = classifyDiff("no longer supports Python 2", [
+      {
+        id: "1",
+        content: "supports Python 2",
+        cosineSimilarity: 0.8,
+      },
+      {
+        id: "2",
+        content: "no longer supports Python 2",
+        cosineSimilarity: 0,
+      },
+    ]);
+    expect(result.suggestion).toBe("CONFLICT");
   });
 });

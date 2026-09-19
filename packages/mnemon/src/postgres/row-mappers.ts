@@ -2,11 +2,14 @@ import type { Edge, Insight } from "../types.js";
 import { MnemonDatabaseError } from "../errors.js";
 import type { EdgeRecord, InsightRecord } from "./schema.js";
 
-export function asDate(value: unknown): Date {
-  if (value instanceof Date) {
-    return value;
+export function asDate(value: unknown, column = "timestamp"): Date {
+  const date = value instanceof Date ? value : new Date(String(value));
+  if (Number.isNaN(date.getTime())) {
+    throw new MnemonDatabaseError(
+      `database column ${column} is not a timestamp`,
+    );
   }
-  return new Date(String(value));
+  return date;
 }
 
 function asStringArray(value: unknown): string[] {
@@ -40,12 +43,43 @@ function asObject(value: unknown): Record<string, unknown> {
     : {};
 }
 
+function requireFiniteVector(
+  parts: readonly unknown[],
+  column: string,
+): number[] {
+  const out: number[] = [];
+  for (const part of parts) {
+    const token = String(part).trim();
+    if (token.length === 0) {
+      throw new MnemonDatabaseError(
+        `database column ${column} is not a vector`,
+      );
+    }
+    const number = Number(token);
+    if (!Number.isFinite(number)) {
+      throw new MnemonDatabaseError(
+        `database column ${column} is not a vector`,
+      );
+    }
+    out.push(number);
+  }
+  return out;
+}
+
 function asEmbedding(value: unknown): number[] | null {
   if (value == null) {
     return null;
   }
   if (Array.isArray(value)) {
-    return value.map(Number);
+    return requireFiniteVector(value, "embedding");
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      const inner = trimmed.slice(1, -1).trim();
+      if (inner.length === 0) return [];
+      return requireFiniteVector(inner.split(","), "embedding");
+    }
   }
   return null;
 }
@@ -66,12 +100,15 @@ export function mapInsightRow(row: Record<string, unknown>): InsightRecord {
     metadata: asObject(row.metadata),
     managed: row.managed === true,
     accessCount: Number(row.access_count),
-    storedAt: asDate(row.stored_at),
-    createdAt: asDate(row.created_at),
-    updatedAt: asDate(row.updated_at),
-    deletedAt: row.deleted_at == null ? null : asDate(row.deleted_at),
+    storedAt: asDate(row.stored_at, "stored_at"),
+    createdAt: asDate(row.created_at, "created_at"),
+    updatedAt: asDate(row.updated_at, "updated_at"),
+    deletedAt:
+      row.deleted_at == null ? null : asDate(row.deleted_at, "deleted_at"),
     lastAccessedAt:
-      row.last_accessed_at == null ? null : asDate(row.last_accessed_at),
+      row.last_accessed_at == null
+        ? null
+        : asDate(row.last_accessed_at, "last_accessed_at"),
     embedding: asEmbedding(row.embedding),
     effectiveImportance: Number(row.effective_importance),
   };
@@ -85,7 +122,7 @@ export function mapEdgeRow(row: Record<string, unknown>): EdgeRecord {
     edgeType: row.edge_type as EdgeRecord["edgeType"],
     weight: Number(row.weight),
     metadata: asStringMap(row.metadata),
-    createdAt: asDate(row.created_at),
+    createdAt: asDate(row.created_at, "created_at"),
   };
 }
 

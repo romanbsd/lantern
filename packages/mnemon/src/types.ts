@@ -1,27 +1,21 @@
-export type InsightCategory =
-  "preference" | "decision" | "fact" | "insight" | "context" | "general";
+export const EDGE_TYPES = ["temporal", "semantic", "causal", "entity"] as const;
+export type EdgeType = (typeof EDGE_TYPES)[number];
 
-export type EdgeType = "temporal" | "semantic" | "causal" | "entity";
-export type RecallIntent = "WHY" | "WHEN" | "ENTITY" | "GENERAL";
+export const RECALL_INTENTS = ["WHY", "WHEN", "ENTITY", "GENERAL"] as const;
+export type RecallIntent = (typeof RECALL_INTENTS)[number];
 export type RememberAction = "added" | "skipped";
 export type DiffSuggestion = "ADD" | "DUPLICATE" | "CONFLICT" | "UPDATE";
 export type AlgorithmVersion = "mnemon-ts-v1";
 
-export const INSIGHT_CATEGORIES: readonly InsightCategory[] = [
+export const INSIGHT_CATEGORIES = [
   "preference",
   "decision",
   "fact",
   "insight",
   "context",
   "general",
-];
-
-export const EDGE_TYPES: readonly EdgeType[] = [
-  "temporal",
-  "semantic",
-  "causal",
-  "entity",
-];
+] as const;
+export type InsightCategory = (typeof INSIGHT_CATEGORIES)[number];
 
 export interface Insight {
   id: string;

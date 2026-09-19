@@ -1,11 +1,14 @@
 import { STOPWORDS } from "./constants.js";
 
+const HAN = /\p{Script=Han}/u;
+const LETTER_OR_DIGIT = /\p{L}|\p{N}/u;
+
 function isHan(ch: string): boolean {
-  return /\p{Script=Han}/u.test(ch);
+  return HAN.test(ch);
 }
 
 function isLetterOrDigit(ch: string): boolean {
-  return /\p{L}|\p{N}/u.test(ch);
+  return LETTER_OR_DIGIT.test(ch);
 }
 
 function flushCjk(buf: string[], tokens: Set<string>): void {

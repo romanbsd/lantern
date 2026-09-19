@@ -14,6 +14,9 @@ describe("extractEntities", () => {
     expect(entities).toContain("OpenTypeScript");
     expect(entities).toContain("HTTP");
     expect(entities).toContain("src/main.ts");
+    expect(extractEntities("foo.txt bar.txt")).toEqual(
+      expect.arrayContaining(["foo.txt", "bar.txt"]),
+    );
     expect(entities).toContain("https://example.com/a");
     expect(entities).toContain("alice");
     expect(entities).toContain("史记");
