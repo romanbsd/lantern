@@ -9,11 +9,7 @@ import {
 } from "../packages/agent-runtime/dist/marketing-role-packs.js";
 
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const allowedFrameworkTools = new Set([
-  "load_skill",
-  "task_update",
-  "task_cancel",
-]);
+const allowedFrameworkTools = new Set(["load_skill", "task_cancel"]);
 const lanternEveTools = new Map([
   ["memory_recall", "memory_recall"],
   ["memory_remember", "memory_remember"],

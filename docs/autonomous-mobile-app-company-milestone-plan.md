@@ -964,7 +964,8 @@ Exit: one fixture agent completes, waits for input, cancels, resumes after host
 restart, and cannot call an ungranted tool or cross application scope. The same
 fixture passes Eve evals and Lantern run/ledger integration tests.
 
-Delivered: exact `eve@0.52.2` artifact/integrity pin; a self-hostable Node Eve
+Delivered: reviewed `eve@^0.61.1` range with exact lockfile artifact/integrity;
+a self-hostable Node Eve
 fixture with deterministic framework eval; a transport-neutral `EveHost` and
 public-client adapter; application-scoped durable run/session correlation;
 cursor-based restart continuation; structured output and usage/cost capture;

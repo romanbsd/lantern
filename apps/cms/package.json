@@ -15,18 +15,18 @@
     "@lantern/contracts": "workspace:*",
     "@lantern/db": "workspace:*",
     "@lantern/observability": "workspace:*",
-    "@payloadcms/db-postgres": "^3.89.0",
-    "@payloadcms/next": "^3.89.0",
+    "@payloadcms/db-postgres": "^3.90.1",
+    "@payloadcms/next": "^3.90.1",
     "@tailwindcss/postcss": "^4.3.3",
-    "next": "16.3.4",
-    "payload": "^3.89.0",
+    "next": "^16.3.5",
+    "payload": "^3.90.1",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "recharts": "^3.10.1",
     "tailwindcss": "^4.3.3"
   },
   "devDependencies": {
-    "@types/node": "^26.5.1",
+    "@types/node": "^26.6.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "typescript": "^6.0.3"
