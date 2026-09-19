@@ -1,3 +1,4 @@
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { ga4ReadOnlyScope } from "@lantern/adapters";
@@ -11,11 +12,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGa4CollectionHandler } from "../src/ga4-collection.js";
 import { isNonRetryableAgentError } from "../src/execution-error.js";
 
-const databaseUrl = process.env.TEST_DATABASE_URL;
+const databaseUrl = databaseUrlForTests();
 
 if (!databaseUrl) {
   describe.skip("GA4 collector PostgreSQL integration", () => {
-    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+    it("requires LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () =>
+      expect(databaseUrl).toBeUndefined());
   });
 } else {
   const schema = `lantern_ga4_${randomBytes(6).toString("hex")}`;

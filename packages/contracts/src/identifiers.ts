@@ -6,6 +6,13 @@ export type ApplicationId = z.infer<typeof ApplicationIdSchema>;
 export const EvidenceIdSchema = z.uuid().brand<"EvidenceId">();
 export type EvidenceId = z.infer<typeof EvidenceIdSchema>;
 
+export const AttributionConfidenceAssessmentIdSchema = z
+  .uuid()
+  .brand<"AttributionConfidenceAssessmentId">();
+export type AttributionConfidenceAssessmentId = z.infer<
+  typeof AttributionConfidenceAssessmentIdSchema
+>;
+
 export const ObservationIdSchema = z.uuid().brand<"ObservationId">();
 export type ObservationId = z.infer<typeof ObservationIdSchema>;
 

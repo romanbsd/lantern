@@ -1,3 +1,4 @@
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
@@ -12,11 +13,12 @@ import { PostgresDashboardStore } from "../src/dashboard-store.js";
 import { PostgresOperationalAlertStore } from "../src/operational-alert-store.js";
 import { PostgresOpportunityPlanningStore } from "../src/opportunity-planning-store.js";
 
-const databaseUrl = process.env.TEST_DATABASE_URL;
+const databaseUrl = databaseUrlForTests();
 
 if (!databaseUrl) {
   describe.skip("dashboard PostgreSQL integration", () => {
-    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+    it("requires LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () =>
+      expect(databaseUrl).toBeUndefined());
   });
 } else {
   const schema = `lantern_dashboard_${randomBytes(6).toString("hex")}`;

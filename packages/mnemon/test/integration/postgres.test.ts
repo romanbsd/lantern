@@ -9,7 +9,11 @@ import {
   FakeEmbeddingProvider,
   unitVector,
 } from "../fake-embedding-provider.js";
-import { postgresAvailable, TEST_DATABASE_URL, withMnemon } from "./helpers.js";
+import {
+  DATABASE_URL_FOR_TESTS,
+  postgresAvailable,
+  withMnemon,
+} from "./helpers.js";
 
 const available = await postgresAvailable();
 
@@ -428,7 +432,7 @@ describe.skipIf(!available)("postgres integration", () => {
   });
 
   it("links, walks related, and leaves an injected pool open", async () => {
-    const pool = new Pool({ connectionString: TEST_DATABASE_URL });
+    const pool = new Pool({ connectionString: DATABASE_URL_FOR_TESTS });
     try {
       await withMnemon({ clock, pool }, async (mnemon) => {
         const a = await mnemon.remember({ content: "node a about widgets" });

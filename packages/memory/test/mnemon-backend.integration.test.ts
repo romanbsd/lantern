@@ -1,3 +1,4 @@
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import type { MemoryRecord } from "@lantern/company-model";
@@ -14,7 +15,7 @@ import {
   mnemonNamespace,
 } from "../src/index.js";
 
-const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+const testDatabaseUrl = databaseUrlForTests();
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const evidenceId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";

@@ -1,3 +1,4 @@
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
@@ -72,7 +73,7 @@ import {
 } from "@lantern/core";
 import { OperatorCommandService } from "../src/operator-command-service.js";
 
-const databaseUrl = process.env.TEST_DATABASE_URL;
+const databaseUrl = databaseUrlForTests();
 const HOUR_MS = 60 * 60 * 1_000;
 const MINUTE_MS = 60 * 1_000;
 /** The exposure and conversion windows the base fixture plan declares. */
@@ -100,7 +101,8 @@ const ASSIGNMENT_CONFIGURATION_SHA256 = "c3".repeat(32);
 
 if (!databaseUrl) {
   describe.skip("lifecycle measurement PostgreSQL integration", () => {
-    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+    it("requires LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () =>
+      expect(databaseUrl).toBeUndefined());
   });
 } else {
   const schema = `lantern_lifecycle_measurement_${randomBytes(6).toString("hex")}`;

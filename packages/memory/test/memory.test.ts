@@ -1,3 +1,4 @@
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
@@ -40,11 +41,11 @@ describe("memory retention policy", () => {
   });
 });
 
-const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+const testDatabaseUrl = databaseUrlForTests();
 
 if (!testDatabaseUrl) {
   describe.skip("PostgresCompanyMemory integration", () => {
-    it("is skipped without TEST_DATABASE_URL", () => {
+    it("is skipped without LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () => {
       expect(testDatabaseUrl).toBeUndefined();
     });
   });

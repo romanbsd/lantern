@@ -1,3 +1,4 @@
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { readFileSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 
@@ -20,11 +21,11 @@ import {
 } from "../src/budget-store.js";
 import { PostgresApplicationStore } from "../src/application-store.js";
 
-const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+const testDatabaseUrl = databaseUrlForTests();
 
 if (!testDatabaseUrl) {
   describe.skip("PostgresBudgetStore integration", () => {
-    it("is skipped without TEST_DATABASE_URL", () => {
+    it("is skipped without LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () => {
       expect(testDatabaseUrl).toBeUndefined();
     });
   });
