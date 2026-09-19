@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   dittofeedAdapterRevision,
   lifecycleDeliveryCapability,
@@ -224,6 +224,15 @@ function createService(options: {
 }
 
 describe("OperatorCommandService lifecycle delivery", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-11T12:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("returns a ready preview and a bound action request", async () => {
     const { service } = createService({});
     const preview = await service.previewLifecycleDelivery(

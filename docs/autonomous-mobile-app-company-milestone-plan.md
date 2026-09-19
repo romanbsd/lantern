@@ -1,6 +1,6 @@
 # Autonomous mobile-app company milestone plan
 
-Status: approved direction; implementation roadmap reconciled 2026-09-12
+Status: approved direction; implementation roadmap reconciled 2026-09-19
 
 Delivery: M01 through M07-S03 and the prerequisite M04-S05 are complete at the
 levels stated below. M08-S01a's provider-neutral read-side workspace is locally
@@ -99,6 +99,13 @@ Already implemented and to be extended:
   plane, review/compliance workflow, and campaign/template/calendar domain;
 - Payload draft/preview and approval-gated publishing (simulated provider
   paths; not yet real-service exercised);
+- audience/consent contracts, provider-neutral lifecycle delivery with the
+  Dittofeed canary adapter, and holdout-based lifecycle measurement;
+- social export packages and the approval-gated Mastodon canary publisher;
+- independent CI/security evidence gates and the PostgreSQL-backed release
+  train, guardrail, pause, rollback-authorization, and reconciliation state
+  machine;
+- passive Chatwoot webhook evidence and exact read-only support investigation;
 - Docker/Compose development support and a Linux VPS deployment path.
 
 This baseline does **not** claim that Paperclip/OpenSoul is production-
@@ -108,11 +115,11 @@ G2's independently measured owned-content loop has been live-exercised.
 
 ## Current independent implementation wave
 
-M09-S03a and M16-S01b have now merged. The following branches can start from
-that reconciled baseline and run concurrently. Each owns distinct modules and a
-reserved migration; workers should leave shared barrel exports, route
-registration, package lock changes, and milestone status edits to one final
-integration pass.
+M09-S03a, M11-S02a, M15-S03a, M15-S04a, and M16-S01b are merged and
+reconciled. The following slices can start from that baseline and run
+concurrently. Each owns distinct modules and a reserved migration; workers
+should leave shared barrel exports, route registration, package lock changes,
+and milestone status edits to one final integration pass.
 
 | Slice                                                                   | Independent responsibility                        | Reserved migration |
 | ----------------------------------------------------------------------- | ------------------------------------------------- | ------------------ |
@@ -1747,6 +1754,9 @@ a fixture produces a reviewable PR artifact.
 ### M15-S03 — Independent review/test/security gates
 
 Parallel foundation handoff: [M15-S03a implementation plan](parallel-slice-m15-s03a-ci-security-evidence-gates.md).
+
+Status: **implemented and locally/PostgreSQL tested; credentialed repository
+and CI-provider proof remains pending**.
 
 Build: CI, coverage, static analysis (Semgrep/CodeQL/OSV), dependencies, mobile
 tests, and findings as evidence; independent review roles; deterministic

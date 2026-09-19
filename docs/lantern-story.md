@@ -1,6 +1,6 @@
 # Lantern: The Keeper of Small Lights
 
-*A story about a small company that learned to remember why it acted.*
+_A story about a small company that learned to remember why it acted._
 
 ---
 
@@ -12,14 +12,14 @@ building, and has deliberately designed but not yet built — told as the story 
 one operator and two small apps, rather than as a feature list.
 
 **How to read the status markers.** Lantern's own convention is a claim ladder:
-*designed → implemented → tested → real-service tested → end-to-end exercised →
-production proven*. This story uses three markers:
+_designed → implemented → tested → real-service tested → end-to-end exercised →
+production proven_. This story uses three markers:
 
-| Marker | Meaning |
-| ------ | ------- |
-| ✅ | **Shipping.** Implemented and verified with local and/or real-PostgreSQL tests. |
-| 🔶 | **Wired, not yet lit.** Implemented and fixture-tested, but a real credential, real provider, or production drill has not yet proven it. |
-| ◇ | **On the drawing board.** Designed and slice-planned; code not written. |
+| Marker | Meaning                                                                                                                                  |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| ✅     | **Shipping.** Implemented and verified with local and/or real-PostgreSQL tests.                                                          |
+| 🔶     | **Wired, not yet lit.** Implemented and fixture-tested, but a real credential, real provider, or production drill has not yet proven it. |
+| ◇      | **On the drawing board.** Designed and slice-planned; code not written.                                                                  |
 
 Nothing in this story is upgraded above the claim level its own documentation
 records. Where the story says a thing works, the code and tests exist. Where it
@@ -51,8 +51,8 @@ and asked it to tell her what to do.
 
 Three hours later she had a conclusion. By Wednesday she could not remember the
 evidence for it. By Friday the notes app had forty hunches in it and not one
-falsifiable prediction. Somewhere in there was a real question — *is this
-working, and should we do more of it?* — and she answered it every week with a
+falsifiable prediction. Somewhere in there was a real question — _is this
+working, and should we do more of it?_ — and she answered it every week with a
 different pile of numbers and the same amount of confidence.
 
 The problem was never a shortage of information. It was that nothing she learned
@@ -70,7 +70,7 @@ The first thing Lantern's builders did was refuse to be a marketing autopilot.
 Before a single agent was allowed to write a sentence, the foundation went in:
 one canonical model of the company, generated into TypeScript and Python from the
 same JSON Schema so that no two parts of the system could quietly disagree about
-what an *Observation* was. ✅
+what an _Observation_ was. ✅
 
 Then three rules that would turn out to govern everything.
 
@@ -95,14 +95,14 @@ third app is a data operation, not a branch. Later, a third app called
 `forest-guide` existed purely to prove it. ✅
 
 The operator shell that grew on top of this answers, within a few seconds of
-opening the page, three questions: *what needs a human decision now, why does it
-exist, and where do I go to change the next belief?* ✅
+opening the page, three questions: _what needs a human decision now, why does it
+exist, and where do I go to change the next belief?_ ✅
 
 Home is not a wall of charts. It is an **attention queue** — pending approvals,
 critical alerts, failed collections, failed runs, blocked campaign deliverables,
 stale listing proposals, dead-lettered projections, a draft waiting to be
 activated, untriaged product feedback — sorted newest and highest severity first,
-each row carrying one line of *why* and one link. Above it, exactly four
+each row carrying one line of _why_ and one link. Above it, exactly four
 point-in-time charts: where attention is, where spend is, whether collectors are
 healthy, and whether anything is concluding without producing learning. ✅
 
@@ -143,7 +143,7 @@ five laws. ✅
 - **Web analytics** (`measurement.collect.ga4`) — application-scoped GA4
   connection pinned to an exact `properties/<numeric-id>`, read-only scope, with
   hard allowlists on metrics, dimensions, streams, and lookback. ✅ The service
-  account must be able to read *that* property; nothing broader is accepted.
+  account must be able to read _that_ property; nothing broader is accepted.
 - **Search** (`measurement.collect.search_console`) — verifies live access to the
   exact property before every query, reads only finalized Pacific-date data with a
   deliberate overlap, and records coverage and cardinality caveats. Confidential
@@ -157,11 +157,11 @@ five laws. ✅
 - **Google Play monthly exports** — pins downloads to an exact object generation,
   verifies size plus available checksums, decodes UTF-16 CSVs, bounds ZIP
   expansion, and filters the account-wide earnings report down to the bound
-  package. It re-reads the current *and* previous report month so a corrected
+  package. It re-reads the current _and_ previous report month so a corrected
   generation becomes new immutable evidence. Missing files stay unknown. 🔶
 - **Customer voice** (`evidence.collect.customer_voice`) — the first generic
   paginated sensor. It redacts emails, phones, URLs, handles, IPs, built-in
-  health terms, and configured product-sensitive terms *before* persistence, and
+  health terms, and configured product-sensitive terms _before_ persistence, and
   it never retains raw review bodies. It also refuses to treat a missing review as
   a deletion, because the provider offers no trustworthy tombstone. ✅
 - **First-party feedback and support feeds** — an exact HTTPS endpoint, a
@@ -180,7 +180,7 @@ five laws. ✅
   pinned, credential-free MCP that answers market-map, keyword-matrix,
   share-of-search, and studio-release queries. Coverage is honestly bounded: at
   most the first 200 results, storefront part of every observation's identity, and
-  `not_observed` means *outside the bounded set*, never *globally absent*. ✅ This
+  `not_observed` means _outside the bounded set_, never _globally absent_. ✅ This
   is one of the few sensors the project calls **real-service tested**.
 - **Keyword metrics** (`aso.keyword_metrics.collect.apptweak`) — requires an
   explicit per-request provider-credit ceiling, preserves unavailable values as
@@ -215,7 +215,7 @@ Two stores, one authority.
 that lives as an integral schema in the same database — no second database, no
 separate credentials. Every process hands its own connection pool to Mnemon
 clients. The worker projects its durable outbox into Mnemon continuously, and
-ranked IDs are only ever used *after* authoritative rehydration through policy. ✅
+ranked IDs are only ever used _after_ authoritative rehydration through policy. ✅
 
 When the embedding endpoint is unreachable, ranking falls back to keywords. When
 Mnemon itself fails, recall falls back to PostgreSQL. Memory is a convenience
@@ -231,7 +231,7 @@ Then the rules that make memory trustworthy:
 - **Cross-project memory may contain only validated abstract patterns** — never
   raw facts, analytics, identifiers, credentials, claims, or policies. ✅
 - **Recalled memory is advisory.** Citations must resolve to policy-authorized
-  records for the *same* application, validated by canonical hydration rather than
+  records for the _same_ application, validated by canonical hydration rather than
   by whatever subset a single run happened to recall — so an agent may remember
   and recall freely mid-run without being able to smuggle a citation past the
   boundary. ✅
@@ -251,7 +251,7 @@ future work. ✅ / ◇
 audit events with full-text and scoped search, retained 180 days by default with
 a daily retention job. Queue statistics persist for 30 days. Runtime diagnostics
 stay in stdout/stderr logs — because a PostgreSQL outage must still be visible
-somewhere, and logging a database error *into* the database is a trap. ✅
+somewhere, and logging a database error _into_ the database is a trap. ✅
 
 **The memory that wasn't allowed to exist.** Early on, an agent produced a
 confident, well-written claim about which audience segment converted best. It had
@@ -271,9 +271,9 @@ Evidence → Observation → Opportunity → Hypothesis → Experiment
         → measured Outcome → Learning → the next decision
 ```
 
-Every link stores the application ID in its key *and* its foreign key, so a
+Every link stores the application ID in its key _and_ its foreign key, so a
 cross-application UUID cannot build a local chain. Transitions are idempotent by
-application plus request ID, and reusing a request ID for a *different* target
+application plus request ID, and reusing a request ID for a _different_ target
 fails closed. Company events and human-attributed audit records accompany every
 write. ✅
 
@@ -304,7 +304,7 @@ materialization. ✅
 months: that a particular framing of the second-chart idea would convert. In
 Lantern it became an opportunity with a cited observation, then a hypothesis with
 a falsifiable prediction, a metric, a guardrail, a baseline, a minimum sample, a
-timebox, a budget, and an autonomy level — all written down *before* the
+timebox, a budget, and an autonomy level — all written down _before_ the
 experiment ran. It lost. It lost in nine days instead of two quarters, and the
 learning row outlived everyone's memory of the argument.
 
@@ -314,16 +314,16 @@ learning row outlived everyone's memory of the argument.
 
 Eight roles, each with a fixed identity. ✅
 
-| Role | Capability | Port |
-| ---- | ---------- | ---- |
-| Marketing Director | `marketing.strategy`, `marketing.opportunity_review` | 20200 |
-| Market Researcher | `marketing.research` | 20201 |
-| Growth Analyst | `marketing.analytics` | 20202 |
-| ASO and Release Manager | `marketing.aso` | 20203 |
-| Content Strategist | `marketing.content.strategy` | 20204 |
-| Writer and Creative Producer | `marketing.content`, `marketing.content.produce` | 20205 |
-| Quality and Compliance Editor | `marketing.quality` | 20206 |
-| Lifecycle Manager | `marketing.lifecycle` | 20207 |
+| Role                          | Capability                                           | Port  |
+| ----------------------------- | ---------------------------------------------------- | ----- |
+| Marketing Director            | `marketing.strategy`, `marketing.opportunity_review` | 20200 |
+| Market Researcher             | `marketing.research`                                 | 20201 |
+| Growth Analyst                | `marketing.analytics`                                | 20202 |
+| ASO and Release Manager       | `marketing.aso`                                      | 20203 |
+| Content Strategist            | `marketing.content.strategy`                         | 20204 |
+| Writer and Creative Producer  | `marketing.content`, `marketing.content.produce`     | 20205 |
+| Quality and Compliance Editor | `marketing.quality`                                  | 20206 |
+| Lifecycle Manager             | `marketing.lifecycle`                                | 20207 |
 
 Each role pack is immutable: capabilities, model tier, typed tool grants, exact
 MCP method grants, escalation rules, delegation edges, depth ceilings, schemas,
@@ -349,7 +349,7 @@ across processes or restarts is rejected, not honored. Identity mappings are
 durable and establish-once: a conflicting scope or content returns `409` and never
 queues work. The handoff is a deliberate two-transaction saga that closes both
 crash windows, and on startup a recovery pass repairs every unattached intent —
-failing startup *visibly* rather than silently losing a task. Neither HTTP process
+failing startup _visibly_ rather than silently losing a task. Neither HTTP process
 executes a model. And because that control plane cannot authorize Lantern's
 immutable external-action digest, it gets **no approval endpoint at all**; every
 task snapshot reports that approval authority lives in Payload. ✅
@@ -367,8 +367,8 @@ healthy, 1 unhealthy, 2 tooling error), and `logs <role>`. ✅
 
 **Money is enforced before the work happens, not after.** Paid agent tools enter
 through one boundary: Lantern validates the session's exact tool and connection
-grants, *reserves* the application's budget before provider dispatch, persists the
-bounded provider outcome *before* settling actual cost, and refuses to
+grants, _reserves_ the application's budget before provider dispatch, persists the
+bounded provider outcome _before_ settling actual cost, and refuses to
 automatically replay a dispatch whose outcome is ambiguous. When the provider
 omits usage, settlement falls back to the pre-call estimate. ✅
 
@@ -391,9 +391,9 @@ a budget and a wish.
 Where things get made, with provenance attached at every step.
 
 **Campaigns.** A campaign carries a brief, an audience, a target period, and a set
-of deliverables across web, store, lifecycle, and social. Creating one *fails*
+of deliverables across web, store, lifecycle, and social. Creating one _fails_
 unless its opportunities, hypotheses, and experiments all belong to the
-application and form a connected traceability chain. Completing one *fails* until
+application and form a connected traceability chain. Completing one _fails_ until
 every deliverable reconciles as distributed. ✅
 
 Each deliverable carries independently derived readiness:
@@ -410,7 +410,7 @@ from a template records exact source-version provenance. ✅
 
 **Campaign calendar.** One atomic mutation changes the campaign window and the
 selected deliverables' due and distribution dates together, under optimistic
-versioning. A stale deliverable revision refuses the *whole* calendar edit rather
+versioning. A stale deliverable revision refuses the _whole_ calendar edit rather
 than half-applying it. ✅
 
 **Localization with lineage.** Localized creative variants are tracked per
@@ -558,7 +558,7 @@ the same capability without introducing a second control plane.
 
 **The release that said "in review."** Nadia's first promotion returned
 `IN_REVIEW`. The dashboard did not turn green and did not say "live." Two hours
-later a lifecycle observation arrived: `PUBLISHED`. *That* was the green. The
+later a lifecycle observation arrived: `PUBLISHED`. _That_ was the green. The
 distinction cost her nothing and saved her from telling three people something
 untrue.
 
@@ -570,7 +570,7 @@ The part where the company talks to humans, and where Lantern is most insistent
 about what it refuses to hold.
 
 **Audience, consent, and journeys.** Lantern stores only application-scoped
-*aggregate* audience evidence. The delivery provider keeps recipient membership,
+_aggregate_ audience evidence. The delivery provider keeps recipient membership,
 consent records, suppression identities, addresses, and device tokens. A journey
 binds a versioned segment-criteria digest, an explicit consent policy, suppression
 classes, a locale policy, a frequency cap, a channel, and a measurement window. A
@@ -581,7 +581,7 @@ returns the original result rather than a new one. ✅
 **Delivery.** The lifecycle delivery port keeps every piece of authority where it
 belongs: Lantern owns the intent, journey revision, preview, approval, idempotency
 claim, aggregate observations, and audit trail; the ESP owns identities and
-consent. Checks run at *both* proposal and execution time — connection health,
+consent. Checks run at _both_ proposal and execution time — connection health,
 application lifecycle, kill switch, revision, audience evidence, and schedule
 window. Ambiguous writes are treated get-before-retry. 🔶
 
@@ -619,12 +619,12 @@ outcome blocks further publication for that account. 🔶
 
 **Listening.** ◇ A read-only social listening port would turn public mentions and
 replies into immutable, policy-filtered evidence, with deterministic
-crisis/security/privacy keyword escalation *before* any model classification, and
+crisis/security/privacy keyword escalation _before_ any model classification, and
 a cursor that never rewrites prior evidence when pages replay or timestamps tie.
 
 **Support.** Passive Chatwoot webhooks authenticate raw bytes, validate the exact
 account/inbox binding, normalize bounded metadata, and record a receipt,
-immutable evidence, and a company event *before* acknowledging — with no LLM in
+immutable evidence, and a company event _before_ acknowledging — with no LLM in
 the request path, and no reply, note, label, assignment, or bot authority granted
 by observation alone. Read-only investigation resolves the application, connection,
 account, and inbox binding before provider access, records hashed provider
@@ -668,7 +668,7 @@ or `inconclusive`. Coverage thresholds are expressed in **exact basis points**, 
 the policy carries required source kinds, minimum test counts, zero allowed
 failures, maximum new findings by severity, blocking severities, rules for
 skipped/cancelled/errored/unsupported sources, allowed tools with minimum reviewed
-versions, and an optional baseline pinned by evidence ID *and* content digest. ✅
+versions, and an optional baseline pinned by evidence ID _and_ content digest. ✅
 
 Seven status values exist — `passed`, `failed`, `error`, `cancelled`, `skipped`,
 `not_run`, `unsupported` — and error, cancelled, missing, empty, unsupported, and
@@ -684,7 +684,7 @@ repository identity binding exists. ✅
 repositories — installation or credential reference, immutable repository
 identity, allowed base branches, issue project, CI workflows, owners, and
 capability grants — and ingesting issue, pull-request, commit, review, and
-check-run evidence with least-privilege read scopes. Repository *names* are never
+check-run evidence with least-privilege read scopes. Repository _names_ are never
 authority; the ID, installation, owner, repository, and branch are revalidated on
 every run. A passing check for another SHA, workflow, repository, or stale run can
 never be selected as current.
@@ -695,11 +695,11 @@ machine runs `Draft → Eligible → RollingOut → Paused / Completed`, and
 and replay-safe request IDs; eligibility and transitions re-read authoritative
 artifact, approval, gate, provider, and guardrail records under transaction locks.
 Missing, stale, superseded, tied, future-dated, cross-application, or non-passing
-evidence cannot authorize a transition. Kill switches block *advancement* while
+evidence cannot authorize a transition. Kill switches block _advancement_ while
 still permitting a recorded pause and rollback intent. Rollback authorization is
 minted as an approval-gated, **deliberately undispatchable** external action,
 atomically pinned to the transition that consumes it. ✅ The state machine records
-rollout *intent*; a later actuator must bind each percentage change to its own
+rollout _intent_; a later actuator must bind each percentage change to its own
 preview, approval, external action, and reconciliation evidence. ◇
 
 **Sandboxed coding agents and security gates** — isolated worktrees with a
@@ -722,8 +722,8 @@ trusted, and "it worked on my machine" is not proof.
 **G2, the production-proofing gate.** A read-only verifier examines the
 authoritative database and checks four lineages: that a completed Eve
 marketing-role run has a provider session/turn, a settled cost row, and evidence
-causally linked to the run; that a RunWisp restart audit event occurred *after* a
-run started and *before* the same run completed, with its binding changed after
+causally linked to the run; that a RunWisp restart audit event occurred _after_ a
+run started and _before_ the same run completed, with its binding changed after
 restart; that an exact-digest approved publish **and** its compensating unpublish
 both succeeded in order, with publication events and evidence; and that a
 completed analytics run wrote a run-linked raw artifact and a healthy cursor,
@@ -731,12 +731,12 @@ where a legitimately empty result must be recorded as `no_data` rather than a
 healthy zero, and a missing artifact or cursor fails the check. Exit 0 means every
 lineage check passed. Exit 2 means a report was produced and a check failed. 🔶
 
-The gate stays open until the report passes *and* an operator reviews separate
+The gate stays open until the report passes _and_ an operator reviews separate
 real-service evidence. The verifier cannot prove which environment owns the
 database, whether a public URL is independently reachable, or what a VPS process
 actually did — so sanitized RunWisp, provider, HTTP, and deployment output is
 retained, and **fixture IDs are never submitted.** The documentation is blunt that
-this is where the difference between *tested* and *production proven* lives.
+this is where the difference between _tested_ and _production proven_ lives.
 
 **Recovery, rehearsed on purpose.** `scripts/backup.sh` builds a validated,
 age-encrypted, dual-database bundle — Lantern including Mnemon, plus Payload, plus
@@ -755,7 +755,7 @@ stable fingerprint. ✅
 
 **Ambiguity is a state, not an error to retry.** The provider-outcome vocabulary
 distinguishes success, retry, terminal failure, and unknown. An unknown outcome
-enters `reconciling`. A stale execution lease fails *safe*, into reconciliation,
+enters `reconciling`. A stale execution lease fails _safe_, into reconciliation,
 not into a second attempt. ✅
 
 **The drill that insisted on its own name.** Nadia once tried to point the restore
@@ -779,8 +779,8 @@ There is no global autonomous switch, and the spec says so explicitly. The syste
 never optimizes for content volume or agent activity.
 
 Nadia's studio still asks her questions. But the questions changed. They used to
-be *"what happened?"* Now they are *"I have a prediction, a metric, a guardrail, a
-minimum sample, and a budget — do you want me to run it?"*
+be _"what happened?"_ Now they are _"I have a prediction, a metric, a guardrail, a
+minimum sample, and a budget — do you want me to run it?"_
 
 ---
 
@@ -813,29 +813,29 @@ Lantern finds signal in the dark. It is not a content mill.
 
 **This table is illustrative, not measured.** It is the story's accounting of work
 eliminated: what the task looked like before, and what it looks like with Lantern.
-Only the items marked *documented* come from a written target or limit in the
+Only the items marked _documented_ come from a written target or limit in the
 project's own docs. Everything else is a reasoned before/after, and none of it is
 a benchmark result.
 
-| Work | Before | With Lantern |
-| ---- | ------ | ------------ |
-| Weekly portfolio check | ~11 tabs, roughly three hours | One attention queue; minutes to triage |
-| Gathering evidence for a decision | Hours of CSV exports and screenshots | Scheduled collectors; evidence already digested, scoped, and citation-ready |
-| What an agent actually sees | Whole exports pasted into a prompt | At most **10** recent public/internal evidence records in model context (documented) |
-| Writing down a hypothesis | Notes app, no prediction | Falsifiable prediction, metric, guardrail, baseline, sample, timebox, budget, autonomy level recorded *before* the run |
-| Deciding what to work on | Opinion, ordered by whoever spoke last | Deterministic ranking on **7** weighted dimensions with explicit half-life decay (documented) |
-| Reasoning about a past decision | Archaeology across chat logs and spreadsheets | One full-text search across retained audit events — **180-day** default retention (documented) |
-| Approving routine content | 5–15 minutes reading context | **10–30 second** target per item, with a field-level diff (documented) |
-| Store metadata change | Manual console editing, locale drift risk | Deterministic diff, digest-bound approval, all locales preflighted, equal fields skipped, exact readback |
-| Release readiness | A checklist in someone's head | `submission.ready` / `promotion.ready` with structured issue codes |
-| Claiming a release is live | "The console said it committed" | Only a provider `PUBLISHED` observation counts; everything else stays `no_data` |
-| Rate change and exposure | Missing data read as zero | `no_data` is its own state; gaps are gaps |
-| Spend control | End-of-month surprise | Reserve before dispatch, persist outcome before settling, per-application ceiling, three kill switches |
-| Backup confidence | "We have a cron job" | Age-encrypted dual-database bundle plus a restore that only targets drill-named databases |
-| Support context gathering | Reconstruct from several tools | One bound conversation read plus correlated evidence, read-only, with hashed references |
-| Did the intervention work? | Weeks later, vague | Holdout windows with SRM checks and four honest decisions — no `candidate_win` without evidence (built, real-service proof pending) |
-| Publishing to an unsupported network | Copy-paste with no record | Versioned export package plus an archived revision and digest |
-| Explaining the system to a new teammate | Tribal knowledge | A recovery CLI, an operations runbook, and a documented owner for every state |
+| Work                                    | Before                                        | With Lantern                                                                                                                        |
+| --------------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Weekly portfolio check                  | ~11 tabs, roughly three hours                 | One attention queue; minutes to triage                                                                                              |
+| Gathering evidence for a decision       | Hours of CSV exports and screenshots          | Scheduled collectors; evidence already digested, scoped, and citation-ready                                                         |
+| What an agent actually sees             | Whole exports pasted into a prompt            | At most **10** recent public/internal evidence records in model context (documented)                                                |
+| Writing down a hypothesis               | Notes app, no prediction                      | Falsifiable prediction, metric, guardrail, baseline, sample, timebox, budget, autonomy level recorded _before_ the run              |
+| Deciding what to work on                | Opinion, ordered by whoever spoke last        | Deterministic ranking on **7** weighted dimensions with explicit half-life decay (documented)                                       |
+| Reasoning about a past decision         | Archaeology across chat logs and spreadsheets | One full-text search across retained audit events — **180-day** default retention (documented)                                      |
+| Approving routine content               | 5–15 minutes reading context                  | **10–30 second** target per item, with a field-level diff (documented)                                                              |
+| Store metadata change                   | Manual console editing, locale drift risk     | Deterministic diff, digest-bound approval, all locales preflighted, equal fields skipped, exact readback                            |
+| Release readiness                       | A checklist in someone's head                 | `submission.ready` / `promotion.ready` with structured issue codes                                                                  |
+| Claiming a release is live              | "The console said it committed"               | Only a provider `PUBLISHED` observation counts; everything else stays `no_data`                                                     |
+| Rate change and exposure                | Missing data read as zero                     | `no_data` is its own state; gaps are gaps                                                                                           |
+| Spend control                           | End-of-month surprise                         | Reserve before dispatch, persist outcome before settling, per-application ceiling, three kill switches                              |
+| Backup confidence                       | "We have a cron job"                          | Age-encrypted dual-database bundle plus a restore that only targets drill-named databases                                           |
+| Support context gathering               | Reconstruct from several tools                | One bound conversation read plus correlated evidence, read-only, with hashed references                                             |
+| Did the intervention work?              | Weeks later, vague                            | Holdout windows with SRM checks and four honest decisions — no `candidate_win` without evidence (built, real-service proof pending) |
+| Publishing to an unsupported network    | Copy-paste with no record                     | Versioned export package plus an archived revision and digest                                                                       |
+| Explaining the system to a new teammate | Tribal knowledge                              | A recovery CLI, an operations runbook, and a documented owner for every state                                                       |
 
 ---
 
@@ -845,112 +845,112 @@ Grouped by area, with the honest claim level each capability holds today.
 
 ### Foundation and operations
 
-| Capability | Status |
-| ---------- | ------ |
-| Canonical model generated to TypeScript and Python, drift-checked in builds | ✅ |
-| Application scope enforced in keys and foreign keys | ✅ |
-| PostgreSQL as operational truth; Payload as dashboard and command relay | ✅ |
-| Signed CMS → Lantern command boundary with secret rotation | ✅ |
-| Signed OpenSoul/Paperclip task ingress with expiry, single-use nonces, restart recovery, and no approval authority | ✅ |
-| Database role separation (migrator, API, worker, SELECT-only dashboard, Payload) | ✅ |
-| Secret resolution by `NAME` or `NAME_FILE`, failing closed | ✅ |
-| Operator shell: Home, Approvals, Applications, Agents + five workspace tabs | ✅ |
-| Attention queue derived from live state | ✅ |
-| Durable schedules: 5-field cron, IANA timezone, jitter, misfire policy, leases | ✅ |
-| Audit events with full-text search, 180-day retention | ✅ |
-| Operational alerts deduplicated by fingerprint | ✅ |
-| OpenTelemetry traces, private Prometheus listeners, slow-statement logging | ✅ |
-| Age-encrypted backup, drill-restore, atomic failed-run replay | ✅ |
-| RunWisp single-unit fleet supervision with recovery CLI | ✅ |
-| G2 production-proofing verifier | 🔶 verifier implemented; no live drill passed |
+| Capability                                                                                                         | Status                                        |
+| ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| Canonical model generated to TypeScript and Python, drift-checked in builds                                        | ✅                                            |
+| Application scope enforced in keys and foreign keys                                                                | ✅                                            |
+| PostgreSQL as operational truth; Payload as dashboard and command relay                                            | ✅                                            |
+| Signed CMS → Lantern command boundary with secret rotation                                                         | ✅                                            |
+| Signed OpenSoul/Paperclip task ingress with expiry, single-use nonces, restart recovery, and no approval authority | ✅                                            |
+| Database role separation (migrator, API, worker, SELECT-only dashboard, Payload)                                   | ✅                                            |
+| Secret resolution by `NAME` or `NAME_FILE`, failing closed                                                         | ✅                                            |
+| Operator shell: Home, Approvals, Applications, Agents + five workspace tabs                                        | ✅                                            |
+| Attention queue derived from live state                                                                            | ✅                                            |
+| Durable schedules: 5-field cron, IANA timezone, jitter, misfire policy, leases                                     | ✅                                            |
+| Audit events with full-text search, 180-day retention                                                              | ✅                                            |
+| Operational alerts deduplicated by fingerprint                                                                     | ✅                                            |
+| OpenTelemetry traces, private Prometheus listeners, slow-statement logging                                         | ✅                                            |
+| Age-encrypted backup, drill-restore, atomic failed-run replay                                                      | ✅                                            |
+| RunWisp single-unit fleet supervision with recovery CLI                                                            | ✅                                            |
+| G2 production-proofing verifier                                                                                    | 🔶 verifier implemented; no live drill passed |
 
 ### Evidence and measurement
 
-| Capability | Status |
-| ---------- | ------ |
-| Evidence store with canonical JSON, SHA-256, 32 KiB limit, tiered artifacts (512 KiB inline / 64 MiB object) | ✅ |
-| PageSpeed, GA4, Search Console collectors | ✅ / 🔶 |
-| Apple App Store Connect, Google Play reporting, Play Cloud Storage exports | 🔶 |
-| Customer-voice collection with deterministic redaction and privacy tombstones | ✅ |
-| First-party feedback feed adapter with host allowlist | ✅ |
-| Chatwoot read-only support-theme sensor | ✅ |
-| Public Apple market intelligence (`app-market-mcp`) | ✅ real-service tested |
-| AppTweak keyword metrics with per-request credit ceiling | ✅ (cumulative accounting ◇) |
-| UnifAPI SERP research through the billed-tool boundary | 🔶 |
-| Competitor market claims and in-house product feedback intake | ✅ |
+| Capability                                                                                                   | Status                       |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| Evidence store with canonical JSON, SHA-256, 32 KiB limit, tiered artifacts (512 KiB inline / 64 MiB object) | ✅                           |
+| PageSpeed, GA4, Search Console collectors                                                                    | ✅ / 🔶                      |
+| Apple App Store Connect, Google Play reporting, Play Cloud Storage exports                                   | 🔶                           |
+| Customer-voice collection with deterministic redaction and privacy tombstones                                | ✅                           |
+| First-party feedback feed adapter with host allowlist                                                        | ✅                           |
+| Chatwoot read-only support-theme sensor                                                                      | ✅                           |
+| Public Apple market intelligence (`app-market-mcp`)                                                          | ✅ real-service tested       |
+| AppTweak keyword metrics with per-request credit ceiling                                                     | ✅ (cumulative accounting ◇) |
+| UnifAPI SERP research through the billed-tool boundary                                                       | 🔶                           |
+| Competitor market claims and in-house product feedback intake                                                | ✅                           |
 
 ### Learning loop
 
-| Capability | Status |
-| ---------- | ------ |
-| Evidence → observation → opportunity → hypothesis → experiment → outcome → learning | ✅ |
-| Terminal outcomes require measurement, confidence, decision, learning, and evidence | ✅ |
-| Opportunity ranking: 7 weighted dimensions, half-life decay, frozen evaluation | ✅ |
-| Operator accept/reject/defer with mandatory reason | ✅ |
-| Agent-proposed lifecycle candidates with model-owned outcome refusal | ✅ |
-| Weekly per-application opportunity review | ✅ |
-| Attribution confidence evaluator (4 grades with maximum authorized uses) | ◇ |
+| Capability                                                                          | Status |
+| ----------------------------------------------------------------------------------- | ------ |
+| Evidence → observation → opportunity → hypothesis → experiment → outcome → learning | ✅     |
+| Terminal outcomes require measurement, confidence, decision, learning, and evidence | ✅     |
+| Opportunity ranking: 7 weighted dimensions, half-life decay, frozen evaluation      | ✅     |
+| Operator accept/reject/defer with mandatory reason                                  | ✅     |
+| Agent-proposed lifecycle candidates with model-owned outcome refusal                | ✅     |
+| Weekly per-application opportunity review                                           | ✅     |
+| Attribution confidence evaluator (4 grades with maximum authorized uses)            | ◇      |
 
 ### Making and gating
 
-| Capability | Status |
-| ---------- | ------ |
-| Campaign coordination with traceability-chain enforcement and derived readiness | ✅ |
-| Shared vs application-private campaign templates | ✅ |
-| Atomic campaign calendar with optimistic versioning | ✅ |
-| Localized creative variants (translation/transcreation/market-claim) with lineage staleness | ✅ |
-| Payload draft/preview adapter with derived diffs | 🔶 |
-| Quality/compliance review with policy digests and model-cannot-override rule | ✅ |
-| Approvals inbox with field diffs, risk classes, digest binding, conflict semantics | ✅ |
-| Budget ceilings with reserve-then-settle, plus three kill switches | ✅ |
+| Capability                                                                                  | Status |
+| ------------------------------------------------------------------------------------------- | ------ |
+| Campaign coordination with traceability-chain enforcement and derived readiness             | ✅     |
+| Shared vs application-private campaign templates                                            | ✅     |
+| Atomic campaign calendar with optimistic versioning                                         | ✅     |
+| Localized creative variants (translation/transcreation/market-claim) with lineage staleness | ✅     |
+| Payload draft/preview adapter with derived diffs                                            | 🔶     |
+| Quality/compliance review with policy digests and model-cannot-override rule                | ✅     |
+| Approvals inbox with field diffs, risk classes, digest binding, conflict semantics          | ✅     |
+| Budget ceilings with reserve-then-settle, plus three kill switches                          | ✅     |
 
 ### Stores, release, and ASO
 
-| Capability | Status |
-| ---------- | ------ |
-| Store listing snapshots, deterministic proposals, staleness on new revisions | ✅ |
-| Native rank checkpoints with honest `not_observed` | ✅ |
-| Five recurring market scans + pre/post-release checkpoint templates | ✅ |
-| Apple keyword-visibility opportunities with 28-day falsifiable prediction | ✅ |
-| Approval-gated Apple and Google Play metadata publication | 🔶 |
-| Apple locale creation through a narrow official writer | 🔶 |
-| Google Play AAB upload, gated open testing, release lifecycle observation | 🔶 / ✅ locally tested |
-| Release artifact registration and independent verification | ✅ |
-| Release readiness gates | ✅ |
+| Capability                                                                   | Status                 |
+| ---------------------------------------------------------------------------- | ---------------------- |
+| Store listing snapshots, deterministic proposals, staleness on new revisions | ✅                     |
+| Native rank checkpoints with honest `not_observed`                           | ✅                     |
+| Five recurring market scans + pre/post-release checkpoint templates          | ✅                     |
+| Apple keyword-visibility opportunities with 28-day falsifiable prediction    | ✅                     |
+| Approval-gated Apple and Google Play metadata publication                    | 🔶                     |
+| Apple locale creation through a narrow official writer                       | 🔶                     |
+| Google Play AAB upload, gated open testing, release lifecycle observation    | 🔶 / ✅ locally tested |
+| Release artifact registration and independent verification                   | ✅                     |
+| Release readiness gates                                                      | ✅                     |
 
 ### Lifecycle, social, support
 
-| Capability | Status |
-| ---------- | ------ |
-| Audience/consent/journey contracts with provider-held identities | ✅ |
-| Lifecycle delivery port (Dittofeed default) | 🔶 |
-| Holdout measurement with SRM checks and four decisions | 🔶 |
-| Social export packages with four constraint packs | ✅ |
-| Official social publisher (Mastodon first) | 🔶 |
-| Social listening evidence | ◇ |
-| Chatwoot passive webhook evidence and read-only investigation | 🔶 |
-| Support human-assist, controlled autonomous replies, support-to-product learning | ◇ |
+| Capability                                                                       | Status |
+| -------------------------------------------------------------------------------- | ------ |
+| Audience/consent/journey contracts with provider-held identities                 | ✅     |
+| Lifecycle delivery port (Dittofeed default)                                      | 🔶     |
+| Holdout measurement with SRM checks and four decisions                           | 🔶     |
+| Social export packages with four constraint packs                                | ✅     |
+| Official social publisher (Mastodon first)                                       | 🔶     |
+| Social listening evidence                                                        | ◇      |
+| Chatwoot passive webhook evidence and read-only investigation                    | 🔶     |
+| Support human-assist, controlled autonomous replies, support-to-product learning | ◇      |
 
 ### Engineering and autonomy
 
-| Capability | Status |
-| ---------- | ------ |
-| Deterministic delivery gate with 7 statuses and basis-point thresholds | ✅ advisory until repo binding |
-| Repository and CI evidence binding | ◇ |
-| Release/rollback state machine (6 states, concurrency-tested) | ✅ actuator ◇ |
-| Sandboxed coding agents; Semgrep/CodeQL/OSV security gates | ◇ |
-| Per-capability autonomy levels, reliability scorecards, portfolio allocator | ◇ |
-| Paid acquisition reconciliation, drafts, gated activation | ◇ |
-| Product lifecycle: goals, product analytics, flags and product experiments | ◇ |
-| Finance and unit economics (read-only) | ◇ |
-| Paperclip control-plane fork; XMPP agent gateway | ◇ |
+| Capability                                                                  | Status                         |
+| --------------------------------------------------------------------------- | ------------------------------ |
+| Deterministic delivery gate with 7 statuses and basis-point thresholds      | ✅ advisory until repo binding |
+| Repository and CI evidence binding                                          | ◇                              |
+| Release/rollback state machine (6 states, concurrency-tested)               | ✅ actuator ◇                  |
+| Sandboxed coding agents; Semgrep/CodeQL/OSV security gates                  | ◇                              |
+| Per-capability autonomy levels, reliability scorecards, portfolio allocator | ◇                              |
+| Paid acquisition reconciliation, drafts, gated activation                   | ◇                              |
+| Product lifecycle: goals, product analytics, flags and product experiments  | ◇                              |
+| Finance and unit economics (read-only)                                      | ◇                              |
+| Paperclip control-plane fork; XMPP agent gateway                            | ◇                              |
 
 ---
 
 ## Appendix C — A Day With the Lantern
 
-*Illustrative composite of a single ordinary day, assembling capabilities that
-exist today unless marked otherwise.*
+_Illustrative composite of a single ordinary day, assembling capabilities that
+exist today unless marked otherwise._
 
 **06:40** — Overnight collectors finish. GA4 and Play vitals land as digested,
 scoped evidence. One collection reports `no_data`; the dashboard draws a gap.
@@ -1009,7 +1009,7 @@ says exactly what happened and what needs a human.
 
 ---
 
-*Status claims in this document reflect the project's own documentation as of
+_Status claims in this document reflect the project's own documentation as of
 September 2026. Where the story and the docs could disagree about whether
 something is proven, the docs win: a green test database is not production
-evidence.*
+evidence._
