@@ -900,7 +900,9 @@ Only `LanternDashboard`, tests, and `(site)/learn` host helper should remain. Le
 Run: `pnpm exec vitest run apps/cms/test packages/db/test/dashboard-store.test.ts packages/db/test/operator-attention.test.ts packages/db/test/operator-charts.test.ts`
 Then: `./scripts/quality.sh`
 
-Expected: PASS. If `TEST_DATABASE_URL` is set, run `packages/db/test/dashboard-store.integration.test.ts` **alone** (do not parallelize with other extension-installing suites).
+Expected: PASS. With `LANTERN_INTEGRATION_TESTS=1`, use the guarded normal
+`DATABASE_URL` and run `packages/db/test/dashboard-store.integration.test.ts`
+**alone** (do not parallelize with other extension-installing suites).
 
 - [ ] **Step 4: Commit**
 

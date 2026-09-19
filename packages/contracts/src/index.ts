@@ -1,6 +1,7 @@
 export * from "./budgets.js";
 export * from "./billed-tools.js";
 export * from "./artifacts.js";
+export * from "./attribution-confidence.js";
 export * from "./app-market.js";
 export * from "./app-market-ranks.js";
 export * from "./aso-connect.js";

@@ -1,3 +1,4 @@
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
@@ -14,11 +15,12 @@ import {
 } from "@lantern/db";
 import { OperatorCommandService } from "../src/operator-command-service.js";
 
-const databaseUrl = process.env.TEST_DATABASE_URL;
+const databaseUrl = databaseUrlForTests();
 
 if (!databaseUrl) {
   describe.skip("lifecycle delivery PostgreSQL integration", () => {
-    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+    it("requires LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () =>
+      expect(databaseUrl).toBeUndefined());
   });
 } else {
   const schema = `lantern_lifecycle_delivery_${randomBytes(6).toString("hex")}`;

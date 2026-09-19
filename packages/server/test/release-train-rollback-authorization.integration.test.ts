@@ -1,3 +1,4 @@
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
@@ -12,11 +13,12 @@ import { canonicalSha256 } from "@lantern/core";
 import { RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY } from "@lantern/contracts";
 import { OperatorCommandService } from "../src/operator-command-service.js";
 
-const databaseUrl = process.env.TEST_DATABASE_URL;
+const databaseUrl = databaseUrlForTests();
 
 if (!databaseUrl) {
   describe.skip("release train rollback authorization PostgreSQL", () => {
-    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+    it("requires LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () =>
+      expect(databaseUrl).toBeUndefined());
   });
 } else {
   const schema = `lantern_release_rollback_${randomBytes(6).toString("hex")}`;

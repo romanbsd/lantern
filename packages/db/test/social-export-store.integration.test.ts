@@ -1,3 +1,4 @@
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import {
@@ -19,11 +20,12 @@ import {
   SocialExportValidationError,
 } from "../src/social-export-store.js";
 
-const databaseUrl = process.env.TEST_DATABASE_URL;
+const databaseUrl = databaseUrlForTests();
 
 if (!databaseUrl) {
   describe.skip("social export PostgreSQL integration", () => {
-    it("requires TEST_DATABASE_URL", () => expect(databaseUrl).toBeUndefined());
+    it("requires LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () =>
+      expect(databaseUrl).toBeUndefined());
   });
 } else {
   const schema = `lantern_social_export_${randomBytes(6).toString("hex")}`;

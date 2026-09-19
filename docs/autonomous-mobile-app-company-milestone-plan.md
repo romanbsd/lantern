@@ -115,7 +115,7 @@ G2's independently measured owned-content loop has been live-exercised.
 
 ## Current independent implementation wave
 
-M09-S03a, M11-S02a, M15-S03a, M15-S04a, and M16-S01b are merged and
+M09-S03a, M10-S02a, M11-S02a, M15-S03a, M15-S04a, and M16-S01b are merged and
 reconciled. The following slices can start from that baseline and run
 concurrently. Each owns distinct modules and a reserved migration; workers
 should leave shared barrel exports, route registration, package lock changes,
@@ -128,6 +128,9 @@ and milestone status edits to one final integration pass.
 | [M15-S01a](parallel-slice-m15-s01a-repository-ci-evidence.md)           | Read-only repository and CI evidence              | `0044`             |
 
 ## Invariants and component boundaries
+
+M10-S02a is now complete; its row above is retained as the wave's migration
+allocation record. M11-S03a and M15-S01a remain independently assignable.
 
 ```mermaid
 flowchart TB
@@ -1554,6 +1557,13 @@ silently win; Lantern never becomes the runtime flag evaluator.
 ### M10-S02 — Attribution and causal confidence
 
 Parallel handoff: [M10-S02a implementation plan](parallel-slice-m10-s02a-attribution-confidence-evaluator.md).
+
+Status: **implemented and locally verified**. Lantern now hydrates immutable,
+application-scoped normalized attribution observations and deterministically
+persists explainable `unusable` / `weak` / `moderate` / `strong` assessments.
+The grade only declares maximum uses; it never authorizes spend, an external
+action, learning promotion, or an autonomy increase. Provider observation
+adapters and production evidence remain future work.
 
 Build: attribution models/windows, identity coverage, contamination, and grades;
 reconcile action exposure with outcomes; preserve conflicting sources and

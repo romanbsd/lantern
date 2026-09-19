@@ -74,6 +74,8 @@ import {
   LifecycleMeasurementPlanPostHocError,
   LifecycleMeasurementRequestConflictError,
   LifecycleMeasurementSnapshotConflictError,
+  AttributionConfidenceRequestConflictError,
+  AttributionConfidenceSupersessionError,
 } from "@lantern/db";
 import { SupportProviderError } from "@lantern/adapters";
 import { ZodError } from "zod";
@@ -91,6 +93,10 @@ import {
   CreativeVariantNotFoundError,
 } from "@lantern/publishing";
 import { LifecycleDeliveryNotReadyError } from "./operator-command-service.js";
+import {
+  AttributionEvidenceInvalidError,
+  AttributionSubjectNotFoundError,
+} from "./attribution-confidence-service.js";
 
 export type HttpErrorClassification = {
   status: 400 | 404 | 409 | 413 | 429 | 502 | 503;
@@ -179,7 +185,8 @@ export function classifyHttpError(
     error instanceof ReleaseTrainNotFoundError ||
     error instanceof LifecycleMeasurementPlanNotFoundError ||
     error instanceof LifecycleMeasurementJourneyNotFoundError ||
-    error instanceof SocialExportNotFoundError
+    error instanceof SocialExportNotFoundError ||
+    error instanceof AttributionSubjectNotFoundError
   ) {
     return knownError(
       error,
@@ -237,7 +244,10 @@ export function classifyHttpError(
     error instanceof LifecycleMeasurementConnectionOwnershipError ||
     error instanceof LifecycleMeasurementMetricNotCataloguedError ||
     error instanceof LifecycleMeasurementSnapshotConflictError ||
-    error instanceof LifecycleMeasurementRequestConflictError
+    error instanceof LifecycleMeasurementRequestConflictError ||
+    error instanceof AttributionConfidenceRequestConflictError ||
+    error instanceof AttributionConfidenceSupersessionError ||
+    error instanceof AttributionEvidenceInvalidError
   ) {
     return knownError(
       error,

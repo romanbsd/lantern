@@ -1,7 +1,9 @@
 # M10-S02a implementation plan: attribution confidence evaluator
 
-Status: **selected as the next implementation slice; ready to build from the
-reconciled M09-S03a baseline**.
+Status: **implemented and locally verified 2026-09-19**. Contract/core/service
+tests and the real-PostgreSQL isolation, idempotency, concurrency, and
+supersession suite pass. Real-provider attribution observations and production
+VPS exercise remain later integration work; this slice does not claim them.
 
 ## Outcome
 

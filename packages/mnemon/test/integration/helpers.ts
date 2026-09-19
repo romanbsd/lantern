@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { databaseUrlForTests } from "../../../../test-support/database-url.js";
 
 import { Pool } from "pg";
 
@@ -8,19 +9,19 @@ import type { Clock } from "../../src/clock.js";
 import type { EmbeddingProvider } from "../../src/embedding-provider.js";
 import { quoteIdent } from "../../src/config.js";
 
-export const TEST_DATABASE_URL =
-  process.env.MNEMON_DATABASE_URL ??
-  process.env.DATABASE_URL ??
-  "postgresql://mnemon:mnemon@127.0.0.1:55432/mnemon";
+export const DATABASE_URL_FOR_TESTS = databaseUrlForTests();
 
 export async function postgresAvailable(): Promise<boolean> {
+  if (!DATABASE_URL_FOR_TESTS) return false;
   const pool = new Pool({
-    connectionString: TEST_DATABASE_URL,
+    connectionString: DATABASE_URL_FOR_TESTS,
     connectionTimeoutMillis: 1500,
   });
   try {
-    await pool.query("SELECT 1");
-    return true;
+    const result = await pool.query<{ installed_version: string | null }>(
+      "SELECT installed_version FROM pg_available_extensions WHERE name = 'vector'",
+    );
+    return result.rows[0]?.installed_version !== null;
   } catch {
     return false;
   } finally {
@@ -44,10 +45,15 @@ export async function withMnemon(
 ): Promise<void> {
   const schema = uniqueSchema();
   const ownsPool = !options.pool;
+  const databaseUrl = options.databaseUrl ?? DATABASE_URL_FOR_TESTS;
+  if (!options.pool && !databaseUrl)
+    throw new Error(
+      "Mnemon PostgreSQL tests require LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL",
+    );
   const pool =
     options.pool ??
     new Pool({
-      connectionString: options.databaseUrl ?? TEST_DATABASE_URL,
+      connectionString: databaseUrl,
     });
   const mnemon = createMnemon({
     namespace: options.namespace ?? "test-application",

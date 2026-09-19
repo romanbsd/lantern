@@ -1,3 +1,4 @@
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
@@ -8,10 +9,10 @@ import {
   PostgresBilledToolCallStore,
 } from "../src/index.js";
 
-const databaseUrl = process.env.TEST_DATABASE_URL;
+const databaseUrl = databaseUrlForTests();
 if (!databaseUrl) {
   describe.skip("billed tool call PostgreSQL integration", () => {
-    it("requires TEST_DATABASE_URL", () => {
+    it("requires LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () => {
       expect(databaseUrl).toBeUndefined();
     });
   });

@@ -36,7 +36,7 @@ The first production milestone completes Spore's approval-gated loop before appl
 - **Publishing:** Payload CMS with its PostgreSQL adapter and Next.js runtime, bound to loopback behind Lantern's approval boundary.
 - **Analytics:** TypeScript adapter ports invoking a pinned Growth OS Python 3.12 CLI for GA4, GSC, and PageSpeed reads. Python is a bounded tool process, not another long-running service.
 - **Models:** provider-neutral TypeScript port; OpenAI Responses API is the first implementation. Structured results are validated by Zod and every call passes permission, privacy, kill-switch, and project-budget guards.
-- **Testing:** Vitest for domain and adapter contracts, Supertest for production Express routes, React Testing Library for UI, Playwright for approval/publishing E2E, and a real external PostgreSQL database selected by `TEST_DATABASE_URL`. Project tests do not require Docker.
+- **Testing:** Vitest for domain and adapter contracts, Supertest for production Express routes, React Testing Library for UI, Playwright for approval/publishing E2E, and an explicitly enabled (`LANTERN_INTEGRATION_TESTS=1`) real PostgreSQL test database reached through the normal `DATABASE_URL`. A guard refuses production-looking database names. Project tests do not require Docker.
 - **Delivery:** compiled immutable Node artifacts and a pinned Python virtual environment, run either by systemd behind host Nginx or as unprivileged Docker images behind the Compose gateway. Both paths use the same entrypoints, environment configuration, migrations, health checks, and external-state boundaries.
 
 ## Novel development versus reuse

@@ -46,6 +46,8 @@ import {
   PostgresReleaseTrainStore,
   PostgresSocialExportStore,
   PostgresSocialPublisherReservationStore,
+  PostgresAttributionConfidenceStore,
+  type AttributionConfidenceStore,
   type SocialPublisherReservationStore,
   PostgresEveRunBindingStore,
   PostgresEvidenceStore,
@@ -136,6 +138,8 @@ import {
   createSocialExportPackagesRouter,
 } from "./routes/social-exports.js";
 import { createSocialPublisherRouter } from "./routes/social-publisher.js";
+import { createAttributionConfidenceRouter } from "./routes/attribution-confidence.js";
+import { AttributionConfidenceService } from "./attribution-confidence-service.js";
 import { createMemoryRouter } from "./routes/memory.js";
 import { createBilledToolsRouter } from "./routes/billed-tools.js";
 import { createUnifapiRouter } from "./routes/unifapi.js";
@@ -203,6 +207,7 @@ export function createApp(options: {
   releaseTrainStore?: ReleaseTrainStore;
   socialExportStore?: SocialExportStore;
   socialPublisherReservationStore?: SocialPublisherReservationStore;
+  attributionConfidenceStore?: AttributionConfidenceStore;
   trustedOrigins: readonly string[];
   eveFleetStore?: EveFleetStore;
   eveFleetReconcilePaths?: EveFleetReconcilePaths;
@@ -303,6 +308,9 @@ export function createApp(options: {
   const socialPublisherReservationStore =
     options.socialPublisherReservationStore ??
     new PostgresSocialPublisherReservationStore(options.database.sql);
+  const attributionConfidenceStore =
+    options.attributionConfidenceStore ??
+    new PostgresAttributionConfidenceStore(options.database.sql);
   const openSoulTaskService =
     options.openSoulTaskService ??
     (options.runControl
@@ -373,6 +381,12 @@ export function createApp(options: {
     audit: recordAudit,
   });
   const evidence = new PostgresEvidenceStore(options.database.sql);
+  const attributionConfidence = new AttributionConfidenceService(
+    applicationStore,
+    evidence,
+    attributionConfidenceStore,
+    recordAudit,
+  );
   const commands = new OperatorCommandService(
     applicationStore,
     assetApprovalStore,
@@ -551,6 +565,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/evidence",
     createEvidenceRouter(options.database, recordAudit),
+  );
+  app.use(
+    "/api/applications/:applicationId/attribution-confidence",
+    createAttributionConfidenceRouter(attributionConfidence),
   );
   app.use(
     "/api/applications/:applicationId/lifecycle",

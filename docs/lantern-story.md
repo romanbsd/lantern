@@ -889,9 +889,13 @@ Grouped by area, with the honest claim level each capability holds today.
 | Operator accept/reject/defer with mandatory reason                                  | ✅     |
 | Agent-proposed lifecycle candidates with model-owned outcome refusal                | ✅     |
 | Weekly per-application opportunity review                                           | ✅     |
-| Attribution confidence evaluator (4 grades with maximum authorized uses)            | ◇      |
+| Attribution confidence evaluator (4 grades with maximum authorized uses)            | ✅     |
 
 ### Making and gating
+
+The attribution confidence evaluator is now shipping locally (contract,
+service, route, and real-PostgreSQL verification); provider observation
+adapters and production attribution exercise remain future work.
 
 | Capability                                                                                  | Status |
 | ------------------------------------------------------------------------------------------- | ------ |

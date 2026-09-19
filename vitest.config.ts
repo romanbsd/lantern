@@ -39,7 +39,7 @@ export default defineConfig({
         // This store is exercised by the real-PostgreSQL suite. Include it in
         // coverage whenever that suite is enabled rather than grading its SQL
         // branches against a skipped integration test.
-        ...(process.env.TEST_DATABASE_URL
+        ...(process.env.LANTERN_INTEGRATION_TESTS === "1"
           ? []
           : [
               "packages/db/src/budget-store.ts",
