@@ -6,7 +6,10 @@ export function wrapDatabaseError(error: unknown): MnemonDatabaseError {
   if (error instanceof MnemonDatabaseError) {
     return error;
   }
-  const err = error as { message?: string; code?: string };
+  const err =
+    error && typeof error === "object"
+      ? (error as { message?: string; code?: string })
+      : {};
   return new MnemonDatabaseError("database operation failed", {
     cause: error,
     code: typeof err.code === "string" ? err.code : undefined,
@@ -17,14 +20,22 @@ export async function withTransaction<T>(
   pool: Pool,
   fn: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
-  const client = await pool.connect();
+  let client: PoolClient | undefined;
   let destroyClient = false;
+  let phase: "connect" | "transaction" | "commit" = "connect";
   try {
+    client = await pool.connect();
+    phase = "transaction";
     await client.query("BEGIN");
     const result = await fn(client);
+    phase = "commit";
     await client.query("COMMIT");
     return result;
   } catch (error) {
+    if (!client) {
+      throw wrapDatabaseError(error);
+    }
+    if (phase === "commit") destroyClient = true;
     try {
       await client.query("ROLLBACK");
     } catch (rollbackError) {
@@ -43,6 +54,6 @@ export async function withTransaction<T>(
     }
     throw wrapDatabaseError(error);
   } finally {
-    client.release(destroyClient);
+    client?.release(destroyClient);
   }
 }

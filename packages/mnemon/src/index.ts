@@ -3,6 +3,7 @@ export type { MnemonConfig } from "./config.js";
 export type { Clock } from "./clock.js";
 export type { EmbeddingProvider } from "./embedding-provider.js";
 export {
+  EMBEDDING_PROTOCOLS,
   HttpEmbeddingProvider,
   LlamaCppEmbeddingProvider,
   OllamaEmbeddingProvider,
@@ -52,3 +53,4 @@ export type {
   SearchResult,
   SimilarMemory,
 } from "./types.js";
+export { EDGE_TYPES, INSIGHT_CATEGORIES, RECALL_INTENTS } from "./types.js";

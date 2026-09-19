@@ -7,7 +7,7 @@ import { uniquePreserveOrder } from "./normalize.js";
 
 const RE_CAMEL = /\b([A-Z][a-z]+(?:[A-Z][a-z]+)+)\b/g;
 const RE_CAPS = /\b([A-Z]{2,6})\b/g;
-const RE_PATH = /(?:^|[\s"'(])([.\w/-]+\.\w{1,10})(?:[\s"'),.]|$)/g;
+const RE_PATH = /(?:^|[\s"'(])([.\w/-]+\.\w{1,10})(?=[\s"'),.]|$)/g;
 const RE_URL = /https?:\/\/[^\s"'<>)]+/g;
 const RE_MENTION = /@([a-zA-Z_]\w+)/g;
 

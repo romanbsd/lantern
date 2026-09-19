@@ -120,11 +120,59 @@ describe("LlamaCppEmbeddingProvider", () => {
       MnemonEmbeddingError,
     );
   });
+
+  it("treats blank endpoint and model options as absent", async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init?.body)) });
+      return new Response(
+        JSON.stringify({
+          data: [{ embedding: Array.from({ length: 768 }, () => 0.1) }],
+        }),
+        { status: 200 },
+      );
+    });
+    const provider = new LlamaCppEmbeddingProvider({
+      endpoint: "  ",
+      model: "",
+      dimensions: 768,
+    });
+    await provider.embed("hello", "query");
+    expect(calls[0]).toEqual({
+      url: "http://127.0.0.1:8080/v1/embeddings",
+      body: {
+        input: "search_query: hello",
+        model: "nomic-embed-text",
+        dimensions: 768,
+        encoding_format: "float",
+      },
+    });
+  });
 });
 
 describe("OpenAIEmbeddingProvider", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("defaults to the OpenAI embeddings host", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(url);
+      return new Response(
+        JSON.stringify({
+          data: [{ embedding: Array.from({ length: 1536 }, () => 0.1) }],
+        }),
+        { status: 200 },
+      );
+    });
+    const provider = new OpenAIEmbeddingProvider({
+      apiKey: "sk-test",
+      model: "text-embedding-3-small",
+      dimensions: 1536,
+    });
+    await provider.embed("hello", "query");
+    expect(calls).toEqual(["https://api.openai.com/v1/embeddings"]);
   });
 
   it("posts raw text to /v1/embeddings without nomic prefixes", async () => {
@@ -204,5 +252,21 @@ describe("OllamaEmbeddingProvider", () => {
         body: { model: "nomic-embed-text", input: "hello" },
       },
     ]);
+  });
+
+  it("does not send dimensions from the environment", async () => {
+    vi.stubEnv("MNEMON_EMBED_DIMENSIONS", "768");
+    const bodies: unknown[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(
+        JSON.stringify({
+          embeddings: [Array.from({ length: 768 }, () => 0.1)],
+        }),
+        { status: 200 },
+      );
+    });
+    await new OllamaEmbeddingProvider().embed("hello", "query");
+    expect(bodies).toEqual([{ model: "nomic-embed-text", input: "hello" }]);
   });
 });

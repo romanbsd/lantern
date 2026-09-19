@@ -54,11 +54,13 @@ function requirePositiveInt(value: number, label: string): void {
 }
 
 export function resolveConfig(config: MnemonConfig): ResolvedConfig {
-  if (
-    typeof config.namespace !== "string" ||
-    config.namespace.trim().length === 0 ||
-    config.namespace.length > 200
-  ) {
+  if (typeof config.namespace !== "string") {
+    throw new MnemonConfigurationError(
+      "namespace must be a non-blank string of at most 200 characters",
+    );
+  }
+  const namespace = config.namespace.trim();
+  if (namespace.length === 0 || namespace.length > 200) {
     throw new MnemonConfigurationError(
       "namespace must be a non-blank string of at most 200 characters",
     );
@@ -109,7 +111,7 @@ export function resolveConfig(config: MnemonConfig): ResolvedConfig {
   }
 
   return {
-    namespace: config.namespace,
+    namespace,
     databaseUrl: config.databaseUrl,
     pool: config.pool,
     schema,

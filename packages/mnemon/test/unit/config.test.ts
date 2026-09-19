@@ -17,7 +17,7 @@ describe("resolveConfig", () => {
     ).toThrow(MnemonConfigurationError);
   });
 
-  it("requires a bounded opaque namespace without rewriting it", () => {
+  it("requires a bounded namespace and trims surrounding space", () => {
     expect(() =>
       resolveConfig({ namespace: "", databaseUrl: "postgres://x" }),
     ).toThrow(MnemonConfigurationError);
@@ -33,7 +33,7 @@ describe("resolveConfig", () => {
 
     expect(
       resolveConfig({
-        namespace: "Application/Case-Sensitive",
+        namespace: " Application/Case-Sensitive ",
         databaseUrl: "postgres://x",
       }).namespace,
     ).toBe("Application/Case-Sensitive");

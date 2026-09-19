@@ -128,11 +128,11 @@ export function classifySuggestion(
     return "ADD";
   }
   const extension = isExtension(newText, existingText);
-  if (tokenSim > 0.9 && !extension) {
-    return "DUPLICATE";
-  }
   if (similarity >= 0.7 && hasConflictPhrase(newText, existingText)) {
     return "CONFLICT";
+  }
+  if (tokenSim > 0.9 && !extension) {
+    return "DUPLICATE";
   }
   if (similarity > 0.9 && !extension) {
     return "DUPLICATE";
@@ -181,7 +181,9 @@ export function classifyDiff(
     (a, b) => b.similarity - a.similarity || a.id.localeCompare(b.id),
   );
   let suggestion: DiffSuggestion = matches[0]?.suggestion ?? "ADD";
-  if (matches.some((m) => m.suggestion === "DUPLICATE")) {
+  if (matches.some((m) => m.suggestion === "CONFLICT")) {
+    suggestion = "CONFLICT";
+  } else if (matches.some((m) => m.suggestion === "DUPLICATE")) {
     suggestion = "DUPLICATE";
   }
   return { suggestion, matches };

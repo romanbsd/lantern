@@ -3,7 +3,8 @@ import { MnemonEmbeddingError } from "./errors.js";
 
 export const NOMIC_EMBED_TEXT_DIMENSIONS = 768;
 
-export type EmbeddingProtocol = "llamacpp" | "openai" | "ollama";
+export const EMBEDDING_PROTOCOLS = ["llamacpp", "openai", "ollama"] as const;
+export type EmbeddingProtocol = (typeof EMBEDDING_PROTOCOLS)[number];
 
 export interface HttpEmbeddingProviderOptions {
   endpoint?: string;
@@ -97,7 +98,7 @@ const PROTOCOL: Record<EmbeddingProtocol, ProtocolSpec> = {
   },
   openai: {
     label: "openai",
-    defaultEndpoint: "http://127.0.0.1:8080",
+    defaultEndpoint: "https://api.openai.com",
     defaultDimensions: 1536,
     prefix: () => "",
     truncate: false,
@@ -124,6 +125,11 @@ const PROTOCOL: Record<EmbeddingProtocol, ProtocolSpec> = {
   },
 };
 
+function present(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}
+
 function resolveDimensions(
   explicit: number | undefined,
   protocol: EmbeddingProtocol,
@@ -131,8 +137,8 @@ function resolveDimensions(
   if (explicit !== undefined) {
     return requirePositiveInt(explicit, "dimensions");
   }
-  const raw = process.env.MNEMON_EMBED_DIMENSIONS;
-  if (raw && raw.length > 0) {
+  const raw = present(process.env.MNEMON_EMBED_DIMENSIONS);
+  if (raw) {
     return requirePositiveInt(Number(raw), "MNEMON_EMBED_DIMENSIONS");
   }
   return PROTOCOL[protocol].defaultDimensions;
@@ -151,18 +157,20 @@ export class HttpEmbeddingProvider implements EmbeddingProvider {
     this.protocol = options.protocol ?? "llamacpp";
     const spec = PROTOCOL[this.protocol];
     this.endpoint = trimSlash(
-      options.endpoint ??
-        process.env.MNEMON_EMBED_ENDPOINT ??
+      present(options.endpoint) ??
+        present(process.env.MNEMON_EMBED_ENDPOINT) ??
         spec.defaultEndpoint,
     );
     this.model =
-      options.model ?? process.env.MNEMON_EMBED_MODEL ?? "nomic-embed-text";
+      present(options.model) ??
+      present(process.env.MNEMON_EMBED_MODEL) ??
+      "nomic-embed-text";
     this.dimensions = resolveDimensions(options.dimensions, this.protocol);
-    const key = options.apiKey ?? process.env.MNEMON_EMBED_API_KEY;
-    this.apiKey = key && key.length > 0 ? key : undefined;
+    this.apiKey =
+      present(options.apiKey) ?? present(process.env.MNEMON_EMBED_API_KEY);
+    const timeoutRaw = present(process.env.MNEMON_EMBED_TIMEOUT_MS);
     this.timeoutMs = requirePositiveInt(
-      options.timeoutMs ??
-        Number(process.env.MNEMON_EMBED_TIMEOUT_MS ?? 10_000),
+      options.timeoutMs ?? (timeoutRaw ? Number(timeoutRaw) : 10_000),
       "timeoutMs",
     );
   }
@@ -173,7 +181,7 @@ export class HttpEmbeddingProvider implements EmbeddingProvider {
       input: spec.prefix(purpose) + text,
       model: this.model,
     };
-    if (spec.sendDimensions || process.env.MNEMON_EMBED_DIMENSIONS) {
+    if (spec.sendDimensions) {
       body.dimensions = this.dimensions;
     }
     if (spec.encodingFormat) {
