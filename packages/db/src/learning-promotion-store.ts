@@ -1,5 +1,6 @@
 import {
   ExperimentSchema,
+  type LearningInvalidationReason,
   LearningPromotionSchema,
   type Experiment,
   type LearningPromotion,
@@ -10,6 +11,12 @@ export type LearningPromotionCandidate = {
   companyId: string;
   experiment: Experiment;
   evidenceIds: readonly string[];
+};
+
+export type LearningPromotionReevaluationCandidate = {
+  promotion: LearningPromotion;
+  memoryState: "current" | "expired" | "invalidated" | "superseded" | "missing";
+  unavailableEvidenceIds: readonly string[];
 };
 
 type PromotionRow = { specification: unknown };
@@ -38,7 +45,28 @@ export interface LearningPromotionStore {
   list(applicationId: string): Promise<readonly LearningPromotion[]>;
 }
 
-export class PostgresLearningPromotionStore implements LearningPromotionStore {
+export interface LearningPromotionReevaluationStore {
+  reevaluationCandidates(
+    applicationId: string,
+    now: Date,
+    limit: number,
+  ): Promise<readonly LearningPromotionReevaluationCandidate[]>;
+  beginInvalidation(
+    applicationId: string,
+    promotionId: string,
+    reasonCodes: readonly LearningInvalidationReason[],
+    startedAt: string,
+  ): Promise<LearningPromotion>;
+  completeInvalidation(
+    applicationId: string,
+    promotionId: string,
+    invalidatedAt: string,
+  ): Promise<LearningPromotion>;
+}
+
+export class PostgresLearningPromotionStore
+  implements LearningPromotionStore, LearningPromotionReevaluationStore
+{
   constructor(private readonly sql: Sql) {}
 
   async candidate(applicationId: string, experimentId: string) {
@@ -148,6 +176,199 @@ export class PostgresLearningPromotionStore implements LearningPromotionStore {
           AND id = ${parsed.id}
       `;
       return parsed;
+    });
+  }
+
+  async reevaluationCandidates(
+    applicationId: string,
+    now: Date,
+    limit: number,
+  ): Promise<readonly LearningPromotionReevaluationCandidate[]> {
+    const rows = await this.sql<
+      Array<{
+        specification: unknown;
+        memory_id: string | null;
+        memory_valid_until: Date | null;
+        memory_invalidated_at: Date | null;
+        superseded: boolean;
+      }>
+    >`
+      SELECT
+        promotion.specification,
+        memory.id::text AS memory_id,
+        memory.valid_until AS memory_valid_until,
+        memory.invalidated_at AS memory_invalidated_at,
+        EXISTS (
+          SELECT 1 FROM memory_records newer
+          WHERE newer.supersedes_id = memory.id
+        ) AS superseded
+      FROM learning_promotions promotion
+      LEFT JOIN memory_records memory
+        ON memory.id = promotion.memory_id
+       AND memory.application_id = promotion.application_id
+      WHERE promotion.application_id = ${applicationId}
+        AND promotion.status IN ('promoted', 'invalidation_pending')
+        AND (
+          promotion.status = 'invalidation_pending'
+          OR memory.id IS NULL
+          OR memory.invalidated_at IS NOT NULL
+          OR memory.valid_until <= ${now}
+          OR EXISTS (
+            SELECT 1 FROM memory_records newer
+            WHERE newer.supersedes_id = memory.id
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements_text(
+              promotion.specification->'evidenceIds'
+            ) cited(id)
+            LEFT JOIN evidence_records evidence
+              ON evidence.application_id = promotion.application_id
+             AND evidence.id = cited.id::uuid
+            WHERE evidence.id IS NULL
+               OR evidence.expires_at <= ${now}
+               OR (
+                 evidence.source LIKE 'customer_voice:%'
+                 AND NOT EXISTS (
+                   SELECT 1 FROM customer_voice_items item
+                   WHERE item.application_id = evidence.application_id
+                     AND item.current_evidence_id = evidence.id
+                     AND item.lifecycle = 'active'
+                 )
+               )
+          )
+        )
+      ORDER BY
+        (promotion.status = 'invalidation_pending') DESC,
+        promotion.created_at,
+        promotion.id
+      LIMIT ${Math.min(Math.max(limit, 1), 500)}
+    `;
+    if (rows.length === 0) return [];
+
+    const promotions = rows.map((row) =>
+      LearningPromotionSchema.parse(row.specification),
+    );
+    const evidenceIds = [
+      ...new Set(promotions.flatMap((promotion) => promotion.evidenceIds)),
+    ];
+    const currentEvidence =
+      evidenceIds.length === 0
+        ? []
+        : await this.sql<Array<{ id: string }>>`
+            SELECT evidence.id::text
+            FROM evidence_records evidence
+            WHERE evidence.application_id = ${applicationId}
+              AND evidence.id = ANY(${evidenceIds}::uuid[])
+              AND (evidence.expires_at IS NULL OR evidence.expires_at > ${now})
+              AND (
+                evidence.source NOT LIKE 'customer_voice:%'
+                OR EXISTS (
+                  SELECT 1 FROM customer_voice_items item
+                  WHERE item.application_id = evidence.application_id
+                    AND item.current_evidence_id = evidence.id
+                    AND item.lifecycle = 'active'
+                )
+              )
+          `;
+    const currentEvidenceIds = new Set(currentEvidence.map((row) => row.id));
+
+    return rows.map((row) => {
+      const promotion = LearningPromotionSchema.parse(row.specification);
+      let memoryState: LearningPromotionReevaluationCandidate["memoryState"] =
+        "current";
+      if (!row.memory_id) memoryState = "missing";
+      else if (row.memory_invalidated_at) memoryState = "invalidated";
+      else if (row.superseded) memoryState = "superseded";
+      else if (row.memory_valid_until && row.memory_valid_until <= now)
+        memoryState = "expired";
+      return {
+        promotion,
+        memoryState,
+        unavailableEvidenceIds: promotion.evidenceIds.filter(
+          (id) => !currentEvidenceIds.has(id),
+        ),
+      };
+    });
+  }
+
+  async beginInvalidation(
+    applicationId: string,
+    promotionId: string,
+    reasonCodes: readonly LearningInvalidationReason[],
+    startedAt: string,
+  ): Promise<LearningPromotion> {
+    return this.sql.begin(async (transaction) => {
+      const rows = await transaction<PromotionRow[]>`
+        SELECT specification
+        FROM learning_promotions
+        WHERE application_id = ${applicationId}
+          AND id = ${promotionId}
+        FOR UPDATE
+      `;
+      if (!rows[0])
+        throw new LearningPromotionNotFoundError(
+          `Learning promotion ${promotionId} was not found`,
+        );
+      const current = LearningPromotionSchema.parse(rows[0].specification);
+      if (
+        current.status === "invalidation_pending" ||
+        current.status === "invalidated"
+      )
+        return current;
+      if (current.status !== "promoted") return current;
+      const pending = LearningPromotionSchema.parse({
+        ...current,
+        status: "invalidation_pending",
+        invalidationReasonCodes: [...new Set(reasonCodes)].sort(),
+        invalidationStartedAt: startedAt,
+      });
+      await transaction`
+        UPDATE learning_promotions
+        SET status = ${pending.status},
+            specification = ${transaction.json(pending)},
+            updated_at = ${startedAt}
+        WHERE application_id = ${applicationId}
+          AND id = ${promotionId}
+      `;
+      return pending;
+    });
+  }
+
+  async completeInvalidation(
+    applicationId: string,
+    promotionId: string,
+    invalidatedAt: string,
+  ): Promise<LearningPromotion> {
+    return this.sql.begin(async (transaction) => {
+      const rows = await transaction<PromotionRow[]>`
+        SELECT specification
+        FROM learning_promotions
+        WHERE application_id = ${applicationId}
+          AND id = ${promotionId}
+        FOR UPDATE
+      `;
+      if (!rows[0])
+        throw new LearningPromotionNotFoundError(
+          `Learning promotion ${promotionId} was not found`,
+        );
+      const current = LearningPromotionSchema.parse(rows[0].specification);
+      if (current.status === "invalidated") return current;
+      if (current.status !== "invalidation_pending") return current;
+      const invalidated = LearningPromotionSchema.parse({
+        ...current,
+        status: "invalidated",
+        invalidatedAt,
+      });
+      await transaction`
+        UPDATE learning_promotions
+        SET status = ${invalidated.status},
+            specification = ${transaction.json(invalidated)},
+            updated_at = ${invalidatedAt}
+        WHERE application_id = ${applicationId}
+          AND id = ${promotionId}
+      `;
+      return invalidated;
     });
   }
 

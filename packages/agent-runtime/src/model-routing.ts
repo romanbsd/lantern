@@ -36,11 +36,15 @@ export const evidenceCollectionCapabilities = [
 ] as const;
 
 export const integrationCapabilities = ["integration.health.check"] as const;
+export const memoryMaintenanceCapabilities = [
+  "memory.reevaluate.learning_promotions",
+] as const;
 
 export const knownCapabilities = [
   ...marketingCapabilities,
   ...evidenceCollectionCapabilities,
   ...integrationCapabilities,
+  ...memoryMaintenanceCapabilities,
 ] as const;
 
 const largeModelCapabilities = new Set<MarketingCapability>([
