@@ -79,10 +79,15 @@ export const LIFECYCLE_MEASUREMENT_EVALUATOR_VERSION = "1.6.0";
  * recomputed; a second reader reconciling the same period remains out of scope.
  */
 export const LIFECYCLE_MEASUREMENT_ADAPTER_REVISION = "2026.09.12";
+export const GROWTHBOOK_MEASUREMENT_ADAPTER_REVISION = "2026.09.20";
 
 /** The one adapter revision whose normalized result a provider may be graded on. */
 export function lifecycleMeasurementAdapterRevision(provider: string): string {
-  return `${provider}@${LIFECYCLE_MEASUREMENT_ADAPTER_REVISION}`;
+  const revision =
+    provider === "growthbook"
+      ? GROWTHBOOK_MEASUREMENT_ADAPTER_REVISION
+      : LIFECYCLE_MEASUREMENT_ADAPTER_REVISION;
+  return `${provider}@${revision}`;
 }
 export const LIFECYCLE_MEASUREMENT_MAX_WINDOW_HOURS = 24 * 365;
 export const LIFECYCLE_MEASUREMENT_MAX_DATA_LATENCY_HOURS = 24 * 90;
@@ -517,6 +522,7 @@ export const LifecycleMeasurementVersionSchema = z
  * contract that no catalogue can check.
  */
 export const LifecycleMeasurementSignificanceMethodSchema = z.enum([
+  "bayesian_credible_interval",
   "two_proportion_z_test",
   "welch_t_test",
   "mann_whitney_u_test",
@@ -1091,7 +1097,13 @@ export const LifecycleMeasurementProviderResultSchema = z
      * criterion admitted nor ends an experiment that still has a look to
      * spend.
      */
-    stopRuleSatisfied: z.boolean(),
+    /**
+     * Provider-native stop-rule verdict when its public result contract exposes
+     * one. `null` means the provider returned statistics but no stop-rule
+     * verdict; it must never be inferred by an adapter. Lantern's own
+     * precommitted look policy remains authoritative either way.
+     */
+    stopRuleSatisfied: z.boolean().nullable(),
   })
   .strict();
 export type LifecycleMeasurementProviderResult = z.infer<

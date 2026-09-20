@@ -1540,10 +1540,13 @@ products provide.
 
 ### M10-S01 — Experiment provider adapters and decision ledger
 
-Status: **decision ledger and accepted-decision materialization implemented;
-provider adapters remain**. See
+Status: **decision ledger, accepted-decision materialization, and native
+GrowthBook result ingestion implemented; PostHog observation ingestion and
+GrowthBook flag mutation remain**. See
 [M10-S01a experiment decision ledger](experiment-decision-ledger-plan.md) and
 [M10-S01b accepted decision materialization](experiment-decision-materialization-plan.md).
+
+[M10-S01c native GrowthBook result ingestion](growthbook-measurement-adapter.md).
 
 Build: GrowthBook adapter for flags, allocation, and frequentist/Bayesian
 results (official MCP allowed behind method grants); PostHog adapter for

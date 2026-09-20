@@ -1,4 +1,6 @@
 export * from "./growth-os.js";
+export * from "./growthbook-measurement-results.js";
+export * from "./lifecycle-measurement-client.js";
 export * from "./store-reports.js";
 export * from "./apple-app-store-connect.js";
 export * from "./apple-store-listing.js";

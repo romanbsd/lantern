@@ -128,9 +128,15 @@ export type LifecycleMeasurementResultsRequest = {
   planRevision: number;
   planRevisionSha256: string;
   primaryMetricKey: string;
+  guardrailMetricKeys: readonly string[];
+  confidenceLevel: number;
   eligiblePopulationSha256: string;
   assignedUnit: string;
   assignmentMethod: string;
+  allocation: {
+    treatmentPercent: number;
+    holdoutPercent: number;
+  };
   exposureWindowStart: string;
   exposureWindowEnd: string;
   conversionWindowEnd: string;

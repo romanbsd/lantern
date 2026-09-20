@@ -1,6 +1,5 @@
 import {
-  HttpLifecycleMeasurementResultsClient,
-  parseLifecycleMeasurementResultsCredential,
+  createLifecycleMeasurementResultsClient,
   assertLifecycleMeasurementAnswerMatchesRequest,
   LifecycleMeasurementResultsCredentialError,
   LifecycleMeasurementResultsError,
@@ -198,9 +197,14 @@ export function createLifecycleMeasurementCollectionHandler(
       planRevision: planRevision.revision,
       planRevisionSha256: planRevision.planSha256,
       primaryMetricKey: planRevision.plan.primaryMetric.metricKey,
+      guardrailMetricKeys: planRevision.plan.guardrails.map(
+        (guardrail) => guardrail.metricKey,
+      ),
+      confidenceLevel: planRevision.plan.minimumConfidenceLevel,
       eligiblePopulationSha256: planRevision.plan.eligiblePopulationSha256,
       assignedUnit: planRevision.plan.assignedUnit,
       assignmentMethod: planRevision.plan.assignmentMethod,
+      allocation: planRevision.plan.allocation,
       exposureWindowStart: window.exposureWindowStart,
       exposureWindowEnd: window.exposureWindowEnd,
       conversionWindowEnd: window.conversionWindowEnd,
@@ -399,12 +403,15 @@ export function registerLifecycleMeasurementCollectionCapability(
           throw error;
         }
         try {
-          return new HttpLifecycleMeasurementResultsClient(
-            parseLifecycleMeasurementResultsCredential(raw),
+          return createLifecycleMeasurementResultsClient({
+            provider: connection.provider,
+            credentialRaw: raw,
             timeoutMs,
-            fetch,
-            logger.child({ component: "lifecycle-measurement-results" }),
-          );
+            fetchImplementation: fetch,
+            logger: logger.child({
+              component: `${connection.provider}-measurement-results`,
+            }),
+          });
         } catch (error) {
           if (error instanceof LifecycleMeasurementResultsCredentialError) {
             return null;
