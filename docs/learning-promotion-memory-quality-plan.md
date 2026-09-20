@@ -74,12 +74,33 @@ event retains promotion, experiment, memory, run, and reason-code lineage.
 Recall excludes invalidated and superseded memory while PostgreSQL retains the
 history.
 
+## Retrieval-quality measurement
+
+Each production Eve recall now records an application-scoped quality event.
+Mnemon supplies candidate IDs and rank signals, while PostgreSQL re-hydrates and
+classifies rejected candidates as stale, superseded, or policy-filtered. Raw
+recall text is never stored in the telemetry tables; the event retains only a
+SHA-256 digest, counts, backend, run/request lineage, and the canonical memory
+IDs actually returned to the agent. Cross-application rejected IDs are counted
+but not persisted.
+
+Relevance and contradiction cannot be inferred safely from a missing database
+row. The authenticated Eve assessment endpoint therefore accepts an explicit
+assessment only for memories returned by the cited recall event. A
+contradiction must cite current evidence from the same application. Request IDs
+are idempotent and one assessment is allowed per recall event.
+
+The Payload learning dashboard reports a rolling 30-day view of recall volume,
+assessment coverage, stale/superseded rejection rates, and assessed irrelevant
+and contradictory return rates. A `null` rate means there is no denominator;
+it is not displayed as a healthy zero.
+
 ## Deliberate limits and next work
 
 - Derive contradiction candidates from new outcomes; operators currently name
   memory to supersede explicitly.
-- Add memory-quality measurements for irrelevant, stale, contradictory, and
-  superseded-memory retrieval.
+- Add agent/evaluator workflows that submit relevance and contradiction
+  assessments often enough to make assessed rates representative.
 - Add a setup command that installs a recommended reevaluation cadence; the
   generic durable-schedule command currently supplies cadence explicitly.
 - Permit portfolio/company promotion only through separately validated abstract

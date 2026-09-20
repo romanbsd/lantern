@@ -65,6 +65,7 @@ export function OperatorLearning({
   return (
     <main className="space-y-8">
       <OutcomesSection learning={learning} />
+      <MemoryQualitySection learning={learning} />
       <OpportunityPlanningControls learning={learning} />
       <ProductFeedbackSection
         applicationId={learning.id}
@@ -73,6 +74,52 @@ export function OperatorLearning({
       />
     </main>
   );
+}
+
+function MemoryQualitySection({ learning }: { learning: ApplicationLearning }) {
+  const quality = learning.memoryQuality;
+  return (
+    <section className="space-y-4" aria-labelledby="memory-quality-heading">
+      <h2
+        id="memory-quality-heading"
+        className="text-xl font-semibold tracking-tight"
+      >
+        Memory retrieval quality
+      </h2>
+      <p className="text-sm text-lantern-ink/65">
+        Last {quality.windowDays} days. Rejected candidates are classified from
+        authoritative PostgreSQL state; relevance and contradiction rates use
+        explicitly assessed returned memories only.
+      </p>
+      <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Stat label="Recall events" value={quality.recallCount} />
+        <Stat
+          label="Assessment coverage"
+          value={formatRate(quality.assessmentCoverageRate)}
+        />
+        <Stat
+          label="Stale candidates"
+          value={formatRate(quality.staleCandidateRate)}
+        />
+        <Stat
+          label="Superseded candidates"
+          value={formatRate(quality.supersededCandidateRate)}
+        />
+        <Stat
+          label="Irrelevant returns"
+          value={formatRate(quality.irrelevantReturnedRate)}
+        />
+        <Stat
+          label="Contradictory returns"
+          value={formatRate(quality.contradictoryReturnedRate)}
+        />
+      </dl>
+    </section>
+  );
+}
+
+function formatRate(value: number | null): string {
+  return value === null ? "No data" : `${Math.round(value * 100)}%`;
 }
 
 function OutcomesSection({ learning }: { learning: ApplicationLearning }) {

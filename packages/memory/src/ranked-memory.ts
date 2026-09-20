@@ -5,6 +5,7 @@ import type {
   DerivedMemoryBackend,
   MemoryLinkRequest,
   MemoryRecallQuery,
+  MeasuredMemoryRecall,
   RecalledMemory,
 } from "./types.js";
 import type { PostgresCompanyMemory } from "./postgres-memory.js";
@@ -18,8 +19,22 @@ export class RankedCompanyMemory implements CompanyMemory {
   ) {}
 
   async recall(query: MemoryRecallQuery): Promise<readonly RecalledMemory[]> {
+    return (await this.recallWithDiagnostics(query)).memories;
+  }
+
+  async recallWithDiagnostics(
+    query: MemoryRecallQuery,
+  ): Promise<MeasuredMemoryRecall> {
     if (!query.text?.trim() && (query.fromIds?.length ?? 0) === 0) {
-      return this.authoritative.recall(query);
+      const memories = await this.authoritative.recall(query);
+      return {
+        memories,
+        diagnostics: {
+          backend: "postgres",
+          candidateIds: memories.map((memory) => memory.id),
+          returnedIds: memories.map((memory) => memory.id),
+        },
+      };
     }
     try {
       const hits = await this.derived.recall(query);
@@ -50,7 +65,14 @@ export class RankedCompanyMemory implements CompanyMemory {
         },
         "Recalled authorized memory through Mnemon ranking",
       );
-      return recalled;
+      return {
+        memories: recalled,
+        diagnostics: {
+          backend: "mnemon",
+          candidateIds: hits.map((hit) => hit.id),
+          returnedIds: recalled.map((memory) => memory.id),
+        },
+      };
     } catch (error) {
       this.logger.warn(
         { err: normalizeError(error), eventType: "memory.recall.fallback" },
@@ -60,9 +82,24 @@ export class RankedCompanyMemory implements CompanyMemory {
         // The authoritative backend has no graph; a fromIds-only follow-up
         // cannot be answered without the derived index. Returning unrelated
         // top-ranked memories would be misleading.
-        return [];
+        return {
+          memories: [],
+          diagnostics: {
+            backend: "postgres_fallback",
+            candidateIds: [],
+            returnedIds: [],
+          },
+        };
       }
-      return this.authoritative.recall(query);
+      const memories = await this.authoritative.recall(query);
+      return {
+        memories,
+        diagnostics: {
+          backend: "postgres_fallback",
+          candidateIds: memories.map((memory) => memory.id),
+          returnedIds: memories.map((memory) => memory.id),
+        },
+      };
     }
   }
 

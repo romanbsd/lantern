@@ -771,6 +771,21 @@ function learningSql(
     if (query.includes("FROM asset_reviews review")) {
       return Promise.resolve(options.blocking ?? []);
     }
+    if (query.includes("FROM memory_recall_events event")) {
+      return Promise.resolve([
+        {
+          recall_count: 0,
+          candidate_count: 0,
+          returned_count: 0,
+          stale_count: 0,
+          superseded_count: 0,
+          policy_filtered_count: 0,
+          assessed_returned_count: 0,
+          irrelevant_count: 0,
+          contradictory_count: 0,
+        },
+      ]);
+    }
     throw new Error(`Unexpected learning query: ${query}`);
   }) as unknown as Sql;
   sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];

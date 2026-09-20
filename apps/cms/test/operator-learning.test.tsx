@@ -44,6 +44,25 @@ const opportunityId = "11111111-2222-4222-8222-222222222222";
 const activeFeedbackId = "33333333-3333-4333-8333-333333333333";
 const redactedFeedbackId = "44444444-4444-4444-8444-444444444444";
 
+const memoryQuality = {
+  windowDays: 30,
+  recallCount: 0,
+  candidateCount: 0,
+  returnedCount: 0,
+  staleCandidateCount: 0,
+  supersededCandidateCount: 0,
+  policyFilteredCandidateCount: 0,
+  assessedReturnedCount: 0,
+  irrelevantReturnedCount: 0,
+  contradictoryReturnedCount: 0,
+  staleCandidateRate: null,
+  supersededCandidateRate: null,
+  policyFilteredCandidateRate: null,
+  assessmentCoverageRate: null,
+  irrelevantReturnedRate: null,
+  contradictoryReturnedRate: null,
+};
+
 const opportunityPlanning = OpportunityPlanningSnapshotSchema.parse({
   policy: null,
   rankings: [
@@ -78,6 +97,7 @@ const emptyLearning: ApplicationLearning = {
     latestLearning: null,
   },
   productFeedback: [],
+  memoryQuality,
 };
 
 const populatedLearning: ApplicationLearning = {
@@ -168,6 +188,17 @@ const populatedLearning: ApplicationLearning = {
     },
   },
   productFeedback: [],
+  memoryQuality: {
+    ...memoryQuality,
+    recallCount: 4,
+    candidateCount: 10,
+    returnedCount: 8,
+    assessedReturnedCount: 4,
+    irrelevantReturnedCount: 1,
+    staleCandidateRate: 0.1,
+    assessmentCoverageRate: 0.5,
+    irrelevantReturnedRate: 0.25,
+  },
   blockingReviews: [
     {
       id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
@@ -296,6 +327,9 @@ describe("OperatorLearning", () => {
     expect(html).toContain("Current decision: accepted");
     expect(html).toContain("Onboarding hero");
     expect(html).toContain("failed");
+    expect(html).toContain("Memory retrieval quality");
+    expect(html).toContain("Assessment coverage");
+    expect(html).toContain("50%");
     expect(html).not.toContain("No ranked opportunities.");
   });
 

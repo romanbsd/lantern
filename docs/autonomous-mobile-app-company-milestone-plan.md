@@ -1575,10 +1575,16 @@ source evidence.
 
 ### M10-S03 — Learning promotion and memory quality
 
-Status: **promotion and scheduled invalidation implemented and PostgreSQL-tested;
-retrieval-quality measurement and automatic contradiction candidates remain**.
+Status: **promotion, scheduled invalidation, and retrieval-quality measurement
+implemented and PostgreSQL-tested; automatic contradiction candidates remain**.
 See
 [learning promotion and memory quality](learning-promotion-memory-quality-plan.md).
+
+Recall telemetry stores privacy-safe query digests, classifies stale,
+superseded, and policy-filtered Mnemon candidates against canonical PostgreSQL
+rows, and accepts explicit evidence-backed relevance/contradiction assessments.
+Payload exposes rolling rates and assessment coverage. Automated evaluator
+sampling and temporal regression suites remain future work.
 
 Build: structured learnings with evidence, confidence, applicability, expiry,
 and supersession; evaluate relevance, contradiction, staleness, and leakage;

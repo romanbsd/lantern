@@ -48,8 +48,10 @@ import {
   PostgresSocialPublisherReservationStore,
   PostgresAttributionConfidenceStore,
   PostgresLearningPromotionStore,
+  PostgresMemoryRecallQualityStore,
   type AttributionConfidenceStore,
   type LearningPromotionStore,
+  type MemoryRecallQualityStore,
   type SocialPublisherReservationStore,
   PostgresEveRunBindingStore,
   PostgresEvidenceStore,
@@ -144,10 +146,15 @@ import { createAttributionConfidenceRouter } from "./routes/attribution-confiden
 import { AttributionConfidenceService } from "./attribution-confidence-service.js";
 import { createLearningPromotionsRouter } from "./routes/learning-promotions.js";
 import { LearningPromotionService } from "./learning-promotion-service.js";
+import { MemoryRecallQualityService } from "./memory-recall-quality-service.js";
 import { createMemoryRouter } from "./routes/memory.js";
 import { createBilledToolsRouter } from "./routes/billed-tools.js";
 import { createUnifapiRouter } from "./routes/unifapi.js";
-import { PostgresCompanyMemory, type CompanyMemory } from "@lantern/memory";
+import {
+  PostgresCompanyMemory,
+  type CompanyMemory,
+  type MeasuredMemoryRecall,
+} from "@lantern/memory";
 
 type SessionResolver = (
   request: Parameters<RequestHandler>[0],
@@ -217,7 +224,12 @@ export function createApp(options: {
   eveFleetStore?: EveFleetStore;
   eveFleetReconcilePaths?: EveFleetReconcilePaths;
   runwispSocketPath?: string;
-  memory?: Pick<CompanyMemory, "recall" | "retain">;
+  memory?: Pick<CompanyMemory, "recall" | "retain"> & {
+    recallWithDiagnostics?: (
+      query: Parameters<CompanyMemory["recall"]>[0],
+    ) => Promise<MeasuredMemoryRecall>;
+  };
+  memoryRecallQualityStore?: MemoryRecallQualityStore;
   learningMemory?: Pick<CompanyMemory, "hydrate" | "retain" | "supersede">;
   billedToolCallService?: BilledToolCallService;
   billedToolPolicies?: readonly BilledToolPolicy[];
@@ -472,8 +484,17 @@ export function createApp(options: {
   }
 
   const eveBindings = new PostgresEveRunBindingStore(options.database.sql);
-  const memory =
-    options.memory ?? new PostgresCompanyMemory(options.database.sql);
+  const memory: Pick<CompanyMemory, "recall" | "retain"> & {
+    recallWithDiagnostics?: (
+      query: Parameters<CompanyMemory["recall"]>[0],
+    ) => Promise<MeasuredMemoryRecall>;
+  } = options.memory ?? new PostgresCompanyMemory(options.database.sql);
+  const memoryRecallQuality = new MemoryRecallQualityService(
+    options.memoryRecallQualityStore ??
+      new PostgresMemoryRecallQualityStore(options.database.sql),
+    logger.child({ component: "memory-recall-quality" }),
+  );
+  const recallWithDiagnostics = memory.recallWithDiagnostics?.bind(memory);
   const companyIdForApplication = async (applicationId: string) => {
     const rows = await options.database.sql<
       Array<{ company_id: string }>
@@ -486,6 +507,8 @@ export function createApp(options: {
       lookupBinding: (sessionId) => eveBindings.getBySessionId(sessionId),
       companyIdForApplication,
       recall: (query) => memory.recall(query),
+      ...(recallWithDiagnostics ? { recallWithDiagnostics } : {}),
+      quality: memoryRecallQuality,
       requireEvidence: (applicationId, evidenceIds) =>
         evidence.requireAll(applicationId, evidenceIds),
       retain: (record) => memory.retain(record),

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { MemoryRecallIntent } from "@lantern/memory";
 
 export function lanternInternalUrl(
@@ -17,14 +18,16 @@ export async function recallFollowUpMemory(input: {
   intent?: MemoryRecallIntent | undefined;
   limit?: number | undefined;
   fromIds?: readonly string[] | undefined;
+  requestId?: string | undefined;
   fetch?: typeof fetch;
-}): Promise<{ memories: unknown[] }> {
+}): Promise<{ recallEventId: string; memories: unknown[] }> {
   return postInternalMemory({
     lanternUrl: input.lanternUrl,
     sessionId: input.sessionId,
     path: "recall",
     tool: "memory_recall",
     body: {
+      requestId: input.requestId ?? randomUUID(),
       ...(input.text ? { text: input.text } : {}),
       ...(input.intent ? { intent: input.intent } : {}),
       ...(input.limit === undefined ? {} : { limit: input.limit }),

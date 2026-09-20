@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import {
   RecallBodySchema,
@@ -6,20 +6,35 @@ import {
   deterministicUuid,
   type RememberBody,
 } from "@lantern/agent-runtime";
-import type { EveRunBinding } from "@lantern/contracts";
+import {
+  MemoryRecallAssessmentRequestSchema,
+  type EveRunBinding,
+} from "@lantern/contracts";
+import {
+  MemoryRecallAssessmentConflictError,
+  MemoryRecallEventNotFoundError,
+  MemoryRecallQualityInvariantError,
+  MemoryRecallRequestConflictError,
+} from "@lantern/db";
 import { canonicalSha256 } from "@lantern/core";
 import type { MemoryRecord } from "@lantern/company-model";
 import {
   MemoryPolicyError,
   boundedRecalledMemory,
   type CompanyMemory,
+  type MeasuredMemoryRecall,
 } from "@lantern/memory";
+import type { MemoryRecallQualityService } from "../memory-recall-quality-service.js";
 import { requireActiveEveSession } from "./eve-session.js";
 
 export function createMemoryRouter(options: {
   lookupBinding(sessionId: string): Promise<EveRunBinding | null>;
   companyIdForApplication(applicationId: string): Promise<string | null>;
   recall: CompanyMemory["recall"];
+  recallWithDiagnostics?: (
+    query: Parameters<CompanyMemory["recall"]>[0],
+  ) => Promise<MeasuredMemoryRecall>;
+  quality?: Pick<MemoryRecallQualityService, "record" | "assess">;
   requireEvidence(
     applicationId: string,
     evidenceIds: readonly string[],
@@ -46,8 +61,64 @@ export function createMemoryRouter(options: {
       ...(body.fromIds?.length ? { fromIds: body.fromIds } : {}),
       ...(body.intent ? { intent: body.intent } : {}),
     };
-    const memories = boundedRecalledMemory(await options.recall(query));
-    response.json({ memories });
+    const recalled = options.recallWithDiagnostics
+      ? await options.recallWithDiagnostics(query)
+      : await fallbackMeasuredRecall(options.recall, query);
+    const memories = boundedRecalledMemory(recalled.memories);
+    const recallEvent = options.quality
+      ? await options.quality.record({
+          companyId: session.companyId,
+          applicationId: session.binding.applicationId,
+          runId: session.binding.runId,
+          requestId: body.requestId ?? randomUUID(),
+          query: body,
+          intent: body.intent ?? null,
+          diagnostics: recalled.diagnostics,
+          returnedMemoryIds: memories.map((memory) => memory.id),
+          observedAt: now().toISOString(),
+        })
+      : null;
+    response.json({
+      ...(recallEvent ? { recallEventId: recallEvent.id } : {}),
+      memories,
+    });
+  });
+
+  router.post("/recall/assessment", async (request, response) => {
+    const session = await requireEveMemorySession(request, response, options, {
+      grant: "memory_recall",
+    });
+    if (!session) return;
+    if (!options.quality) {
+      response.status(503).json({ error: "memory recall quality unavailable" });
+      return;
+    }
+    try {
+      const assessment = await options.quality.assess({
+        applicationId: session.binding.applicationId,
+        evaluatorId: session.binding.agentId,
+        request: MemoryRecallAssessmentRequestSchema.parse(request.body),
+        createdAt: now().toISOString(),
+      });
+      response.json({ assessment });
+    } catch (error) {
+      if (error instanceof MemoryRecallEventNotFoundError) {
+        response.status(404).json({ error: error.message });
+        return;
+      }
+      if (
+        error instanceof MemoryRecallRequestConflictError ||
+        error instanceof MemoryRecallAssessmentConflictError
+      ) {
+        response.status(409).json({ error: error.message });
+        return;
+      }
+      if (error instanceof MemoryRecallQualityInvariantError) {
+        response.status(400).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
   });
 
   router.post("/remember", async (request, response) => {
@@ -122,6 +193,22 @@ export function createMemoryRouter(options: {
   });
 
   return router;
+}
+
+async function fallbackMeasuredRecall(
+  recall: CompanyMemory["recall"],
+  query: Parameters<CompanyMemory["recall"]>[0],
+): Promise<MeasuredMemoryRecall> {
+  const memories = await recall(query);
+  const ids = memories.map((memory) => memory.id);
+  return {
+    memories,
+    diagnostics: {
+      backend: "postgres",
+      candidateIds: ids,
+      returnedIds: ids,
+    },
+  };
 }
 
 export function rememberedMemoryId(

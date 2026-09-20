@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import express from "express";
 import request from "supertest";
 import type { EveRunBinding } from "@lantern/contracts";
-import type { RecalledMemory } from "@lantern/memory";
+import type { MeasuredMemoryRecall, RecalledMemory } from "@lantern/memory";
+import type { MemoryRecallQualityService } from "../src/memory-recall-quality-service.js";
 import { createMemoryRouter } from "../src/routes/memory.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
@@ -154,11 +155,110 @@ describe("memory recall facade", () => {
       },
     ]);
   });
+
+  it("records bounded recall diagnostics without persisting raw query text", async () => {
+    const recallEventId = "77777777-7777-4777-8777-777777777777";
+    const requestId = "88888888-8888-4888-8888-888888888888";
+    const recorded: unknown[] = [];
+    const { app } = facade({
+      binding: binding({ toolGrants: ["memory_recall"] }),
+      recallWithDiagnostics: async () => ({
+        memories: [],
+        diagnostics: {
+          backend: "mnemon",
+          candidateIds: [memoryId],
+          returnedIds: [],
+        },
+      }),
+      quality: {
+        record: async (input) => {
+          recorded.push(input);
+          return { id: recallEventId } as never;
+        },
+        assess: async () => {
+          throw new Error("not used");
+        },
+      },
+    });
+
+    const response = await request(app)
+      .post("/internal/memory/recall")
+      .set("x-eve-session-id", "session-1")
+      .send({ requestId, text: "private raw query", intent: "WHY" });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ recallEventId, memories: [] });
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        applicationId,
+        companyId,
+        runId,
+        requestId,
+        returnedMemoryIds: [],
+        diagnostics: {
+          backend: "mnemon",
+          candidateIds: [memoryId],
+          returnedIds: [],
+        },
+      }),
+    ]);
+  });
+
+  it("scopes explicit quality assessments to the active Eve application", async () => {
+    const recallEventId = "77777777-7777-4777-8777-777777777777";
+    const requestId = "88888888-8888-4888-8888-888888888888";
+    const assessed: unknown[] = [];
+    const assessment = {
+      id: "99999999-9999-4999-8999-999999999999",
+      applicationId,
+      recallEventId,
+      requestId,
+      requestSha256: "a".repeat(64),
+      irrelevantMemoryIds: [memoryId],
+      contradictions: [],
+      evaluatorId: "researcher",
+      createdAt: "2026-09-06T12:00:00.000Z",
+    };
+    const { app } = facade({
+      binding: binding({ toolGrants: ["memory_recall"] }),
+      quality: {
+        record: async () => {
+          throw new Error("not used");
+        },
+        assess: async (input) => {
+          assessed.push(input);
+          return assessment;
+        },
+      },
+    });
+
+    const response = await request(app)
+      .post("/internal/memory/recall/assessment")
+      .set("x-eve-session-id", "session-1")
+      .send({
+        requestId,
+        recallEventId,
+        irrelevantMemoryIds: [memoryId],
+        contradictions: [],
+      });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ assessment });
+    expect(assessed).toEqual([
+      expect.objectContaining({
+        applicationId,
+        evaluatorId: "researcher",
+        request: expect.objectContaining({ requestId, recallEventId }),
+      }),
+    ]);
+  });
 });
 
 function facade(options?: {
   binding?: EveRunBinding | null;
   recall?: (query: unknown) => Promise<readonly RecalledMemory[]>;
+  recallWithDiagnostics?: (query: unknown) => Promise<MeasuredMemoryRecall>;
+  quality?: Pick<MemoryRecallQualityService, "record" | "assess">;
 }) {
   const app = express();
   app.use(express.json());
@@ -170,6 +270,10 @@ function facade(options?: {
       companyIdForApplication: async (id) =>
         id === applicationId ? companyId : null,
       recall: options?.recall ?? (async () => []),
+      ...(options?.recallWithDiagnostics
+        ? { recallWithDiagnostics: options.recallWithDiagnostics }
+        : {}),
+      ...(options?.quality ? { quality: options.quality } : {}),
       requireEvidence: async () => undefined,
       retain: async (record) => record,
     }),

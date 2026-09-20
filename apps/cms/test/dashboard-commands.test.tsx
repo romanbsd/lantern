@@ -88,6 +88,24 @@ function learningForAlpha(
       latestLearning: null,
     },
     productFeedback: [],
+    memoryQuality: {
+      windowDays: 30,
+      recallCount: 0,
+      candidateCount: 0,
+      returnedCount: 0,
+      staleCandidateCount: 0,
+      supersededCandidateCount: 0,
+      policyFilteredCandidateCount: 0,
+      assessedReturnedCount: 0,
+      irrelevantReturnedCount: 0,
+      contradictoryReturnedCount: 0,
+      staleCandidateRate: null,
+      supersededCandidateRate: null,
+      policyFilteredCandidateRate: null,
+      assessmentCoverageRate: null,
+      irrelevantReturnedRate: null,
+      contradictoryReturnedRate: null,
+    },
   };
 }
 
