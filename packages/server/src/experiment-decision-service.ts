@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
   ExperimentDecisionRecordSchema,
+  ExperimentDecisionMaterializationRequestSchema,
+  ExperimentDecisionMaterializationSchema,
   ExperimentDecisionRequestSchema,
   ExperimentMeasurementBindingRequestSchema,
   ExperimentMeasurementBindingSchema,
   type ExperimentDecisionRequest,
+  type ExperimentDecisionMaterializationRequest,
   type ExperimentMeasurementBindingRequest,
 } from "@lantern/contracts";
 import {
@@ -16,6 +19,7 @@ import {
   ExperimentDecisionInvariantError,
   ExperimentDecisionNotFoundError,
   type ExperimentDecisionStore,
+  type LifecycleStore,
   type LifecycleMeasurementStore,
 } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
@@ -42,6 +46,7 @@ export class ExperimentDecisionService {
       LifecycleMeasurementStore,
       "findAdmittedSnapshotByEvidence"
     >,
+    private readonly lifecycle: Pick<LifecycleStore, "transitionExperiment">,
     private readonly logger: LanternLogger,
     private readonly maxSnapshotAgeHours = DEFAULT_EXPERIMENT_DECISION_MAX_AGE_HOURS,
     private readonly now: () => Date = () => new Date(),
@@ -176,5 +181,132 @@ export class ExperimentDecisionService {
 
   list(applicationId: string, experimentId: string, limit?: number) {
     return this.decisions.list(applicationId, experimentId, limit);
+  }
+
+  listMaterializations(
+    applicationId: string,
+    experimentId: string,
+    limit?: number,
+  ) {
+    return this.decisions.listMaterializations(
+      applicationId,
+      experimentId,
+      limit,
+    );
+  }
+
+  async materialize(
+    applicationId: string,
+    experimentId: string,
+    decisionId: string,
+    raw: ExperimentDecisionMaterializationRequest,
+    actorId: string,
+  ) {
+    ExperimentDecisionMaterializationRequestSchema.parse(raw);
+    const decision = await this.decisions.getDecision(
+      applicationId,
+      decisionId,
+    );
+    if (decision?.experimentId !== experimentId)
+      throw new ExperimentDecisionNotFoundError("Decision was not found");
+    if (decision.verdict !== "accepted")
+      throw new ExperimentDecisionInvariantError(
+        "A refused experiment decision cannot be materialized",
+      );
+
+    const context = await this.decisions.context(applicationId, experimentId);
+    if (!context)
+      throw new ExperimentDecisionNotFoundError(
+        "Experiment measurement binding was not found",
+      );
+
+    let resultingExperiment = context.experiment;
+    let effectKind: "transitioned" | "no_change" = "no_change";
+    if (decision.action === "continue") {
+      if (decision.experimentStatus === "insufficient_data") {
+        resultingExperiment = await this.lifecycle.transitionExperiment(
+          applicationId,
+          experimentId,
+          { toStatus: "running" },
+          { type: "operator", id: actorId, requestId: decision.id },
+        );
+        effectKind = "transitioned";
+      } else if (context.experiment.status !== "running") {
+        throw new ExperimentDecisionInvariantError(
+          "Continue decision no longer matches current experiment state",
+        );
+      }
+    } else if (decision.action === "stop") {
+      resultingExperiment = await this.lifecycle.transitionExperiment(
+        applicationId,
+        experimentId,
+        { toStatus: "retired" },
+        { type: "operator", id: actorId, requestId: decision.id },
+      );
+      effectKind = "transitioned";
+    } else {
+      const measurement =
+        await this.measurements.findAdmittedSnapshotByEvidence(
+          applicationId,
+          decision.measurementEvidenceId,
+        );
+      if (
+        measurement?.id !== decision.measurementSnapshotId ||
+        measurement.decision.decision !== "candidate_win" ||
+        !measurement.snapshot.result
+      )
+        throw new ExperimentDecisionInvariantError(
+          "Accepted scale decision no longer resolves to its admitted candidate-win evidence",
+        );
+      resultingExperiment = await this.lifecycle.transitionExperiment(
+        applicationId,
+        experimentId,
+        {
+          toStatus: "won",
+          result: measurement.snapshot.result.effect.absoluteEffect,
+          confidence: measurement.snapshot.result.significance.confidenceLevel,
+          decision: "scale",
+          learning: decision.rationale,
+          evidenceIds: [decision.measurementEvidenceId],
+        },
+        { type: "operator", id: actorId, requestId: decision.id },
+      );
+      effectKind = "transitioned";
+    }
+
+    const materialization = ExperimentDecisionMaterializationSchema.parse({
+      id: randomUUID(),
+      applicationId,
+      experimentId,
+      decisionId,
+      requestId: decision.id,
+      requestSha256: canonicalSha256({
+        applicationId,
+        experimentId,
+        decisionId,
+      }),
+      lifecycleRequestId: decision.id,
+      effectKind,
+      fromStatus: decision.experimentStatus,
+      toStatus: resultingExperiment.status,
+      createdBy: actorId,
+      createdAt: this.now().toISOString(),
+    });
+    const stored = await this.decisions.recordMaterialization(materialization);
+    this.logger.info(
+      {
+        eventType: "experiment.decision_materialized",
+        applicationId,
+        experimentId,
+        decisionId,
+        materializationId: stored.materialization.id,
+        effectKind: stored.materialization.effectKind,
+        fromStatus: stored.materialization.fromStatus,
+        toStatus: stored.materialization.toStatus,
+        replayed: stored.replayed,
+      },
+      "Experiment decision materialized",
+    );
+    return stored;
   }
 }

@@ -16,6 +16,8 @@ function appFor(service: {
   bind: ReturnType<typeof vi.fn>;
   decide: ReturnType<typeof vi.fn>;
   list: ReturnType<typeof vi.fn>;
+  materialize: ReturnType<typeof vi.fn>;
+  listMaterializations: ReturnType<typeof vi.fn>;
 }) {
   const app = express();
   app.use(express.json());
@@ -51,6 +53,11 @@ function service() {
       replayed: false,
     })),
     list: vi.fn(async () => []),
+    materialize: vi.fn(async () => ({
+      materialization: { id: experimentId, effectKind: "transitioned" },
+      replayed: false,
+    })),
+    listMaterializations: vi.fn(async () => []),
   };
 }
 
@@ -135,5 +142,34 @@ describe("experiment decision routes", () => {
     expect(response.body).toMatchObject({
       error: "ExperimentDecisionNotFoundError",
     });
+  });
+
+  it("materializes and lists accepted decision effects through the service", async () => {
+    const target = service();
+    const decisionId = randomUUID();
+    const body = {};
+    const post = await request(appFor(target))
+      .post(
+        `/api/applications/${applicationId}/lifecycle/experiments/${experimentId}/decisions/${decisionId}/materializations`,
+      )
+      .send(body);
+    expect(post.status).toBe(201);
+    expect(target.materialize).toHaveBeenCalledWith(
+      applicationId,
+      experimentId,
+      decisionId,
+      body,
+      "operator-1",
+    );
+
+    const list = await request(appFor(target)).get(
+      `/api/applications/${applicationId}/lifecycle/experiments/${experimentId}/decision-materializations?limit=10`,
+    );
+    expect(list.status).toBe(200);
+    expect(target.listMaterializations).toHaveBeenCalledWith(
+      applicationId,
+      experimentId,
+      10,
+    );
   });
 });

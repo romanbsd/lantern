@@ -356,6 +356,24 @@ describe("applyMigrations", () => {
     expect(source).toContain("ON DELETE SET NULL");
   });
 
+  it("defines scoped exactly-once experiment decision materializations", async () => {
+    const source = await readFile(
+      new URL(
+        "../migrations/0047_experiment_decision_materializations.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain(
+      "CREATE TABLE experiment_decision_materializations",
+    );
+    expect(source).toContain("FOREIGN KEY (application_id, decision_id)");
+    expect(source).toContain("UNIQUE (application_id, decision_id)");
+    expect(source).toContain("UNIQUE (application_id, lifecycle_request_id)");
+    expect(source).toContain("effect_kind = 'no_change'");
+    expect(source).toContain("request_id = decision_id");
+  });
+
   it("applies only named SQL migrations in deterministic order once", async () => {
     const directory = await mkdtemp(join(tmpdir(), "lantern-migrations-"));
     temporaryDirectories.push(directory);

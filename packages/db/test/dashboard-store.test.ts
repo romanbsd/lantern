@@ -789,6 +789,9 @@ function learningSql(
     if (query.includes("FROM experiment_decisions")) {
       return Promise.resolve([]);
     }
+    if (query.includes("FROM experiment_decision_materializations")) {
+      return Promise.resolve([]);
+    }
     throw new Error(`Unexpected learning query: ${query}`);
   }) as unknown as Sql;
   sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];

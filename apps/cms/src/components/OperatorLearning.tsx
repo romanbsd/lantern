@@ -82,6 +82,12 @@ function ExperimentDecisionsSection({
 }: {
   learning: ApplicationLearning;
 }) {
+  const materializations = new Map(
+    learning.experimentDecisionMaterializations.map((effect) => [
+      effect.decisionId,
+      effect,
+    ]),
+  );
   return (
     <section
       className="space-y-4"
@@ -116,6 +122,19 @@ function ExperimentDecisionsSection({
               <p className="mt-1 text-xs text-lantern-ink/55">
                 {new Date(decision.createdAt).toLocaleString()}
               </p>
+              {materializations.get(decision.id) ? (
+                <p className="mt-2 text-sm font-medium text-lantern-ink/75">
+                  Effect: {materializations.get(decision.id)?.fromStatus} →{" "}
+                  {materializations.get(decision.id)?.toStatus}
+                  {materializations.get(decision.id)?.effectKind === "no_change"
+                    ? " (no lifecycle change)"
+                    : ""}
+                </p>
+              ) : decision.verdict === "accepted" ? (
+                <p className="mt-2 text-sm font-medium text-amber-700">
+                  Accepted, not yet materialized
+                </p>
+              ) : null}
               {decision.reasonCodes.length > 0 ? (
                 <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-lantern-ink/70">
                   {decision.reasonCodes.map((reason) => (

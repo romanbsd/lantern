@@ -11,6 +11,7 @@ import type { ApplicationLearning, ApplicationOverview } from "@lantern/db";
 import {
   OpportunityPlanningSnapshotSchema,
   ProductFeedbackSchema,
+  ExperimentDecisionMaterializationSchema,
   ExperimentDecisionRecordSchema,
   type ProductFeedback,
 } from "@lantern/contracts";
@@ -101,6 +102,7 @@ const emptyLearning: ApplicationLearning = {
   productFeedback: [],
   memoryQuality,
   experimentDecisions: [],
+  experimentDecisionMaterializations: [],
 };
 
 const populatedLearning: ApplicationLearning = {
@@ -130,6 +132,22 @@ const populatedLearning: ApplicationLearning = {
       experimentStatus: "running",
       createdBy: "payload-user:7",
       createdAt: "2026-09-10T12:00:00.000Z",
+    }),
+  ],
+  experimentDecisionMaterializations: [
+    ExperimentDecisionMaterializationSchema.parse({
+      id: "18181818-1818-4818-8818-181818181818",
+      applicationId,
+      experimentId: "13131313-1313-4313-8313-131313131313",
+      decisionId: "12121212-1212-4212-8212-121212121212",
+      requestId: "12121212-1212-4212-8212-121212121212",
+      requestSha256: "b".repeat(64),
+      lifecycleRequestId: "12121212-1212-4212-8212-121212121212",
+      effectKind: "transitioned",
+      fromStatus: "running",
+      toStatus: "won",
+      createdBy: "payload-user:7",
+      createdAt: "2026-09-10T12:01:00.000Z",
     }),
   ],
   opportunityPlanning: OpportunityPlanningSnapshotSchema.parse({
@@ -360,6 +378,8 @@ describe("OperatorLearning", () => {
     expect(html).toContain("Assessment coverage");
     expect(html).toContain("Experiment decisions");
     expect(html).toContain("candidate win");
+    expect(html).toContain("Effect: running");
+    expect(html).toContain("won");
     expect(html).toContain("50%");
     expect(html).not.toContain("No ranked opportunities.");
   });
