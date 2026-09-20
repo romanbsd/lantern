@@ -1422,6 +1422,15 @@ hypothesis, exposure references, attribution caveats, stop/continue/scale
 statistics engine and do not run PostHog and GrowthBook as overlapping systems
 of record. Never promote provider experiment objects into the company schema.
 
+The native GrowthBook reader is a provider adapter behind the existing
+`LifecycleMeasurementResultsPort`; it does not bypass normalized evidence and
+admission. It reads the official experiment-results endpoint, pins assignment
+configuration and the measurement window, and maps provider statistics into
+the shared result contract. See
+[M10-S01c](growthbook-measurement-adapter.md). GrowthBook flag writes and
+PostHog observation collection remain separate capabilities because they have
+different authority and provenance.
+
 ```mermaid
 sequenceDiagram
   actor O as Payload operator
