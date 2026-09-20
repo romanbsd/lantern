@@ -80,6 +80,7 @@ import { registerLifecycleMeasurementCollectionCapability } from "./lifecycle-me
 import { registerGooglePlayReleaseLifecycleCapability } from "./google-play-release-lifecycle.js";
 import { registerSocialPublisherActionAdapter } from "./social-publisher-actions.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
+import { registerLearningPromotionReevaluationCapability } from "./learning-promotion-reevaluation.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
 import { ScheduleDispatcher } from "./schedule-dispatcher.js";
@@ -163,15 +164,16 @@ async function main(): Promise<void> {
   );
   const runStore = new PostgresRunStore(database.sql);
   const runCoordinator = new AgentRunCoordinator(runStore, transport);
+  const recordAudit = createAuditRecorder({
+    audit,
+    logger: logger.child({ component: "audit" }),
+    service: "lantern-worker",
+  });
   const runtime = new AgentWorkerRuntime(
     runStore,
     transport,
     logger.child({ component: "agent-runtime" }),
-    createAuditRecorder({
-      audit,
-      logger: logger.child({ component: "audit" }),
-      service: "lantern-worker",
-    }),
+    recordAudit,
     alerts,
   );
   const memoryBackend = new MnemonDerivedMemoryBackend(
@@ -503,6 +505,12 @@ async function main(): Promise<void> {
     logger.child({ component: "aso-connect-inspection" }),
   );
   registerMarketClaimCapability(runtime, database);
+  registerLearningPromotionReevaluationCapability(
+    runtime,
+    database,
+    companyMemory,
+    recordAudit,
+  );
   // The provider credential travels in the connection's secret. The request
   // deadline remains an operator-owned worker setting rather than a provider
   // or agent choice.

@@ -125,6 +125,12 @@ if (!testDatabaseUrl) {
 
     await memory.invalidate(replacement.id, "Product facts changed");
     await expect(
+      memory.invalidate(replacement.id, "Product facts changed"),
+    ).resolves.toBeUndefined();
+    await expect(
+      memory.invalidate(replacement.id, "Different reason"),
+    ).rejects.toThrow(MemoryPolicyError);
+    await expect(
       memory.recall({
         companyId,
         applicationId,

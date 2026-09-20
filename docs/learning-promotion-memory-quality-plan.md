@@ -1,11 +1,11 @@
 # Learning promotion and memory quality
 
-This slice implements the first half of M10-S03: an experiment learning becomes
-reusable memory only after deterministic quality evaluation and an explicit,
-application-scoped operator command. PostgreSQL remains authoritative; Mnemon
-indexes the resulting memory outbox asynchronously and is always rebuildable.
+M10-S03 turns experiment learning into reusable, application-scoped memory only
+after deterministic quality evaluation and an explicit operator command.
+PostgreSQL remains authoritative. Mnemon asynchronously indexes the canonical
+memory outbox and is always rebuildable.
 
-## Implemented flow
+## Promotion flow
 
 ```mermaid
 flowchart LR
@@ -21,7 +21,7 @@ flowchart LR
 
 `POST /api/applications/:applicationId/learning-promotions` accepts an
 experiment, applicability boundary, optional expiry, optional current memory to
-supersede, and caller-generated request ID. `GET` lists the latest decisions.
+supersede, and a caller-generated request ID. `GET` lists recent decisions.
 
 The v1 policy requires:
 
@@ -29,36 +29,59 @@ The v1 policy requires:
 - a non-empty learning recorded by the lifecycle transition;
 - confidence of at least `0.6`;
 - at least one immutable outcome-evidence record;
-- an expiry that is either absent or still in the future.
+- an expiry that is absent or still in the future.
 
-Rejected evaluations are retained with explicit reason codes. Eligible
-promotions create application-scoped, internal, semantic memory carrying the
-experiment ID as causation, the complete evidence IDs, confidence,
-applicability, and expiry. Company-scoped promotion is deliberately impossible
-in this slice.
+Rejected evaluations retain explicit reason codes. Eligible promotions create
+application-scoped, internal, semantic memory carrying the experiment ID as
+causation plus the evidence IDs, confidence, applicability, and expiry.
+Company-scoped promotion is deliberately unavailable in this slice.
 
-## Reliability and seams
+## Scheduled reevaluation
 
-The promotion table records `pending` before writing memory. Its memory ID is
-fixed in that pending record, so an interrupted request can resume without
-creating a second canonical memory. The active-experiment constraint prevents
-two requests from racing to promote the same result. Request-ID reuse with
-different content fails closed.
+The worker registers the deterministic
+`memory.reevaluate.learning_promotions` capability. Operators attach it to the
+existing application-scoped durable scheduler with input such as
+`{ "limit": 100 }`; this adds no second timer or control plane.
 
-Supersession reuses the canonical memory service, which verifies that the
-previous record is current and belongs to the same company/application. Recall
-already excludes invalidated and superseded rows, while their audit lineage is
-retained.
+Each run selects only promoted learnings that need attention. Canonical memory
+is invalidated when its validity window expires, cited evidence expires or is
+no longer the current active customer-voice record, or another canonical memory
+supersedes it.
+
+```mermaid
+flowchart LR
+  S[Durable application schedule] --> R[Agent run]
+  R --> Q[Query authoritative promotion, memory and evidence state]
+  Q -->|still current| K[No mutation]
+  Q -->|stale| P[Mark invalidation pending]
+  P --> I[Invalidate canonical PostgreSQL memory]
+  I --> O[Outbox removes Mnemon projection]
+  I --> C[Complete promotion invalidation and audit]
+```
+
+## Reliability seams
+
+Promotion records become `pending` before the canonical memory write. Their
+memory IDs are fixed at that point, so interrupted requests resume without
+creating another record. The active-experiment constraint prevents concurrent
+promotions of the same result, and conflicting reuse of a request ID fails
+closed.
+
+Invalidation similarly moves through `invalidation_pending` before mutating
+canonical memory and then becomes `invalidated`. Replaying the same canonical
+invalidation reason is idempotent; a conflicting reason fails closed. The audit
+event retains promotion, experiment, memory, run, and reason-code lineage.
+Recall excludes invalidated and superseded memory while PostgreSQL retains the
+history.
 
 ## Deliberate limits and next work
 
-- Add a scheduled reevaluator that rejects or invalidates expired, contradicted,
-  or evidence-superseded learnings.
-- Add contradiction candidates from new outcomes; an operator currently names
-  the memory being superseded explicitly.
-- Add memory-quality measurements for irrelevant retrieval, stale retrieval,
-  contradiction rate, and superseded-memory retrieval.
+- Derive contradiction candidates from new outcomes; operators currently name
+  memory to supersede explicitly.
+- Add memory-quality measurements for irrelevant, stale, contradictory, and
+  superseded-memory retrieval.
+- Add a setup command that installs a recommended reevaluation cadence; the
+  generic durable-schedule command currently supplies cadence explicitly.
 - Permit portfolio/company promotion only through separately validated abstract
   patterns with all application identifiers and raw facts removed.
-- Surface promotion decisions and upcoming expiry in the Payload learning
-  dashboard.
+- Surface promotion decisions and upcoming expiry in the Payload dashboard.

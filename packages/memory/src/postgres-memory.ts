@@ -222,8 +222,21 @@ export class PostgresCompanyMemory implements CompanyMemory {
          WHERE id = ${memoryId} AND invalidated_at IS NULL
         RETURNING id
       `;
-      if (!updated[0])
+      if (!updated[0]) {
+        const existing = await transaction<
+          Array<{ invalidation_reason: string | null }>
+        >`
+          SELECT invalidation_reason
+          FROM memory_records
+          WHERE id = ${memoryId}
+        `;
+        if (existing[0]?.invalidation_reason === reason) return;
+        if (existing[0])
+          throw new MemoryPolicyError(
+            `Memory ${memoryId} was already invalidated for a different reason`,
+          );
         throw new MemoryNotFoundError(`Memory not found: ${memoryId}`);
+      }
       await enqueueMemoryOperation(transaction, memoryId, "invalidate", {
         reason,
       });

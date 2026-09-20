@@ -105,12 +105,14 @@ if (!databaseUrl) {
     await setup`
       INSERT INTO evidence_records (
         application_id, id, company_id, source, observed_at, content,
-        content_sha256, confidence, sensitivity, trace_id,
+        content_sha256, confidence, sensitivity, expires_at, trace_id,
         created_by_kind, created_by_id
       ) VALUES (
-        ${applicationId}, ${evidenceId}, ${companyId}, 'metric', now(),
+        ${applicationId}, ${evidenceId}, ${companyId}, 'metric',
+        '2026-09-19T00:00:00.000Z',
         ${setup.json({ metric: "activation" })}, ${"a".repeat(64)}, 0.9,
-        'internal', ${evidenceId}, 'service', 'measurement'
+        'internal', '2026-09-20T00:02:00.000Z', ${evidenceId},
+        'service', 'measurement'
       )
     `;
     await setup`
@@ -160,6 +162,77 @@ if (!databaseUrl) {
     });
     await expect(store.complete(completed)).resolves.toEqual(completed);
     await expect(store.list(applicationId)).resolves.toEqual([completed]);
+  });
+
+  it("selects unavailable evidence, persists replayable invalidation, and releases the active constraint", async () => {
+    const store = new PostgresLearningPromotionStore(sql);
+    const current = (await store.list(applicationId))[0]!;
+    await sql`
+      INSERT INTO memory_records (
+        id, company_id, application_id, memory_class, scope, scope_id,
+        sensitivity, content, confidence, valid_from, valid_until,
+        evidence_ids, provenance, trace_id, causation_id, correlation_id,
+        created_by_kind, created_by_id, created_at
+      ) VALUES (
+        ${current.memoryId}, ${companyId}, ${applicationId}, 'semantic',
+        'application', ${applicationId}, 'internal', ${current.learning},
+        ${current.confidence}, ${current.createdAt}, NULL,
+        ${sql.array([...current.evidenceIds])}::uuid[], '[]'::jsonb,
+        ${current.requestId}, ${current.experimentId}, ${current.id},
+        'human', ${current.createdBy}, ${current.createdAt}
+      )
+    `;
+    const candidates = await store.reevaluationCandidates(
+      applicationId,
+      new Date("2026-09-20T00:03:00.000Z"),
+      10,
+    );
+    expect(candidates).toEqual([
+      expect.objectContaining({
+        promotion: expect.objectContaining({ id: current.id }),
+        memoryState: "current",
+        unavailableEvidenceIds: [evidenceId],
+      }),
+    ]);
+
+    const pending = await store.beginInvalidation(
+      applicationId,
+      current.id,
+      ["supporting_evidence_unavailable"],
+      "2026-09-20T00:03:00.000Z",
+    );
+    expect(pending).toMatchObject({
+      status: "invalidation_pending",
+      invalidationReasonCodes: ["supporting_evidence_unavailable"],
+    });
+    await expect(
+      store.beginInvalidation(
+        applicationId,
+        current.id,
+        ["validity_expired"],
+        "2026-09-20T00:04:00.000Z",
+      ),
+    ).resolves.toEqual(pending);
+
+    const invalidated = await store.completeInvalidation(
+      applicationId,
+      current.id,
+      "2026-09-20T00:04:00.000Z",
+    );
+    expect(invalidated).toMatchObject({
+      status: "invalidated",
+      invalidationReasonCodes: ["supporting_evidence_unavailable"],
+      invalidatedAt: "2026-09-20T00:04:00.000Z",
+    });
+    await expect(
+      store.begin(
+        promotion({
+          id: randomUUID(),
+          requestId: randomUUID(),
+          memoryId: randomUUID(),
+        }),
+      ),
+    ).resolves.toMatchObject({ replayed: false });
   });
 
   function promotion(

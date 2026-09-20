@@ -735,11 +735,13 @@ export const learningPromotions = pgTable(
     ),
     check(
       "learning_promotions_status",
-      sql`${table.status} IN ('pending', 'promoted', 'rejected')`,
+      sql`${table.status} IN ('pending', 'promoted', 'rejected', 'invalidation_pending', 'invalidated')`,
     ),
     uniqueIndex("learning_promotions_active_experiment_unique")
       .on(table.applicationId, table.experimentId)
-      .where(sql`${table.status} IN ('pending', 'promoted')`),
+      .where(
+        sql`${table.status} IN ('pending', 'promoted', 'invalidation_pending')`,
+      ),
     index("learning_promotions_application_created_idx").on(
       table.applicationId,
       table.createdAt,
