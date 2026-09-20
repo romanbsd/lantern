@@ -65,6 +65,7 @@ export function OperatorLearning({
   return (
     <main className="space-y-8">
       <OutcomesSection learning={learning} />
+      <ExperimentDecisionsSection learning={learning} />
       <MemoryQualitySection learning={learning} />
       <OpportunityPlanningControls learning={learning} />
       <ProductFeedbackSection
@@ -73,6 +74,60 @@ export function OperatorLearning({
         activeFeedback={activeFeedback}
       />
     </main>
+  );
+}
+
+function ExperimentDecisionsSection({
+  learning,
+}: {
+  learning: ApplicationLearning;
+}) {
+  return (
+    <section
+      className="space-y-4"
+      aria-labelledby="experiment-decisions-heading"
+    >
+      <h2
+        id="experiment-decisions-heading"
+        className="text-xl font-semibold tracking-tight"
+      >
+        Experiment decisions
+      </h2>
+      <p className="text-sm text-lantern-ink/65">
+        Deterministic policy results over admitted measurement evidence. A
+        ledger decision does not by itself change experiment lifecycle state.
+      </p>
+      {learning.experimentDecisions.length === 0 ? (
+        <EmptyState>No experiment decisions recorded.</EmptyState>
+      ) : (
+        <div className="grid gap-3 lg:grid-cols-2">
+          {learning.experimentDecisions.map((decision) => (
+            <Card key={decision.id}>
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="font-semibold capitalize">{decision.action}</h3>
+                <StatusPill
+                  label={decision.verdict}
+                  tone={decision.verdict === "accepted" ? "success" : "error"}
+                />
+              </div>
+              <p className="mt-3 text-sm text-lantern-ink/70">
+                Measurement: {decision.measurementDecision.replaceAll("_", " ")}
+              </p>
+              <p className="mt-1 text-xs text-lantern-ink/55">
+                {new Date(decision.createdAt).toLocaleString()}
+              </p>
+              {decision.reasonCodes.length > 0 ? (
+                <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-lantern-ink/70">
+                  {decision.reasonCodes.map((reason) => (
+                    <li key={reason}>{reason.replaceAll("_", " ")}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </Card>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -11,6 +11,7 @@ import {
   type StoreListingSnapshot,
   type ProductFeedback,
   type MemoryRecallQualitySummary,
+  type ExperimentDecisionRecord,
   type ReleaseArtifact,
   type ReleaseCampaignReadiness,
   appMarketCollectionCapability,
@@ -33,6 +34,7 @@ import { PostgresCampaignStore } from "./campaign-store.js";
 import { PostgresStoreListingStore } from "./store-listing-store.js";
 import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
 import { PostgresMemoryRecallQualityStore } from "./memory-recall-quality-store.js";
+import { PostgresExperimentDecisionStore } from "./experiment-decision-store.js";
 import { PostgresReleaseArtifactStore } from "./release-artifact-store.js";
 import { PostgresExternalActionStore } from "./external-action-store.js";
 import {
@@ -257,6 +259,7 @@ export type ApplicationLearning = {
   };
   productFeedback: readonly ProductFeedback[];
   memoryQuality: MemoryRecallQualitySummary;
+  experimentDecisions: readonly ExperimentDecisionRecord[];
   blockingReviews?: readonly {
     id: string;
     assetTitle: string;
@@ -866,6 +869,7 @@ export class PostgresDashboardStore {
       lifecycleRows,
       blockingRows,
       memoryQuality,
+      experimentDecisions,
     ] = await Promise.all([
       new PostgresOpportunityPlanningStore(this.sql).snapshot(applicationId),
       new PostgresProductFeedbackStore(this.sql).list(applicationId),
@@ -917,6 +921,11 @@ export class PostgresDashboardStore {
            LIMIT 20
         `,
       new PostgresMemoryRecallQualityStore(this.sql).summary(applicationId),
+      new PostgresExperimentDecisionStore(this.sql).list(
+        applicationId,
+        undefined,
+        20,
+      ),
     ]);
 
     const lifecycle = lifecycleRows[0];
@@ -941,6 +950,7 @@ export class PostgresDashboardStore {
       },
       productFeedback,
       memoryQuality,
+      experimentDecisions,
     };
     if (blockingRows.length > 0) {
       learning.blockingReviews = blockingRows.map((row) => ({

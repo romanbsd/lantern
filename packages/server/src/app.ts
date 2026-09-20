@@ -28,6 +28,7 @@ import {
   PostgresAssetApprovalStore,
   PostgresAssetReviewStore,
   PostgresExternalActionStore,
+  PostgresExperimentDecisionStore,
   PostgresLifecycleStore,
   PostgresLifecycleDeliveryStore,
   PostgresLifecycleMeasurementStore,
@@ -60,6 +61,7 @@ import {
   type ApplicationStore,
   type AssetApprovalStore,
   type AssetReviewStore,
+  type ExperimentDecisionStore,
   type LifecycleStore,
   type LifecycleDeliveryStore,
   type LifecycleMeasurementStore,
@@ -122,6 +124,11 @@ import { createLifecycleRouter } from "./routes/lifecycle.js";
 import { createLifecycleEngagementRouter } from "./routes/lifecycle-engagement.js";
 import { createLifecycleDeliveryRouter } from "./routes/lifecycle-delivery.js";
 import { createLifecycleMeasurementRouter } from "./routes/lifecycle-measurement.js";
+import { createExperimentDecisionsRouter } from "./routes/experiment-decisions.js";
+import {
+  ExperimentDecisionService,
+  experimentDecisionMaxAgeHoursFromEnv,
+} from "./experiment-decision-service.js";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
 import { createChatwootWebhookRouter } from "./routes/chatwoot-webhooks.js";
 import { createSupportInvestigationRouter } from "./routes/support-investigation.js";
@@ -184,6 +191,8 @@ export function createApp(options: {
   lifecycleStore?: LifecycleStore;
   lifecycleDeliveryStore?: LifecycleDeliveryStore;
   lifecycleMeasurementStore?: LifecycleMeasurementStore;
+  experimentDecisionStore?: ExperimentDecisionStore;
+  experimentDecisionMaxAgeHours?: number;
   opportunityPlanningStore?: OpportunityPlanningStore;
   campaignStore?: CampaignStore;
   integrationConnectionStore?: IntegrationConnectionStore;
@@ -261,6 +270,9 @@ export function createApp(options: {
   const lifecycleMeasurementStore =
     options.lifecycleMeasurementStore ??
     new PostgresLifecycleMeasurementStore(options.database.sql);
+  const experimentDecisionStore =
+    options.experimentDecisionStore ??
+    new PostgresExperimentDecisionStore(options.database.sql);
   const opportunityPlanningStore =
     options.opportunityPlanningStore ??
     new PostgresOpportunityPlanningStore(options.database.sql);
@@ -415,6 +427,15 @@ export function createApp(options: {
     learningPromotionStore,
     learningMemory,
     recordAudit,
+  );
+  const experimentDecisions = new ExperimentDecisionService(
+    experimentDecisionStore,
+    lifecycleMeasurementStore,
+    logger.child({ component: "experiment-decisions" }),
+    options.experimentDecisionMaxAgeHours ??
+      experimentDecisionMaxAgeHoursFromEnv(
+        process.env.LANTERN_EXPERIMENT_DECISION_MAX_AGE_HOURS,
+      ),
   );
   const commands = new OperatorCommandService(
     applicationStore,
@@ -629,6 +650,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/lifecycle",
     createLifecycleMeasurementRouter(commands),
+  );
+  app.use(
+    "/api/applications/:applicationId/lifecycle",
+    createExperimentDecisionsRouter(experimentDecisions),
   );
   app.use(
     "/api/applications/:applicationId/opportunity-planning",

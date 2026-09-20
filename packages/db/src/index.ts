@@ -11,6 +11,7 @@ export * from "./customer-voice-store.js";
 export * from "./dashboard-store.js";
 export * from "./database-roles.js";
 export * from "./evidence-store.js";
+export * from "./experiment-decision-store.js";
 export * from "./eve-fleet-store.js";
 export * from "./eve-run-binding-store.js";
 export * from "./external-action-store.js";

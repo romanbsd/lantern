@@ -1540,6 +1540,10 @@ products provide.
 
 ### M10-S01 — Experiment provider adapters and decision ledger
 
+Status: **decision-ledger foundation implemented; provider adapters and accepted
+decision materialization remain**. See
+[M10-S01a experiment decision ledger](experiment-decision-ledger-plan.md).
+
 Build: GrowthBook adapter for flags, allocation, and frequentist/Bayesian
 results (official MCP allowed behind method grants); PostHog adapter for
 funnels, retention, session evidence, and product events used as observation
