@@ -4,7 +4,11 @@ import {
   LifecycleMeasurementAllowedUseSchema,
   LifecycleMeasurementIssueSchema,
 } from "./lifecycle-measurement.js";
-import { ExperimentIdSchema, ApplicationIdSchema } from "./identifiers.js";
+import {
+  EvidenceIdSchema,
+  ExperimentIdSchema,
+  ApplicationIdSchema,
+} from "./identifiers.js";
 import { IsoDateTimeSchema } from "./common.js";
 import { ExperimentStatusSchema } from "./experiments.js";
 
@@ -64,7 +68,7 @@ export type ExperimentDecisionReasonCode = z.infer<
 export const ExperimentDecisionRequestSchema = z
   .object({
     requestId: z.uuid(),
-    measurementEvidenceId: z.uuid(),
+    measurementEvidenceId: EvidenceIdSchema,
     action: ExperimentDecisionActionSchema,
     rationale: z.string().trim().min(1).max(2_000),
   })
@@ -104,7 +108,7 @@ export const ExperimentDecisionRecordSchema = z
     experimentId: ExperimentIdSchema,
     bindingId: z.uuid(),
     measurementSnapshotId: z.uuid(),
-    measurementEvidenceId: z.uuid(),
+    measurementEvidenceId: EvidenceIdSchema,
     requestId: z.uuid(),
     requestSha256: z.string().regex(/^[a-f0-9]{64}$/),
     action: ExperimentDecisionActionSchema,
@@ -139,4 +143,71 @@ export const ExperimentDecisionRecordSchema = z
   });
 export type ExperimentDecisionRecord = z.infer<
   typeof ExperimentDecisionRecordSchema
+>;
+
+export const ExperimentDecisionMaterializationRequestSchema = z
+  .object({})
+  .strict();
+export type ExperimentDecisionMaterializationRequest = z.infer<
+  typeof ExperimentDecisionMaterializationRequestSchema
+>;
+
+export const ExperimentDecisionEffectKindSchema = z.enum([
+  "transitioned",
+  "no_change",
+]);
+export type ExperimentDecisionEffectKind = z.infer<
+  typeof ExperimentDecisionEffectKindSchema
+>;
+
+export const ExperimentDecisionMaterializationSchema = z
+  .object({
+    id: z.uuid(),
+    applicationId: ApplicationIdSchema,
+    experimentId: ExperimentIdSchema,
+    decisionId: z.uuid(),
+    requestId: z.uuid(),
+    requestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    lifecycleRequestId: z.uuid(),
+    effectKind: ExperimentDecisionEffectKindSchema,
+    fromStatus: ExperimentStatusSchema,
+    toStatus: ExperimentStatusSchema,
+    createdBy: z.string().trim().min(1).max(200),
+    createdAt: IsoDateTimeSchema,
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (
+      value.requestId !== value.decisionId ||
+      value.lifecycleRequestId !== value.decisionId
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["requestId"],
+        message: "Decision id is the canonical materialization request id",
+      });
+    }
+    if (
+      value.effectKind === "no_change" &&
+      value.fromStatus !== value.toStatus
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["toStatus"],
+        message: "A no-change materialization must retain lifecycle status",
+      });
+    }
+    if (
+      value.effectKind === "transitioned" &&
+      value.fromStatus === value.toStatus
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["toStatus"],
+        message: "A transitioned materialization must change lifecycle status",
+      });
+    }
+  });
+export type ExperimentDecisionMaterialization = z.infer<
+  typeof ExperimentDecisionMaterializationSchema
 >;

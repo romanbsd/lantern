@@ -1,8 +1,10 @@
 import {
+  ExperimentDecisionMaterializationSchema,
   ExperimentDecisionRecordSchema,
   ExperimentMeasurementBindingSchema,
   ExperimentSchema,
   type Experiment,
+  type ExperimentDecisionMaterialization,
   type ExperimentDecisionRecord,
   type ExperimentMeasurementBinding,
 } from "@lantern/contracts";
@@ -40,6 +42,7 @@ type BindingRow = {
 };
 
 type DecisionRow = { specification: unknown };
+type MaterializationRow = { specification: unknown };
 
 export interface ExperimentDecisionContext {
   experiment: Experiment;
@@ -59,6 +62,21 @@ export interface ExperimentDecisionStore {
     decision: ExperimentDecisionRecord;
     replayed: boolean;
   }>;
+  getDecision(
+    applicationId: string,
+    decisionId: string,
+  ): Promise<ExperimentDecisionRecord | null>;
+  recordMaterialization(
+    materialization: ExperimentDecisionMaterialization,
+  ): Promise<{
+    materialization: ExperimentDecisionMaterialization;
+    replayed: boolean;
+  }>;
+  listMaterializations(
+    applicationId: string,
+    experimentId?: string,
+    limit?: number,
+  ): Promise<readonly ExperimentDecisionMaterialization[]>;
   list(
     applicationId: string,
     experimentId?: string,
@@ -282,6 +300,117 @@ export class PostgresExperimentDecisionStore implements ExperimentDecisionStore 
         `;
     return rows.map(mapDecision);
   }
+
+  async getDecision(applicationId: string, decisionId: string) {
+    const rows = await this.sql<DecisionRow[]>`
+      SELECT specification
+        FROM experiment_decisions
+       WHERE application_id = ${applicationId}
+         AND id = ${decisionId}
+    `;
+    return rows[0] ? mapDecision(rows[0]) : null;
+  }
+
+  async recordMaterialization(
+    materialization: ExperimentDecisionMaterialization,
+  ) {
+    return this.sql.begin(async (transaction) => {
+      await transaction`
+        SELECT pg_advisory_xact_lock(
+          hashtextextended(${`${materialization.applicationId}:experiment-materialization-request:${materialization.requestId}`}, 0)
+        )
+      `;
+      await transaction`
+        SELECT pg_advisory_xact_lock(
+          hashtextextended(${`${materialization.applicationId}:experiment-materialization:${materialization.decisionId}`}, 0)
+        )
+      `;
+
+      const byRequest = await materializationByRequest(
+        transaction,
+        materialization.applicationId,
+        materialization.requestId,
+      );
+      if (byRequest) {
+        if (byRequest.requestSha256 !== materialization.requestSha256)
+          throw new ExperimentDecisionRequestConflictError(
+            "Materialization request id already attached to different content",
+          );
+        return { materialization: byRequest, replayed: true };
+      }
+
+      const existing = await materializationByDecision(
+        transaction,
+        materialization.applicationId,
+        materialization.decisionId,
+      );
+      if (existing) return { materialization: existing, replayed: true };
+
+      const decisions = await transaction<DecisionRow[]>`
+        SELECT specification
+          FROM experiment_decisions
+         WHERE application_id = ${materialization.applicationId}
+           AND id = ${materialization.decisionId}
+         FOR UPDATE
+      `;
+      const decision = decisions[0] ? mapDecision(decisions[0]) : null;
+      if (!decision)
+        throw new ExperimentDecisionNotFoundError("Decision was not found");
+      if (
+        decision.experimentId !== materialization.experimentId ||
+        decision.verdict !== "accepted"
+      )
+        throw new ExperimentDecisionInvariantError(
+          "Only an accepted decision for this experiment can be materialized",
+        );
+
+      const rows = await transaction<MaterializationRow[]>`
+        INSERT INTO experiment_decision_materializations
+          (application_id, id, experiment_id, decision_id, request_id,
+           request_sha256, lifecycle_request_id, effect_kind, from_status,
+           to_status, specification, created_at)
+        VALUES
+          (${materialization.applicationId}, ${materialization.id},
+           ${materialization.experimentId}, ${materialization.decisionId},
+           ${materialization.requestId}, ${materialization.requestSha256},
+           ${materialization.lifecycleRequestId}, ${materialization.effectKind},
+           ${materialization.fromStatus}, ${materialization.toStatus},
+           ${transaction.json(materialization)}, ${materialization.createdAt})
+        RETURNING specification
+      `;
+      const inserted = rows[0];
+      if (!inserted)
+        throw new ExperimentDecisionInvariantError(
+          "Experiment decision materialization insert returned no row",
+        );
+      return { materialization: mapMaterialization(inserted), replayed: false };
+    });
+  }
+
+  async listMaterializations(
+    applicationId: string,
+    experimentId?: string,
+    limit = 100,
+  ) {
+    const boundedLimit = Math.max(1, Math.min(limit, 200));
+    const rows = experimentId
+      ? await this.sql<MaterializationRow[]>`
+          SELECT specification
+            FROM experiment_decision_materializations
+           WHERE application_id = ${applicationId}
+             AND experiment_id = ${experimentId}
+           ORDER BY created_at DESC, id DESC
+           LIMIT ${boundedLimit}
+        `
+      : await this.sql<MaterializationRow[]>`
+          SELECT specification
+            FROM experiment_decision_materializations
+           WHERE application_id = ${applicationId}
+           ORDER BY created_at DESC, id DESC
+           LIMIT ${boundedLimit}
+        `;
+    return rows.map(mapMaterialization);
+  }
 }
 
 async function experimentById(
@@ -344,6 +473,34 @@ async function decisionByRequest(
   return rows[0] ? mapDecision(rows[0]) : null;
 }
 
+async function materializationByRequest(
+  sql: TransactionSql,
+  applicationId: string,
+  requestId: string,
+) {
+  const rows = await sql<MaterializationRow[]>`
+    SELECT specification
+      FROM experiment_decision_materializations
+     WHERE application_id = ${applicationId} AND request_id = ${requestId}
+     FOR UPDATE
+  `;
+  return rows[0] ? mapMaterialization(rows[0]) : null;
+}
+
+async function materializationByDecision(
+  sql: TransactionSql,
+  applicationId: string,
+  decisionId: string,
+) {
+  const rows = await sql<MaterializationRow[]>`
+    SELECT specification
+      FROM experiment_decision_materializations
+     WHERE application_id = ${applicationId} AND decision_id = ${decisionId}
+     FOR UPDATE
+  `;
+  return rows[0] ? mapMaterialization(rows[0]) : null;
+}
+
 function mapBinding(row: BindingRow): ExperimentMeasurementBinding {
   return ExperimentMeasurementBindingSchema.parse({
     id: row.id,
@@ -359,4 +516,10 @@ function mapBinding(row: BindingRow): ExperimentMeasurementBinding {
 
 function mapDecision(row: DecisionRow): ExperimentDecisionRecord {
   return ExperimentDecisionRecordSchema.parse(row.specification);
+}
+
+function mapMaterialization(
+  row: MaterializationRow,
+): ExperimentDecisionMaterialization {
+  return ExperimentDecisionMaterializationSchema.parse(row.specification);
 }

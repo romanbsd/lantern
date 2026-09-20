@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   Experiment,
+  ExperimentDecisionMaterialization,
   ExperimentDecisionRecord,
   ExperimentMeasurementBinding,
 } from "@lantern/contracts";
@@ -11,7 +12,7 @@ import {
   type LifecycleMeasurementRecord,
 } from "@lantern/db";
 import { createLogger } from "@lantern/observability";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ExperimentDecisionService,
   experimentDecisionMaxAgeHoursFromEnv,
@@ -87,12 +88,19 @@ function measurement(
       treatmentExposed: 100,
       holdoutExposed: 100,
     },
+    snapshot: {
+      result: {
+        effect: { absoluteEffect: 0.12 },
+        significance: { confidenceLevel: 0.95 },
+      },
+    },
   } as LifecycleMeasurementRecord;
 }
 
 class MemoryDecisionStore implements ExperimentDecisionStore {
   readonly bindings: ExperimentMeasurementBinding[] = [];
   readonly decisions: ExperimentDecisionRecord[] = [];
+  readonly materializations: ExperimentDecisionMaterialization[] = [];
   contextValue: ExperimentDecisionContext | null = {
     experiment: experiment(),
     binding: binding(),
@@ -116,20 +124,55 @@ class MemoryDecisionStore implements ExperimentDecisionStore {
         value.experimentId === experimentKey,
     );
   }
+  async getDecision(application: string, decisionKey: string) {
+    return (
+      this.decisions.find(
+        (value) =>
+          value.applicationId === application && value.id === decisionKey,
+      ) ?? null
+    );
+  }
+  async recordMaterialization(value: ExperimentDecisionMaterialization) {
+    const existing = this.materializations.find(
+      (materialization) => materialization.decisionId === value.decisionId,
+    );
+    if (existing) return { materialization: existing, replayed: true };
+    this.materializations.push(value);
+    return { materialization: value, replayed: false };
+  }
+  async listMaterializations(application: string, experimentKey: string) {
+    return this.materializations.filter(
+      (value) =>
+        value.applicationId === application &&
+        value.experimentId === experimentKey,
+    );
+  }
 }
 
 function harness(record: LifecycleMeasurementRecord | null = measurement()) {
   const store = new MemoryDecisionStore();
+  const transitionExperiment = vi.fn(
+    async (
+      _application: string,
+      _experiment: string,
+      transition: { toStatus: Experiment["status"] },
+    ) => ({
+      ...experiment(),
+      status: transition.toStatus,
+      updatedAt: now().toISOString(),
+    }),
+  );
   const service = new ExperimentDecisionService(
     store,
     {
       findAdmittedSnapshotByEvidence: async () => record,
     },
+    { transitionExperiment },
     createLogger({ service: "experiment-decision-test", level: "silent" }),
     24,
     now,
   );
-  return { store, service };
+  return { store, service, transitionExperiment };
 }
 
 describe("ExperimentDecisionService", () => {
@@ -229,5 +272,175 @@ describe("ExperimentDecisionService", () => {
       ),
     ).rejects.toBeInstanceOf(ExperimentDecisionInvariantError);
     expect(store.decisions).toHaveLength(0);
+  });
+
+  it("materializes an accepted scale decision as a won outcome with evidence causation", async () => {
+    const { service, store, transitionExperiment } = harness();
+    const decision = await service.decide(
+      applicationId,
+      experimentId,
+      {
+        requestId: randomUUID(),
+        measurementEvidenceId: evidenceId,
+        action: "scale",
+        rationale: "Activation improved with the precommitted confidence.",
+      },
+      "operator-1",
+    );
+    const result = await service.materialize(
+      applicationId,
+      experimentId,
+      decision.decision.id,
+      {},
+      "operator-1",
+    );
+
+    expect(transitionExperiment).toHaveBeenCalledWith(
+      applicationId,
+      experimentId,
+      expect.objectContaining({
+        toStatus: "won",
+        result: 0.12,
+        confidence: 0.95,
+        decision: "scale",
+        evidenceIds: [evidenceId],
+      }),
+      expect.objectContaining({ requestId: decision.decision.id }),
+    );
+    expect(result.materialization).toMatchObject({
+      decisionId: decision.decision.id,
+      effectKind: "transitioned",
+      fromStatus: "running",
+      toStatus: "won",
+      lifecycleRequestId: decision.decision.id,
+    });
+    expect(store.materializations).toHaveLength(1);
+  });
+
+  it("materializes safe stop as retired without claiming a lost outcome", async () => {
+    const { service, transitionExperiment } = harness(measurement("continue"));
+    const decision = await service.decide(
+      applicationId,
+      experimentId,
+      {
+        requestId: randomUUID(),
+        measurementEvidenceId: evidenceId,
+        action: "stop",
+        rationale: "Operator chose the safe stop.",
+      },
+      "operator-1",
+    );
+    await service.materialize(
+      applicationId,
+      experimentId,
+      decision.decision.id,
+      {},
+      "operator-1",
+    );
+    expect(transitionExperiment).toHaveBeenCalledWith(
+      applicationId,
+      experimentId,
+      { toStatus: "retired" },
+      expect.objectContaining({ requestId: decision.decision.id }),
+    );
+  });
+
+  it("records continue on a running experiment as an explicit no-change effect", async () => {
+    const { service, transitionExperiment } = harness(measurement("continue"));
+    const decision = await service.decide(
+      applicationId,
+      experimentId,
+      {
+        requestId: randomUUID(),
+        measurementEvidenceId: evidenceId,
+        action: "continue",
+        rationale: "Continue collecting the precommitted sample.",
+      },
+      "operator-1",
+    );
+    const result = await service.materialize(
+      applicationId,
+      experimentId,
+      decision.decision.id,
+      {},
+      "operator-1",
+    );
+    expect(transitionExperiment).not.toHaveBeenCalled();
+    expect(result.materialization).toMatchObject({
+      effectKind: "no_change",
+      fromStatus: "running",
+      toStatus: "running",
+    });
+  });
+
+  it("never materializes a refused decision", async () => {
+    const { service, transitionExperiment } = harness(
+      measurement("candidate_win", "2026-09-18T10:00:00.000Z"),
+    );
+    const decision = await service.decide(
+      applicationId,
+      experimentId,
+      {
+        requestId: randomUUID(),
+        measurementEvidenceId: evidenceId,
+        action: "scale",
+        rationale: "Attempt to use stale evidence.",
+      },
+      "operator-1",
+    );
+    await expect(
+      service.materialize(
+        applicationId,
+        experimentId,
+        decision.decision.id,
+        {},
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ExperimentDecisionInvariantError);
+    expect(transitionExperiment).not.toHaveBeenCalled();
+  });
+
+  it("resumes an insufficient-data experiment and reconciles a repeated materialization", async () => {
+    const { service, store, transitionExperiment } = harness(
+      measurement("continue"),
+    );
+    store.contextValue = {
+      experiment: experiment("insufficient_data"),
+      binding: binding(),
+    };
+    const decision = await service.decide(
+      applicationId,
+      experimentId,
+      {
+        requestId: randomUUID(),
+        measurementEvidenceId: evidenceId,
+        action: "continue",
+        rationale: "The provider now has an admissible continuation readout.",
+      },
+      "operator-1",
+    );
+    const request = {};
+    const first = await service.materialize(
+      applicationId,
+      experimentId,
+      decision.decision.id,
+      request,
+      "operator-1",
+    );
+    const replay = await service.materialize(
+      applicationId,
+      experimentId,
+      decision.decision.id,
+      request,
+      "operator-1",
+    );
+    expect(first.materialization).toMatchObject({
+      fromStatus: "insufficient_data",
+      toStatus: "running",
+      effectKind: "transitioned",
+    });
+    expect(replay).toMatchObject({ replayed: true });
+    expect(store.materializations).toHaveLength(1);
+    expect(transitionExperiment).toHaveBeenCalledTimes(2);
   });
 });

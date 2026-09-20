@@ -12,6 +12,7 @@ import {
   type ProductFeedback,
   type MemoryRecallQualitySummary,
   type ExperimentDecisionRecord,
+  type ExperimentDecisionMaterialization,
   type ReleaseArtifact,
   type ReleaseCampaignReadiness,
   appMarketCollectionCapability,
@@ -260,6 +261,7 @@ export type ApplicationLearning = {
   productFeedback: readonly ProductFeedback[];
   memoryQuality: MemoryRecallQualitySummary;
   experimentDecisions: readonly ExperimentDecisionRecord[];
+  experimentDecisionMaterializations: readonly ExperimentDecisionMaterialization[];
   blockingReviews?: readonly {
     id: string;
     assetTitle: string;
@@ -870,6 +872,7 @@ export class PostgresDashboardStore {
       blockingRows,
       memoryQuality,
       experimentDecisions,
+      experimentDecisionMaterializations,
     ] = await Promise.all([
       new PostgresOpportunityPlanningStore(this.sql).snapshot(applicationId),
       new PostgresProductFeedbackStore(this.sql).list(applicationId),
@@ -926,6 +929,11 @@ export class PostgresDashboardStore {
         undefined,
         20,
       ),
+      new PostgresExperimentDecisionStore(this.sql).listMaterializations(
+        applicationId,
+        undefined,
+        20,
+      ),
     ]);
 
     const lifecycle = lifecycleRows[0];
@@ -951,6 +959,7 @@ export class PostgresDashboardStore {
       productFeedback,
       memoryQuality,
       experimentDecisions,
+      experimentDecisionMaterializations,
     };
     if (blockingRows.length > 0) {
       learning.blockingReviews = blockingRows.map((row) => ({

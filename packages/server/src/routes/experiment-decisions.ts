@@ -1,5 +1,6 @@
 import {
   ApplicationIdSchema,
+  ExperimentDecisionMaterializationRequestSchema,
   ExperimentDecisionRequestSchema,
   ExperimentIdSchema,
   ExperimentMeasurementBindingRequestSchema,
@@ -68,6 +69,51 @@ export function createExperimentDecisionsRouter(
       const { limit } = ListQuerySchema.parse(request.query);
       response.json({
         decisions: await service.list(applicationId, experimentId, limit),
+      });
+    },
+  );
+
+  router.post<{
+    applicationId: string;
+    experimentId: string;
+    decisionId: string;
+  }>(
+    "/experiments/:experimentId/decisions/:decisionId/materializations",
+    async (request, response) => {
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      );
+      const experimentId = ExperimentIdSchema.parse(
+        request.params.experimentId,
+      );
+      const decisionId = z.uuid().parse(request.params.decisionId);
+      const result = await service.materialize(
+        applicationId,
+        experimentId,
+        decisionId,
+        ExperimentDecisionMaterializationRequestSchema.parse(request.body),
+        operatorFrom(response).id,
+      );
+      response.status(result.replayed ? 200 : 201).json(result);
+    },
+  );
+
+  router.get<{ applicationId: string; experimentId: string }>(
+    "/experiments/:experimentId/decision-materializations",
+    async (request, response) => {
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      );
+      const experimentId = ExperimentIdSchema.parse(
+        request.params.experimentId,
+      );
+      const { limit } = ListQuerySchema.parse(request.query);
+      response.json({
+        materializations: await service.listMaterializations(
+          applicationId,
+          experimentId,
+          limit,
+        ),
       });
     },
   );

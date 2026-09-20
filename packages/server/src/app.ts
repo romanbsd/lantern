@@ -431,6 +431,7 @@ export function createApp(options: {
   const experimentDecisions = new ExperimentDecisionService(
     experimentDecisionStore,
     lifecycleMeasurementStore,
+    lifecycleStore,
     logger.child({ component: "experiment-decisions" }),
     options.experimentDecisionMaxAgeHours ??
       experimentDecisionMaxAgeHoursFromEnv(
