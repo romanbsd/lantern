@@ -1575,6 +1575,10 @@ source evidence.
 
 ### M10-S03 — Learning promotion and memory quality
 
+Status: **promotion foundation implemented and PostgreSQL-tested; scheduled
+invalidation and retrieval-quality measurement remain**. See
+[learning promotion and memory quality](learning-promotion-memory-quality-plan.md).
+
 Build: structured learnings with evidence, confidence, applicability, expiry,
 and supersession; evaluate relevance, contradiction, staleness, and leakage;
 explicit promotion to company memory; scheduled invalidation and Mnemon

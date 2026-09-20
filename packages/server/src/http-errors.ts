@@ -76,6 +76,9 @@ import {
   LifecycleMeasurementSnapshotConflictError,
   AttributionConfidenceRequestConflictError,
   AttributionConfidenceSupersessionError,
+  LearningPromotionActiveConflictError,
+  LearningPromotionNotFoundError,
+  LearningPromotionRequestConflictError,
 } from "@lantern/db";
 import { SupportProviderError } from "@lantern/adapters";
 import { ZodError } from "zod";
@@ -97,6 +100,10 @@ import {
   AttributionEvidenceInvalidError,
   AttributionSubjectNotFoundError,
 } from "./attribution-confidence-service.js";
+import {
+  LearningPromotionCandidateNotFoundError,
+  LearningPromotionSupersessionError,
+} from "./learning-promotion-service.js";
 
 export type HttpErrorClassification = {
   status: 400 | 404 | 409 | 413 | 429 | 502 | 503;
@@ -186,7 +193,9 @@ export function classifyHttpError(
     error instanceof LifecycleMeasurementPlanNotFoundError ||
     error instanceof LifecycleMeasurementJourneyNotFoundError ||
     error instanceof SocialExportNotFoundError ||
-    error instanceof AttributionSubjectNotFoundError
+    error instanceof AttributionSubjectNotFoundError ||
+    error instanceof LearningPromotionNotFoundError ||
+    error instanceof LearningPromotionCandidateNotFoundError
   ) {
     return knownError(
       error,
@@ -247,7 +256,10 @@ export function classifyHttpError(
     error instanceof LifecycleMeasurementRequestConflictError ||
     error instanceof AttributionConfidenceRequestConflictError ||
     error instanceof AttributionConfidenceSupersessionError ||
-    error instanceof AttributionEvidenceInvalidError
+    error instanceof AttributionEvidenceInvalidError ||
+    error instanceof LearningPromotionActiveConflictError ||
+    error instanceof LearningPromotionRequestConflictError ||
+    error instanceof LearningPromotionSupersessionError
   ) {
     return knownError(
       error,

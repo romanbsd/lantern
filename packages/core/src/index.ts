@@ -9,6 +9,7 @@ export * from "./experiment-lifecycle.js";
 export * from "./lifecycle-engagement.js";
 export * from "./lifecycle-delivery.js";
 export * from "./lifecycle-measurement.js";
+export * from "./learning-promotion.js";
 export * from "./opportunity-ranking.js";
 export * from "./product-feedback.js";
 export * from "./release-readiness.js";
