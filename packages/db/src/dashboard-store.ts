@@ -10,6 +10,7 @@ import {
   type StoreListingProposal,
   type StoreListingSnapshot,
   type ProductFeedback,
+  type MemoryRecallQualitySummary,
   type ReleaseArtifact,
   type ReleaseCampaignReadiness,
   appMarketCollectionCapability,
@@ -31,6 +32,7 @@ import { PostgresOpportunityPlanningStore } from "./opportunity-planning-store.j
 import { PostgresCampaignStore } from "./campaign-store.js";
 import { PostgresStoreListingStore } from "./store-listing-store.js";
 import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
+import { PostgresMemoryRecallQualityStore } from "./memory-recall-quality-store.js";
 import { PostgresReleaseArtifactStore } from "./release-artifact-store.js";
 import { PostgresExternalActionStore } from "./external-action-store.js";
 import {
@@ -254,6 +256,7 @@ export type ApplicationLearning = {
     >["latestLearning"];
   };
   productFeedback: readonly ProductFeedback[];
+  memoryQuality: MemoryRecallQualitySummary;
   blockingReviews?: readonly {
     id: string;
     assetTitle: string;
@@ -857,20 +860,25 @@ export class PostgresDashboardStore {
     const identity = identityRows[0];
     if (!identity) return null;
 
-    const [planning, productFeedback, lifecycleRows, blockingRows] =
-      await Promise.all([
-        new PostgresOpportunityPlanningStore(this.sql).snapshot(applicationId),
-        new PostgresProductFeedbackStore(this.sql).list(applicationId),
-        this.sql<
-          Array<{
-            experiments_draft: number;
-            experiments_running: number;
-            experiments_concluded: number;
-            latest_learning_experiment_title: string | null;
-            latest_learning_experiment_status: string | null;
-            latest_learning_summary: string | null;
-          }>
-        >`
+    const [
+      planning,
+      productFeedback,
+      lifecycleRows,
+      blockingRows,
+      memoryQuality,
+    ] = await Promise.all([
+      new PostgresOpportunityPlanningStore(this.sql).snapshot(applicationId),
+      new PostgresProductFeedbackStore(this.sql).list(applicationId),
+      this.sql<
+        Array<{
+          experiments_draft: number;
+          experiments_running: number;
+          experiments_concluded: number;
+          latest_learning_experiment_title: string | null;
+          latest_learning_experiment_status: string | null;
+          latest_learning_summary: string | null;
+        }>
+      >`
           SELECT
             count(*) FILTER (WHERE experiment.status = 'draft')::int
               AS experiments_draft,
@@ -893,7 +901,7 @@ export class PostgresDashboardStore {
             FROM experiments experiment
            WHERE experiment.application_id = ${applicationId}
         `,
-        this.sql<Array<{ id: string; asset_title: string; verdict: "failed" }>>`
+      this.sql<Array<{ id: string; asset_title: string; verdict: "failed" }>>`
           SELECT review.id::text, asset.title AS asset_title, review.verdict
             FROM asset_reviews review
             JOIN assets asset
@@ -908,7 +916,8 @@ export class PostgresDashboardStore {
            ORDER BY review.created_at DESC, review.id DESC
            LIMIT 20
         `,
-      ]);
+      new PostgresMemoryRecallQualityStore(this.sql).summary(applicationId),
+    ]);
 
     const lifecycle = lifecycleRows[0];
     const learning: ApplicationLearning = {
@@ -931,6 +940,7 @@ export class PostgresDashboardStore {
           : null,
       },
       productFeedback,
+      memoryQuality,
     };
     if (blockingRows.length > 0) {
       learning.blockingReviews = blockingRows.map((row) => ({

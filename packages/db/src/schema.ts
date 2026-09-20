@@ -30,6 +30,8 @@ import type {
   DistributionPlan,
   JsonDiffEntry,
   LearningPromotion,
+  MemoryRecallAssessment,
+  MemoryContradictionAssessment,
   PayloadDraftContent,
   ProductFeedbackCategory,
   ProductFeedbackPriority,
@@ -743,6 +745,124 @@ export const learningPromotions = pgTable(
         sql`${table.status} IN ('pending', 'promoted', 'invalidation_pending')`,
       ),
     index("learning_promotions_application_created_idx").on(
+      table.applicationId,
+      table.createdAt,
+      table.id,
+    ),
+  ],
+);
+
+export const memoryRecallEvents = pgTable(
+  "memory_recall_events",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "restrict" }),
+    runId: uuid("run_id"),
+    requestId: uuid("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    querySha256: text("query_sha256").notNull(),
+    intent: text("intent"),
+    backend: text("backend").notNull(),
+    candidateCount: integer("candidate_count").notNull(),
+    returnedCount: integer("returned_count").notNull(),
+    staleCandidateCount: integer("stale_candidate_count").notNull(),
+    supersededCandidateCount: integer("superseded_candidate_count").notNull(),
+    policyFilteredCandidateCount: integer(
+      "policy_filtered_candidate_count",
+    ).notNull(),
+    returnedMemoryIds: uuid("returned_memory_ids").array().notNull(),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    unique("memory_recall_events_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    foreignKey({
+      name: "memory_recall_events_run_fk",
+      columns: [table.applicationId, table.runId],
+      foreignColumns: [agentRuns.applicationId, agentRuns.id],
+    }).onDelete("restrict"),
+    check(
+      "memory_recall_events_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "memory_recall_events_query_sha256",
+      sql`${table.querySha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "memory_recall_events_backend",
+      sql`${table.backend} IN ('postgres', 'mnemon', 'postgres_fallback')`,
+    ),
+    check(
+      "memory_recall_events_counts",
+      sql`${table.candidateCount} >= 0 AND ${table.returnedCount} >= 0 AND ${table.staleCandidateCount} >= 0 AND ${table.supersededCandidateCount} >= 0 AND ${table.policyFilteredCandidateCount} >= 0`,
+    ),
+    check(
+      "memory_recall_events_returned_lte_candidates",
+      sql`${table.returnedCount} <= ${table.candidateCount}`,
+    ),
+    check(
+      "memory_recall_events_rejected_lte_candidates",
+      sql`${table.staleCandidateCount} + ${table.supersededCandidateCount} + ${table.policyFilteredCandidateCount} <= ${table.candidateCount} - ${table.returnedCount}`,
+    ),
+    index("memory_recall_events_application_observed_idx").on(
+      table.applicationId,
+      table.observedAt,
+      table.id,
+    ),
+  ],
+);
+
+export const memoryRecallAssessments = pgTable(
+  "memory_recall_assessments",
+  {
+    applicationId: uuid("application_id").notNull(),
+    id: uuid("id").notNull(),
+    recallEventId: uuid("recall_event_id").notNull(),
+    requestId: uuid("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    irrelevantMemoryIds: uuid("irrelevant_memory_ids").array().notNull(),
+    contradictions: jsonb("contradictions")
+      .$type<MemoryContradictionAssessment[]>()
+      .notNull(),
+    evaluatorId: text("evaluator_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    specification: jsonb("specification")
+      .$type<MemoryRecallAssessment>()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    foreignKey({
+      name: "memory_recall_assessments_event_fk",
+      columns: [table.applicationId, table.recallEventId],
+      foreignColumns: [memoryRecallEvents.applicationId, memoryRecallEvents.id],
+    }).onDelete("cascade"),
+    unique("memory_recall_assessments_event_unique").on(
+      table.applicationId,
+      table.recallEventId,
+    ),
+    unique("memory_recall_assessments_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    check(
+      "memory_recall_assessments_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "memory_recall_assessments_evaluator",
+      sql`length(trim(${table.evaluatorId})) BETWEEN 1 AND 200`,
+    ),
+    index("memory_recall_assessments_application_created_idx").on(
       table.applicationId,
       table.createdAt,
       table.id,

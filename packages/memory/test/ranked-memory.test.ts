@@ -39,18 +39,27 @@ describe("RankedCompanyMemory", () => {
       derived as never,
       createLogger({ service: "test", level: "silent" }),
     );
-    await expect(memory.recall(queryWithIntent)).resolves.toEqual([
-      {
-        id: "authorized",
-        content: "fact",
-        recall: {
-          score: 0.91,
-          intent: "WHY",
-          matchedVia: "hybrid",
-          signals: hits[0]?.signals,
+    await expect(
+      memory.recallWithDiagnostics(queryWithIntent),
+    ).resolves.toEqual({
+      memories: [
+        {
+          id: "authorized",
+          content: "fact",
+          recall: {
+            score: 0.91,
+            intent: "WHY",
+            matchedVia: "hybrid",
+            signals: hits[0]?.signals,
+          },
         },
+      ],
+      diagnostics: {
+        backend: "mnemon",
+        candidateIds: ["authorized", "stale"],
+        returnedIds: ["authorized"],
       },
-    ]);
+    });
     expect(derived.recall).toHaveBeenCalledWith({
       ...queryWithIntent,
       text: queryWithIntent.text,

@@ -7,6 +7,7 @@ import type {
 } from "@lantern/mnemon";
 
 export type MemoryRecallIntent = RecallIntent;
+export type MemoryRecallBackend = "postgres" | "mnemon" | "postgres_fallback";
 
 export type MemoryRecallQuery = {
   companyId: string;
@@ -41,6 +42,17 @@ export type RecalledMemory = MemoryRecord & {
     matchedVia: RecallHit["matchedVia"];
     signals: RecallSignals;
   };
+};
+
+export type MemoryRecallDiagnostics = {
+  backend: MemoryRecallBackend;
+  candidateIds: readonly string[];
+  returnedIds: readonly string[];
+};
+
+export type MeasuredMemoryRecall = {
+  memories: readonly RecalledMemory[];
+  diagnostics: MemoryRecallDiagnostics;
 };
 
 export type MemoryLinkRequest = {

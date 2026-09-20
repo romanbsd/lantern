@@ -61,6 +61,7 @@ export default defineConfig({
               "packages/db/src/lifecycle-delivery-store.ts",
               "packages/db/src/lifecycle-measurement-store.ts",
               "packages/db/src/lifecycle-measurement-ingest.ts",
+              "packages/db/src/memory-recall-quality-store.ts",
               "packages/publishing/src/creative-variant-store.ts",
               "packages/memory/src/postgres-memory.ts",
               "packages/agent-runtime/src/pg-boss-transport.ts",

@@ -6,6 +6,7 @@ export const RecallBodySchema = z
     intent: z.enum(["WHY", "WHEN", "ENTITY", "GENERAL"]).optional(),
     limit: z.number().int().min(1).max(20).optional(),
     fromIds: z.array(z.uuid()).max(20).optional(),
+    requestId: z.uuid().optional(),
   })
   .strict()
   .refine((body) => Boolean(body.text) || (body.fromIds?.length ?? 0) > 0);

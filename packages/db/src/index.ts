@@ -20,6 +20,7 @@ export * from "./lifecycle-delivery-store.js";
 export * from "./lifecycle-measurement-store.js";
 export * from "./lifecycle-measurement-ingest.js";
 export * from "./learning-promotion-store.js";
+export * from "./memory-recall-quality-store.js";
 export * from "./measurement-store.js";
 export * from "./integration-connection-store.js";
 export * from "./migrations.js";

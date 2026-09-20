@@ -21,6 +21,7 @@ export * from "./lifecycle-engagement.js";
 export * from "./lifecycle-delivery.js";
 export * from "./lifecycle-measurement.js";
 export * from "./learning-promotions.js";
+export * from "./memory-quality.js";
 export * from "./localization.js";
 export * from "./market-claims.js";
 export * from "./operator.js";

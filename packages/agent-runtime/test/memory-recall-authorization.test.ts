@@ -20,6 +20,7 @@ describe("recallFollowUpMemory", () => {
       recallFollowUpMemory({
         lanternUrl: "http://127.0.0.1:3210/",
         sessionId: "eve-session-1",
+        requestId: "55555555-5555-4555-8555-555555555555",
         text: "why did activation drop?",
         intent: "WHY",
         limit: 5,
@@ -39,6 +40,7 @@ describe("recallFollowUpMemory", () => {
           "x-eve-session-id": "eve-session-1",
         },
         body: JSON.stringify({
+          requestId: "55555555-5555-4555-8555-555555555555",
           text: "why did activation drop?",
           intent: "WHY",
           limit: 5,
@@ -59,6 +61,7 @@ describe("recallFollowUpMemory", () => {
     await recallFollowUpMemory({
       lanternUrl: "http://127.0.0.1:3210",
       sessionId: "eve-session-1",
+      requestId: "77777777-7777-4777-8777-777777777777",
       text: "follow-up",
       fetch: fetchImpl,
     });
@@ -71,7 +74,10 @@ describe("recallFollowUpMemory", () => {
           "content-type": "application/json",
           "x-eve-session-id": "eve-session-1",
         },
-        body: JSON.stringify({ text: "follow-up" }),
+        body: JSON.stringify({
+          requestId: "77777777-7777-4777-8777-777777777777",
+          text: "follow-up",
+        }),
       },
     );
   });
