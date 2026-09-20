@@ -6,6 +6,7 @@ export * from "./evidence.js";
 export * from "./customer-voice.js";
 export * from "./delivery-gates.js";
 export * from "./experiment-lifecycle.js";
+export * from "./experiment-decision-policy.js";
 export * from "./lifecycle-engagement.js";
 export * from "./lifecycle-delivery.js";
 export * from "./lifecycle-measurement.js";

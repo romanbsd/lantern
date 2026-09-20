@@ -88,6 +88,7 @@ function learningForAlpha(
       latestLearning: null,
     },
     productFeedback: [],
+    experimentDecisions: [],
     memoryQuality: {
       windowDays: 30,
       recallCount: 0,

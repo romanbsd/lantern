@@ -3,6 +3,7 @@
 // @vitest-environment jsdom
 
 import { flushSync } from "react-dom";
+import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,7 @@ import type { ApplicationLearning, ApplicationOverview } from "@lantern/db";
 import {
   OpportunityPlanningSnapshotSchema,
   ProductFeedbackSchema,
+  ExperimentDecisionRecordSchema,
   type ProductFeedback,
 } from "@lantern/contracts";
 import { OperatorLearning } from "../src/components/OperatorLearning.js";
@@ -98,11 +100,38 @@ const emptyLearning: ApplicationLearning = {
   },
   productFeedback: [],
   memoryQuality,
+  experimentDecisions: [],
 };
 
 const populatedLearning: ApplicationLearning = {
   id: applicationId,
   name: "Spore",
+  experimentDecisions: [
+    ExperimentDecisionRecordSchema.parse({
+      id: "12121212-1212-4212-8212-121212121212",
+      applicationId,
+      experimentId: "13131313-1313-4313-8313-131313131313",
+      bindingId: "14141414-1414-4414-8414-141414141414",
+      measurementSnapshotId: "15151515-1515-4515-8515-151515151515",
+      measurementEvidenceId: "16161616-1616-4616-8616-161616161616",
+      requestId: "17171717-1717-4717-8717-171717171717",
+      requestSha256: "a".repeat(64),
+      action: "scale",
+      rationale: "Precommitted activation target was met.",
+      verdict: "accepted",
+      reasonCodes: [],
+      measurementDecision: "candidate_win",
+      measurementAdmissible: true,
+      measurementIssues: [],
+      measurementAllowedUses: ["experiment_decision_evidence"],
+      measurementObservedAt: "2026-09-10T10:00:00.000Z",
+      policyVersion: "1.0.0",
+      maxSnapshotAgeHours: 168,
+      experimentStatus: "running",
+      createdBy: "payload-user:7",
+      createdAt: "2026-09-10T12:00:00.000Z",
+    }),
+  ],
   opportunityPlanning: OpportunityPlanningSnapshotSchema.parse({
     policy: {
       applicationId,
@@ -329,6 +358,8 @@ describe("OperatorLearning", () => {
     expect(html).toContain("failed");
     expect(html).toContain("Memory retrieval quality");
     expect(html).toContain("Assessment coverage");
+    expect(html).toContain("Experiment decisions");
+    expect(html).toContain("candidate win");
     expect(html).toContain("50%");
     expect(html).not.toContain("No ranked opportunities.");
   });
@@ -524,7 +555,11 @@ function changeInput(
   element.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-function submitForm(form: HTMLFormElement) {
-  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  return new Promise((resolve) => setTimeout(resolve, 0));
+async function submitForm(form: HTMLFormElement) {
+  await act(async () => {
+    form.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await Promise.resolve();
+  });
 }

@@ -74,6 +74,11 @@ import {
   LifecycleMeasurementPlanPostHocError,
   LifecycleMeasurementRequestConflictError,
   LifecycleMeasurementSnapshotConflictError,
+  ExperimentDecisionBindingConflictError,
+  ExperimentDecisionInvariantError,
+  ExperimentDecisionNotFoundError,
+  ExperimentDecisionRequestConflictError,
+  ExperimentDecisionSnapshotConflictError,
   AttributionConfidenceRequestConflictError,
   AttributionConfidenceSupersessionError,
   LearningPromotionActiveConflictError,
@@ -191,6 +196,7 @@ export function classifyHttpError(
     error instanceof ReleaseArtifactNotFoundError ||
     error instanceof ReleaseTrainNotFoundError ||
     error instanceof LifecycleMeasurementPlanNotFoundError ||
+    error instanceof ExperimentDecisionNotFoundError ||
     error instanceof LifecycleMeasurementJourneyNotFoundError ||
     error instanceof SocialExportNotFoundError ||
     error instanceof AttributionSubjectNotFoundError ||
@@ -253,6 +259,10 @@ export function classifyHttpError(
     error instanceof LifecycleMeasurementConnectionOwnershipError ||
     error instanceof LifecycleMeasurementMetricNotCataloguedError ||
     error instanceof LifecycleMeasurementSnapshotConflictError ||
+    error instanceof ExperimentDecisionBindingConflictError ||
+    error instanceof ExperimentDecisionInvariantError ||
+    error instanceof ExperimentDecisionRequestConflictError ||
+    error instanceof ExperimentDecisionSnapshotConflictError ||
     error instanceof LifecycleMeasurementRequestConflictError ||
     error instanceof AttributionConfidenceRequestConflictError ||
     error instanceof AttributionConfidenceSupersessionError ||
