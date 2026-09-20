@@ -29,6 +29,7 @@ import type {
   CreativeVariantContent,
   DistributionPlan,
   JsonDiffEntry,
+  LearningPromotion,
   PayloadDraftContent,
   ProductFeedbackCategory,
   ProductFeedbackPriority,
@@ -698,6 +699,52 @@ export const experimentOutcomeEvidence = pgTable(
       columns: [table.applicationId, table.evidenceId],
       foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
     }).onDelete("restrict"),
+  ],
+);
+
+export const learningPromotions = pgTable(
+  "learning_promotions",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    id: uuid("id").notNull(),
+    experimentId: uuid("experiment_id").notNull(),
+    requestId: uuid("request_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    status: text("status").notNull(),
+    memoryId: uuid("memory_id"),
+    specification: jsonb("specification").$type<LearningPromotion>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.id] }),
+    unique("learning_promotions_request_unique").on(
+      table.applicationId,
+      table.requestId,
+    ),
+    foreignKey({
+      name: "learning_promotions_experiment_fk",
+      columns: [table.applicationId, table.experimentId],
+      foreignColumns: [experiments.applicationId, experiments.id],
+    }).onDelete("restrict"),
+    check(
+      "learning_promotions_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "learning_promotions_status",
+      sql`${table.status} IN ('pending', 'promoted', 'rejected')`,
+    ),
+    uniqueIndex("learning_promotions_active_experiment_unique")
+      .on(table.applicationId, table.experimentId)
+      .where(sql`${table.status} IN ('pending', 'promoted')`),
+    index("learning_promotions_application_created_idx").on(
+      table.applicationId,
+      table.createdAt,
+      table.id,
+    ),
   ],
 );
 

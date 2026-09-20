@@ -47,7 +47,9 @@ import {
   PostgresSocialExportStore,
   PostgresSocialPublisherReservationStore,
   PostgresAttributionConfidenceStore,
+  PostgresLearningPromotionStore,
   type AttributionConfidenceStore,
+  type LearningPromotionStore,
   type SocialPublisherReservationStore,
   PostgresEveRunBindingStore,
   PostgresEvidenceStore,
@@ -140,6 +142,8 @@ import {
 import { createSocialPublisherRouter } from "./routes/social-publisher.js";
 import { createAttributionConfidenceRouter } from "./routes/attribution-confidence.js";
 import { AttributionConfidenceService } from "./attribution-confidence-service.js";
+import { createLearningPromotionsRouter } from "./routes/learning-promotions.js";
+import { LearningPromotionService } from "./learning-promotion-service.js";
 import { createMemoryRouter } from "./routes/memory.js";
 import { createBilledToolsRouter } from "./routes/billed-tools.js";
 import { createUnifapiRouter } from "./routes/unifapi.js";
@@ -208,11 +212,13 @@ export function createApp(options: {
   socialExportStore?: SocialExportStore;
   socialPublisherReservationStore?: SocialPublisherReservationStore;
   attributionConfidenceStore?: AttributionConfidenceStore;
+  learningPromotionStore?: LearningPromotionStore;
   trustedOrigins: readonly string[];
   eveFleetStore?: EveFleetStore;
   eveFleetReconcilePaths?: EveFleetReconcilePaths;
   runwispSocketPath?: string;
   memory?: Pick<CompanyMemory, "recall" | "retain">;
+  learningMemory?: Pick<CompanyMemory, "hydrate" | "retain" | "supersede">;
   billedToolCallService?: BilledToolCallService;
   billedToolPolicies?: readonly BilledToolPolicy[];
   unifapiEvidenceProjector?: Pick<UnifapiSerpEvidenceProjector, "project">;
@@ -311,6 +317,9 @@ export function createApp(options: {
   const attributionConfidenceStore =
     options.attributionConfidenceStore ??
     new PostgresAttributionConfidenceStore(options.database.sql);
+  const learningPromotionStore =
+    options.learningPromotionStore ??
+    new PostgresLearningPromotionStore(options.database.sql);
   const openSoulTaskService =
     options.openSoulTaskService ??
     (options.runControl
@@ -385,6 +394,14 @@ export function createApp(options: {
     applicationStore,
     evidence,
     attributionConfidenceStore,
+    recordAudit,
+  );
+  const learningMemory =
+    options.learningMemory ?? new PostgresCompanyMemory(options.database.sql);
+  const learningPromotions = new LearningPromotionService(
+    applicationStore,
+    learningPromotionStore,
+    learningMemory,
     recordAudit,
   );
   const commands = new OperatorCommandService(
@@ -569,6 +586,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/attribution-confidence",
     createAttributionConfidenceRouter(attributionConfidence),
+  );
+  app.use(
+    "/api/applications/:applicationId/learning-promotions",
+    createLearningPromotionsRouter(learningPromotions),
   );
   app.use(
     "/api/applications/:applicationId/lifecycle",
