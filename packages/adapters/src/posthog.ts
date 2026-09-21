@@ -4,6 +4,7 @@ import {
   posthogRetentionIntervalDays,
   posthogMaxRetentionIntervalDays,
   posthogRetentionDescriptor,
+  posthogFunnelRevision,
 } from "@lantern/contracts";
 import type { LanternLogger } from "@lantern/observability";
 
@@ -99,6 +100,33 @@ export type PosthogRetentionReport = {
   points: readonly PosthogRetentionPoint[];
   aggregateBody: string;
 };
+
+export type PosthogFunnelRequest = {
+  projectId: string;
+  events: readonly string[];
+  startDate: string;
+  endDate: string;
+};
+export type PosthogFunnelReport = {
+  steps: readonly { event: string; count: string }[];
+  /** Person identifiers and all provider metadata are deliberately discarded. */
+  aggregateBody: string;
+};
+
+const FunnelResponseSchema = z.looseObject({
+  results: z.array(
+    z.looseObject({
+      action_id: z.string(),
+      order: z.number().int().nonnegative(),
+      count: z.number().int().nonnegative(),
+      type: z.literal("events"),
+      breakdown: z.never().optional(),
+      breakdown_value: z.never().optional(),
+      compare_label: z.never().optional(),
+    }),
+  ),
+  query_status: z.looseObject({ complete: z.boolean().optional() }).optional(),
+});
 
 export type PosthogEventCoverage = {
   status: "complete" | "incomplete";
@@ -522,6 +550,132 @@ export class PosthogTrendsCollector {
       "PostHog D1 retention collection completed",
     );
     return { points, aggregateBody };
+  }
+
+  async collectFunnel(
+    request: PosthogFunnelRequest,
+  ): Promise<PosthogFunnelReport> {
+    if (
+      !/^[1-9][0-9]*$/.test(request.projectId) ||
+      !validDay(request.startDate) ||
+      !validDay(request.endDate) ||
+      request.startDate > request.endDate ||
+      request.events.length < 2 ||
+      request.events.length > 5 ||
+      new Set(request.events).size !== request.events.length ||
+      request.events.some((event) => !event.trim() || event.length > 120)
+    ) {
+      throw new PosthogCollectorError(
+        "PostHog funnel request is invalid",
+        "configuration",
+        false,
+      );
+    }
+    const base = this.credential.baseUrl.endsWith("/")
+      ? this.credential.baseUrl
+      : `${this.credential.baseUrl}/`;
+    const startedAt = Date.now();
+    this.logger?.info(
+      {
+        eventType: "adapter.posthog.funnel.started",
+        projectId: request.projectId,
+        startDate: request.startDate,
+        endDate: request.endDate,
+        stepCount: request.events.length,
+      },
+      "PostHog ordered funnel collection started",
+    );
+    await this.assertUtcProject(
+      new URL(`api/projects/${request.projectId}/`, base),
+      request.projectId,
+    );
+    const response = await this.fetchResponse(
+      new URL(`api/projects/${request.projectId}/query/`, base),
+      "funnel query",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          query: {
+            kind: "FunnelsQuery",
+            series: request.events.map((event) => ({
+              kind: "EventsNode",
+              event,
+            })),
+            dateRange: {
+              date_from: request.startDate,
+              date_to: request.endDate,
+              explicitDate: true,
+            },
+            funnelsFilter: {
+              funnelVizType: "steps",
+              funnelOrderType: "ordered",
+              funnelWindowInterval: 1,
+              funnelWindowIntervalUnit: "day",
+            },
+          },
+          refresh: "force_blocking",
+        }),
+      },
+    );
+    const raw = await parseJsonBody(
+      response,
+      POSTHOG_MAX_RESPONSE_BYTES,
+      "funnel query",
+    );
+    const parsed = FunnelResponseSchema.safeParse(raw);
+    if (!parsed.success || parsed.data.query_status?.complete === false) {
+      throw new PosthogCollectorError(
+        "PostHog funnel returned an incomplete or ambiguous aggregate",
+        "invalid_response",
+        false,
+      );
+    }
+    const results = parsed.data.results;
+    if (results.length !== 0 && results.length !== request.events.length) {
+      throw new PosthogCollectorError(
+        "PostHog funnel step count does not match request",
+        "invalid_response",
+        false,
+      );
+    }
+    const steps = results.map((result, index) => {
+      const event = request.events[index];
+      if (result.order !== index || result.action_id !== event) {
+        throw new PosthogCollectorError(
+          "PostHog funnel step identity does not match request",
+          "invalid_response",
+          false,
+        );
+      }
+      const previous = results[index - 1];
+      if (previous && result.count > previous.count) {
+        throw new PosthogCollectorError(
+          "PostHog funnel step counts are not monotonic",
+          "invalid_response",
+          false,
+        );
+      }
+      return { event, count: String(result.count) };
+    });
+    const aggregateBody = JSON.stringify({
+      kind: "posthog_ordered_funnel_aggregate",
+      revision: posthogFunnelRevision,
+      projectId: request.projectId,
+      events: request.events,
+      startDate: request.startDate,
+      endDate: request.endDate,
+      steps,
+    });
+    this.logger?.info(
+      {
+        eventType: "adapter.posthog.funnel.completed",
+        projectId: request.projectId,
+        stepCount: steps.length,
+        durationMs: Date.now() - startedAt,
+      },
+      "PostHog ordered funnel collection completed",
+    );
+    return { steps, aggregateBody };
   }
 
   private async fetchResponse(

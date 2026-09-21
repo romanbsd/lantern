@@ -5,6 +5,8 @@ import {
   parsePosthogCredential,
   posthogNormalizationRevision,
   type PosthogRetentionReport,
+  type PosthogFunnelReport,
+  type PosthogFunnelRequest,
   type PosthogEventCoverage,
   type PosthogTrendsReport,
   type PosthogTrendsRequest,
@@ -19,6 +21,8 @@ import {
   posthogRetentionDescriptor,
   posthogCohortSizeMetricSuffix,
   posthogCohortSizeRole,
+  posthogFunnelStreamSuffix,
+  posthogFunnelCohortLagDays,
   PosthogCollectionInputSchema,
   ApplicationConfigurationSchema,
   type ArtifactBlobStore,
@@ -47,6 +51,7 @@ import {
 import type { LanternLogger } from "@lantern/observability";
 import { deterministicUuid } from "./deterministic-id.js";
 import { NonRetryableAgentError } from "./execution-error.js";
+import { toPosthogFunnelMeasurementIngestion } from "./posthog-funnel-measurement.js";
 import type {
   AgentCapabilityHandler,
   AgentWorkerRuntime,
@@ -78,6 +83,7 @@ export function createPosthogCollectionHandler(dependencies: {
         retentionDays?: number;
       },
     ): Promise<PosthogRetentionReport>;
+    collectFunnel(request: PosthogFunnelRequest): Promise<PosthogFunnelReport>;
   };
   logger?: LanternLogger;
   now?: () => Date;
@@ -102,7 +108,8 @@ export function createPosthogCollectionHandler(dependencies: {
     if (
       !eventSchema.events.includes(input.event) ||
       (input.returningEvent &&
-        !eventSchema.events.includes(input.returningEvent))
+        !eventSchema.events.includes(input.returningEvent)) ||
+      input.funnelSteps?.some((event) => !eventSchema.events.includes(event))
     )
       throw new NonRetryableAgentError(
         "PostHog event is not declared in this application's event schema",
@@ -115,7 +122,10 @@ export function createPosthogCollectionHandler(dependencies: {
     assertConnection(connection, run.applicationId);
     const retentionDays = input.retentionDays ?? posthogRetentionIntervalDays;
     const descriptor = posthogRetentionDescriptor(retentionDays);
-    const stream = `${input.stream}${input.returningEvent ? descriptor.streamSuffix : ""}.${connection.id}`;
+    let streamSuffix = "";
+    if (input.funnelSteps) streamSuffix = posthogFunnelStreamSuffix;
+    else if (input.returningEvent) streamSuffix = descriptor.streamSuffix;
+    const stream = `${input.stream}${streamSuffix}.${connection.id}`;
     const previous = await dependencies.measurements.getCursor(
       run.applicationId,
       posthogProvider,
@@ -126,7 +136,8 @@ export function createPosthogCollectionHandler(dependencies: {
       Date.UTC(
         attemptedAt.getUTCFullYear(),
         attemptedAt.getUTCMonth(),
-        attemptedAt.getUTCDate() - 1,
+        attemptedAt.getUTCDate() -
+          (input.funnelSteps ? posthogFunnelCohortLagDays : 1),
       ),
     );
     const start = new Date(end);
@@ -141,7 +152,8 @@ export function createPosthogCollectionHandler(dependencies: {
       startDate,
       endDate,
     });
-    let report: PosthogTrendsReport | PosthogRetentionReport;
+    let report: PosthogTrendsReport | PosthogRetentionReport | null = null;
+    let funnelReport: PosthogFunnelReport | null = null;
     let eventFiring: PosthogEventFiringCoverage | null = null;
     try {
       const collector = dependencies.collectorFor(connection);
@@ -151,7 +163,14 @@ export function createPosthogCollectionHandler(dependencies: {
         startDate,
         endDate,
       };
-      if (input.returningEvent) {
+      if (input.funnelSteps) {
+        funnelReport = await collector.collectFunnel({
+          projectId: connection.accountIdentity,
+          events: [input.event, ...input.funnelSteps],
+          startDate,
+          endDate,
+        });
+      } else if (input.returningEvent) {
         report = await collector.collectRetention({
           ...request,
           returningEvent: input.returningEvent,
@@ -253,21 +272,42 @@ export function createPosthogCollectionHandler(dependencies: {
         );
       }
     }
-    const ingestion = toMeasurementIngestion({
-      run,
-      input,
-      connection,
-      stream,
-      previous,
-      attemptedAt,
-      startDate,
-      endDate,
-      report,
-      eventSchemaVersion: eventSchema.version,
-      eventSchemaSha256,
-      eventCoverage,
-      eventFiring,
-    });
+    let ingestion: MeasurementIngestion;
+    if (funnelReport) {
+      ingestion = toPosthogFunnelMeasurementIngestion({
+        run,
+        input,
+        events: [input.event, ...(input.funnelSteps ?? [])],
+        connection,
+        stream,
+        previous,
+        attemptedAt,
+        startDate,
+        endDate,
+        report: funnelReport,
+        eventSchemaVersion: eventSchema.version,
+        eventSchemaSha256,
+        eventCoverage,
+      });
+    } else if (report) {
+      ingestion = toMeasurementIngestion({
+        run,
+        input,
+        connection,
+        stream,
+        previous,
+        attemptedAt,
+        startDate,
+        endDate,
+        report,
+        eventSchemaVersion: eventSchema.version,
+        eventSchemaSha256,
+        eventCoverage,
+        eventFiring,
+      });
+    } else {
+      throw new NonRetryableAgentError("PostHog collector returned no report");
+    }
     const stored = await dependencies.measurements.ingest(ingestion);
     await progress({
       stage: "measurement_recorded",
@@ -283,7 +323,14 @@ export function createPosthogCollectionHandler(dependencies: {
       artifactId: stored.artifact.id,
       observationCount: stored.observations.length,
       cursorVersion: stored.cursor.version,
-      noData: report.points.length === 0,
+      noData: stored.observations.length === 0,
+      funnel: funnelReport
+        ? {
+            events: [input.event, ...(input.funnelSteps ?? [])],
+            steps: funnelReport.steps,
+            status: stored.observations.length ? "measured" : "no_cohort",
+          }
+        : null,
       eventCoverage,
       eventFiring,
       caveats: [input.consentCaveat, input.coverageCaveat],

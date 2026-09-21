@@ -107,6 +107,14 @@ function setup(
     aggregateBody:
       '{"points":[{"day":"2026-09-19","cohortSize":"10","retained":"4"}]}',
   }));
+  const collectFunnel = vi.fn(async () => ({
+    steps: [
+      { event: "onboarding_completed", count: "10" },
+      { event: "session_started", count: "4" },
+    ],
+    aggregateBody:
+      '{"kind":"posthog_ordered_funnel_d1_aggregate","steps":[{"event":"onboarding_completed","count":"10"},{"event":"session_started","count":"4"}]}',
+  }));
   const auditEventDefinitions = vi.fn(async () => ({
     status: "complete" as const,
     observedEvents: ["onboarding_completed"],
@@ -117,7 +125,12 @@ function setup(
     connections: { get: vi.fn(async () => connectionValue) },
     measurements: store,
     loadConfiguration: vi.fn(async () => configuration),
-    collectorFor: () => ({ collect, collectRetention, auditEventDefinitions }),
+    collectorFor: () => ({
+      collect,
+      collectRetention,
+      collectFunnel,
+      auditEventDefinitions,
+    }),
     ...(withClock ? { now: () => new Date("2026-09-21T08:05:00.000Z") } : {}),
   });
   const invoke = () =>
@@ -130,6 +143,7 @@ function setup(
     invoke,
     collect,
     collectRetention,
+    collectFunnel,
     auditEventDefinitions,
     ingestions,
     failures,
@@ -138,6 +152,86 @@ function setup(
 }
 
 describe("PostHog collection capability", () => {
+  it("ingests scoped ordered funnel steps without replaying daily event collection", async () => {
+    const funnelRun = {
+      ...run,
+      input: {
+        ...(run.input as Record<string, unknown>),
+        funnelSteps: ["session_started"],
+      },
+    } as Run;
+    const context = setup(connection, funnelRun);
+    const result = await context.invoke();
+    expect(context.collectFunnel).toHaveBeenCalledWith({
+      projectId: "12345",
+      events: ["onboarding_completed", "session_started"],
+      startDate: "2026-09-17",
+      endDate: "2026-09-19",
+    });
+    expect(context.collect).not.toHaveBeenCalled();
+    expect(context.collectRetention).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      stream: `activation.funnel-d1.${connectionId}`,
+      noData: false,
+      funnel: { status: "measured" },
+    });
+    expect(context.ingestions[0]?.series).toHaveLength(2);
+    expect(
+      context.ingestions[0]?.series.map((series) => [
+        series.metric,
+        series.dimensions.step_index,
+      ]),
+    ).toEqual([
+      ["onboarding_completions_step_1", "1"],
+      ["onboarding_completions_step_2", "2"],
+    ]);
+    expect(
+      context.ingestions[0]?.observations.map(
+        (observation) => observation.value,
+      ),
+    ).toEqual(["10", "4"]);
+    expect(context.ingestions[0]?.cursor.status).toBe("healthy");
+  });
+
+  it("keeps an empty funnel cohort stale, without zero-valued observations", async () => {
+    const funnelRun = {
+      ...run,
+      input: {
+        ...(run.input as Record<string, unknown>),
+        funnelSteps: ["session_started"],
+      },
+    } as Run;
+    const context = setup(connection, funnelRun);
+    context.collectFunnel.mockResolvedValueOnce({
+      steps: [],
+      aggregateBody:
+        '{"kind":"posthog_ordered_funnel_d1_aggregate","steps":[]}',
+    });
+    const result = await context.invoke();
+    expect(result).toMatchObject({
+      noData: true,
+      funnel: { status: "no_cohort" },
+    });
+    expect(context.ingestions[0]?.observations).toEqual([]);
+    expect(context.ingestions[0]?.cursor).toMatchObject({
+      status: "stale",
+      errorCode: "posthog.no_cohort",
+    });
+  });
+
+  it("rejects funnel events absent from the application event schema", async () => {
+    const funnelRun = {
+      ...run,
+      input: {
+        ...(run.input as Record<string, unknown>),
+        funnelSteps: ["unapproved_event"],
+      },
+    } as Run;
+    const context = setup(connection, funnelRun);
+    await expect(context.invoke()).rejects.toThrow("not declared");
+    expect(context.collectFunnel).not.toHaveBeenCalled();
+  });
+
   it("records observed firing without claiming a complete window from partial buckets", async () => {
     const context = setup();
     const result = await context.invoke();

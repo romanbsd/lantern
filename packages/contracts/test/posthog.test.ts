@@ -15,6 +15,38 @@ const input = {
 };
 
 describe("PostHog collection input", () => {
+  it("bounds distinct ordered funnel events and derived metric length", () => {
+    const funnel = {
+      ...input,
+      returningEvent: undefined,
+      funnelSteps: ["session_started"],
+    };
+    expect(PosthogCollectionInputSchema.safeParse(funnel).success).toBe(true);
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...funnel,
+        metric: `a${"b".repeat(112)}`,
+      }).success,
+    ).toBe(true);
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...funnel,
+        metric: `a${"b".repeat(113)}`,
+      }).success,
+    ).toBe(false);
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...funnel,
+        funnelSteps: [input.event],
+      }).success,
+    ).toBe(false);
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...funnel,
+        returningEvent: input.returningEvent,
+      }).success,
+    ).toBe(false);
+  });
   it("reserves space for the retention suffix and connection ID", () => {
     expect(
       PosthogCollectionInputSchema.safeParse({

@@ -91,11 +91,31 @@ ingested; `eventFiring.windowComplete` is the separate whole-window signal.
 This is descriptive evidence for one configured event per trend run, not proof
 that the entire application schema is instrumented or that identity linkage is
 adequate. Catalog coverage and firing coverage are independent signals. Neither
-is an experiment outcome or funnel conversion rate. Whole-contract audits and
-aggregate funnels still need separate work; [PostHog's current funnel response
+is an experiment outcome or funnel conversion rate. Whole-contract audits
+still need separate work; [PostHog's current funnel response
 type](https://github.com/PostHog/posthog/blob/master/frontend/src/queries/schema/schema-general.ts)
-is intentionally loose, so Lantern should pin a real-service response fixture
-before normalizing it into canonical measurements.
+is intentionally loose, so Lantern still needs a real-service response fixture.
+
+## Ordered funnel measurement (M14-S02d)
+
+The same capability accepts `funnelSteps` with one to four additional,
+distinct events (two to five ordered steps including `event`). Every step must
+be declared in the application's PostHog event schema. Funnel and retention
+inputs are mutually exclusive. The worker uses a separate `.funnel-d1` stream
+per connection, queries a bounded range of closed UTC cohort days ending two
+days before collection, and requests PostHog's one-day ordered `FunnelsQuery`
+without breakdowns. The two-day lag allows the final cohort's conversion
+window to close; this assumption needs verification in a live canary.
+
+Only a flat, complete, event-identity-matched, nonincreasing step-count
+response is accepted. The adapter strips provider person lists and other
+unrecognized fields before storing an aggregate artifact. Each step becomes
+its own count series and window observation, with event-contract provenance.
+An empty/zero first-step cohort stores the artifact and a stale
+`posthog.no_cohort` cursor but no zero-valued observations. Identity coverage
+and attribution confidence remain zero. This is descriptive conversion
+evidence, not causal attribution or a GrowthBook experiment result. The
+response shape is fixture-tested, not yet credentialed-service tested.
 
 ## Application event contract (M14-S02a)
 
@@ -108,12 +128,12 @@ Before scheduling `measurement.collect.posthog`, set `configuration.analytics.po
 }
 ```
 
-The collector reloads the application configuration for each run and refuses an unconfigured or undeclared `event` or `returningEvent` before calling PostHog. This is an application-scoped authorization and provenance contract, not proof that the events are actually instrumented: zero rows remain `posthog.no_data`. The saved aggregate and cursor include the version and canonical SHA-256 of the event contract, so edits under a reused version remain distinguishable. The legacy YAML analytics policies govern source-event privacy and normalization; the application configuration controls which provider event names this collection capability may query. Keep them aligned when onboarding an application. Funnel response validation and actual instrumentation-coverage evidence remain separate work.
+The collector reloads the application configuration for each run and refuses an unconfigured or undeclared `event`, `returningEvent`, or any `funnelSteps` before calling PostHog. This is an application-scoped authorization and provenance contract, not proof that the events are actually instrumented: zero rows remain `posthog.no_data`. The saved aggregate and cursor include the version and canonical SHA-256 of the event contract, so edits under a reused version remain distinguishable. The legacy YAML analytics policies govern source-event privacy and normalization; the application configuration controls which provider event names this collection capability may query. Keep them aligned when onboarding an application. Credentialed funnel response validation and actual instrumentation-coverage evidence remain separate work.
 
 ## Remaining work
 
 - Credentialed real-service canary for cloud and self-hosted PostHog, including a missing-data window and API rate-limit behavior.
-- Configurable aggregate funnels/cohorts, measured instrumentation coverage, and a product-analytics dashboard (M14-S02). Keep individual identities and raw health data outside prompts and memory.
+- Broader configurable aggregate funnels/cohorts, measured instrumentation coverage, and a product-analytics dashboard (M14-S02). Keep individual identities and raw health data outside prompts and memory.
 - Dedicated PostHog timeout/rate-limit controls if portfolio scale warrants them. This first slice shares the worker's bounded analytics timeout.
 
 Provider API references: [PostHog product analytics query API](https://posthog.com/docs/product-analytics/surfaces/api) and [private API/authentication](https://posthog.com/docs/api).
