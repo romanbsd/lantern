@@ -100,6 +100,21 @@ export type PosthogRetentionReport = {
   aggregateBody: string;
 };
 
+export type PosthogEventCoverage = {
+  status: "complete" | "incomplete";
+  observedEvents: string[];
+  unseenEvents: string[];
+  pagesRead: number;
+};
+
+const EventDefinitionsPageSchema = z
+  .object({
+    next: z.string().nullable(),
+    results: z.array(z.object({ name: z.string() }).loose()),
+  })
+  .loose();
+const MAX_EVENT_DEFINITION_PAGES = 20;
+
 const RetentionResponseSchema = z.looseObject({
   results: z.array(
     z.looseObject({
@@ -132,6 +147,78 @@ export class PosthogTrendsCollector {
     private readonly fetchImplementation: typeof fetch = fetch,
     private readonly logger?: LanternLogger,
   ) {}
+
+  /** Catalog presence is evidence of an event name, not proof that it fired in the query window. */
+  async auditEventDefinitions(
+    projectId: string,
+    declaredEvents: readonly string[],
+  ): Promise<PosthogEventCoverage> {
+    if (
+      !/^[1-9][0-9]*$/.test(projectId) ||
+      declaredEvents.length > 100 ||
+      declaredEvents.some((event) => !event || event.length > 120)
+    ) {
+      throw new PosthogCollectorError(
+        "PostHog event audit input is invalid",
+        "configuration",
+        false,
+      );
+    }
+    const base = this.credential.baseUrl.endsWith("/")
+      ? this.credential.baseUrl
+      : `${this.credential.baseUrl}/`;
+    const origin = new URL(base).origin;
+    const prefix = `/api/projects/${projectId}/event_definitions/`;
+    let next: string | null = new URL(prefix.slice(1), base).toString();
+    const declared = new Set(declaredEvents);
+    const observed = new Set<string>();
+    const visited = new Set<string>();
+    let pagesRead = 0;
+    while (next && pagesRead < MAX_EVENT_DEFINITION_PAGES) {
+      const url = new URL(next, base);
+      if (
+        url.origin !== origin ||
+        url.pathname !== prefix ||
+        visited.has(url.toString())
+      ) {
+        throw new PosthogCollectorError(
+          "PostHog event audit pagination is invalid",
+          "invalid_response",
+          false,
+        );
+      }
+      visited.add(url.toString());
+      const response = await this.fetchResponse(url, "event definitions read", {
+        method: "GET",
+      });
+      const body = await parseJsonBody(
+        response,
+        POSTHOG_MAX_RESPONSE_BYTES,
+        "event definitions read",
+      );
+      const page = EventDefinitionsPageSchema.safeParse(body);
+      if (!page.success) {
+        throw new PosthogCollectorError(
+          "PostHog event definitions response is invalid",
+          "invalid_response",
+          false,
+          { cause: page.error },
+        );
+      }
+      for (const item of page.data.results)
+        if (declared.has(item.name)) observed.add(item.name);
+      next = page.data.next;
+      pagesRead += 1;
+    }
+    return {
+      status: next ? "incomplete" : "complete",
+      observedEvents: declaredEvents.filter((event) => observed.has(event)),
+      unseenEvents: next
+        ? []
+        : declaredEvents.filter((event) => !observed.has(event)),
+      pagesRead,
+    };
+  }
 
   async collect(request: PosthogTrendsRequest): Promise<PosthogTrendsReport> {
     if (

@@ -57,6 +57,23 @@ Retention has its own `.retention-d1.` cursor stream and normalization revision.
 
 Set `retentionDays` to an integer from 1 through 14 alongside `returningEvent` to measure the corresponding closed daily return interval; omitting it keeps D1. `lookbackDays` must exceed `retentionDays`. Lantern requests N+1 cohort values, retains only the initial cohort size and day-N returned count, and discards cohorts whose day-N window is not closed. Each interval has its own `.retention-dN.` stream, metric dimensions, retained role, normalization revision, and cursor watermark. An empty mature set remains `posthog.no_data`, not zero retention. These are aggregate descriptive counts, not attributable lift; validate event semantics and consent per application before scheduling.
 
+## Event-catalog coverage audit (M14-S02b)
+
+If the connection also grants `event_definition:read`, each collection reads bounded,
+paginated PostHog event definitions and compares names with the application's
+versioned event contract. The aggregate artifact and run output record declared
+names that are catalogued and those unseen after a complete catalog read. Only
+declared names are retained; unrelated event definitions and person-level data
+are discarded. A 20-page cap marks the audit `incomplete` and does not assert
+unseen names. Missing scope is `not_authorized`; a failed catalog read is
+`unavailable` and is logged without invalidating an otherwise valid trend or
+retention measurement. These statuses must not be interpreted as healthy zero.
+
+Catalog presence is not proof that an event fired in the measured window, and
+catalog absence is not proof of broken instrumentation: consent, traffic,
+pipeline delays, or a newly deployed event may explain it. This is an
+instrumentation signal for follow-up, not a causal metric or a funnel.
+
 ## Application event contract (M14-S02a)
 
 Before scheduling `measurement.collect.posthog`, set `configuration.analytics.posthogEventSchema` for the application, for example:

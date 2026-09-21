@@ -3,6 +3,7 @@ import { z } from "zod";
 export const posthogProvider = "posthog";
 export const posthogQueryReadScope = "query:read";
 export const posthogProjectReadScope = "project:read";
+export const posthogEventDefinitionReadScope = "event_definition:read";
 export const posthogCollectionCapability = "measurement.collect.posthog";
 export const posthogRetentionIntervalDays = 1;
 export const posthogMaxRetentionIntervalDays = 14;

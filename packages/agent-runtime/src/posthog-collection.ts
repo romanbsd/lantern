@@ -5,6 +5,7 @@ import {
   parsePosthogCredential,
   posthogNormalizationRevision,
   type PosthogRetentionReport,
+  type PosthogEventCoverage,
   type PosthogTrendsReport,
   type PosthogTrendsRequest,
 } from "@lantern/adapters";
@@ -13,6 +14,7 @@ import {
   posthogProvider,
   posthogQueryReadScope,
   posthogProjectReadScope,
+  posthogEventDefinitionReadScope,
   posthogRetentionIntervalDays,
   posthogRetentionDescriptor,
   posthogCohortSizeMetricSuffix,
@@ -65,6 +67,10 @@ export function createPosthogCollectionHandler(dependencies: {
   loadConfiguration(applicationId: string): Promise<unknown>;
   collectorFor: (connection: IntegrationConnection) => {
     collect(request: PosthogTrendsRequest): Promise<PosthogTrendsReport>;
+    auditEventDefinitions(
+      projectId: string,
+      declaredEvents: readonly string[],
+    ): Promise<PosthogEventCoverage>;
     collectRetention(
       request: PosthogTrendsRequest & {
         returningEvent: string;
@@ -72,6 +78,7 @@ export function createPosthogCollectionHandler(dependencies: {
       },
     ): Promise<PosthogRetentionReport>;
   };
+  logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
@@ -206,6 +213,37 @@ export function createPosthogCollectionHandler(dependencies: {
         throw new NonRetryableAgentError(error.message, { cause: error });
       throw error;
     }
+    let eventCoverage:
+      | PosthogEventCoverage
+      | { status: "not_authorized" | "unavailable"; reason?: string } = {
+      status: "not_authorized",
+    };
+    if (connection.grantedScopes.includes(posthogEventDefinitionReadScope)) {
+      try {
+        const collector = dependencies.collectorFor(connection);
+        eventCoverage = await collector.auditEventDefinitions(
+          connection.accountIdentity,
+          eventSchema.events,
+        );
+      } catch (error) {
+        eventCoverage = {
+          status: "unavailable",
+          reason:
+            error instanceof PosthogCollectorError
+              ? error.kind
+              : "internal_error",
+        };
+        dependencies.logger?.warn(
+          {
+            eventType: "posthog.event_coverage.unavailable",
+            applicationId: run.applicationId,
+            connectionId: connection.id,
+            error,
+          },
+          "PostHog event definition audit unavailable; measurement remains valid",
+        );
+      }
+    }
     const ingestion = toMeasurementIngestion({
       run,
       input,
@@ -218,6 +256,7 @@ export function createPosthogCollectionHandler(dependencies: {
       report,
       eventSchemaVersion: eventSchema.version,
       eventSchemaSha256,
+      eventCoverage,
     });
     const stored = await dependencies.measurements.ingest(ingestion);
     await progress({
@@ -235,6 +274,7 @@ export function createPosthogCollectionHandler(dependencies: {
       observationCount: stored.observations.length,
       cursorVersion: stored.cursor.version,
       noData: report.points.length === 0,
+      eventCoverage,
       caveats: [input.consentCaveat, input.coverageCaveat],
     };
   };
@@ -259,6 +299,7 @@ export function registerPosthogCollectionCapability(
     createPosthogCollectionHandler({
       connections,
       measurements,
+      logger,
       loadConfiguration: async (applicationId) => {
         const rows = await database.sql<Array<{ configuration: unknown }>>`
           SELECT configuration FROM application_configurations
@@ -331,6 +372,9 @@ function toMeasurementIngestion(args: {
   report: PosthogTrendsReport | PosthogRetentionReport;
   eventSchemaVersion: string;
   eventSchemaSha256: string;
+  eventCoverage:
+    | PosthogEventCoverage
+    | { status: "not_authorized" | "unavailable"; reason?: string };
 }): MeasurementIngestion {
   const {
     run,
@@ -344,6 +388,7 @@ function toMeasurementIngestion(args: {
     report,
     eventSchemaVersion,
     eventSchemaSha256,
+    eventCoverage,
   } = args;
   const retentionDays = input.retentionDays ?? posthogRetentionIntervalDays;
   const descriptor = posthogRetentionDescriptor(retentionDays);
@@ -352,6 +397,7 @@ function toMeasurementIngestion(args: {
     ...JSON.parse(report.aggregateBody),
     eventSchemaVersion,
     eventSchemaSha256,
+    eventCoverage,
   });
   const revision = input.returningEvent
     ? descriptor.revision

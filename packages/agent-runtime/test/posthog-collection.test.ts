@@ -107,11 +107,17 @@ function setup(
     aggregateBody:
       '{"points":[{"day":"2026-09-19","cohortSize":"10","retained":"4"}]}',
   }));
+  const auditEventDefinitions = vi.fn(async () => ({
+    status: "complete" as const,
+    observedEvents: ["onboarding_completed"],
+    unseenEvents: ["session_started"],
+    pagesRead: 1,
+  }));
   const handler = createPosthogCollectionHandler({
     connections: { get: vi.fn(async () => connectionValue) },
     measurements: store,
     loadConfiguration: vi.fn(async () => configuration),
-    collectorFor: () => ({ collect, collectRetention }),
+    collectorFor: () => ({ collect, collectRetention, auditEventDefinitions }),
     ...(withClock ? { now: () => new Date("2026-09-21T08:05:00.000Z") } : {}),
   });
   const invoke = () =>
@@ -120,10 +126,72 @@ function setup(
       progress: vi.fn(async () => undefined),
       isCancellationRequested: vi.fn(async () => false),
     } as never);
-  return { invoke, collect, collectRetention, ingestions, failures, store };
+  return {
+    invoke,
+    collect,
+    collectRetention,
+    auditEventDefinitions,
+    ingestions,
+    failures,
+    store,
+  };
 }
 
 describe("PostHog collection capability", () => {
+  it("persists scoped catalog coverage without treating an unseen event as zero", async () => {
+    const scoped = setup({
+      ...connection,
+      grantedScopes: [...connection.grantedScopes, "event_definition:read"],
+    });
+    const result = await scoped.invoke();
+    expect(result).toMatchObject({ eventCoverage: { status: "complete" } });
+    expect(scoped.auditEventDefinitions).toHaveBeenCalledWith("12345", [
+      "onboarding_completed",
+      "session_started",
+    ]);
+    expect(result).toMatchObject({
+      eventCoverage: { status: "complete", unseenEvents: ["session_started"] },
+    });
+    const content = JSON.parse(scoped.ingestions[0]!.artifact.content!);
+    expect(content.eventCoverage).toEqual({
+      status: "complete",
+      observedEvents: ["onboarding_completed"],
+      unseenEvents: ["session_started"],
+      pagesRead: 1,
+    });
+    expect(scoped.ingestions[0]!.observations).toHaveLength(1);
+  });
+
+  it("records unverified coverage when catalog scope is absent", async () => {
+    const unscoped = setup();
+    const result = await unscoped.invoke();
+    expect(unscoped.auditEventDefinitions).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      eventCoverage: { status: "not_authorized" },
+    });
+  });
+
+  it("keeps valid measurements and records unknown audit status on catalog failure", async () => {
+    const scoped = setup({
+      ...connection,
+      grantedScopes: [...connection.grantedScopes, "event_definition:read"],
+    });
+    scoped.auditEventDefinitions.mockRejectedValueOnce(
+      new PosthogCollectorError("rate limited", "rate_limited", true),
+    );
+    const result = await scoped.invoke();
+    expect(result).toMatchObject({
+      eventCoverage: { status: "unavailable", reason: "rate_limited" },
+    });
+    expect(scoped.ingestions).toHaveLength(1);
+    expect(
+      JSON.parse(scoped.ingestions[0]!.artifact.content!).eventCoverage,
+    ).toEqual({
+      status: "unavailable",
+      reason: "rate_limited",
+    });
+  });
+
   it("requires declared application events before provider dispatch", async () => {
     const unconfigured = setup(connection, run, true, {
       productSummary: "Spore",
