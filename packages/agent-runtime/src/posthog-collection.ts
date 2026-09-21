@@ -22,6 +22,7 @@ import {
   PosthogCollectionInputSchema,
   ApplicationConfigurationSchema,
   type ArtifactBlobStore,
+  type PosthogEventFiringCoverage,
 } from "@lantern/contracts";
 import {
   parseCompanyDefinition,
@@ -141,6 +142,7 @@ export function createPosthogCollectionHandler(dependencies: {
       endDate,
     });
     let report: PosthogTrendsReport | PosthogRetentionReport;
+    let eventFiring: PosthogEventFiringCoverage | null = null;
     try {
       const collector = dependencies.collectorFor(connection);
       const request = {
@@ -157,6 +159,13 @@ export function createPosthogCollectionHandler(dependencies: {
         });
       } else {
         report = await collector.collect(request);
+        eventFiring = summarizeEventFiring(
+          input.event,
+          startDate,
+          endDate,
+          input.lookbackDays,
+          report,
+        );
       }
     } catch (error) {
       const timestamp = attemptedAt.toISOString();
@@ -257,6 +266,7 @@ export function createPosthogCollectionHandler(dependencies: {
       eventSchemaVersion: eventSchema.version,
       eventSchemaSha256,
       eventCoverage,
+      eventFiring,
     });
     const stored = await dependencies.measurements.ingest(ingestion);
     await progress({
@@ -275,6 +285,7 @@ export function createPosthogCollectionHandler(dependencies: {
       cursorVersion: stored.cursor.version,
       noData: report.points.length === 0,
       eventCoverage,
+      eventFiring,
       caveats: [input.consentCaveat, input.coverageCaveat],
     };
   };
@@ -375,6 +386,7 @@ function toMeasurementIngestion(args: {
   eventCoverage:
     | PosthogEventCoverage
     | { status: "not_authorized" | "unavailable"; reason?: string };
+  eventFiring: PosthogEventFiringCoverage | null;
 }): MeasurementIngestion {
   const {
     run,
@@ -389,6 +401,7 @@ function toMeasurementIngestion(args: {
     eventSchemaVersion,
     eventSchemaSha256,
     eventCoverage,
+    eventFiring,
   } = args;
   const retentionDays = input.retentionDays ?? posthogRetentionIntervalDays;
   const descriptor = posthogRetentionDescriptor(retentionDays);
@@ -398,6 +411,7 @@ function toMeasurementIngestion(args: {
     eventSchemaVersion,
     eventSchemaSha256,
     eventCoverage,
+    ...(eventFiring ? { eventFiring } : {}),
   });
   const revision = input.returningEvent
     ? descriptor.revision
@@ -600,4 +614,51 @@ function toMeasurementIngestion(args: {
     version: (previous?.version ?? 0) + 1,
   });
   return { artifact, series, observations, cursor };
+}
+
+function summarizeEventFiring(
+  event: string,
+  startDate: string,
+  endDate: string,
+  expectedDays: number,
+  report: PosthogTrendsReport,
+): PosthogEventFiringCoverage {
+  if (
+    report.points.length > expectedDays ||
+    report.points.some((point) => !/^\d+$/.test(point.value))
+  ) {
+    throw new PosthogCollectorError(
+      "PostHog trend buckets are invalid for firing coverage",
+      "invalid_response",
+      false,
+    );
+  }
+  const measuredDays = report.points.length;
+  const positiveDays = report.points.filter(
+    (point) => BigInt(point.value) > 0n,
+  ).length;
+  const totalCount = measuredDays
+    ? report.points
+        .reduce((total, point) => total + BigInt(point.value), 0n)
+        .toString()
+    : null;
+  const windowComplete = measuredDays === expectedDays;
+  return {
+    event,
+    startDate,
+    endDate,
+    expectedDays,
+    measuredDays,
+    positiveDays,
+    totalCount,
+    status:
+      positiveDays > 0
+        ? "observed"
+        : measuredDays === 0
+          ? "no_data"
+          : windowComplete
+            ? "not_observed"
+            : "incomplete",
+    windowComplete,
+  };
 }

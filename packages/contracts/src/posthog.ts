@@ -5,6 +5,18 @@ export const posthogQueryReadScope = "query:read";
 export const posthogProjectReadScope = "project:read";
 export const posthogEventDefinitionReadScope = "event_definition:read";
 export const posthogCollectionCapability = "measurement.collect.posthog";
+/** Descriptive event-count coverage, never person/identity coverage or a causal outcome. */
+export type PosthogEventFiringCoverage = {
+  event: string;
+  startDate: string;
+  endDate: string;
+  expectedDays: number;
+  measuredDays: number;
+  positiveDays: number;
+  totalCount: string | null;
+  status: "observed" | "not_observed" | "incomplete" | "no_data";
+  windowComplete: boolean;
+};
 export const posthogRetentionIntervalDays = 1;
 export const posthogMaxRetentionIntervalDays = 14;
 export const posthogCohortSizeMetricSuffix = "_cohort_size";

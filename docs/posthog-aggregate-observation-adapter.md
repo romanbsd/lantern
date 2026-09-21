@@ -74,6 +74,29 @@ catalog absence is not proof of broken instrumentation: consent, traffic,
 pipeline delays, or a newly deployed event may explain it. This is an
 instrumentation signal for follow-up, not a causal metric or a funnel.
 
+## Per-event firing coverage (M14-S02c)
+
+Each ordinary trend collection now includes `eventFiring` in its run result and
+bounded aggregate artifact. It counts positive buckets and total events for the
+declared event and the requested closed UTC day window. An event is `observed`
+when any returned bucket is positive, even if other days are missing. It is
+`not_observed` only when every expected day has a returned zero bucket. A
+partial all-zero response is `incomplete`, and no buckets is `no_data` with a
+null total; neither is a healthy zero. `windowComplete`, `measuredDays`, and
+`expectedDays` make this distinction inspectable. Retention collection leaves
+`eventFiring` null because its cohort counts are not daily event totals.
+The existing cursor health still describes whether aggregate buckets were
+ingested; `eventFiring.windowComplete` is the separate whole-window signal.
+
+This is descriptive evidence for one configured event per trend run, not proof
+that the entire application schema is instrumented or that identity linkage is
+adequate. Catalog coverage and firing coverage are independent signals. Neither
+is an experiment outcome or funnel conversion rate. Whole-contract audits and
+aggregate funnels still need separate work; [PostHog's current funnel response
+type](https://github.com/PostHog/posthog/blob/master/frontend/src/queries/schema/schema-general.ts)
+is intentionally loose, so Lantern should pin a real-service response fixture
+before normalizing it into canonical measurements.
+
 ## Application event contract (M14-S02a)
 
 Before scheduling `measurement.collect.posthog`, set `configuration.analytics.posthogEventSchema` for the application, for example:

@@ -1743,9 +1743,9 @@ available to later planning.
 
 ### M14-S02 — Product analytics and funnels
 
-Status: **M14-S02a versioned PostHog event contract and M14-S02b bounded
-event-catalog coverage audit implemented; aggregate funnels and actual
-event-firing/identity coverage measurement remain**.
+Status: **M14-S02a versioned PostHog event contract, M14-S02b bounded
+event-catalog audit, and M14-S02c per-event trend firing coverage implemented;
+aggregate funnels, whole-contract instrumentation, and identity coverage remain**.
 See [PostHog aggregate observation adapter](posthog-aggregate-observation-adapter.md).
 
 Build: configurable funnels/cohorts and privacy-safe aggregate queries; PostHog

@@ -138,6 +138,99 @@ function setup(
 }
 
 describe("PostHog collection capability", () => {
+  it("records observed firing without claiming a complete window from partial buckets", async () => {
+    const context = setup();
+    const result = await context.invoke();
+    expect(result).toMatchObject({
+      eventFiring: {
+        status: "observed",
+        totalCount: "7",
+        expectedDays: 3,
+        measuredDays: 1,
+        positiveDays: 1,
+        windowComplete: false,
+      },
+    });
+    expect(JSON.parse(context.ingestions[0]!.artifact.content!)).toMatchObject({
+      eventFiring: {
+        status: "observed",
+        startDate: "2026-09-18",
+        endDate: "2026-09-20",
+      },
+    });
+  });
+
+  it("distinguishes measured zero from incomplete and missing trend buckets", async () => {
+    const observed = setup();
+    observed.collect.mockResolvedValueOnce({
+      points: [
+        { day: "2026-09-18", value: "0" },
+        { day: "2026-09-19", value: "2" },
+        { day: "2026-09-20", value: "3" },
+      ],
+      aggregateBody: '{"points":[]}',
+    });
+    expect(await observed.invoke()).toMatchObject({
+      eventFiring: {
+        status: "observed",
+        totalCount: "5",
+        measuredDays: 3,
+        positiveDays: 2,
+        windowComplete: true,
+      },
+    });
+
+    const zero = setup();
+    zero.collect.mockResolvedValueOnce({
+      points: ["2026-09-18", "2026-09-19", "2026-09-20"].map((day) => ({
+        day,
+        value: "0",
+      })),
+      aggregateBody: '{"points":[]}',
+    });
+    expect(await zero.invoke()).toMatchObject({
+      noData: false,
+      eventFiring: {
+        status: "not_observed",
+        totalCount: "0",
+        measuredDays: 3,
+        windowComplete: true,
+      },
+    });
+    expect(zero.ingestions[0]!.observations).toHaveLength(3);
+
+    const partial = setup();
+    partial.collect.mockResolvedValueOnce({
+      points: [{ day: "2026-09-20", value: "0" }],
+      aggregateBody: '{"points":[]}',
+    });
+    expect(await partial.invoke()).toMatchObject({
+      noData: false,
+      eventFiring: {
+        status: "incomplete",
+        totalCount: "0",
+        measuredDays: 1,
+        windowComplete: false,
+      },
+    });
+
+    const missing = setup();
+    missing.collect.mockResolvedValueOnce({
+      points: [],
+      aggregateBody: '{"points":[]}',
+    });
+    expect(await missing.invoke()).toMatchObject({
+      noData: true,
+      eventFiring: {
+        status: "no_data",
+        totalCount: null,
+        measuredDays: 0,
+        windowComplete: false,
+      },
+    });
+    expect(missing.ingestions[0]!.cursor.status).toBe("stale");
+  });
+
   it("persists scoped catalog coverage without treating an unseen event as zero", async () => {
     const scoped = setup({
       ...connection,
@@ -277,14 +370,14 @@ describe("PostHog collection capability", () => {
     );
   });
 
-  it("refuses an aggregate projection whose value count differs from its series", async () => {
+  it("refuses malformed trend buckets before ingestion", async () => {
     const context = setup();
     context.collect.mockResolvedValueOnce({
       points: [{ day: "2026-09-20", cohortSize: "10", retained: "4" }] as never,
       aggregateBody: "{}",
     });
     await expect(context.invoke()).rejects.toThrow(
-      "series and aggregate values differ",
+      "trend buckets are invalid for firing coverage",
     );
     expect(context.ingestions).toEqual([]);
   });
@@ -319,6 +412,7 @@ describe("PostHog collection capability", () => {
       },
     });
     const result = await context.invoke();
+    expect(result).toMatchObject({ eventFiring: null });
     expect(context.collect).not.toHaveBeenCalled();
     expect(context.collectRetention).toHaveBeenCalledWith(
       expect.objectContaining({
