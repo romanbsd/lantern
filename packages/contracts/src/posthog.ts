@@ -6,11 +6,18 @@ export const posthogProjectReadScope = "project:read";
 export const posthogCollectionCapability = "measurement.collect.posthog";
 export const posthogRetentionIntervalDays = 1;
 export const posthogMaxRetentionIntervalDays = 14;
-export const posthogRetentionInterval = `d${String(posthogRetentionIntervalDays)}`;
-export const posthogRetentionStreamSuffix = `.retention-${posthogRetentionInterval}`;
 export const posthogCohortSizeMetricSuffix = "_cohort_size";
 export const posthogCohortSizeRole = "cohort_size";
-export const posthogRetainedRole = `retained_${posthogRetentionInterval}`;
+export function posthogRetentionDescriptor(days: number) {
+  const interval = `d${String(days)}`;
+  return {
+    interval,
+    streamSuffix: `.retention-${interval}`,
+    retainedRole: `retained_${interval}`,
+    revision: `posthog-retention-${interval}-v1`,
+    totalIntervals: days + 1,
+  };
+}
 export const posthogMaxLookbackDays = 90;
 const maxDomainStreamLength = 160;
 const connectionStreamSuffixLength = 37; // dot plus UUID
@@ -59,7 +66,7 @@ export const PosthogCollectionInputSchema = z
     const maxRetentionStreamNameLength =
       maxDomainStreamLength -
       connectionStreamSuffixLength -
-      `.retention-d${String(intervalDays)}`.length;
+      posthogRetentionDescriptor(intervalDays).streamSuffix.length;
     // RawArtifact, MetricSeries and CollectionCursor share the stream limit.
     if (
       value.returningEvent &&
