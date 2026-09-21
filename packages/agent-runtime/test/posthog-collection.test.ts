@@ -70,6 +70,15 @@ function setup(
   connectionValue: IntegrationConnection | null = connection,
   runValue: Run = run,
   withClock = true,
+  configuration: unknown = {
+    productSummary: "Spore",
+    analytics: {
+      posthogEventSchema: {
+        version: "spore-events-v1",
+        events: ["onboarding_completed", "session_started"],
+      },
+    },
+  },
 ) {
   const ingestions: Parameters<PosthogMeasurementStore["ingest"]>[0][] = [];
   const failures: CollectionCursor[] = [];
@@ -101,6 +110,7 @@ function setup(
   const handler = createPosthogCollectionHandler({
     connections: { get: vi.fn(async () => connectionValue) },
     measurements: store,
+    loadConfiguration: vi.fn(async () => configuration),
     collectorFor: () => ({ collect, collectRetention }),
     ...(withClock ? { now: () => new Date("2026-09-21T08:05:00.000Z") } : {}),
   });
@@ -114,6 +124,59 @@ function setup(
 }
 
 describe("PostHog collection capability", () => {
+  it("requires declared application events before provider dispatch", async () => {
+    const unconfigured = setup(connection, run, true, {
+      productSummary: "Spore",
+    });
+    await expect(unconfigured.invoke()).rejects.toThrow(
+      "event schema is not configured",
+    );
+    expect(unconfigured.collect).not.toHaveBeenCalled();
+
+    const unknown = setup(connection, {
+      ...run,
+      input: { ...(run.input as Record<string, unknown>), event: "unknown" },
+    });
+    await expect(unknown.invoke()).rejects.toThrow(
+      "not declared in this application's event schema",
+    );
+    expect(unknown.collect).not.toHaveBeenCalled();
+
+    const unknownReturn = setup(connection, {
+      ...run,
+      input: {
+        ...(run.input as Record<string, unknown>),
+        returningEvent: "unknown",
+      },
+    });
+    await expect(unknownReturn.invoke()).rejects.toThrow(
+      "not declared in this application's event schema",
+    );
+    expect(unknownReturn.collectRetention).not.toHaveBeenCalled();
+  });
+
+  it("fingerprints changed event contracts even when the version is reused", async () => {
+    const first = setup();
+    const changed = setup(connection, run, true, {
+      productSummary: "Spore",
+      analytics: {
+        posthogEventSchema: {
+          version: "spore-events-v1",
+          events: ["onboarding_completed", "session_started", "dose_logged"],
+        },
+      },
+    });
+    await first.invoke();
+    await changed.invoke();
+    const firstBody = JSON.parse(first.ingestions[0]!.artifact.content);
+    const changedBody = JSON.parse(changed.ingestions[0]!.artifact.content);
+    expect(firstBody.eventSchemaVersion).toBe(changedBody.eventSchemaVersion);
+    expect(firstBody.eventSchemaSha256).not.toBe(changedBody.eventSchemaSha256);
+    expect(first.ingestions[0]?.series[0]?.id).not.toBe(
+      changed.ingestions[0]?.series[0]?.id,
+    );
+  });
+
   it("persists D7 with isolated identity and a mature-cohort watermark", async () => {
     const context = setup(connection, {
       ...run,
@@ -197,6 +260,10 @@ describe("PostHog collection capability", () => {
       }),
     );
     const saved = context.ingestions[0]!;
+    expect(JSON.parse(saved.artifact.content)).toMatchObject({
+      eventSchemaVersion: "spore-events-v1",
+      eventSchemaSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
     expect(saved.series.map((series) => series.metric)).toEqual([
       "d1_retained_users_cohort_size",
       "d1_retained_users",
@@ -213,6 +280,10 @@ describe("PostHog collection capability", () => {
     expect(saved.cursor).toMatchObject({
       status: "healthy",
       watermarkAt: "2026-09-19T23:59:59.999Z",
+    });
+    expect(saved.cursor.cursor).toMatchObject({
+      eventSchemaVersion: "spore-events-v1",
+      eventSchemaSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     expect(result).toMatchObject({ observationCount: 2, noData: false });
   });

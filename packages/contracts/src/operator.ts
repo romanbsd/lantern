@@ -155,11 +155,27 @@ const StoresSchema = z
   })
   .strict();
 
+export const PosthogEventSchemaSchema = z
+  .object({
+    version: z.string().trim().min(1).max(80),
+    events: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (new Set(value.events).size !== value.events.length)
+      context.addIssue({
+        code: "custom",
+        path: ["events"],
+        message: "Event names must be unique",
+      });
+  });
+
 const AnalyticsSchema = z
   .object({
     ga4PropertyId: OptionalIdentifierSchema.default(null),
     searchConsoleSiteUrl: OptionalIdentifierSchema.default(null),
     firstPartyAnalyticsId: OptionalIdentifierSchema.default(null),
+    posthogEventSchema: PosthogEventSchemaSchema.optional(),
   })
   .strict();
 

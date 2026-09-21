@@ -53,7 +53,18 @@ if (!databaseUrl) {
       (application_id, model_actions_enabled, external_actions_enabled, publishing_enabled)
       VALUES (${applicationId}, true, false, false), (${otherApplicationId}, true, false, false)`;
     await sql`INSERT INTO application_configurations (application_id, configuration)
-      VALUES (${applicationId}, '{}'), (${otherApplicationId}, '{}')`;
+      VALUES (
+        ${applicationId},
+        ${sql.json({
+          productSummary: "Spore",
+          analytics: {
+            posthogEventSchema: {
+              version: "spore-events-v1",
+              events: ["onboarding_completed", "session_started"],
+            },
+          },
+        })}
+      ), (${otherApplicationId}, '{}')`;
     await sql`INSERT INTO agent_runs (
       id, company_id, application_id, role, capability, status, input,
       idempotency_key, trace_id, requested_by_kind, requested_by_id, started_at
@@ -100,6 +111,13 @@ if (!databaseUrl) {
     const handler = createPosthogCollectionHandler({
       connections,
       measurements,
+      loadConfiguration: async (selectedApplicationId) => {
+        const rows = await sql<Array<{ configuration: unknown }>>`
+          SELECT configuration FROM application_configurations
+           WHERE application_id = ${selectedApplicationId}
+        `;
+        return rows[0]?.configuration;
+      },
       collectorFor: () => ({
         collect: async () => {
           reads += 1;
@@ -144,6 +162,10 @@ if (!databaseUrl) {
     >`SELECT content FROM raw_artifacts WHERE application_id = ${applicationId} AND provider = 'posthog'`;
     expect(artifacts).toHaveLength(1);
     expect(artifacts[0]?.content).not.toContain("distinct_id");
+    expect(JSON.parse(artifacts[0]!.content)).toMatchObject({
+      eventSchemaVersion: "spore-events-v1",
+      eventSchemaSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
 
     await invoke(applicationId, true);
     const retained = (
