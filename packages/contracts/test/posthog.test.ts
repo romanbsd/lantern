@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PosthogCollectionInputSchema } from "../src/posthog.js";
+import { ApplicationConfigurationSchema } from "../src/operator.js";
 
 const input = {
   connectionId: "55555555-5555-4555-8555-555555555555",
@@ -68,6 +69,42 @@ describe("PostHog collection input", () => {
         ...input,
         returningEvent: undefined,
         retentionDays: 7,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("application PostHog event contract", () => {
+  it("accepts versioned names and rejects duplicate or empty contracts", () => {
+    const configuration = {
+      productSummary: "Spore",
+      analytics: {
+        posthogEventSchema: {
+          version: "spore-events-v1",
+          events: ["onboarding_completed", "session_started"],
+        },
+      },
+    };
+    expect(
+      ApplicationConfigurationSchema.safeParse(configuration).success,
+    ).toBe(true);
+    expect(
+      ApplicationConfigurationSchema.safeParse({
+        ...configuration,
+        analytics: {
+          posthogEventSchema: {
+            version: "spore-events-v1",
+            events: ["onboarding_completed", "onboarding_completed"],
+          },
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      ApplicationConfigurationSchema.safeParse({
+        ...configuration,
+        analytics: {
+          posthogEventSchema: { version: "spore-events-v1", events: [] },
+        },
       }).success,
     ).toBe(false);
   });

@@ -57,10 +57,23 @@ Retention has its own `.retention-d1.` cursor stream and normalization revision.
 
 Set `retentionDays` to an integer from 1 through 14 alongside `returningEvent` to measure the corresponding closed daily return interval; omitting it keeps D1. `lookbackDays` must exceed `retentionDays`. Lantern requests N+1 cohort values, retains only the initial cohort size and day-N returned count, and discards cohorts whose day-N window is not closed. Each interval has its own `.retention-dN.` stream, metric dimensions, retained role, normalization revision, and cursor watermark. An empty mature set remains `posthog.no_data`, not zero retention. These are aggregate descriptive counts, not attributable lift; validate event semantics and consent per application before scheduling.
 
+## Application event contract (M14-S02a)
+
+Before scheduling `measurement.collect.posthog`, set `configuration.analytics.posthogEventSchema` for the application, for example:
+
+```json
+{
+  "version": "spore-events-v1",
+  "events": ["onboarding_completed", "session_started"]
+}
+```
+
+The collector reloads the application configuration for each run and refuses an unconfigured or undeclared `event` or `returningEvent` before calling PostHog. This is an application-scoped authorization and provenance contract, not proof that the events are actually instrumented: zero rows remain `posthog.no_data`. The saved aggregate and cursor include the version and canonical SHA-256 of the event contract, so edits under a reused version remain distinguishable. The legacy YAML analytics policies govern source-event privacy and normalization; the application configuration controls which provider event names this collection capability may query. Keep them aligned when onboarding an application. Funnel response validation and actual instrumentation-coverage evidence remain separate work.
+
 ## Remaining work
 
 - Credentialed real-service canary for cloud and self-hosted PostHog, including a missing-data window and API rate-limit behavior.
-- Configurable aggregate funnels/cohorts, event-schema versions, instrumentation coverage, and a product-analytics dashboard (M14-S02). Keep individual identities and raw health data outside prompts and memory.
+- Configurable aggregate funnels/cohorts, measured instrumentation coverage, and a product-analytics dashboard (M14-S02). Keep individual identities and raw health data outside prompts and memory.
 - Dedicated PostHog timeout/rate-limit controls if portfolio scale warrants them. This first slice shares the worker's bounded analytics timeout.
 
 Provider API references: [PostHog product analytics query API](https://posthog.com/docs/product-analytics/surfaces/api) and [private API/authentication](https://posthog.com/docs/api).

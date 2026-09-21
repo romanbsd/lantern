@@ -18,6 +18,7 @@ import {
   posthogCohortSizeMetricSuffix,
   posthogCohortSizeRole,
   PosthogCollectionInputSchema,
+  ApplicationConfigurationSchema,
   type ArtifactBlobStore,
 } from "@lantern/contracts";
 import {
@@ -61,6 +62,7 @@ export type PosthogMeasurementStore = {
 export function createPosthogCollectionHandler(dependencies: {
   connections: Pick<IntegrationConnectionStore, "get">;
   measurements: PosthogMeasurementStore;
+  loadConfiguration(applicationId: string): Promise<unknown>;
   collectorFor: (connection: IntegrationConnection) => {
     collect(request: PosthogTrendsRequest): Promise<PosthogTrendsReport>;
     collectRetention(
@@ -75,6 +77,29 @@ export function createPosthogCollectionHandler(dependencies: {
   const now = dependencies.now ?? (() => new Date());
   return async ({ run, progress }) => {
     const input = PosthogCollectionInputSchema.parse(run.input);
+    const parsedConfiguration = ApplicationConfigurationSchema.safeParse(
+      await dependencies.loadConfiguration(run.applicationId),
+    );
+    if (!parsedConfiguration.success)
+      throw new NonRetryableAgentError(
+        "PostHog application configuration is invalid",
+        { cause: parsedConfiguration.error },
+      );
+    const configuration = parsedConfiguration.data;
+    const eventSchema = configuration.analytics.posthogEventSchema;
+    if (!eventSchema)
+      throw new NonRetryableAgentError(
+        "PostHog event schema is not configured for this application",
+      );
+    if (
+      !eventSchema.events.includes(input.event) ||
+      (input.returningEvent &&
+        !eventSchema.events.includes(input.returningEvent))
+    )
+      throw new NonRetryableAgentError(
+        "PostHog event is not declared in this application's event schema",
+      );
+    const eventSchemaSha256 = canonicalSha256(eventSchema);
     const connection = await dependencies.connections.get(
       run.applicationId,
       input.connectionId,
@@ -129,6 +154,8 @@ export function createPosthogCollectionHandler(dependencies: {
     } catch (error) {
       const timestamp = attemptedAt.toISOString();
       const cursorValue: JsonValue = previous?.cursor ?? {
+        eventSchemaVersion: eventSchema.version,
+        eventSchemaSha256,
         connectionId: connection.id,
         stream,
         event: input.event,
@@ -189,6 +216,8 @@ export function createPosthogCollectionHandler(dependencies: {
       startDate,
       endDate,
       report,
+      eventSchemaVersion: eventSchema.version,
+      eventSchemaSha256,
     });
     const stored = await dependencies.measurements.ingest(ingestion);
     await progress({
@@ -230,6 +259,13 @@ export function registerPosthogCollectionCapability(
     createPosthogCollectionHandler({
       connections,
       measurements,
+      loadConfiguration: async (applicationId) => {
+        const rows = await database.sql<Array<{ configuration: unknown }>>`
+          SELECT configuration FROM application_configurations
+           WHERE application_id = ${applicationId}
+        `;
+        return rows[0]?.configuration;
+      },
       collectorFor: (connection) => {
         if (!connection.secretRef)
           throw new PosthogCollectorError(
@@ -293,6 +329,8 @@ function toMeasurementIngestion(args: {
   startDate: string;
   endDate: string;
   report: PosthogTrendsReport | PosthogRetentionReport;
+  eventSchemaVersion: string;
+  eventSchemaSha256: string;
 }): MeasurementIngestion {
   const {
     run,
@@ -304,11 +342,17 @@ function toMeasurementIngestion(args: {
     startDate,
     endDate,
     report,
+    eventSchemaVersion,
+    eventSchemaSha256,
   } = args;
   const retentionDays = input.retentionDays ?? posthogRetentionIntervalDays;
   const descriptor = posthogRetentionDescriptor(retentionDays);
   const createdAt = attemptedAt.toISOString();
-  const content = report.aggregateBody;
+  const content = JSON.stringify({
+    ...JSON.parse(report.aggregateBody),
+    eventSchemaVersion,
+    eventSchemaSha256,
+  });
   const revision = input.returningEvent
     ? descriptor.revision
     : posthogNormalizationRevision;
@@ -369,6 +413,8 @@ function toMeasurementIngestion(args: {
       unit: "count",
       dimensions: {
         event: input.event,
+        event_schema_version: eventSchemaVersion,
+        event_schema_sha256: eventSchemaSha256,
         ...(input.returningEvent
           ? {
               returning_event: input.returningEvent,
@@ -443,6 +489,8 @@ function toMeasurementIngestion(args: {
     });
   });
   const cursorValue: JsonValue = {
+    eventSchemaVersion,
+    eventSchemaSha256,
     connectionId: connection.id,
     projectId: connection.accountIdentity,
     event: input.event,

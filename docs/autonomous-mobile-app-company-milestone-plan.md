@@ -1743,6 +1743,10 @@ available to later planning.
 
 ### M14-S02 — Product analytics and funnels
 
+Status: **M14-S02a application-scoped, versioned PostHog event contract enforced
+before collection; aggregate funnels and measured instrumentation coverage remain**.
+See [PostHog aggregate observation adapter](posthog-aggregate-observation-adapter.md).
+
 Build: configurable funnels/cohorts and privacy-safe aggregate queries; PostHog
 as the preferred product-analytics adapter (or current app analytics) behind a
 normalized port; event-schema versions and instrumentation gaps; observations
