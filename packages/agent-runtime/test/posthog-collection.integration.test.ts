@@ -25,6 +25,7 @@ if (!databaseUrl) {
   const applicationId = "61616161-6161-4161-8161-616161616161";
   const otherApplicationId = "62626262-6262-4262-8262-626262626262";
   const runId = "71717171-7171-4171-8171-717171717171";
+  const retentionRunId = "72717171-7171-4171-8171-717171717171";
   let sql: ReturnType<typeof postgres>;
 
   beforeAll(async () => {
@@ -60,6 +61,15 @@ if (!databaseUrl) {
       ${runId}, ${companyId}, ${applicationId}, 'analytics-collector',
       'measurement.collect.posthog', 'running', '{}',
       'posthog-integration-first', '74747474-7474-4474-8474-747474747474',
+      'human', 'operator', '2026-09-21T08:00:00Z'
+    )`;
+    await sql`INSERT INTO agent_runs (
+      id, company_id, application_id, role, capability, status, input,
+      idempotency_key, trace_id, requested_by_kind, requested_by_id, started_at
+    ) VALUES (
+      ${retentionRunId}, ${companyId}, ${applicationId}, 'analytics-collector',
+      'measurement.collect.posthog', 'running', '{}',
+      'posthog-integration-retention', '74747474-7474-4474-8474-747474747474',
       'human', 'operator', '2026-09-21T08:00:00Z'
     )`;
   });
@@ -99,12 +109,17 @@ if (!databaseUrl) {
               '{"kind":"posthog_daily_event_aggregate","points":[{"day":"2026-09-20","value":"7"}]}',
           };
         },
+        collectRetention: async () => ({
+          points: [{ day: "2026-09-19", cohortSize: "10", retained: "4" }],
+          aggregateBody:
+            '{"kind":"posthog_d1_retention_aggregate","points":[{"day":"2026-09-19","cohortSize":"10","retained":"4"}]}',
+        }),
       }),
       now: () => new Date("2026-09-21T08:00:00Z"),
     });
-    const invoke = (selectedApplicationId: string) =>
+    const invoke = (selectedApplicationId: string, retention = false) =>
       handler({
-        run: runFor(selectedApplicationId, connection.id),
+        run: runFor(selectedApplicationId, connection.id, retention),
         progress: async () => undefined,
         isCancellationRequested: async () => false,
       });
@@ -130,6 +145,34 @@ if (!databaseUrl) {
     expect(artifacts).toHaveLength(1);
     expect(artifacts[0]?.content).not.toContain("distinct_id");
 
+    await invoke(applicationId, true);
+    const retained = (
+      await measurements.listObservations(applicationId)
+    ).filter(
+      (observation) =>
+        observation.normalizationRevision === "posthog-retention-d1-v1",
+    );
+    expect(retained.map((observation) => observation.value).sort()).toEqual([
+      "10",
+      "4",
+    ]);
+    expect(
+      retained.every(
+        (observation) =>
+          observation.rawArtifactId !== observations[0]?.rawArtifactId,
+      ),
+    ).toBe(true);
+    expect(
+      await measurements.getCursor(
+        applicationId,
+        "posthog",
+        `activation.retention-d1.${connection.id}`,
+      ),
+    ).toMatchObject({
+      status: "healthy",
+      watermarkAt: "2026-09-19T23:59:59.999Z",
+    });
+
     const crossed = await invoke(otherApplicationId).catch(
       (error: unknown) => error,
     );
@@ -138,9 +181,13 @@ if (!databaseUrl) {
     expect(reads).toBe(1);
   });
 
-  function runFor(selectedApplicationId: string, connectionId: string): Run {
+  function runFor(
+    selectedApplicationId: string,
+    connectionId: string,
+    retention = false,
+  ): Run {
     return {
-      id: runId,
+      id: retention ? retentionRunId : runId,
       type: "run",
       schemaVersion: "1.0.0",
       companyId,
@@ -158,7 +205,8 @@ if (!databaseUrl) {
         connectionId,
         stream: "activation",
         event: "onboarding_completed",
-        metric: "onboarding_completions",
+        metric: retention ? "d1_retained_users" : "onboarding_completions",
+        ...(retention ? { returningEvent: "session_started" } : {}),
         lookbackDays: 3,
         freshnessHours: 48,
         consentCaveat: "Only opted-in product events.",

@@ -14,6 +14,8 @@ export const PosthogCollectionInputSchema = z
       .max(120)
       .regex(/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/),
     event: z.string().trim().min(1).max(120),
+    /** When present, collect complete D1 retention cohorts instead of event totals. */
+    returningEvent: z.string().trim().min(1).max(120).optional(),
     metric: z
       .string()
       .min(1)
@@ -24,7 +26,21 @@ export const PosthogCollectionInputSchema = z
     consentCaveat: z.string().trim().min(1).max(1_000),
     coverageCaveat: z.string().trim().min(1).max(1_000),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (value.returningEvent && value.lookbackDays < 2)
+      context.addIssue({
+        code: "custom",
+        path: ["lookbackDays"],
+        message: "D1 retention needs at least two closed days",
+      });
+    if (value.returningEvent && value.metric.length > 108)
+      context.addIssue({
+        code: "custom",
+        path: ["metric"],
+        message: "D1 retention metric name is too long",
+      });
+  });
 
 export type PosthogCollectionInput = z.infer<
   typeof PosthogCollectionInputSchema

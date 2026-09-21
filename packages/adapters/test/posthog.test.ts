@@ -26,6 +26,93 @@ function projectAwareFetch(queryResponse: () => Response, timezone = "UTC") {
 }
 
 describe("PosthogTrendsCollector", () => {
+  it("queries D1 retention and retains only complete aggregate cohorts", async () => {
+    const fetchImplementation = projectAwareFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                date: "2026-09-19T00:00:00Z",
+                values: [{ count: 8 }, { count: 0 }],
+              },
+              {
+                date: "2026-09-18T00:00:00Z",
+                values: [{ count: 10 }, { count: 4 }],
+                persons: [{ email: "private" }],
+              },
+              {
+                date: "2026-09-20T00:00:00Z",
+                values: [{ count: 3 }, { count: 0 }],
+              },
+            ],
+            person: { email: "private" },
+          }),
+        ),
+    );
+    const report = await new PosthogTrendsCollector(
+      credential,
+      5_000,
+      fetchImplementation,
+    ).collectRetention({ ...request, returningEvent: "session_started" });
+    expect(report.points).toEqual([
+      { day: "2026-09-18", cohortSize: "10", retained: "4" },
+      { day: "2026-09-19", cohortSize: "8", retained: "0" },
+    ]);
+    expect(report.aggregateBody).not.toContain("private");
+    expect(
+      JSON.parse(String(fetchImplementation.mock.calls[1]?.[1]?.body)),
+    ).toMatchObject({
+      refresh: "force_blocking",
+      query: {
+        kind: "RetentionQuery",
+        retentionFilter: {
+          period: "Day",
+          totalIntervals: 2,
+          targetEntity: { id: "onboarding_completed", type: "events" },
+          returningEntity: { id: "session_started", type: "events" },
+        },
+      },
+    });
+  });
+
+  it.each([
+    { results: [{ date: "2026-09-18", values: [{ count: 5 }] }] },
+    { results: [{ date: "2026-09-18", values: [{ count: 5 }, { count: 6 }] }] },
+    {
+      results: [
+        {
+          date: "2026-09-18",
+          values: [{ count: 5 }, { count: 2 }],
+          breakdown_value: "private",
+        },
+      ],
+    },
+    { results: [{ date: "2026-09-21", values: [{ count: 5 }, { count: 2 }] }] },
+    {
+      results: [
+        { date: "2026-09-18", values: [{ count: 5 }, { count: 2 }] },
+        { date: "2026-09-18", values: [{ count: 5 }, { count: 2 }] },
+      ],
+    },
+    {
+      results: [{ date: "2026-09-18", values: [{ count: 5 }, { count: 2 }] }],
+      query_status: { complete: false },
+    },
+  ])("refuses malformed or incomplete retention cohorts %#", async (body) => {
+    const collector = new PosthogTrendsCollector(
+      credential,
+      5_000,
+      projectAwareFetch(() => new Response(JSON.stringify(body))),
+    );
+    await expect(
+      collector.collectRetention({
+        ...request,
+        returningEvent: "session_started",
+      }),
+    ).rejects.toMatchObject({ kind: "invalid_response" });
+  });
+
   it("requests only a fresh, aggregate daily event trend and retains only aggregate buckets", async () => {
     const fetchImplementation = projectAwareFetch(
       () =>
@@ -123,6 +210,29 @@ describe("PosthogTrendsCollector", () => {
         fetchImplementation,
       ).collect(request),
     ).rejects.toMatchObject({ kind: "invalid_response" });
+  });
+
+  it("classifies a broken response stream without exposing its body", async () => {
+    const fetchImplementation = projectAwareFetch(
+      () =>
+        new Response(
+          new ReadableStream({
+            pull() {
+              throw new Error("private stream detail");
+            },
+            cancel() {
+              throw new Error("private cancel detail");
+            },
+          }),
+        ),
+    );
+    await expect(
+      new PosthogTrendsCollector(
+        credential,
+        5_000,
+        fetchImplementation,
+      ).collectRetention({ ...request, returningEvent: "session_started" }),
+    ).rejects.toMatchObject({ kind: "network", retryable: true });
   });
 
   it("classifies provider failures without leaking provider bodies", async () => {
