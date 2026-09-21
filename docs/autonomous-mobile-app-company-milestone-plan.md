@@ -1541,14 +1541,17 @@ products provide.
 ### M10-S01 — Experiment provider adapters and decision ledger
 
 Status: **decision ledger, accepted-decision materialization, native GrowthBook
-result ingestion, and PostHog daily aggregate event observations implemented;
-PostHog funnels/retention and GrowthBook flag mutation remain**. See
+result ingestion, and PostHog daily event totals and D1 retention implemented;
+PostHog funnels/longer retention and GrowthBook flag mutation remain**. See
 [M10-S01a experiment decision ledger](experiment-decision-ledger-plan.md) and
 [M10-S01b accepted decision materialization](experiment-decision-materialization-plan.md).
 
 [M10-S01c native GrowthBook result ingestion](growthbook-measurement-adapter.md).
 
 [M10-S01d PostHog aggregate observation adapter](posthog-aggregate-observation-adapter.md).
+
+M10-S01e extends that adapter with complete D1 cohort retention counts; a
+credentialed PostHog canary is still pending.
 
 Build: GrowthBook adapter for flags, allocation, and frequentist/Bayesian
 results (official MCP allowed behind method grants); PostHog adapter for

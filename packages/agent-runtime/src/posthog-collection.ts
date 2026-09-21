@@ -4,6 +4,8 @@ import {
   PosthogTrendsCollector,
   parsePosthogCredential,
   posthogNormalizationRevision,
+  posthogRetentionNormalizationRevision,
+  type PosthogRetentionReport,
   type PosthogTrendsReport,
   type PosthogTrendsRequest,
 } from "@lantern/adapters";
@@ -58,6 +60,9 @@ export function createPosthogCollectionHandler(dependencies: {
   measurements: PosthogMeasurementStore;
   collectorFor: (connection: IntegrationConnection) => {
     collect(request: PosthogTrendsRequest): Promise<PosthogTrendsReport>;
+    collectRetention(
+      request: PosthogTrendsRequest & { returningEvent: string },
+    ): Promise<PosthogRetentionReport>;
   };
   now?: () => Date;
 }): AgentCapabilityHandler {
@@ -69,7 +74,7 @@ export function createPosthogCollectionHandler(dependencies: {
       input.connectionId,
     );
     assertConnection(connection, run.applicationId);
-    const stream = `${input.stream}.${connection.id}`;
+    const stream = `${input.stream}${input.returningEvent ? ".retention-d1" : ""}.${connection.id}`;
     const previous = await dependencies.measurements.getCursor(
       run.applicationId,
       posthogProvider,
@@ -95,14 +100,23 @@ export function createPosthogCollectionHandler(dependencies: {
       startDate,
       endDate,
     });
-    let report: PosthogTrendsReport;
+    let report: PosthogTrendsReport | PosthogRetentionReport;
     try {
-      report = await dependencies.collectorFor(connection).collect({
+      const collector = dependencies.collectorFor(connection);
+      const request = {
         projectId: connection.accountIdentity,
         event: input.event,
         startDate,
         endDate,
-      });
+      };
+      if (input.returningEvent) {
+        report = await collector.collectRetention({
+          ...request,
+          returningEvent: input.returningEvent,
+        });
+      } else {
+        report = await collector.collect(request);
+      }
     } catch (error) {
       const timestamp = attemptedAt.toISOString();
       const cursorValue: JsonValue = previous?.cursor ?? {
@@ -269,7 +283,7 @@ function toMeasurementIngestion(args: {
   attemptedAt: Date;
   startDate: string;
   endDate: string;
-  report: PosthogTrendsReport;
+  report: PosthogTrendsReport | PosthogRetentionReport;
 }): MeasurementIngestion {
   const {
     run,
@@ -284,6 +298,9 @@ function toMeasurementIngestion(args: {
   } = args;
   const createdAt = attemptedAt.toISOString();
   const content = report.aggregateBody;
+  const revision = input.returningEvent
+    ? posthogRetentionNormalizationRevision
+    : posthogNormalizationRevision;
   const contentSha256 = createHash("sha256").update(content).digest("hex");
   const artifactId = deterministicUuid(
     `${run.id}:${stream}:artifact:${contentSha256}`,
@@ -294,7 +311,7 @@ function toMeasurementIngestion(args: {
       source: posthogProvider,
       observedAt: createdAt,
       contentSha256,
-      revision: posthogNormalizationRevision,
+      revision,
     },
   ];
   const artifact = parseCompanyDefinition<RawArtifact>("RawArtifact", {
@@ -311,7 +328,7 @@ function toMeasurementIngestion(args: {
     provenance,
     provider: posthogProvider,
     stream,
-    sourceId: `${connection.accountIdentity}:${input.event}:${startDate}:${endDate}:${run.id}`,
+    sourceId: `${connection.accountIdentity}:${input.event}:${input.returningEvent ?? "total"}:${startDate}:${endDate}:${run.id}`,
     mediaType: "application/json",
     encoding: "utf8",
     content,
@@ -321,44 +338,31 @@ function toMeasurementIngestion(args: {
     sourceUpdatedAt: null,
     sensitivity: "internal",
   });
-  const definition = {
-    provider: posthogProvider,
-    stream,
-    metric: input.metric,
-    unit: "count",
-    dimensions: { event: input.event },
-  };
-  const definitionSha256 = metricSeriesDefinitionSha256(definition);
-  const series = parseCompanyDefinition<MetricSeries>("MetricSeries", {
-    id: deterministicUuid(
-      `${run.applicationId}:${posthogProvider}:series:${definitionSha256}`,
-    ),
-    type: "metric_series",
-    schemaVersion: "1.0.0",
-    companyId: run.companyId,
-    applicationId: run.applicationId,
-    createdAt,
-    createdBy: { kind: "service", id: "posthog-normalizer" },
-    traceId: run.traceId,
-    causationId: run.id,
-    correlationId: run.correlationId ?? run.id,
-    provenance,
-    ...definition,
-    definitionSha256,
-  });
-  const freshUntil = new Date(
-    attemptedAt.getTime() + input.freshnessHours * 3_600_000,
-  ).toISOString();
-  const observations = report.points.map((point) => {
-    const windowStart = `${point.day}T00:00:00.000Z`;
-    const windowEnd = new Date(
-      Date.parse(windowStart) + 86_400_000,
-    ).toISOString();
-    return parseCompanyDefinition<MetricObservation>("MetricObservation", {
+  const definitions = input.returningEvent
+    ? [
+        { metric: `${input.metric}_cohort_size`, role: "cohort_size" },
+        { metric: input.metric, role: "retained_d1" },
+      ]
+    : [{ metric: input.metric, role: "event_total" }];
+  const series = definitions.map(({ metric, role }) => {
+    const definition = {
+      provider: posthogProvider,
+      stream,
+      metric,
+      unit: "count",
+      dimensions: {
+        event: input.event,
+        ...(input.returningEvent
+          ? { returning_event: input.returningEvent, interval: "d1", role }
+          : {}),
+      },
+    };
+    const definitionSha256 = metricSeriesDefinitionSha256(definition);
+    return parseCompanyDefinition<MetricSeries>("MetricSeries", {
       id: deterministicUuid(
-        `${artifactId}:${series.id}:${windowStart}:${posthogNormalizationRevision}`,
+        `${run.applicationId}:${posthogProvider}:series:${definitionSha256}`,
       ),
-      type: "metric_observation",
+      type: "metric_series",
       schemaVersion: "1.0.0",
       companyId: run.companyId,
       applicationId: run.applicationId,
@@ -368,22 +372,60 @@ function toMeasurementIngestion(args: {
       causationId: run.id,
       correlationId: run.correlationId ?? run.id,
       provenance,
-      seriesId: series.id,
-      windowStart,
-      windowEnd,
-      value: point.value,
-      identityCoverage: 0,
-      attributionConfidence: 0,
-      rawArtifactId: artifactId,
-      normalizationRevision: posthogNormalizationRevision,
-      normalizedAt: createdAt,
-      freshUntil,
+      ...definition,
+      definitionSha256,
+    });
+  });
+  const freshUntil = new Date(
+    attemptedAt.getTime() + input.freshnessHours * 3_600_000,
+  ).toISOString();
+  const observations = report.points.flatMap((point) => {
+    const windowStart = `${point.day}T00:00:00.000Z`;
+    const windowEnd = new Date(
+      Date.parse(windowStart) + 86_400_000,
+    ).toISOString();
+    const values =
+      "cohortSize" in point
+        ? [point.cohortSize, point.retained]
+        : [point.value];
+    return series.map((metricSeries, index) => {
+      const value = values[index];
+      if (value === undefined)
+        throw new Error("PostHog metric series and aggregate values differ");
+      return parseCompanyDefinition<MetricObservation>("MetricObservation", {
+        id: deterministicUuid(
+          `${artifactId}:${metricSeries.id}:${windowStart}:${revision}`,
+        ),
+        type: "metric_observation",
+        schemaVersion: "1.0.0",
+        companyId: run.companyId,
+        applicationId: run.applicationId,
+        createdAt,
+        createdBy: { kind: "service", id: "posthog-normalizer" },
+        traceId: run.traceId,
+        causationId: run.id,
+        correlationId: run.correlationId ?? run.id,
+        provenance,
+        seriesId: metricSeries.id,
+        windowStart,
+        windowEnd,
+        value,
+        identityCoverage: 0,
+        attributionConfidence: 0,
+        rawArtifactId: artifactId,
+        normalizationRevision: revision,
+        normalizedAt: createdAt,
+        freshUntil,
+      });
     });
   });
   const cursorValue: JsonValue = {
     connectionId: connection.id,
     projectId: connection.accountIdentity,
     event: input.event,
+    ...(input.returningEvent
+      ? { returningEvent: input.returningEvent, interval: "D1" }
+      : {}),
     stream: input.stream,
     startDate,
     endDate,
@@ -412,7 +454,9 @@ function toMeasurementIngestion(args: {
     cursor: cursorValue,
     cursorSha256: canonicalSha256(cursorValue),
     watermarkAt: observations.length
-      ? `${endDate}T23:59:59.999Z`
+      ? input.returningEvent
+        ? `${new Date(Date.parse(`${endDate}T00:00:00.000Z`) - 86_400_000).toISOString().slice(0, 10)}T23:59:59.999Z`
+        : `${endDate}T23:59:59.999Z`
       : (previous?.watermarkAt ?? null),
     lastAttemptAt: createdAt,
     lastSuccessAt: observations.length
@@ -429,5 +473,5 @@ function toMeasurementIngestion(args: {
     updatedAt: createdAt,
     version: (previous?.version ?? 0) + 1,
   });
-  return { artifact, series: [series], observations, cursor };
+  return { artifact, series, observations, cursor };
 }

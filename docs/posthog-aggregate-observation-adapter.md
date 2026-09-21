@@ -1,4 +1,4 @@
-# PostHog aggregate observation adapter (M10-S01d)
+# PostHog aggregate observation adapter (M10-S01d/e)
 
 Status: implemented and fixture-tested. A credentialed PostHog canary has not yet been run.
 
@@ -46,6 +46,12 @@ Queue an application run with capability `measurement.collect.posthog` and input
 The generic application run API and run schedules can dispatch this capability. Each run verifies the project ID and UTC reporting timezone before querying the latest _closed UTC days_ using a bounded lookback. Non-UTC projects fail closed until a timezone-aware adapter exists. Recurring schedules re-read recent history as late events arrive. The collector asks PostHog to calculate synchronously (`force_blocking`); it refuses incomplete, multi-series, malformed, duplicate-day, or out-of-window responses. A 512 KiB query response limit and timeout bound the read.
 
 Only a normalized aggregate projection is retained as the artifact. Person/session data, provider SQL, and arbitrary response metadata are discarded. Observations have `identityCoverage=0` and `attributionConfidence=0`: daily event totals are descriptive product signals, **not** causal experiment outcomes. An empty set of buckets leaves the cursor stale with `posthog.no_data`, never a healthy zero. Failed reads record a failed cursor; no observation is ingested.
+
+## D1 retention (M10-S01e)
+
+The same `measurement.collect.posthog` capability also accepts `"returningEvent": "session_started"`. Here `event` is the first-time cohort event and `metric` names the retained-user count, for example `d1_retained_users`. Set `lookbackDays` to at least 2. The query uses PostHog's `RetentionQuery` with a one-day return interval, first-time cohorts, no breakdown, and the same UTC project verification and bounded response. Lantern retains only two counts for each mature cohort day: `<metric>_cohort_size` and `<metric>` (D1 retained). The final cohort day is excluded because its return window has not closed. If no mature cohorts remain, the cursor is stale `posthog.no_data`, never a healthy zero.
+
+Retention has its own `.retention-d1.` cursor stream and normalization revision. Counts remain descriptive (`identityCoverage=0`, `attributionConfidence=0`), not experiment lift. Configure stable event semantics and consent coverage per application; definition changes warrant a new stream. This has fixture and PostgreSQL-path tests, but no credentialed live PostHog canary yet. [PostHog's retention query guidance](https://github.com/PostHog/posthog/blob/master/services/mcp/definitions/prompts/query-retention.md) documents the two event entities and daily cohort intervals.
 
 ## Remaining work
 

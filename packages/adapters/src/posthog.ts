@@ -78,6 +78,31 @@ export type PosthogTrendsReport = {
   aggregateBody: string;
 };
 
+export const posthogRetentionNormalizationRevision = "posthog-retention-d1-v1";
+export type PosthogRetentionRequest = PosthogTrendsRequest & {
+  returningEvent: string;
+};
+export type PosthogRetentionPoint = {
+  day: string;
+  cohortSize: string;
+  retained: string;
+};
+export type PosthogRetentionReport = {
+  points: readonly PosthogRetentionPoint[];
+  aggregateBody: string;
+};
+
+const RetentionResponseSchema = z.looseObject({
+  results: z.array(
+    z.looseObject({
+      date: z.string(),
+      values: z.array(z.looseObject({ count: z.number().int().nonnegative() })),
+      breakdown_value: z.never().optional(),
+    }),
+  ),
+  query_status: z.looseObject({ complete: z.boolean().optional() }).optional(),
+});
+
 const ResponseSchema = z.looseObject({
   results: z.array(
     z.looseObject({
@@ -275,6 +300,184 @@ export class PosthogTrendsCollector {
         durationMs: Date.now() - startedAt,
       },
       "PostHog aggregate collection completed",
+    );
+    return { points, aggregateBody };
+  }
+
+  async collectRetention(
+    request: PosthogRetentionRequest,
+  ): Promise<PosthogRetentionReport> {
+    if (
+      !/^[1-9][0-9]*$/.test(request.projectId) ||
+      !validDay(request.startDate) ||
+      !validDay(request.endDate) ||
+      request.startDate >= request.endDate ||
+      !request.event.trim() ||
+      request.event.length > 120 ||
+      !request.returningEvent.trim() ||
+      request.returningEvent.length > 120
+    ) {
+      throw new PosthogCollectorError(
+        "PostHog retention query identity or window is invalid",
+        "configuration",
+        false,
+      );
+    }
+    const base = this.credential.baseUrl.endsWith("/")
+      ? this.credential.baseUrl
+      : `${this.credential.baseUrl}/`;
+    await this.assertUtcProject(
+      new URL(`api/projects/${request.projectId}/`, base),
+      request.projectId,
+    );
+    let response: Response;
+    try {
+      response = await this.fetchImplementation(
+        new URL(`api/projects/${request.projectId}/query/`, base),
+        {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            accept: "application/json",
+            authorization: `Bearer ${this.credential.apiKey}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            query: {
+              kind: "RetentionQuery",
+              retentionFilter: {
+                period: "Day",
+                totalIntervals: 2,
+                targetEntity: {
+                  id: request.event,
+                  name: request.event,
+                  type: "events",
+                },
+                returningEntity: {
+                  id: request.returningEvent,
+                  name: request.returningEvent,
+                  type: "events",
+                },
+                retentionType: "retention_first_time",
+                retentionReference: "total",
+                cumulative: false,
+              },
+              dateRange: {
+                date_from: request.startDate,
+                date_to: request.endDate,
+                explicitDate: true,
+              },
+              filterTestAccounts: true,
+            },
+            refresh: "force_blocking",
+          }),
+          signal: AbortSignal.timeout(this.timeoutMs),
+        },
+      );
+    } catch (error) {
+      const timeout =
+        error instanceof Error &&
+        (error.name === "TimeoutError" || error.name === "AbortError");
+      throw new PosthogCollectorError(
+        timeout
+          ? "PostHog retention query timed out"
+          : "PostHog retention query failed",
+        timeout ? "timeout" : "network",
+        true,
+        { cause: error },
+      );
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      const kind =
+        response.status === 401 || response.status === 403
+          ? "unauthorized"
+          : response.status === 429
+            ? "rate_limited"
+            : response.status >= 500
+              ? "server_error"
+              : "configuration";
+      throw new PosthogCollectorError(
+        `PostHog retention query returned HTTP ${String(response.status)}`,
+        kind,
+        kind === "rate_limited" || kind === "server_error",
+      );
+    }
+    const body = await readBoundedBody(response, POSTHOG_MAX_RESPONSE_BYTES);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch (error) {
+      throw new PosthogCollectorError(
+        "PostHog retention query returned invalid JSON",
+        "invalid_response",
+        false,
+        { cause: error },
+      );
+    }
+    const result = RetentionResponseSchema.safeParse(parsed);
+    if (
+      !result.success ||
+      result.data.query_status?.complete === false ||
+      result.data.results.length > 90
+    ) {
+      throw new PosthogCollectorError(
+        "PostHog retention query returned incomplete or ambiguous results",
+        "invalid_response",
+        false,
+      );
+    }
+    const seen = new Set<string>();
+    const points: PosthogRetentionPoint[] = [];
+    for (const cohort of result.data.results) {
+      const day = cohort.date.slice(0, 10);
+      const [initial, returned] = cohort.values;
+      if (
+        !validDay(day) ||
+        !/^\d{4}-\d{2}-\d{2}(?:T00:00:00(?:\.\d+)?(?:Z|\+00:00))?$/.test(
+          cohort.date,
+        ) ||
+        day < request.startDate ||
+        day > request.endDate ||
+        seen.has(day) ||
+        cohort.values.length !== 2 ||
+        !initial ||
+        !returned ||
+        returned.count > initial.count
+      ) {
+        throw new PosthogCollectorError(
+          "PostHog retention query returned an invalid cohort",
+          "invalid_response",
+          false,
+        );
+      }
+      seen.add(day);
+      // The final cohort has no complete D1 return window yet.
+      if (day === request.endDate) continue;
+      points.push({
+        day,
+        cohortSize: String(initial.count),
+        retained: String(returned.count),
+      });
+    }
+    points.sort((a, b) => a.day.localeCompare(b.day));
+    const aggregateBody = JSON.stringify({
+      kind: "posthog_d1_retention_aggregate",
+      revision: posthogRetentionNormalizationRevision,
+      projectId: request.projectId,
+      event: request.event,
+      returningEvent: request.returningEvent,
+      startDate: request.startDate,
+      endDate: request.endDate,
+      points,
+    });
+    this.logger?.info(
+      {
+        eventType: "adapter.posthog.retention.completed",
+        projectId: request.projectId,
+        cohortCount: points.length,
+      },
+      "PostHog D1 retention collection completed",
     );
     return { points, aggregateBody };
   }

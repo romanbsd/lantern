@@ -8,6 +8,7 @@ import type { MeasurementIngestion } from "@lantern/db";
 import { PosthogCollectorError } from "@lantern/adapters";
 import {
   createPosthogCollectionHandler,
+  registerPosthogCollectionCapability,
   type PosthogMeasurementStore,
 } from "../src/posthog-collection.js";
 import { isNonRetryableAgentError } from "../src/execution-error.js";
@@ -65,7 +66,11 @@ const run = {
   },
 } as Run;
 
-function setup(connectionValue: IntegrationConnection | null = connection) {
+function setup(
+  connectionValue: IntegrationConnection | null = connection,
+  runValue: Run = run,
+  withClock = true,
+) {
   const ingestions: Parameters<PosthogMeasurementStore["ingest"]>[0][] = [];
   const failures: CollectionCursor[] = [];
   const store: PosthogMeasurementStore = {
@@ -88,22 +93,109 @@ function setup(connectionValue: IntegrationConnection | null = connection) {
     points: [{ day: "2026-09-20", value: "7" }],
     aggregateBody: '{"points":[{"day":"2026-09-20","value":"7"}]}',
   }));
+  const collectRetention = vi.fn(async () => ({
+    points: [{ day: "2026-09-19", cohortSize: "10", retained: "4" }],
+    aggregateBody:
+      '{"points":[{"day":"2026-09-19","cohortSize":"10","retained":"4"}]}',
+  }));
   const handler = createPosthogCollectionHandler({
     connections: { get: vi.fn(async () => connectionValue) },
     measurements: store,
-    collectorFor: () => ({ collect }),
-    now: () => new Date("2026-09-21T08:05:00.000Z"),
+    collectorFor: () => ({ collect, collectRetention }),
+    ...(withClock ? { now: () => new Date("2026-09-21T08:05:00.000Z") } : {}),
   });
   const invoke = () =>
     handler({
-      run,
+      run: runValue,
       progress: vi.fn(async () => undefined),
       isCancellationRequested: vi.fn(async () => false),
     } as never);
-  return { invoke, collect, ingestions, failures, store };
+  return { invoke, collect, collectRetention, ingestions, failures, store };
 }
 
 describe("PostHog collection capability", () => {
+  it("registers the production worker capability and supports the default clock", async () => {
+    const register = vi.fn();
+    registerPosthogCollectionCapability(
+      { register } as never,
+      { sql: vi.fn() } as never,
+      {},
+      5_000,
+      { child: vi.fn() } as never,
+    );
+    expect(register).toHaveBeenCalledWith(
+      "measurement.collect.posthog",
+      expect.any(Function),
+    );
+    const context = setup(connection, run, false);
+    await context.invoke();
+    expect(context.ingestions[0]?.artifact.createdAt).toMatch(
+      /^\d{4}-\d{2}-\d{2}T/,
+    );
+  });
+
+  it("persists only mature D1 retention cohort and retained counts", async () => {
+    const context = setup(connection, {
+      ...run,
+      input: {
+        ...(run.input as Record<string, string | number>),
+        returningEvent: "session_started",
+        metric: "d1_retained_users",
+      },
+    });
+    const result = await context.invoke();
+    expect(context.collect).not.toHaveBeenCalled();
+    expect(context.collectRetention).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "12345",
+        event: "onboarding_completed",
+        returningEvent: "session_started",
+      }),
+    );
+    const saved = context.ingestions[0]!;
+    expect(saved.series.map((series) => series.metric)).toEqual([
+      "d1_retained_users_cohort_size",
+      "d1_retained_users",
+    ]);
+    expect(saved.observations.map((observation) => observation.value)).toEqual([
+      "10",
+      "4",
+    ]);
+    expect(
+      saved.observations.every(
+        (observation) => observation.attributionConfidence === 0,
+      ),
+    ).toBe(true);
+    expect(saved.cursor).toMatchObject({
+      status: "healthy",
+      watermarkAt: "2026-09-19T23:59:59.999Z",
+    });
+    expect(result).toMatchObject({ observationCount: 2, noData: false });
+  });
+
+  it("does not turn an immature-only retention response into healthy zero", async () => {
+    const context = setup(connection, {
+      ...run,
+      input: {
+        ...(run.input as Record<string, string | number>),
+        returningEvent: "session_started",
+        metric: "d1_retained_users",
+      },
+    });
+    context.collectRetention.mockResolvedValueOnce({
+      points: [],
+      aggregateBody: '{"points":[]}',
+    });
+    const result = await context.invoke();
+    expect(context.ingestions[0]?.observations).toEqual([]);
+    expect(context.ingestions[0]?.cursor).toMatchObject({
+      status: "stale",
+      errorCode: "posthog.no_data",
+      watermarkAt: null,
+    });
+    expect(result).toMatchObject({ noData: true });
+  });
+
   it("persists application-scoped aggregate evidence and non-causal daily observations", async () => {
     const context = setup();
     const result = await context.invoke();
