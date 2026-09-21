@@ -453,7 +453,8 @@ export class PosthogTrendsCollector {
       }
       seen.add(day);
       // The final cohort has no complete D1 return window yet.
-      if (day === request.endDate) continue;
+      // An empty cohort has no retention denominator, not a measured zero.
+      if (day === request.endDate || initial.count === 0) continue;
       points.push({
         day,
         cohortSize: String(initial.count),
