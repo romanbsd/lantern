@@ -26,6 +26,117 @@ function projectAwareFetch(queryResponse: () => Response, timezone = "UTC") {
 }
 
 describe("PosthogTrendsCollector", () => {
+  it("normalizes ordered funnel counts while discarding provider people", async () => {
+    const fetchImplementation = projectAwareFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                action_id: "onboarding_completed",
+                name: "onboarding_completed",
+                order: 0,
+                count: 10,
+                type: "events",
+                people: [{ email: "private@example.com" }],
+              },
+              {
+                action_id: "session_started",
+                name: "session_started",
+                order: 1,
+                count: 4,
+                type: "events",
+                people: [{ email: "private@example.com" }],
+              },
+            ],
+          }),
+        ),
+    );
+    const report = await new PosthogTrendsCollector(
+      credential,
+      5_000,
+      fetchImplementation,
+    ).collectFunnel({
+      projectId: "12345",
+      events: ["onboarding_completed", "session_started"],
+      startDate: "2026-09-17",
+      endDate: "2026-09-19",
+    });
+    expect(report.steps).toEqual([
+      { event: "onboarding_completed", count: "10" },
+      { event: "session_started", count: "4" },
+    ]);
+    expect(report.aggregateBody).not.toContain("private@example.com");
+    expect(
+      JSON.parse(String(fetchImplementation.mock.calls[1]?.[1]?.body)),
+    ).toMatchObject({
+      query: {
+        kind: "FunnelsQuery",
+        series: [
+          { kind: "EventsNode", event: "onboarding_completed" },
+          { kind: "EventsNode", event: "session_started" },
+        ],
+        funnelsFilter: {
+          funnelVizType: "steps",
+          funnelOrderType: "ordered",
+          funnelWindowInterval: 1,
+          funnelWindowIntervalUnit: "day",
+        },
+      },
+      refresh: "force_blocking",
+    });
+  });
+
+  it("rejects ambiguous funnel identities, breakdowns, and non-monotonic counts", async () => {
+    const base = [
+      {
+        action_id: "onboarding_completed",
+        order: 0,
+        count: 10,
+        type: "events",
+      },
+      { action_id: "session_started", order: 1, count: 4, type: "events" },
+    ];
+    for (const results of [
+      [{ ...base[0], action_id: "other" }, base[1]],
+      [base[0], { ...base[1], count: 11 }],
+      [base[0], { ...base[1], breakdown_value: ["US"] }],
+      [[...base]],
+    ]) {
+      const collector = new PosthogTrendsCollector(
+        credential,
+        5_000,
+        projectAwareFetch(() => new Response(JSON.stringify({ results }))),
+      );
+      await expect(
+        collector.collectFunnel({
+          projectId: "12345",
+          events: ["onboarding_completed", "session_started"],
+          startDate: "2026-09-17",
+          endDate: "2026-09-19",
+        }),
+      ).rejects.toMatchObject({
+        kind: "invalid_response",
+        retryable: false,
+      });
+    }
+  });
+
+  it("reports an empty provider funnel as no cohort, not zero conversion", async () => {
+    const collector = new PosthogTrendsCollector(
+      credential,
+      5_000,
+      projectAwareFetch(() => new Response(JSON.stringify({ results: [] }))),
+    );
+    const report = await collector.collectFunnel({
+      projectId: "12345",
+      events: ["onboarding_completed", "session_started"],
+      startDate: "2026-09-17",
+      endDate: "2026-09-19",
+    });
+    expect(report.steps).toEqual([]);
+  });
+
   it("audits only declared event names across bounded catalog pages", async () => {
     const fetchImplementation = vi.fn<typeof fetch>(async (url) => {
       const page = new URL(String(url)).searchParams.get("page");

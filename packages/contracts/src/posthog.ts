@@ -32,7 +32,12 @@ export function posthogRetentionDescriptor(days: number) {
   };
 }
 export const posthogMaxLookbackDays = 90;
+export const posthogFunnelRevision = "posthog-ordered-funnel-d1-v1";
+export const posthogFunnelStreamSuffix = ".funnel-d1";
+export const posthogFunnelCohortLagDays = 2;
 const maxDomainStreamLength = 160;
+const maxDomainMetricLength = 120;
+const funnelStepMetricSuffixLength = "_step_5".length; // At most five ordered steps.
 const connectionStreamSuffixLength = 37; // dot plus UUID
 
 export const PosthogCollectionInputSchema = z
@@ -44,6 +49,12 @@ export const PosthogCollectionInputSchema = z
       .max(120)
       .regex(/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/),
     event: z.string().trim().min(1).max(120),
+    /** Additional ordered event-only funnel steps after `event`; total 2–5. */
+    funnelSteps: z
+      .array(z.string().trim().min(1).max(120))
+      .min(1)
+      .max(4)
+      .optional(),
     /** When present, collect complete day-N retention cohorts instead of event totals. */
     returningEvent: z.string().trim().min(1).max(120).optional(),
     retentionDays: z
@@ -69,6 +80,47 @@ export const PosthogCollectionInputSchema = z
   })
   .strict()
   .superRefine((value, context) => {
+    if (value.funnelSteps) {
+      if (value.returningEvent || value.retentionDays !== undefined) {
+        context.addIssue({
+          code: "custom",
+          path: ["funnelSteps"],
+          message: "Funnel and retention modes are mutually exclusive",
+        });
+      }
+      if (
+        new Set([value.event, ...value.funnelSteps]).size !==
+        value.funnelSteps.length + 1
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["funnelSteps"],
+          message: "Funnel event names must be unique",
+        });
+      }
+      if (
+        value.stream.length >
+        maxDomainStreamLength -
+          connectionStreamSuffixLength -
+          posthogFunnelStreamSuffix.length
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["stream"],
+          message: "Funnel stream name is too long",
+        });
+      }
+      if (
+        value.metric.length >
+        maxDomainMetricLength - funnelStepMetricSuffixLength
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["metric"],
+          message: "Funnel metric name is too long",
+        });
+      }
+    }
     if (value.retentionDays !== undefined && !value.returningEvent)
       context.addIssue({
         code: "custom",

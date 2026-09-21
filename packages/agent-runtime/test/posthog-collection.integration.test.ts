@@ -132,12 +132,30 @@ if (!databaseUrl) {
           aggregateBody:
             '{"kind":"posthog_d1_retention_aggregate","points":[{"day":"2026-09-19","cohortSize":"10","retained":"4"}]}',
         }),
+        collectFunnel: async () => ({
+          steps: [
+            { event: "onboarding_completed", count: "10" },
+            { event: "session_started", count: "4" },
+          ],
+          aggregateBody:
+            '{"kind":"posthog_ordered_funnel_d1_aggregate","steps":[{"event":"onboarding_completed","count":"10"},{"event":"session_started","count":"4"}]}',
+        }),
+        auditEventDefinitions: async () => ({
+          status: "complete" as const,
+          observedEvents: [],
+          unseenEvents: [],
+          pagesRead: 1,
+        }),
       }),
       now: () => new Date("2026-09-21T08:00:00Z"),
     });
-    const invoke = (selectedApplicationId: string, retention = false) =>
+    const invoke = (
+      selectedApplicationId: string,
+      retention = false,
+      funnel = false,
+    ) =>
       handler({
-        run: runFor(selectedApplicationId, connection.id, retention),
+        run: runFor(selectedApplicationId, connection.id, retention, funnel),
         progress: async () => undefined,
         isCancellationRequested: async () => false,
       });
@@ -195,6 +213,29 @@ if (!databaseUrl) {
       watermarkAt: "2026-09-19T23:59:59.999Z",
     });
 
+    await invoke(applicationId, false, true);
+    const funnel = (await measurements.listObservations(applicationId)).filter(
+      (observation) =>
+        observation.normalizationRevision === "posthog-ordered-funnel-d1-v1",
+    );
+    expect(funnel.map((observation) => observation.value).sort()).toEqual([
+      "10",
+      "4",
+    ]);
+    expect(
+      funnel.every((observation) => observation.identityCoverage === 0),
+    ).toBe(true);
+    expect(
+      await measurements.getCursor(
+        applicationId,
+        "posthog",
+        `activation.funnel-d1.${connection.id}`,
+      ),
+    ).toMatchObject({
+      status: "healthy",
+      watermarkAt: "2026-09-19T23:59:59.999Z",
+    });
+
     const crossed = await invoke(otherApplicationId).catch(
       (error: unknown) => error,
     );
@@ -207,6 +248,7 @@ if (!databaseUrl) {
     selectedApplicationId: string,
     connectionId: string,
     retention = false,
+    funnel = false,
   ): Run {
     return {
       id: retention ? retentionRunId : runId,
@@ -227,8 +269,13 @@ if (!databaseUrl) {
         connectionId,
         stream: "activation",
         event: "onboarding_completed",
-        metric: retention ? "d1_retained_users" : "onboarding_completions",
+        metric: retention
+          ? "d1_retained_users"
+          : funnel
+            ? "activation_funnel"
+            : "onboarding_completions",
         ...(retention ? { returningEvent: "session_started" } : {}),
+        ...(funnel ? { funnelSteps: ["session_started"] } : {}),
         lookbackDays: 3,
         freshnessHours: 48,
         consentCaveat: "Only opted-in product events.",
