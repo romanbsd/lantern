@@ -152,6 +152,19 @@ describe("PostHog whole-contract coverage", () => {
     ]);
   });
 
+  it("uses the run's configured freshness for catalog evidence too", async () => {
+    const report = await setup([
+      run("onboarding_completed", {
+        completedAt: "2026-09-20T07:00:00.000Z",
+        endDate: "2026-09-19",
+      }),
+    ]).service.get(applicationId);
+    expect(report?.events[0]).toMatchObject({
+      catalog: "present",
+      firing: "stale",
+    });
+  });
+
   it("does not treat old-schema output or contradictory catalog evidence as healthy", async () => {
     const { service } = setup([
       run("onboarding_completed", { schemaSha256: "a".repeat(64) }),

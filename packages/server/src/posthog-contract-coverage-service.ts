@@ -11,7 +11,6 @@ import {
 import { z } from "zod";
 
 const maxEvidenceRuns = 500;
-const catalogFreshnessMs = 24 * 60 * 60 * 1_000;
 
 const CoverageOutputSchema = z.object({
   eventSchemaSha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -103,7 +102,7 @@ export class PosthogContractCoverageService {
     const catalogFresh = catalogRun
       ? evaluatedAt.getTime() - catalogRun.completedAt.getTime() >= 0 &&
         evaluatedAt.getTime() - catalogRun.completedAt.getTime() <=
-          catalogFreshnessMs
+          catalogRun.freshnessHours * 3_600_000
       : false;
     const coverage = catalogFresh
       ? catalogRun?.output.eventCoverage
