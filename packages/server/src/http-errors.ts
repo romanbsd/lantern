@@ -84,6 +84,13 @@ import {
   LearningPromotionActiveConflictError,
   LearningPromotionNotFoundError,
   LearningPromotionRequestConflictError,
+  RoadmapDecisionInvariantError,
+  RoadmapDecisionRequestConflictError,
+  RoadmapDecisionSupersessionError,
+  RoadmapEvidenceNotFoundError,
+  RoadmapItemNotFoundError,
+  RoadmapItemRequestConflictError,
+  RoadmapOpportunityNotFoundError,
 } from "@lantern/db";
 import { SupportProviderError } from "@lantern/adapters";
 import { ZodError } from "zod";
@@ -201,7 +208,10 @@ export function classifyHttpError(
     error instanceof SocialExportNotFoundError ||
     error instanceof AttributionSubjectNotFoundError ||
     error instanceof LearningPromotionNotFoundError ||
-    error instanceof LearningPromotionCandidateNotFoundError
+    error instanceof LearningPromotionCandidateNotFoundError ||
+    error instanceof RoadmapItemNotFoundError ||
+    error instanceof RoadmapEvidenceNotFoundError ||
+    error instanceof RoadmapOpportunityNotFoundError
   ) {
     return knownError(
       error,
@@ -269,7 +279,11 @@ export function classifyHttpError(
     error instanceof AttributionEvidenceInvalidError ||
     error instanceof LearningPromotionActiveConflictError ||
     error instanceof LearningPromotionRequestConflictError ||
-    error instanceof LearningPromotionSupersessionError
+    error instanceof LearningPromotionSupersessionError ||
+    error instanceof RoadmapItemRequestConflictError ||
+    error instanceof RoadmapDecisionRequestConflictError ||
+    error instanceof RoadmapDecisionSupersessionError ||
+    error instanceof RoadmapDecisionInvariantError
   ) {
     return knownError(
       error,

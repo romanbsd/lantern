@@ -1,0 +1,197 @@
+import { randomUUID } from "node:crypto";
+import type {
+  RoadmapDecision,
+  RoadmapDecisionRequest,
+  RoadmapItem,
+  RoadmapItemCreateInput,
+} from "@lantern/contracts";
+import type { ProductRoadmapDecisionStore } from "@lantern/db";
+import { createLogger } from "@lantern/observability";
+import { describe, expect, it } from "vitest";
+import { ProductRoadmapDecisionService } from "../src/product-roadmap-decision-service.js";
+
+const applicationId = "11111111-1111-4111-8111-111111111111";
+const roadmapItemId = "22222222-2222-4222-8222-222222222222";
+const evidenceId = "33333333-3333-4333-8333-333333333333";
+const now = () => new Date("2026-09-20T12:00:00.000Z");
+
+class MemoryRoadmapStore implements ProductRoadmapDecisionStore {
+  readonly items: RoadmapItem[] = [];
+  readonly decisions: RoadmapDecision[] = [];
+
+  async createItem(item: RoadmapItem) {
+    this.items.push(item);
+    return { item, replayed: false };
+  }
+  async getItem(application: string, id: string) {
+    return (
+      this.items.find(
+        (value) => value.applicationId === application && value.id === id,
+      ) ?? null
+    );
+  }
+  async createDecision(input: {
+    id: string;
+    applicationId: string;
+    roadmapItemId: string;
+    requestId: string;
+    requestSha256: string;
+    action: RoadmapDecisionRequest["action"];
+    citedEvidenceId: string;
+    supersedesDecisionId: string | null;
+    rationale: string;
+    createdBy: string;
+    createdAt: string;
+  }) {
+    const decision: RoadmapDecision = {
+      id: input.id,
+      applicationId: input.applicationId,
+      roadmapItemId: input.roadmapItemId,
+      requestId: input.requestId,
+      requestSha256: input.requestSha256,
+      action: input.action,
+      citedEvidenceId: input.citedEvidenceId,
+      supersedesDecisionId: input.supersedesDecisionId,
+      rationale: input.rationale,
+      verdict: "accepted",
+      reasonCodes: [],
+      policyVersion: "1.0.0",
+      createdBy: input.createdBy,
+      createdAt: input.createdAt,
+    };
+    this.decisions.push(decision);
+    return { decision, replayed: false };
+  }
+  async listDecisions(application: string, item: string) {
+    return this.decisions.filter(
+      (value) =>
+        value.applicationId === application && value.roadmapItemId === item,
+    );
+  }
+}
+
+function harness() {
+  const store = new MemoryRoadmapStore();
+  const service = new ProductRoadmapDecisionService(
+    store,
+    createLogger({ service: "product-roadmap-decision-test", level: "silent" }),
+    now,
+  );
+  return { store, service };
+}
+
+function itemInput(
+  patch: Partial<RoadmapItemCreateInput> = {},
+): RoadmapItemCreateInput {
+  return {
+    requestId: randomUUID(),
+    title: "Reduce onboarding drop-off",
+    problem: "Users abandon onboarding before activation",
+    originEvidenceId: evidenceId,
+    originOpportunityId: null,
+    ...patch,
+  };
+}
+
+function decisionRequest(
+  patch: Partial<RoadmapDecisionRequest> = {},
+): RoadmapDecisionRequest {
+  return {
+    requestId: randomUUID(),
+    action: "propose",
+    citedEvidenceId: evidenceId,
+    supersedesDecisionId: null,
+    rationale: "Backed by activation drop-off metric",
+    ...patch,
+  };
+}
+
+describe("ProductRoadmapDecisionService", () => {
+  it("records a roadmap item with a deterministic content digest", async () => {
+    const { service, store } = harness();
+    const result = await service.createItem(
+      applicationId,
+      itemInput(),
+      "operator-1",
+    );
+    expect(result.replayed).toBe(false);
+    expect(store.items[0]).toMatchObject({
+      applicationId,
+      title: "Reduce onboarding drop-off",
+      originEvidenceId: evidenceId,
+      originOpportunityId: null,
+      createdBy: "operator-1",
+      createdAt: now().toISOString(),
+    });
+    expect(store.items[0]?.requestSha256).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("computes the same digest for identical item requests", async () => {
+    const { service } = harness();
+    const requestId = randomUUID();
+    const first = await service.createItem(
+      applicationId,
+      itemInput({ requestId }),
+      "operator-1",
+    );
+    const second = await service.createItem(
+      applicationId,
+      itemInput({ requestId }),
+      "operator-1",
+    );
+    expect(first.item.requestSha256).toBe(second.item.requestSha256);
+  });
+
+  it("retrieves a roadmap item by id, scoped to the application", async () => {
+    const { service, store } = harness();
+    await service.createItem(applicationId, itemInput(), "operator-1");
+    const stored = store.items[0]!;
+    await expect(service.getItem(applicationId, stored.id)).resolves.toEqual(
+      stored,
+    );
+    await expect(
+      service.getItem("99999999-9999-4999-8999-999999999999", stored.id),
+    ).resolves.toBeNull();
+  });
+
+  it("records a decision, passing the store's verdict through unchanged", async () => {
+    const { service, store } = harness();
+    const result = await service.decide(
+      applicationId,
+      roadmapItemId,
+      decisionRequest(),
+      "operator-1",
+    );
+    expect(result.replayed).toBe(false);
+    expect(result.decision).toMatchObject({
+      applicationId,
+      roadmapItemId,
+      action: "propose",
+      citedEvidenceId: evidenceId,
+      verdict: "accepted",
+      reasonCodes: [],
+      createdBy: "operator-1",
+      createdAt: now().toISOString(),
+    });
+    expect(store.decisions[0]?.requestSha256).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("lists an item's decision history scoped to the application", async () => {
+    const { service } = harness();
+    await service.decide(
+      applicationId,
+      roadmapItemId,
+      decisionRequest(),
+      "operator-1",
+    );
+    await service.decide(
+      applicationId,
+      "44444444-4444-4444-8444-444444444444",
+      decisionRequest(),
+      "operator-1",
+    );
+    const history = await service.listDecisions(applicationId, roadmapItemId);
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({ roadmapItemId });
+  });
+});
