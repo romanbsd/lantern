@@ -2,6 +2,7 @@ import {
   appMarketCollectionCapability,
   googlePlayReleaseLifecycleCollectionCapability,
   lifecycleMeasurementCollectionCapability,
+  posthogCollectionCapability,
 } from "@lantern/contracts";
 
 export const marketingCapabilities = [
@@ -28,6 +29,7 @@ export const evidenceCollectionCapabilities = [
   "evidence.collect.customer_voice",
   "evidence.record.market_claim",
   "measurement.collect.ga4",
+  posthogCollectionCapability,
   "measurement.collect.search_console",
   "measurement.collect.store_reports",
   appMarketCollectionCapability,

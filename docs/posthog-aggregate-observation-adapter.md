@@ -1,0 +1,56 @@
+# PostHog aggregate observation adapter (M10-S01d)
+
+Status: implemented and fixture-tested. A credentialed PostHog canary has not yet been run.
+
+Lantern uses PostHog as a **read-only behavioral sensor**. This first slice reads one configured event's daily total-count trend; it does not fetch persons, event rows, sessions, replays, or experiment statistics. GrowthBook remains the experiment-results provider and Lantern remains the authority for evidence, decisions, and learning.
+
+```mermaid
+sequenceDiagram
+    participant Operator
+    participant Run as Lantern run queue
+    participant Worker
+    participant PH as PostHog Query API
+    participant DB as Lantern PostgreSQL
+    Operator->>Run: Queue measurement.collect.posthog
+    Run->>Worker: Application-scoped run
+    Worker->>DB: Validate application connection and read grants
+    Worker->>PH: GET /api/projects/{id}/ (verify UTC timezone)
+    Worker->>PH: POST /api/projects/{id}/query/ (TrendsQuery, force_blocking)
+    PH-->>Worker: Daily aggregate buckets
+    Worker->>DB: Atomic aggregate artifact, series, observations, cursor
+    Worker-->>Run: Artifact and observation count
+```
+
+## Configuration
+
+Create an enabled **application-scoped** integration connection with:
+
+- provider `posthog`, numeric `accountIdentity` (PostHog project ID), capability `measurement.collect.posthog`, and granted scopes `query:read` and `project:read`;
+- a secret reference resolving to JSON `{"baseUrl":"https://us.posthog.com","apiKey":"<personal API key>"}`. Use the appropriate regional/self-hosted HTTPS base URL. Keep the key outside the repository.
+
+Queue an application run with capability `measurement.collect.posthog` and input such as:
+
+```json
+{
+  "connectionId": "<connection UUID>",
+  "stream": "activation",
+  "event": "onboarding_completed",
+  "metric": "onboarding_completions",
+  "lookbackDays": 28,
+  "freshnessHours": 48,
+  "consentCaveat": "Only opted-in product events are counted.",
+  "coverageCaveat": "Anonymous or offline events may be missing."
+}
+```
+
+The generic application run API and run schedules can dispatch this capability. Each run verifies the project ID and UTC reporting timezone before querying the latest _closed UTC days_ using a bounded lookback. Non-UTC projects fail closed until a timezone-aware adapter exists. Recurring schedules re-read recent history as late events arrive. The collector asks PostHog to calculate synchronously (`force_blocking`); it refuses incomplete, multi-series, malformed, duplicate-day, or out-of-window responses. A 512 KiB query response limit and timeout bound the read.
+
+Only a normalized aggregate projection is retained as the artifact. Person/session data, provider SQL, and arbitrary response metadata are discarded. Observations have `identityCoverage=0` and `attributionConfidence=0`: daily event totals are descriptive product signals, **not** causal experiment outcomes. An empty set of buckets leaves the cursor stale with `posthog.no_data`, never a healthy zero. Failed reads record a failed cursor; no observation is ingested.
+
+## Remaining work
+
+- Credentialed real-service canary for cloud and self-hosted PostHog, including a missing-data window and API rate-limit behavior.
+- Configurable aggregate funnels/cohorts, event-schema versions, instrumentation coverage, and a product-analytics dashboard (M14-S02). Keep individual identities and raw health data outside prompts and memory.
+- Dedicated PostHog timeout/rate-limit controls if portfolio scale warrants them. This first slice shares the worker's bounded analytics timeout.
+
+Provider API references: [PostHog product analytics query API](https://posthog.com/docs/product-analytics/surfaces/api) and [private API/authentication](https://posthog.com/docs/api).

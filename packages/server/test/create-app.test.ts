@@ -240,7 +240,15 @@ describe("createApp", () => {
     expect(event.path).toBe(
       `/api/applications/${applicationId}/support-investigation/connections/:connectionId/endpoints/:endpointId/conversations/:externalConversationId`,
     );
-    expect(JSON.stringify(event)).not.toContain(externalConversationId);
+    // Generated UUIDs and timestamps are independent of the route's private
+    // parameter and may coincidentally contain "555". Inspect logged content.
+    const loggedContent = Object.fromEntries(
+      Object.entries(event).filter(
+        ([key]) =>
+          !["requestId", "traceId", "correlationId", "time"].includes(key),
+      ),
+    );
+    expect(JSON.stringify(loggedContent)).not.toContain(externalConversationId);
   });
 
   it("returns health status on /healthz without authentication", async () => {

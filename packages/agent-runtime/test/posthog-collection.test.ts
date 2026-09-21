@@ -1,0 +1,203 @@
+import { describe, expect, it, vi } from "vitest";
+import type {
+  CollectionCursor,
+  IntegrationConnection,
+  Run,
+} from "@lantern/company-model";
+import type { MeasurementIngestion } from "@lantern/db";
+import { PosthogCollectorError } from "@lantern/adapters";
+import {
+  createPosthogCollectionHandler,
+  type PosthogMeasurementStore,
+} from "../src/posthog-collection.js";
+import { isNonRetryableAgentError } from "../src/execution-error.js";
+
+const applicationId = "11111111-1111-4111-8111-111111111111";
+const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const connectionId = "55555555-5555-4555-8555-555555555555";
+const connection: IntegrationConnection = {
+  id: connectionId,
+  type: "integration_connection",
+  schemaVersion: "1.0.0",
+  companyId,
+  applicationId,
+  createdAt: "2026-09-01T00:00:00Z",
+  createdBy: { kind: "human", id: "operator" },
+  traceId: "44444444-4444-4444-8444-444444444444",
+  causationId: null,
+  correlationId: null,
+  provenance: [],
+  scope: "application",
+  provider: "posthog",
+  displayName: "Spore PostHog",
+  capabilities: ["measurement.collect.posthog"],
+  secretRef: "SPORE_POSTHOG_API_KEY",
+  grantedScopes: ["query:read", "project:read"],
+  accountIdentity: "12345",
+  manifestRevision: "v1",
+  enabled: true,
+  health: { status: "healthy", code: null, message: null, retryAt: null },
+  lastCheckedAt: "2026-09-02T00:00:00Z",
+  updatedAt: "2026-09-02T00:00:00Z",
+};
+const run = {
+  id: "22222222-2222-4222-8222-222222222222",
+  type: "run",
+  schemaVersion: "1.0.0",
+  companyId,
+  applicationId,
+  createdAt: "2026-09-21T08:00:00Z",
+  createdBy: { kind: "human", id: "operator" },
+  traceId: "44444444-4444-4444-8444-444444444444",
+  causationId: null,
+  correlationId: null,
+  role: "analytics-collector",
+  capability: "measurement.collect.posthog",
+  input: {
+    connectionId,
+    stream: "activation",
+    event: "onboarding_completed",
+    metric: "onboarding_completions",
+    lookbackDays: 3,
+    freshnessHours: 48,
+    consentCaveat: "Only opted-in events.",
+    coverageCaveat: "Anonymous events may be omitted.",
+  },
+} as Run;
+
+function setup(connectionValue: IntegrationConnection | null = connection) {
+  const ingestions: Parameters<PosthogMeasurementStore["ingest"]>[0][] = [];
+  const failures: CollectionCursor[] = [];
+  const store: PosthogMeasurementStore = {
+    getCursor: vi.fn(async () => null),
+    ingest: vi.fn(async (input: MeasurementIngestion) => {
+      ingestions.push(input);
+      return {
+        artifact: input.artifact,
+        series: input.series,
+        observations: input.observations,
+        cursor: input.cursor,
+      };
+    }),
+    recordCollectionFailure: vi.fn(async (cursor: CollectionCursor) => {
+      failures.push(cursor);
+      return cursor;
+    }),
+  };
+  const collect = vi.fn(async () => ({
+    points: [{ day: "2026-09-20", value: "7" }],
+    aggregateBody: '{"points":[{"day":"2026-09-20","value":"7"}]}',
+  }));
+  const handler = createPosthogCollectionHandler({
+    connections: { get: vi.fn(async () => connectionValue) },
+    measurements: store,
+    collectorFor: () => ({ collect }),
+    now: () => new Date("2026-09-21T08:05:00.000Z"),
+  });
+  const invoke = () =>
+    handler({
+      run,
+      progress: vi.fn(async () => undefined),
+      isCancellationRequested: vi.fn(async () => false),
+    } as never);
+  return { invoke, collect, ingestions, failures, store };
+}
+
+describe("PostHog collection capability", () => {
+  it("persists application-scoped aggregate evidence and non-causal daily observations", async () => {
+    const context = setup();
+    const result = await context.invoke();
+    expect(context.collect).toHaveBeenCalledWith({
+      projectId: "12345",
+      event: "onboarding_completed",
+      startDate: "2026-09-18",
+      endDate: "2026-09-20",
+    });
+    expect(context.ingestions).toHaveLength(1);
+    const saved = context.ingestions[0]!;
+    expect(saved.artifact).toMatchObject({
+      applicationId,
+      provider: "posthog",
+      sensitivity: "internal",
+    });
+    expect(saved.series[0]).toMatchObject({
+      applicationId,
+      metric: "onboarding_completions",
+      unit: "count",
+    });
+    expect(saved.observations[0]).toMatchObject({
+      applicationId,
+      value: "7",
+      identityCoverage: 0,
+      attributionConfidence: 0,
+      rawArtifactId: saved.artifact.id,
+    });
+    expect(saved.cursor).toMatchObject({
+      status: "healthy",
+      watermarkAt: "2026-09-20T23:59:59.999Z",
+    });
+    expect(result).toMatchObject({ observationCount: 1, noData: false });
+  });
+
+  it("records empty provider data as stale, not a healthy zero", async () => {
+    const context = setup();
+    context.collect.mockResolvedValueOnce({
+      points: [],
+      aggregateBody: '{"points":[]}',
+    });
+    await context.invoke();
+    expect(context.ingestions[0]?.observations).toEqual([]);
+    expect(context.ingestions[0]?.cursor).toMatchObject({
+      status: "stale",
+      errorCode: "posthog.no_data",
+      watermarkAt: null,
+    });
+  });
+
+  it("rejects cross-application and missing read grant before provider dispatch", async () => {
+    for (const invalid of [
+      { ...connection, applicationId: "99999999-9999-4999-8999-999999999999" },
+      { ...connection, grantedScopes: [] },
+      { ...connection, grantedScopes: ["query:read"] },
+    ]) {
+      const context = setup(invalid);
+      await expect(context.invoke()).rejects.toSatisfy(
+        isNonRetryableAgentError,
+      );
+      expect(context.collect).not.toHaveBeenCalled();
+    }
+  });
+
+  it("records failure cursor and makes nonretryable provider errors final", async () => {
+    const context = setup();
+    context.collect.mockRejectedValueOnce(
+      new PosthogCollectorError(
+        "Invalid provider response",
+        "invalid_response",
+        false,
+      ),
+    );
+    await expect(context.invoke()).rejects.toSatisfy(isNonRetryableAgentError);
+    expect(context.failures[0]).toMatchObject({
+      status: "failed",
+      errorCode: "posthog.invalid_response",
+    });
+    expect(context.ingestions).toHaveLength(0);
+  });
+
+  it("preserves retryability for provider rate limits after recording the failure cursor", async () => {
+    const context = setup();
+    context.collect.mockRejectedValueOnce(
+      new PosthogCollectorError("Rate limited", "rate_limited", true),
+    );
+    await expect(context.invoke()).rejects.toMatchObject({
+      kind: "rate_limited",
+      retryable: true,
+    });
+    expect(context.failures[0]).toMatchObject({
+      status: "failed",
+      errorCode: "posthog.rate_limited",
+    });
+    expect(context.ingestions).toHaveLength(0);
+  });
+});
