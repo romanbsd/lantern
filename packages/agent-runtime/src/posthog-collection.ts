@@ -4,7 +4,6 @@ import {
   PosthogTrendsCollector,
   parsePosthogCredential,
   posthogNormalizationRevision,
-  posthogRetentionNormalizationRevision,
   type PosthogRetentionReport,
   type PosthogTrendsReport,
   type PosthogTrendsRequest,
@@ -15,9 +14,9 @@ import {
   posthogQueryReadScope,
   posthogProjectReadScope,
   posthogRetentionIntervalDays,
+  posthogRetentionDescriptor,
   posthogCohortSizeMetricSuffix,
   posthogCohortSizeRole,
-  posthogRetainedRole,
   PosthogCollectionInputSchema,
   type ArtifactBlobStore,
 } from "@lantern/contracts";
@@ -82,8 +81,8 @@ export function createPosthogCollectionHandler(dependencies: {
     );
     assertConnection(connection, run.applicationId);
     const retentionDays = input.retentionDays ?? posthogRetentionIntervalDays;
-    const retentionInterval = `d${String(retentionDays)}`;
-    const stream = `${input.stream}${input.returningEvent ? `.retention-${retentionInterval}` : ""}.${connection.id}`;
+    const descriptor = posthogRetentionDescriptor(retentionDays);
+    const stream = `${input.stream}${input.returningEvent ? descriptor.streamSuffix : ""}.${connection.id}`;
     const previous = await dependencies.measurements.getCursor(
       run.applicationId,
       posthogProvider,
@@ -307,13 +306,11 @@ function toMeasurementIngestion(args: {
     report,
   } = args;
   const retentionDays = input.retentionDays ?? posthogRetentionIntervalDays;
-  const retentionInterval = `d${String(retentionDays)}`;
+  const descriptor = posthogRetentionDescriptor(retentionDays);
   const createdAt = attemptedAt.toISOString();
   const content = report.aggregateBody;
   const revision = input.returningEvent
-    ? retentionDays === posthogRetentionIntervalDays
-      ? posthogRetentionNormalizationRevision
-      : `posthog-retention-${retentionInterval}-v1`
+    ? descriptor.revision
     : posthogNormalizationRevision;
   const contentSha256 = createHash("sha256").update(content).digest("hex");
   const artifactId = deterministicUuid(
@@ -360,10 +357,7 @@ function toMeasurementIngestion(args: {
         },
         {
           metric: input.metric,
-          role:
-            retentionDays === posthogRetentionIntervalDays
-              ? posthogRetainedRole
-              : `retained_${retentionInterval}`,
+          role: descriptor.retainedRole,
         },
       ]
     : [{ metric: input.metric, role: "event_total" }];
@@ -378,7 +372,7 @@ function toMeasurementIngestion(args: {
         ...(input.returningEvent
           ? {
               returning_event: input.returningEvent,
-              interval: retentionInterval,
+              interval: descriptor.interval,
               role,
             }
           : {}),
@@ -455,7 +449,7 @@ function toMeasurementIngestion(args: {
     ...(input.returningEvent
       ? {
           returningEvent: input.returningEvent,
-          interval: retentionInterval,
+          interval: descriptor.interval,
         }
       : {}),
     stream: input.stream,

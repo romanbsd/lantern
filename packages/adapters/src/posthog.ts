@@ -3,6 +3,7 @@ import {
   posthogMaxLookbackDays,
   posthogRetentionIntervalDays,
   posthogMaxRetentionIntervalDays,
+  posthogRetentionDescriptor,
 } from "@lantern/contracts";
 import type { LanternLogger } from "@lantern/observability";
 
@@ -85,7 +86,6 @@ export type PosthogTrendsReport = {
   aggregateBody: string;
 };
 
-export const posthogRetentionNormalizationRevision = "posthog-retention-d1-v1";
 export type PosthogRetentionRequest = PosthogTrendsRequest & {
   returningEvent: string;
   retentionDays?: number;
@@ -274,7 +274,7 @@ export class PosthogTrendsCollector {
     request: PosthogRetentionRequest,
   ): Promise<PosthogRetentionReport> {
     const retentionDays = request.retentionDays ?? posthogRetentionIntervalDays;
-    const retentionIntervals = retentionDays + 1; // day 0 plus day-N return
+    const descriptor = posthogRetentionDescriptor(retentionDays);
     if (
       !Number.isInteger(retentionDays) ||
       retentionDays < 1 ||
@@ -329,7 +329,7 @@ export class PosthogTrendsCollector {
             kind: "RetentionQuery",
             retentionFilter: {
               period: "Day",
-              totalIntervals: retentionIntervals,
+              totalIntervals: descriptor.totalIntervals,
               targetEntity: {
                 id: request.event,
                 name: request.event,
@@ -386,7 +386,7 @@ export class PosthogTrendsCollector {
         day < request.startDate ||
         day > request.endDate ||
         seen.has(day) ||
-        cohort.values.length !== retentionIntervals ||
+        cohort.values.length !== descriptor.totalIntervals ||
         !initial ||
         !returned ||
         returned.count > initial.count
@@ -415,11 +415,8 @@ export class PosthogTrendsCollector {
     }
     points.sort((a, b) => a.day.localeCompare(b.day));
     const aggregateBody = JSON.stringify({
-      kind: `posthog_d${String(retentionDays)}_retention_aggregate`,
-      revision:
-        retentionDays === posthogRetentionIntervalDays
-          ? posthogRetentionNormalizationRevision
-          : `posthog-retention-d${String(retentionDays)}-v1`,
+      kind: `posthog_${descriptor.interval}_retention_aggregate`,
+      revision: descriptor.revision,
       projectId: request.projectId,
       event: request.event,
       returningEvent: request.returningEvent,
