@@ -67,6 +67,34 @@ describe("PosthogTrendsCollector", () => {
     expect(JSON.stringify(result)).not.toContain("secret_event");
   });
 
+  it("accepts pagination beneath a self-hosted base path", async () => {
+    const fetchImplementation = vi.fn<typeof fetch>(async (url) => {
+      const page = new URL(String(url)).searchParams.get("page");
+      return new Response(
+        JSON.stringify(
+          page === "2"
+            ? { next: null, results: [{ name: "purchase" }] }
+            : {
+                next: "https://posthog.example/tenant/api/projects/12345/event_definitions/?page=2",
+                results: [],
+              },
+        ),
+      );
+    });
+    const collector = new PosthogTrendsCollector(
+      { ...credential, baseUrl: "https://posthog.example/tenant/" },
+      5_000,
+      fetchImplementation,
+    );
+    await expect(
+      collector.auditEventDefinitions("12345", ["purchase"]),
+    ).resolves.toMatchObject({
+      status: "complete",
+      observedEvents: ["purchase"],
+      pagesRead: 2,
+    });
+  });
+
   it("rejects cross-origin pagination without sending the API key", async () => {
     const fetchImplementation = vi.fn<typeof fetch>(
       async () =>

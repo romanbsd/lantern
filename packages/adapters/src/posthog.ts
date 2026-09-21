@@ -169,7 +169,8 @@ export class PosthogTrendsCollector {
       : `${this.credential.baseUrl}/`;
     const origin = new URL(base).origin;
     const prefix = `/api/projects/${projectId}/event_definitions/`;
-    let next: string | null = new URL(prefix.slice(1), base).toString();
+    const catalogUrl = new URL(prefix.slice(1), base);
+    let next: string | null = catalogUrl.toString();
     const declared = new Set(declaredEvents);
     const observed = new Set<string>();
     const visited = new Set<string>();
@@ -178,7 +179,7 @@ export class PosthogTrendsCollector {
       const url = new URL(next, base);
       if (
         url.origin !== origin ||
-        url.pathname !== prefix ||
+        url.pathname !== catalogUrl.pathname ||
         visited.has(url.toString())
       ) {
         throw new PosthogCollectorError(
