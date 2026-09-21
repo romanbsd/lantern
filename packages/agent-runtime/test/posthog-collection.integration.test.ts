@@ -1,0 +1,174 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
+import type { Run } from "@lantern/company-model";
+import {
+  PostgresIntegrationConnectionStore,
+  PostgresMeasurementStore,
+} from "@lantern/db";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createPosthogCollectionHandler } from "../src/posthog-collection.js";
+import { isNonRetryableAgentError } from "../src/execution-error.js";
+
+const databaseUrl = databaseUrlForTests();
+
+if (!databaseUrl) {
+  describe.skip("PostHog collector PostgreSQL integration", () => {
+    it("requires LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () =>
+      expect(databaseUrl).toBeUndefined());
+  });
+} else {
+  const schema = `lantern_posthog_${randomBytes(6).toString("hex")}`;
+  const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const applicationId = "61616161-6161-4161-8161-616161616161";
+  const otherApplicationId = "62626262-6262-4262-8262-626262626262";
+  const runId = "71717171-7171-4171-8171-717171717171";
+  let sql: ReturnType<typeof postgres>;
+
+  beforeAll(async () => {
+    sql = postgres(databaseUrl, { max: 1, prepare: false });
+    await sql.unsafe(`CREATE SCHEMA ${quote(schema)}`);
+    await sql.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    await sql.unsafe("SELECT pg_advisory_lock(724651987)");
+    try {
+      const directory = new URL("../../db/migrations/", import.meta.url);
+      const source = readdirSync(directory)
+        .filter((name) => /^\d+.*\.sql$/.test(name))
+        .sort()
+        .map((name) => readFileSync(new URL(name, directory), "utf8"))
+        .join("\n");
+      await sql.unsafe(source);
+    } finally {
+      await sql.unsafe("SELECT pg_advisory_unlock(724651987)");
+    }
+    await sql`INSERT INTO applications
+      (id, company_id, slug, name, status, default_monthly_budget_micros)
+      VALUES
+      (${applicationId}, ${companyId}, 'posthog-spore', 'PostHog Spore', 'active', 1000000),
+      (${otherApplicationId}, ${companyId}, 'posthog-other', 'PostHog Other', 'active', 1000000)`;
+    await sql`INSERT INTO application_controls
+      (application_id, model_actions_enabled, external_actions_enabled, publishing_enabled)
+      VALUES (${applicationId}, true, false, false), (${otherApplicationId}, true, false, false)`;
+    await sql`INSERT INTO application_configurations (application_id, configuration)
+      VALUES (${applicationId}, '{}'), (${otherApplicationId}, '{}')`;
+    await sql`INSERT INTO agent_runs (
+      id, company_id, application_id, role, capability, status, input,
+      idempotency_key, trace_id, requested_by_kind, requested_by_id, started_at
+    ) VALUES (
+      ${runId}, ${companyId}, ${applicationId}, 'analytics-collector',
+      'measurement.collect.posthog', 'running', '{}',
+      'posthog-integration-first', '74747474-7474-4474-8474-747474747474',
+      'human', 'operator', '2026-09-21T08:00:00Z'
+    )`;
+  });
+
+  afterAll(async () => {
+    await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
+    await sql.end({ timeout: 5 });
+  });
+
+  it("atomically persists aggregate observations and isolates another application", async () => {
+    const connections = new PostgresIntegrationConnectionStore(sql);
+    const measurements = new PostgresMeasurementStore(sql);
+    const connection = await connections.create(
+      applicationId,
+      {
+        scope: "application",
+        provider: "posthog",
+        displayName: "Spore PostHog",
+        capabilities: ["measurement.collect.posthog"],
+        secretRef: "SPORE_POSTHOG_API_KEY",
+        grantedScopes: ["query:read", "project:read"],
+        accountIdentity: "12345",
+        manifestRevision: "v1",
+      },
+      "operator",
+    );
+    let reads = 0;
+    const handler = createPosthogCollectionHandler({
+      connections,
+      measurements,
+      collectorFor: () => ({
+        collect: async () => {
+          reads += 1;
+          return {
+            points: [{ day: "2026-09-20", value: "7" }],
+            aggregateBody:
+              '{"kind":"posthog_daily_event_aggregate","points":[{"day":"2026-09-20","value":"7"}]}',
+          };
+        },
+      }),
+      now: () => new Date("2026-09-21T08:00:00Z"),
+    });
+    const invoke = (selectedApplicationId: string) =>
+      handler({
+        run: runFor(selectedApplicationId, connection.id),
+        progress: async () => undefined,
+        isCancellationRequested: async () => false,
+      });
+    await invoke(applicationId);
+    const observations = await measurements.listObservations(applicationId);
+    expect(observations).toHaveLength(1);
+    expect(observations[0]).toMatchObject({
+      value: "7",
+      identityCoverage: 0,
+      attributionConfidence: 0,
+      normalizationRevision: "posthog-trends-v1",
+    });
+    expect(
+      await measurements.getCursor(
+        applicationId,
+        "posthog",
+        `activation.${connection.id}`,
+      ),
+    ).toMatchObject({ status: "healthy", version: 1 });
+    const artifacts = await sql<
+      Array<{ content: string }>
+    >`SELECT content FROM raw_artifacts WHERE application_id = ${applicationId} AND provider = 'posthog'`;
+    expect(artifacts).toHaveLength(1);
+    expect(artifacts[0]?.content).not.toContain("distinct_id");
+
+    const crossed = await invoke(otherApplicationId).catch(
+      (error: unknown) => error,
+    );
+    expect(isNonRetryableAgentError(crossed)).toBe(true);
+    expect(await measurements.listObservations(otherApplicationId)).toEqual([]);
+    expect(reads).toBe(1);
+  });
+
+  function runFor(selectedApplicationId: string, connectionId: string): Run {
+    return {
+      id: runId,
+      type: "run",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId: selectedApplicationId,
+      createdAt: "2026-09-21T08:00:00Z",
+      createdBy: { kind: "human", id: "operator" },
+      traceId: "74747474-7474-4474-8474-747474747474",
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      role: "analytics-collector",
+      capability: "measurement.collect.posthog",
+      status: "running",
+      input: {
+        connectionId,
+        stream: "activation",
+        event: "onboarding_completed",
+        metric: "onboarding_completions",
+        lookbackDays: 3,
+        freshnessHours: 48,
+        consentCaveat: "Only opted-in product events.",
+        coverageCaveat: "Some devices are excluded.",
+      },
+      parentRunId: null,
+      startedAt: "2026-09-21T08:00:00Z",
+      completedAt: null,
+      output: null,
+      error: null,
+    };
+  }
+}

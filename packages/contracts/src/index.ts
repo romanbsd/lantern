@@ -27,6 +27,7 @@ export * from "./localization.js";
 export * from "./market-claims.js";
 export * from "./operator.js";
 export * from "./opportunity-planning.js";
+export * from "./posthog.js";
 export * from "./patterns.js";
 export * from "./publishing.js";
 export * from "./product-feedback.js";

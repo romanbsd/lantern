@@ -63,6 +63,7 @@ import {
 import { createMarketingConnectionGrantResolver } from "./marketing-connection-grants.js";
 import { registerEvidenceCollectionCapabilities } from "./evidence-collection.js";
 import { registerGa4CollectionCapability } from "./ga4-collection.js";
+import { registerPosthogCollectionCapability } from "./posthog-collection.js";
 import { registerSearchConsoleCollectionCapability } from "./search-console-collection.js";
 import { registerStoreReportCollectionCapability } from "./store-report-collection.js";
 import { registerCustomerVoiceCollectionCapability } from "./customer-voice-collection.js";
@@ -398,6 +399,15 @@ async function main(): Promise<void> {
     environment,
     config.ga4TimeoutMs,
     logger.child({ component: "ga4-collection" }),
+    artifactBlobStore,
+    config.maxObjectArtifactBytes,
+  );
+  registerPosthogCollectionCapability(
+    runtime,
+    database,
+    environment,
+    config.ga4TimeoutMs,
+    logger.child({ component: "posthog-collection" }),
     artifactBlobStore,
     config.maxObjectArtifactBytes,
   );
