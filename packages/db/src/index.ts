@@ -31,6 +31,7 @@ export * from "./opportunity-planning-store.js";
 export * from "./operator-attention.js";
 export * from "./operator-charts.js";
 export * from "./product-feedback-store.js";
+export * from "./product-roadmap-decision-store.js";
 export * from "./posthog-contract-coverage-store.js";
 export * from "./release-artifact-store.js";
 export * from "./release-object-locks.js";

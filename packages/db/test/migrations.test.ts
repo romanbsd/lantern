@@ -374,6 +374,32 @@ describe("applyMigrations", () => {
     expect(source).toContain("request_id = decision_id");
   });
 
+  it("defines an evidence-cited product roadmap decision ledger", async () => {
+    const source = await readFile(
+      new URL(
+        "../migrations/0048_product_roadmap_decision_ledger.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE product_roadmap_items");
+    expect(source).toContain("CREATE TABLE product_roadmap_decisions");
+    expect(source).toContain(
+      "product_roadmap_decisions_document_identity_check",
+    );
+    expect(source).toContain("product_roadmap_decisions_no_self_supersession");
+    expect(source).toContain(
+      "CONSTRAINT product_roadmap_items_request_unique\n    UNIQUE (application_id, request_id)",
+    );
+    expect(source).toContain(
+      "CONSTRAINT product_roadmap_decisions_request_unique",
+    );
+    expect(source).toContain(
+      "FOREIGN KEY (application_id, supersedes_decision_id)\n    REFERENCES product_roadmap_decisions(application_id, id)",
+    );
+    expect(source).toContain("sequence bigint GENERATED ALWAYS AS IDENTITY");
+  });
+
   it("applies only named SQL migrations in deterministic order once", async () => {
     const directory = await mkdtemp(join(tmpdir(), "lantern-migrations-"));
     temporaryDirectories.push(directory);

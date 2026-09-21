@@ -102,6 +102,12 @@ export type SupportInvestigationReceiptId = z.infer<
   typeof SupportInvestigationReceiptIdSchema
 >;
 
+export const RoadmapItemIdSchema = z.uuid().brand<"RoadmapItemId">();
+export type RoadmapItemId = z.infer<typeof RoadmapItemIdSchema>;
+
+export const RoadmapDecisionIdSchema = z.uuid().brand<"RoadmapDecisionId">();
+export type RoadmapDecisionId = z.infer<typeof RoadmapDecisionIdSchema>;
+
 export const IdempotencyKeySchema = z
   .string()
   .min(16)

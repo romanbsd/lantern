@@ -1,0 +1,107 @@
+import { randomUUID } from "node:crypto";
+import {
+  RoadmapDecisionRequestSchema,
+  RoadmapItemCreateInputSchema,
+  RoadmapItemSchema,
+  type RoadmapDecisionRequest,
+  type RoadmapItemCreateInput,
+} from "@lantern/contracts";
+import { canonicalSha256, type ProductRoadmapDecisionStore } from "@lantern/db";
+import type { LanternLogger } from "@lantern/observability";
+
+export class ProductRoadmapDecisionService {
+  constructor(
+    private readonly roadmap: ProductRoadmapDecisionStore,
+    private readonly logger: LanternLogger,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  async createItem(
+    applicationId: string,
+    raw: RoadmapItemCreateInput,
+    actorId: string,
+  ) {
+    const request = RoadmapItemCreateInputSchema.parse(raw);
+    const item = RoadmapItemSchema.parse({
+      id: randomUUID(),
+      applicationId,
+      requestId: request.requestId,
+      requestSha256: canonicalSha256({
+        applicationId,
+        title: request.title,
+        problem: request.problem,
+        originEvidenceId: request.originEvidenceId,
+        originOpportunityId: request.originOpportunityId,
+      }),
+      title: request.title,
+      problem: request.problem,
+      originEvidenceId: request.originEvidenceId,
+      originOpportunityId: request.originOpportunityId,
+      createdBy: actorId,
+      createdAt: this.now().toISOString(),
+    });
+    const stored = await this.roadmap.createItem(item);
+    this.logger.info(
+      {
+        eventType: "product.roadmap_item_created",
+        applicationId,
+        roadmapItemId: stored.item.id,
+        replayed: stored.replayed,
+      },
+      "Product roadmap item recorded",
+    );
+    return stored;
+  }
+
+  getItem(applicationId: string, roadmapItemId: string) {
+    return this.roadmap.getItem(applicationId, roadmapItemId);
+  }
+
+  async decide(
+    applicationId: string,
+    roadmapItemId: string,
+    raw: RoadmapDecisionRequest,
+    actorId: string,
+  ) {
+    const request = RoadmapDecisionRequestSchema.parse(raw);
+    const stored = await this.roadmap.createDecision({
+      id: randomUUID(),
+      applicationId,
+      roadmapItemId,
+      requestId: request.requestId,
+      requestSha256: canonicalSha256({
+        applicationId,
+        roadmapItemId,
+        action: request.action,
+        citedEvidenceId: request.citedEvidenceId,
+        supersedesDecisionId: request.supersedesDecisionId,
+        rationale: request.rationale,
+      }),
+      action: request.action,
+      citedEvidenceId: request.citedEvidenceId,
+      supersedesDecisionId: request.supersedesDecisionId,
+      rationale: request.rationale,
+      createdBy: actorId,
+      createdAt: this.now().toISOString(),
+    });
+    this.logger.info(
+      {
+        eventType: "product.roadmap_decision_recorded",
+        applicationId,
+        roadmapItemId,
+        decisionId: stored.decision.id,
+        action: stored.decision.action,
+        verdict: stored.decision.verdict,
+        reasonCodes: stored.decision.reasonCodes,
+        supersedesDecisionId: stored.decision.supersedesDecisionId,
+        replayed: stored.replayed,
+      },
+      "Product roadmap decision evaluated and recorded",
+    );
+    return stored;
+  }
+
+  listDecisions(applicationId: string, roadmapItemId: string, limit?: number) {
+    return this.roadmap.listDecisions(applicationId, roadmapItemId, limit);
+  }
+}

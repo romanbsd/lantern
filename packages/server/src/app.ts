@@ -44,6 +44,7 @@ import {
   PostgresEveFleetStore,
   PostgresStoreListingStore,
   PostgresProductFeedbackStore,
+  PostgresProductRoadmapDecisionStore,
   PostgresReleaseArtifactStore,
   PostgresReleaseTrainStore,
   PostgresSocialExportStore,
@@ -76,6 +77,7 @@ import {
   type EveFleetStore,
   type StoreListingStore,
   type ProductFeedbackStore,
+  type ProductRoadmapDecisionStore,
   type ReleaseArtifactStore,
   type ReleaseTrainStore,
   type SocialExportStore,
@@ -126,6 +128,8 @@ import { createLifecycleEngagementRouter } from "./routes/lifecycle-engagement.j
 import { createLifecycleDeliveryRouter } from "./routes/lifecycle-delivery.js";
 import { createLifecycleMeasurementRouter } from "./routes/lifecycle-measurement.js";
 import { createExperimentDecisionsRouter } from "./routes/experiment-decisions.js";
+import { createProductRoadmapDecisionsRouter } from "./routes/product-roadmap-decisions.js";
+import { ProductRoadmapDecisionService } from "./product-roadmap-decision-service.js";
 import {
   ExperimentDecisionService,
   experimentDecisionMaxAgeHoursFromEnv,
@@ -226,6 +230,7 @@ export function createApp(options: {
   creativeVariantStore?: CreativeVariantStore;
   storeListingStore?: StoreListingStore;
   productFeedbackStore?: ProductFeedbackStore;
+  productRoadmapDecisionStore?: ProductRoadmapDecisionStore;
   releaseArtifactStore?: ReleaseArtifactStore;
   releaseTrainStore?: ReleaseTrainStore;
   socialExportStore?: SocialExportStore;
@@ -329,6 +334,9 @@ export function createApp(options: {
   const productFeedbackStore =
     options.productFeedbackStore ??
     new PostgresProductFeedbackStore(options.database.sql);
+  const productRoadmapDecisionStore =
+    options.productRoadmapDecisionStore ??
+    new PostgresProductRoadmapDecisionStore(options.database.sql);
   const releaseArtifactStore =
     options.releaseArtifactStore ??
     new PostgresReleaseArtifactStore(options.database.sql);
@@ -440,6 +448,10 @@ export function createApp(options: {
       experimentDecisionMaxAgeHoursFromEnv(
         process.env.LANTERN_EXPERIMENT_DECISION_MAX_AGE_HOURS,
       ),
+  );
+  const productRoadmapDecisions = new ProductRoadmapDecisionService(
+    productRoadmapDecisionStore,
+    logger.child({ component: "product-roadmap-decisions" }),
   );
   const commands = new OperatorCommandService(
     applicationStore,
@@ -646,6 +658,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/learning-promotions",
     createLearningPromotionsRouter(learningPromotions),
+  );
+  app.use(
+    "/api/applications/:applicationId/product",
+    createProductRoadmapDecisionsRouter(productRoadmapDecisions),
   );
   app.use(
     "/api/applications/:applicationId/lifecycle",

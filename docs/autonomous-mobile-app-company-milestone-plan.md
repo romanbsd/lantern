@@ -1733,6 +1733,8 @@ Goal: connect promotion results to product discovery and prioritization.
 
 ### M14-S01 — Goals, roadmap, and feedback synthesis
 
+Parallel foundation handoff: [M14-S01a implementation plan](parallel-slice-m14-s01a-product-roadmap-decisions.md).
+
 Build: product goal/problem/roadmap item/decision/dependency/success metric;
 evidence-linked feedback clusters; product-role priority and acceptance
 proposals; human commitment initially; selected Paperclip/OpenSoul task sync.
