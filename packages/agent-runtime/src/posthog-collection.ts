@@ -323,6 +323,8 @@ export function createPosthogCollectionHandler(dependencies: {
       artifactId: stored.artifact.id,
       observationCount: stored.observations.length,
       cursorVersion: stored.cursor.version,
+      eventSchemaVersion: eventSchema.version,
+      eventSchemaSha256,
       noData: stored.observations.length === 0,
       funnel: funnelReport
         ? {

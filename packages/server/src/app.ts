@@ -33,6 +33,7 @@ import {
   PostgresLifecycleDeliveryStore,
   PostgresLifecycleMeasurementStore,
   PostgresIntegrationConnectionStore,
+  PostgresPosthogContractCoverageStore,
   PostgresOpenSoulTaskStore,
   PostgresOpportunityPlanningStore,
   PostgresScheduleStore,
@@ -130,6 +131,8 @@ import {
   experimentDecisionMaxAgeHoursFromEnv,
 } from "./experiment-decision-service.js";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
+import { createPosthogContractCoverageRouter } from "./routes/posthog-contract-coverage.js";
+import { PosthogContractCoverageService } from "./posthog-contract-coverage-service.js";
 import { createChatwootWebhookRouter } from "./routes/chatwoot-webhooks.js";
 import { createSupportInvestigationRouter } from "./routes/support-investigation.js";
 import { createOpenSoulTasksRouter } from "./routes/opensoul-tasks.js";
@@ -595,6 +598,14 @@ export function createApp(options: {
       commands,
       supportEventStore,
       options.webhookPublicBaseUrl ?? "http://127.0.0.1:3210",
+    ),
+  );
+  app.use(
+    "/api/applications/:applicationId/posthog-contract-coverage",
+    createPosthogContractCoverageRouter(
+      new PosthogContractCoverageService(
+        new PostgresPosthogContractCoverageStore(options.database.sql),
+      ),
     ),
   );
   app.use(

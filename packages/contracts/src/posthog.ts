@@ -5,6 +5,7 @@ export const posthogQueryReadScope = "query:read";
 export const posthogProjectReadScope = "project:read";
 export const posthogEventDefinitionReadScope = "event_definition:read";
 export const posthogCollectionCapability = "measurement.collect.posthog";
+export const posthogMaxLookbackDays = 90;
 /** Descriptive event-count coverage, never person/identity coverage or a causal outcome. */
 export type PosthogEventFiringCoverage = {
   event: string;
@@ -16,6 +17,66 @@ export type PosthogEventFiringCoverage = {
   totalCount: string | null;
   status: "observed" | "not_observed" | "incomplete" | "no_data";
   windowComplete: boolean;
+};
+export const PosthogEventFiringCoverageSchema = z
+  .object({
+    event: z.string().trim().min(1).max(120),
+    startDate: z.iso.date(),
+    endDate: z.iso.date(),
+    expectedDays: z.number().int().positive().max(posthogMaxLookbackDays),
+    measuredDays: z.number().int().nonnegative(),
+    positiveDays: z.number().int().nonnegative(),
+    totalCount: z
+      .string()
+      .regex(/^(0|[1-9][0-9]*)$/)
+      .nullable(),
+    status: z.enum(["observed", "not_observed", "incomplete", "no_data"]),
+    windowComplete: z.boolean(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    let expectedStatus: PosthogEventFiringCoverage["status"];
+    if (value.positiveDays > 0) expectedStatus = "observed";
+    else if (value.measuredDays === 0) expectedStatus = "no_data";
+    else if (value.windowComplete) expectedStatus = "not_observed";
+    else expectedStatus = "incomplete";
+    if (
+      value.startDate > value.endDate ||
+      value.measuredDays > value.expectedDays ||
+      value.positiveDays > value.measuredDays ||
+      value.windowComplete !== (value.measuredDays === value.expectedDays) ||
+      value.status !== expectedStatus ||
+      (value.totalCount === null) !== (value.measuredDays === 0)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Inconsistent PostHog firing coverage",
+      });
+    }
+  });
+
+/** Read-only status for every event in the current application contract. */
+export type PosthogContractCoverageReport = {
+  applicationId: string;
+  eventSchemaVersion: string;
+  eventSchemaSha256: string;
+  evaluatedAt: string;
+  latestClosedDay: string;
+  status: "covered" | "gaps" | "unknown";
+  truncated: boolean;
+  events: Array<{
+    event: string;
+    catalog: "present" | "missing" | "unknown";
+    firing:
+      | "observed"
+      | "not_observed"
+      | "incomplete"
+      | "no_data"
+      | "stale"
+      | "unmeasured";
+    conflict: boolean;
+    firingWindowEnd: string | null;
+  }>;
 };
 export const posthogRetentionIntervalDays = 1;
 export const posthogMaxRetentionIntervalDays = 14;
@@ -31,7 +92,6 @@ export function posthogRetentionDescriptor(days: number) {
     totalIntervals: days + 1,
   };
 }
-export const posthogMaxLookbackDays = 90;
 export const posthogFunnelRevision = "posthog-ordered-funnel-d1-v1";
 export const posthogFunnelStreamSuffix = ".funnel-d1";
 export const posthogFunnelCohortLagDays = 2;
