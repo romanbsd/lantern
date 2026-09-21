@@ -53,6 +53,10 @@ The same `measurement.collect.posthog` capability also accepts `"returningEvent"
 
 Retention has its own `.retention-d1.` cursor stream and normalization revision. Counts remain descriptive (`identityCoverage=0`, `attributionConfidence=0`), not experiment lift. Configure stable event semantics and consent coverage per application; definition changes warrant a new stream. This has fixture and PostgreSQL-path tests, but no credentialed live PostHog canary yet. [PostHog's retention query guidance](https://github.com/PostHog/posthog/blob/master/services/mcp/definitions/prompts/query-retention.md) documents the two event entities and daily cohort intervals.
 
+## Configurable day-N retention (M10-S01f)
+
+Set `retentionDays` to an integer from 1 through 14 alongside `returningEvent` to measure the corresponding closed daily return interval; omitting it keeps D1. `lookbackDays` must exceed `retentionDays`. Lantern requests N+1 cohort values, retains only the initial cohort size and day-N returned count, and discards cohorts whose day-N window is not closed. Each interval has its own `.retention-dN.` stream, metric dimensions, retained role, normalization revision, and cursor watermark. An empty mature set remains `posthog.no_data`, not zero retention. These are aggregate descriptive counts, not attributable lift; validate event semantics and consent per application before scheduling.
+
 ## Remaining work
 
 - Credentialed real-service canary for cloud and self-hosted PostHog, including a missing-data window and API rate-limit behavior.

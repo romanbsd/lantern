@@ -14,8 +14,7 @@ import {
   posthogProvider,
   posthogQueryReadScope,
   posthogProjectReadScope,
-  posthogRetentionInterval,
-  posthogRetentionStreamSuffix,
+  posthogRetentionIntervalDays,
   posthogCohortSizeMetricSuffix,
   posthogCohortSizeRole,
   posthogRetainedRole,
@@ -66,7 +65,10 @@ export function createPosthogCollectionHandler(dependencies: {
   collectorFor: (connection: IntegrationConnection) => {
     collect(request: PosthogTrendsRequest): Promise<PosthogTrendsReport>;
     collectRetention(
-      request: PosthogTrendsRequest & { returningEvent: string },
+      request: PosthogTrendsRequest & {
+        returningEvent: string;
+        retentionDays?: number;
+      },
     ): Promise<PosthogRetentionReport>;
   };
   now?: () => Date;
@@ -79,7 +81,9 @@ export function createPosthogCollectionHandler(dependencies: {
       input.connectionId,
     );
     assertConnection(connection, run.applicationId);
-    const stream = `${input.stream}${input.returningEvent ? posthogRetentionStreamSuffix : ""}.${connection.id}`;
+    const retentionDays = input.retentionDays ?? posthogRetentionIntervalDays;
+    const retentionInterval = `d${String(retentionDays)}`;
+    const stream = `${input.stream}${input.returningEvent ? `.retention-${retentionInterval}` : ""}.${connection.id}`;
     const previous = await dependencies.measurements.getCursor(
       run.applicationId,
       posthogProvider,
@@ -118,6 +122,7 @@ export function createPosthogCollectionHandler(dependencies: {
         report = await collector.collectRetention({
           ...request,
           returningEvent: input.returningEvent,
+          retentionDays,
         });
       } else {
         report = await collector.collect(request);
@@ -301,10 +306,14 @@ function toMeasurementIngestion(args: {
     endDate,
     report,
   } = args;
+  const retentionDays = input.retentionDays ?? posthogRetentionIntervalDays;
+  const retentionInterval = `d${String(retentionDays)}`;
   const createdAt = attemptedAt.toISOString();
   const content = report.aggregateBody;
   const revision = input.returningEvent
-    ? posthogRetentionNormalizationRevision
+    ? retentionDays === posthogRetentionIntervalDays
+      ? posthogRetentionNormalizationRevision
+      : `posthog-retention-${retentionInterval}-v1`
     : posthogNormalizationRevision;
   const contentSha256 = createHash("sha256").update(content).digest("hex");
   const artifactId = deterministicUuid(
@@ -349,7 +358,13 @@ function toMeasurementIngestion(args: {
           metric: `${input.metric}${posthogCohortSizeMetricSuffix}`,
           role: posthogCohortSizeRole,
         },
-        { metric: input.metric, role: posthogRetainedRole },
+        {
+          metric: input.metric,
+          role:
+            retentionDays === posthogRetentionIntervalDays
+              ? posthogRetainedRole
+              : `retained_${retentionInterval}`,
+        },
       ]
     : [{ metric: input.metric, role: "event_total" }];
   const series = definitions.map(({ metric, role }) => {
@@ -363,7 +378,7 @@ function toMeasurementIngestion(args: {
         ...(input.returningEvent
           ? {
               returning_event: input.returningEvent,
-              interval: posthogRetentionInterval,
+              interval: retentionInterval,
               role,
             }
           : {}),
@@ -440,7 +455,7 @@ function toMeasurementIngestion(args: {
     ...(input.returningEvent
       ? {
           returningEvent: input.returningEvent,
-          interval: posthogRetentionInterval,
+          interval: retentionInterval,
         }
       : {}),
     stream: input.stream,
@@ -452,9 +467,9 @@ function toMeasurementIngestion(args: {
   };
   let successfulWatermarkAt = `${endDate}T23:59:59.999Z`;
   if (input.returningEvent) {
-    // D1 return activity is only complete for cohorts before the final day.
+    // Return activity is only complete after the selected interval closes.
     const lastCompleteCohort = new Date(
-      Date.parse(`${endDate}T00:00:00.000Z`) - 86_400_000,
+      Date.parse(`${endDate}T00:00:00.000Z`) - retentionDays * 86_400_000,
     );
     successfulWatermarkAt = `${lastCompleteCohort.toISOString().slice(0, 10)}T23:59:59.999Z`;
   }

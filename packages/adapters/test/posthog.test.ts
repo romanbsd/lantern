@@ -26,6 +26,48 @@ function projectAwareFetch(queryResponse: () => Response, timezone = "UTC") {
 }
 
 describe("PosthogTrendsCollector", () => {
+  it("queries D7 and excludes cohorts without a closed return interval", async () => {
+    const fetchImplementation = projectAwareFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                date: "2026-09-12T00:00:00Z",
+                values: [10, 0, 0, 0, 0, 0, 0, 4].map((count) => ({ count })),
+              },
+              {
+                date: "2026-09-14T00:00:00Z",
+                values: [8, 0, 0, 0, 0, 0, 0, 3].map((count) => ({ count })),
+              },
+            ],
+          }),
+        ),
+    );
+    const report = await new PosthogTrendsCollector(
+      credential,
+      5_000,
+      fetchImplementation,
+    ).collectRetention({
+      ...request,
+      startDate: "2026-09-12",
+      returningEvent: "session_started",
+      retentionDays: 7,
+    });
+    expect(report.points).toEqual([
+      { day: "2026-09-12", cohortSize: "10", retained: "4" },
+    ]);
+    expect(JSON.parse(report.aggregateBody)).toMatchObject({
+      kind: "posthog_d7_retention_aggregate",
+      revision: "posthog-retention-d7-v1",
+    });
+    expect(
+      JSON.parse(String(fetchImplementation.mock.calls[1]?.[1]?.body)),
+    ).toMatchObject({
+      query: { retentionFilter: { totalIntervals: 8 } },
+    });
+  });
+
   it("queries D1 retention and retains only complete aggregate cohorts", async () => {
     const fetchImplementation = projectAwareFetch(
       () =>

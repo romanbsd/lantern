@@ -114,6 +114,38 @@ function setup(
 }
 
 describe("PostHog collection capability", () => {
+  it("persists D7 with isolated identity and a mature-cohort watermark", async () => {
+    const context = setup(connection, {
+      ...run,
+      input: {
+        ...(run.input as Record<string, string | number>),
+        returningEvent: "session_started",
+        retentionDays: 7,
+        lookbackDays: 14,
+        metric: "retained_users",
+      },
+    });
+    context.collectRetention.mockResolvedValueOnce({
+      points: [{ day: "2026-09-13", cohortSize: "10", retained: "4" }],
+      aggregateBody: "{}",
+    });
+    await context.invoke();
+    expect(context.collectRetention).toHaveBeenCalledWith(
+      expect.objectContaining({ retentionDays: 7 }),
+    );
+    expect(context.ingestions[0]?.cursor).toMatchObject({
+      stream: `activation.retention-d7.${connectionId}`,
+      watermarkAt: "2026-09-13T23:59:59.999Z",
+    });
+    expect(context.ingestions[0]?.series[1]?.dimensions).toMatchObject({
+      interval: "d7",
+      role: "retained_d7",
+    });
+    expect(context.ingestions[0]?.observations[0]?.normalizationRevision).toBe(
+      "posthog-retention-d7-v1",
+    );
+  });
+
   it("refuses an aggregate projection whose value count differs from its series", async () => {
     const context = setup();
     context.collect.mockResolvedValueOnce({
