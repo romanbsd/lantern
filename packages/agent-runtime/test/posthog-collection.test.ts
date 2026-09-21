@@ -114,6 +114,18 @@ function setup(
 }
 
 describe("PostHog collection capability", () => {
+  it("refuses an aggregate projection whose value count differs from its series", async () => {
+    const context = setup();
+    context.collect.mockResolvedValueOnce({
+      points: [{ day: "2026-09-20", cohortSize: "10", retained: "4" }] as never,
+      aggregateBody: "{}",
+    });
+    await expect(context.invoke()).rejects.toThrow(
+      "series and aggregate values differ",
+    );
+    expect(context.ingestions).toEqual([]);
+  });
+
   it("registers the production worker capability and supports the default clock", async () => {
     const register = vi.fn();
     registerPosthogCollectionCapability(

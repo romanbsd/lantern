@@ -14,6 +14,11 @@ import {
   posthogProvider,
   posthogQueryReadScope,
   posthogProjectReadScope,
+  posthogRetentionInterval,
+  posthogRetentionStreamSuffix,
+  posthogCohortSizeMetricSuffix,
+  posthogCohortSizeRole,
+  posthogRetainedRole,
   PosthogCollectionInputSchema,
   type ArtifactBlobStore,
 } from "@lantern/contracts";
@@ -74,7 +79,7 @@ export function createPosthogCollectionHandler(dependencies: {
       input.connectionId,
     );
     assertConnection(connection, run.applicationId);
-    const stream = `${input.stream}${input.returningEvent ? ".retention-d1" : ""}.${connection.id}`;
+    const stream = `${input.stream}${input.returningEvent ? posthogRetentionStreamSuffix : ""}.${connection.id}`;
     const previous = await dependencies.measurements.getCursor(
       run.applicationId,
       posthogProvider,
@@ -340,8 +345,11 @@ function toMeasurementIngestion(args: {
   });
   const definitions = input.returningEvent
     ? [
-        { metric: `${input.metric}_cohort_size`, role: "cohort_size" },
-        { metric: input.metric, role: "retained_d1" },
+        {
+          metric: `${input.metric}${posthogCohortSizeMetricSuffix}`,
+          role: posthogCohortSizeRole,
+        },
+        { metric: input.metric, role: posthogRetainedRole },
       ]
     : [{ metric: input.metric, role: "event_total" }];
   const series = definitions.map(({ metric, role }) => {
@@ -353,7 +361,11 @@ function toMeasurementIngestion(args: {
       dimensions: {
         event: input.event,
         ...(input.returningEvent
-          ? { returning_event: input.returningEvent, interval: "d1", role }
+          ? {
+              returning_event: input.returningEvent,
+              interval: posthogRetentionInterval,
+              role,
+            }
           : {}),
       },
     };
@@ -388,6 +400,8 @@ function toMeasurementIngestion(args: {
       "cohortSize" in point
         ? [point.cohortSize, point.retained]
         : [point.value];
+    if (values.length !== series.length)
+      throw new Error("PostHog metric series and aggregate values differ");
     return series.map((metricSeries, index) => {
       const value = values[index];
       if (value === undefined)
@@ -424,7 +438,10 @@ function toMeasurementIngestion(args: {
     projectId: connection.accountIdentity,
     event: input.event,
     ...(input.returningEvent
-      ? { returningEvent: input.returningEvent, interval: "D1" }
+      ? {
+          returningEvent: input.returningEvent,
+          interval: posthogRetentionInterval,
+        }
       : {}),
     stream: input.stream,
     startDate,
@@ -433,6 +450,14 @@ function toMeasurementIngestion(args: {
     consentCaveat: input.consentCaveat,
     coverageCaveat: input.coverageCaveat,
   };
+  let successfulWatermarkAt = `${endDate}T23:59:59.999Z`;
+  if (input.returningEvent) {
+    // D1 return activity is only complete for cohorts before the final day.
+    const lastCompleteCohort = new Date(
+      Date.parse(`${endDate}T00:00:00.000Z`) - 86_400_000,
+    );
+    successfulWatermarkAt = `${lastCompleteCohort.toISOString().slice(0, 10)}T23:59:59.999Z`;
+  }
   const cursor = parseCompanyDefinition<CollectionCursor>("CollectionCursor", {
     id:
       previous?.id ??
@@ -454,9 +479,7 @@ function toMeasurementIngestion(args: {
     cursor: cursorValue,
     cursorSha256: canonicalSha256(cursorValue),
     watermarkAt: observations.length
-      ? input.returningEvent
-        ? `${new Date(Date.parse(`${endDate}T00:00:00.000Z`) - 86_400_000).toISOString().slice(0, 10)}T23:59:59.999Z`
-        : `${endDate}T23:59:59.999Z`
+      ? successfulWatermarkAt
       : (previous?.watermarkAt ?? null),
     lastAttemptAt: createdAt,
     lastSuccessAt: observations.length

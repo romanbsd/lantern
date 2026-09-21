@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { PosthogCollectionInputSchema } from "../src/posthog.js";
+
+const input = {
+  connectionId: "55555555-5555-4555-8555-555555555555",
+  stream: "activation",
+  event: "onboarding_completed",
+  returningEvent: "session_started",
+  metric: "d1_retained_users",
+  lookbackDays: 28,
+  freshnessHours: 48,
+  consentCaveat: "Only opted-in events.",
+  coverageCaveat: "Some devices are excluded.",
+};
+
+describe("PostHog collection input", () => {
+  it("reserves space for the retention suffix and connection ID", () => {
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...input,
+        stream: `a${"b".repeat(109)}`,
+      }).success,
+    ).toBe(true);
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...input,
+        stream: `a${"b".repeat(110)}`,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("requires enough closed days and a bounded metric for retention", () => {
+    expect(
+      PosthogCollectionInputSchema.safeParse({ ...input, lookbackDays: 1 })
+        .success,
+    ).toBe(false);
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...input,
+        metric: `a${"b".repeat(108)}`,
+      }).success,
+    ).toBe(false);
+  });
+});

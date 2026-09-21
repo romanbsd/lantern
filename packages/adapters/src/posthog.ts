@@ -1,7 +1,13 @@
 import { z } from "zod";
+import {
+  posthogMaxLookbackDays,
+  posthogRetentionInterval,
+  posthogRetentionIntervalDays,
+} from "@lantern/contracts";
 import type { LanternLogger } from "@lantern/observability";
 
 export const POSTHOG_MAX_RESPONSE_BYTES = 512 * 1_024;
+export const POSTHOG_MAX_QUERY_BUCKETS = posthogMaxLookbackDays;
 export const posthogNormalizationRevision = "posthog-trends-v1";
 
 const CredentialSchema = z
@@ -165,72 +171,27 @@ export class PosthogTrendsCollector {
       new URL(`api/projects/${request.projectId}/`, base),
       request.projectId,
     );
-    let response: Response;
-    try {
-      response = await this.fetchImplementation(url, {
-        method: "POST",
-        redirect: "error",
-        headers: {
-          accept: "application/json",
-          authorization: `Bearer ${this.credential.apiKey}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          query: {
-            kind: "TrendsQuery",
-            series: [
-              { kind: "EventsNode", event: request.event, math: "total" },
-            ],
-            interval: "day",
-            dateRange: {
-              date_from: request.startDate,
-              date_to: request.endDate,
-              explicitDate: true,
-            },
+    const response = await this.fetchResponse(url, "query", {
+      method: "POST",
+      body: JSON.stringify({
+        query: {
+          kind: "TrendsQuery",
+          series: [{ kind: "EventsNode", event: request.event, math: "total" }],
+          interval: "day",
+          dateRange: {
+            date_from: request.startDate,
+            date_to: request.endDate,
+            explicitDate: true,
           },
-          refresh: "force_blocking",
-        }),
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-    } catch (error) {
-      const timeout =
-        error instanceof Error &&
-        (error.name === "TimeoutError" || error.name === "AbortError");
-      throw new PosthogCollectorError(
-        timeout ? "PostHog query timed out" : "PostHog query failed",
-        timeout ? "timeout" : "network",
-        true,
-        { cause: error },
-      );
-    }
-    if (!response.ok) {
-      await response.body?.cancel();
-      const kind =
-        response.status === 401 || response.status === 403
-          ? "unauthorized"
-          : response.status === 429
-            ? "rate_limited"
-            : response.status >= 500
-              ? "server_error"
-              : "configuration";
-      throw new PosthogCollectorError(
-        `PostHog query returned HTTP ${String(response.status)}`,
-        kind,
-        kind === "rate_limited" || kind === "server_error",
-      );
-    }
-    const body = await readBoundedBody(response, POSTHOG_MAX_RESPONSE_BYTES);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(body);
-    } catch (error) {
-      throw new PosthogCollectorError(
-        "PostHog query returned invalid JSON",
-        "invalid_response",
-        false,
-        { cause: error },
-      );
-    }
+        },
+        refresh: "force_blocking",
+      }),
+    });
+    const parsed = await parseJsonBody(
+      response,
+      POSTHOG_MAX_RESPONSE_BYTES,
+      "query",
+    );
     const result = ResponseSchema.safeParse(parsed);
     if (
       !result.success ||
@@ -250,7 +211,10 @@ export class PosthogTrendsCollector {
         "invalid_response",
         false,
       );
-    if (series.days.length !== series.data.length || series.days.length > 90) {
+    if (
+      series.days.length !== series.data.length ||
+      series.days.length > POSTHOG_MAX_QUERY_BUCKETS
+    ) {
       throw new PosthogCollectorError(
         "PostHog query returned invalid daily buckets",
         "invalid_response",
@@ -326,100 +290,66 @@ export class PosthogTrendsCollector {
     const base = this.credential.baseUrl.endsWith("/")
       ? this.credential.baseUrl
       : `${this.credential.baseUrl}/`;
+    const startedAt = Date.now();
+    this.logger?.info(
+      {
+        eventType: "adapter.posthog.retention.started",
+        projectId: request.projectId,
+        startDate: request.startDate,
+        endDate: request.endDate,
+      },
+      "PostHog retention collection started",
+    );
     await this.assertUtcProject(
       new URL(`api/projects/${request.projectId}/`, base),
       request.projectId,
     );
-    let response: Response;
-    try {
-      response = await this.fetchImplementation(
-        new URL(`api/projects/${request.projectId}/query/`, base),
-        {
-          method: "POST",
-          redirect: "error",
-          headers: {
-            accept: "application/json",
-            authorization: `Bearer ${this.credential.apiKey}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            query: {
-              kind: "RetentionQuery",
-              retentionFilter: {
-                period: "Day",
-                totalIntervals: 2,
-                targetEntity: {
-                  id: request.event,
-                  name: request.event,
-                  type: "events",
-                },
-                returningEntity: {
-                  id: request.returningEvent,
-                  name: request.returningEvent,
-                  type: "events",
-                },
-                retentionType: "retention_first_time",
-                retentionReference: "total",
-                cumulative: false,
+    const response = await this.fetchResponse(
+      new URL(`api/projects/${request.projectId}/query/`, base),
+      "retention query",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          query: {
+            kind: "RetentionQuery",
+            retentionFilter: {
+              period: "Day",
+              totalIntervals: posthogRetentionIntervalDays + 1,
+              targetEntity: {
+                id: request.event,
+                name: request.event,
+                type: "events",
               },
-              dateRange: {
-                date_from: request.startDate,
-                date_to: request.endDate,
-                explicitDate: true,
+              returningEntity: {
+                id: request.returningEvent,
+                name: request.returningEvent,
+                type: "events",
               },
-              filterTestAccounts: true,
+              retentionType: "retention_first_time",
+              retentionReference: "total",
+              cumulative: false,
             },
-            refresh: "force_blocking",
-          }),
-          signal: AbortSignal.timeout(this.timeoutMs),
-        },
-      );
-    } catch (error) {
-      const timeout =
-        error instanceof Error &&
-        (error.name === "TimeoutError" || error.name === "AbortError");
-      throw new PosthogCollectorError(
-        timeout
-          ? "PostHog retention query timed out"
-          : "PostHog retention query failed",
-        timeout ? "timeout" : "network",
-        true,
-        { cause: error },
-      );
-    }
-    if (!response.ok) {
-      await response.body?.cancel();
-      const kind =
-        response.status === 401 || response.status === 403
-          ? "unauthorized"
-          : response.status === 429
-            ? "rate_limited"
-            : response.status >= 500
-              ? "server_error"
-              : "configuration";
-      throw new PosthogCollectorError(
-        `PostHog retention query returned HTTP ${String(response.status)}`,
-        kind,
-        kind === "rate_limited" || kind === "server_error",
-      );
-    }
-    const body = await readBoundedBody(response, POSTHOG_MAX_RESPONSE_BYTES);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(body);
-    } catch (error) {
-      throw new PosthogCollectorError(
-        "PostHog retention query returned invalid JSON",
-        "invalid_response",
-        false,
-        { cause: error },
-      );
-    }
+            dateRange: {
+              date_from: request.startDate,
+              date_to: request.endDate,
+              explicitDate: true,
+            },
+            filterTestAccounts: true,
+          },
+          refresh: "force_blocking",
+        }),
+      },
+    );
+    const parsed = await parseJsonBody(
+      response,
+      POSTHOG_MAX_RESPONSE_BYTES,
+      "retention query",
+    );
     const result = RetentionResponseSchema.safeParse(parsed);
     if (
       !result.success ||
       result.data.query_status?.complete === false ||
-      result.data.results.length > 90
+      result.data.results.length > POSTHOG_MAX_QUERY_BUCKETS
     ) {
       throw new PosthogCollectorError(
         "PostHog retention query returned incomplete or ambiguous results",
@@ -440,7 +370,7 @@ export class PosthogTrendsCollector {
         day < request.startDate ||
         day > request.endDate ||
         seen.has(day) ||
-        cohort.values.length !== 2 ||
+        cohort.values.length !== posthogRetentionIntervalDays + 1 ||
         !initial ||
         !returned ||
         returned.count > initial.count
@@ -463,7 +393,7 @@ export class PosthogTrendsCollector {
     }
     points.sort((a, b) => a.day.localeCompare(b.day));
     const aggregateBody = JSON.stringify({
-      kind: "posthog_d1_retention_aggregate",
+      kind: `posthog_${posthogRetentionInterval}_retention_aggregate`,
       revision: posthogRetentionNormalizationRevision,
       projectId: request.projectId,
       event: request.event,
@@ -477,22 +407,28 @@ export class PosthogTrendsCollector {
         eventType: "adapter.posthog.retention.completed",
         projectId: request.projectId,
         cohortCount: points.length,
+        durationMs: Date.now() - startedAt,
       },
       "PostHog D1 retention collection completed",
     );
     return { points, aggregateBody };
   }
 
-  private async assertUtcProject(url: URL, projectId: string): Promise<void> {
+  private async fetchResponse(
+    url: URL,
+    operation: string,
+    options: RequestInit,
+  ): Promise<Response> {
+    const headers = new Headers(options.headers);
+    headers.set("accept", "application/json");
+    headers.set("authorization", `Bearer ${this.credential.apiKey}`);
+    if (options.body) headers.set("content-type", "application/json");
     let response: Response;
     try {
       response = await this.fetchImplementation(url, {
-        method: "GET",
+        ...options,
+        headers,
         redirect: "error",
-        headers: {
-          accept: "application/json",
-          authorization: `Bearer ${this.credential.apiKey}`,
-        },
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
@@ -501,8 +437,8 @@ export class PosthogTrendsCollector {
         (error.name === "TimeoutError" || error.name === "AbortError");
       throw new PosthogCollectorError(
         timeout
-          ? "PostHog project read timed out"
-          : "PostHog project read failed",
+          ? `PostHog ${operation} timed out`
+          : `PostHog ${operation} failed`,
         timeout ? "timeout" : "network",
         true,
         { cause: error },
@@ -510,32 +446,21 @@ export class PosthogTrendsCollector {
     }
     if (!response.ok) {
       await response.body?.cancel();
-      const kind =
-        response.status === 401 || response.status === 403
-          ? "unauthorized"
-          : response.status === 429
-            ? "rate_limited"
-            : response.status >= 500
-              ? "server_error"
-              : "configuration";
+      const { kind, retryable } = classifyHttpFailure(response.status);
       throw new PosthogCollectorError(
-        `PostHog project read returned HTTP ${String(response.status)}`,
+        `PostHog ${operation} returned HTTP ${String(response.status)}`,
         kind,
-        kind === "rate_limited" || kind === "server_error",
+        retryable,
       );
     }
-    const body = await readBoundedBody(response, 16 * 1_024);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(body);
-    } catch (error) {
-      throw new PosthogCollectorError(
-        "PostHog project read returned invalid JSON",
-        "invalid_response",
-        false,
-        { cause: error },
-      );
-    }
+    return response;
+  }
+
+  private async assertUtcProject(url: URL, projectId: string): Promise<void> {
+    const response = await this.fetchResponse(url, "project read", {
+      method: "GET",
+    });
+    const parsed = await parseJsonBody(response, 16 * 1_024, "project read");
     const project = ProjectSchema.safeParse(parsed);
     if (
       !project.success ||
@@ -548,6 +473,35 @@ export class PosthogTrendsCollector {
         false,
       );
     }
+  }
+}
+
+function classifyHttpFailure(status: number): {
+  kind: PosthogCollectorError["kind"];
+  retryable: boolean;
+} {
+  if (status === 401 || status === 403)
+    return { kind: "unauthorized", retryable: false };
+  if (status === 429) return { kind: "rate_limited", retryable: true };
+  if (status >= 500) return { kind: "server_error", retryable: true };
+  return { kind: "configuration", retryable: false };
+}
+
+async function parseJsonBody(
+  response: Response,
+  limit: number,
+  operation: string,
+): Promise<unknown> {
+  const body = await readBoundedBody(response, limit);
+  try {
+    return JSON.parse(body) as unknown;
+  } catch (error) {
+    throw new PosthogCollectorError(
+      `PostHog ${operation} returned invalid JSON`,
+      "invalid_response",
+      false,
+      { cause: error },
+    );
   }
 }
 

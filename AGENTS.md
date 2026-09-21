@@ -88,6 +88,14 @@ not required unless requested.
 
 ## Implementation and testing
 
+- After each slice, review the committed range: preview with
+  `ocr review --from <base> --to HEAD --preview`, then run
+  `ocr review --from <base> --to HEAD --audience agent --format json --effort medium --concurrency 3 --timeout 4`.
+  For one commit, `--commit <sha>` is equivalent. Inspect the result, verify
+  findings against source, fix actionable issues, test, and rerun review on
+  the fix. OCR excludes tests and docs by default; inspect those locally too.
+  If OCR fails, report the reason; never treat zero findings from a failed run
+  as a clean review.
 - Start with shared contracts and the authoritative service/store seam, then
   wire transports and UI. Batch portfolio reads; avoid per-application query
   fan-out.
