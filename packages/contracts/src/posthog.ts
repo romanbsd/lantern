@@ -5,6 +5,7 @@ export const posthogQueryReadScope = "query:read";
 export const posthogProjectReadScope = "project:read";
 export const posthogCollectionCapability = "measurement.collect.posthog";
 export const posthogRetentionIntervalDays = 1;
+export const posthogMaxRetentionIntervalDays = 14;
 export const posthogRetentionInterval = `d${String(posthogRetentionIntervalDays)}`;
 export const posthogRetentionStreamSuffix = `.retention-${posthogRetentionInterval}`;
 export const posthogCohortSizeMetricSuffix = "_cohort_size";
@@ -13,10 +14,6 @@ export const posthogRetainedRole = `retained_${posthogRetentionInterval}`;
 export const posthogMaxLookbackDays = 90;
 const maxDomainStreamLength = 160;
 const connectionStreamSuffixLength = 37; // dot plus UUID
-const maxRetentionStreamNameLength =
-  maxDomainStreamLength -
-  connectionStreamSuffixLength -
-  posthogRetentionStreamSuffix.length;
 
 export const PosthogCollectionInputSchema = z
   .object({
@@ -27,8 +24,14 @@ export const PosthogCollectionInputSchema = z
       .max(120)
       .regex(/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/),
     event: z.string().trim().min(1).max(120),
-    /** When present, collect complete D1 retention cohorts instead of event totals. */
+    /** When present, collect complete day-N retention cohorts instead of event totals. */
     returningEvent: z.string().trim().min(1).max(120).optional(),
+    retentionDays: z
+      .number()
+      .int()
+      .min(1)
+      .max(posthogMaxRetentionIntervalDays)
+      .optional(),
     metric: z
       .string()
       .min(1)
@@ -46,6 +49,17 @@ export const PosthogCollectionInputSchema = z
   })
   .strict()
   .superRefine((value, context) => {
+    if (value.retentionDays !== undefined && !value.returningEvent)
+      context.addIssue({
+        code: "custom",
+        path: ["retentionDays"],
+        message: "Retention interval requires a returning event",
+      });
+    const intervalDays = value.retentionDays ?? posthogRetentionIntervalDays;
+    const maxRetentionStreamNameLength =
+      maxDomainStreamLength -
+      connectionStreamSuffixLength -
+      `.retention-d${String(intervalDays)}`.length;
     // RawArtifact, MetricSeries and CollectionCursor share the stream limit.
     if (
       value.returningEvent &&
@@ -54,19 +68,19 @@ export const PosthogCollectionInputSchema = z
       context.addIssue({
         code: "custom",
         path: ["stream"],
-        message: "D1 retention stream name is too long",
+        message: "Retention stream name is too long",
       });
-    if (value.returningEvent && value.lookbackDays < 2)
+    if (value.returningEvent && value.lookbackDays <= intervalDays)
       context.addIssue({
         code: "custom",
         path: ["lookbackDays"],
-        message: "D1 retention needs at least two closed days",
+        message: "Retention lookback must exceed the interval",
       });
     if (value.returningEvent && value.metric.length > 108)
       context.addIssue({
         code: "custom",
         path: ["metric"],
-        message: "D1 retention metric name is too long",
+        message: "Retention metric name is too long",
       });
   });
 

@@ -1,12 +1,13 @@
 import { z } from "zod";
 import {
   posthogMaxLookbackDays,
-  posthogRetentionInterval,
   posthogRetentionIntervalDays,
+  posthogMaxRetentionIntervalDays,
 } from "@lantern/contracts";
 import type { LanternLogger } from "@lantern/observability";
 
 export const POSTHOG_MAX_RESPONSE_BYTES = 512 * 1_024;
+// One daily trend bucket or retention cohort per requested lookback day.
 export const POSTHOG_MAX_QUERY_BUCKETS = posthogMaxLookbackDays;
 export const posthogNormalizationRevision = "posthog-trends-v1";
 
@@ -87,6 +88,7 @@ export type PosthogTrendsReport = {
 export const posthogRetentionNormalizationRevision = "posthog-retention-d1-v1";
 export type PosthogRetentionRequest = PosthogTrendsRequest & {
   returningEvent: string;
+  retentionDays?: number;
 };
 export type PosthogRetentionPoint = {
   day: string;
@@ -271,6 +273,18 @@ export class PosthogTrendsCollector {
   async collectRetention(
     request: PosthogRetentionRequest,
   ): Promise<PosthogRetentionReport> {
+    const retentionDays = request.retentionDays ?? posthogRetentionIntervalDays;
+    const retentionIntervals = retentionDays + 1; // day 0 plus day-N return
+    if (
+      !Number.isInteger(retentionDays) ||
+      retentionDays < 1 ||
+      retentionDays > posthogMaxRetentionIntervalDays
+    )
+      throw new PosthogCollectorError(
+        "PostHog retention interval is invalid",
+        "configuration",
+        false,
+      );
     if (
       !/^[1-9][0-9]*$/.test(request.projectId) ||
       !validDay(request.startDate) ||
@@ -295,6 +309,7 @@ export class PosthogTrendsCollector {
       {
         eventType: "adapter.posthog.retention.started",
         projectId: request.projectId,
+        retentionDays,
         startDate: request.startDate,
         endDate: request.endDate,
       },
@@ -314,7 +329,7 @@ export class PosthogTrendsCollector {
             kind: "RetentionQuery",
             retentionFilter: {
               period: "Day",
-              totalIntervals: posthogRetentionIntervalDays + 1,
+              totalIntervals: retentionIntervals,
               targetEntity: {
                 id: request.event,
                 name: request.event,
@@ -361,7 +376,8 @@ export class PosthogTrendsCollector {
     const points: PosthogRetentionPoint[] = [];
     for (const cohort of result.data.results) {
       const day = cohort.date.slice(0, 10);
-      const [initial, returned] = cohort.values;
+      const initial = cohort.values[0];
+      const returned = cohort.values[retentionDays];
       if (
         !validDay(day) ||
         !/^\d{4}-\d{2}-\d{2}(?:T00:00:00(?:\.\d+)?(?:Z|\+00:00))?$/.test(
@@ -370,7 +386,7 @@ export class PosthogTrendsCollector {
         day < request.startDate ||
         day > request.endDate ||
         seen.has(day) ||
-        cohort.values.length !== posthogRetentionIntervalDays + 1 ||
+        cohort.values.length !== retentionIntervals ||
         !initial ||
         !returned ||
         returned.count > initial.count
@@ -382,9 +398,15 @@ export class PosthogTrendsCollector {
         );
       }
       seen.add(day);
-      // The final cohort has no complete D1 return window yet.
+      // Exclude cohorts whose return interval has not closed.
       // An empty cohort has no retention denominator, not a measured zero.
-      if (day === request.endDate || initial.count === 0) continue;
+      if (
+        Date.parse(`${day}T00:00:00.000Z`) >
+          Date.parse(`${request.endDate}T00:00:00.000Z`) -
+            retentionDays * 86_400_000 ||
+        initial.count === 0
+      )
+        continue;
       points.push({
         day,
         cohortSize: String(initial.count),
@@ -393,8 +415,11 @@ export class PosthogTrendsCollector {
     }
     points.sort((a, b) => a.day.localeCompare(b.day));
     const aggregateBody = JSON.stringify({
-      kind: `posthog_${posthogRetentionInterval}_retention_aggregate`,
-      revision: posthogRetentionNormalizationRevision,
+      kind: `posthog_d${String(retentionDays)}_retention_aggregate`,
+      revision:
+        retentionDays === posthogRetentionIntervalDays
+          ? posthogRetentionNormalizationRevision
+          : `posthog-retention-d${String(retentionDays)}-v1`,
       projectId: request.projectId,
       event: request.event,
       returningEvent: request.returningEvent,

@@ -41,4 +41,34 @@ describe("PostHog collection input", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("bounds day-N retention and rejects intervals on event totals", () => {
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...input,
+        retentionDays: 7,
+        lookbackDays: 8,
+      }).success,
+    ).toBe(true);
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...input,
+        retentionDays: 7,
+        lookbackDays: 7,
+      }).success,
+    ).toBe(false);
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...input,
+        retentionDays: 15,
+      }).success,
+    ).toBe(false);
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...input,
+        returningEvent: undefined,
+        retentionDays: 7,
+      }).success,
+    ).toBe(false);
+  });
 });
