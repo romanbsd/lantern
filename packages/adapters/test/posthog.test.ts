@@ -76,6 +76,25 @@ describe("PosthogTrendsCollector", () => {
     });
   });
 
+  it("does not treat zero-size cohorts as measured retention", async () => {
+    const fetchImplementation = projectAwareFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              { date: "2026-09-18", values: [{ count: 0 }, { count: 0 }] },
+            ],
+          }),
+        ),
+    );
+    const report = await new PosthogTrendsCollector(
+      credential,
+      5_000,
+      fetchImplementation,
+    ).collectRetention({ ...request, returningEvent: "session_started" });
+    expect(report.points).toEqual([]);
+  });
+
   it.each([
     { results: [{ date: "2026-09-18", values: [{ count: 5 }] }] },
     { results: [{ date: "2026-09-18", values: [{ count: 5 }, { count: 6 }] }] },
