@@ -643,6 +643,11 @@ function summarizeEventFiring(
         .toString()
     : null;
   const windowComplete = measuredDays === expectedDays;
+  let status: PosthogEventFiringCoverage["status"];
+  if (positiveDays > 0) status = "observed";
+  else if (measuredDays === 0) status = "no_data";
+  else if (windowComplete) status = "not_observed";
+  else status = "incomplete";
   return {
     event,
     startDate,
@@ -651,14 +656,7 @@ function summarizeEventFiring(
     measuredDays,
     positiveDays,
     totalCount,
-    status:
-      positiveDays > 0
-        ? "observed"
-        : measuredDays === 0
-          ? "no_data"
-          : windowComplete
-            ? "not_observed"
-            : "incomplete",
+    status,
     windowComplete,
   };
 }
