@@ -117,6 +117,24 @@ and attribution confidence remain zero. This is descriptive conversion
 evidence, not causal attribution or a GrowthBook experiment result. The
 response shape is fixture-tested, not yet credentialed-service tested.
 
+## Whole-contract instrumentation view (M14-S02e)
+
+`GET /api/applications/:applicationId/posthog-contract-coverage` is an
+authenticated, read-only operator view. It compares the application's current
+versioned event contract with completed PostHog collection runs for that same
+application and exact contract hash. Each event reports catalog presence and
+recent full-window firing separately; missing, stale, partial, no-data, and
+unmeasured states stay distinct. A catalog-missing/firing-observed contradiction
+is flagged instead of silently choosing one signal. A bounded scan of 500
+runs reports `truncated` and cannot claim complete coverage when truncated.
+
+The view performs no provider calls and does not schedule missing measurements.
+Only runs created after this slice include the contract hash in their output,
+so older runs cannot prove the current contract. A `covered` result means
+recent evidence exists for every declared event, not that every user was
+identified or that instrumentation is perfectly complete. Production
+scheduling and a credentialed PostHog canary remain future work.
+
 ## Application event contract (M14-S02a)
 
 Before scheduling `measurement.collect.posthog`, set `configuration.analytics.posthogEventSchema` for the application, for example:

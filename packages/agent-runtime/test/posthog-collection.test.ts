@@ -236,6 +236,8 @@ describe("PostHog collection capability", () => {
     const context = setup();
     const result = await context.invoke();
     expect(result).toMatchObject({
+      eventSchemaVersion: "spore-events-v1",
+      eventSchemaSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
       eventFiring: {
         status: "observed",
         totalCount: "7",
