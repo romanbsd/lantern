@@ -26,6 +26,91 @@ function projectAwareFetch(queryResponse: () => Response, timezone = "UTC") {
 }
 
 describe("PosthogTrendsCollector", () => {
+  it("audits only declared event names across bounded catalog pages", async () => {
+    const fetchImplementation = vi.fn<typeof fetch>(async (url) => {
+      const page = new URL(String(url)).searchParams.get("page");
+      return new Response(
+        JSON.stringify(
+          page === "2"
+            ? {
+                next: null,
+                results: [
+                  { name: "session_started" },
+                  { name: "private_event" },
+                ],
+              }
+            : {
+                next: "https://us.posthog.com/api/projects/12345/event_definitions/?page=2",
+                results: [
+                  { name: "onboarding_completed" },
+                  { name: "secret_event" },
+                ],
+              },
+        ),
+      );
+    });
+    const result = await new PosthogTrendsCollector(
+      credential,
+      5_000,
+      fetchImplementation,
+    ).auditEventDefinitions("12345", [
+      "onboarding_completed",
+      "session_started",
+      "purchase",
+    ]);
+    expect(result).toEqual({
+      status: "complete",
+      pagesRead: 2,
+      observedEvents: ["onboarding_completed", "session_started"],
+      unseenEvents: ["purchase"],
+    });
+    expect(JSON.stringify(result)).not.toContain("secret_event");
+  });
+
+  it("rejects cross-origin pagination without sending the API key", async () => {
+    const fetchImplementation = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({ next: "https://evil.example/steal", results: [] }),
+        ),
+    );
+    await expect(
+      new PosthogTrendsCollector(
+        credential,
+        5_000,
+        fetchImplementation,
+      ).auditEventDefinitions("12345", ["purchase"]),
+    ).rejects.toMatchObject({
+      kind: "invalid_response",
+      retryable: false,
+    });
+    expect(fetchImplementation).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not label events unseen when pagination exceeds its safety cap", async () => {
+    const fetchImplementation = vi.fn<typeof fetch>(async (url) => {
+      const page = Number(new URL(String(url)).searchParams.get("page") ?? "1");
+      return new Response(
+        JSON.stringify({
+          next: `https://us.posthog.com/api/projects/12345/event_definitions/?page=${String(page + 1)}`,
+          results: [],
+        }),
+      );
+    });
+    const result = await new PosthogTrendsCollector(
+      credential,
+      5_000,
+      fetchImplementation,
+    ).auditEventDefinitions("12345", ["purchase"]);
+    expect(result).toEqual({
+      status: "incomplete",
+      pagesRead: 20,
+      observedEvents: [],
+      unseenEvents: [],
+    });
+    expect(fetchImplementation).toHaveBeenCalledTimes(20);
+  });
+
   it("queries D7 and excludes cohorts without a closed return interval", async () => {
     const fetchImplementation = projectAwareFetch(
       () =>
