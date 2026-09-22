@@ -6,12 +6,12 @@ import {
   type RoadmapItemGoalCommitmentLinkCreateInput,
 } from "@lantern/contracts";
 import { canonicalSha256, type ProductGoalCommitmentStore } from "@lantern/db";
-import type { LanternLogger } from "@lantern/observability";
+import type { AuditRecorder } from "@lantern/observability";
 
 export class ProductGoalCommitmentService {
   constructor(
     private readonly commitments: ProductGoalCommitmentStore,
-    private readonly logger: LanternLogger,
+    private readonly audit: AuditRecorder,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -47,17 +47,18 @@ export class ProductGoalCommitmentService {
       createdBy: actorId,
       createdAt: this.now().toISOString(),
     });
-    this.logger.info(
-      {
-        eventType: "product.goal_commitment_recorded",
-        applicationId,
+    await this.audit({
+      eventType: "product.goal_commitment_recorded",
+      message: "Product goal commitment recorded",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
         goalSlug: stored.commitment.goalSlug,
         goalCommitmentId: stored.commitment.id,
         supersedesCommitmentId: stored.commitment.supersedesCommitmentId,
         replayed: stored.replayed,
       },
-      "Product goal commitment recorded",
-    );
+    });
     return stored;
   }
 
@@ -90,16 +91,17 @@ export class ProductGoalCommitmentService {
       createdBy: actorId,
       createdAt: this.now().toISOString(),
     });
-    this.logger.info(
-      {
-        eventType: "product.roadmap_item_goal_commitment_linked",
-        applicationId,
+    await this.audit({
+      eventType: "product.roadmap_item_goal_commitment_linked",
+      message: "Roadmap item linked to goal commitment",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
         roadmapItemId,
         goalCommitmentId: stored.link.goalCommitmentId,
         replayed: stored.replayed,
       },
-      "Roadmap item linked to goal commitment",
-    );
+    });
     return stored;
   }
 

@@ -71,6 +71,7 @@ export function createAppMarketCollectionHandler(dependencies: {
     connection: IntegrationConnection,
     input: CollectionInput,
   ): Promise<AppMarketResult>;
+  logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
@@ -107,6 +108,18 @@ export function createAppMarketCollectionHandler(dependencies: {
     try {
       result = await dependencies.collect(connection, input);
     } catch (error) {
+      dependencies.logger?.warn(
+        {
+          eventType: "app_market.collection_failed",
+          applicationId: run.applicationId,
+          connectionId: connection.id,
+          errorCode:
+            error instanceof AppMarketMcpError
+              ? `app_market.${error.kind}`
+              : "app_market.unavailable",
+        },
+        "App market collection failed",
+      );
       if (error instanceof AppMarketMcpError && !error.retryable) {
         throw new NonRetryableAgentError(error.message, { cause: error });
       }
@@ -241,6 +254,7 @@ export function registerAppMarketCollectionCapability(
       evidence: new PostgresEvidenceStore(database.sql),
       lifecycle: new PostgresLifecycleStore(database.sql),
       rankHistory: new PostgresAppMarketRankStore(database.sql),
+      logger,
       loadConfiguration: async (applicationId) => {
         const rows = await database.sql<Array<{ configuration: unknown }>>`
           SELECT configuration

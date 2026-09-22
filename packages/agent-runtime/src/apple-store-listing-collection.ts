@@ -50,6 +50,7 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
   store: Pick<StoreListingStore, "recordCollectedSnapshot">;
   collect: AppleListingCollector;
   loadConfiguration(applicationId: string): Promise<unknown>;
+  logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
@@ -80,6 +81,19 @@ export function createAppleStoreListingCollectionHandler(dependencies: {
     try {
       collected = await dependencies.collect(connection, input.platform);
     } catch (error) {
+      dependencies.logger?.warn(
+        {
+          eventType: "apple_store_listing.collection_failed",
+          applicationId: run.applicationId,
+          connectionId: connection.id,
+          applePlatform: input.platform,
+          errorCode:
+            error instanceof AppleStoreListingError
+              ? `apple_store_listing.${error.kind}`
+              : "apple_store_listing.unavailable",
+        },
+        "Apple store listing collection failed",
+      );
       if (error instanceof AppleStoreListingError && !error.retryable)
         throw new NonRetryableAgentError(error.message, { cause: error });
       throw error;
@@ -186,6 +200,7 @@ export function registerAppleStoreListingCollectionCapability(
     createAppleStoreListingCollectionHandler({
       connections: new PostgresIntegrationConnectionStore(database.sql),
       store: new PostgresStoreListingStore(database.sql),
+      logger,
       loadConfiguration: async (applicationId) => {
         const rows = await database.sql<Array<{ configuration: unknown }>>`
           SELECT configuration FROM application_configurations

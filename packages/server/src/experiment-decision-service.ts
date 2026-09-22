@@ -22,7 +22,7 @@ import {
   type LifecycleStore,
   type LifecycleMeasurementStore,
 } from "@lantern/db";
-import type { LanternLogger } from "@lantern/observability";
+import type { AuditRecorder } from "@lantern/observability";
 
 export const DEFAULT_EXPERIMENT_DECISION_MAX_AGE_HOURS = 24 * 7;
 
@@ -47,7 +47,7 @@ export class ExperimentDecisionService {
       "findAdmittedSnapshotByEvidence"
     >,
     private readonly lifecycle: Pick<LifecycleStore, "transitionExperiment">,
-    private readonly logger: LanternLogger,
+    private readonly audit: AuditRecorder,
     private readonly maxSnapshotAgeHours = DEFAULT_EXPERIMENT_DECISION_MAX_AGE_HOURS,
     private readonly now: () => Date = () => new Date(),
   ) {
@@ -83,17 +83,18 @@ export class ExperimentDecisionService {
       createdAt: this.now().toISOString(),
     });
     const stored = await this.decisions.bind(binding);
-    this.logger.info(
-      {
-        eventType: "experiment.measurement_bound",
-        applicationId,
+    await this.audit({
+      eventType: "experiment.measurement_bound",
+      message: "Experiment measurement binding recorded",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
         experimentId,
         bindingId: stored.binding.id,
         measurementPlanId: stored.binding.measurementPlanId,
         replayed: stored.replayed,
       },
-      "Experiment measurement binding recorded",
-    );
+    });
     return stored;
   }
 
@@ -162,10 +163,12 @@ export class ExperimentDecisionService {
       createdAt,
     });
     const stored = await this.decisions.create(record);
-    this.logger.info(
-      {
-        eventType: "experiment.decision_recorded",
-        applicationId,
+    await this.audit({
+      eventType: "experiment.decision_recorded",
+      message: "Experiment decision evaluated and recorded",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
         experimentId,
         decisionId: stored.decision.id,
         measurementSnapshotId: stored.decision.measurementSnapshotId,
@@ -174,8 +177,7 @@ export class ExperimentDecisionService {
         reasonCodes: stored.decision.reasonCodes,
         replayed: stored.replayed,
       },
-      "Experiment decision evaluated and recorded",
-    );
+    });
     return stored;
   }
 
@@ -293,10 +295,12 @@ export class ExperimentDecisionService {
       createdAt: this.now().toISOString(),
     });
     const stored = await this.decisions.recordMaterialization(materialization);
-    this.logger.info(
-      {
-        eventType: "experiment.decision_materialized",
-        applicationId,
+    await this.audit({
+      eventType: "experiment.decision_materialized",
+      message: "Experiment decision materialized",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
         experimentId,
         decisionId,
         materializationId: stored.materialization.id,
@@ -305,8 +309,7 @@ export class ExperimentDecisionService {
         toStatus: stored.materialization.toStatus,
         replayed: stored.replayed,
       },
-      "Experiment decision materialized",
-    );
+    });
     return stored;
   }
 }

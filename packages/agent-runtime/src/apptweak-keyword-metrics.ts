@@ -61,6 +61,7 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
     connection: IntegrationConnection,
     input: CollectionInput,
   ): Promise<AppTweakKeywordMetricsResult>;
+  logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
@@ -88,6 +89,18 @@ export function createAppTweakKeywordMetricsHandler(dependencies: {
     try {
       result = await dependencies.collect(connection, input);
     } catch (error) {
+      dependencies.logger?.warn(
+        {
+          eventType: "apptweak.keyword_metrics_failed",
+          applicationId: run.applicationId,
+          connectionId: connection.id,
+          errorCode:
+            error instanceof AppTweakError
+              ? `apptweak.${error.kind}`
+              : "apptweak.unavailable",
+        },
+        "AppTweak keyword metrics collection failed",
+      );
       if (error instanceof AppTweakError && !error.retryable) {
         throw new NonRetryableAgentError(error.message, { cause: error });
       }
@@ -212,6 +225,7 @@ export function registerAppTweakKeywordMetricsCapability(
       connections,
       evidence: new PostgresEvidenceStore(database.sql),
       lifecycle: new PostgresLifecycleStore(database.sql),
+      logger,
       collect: async (connection, input) => {
         return createClientForConnection(
           connection,

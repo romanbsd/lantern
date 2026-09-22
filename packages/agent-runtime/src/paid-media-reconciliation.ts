@@ -102,6 +102,7 @@ export function createPaidMediaReconciliationHandler(dependencies: {
     connection: IntegrationConnection,
     binding: PaidMediaBinding,
   ) => PaidMediaReportClient;
+  logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
@@ -223,6 +224,20 @@ export function createPaidMediaReconciliationHandler(dependencies: {
     } catch (error) {
       await flushFindings();
       await store.recordCollectionFailure(failedCursor(context, cursor, error));
+      dependencies.logger?.warn(
+        {
+          eventType: "paid_media.collection_failed",
+          applicationId: run.applicationId,
+          bindingId: binding.id,
+          errorCode:
+            error instanceof ReconciliationStop
+              ? error.code
+              : error instanceof AdportError
+                ? error.kind
+                : "paid_media.collection_failed",
+        },
+        "Paid-media reconciliation collection failed",
+      );
       if (error instanceof ReconciliationStop)
         throw new NonRetryableAgentError(error.message, { cause: error });
       if (error instanceof AdportError && !error.retryable)
@@ -298,6 +313,7 @@ export function registerPaidMediaReconciliationCapability(
     createPaidMediaReconciliationHandler({
       connections: new PostgresIntegrationConnectionStore(database.sql),
       store: new PostgresPaidMediaReconciliationStore(database.sql),
+      logger,
       clientFor: (connection, binding) => {
         if (!connection.secretRef)
           throw new AdportError(

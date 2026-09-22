@@ -392,14 +392,38 @@ export function registerLifecycleMeasurementCollectionCapability(
           ),
       },
       measurementResults: (connection) => {
-        if (!connection.secretRef) return null;
+        if (!connection.secretRef) {
+          logger.warn(
+            {
+              eventType: "lifecycle_measurement.credential_unavailable",
+              applicationId: connection.applicationId ?? undefined,
+              connectionId: connection.id,
+              provider: connection.provider,
+              reason: "missing_secret_ref",
+            },
+            "Lifecycle measurement results client unavailable",
+          );
+          return null;
+        }
         let raw: string;
         try {
           raw = resolveSecret(environment, {
             name: connection.secretRef,
           }).reveal();
         } catch (error) {
-          if (error instanceof SecretResolutionError) return null;
+          if (error instanceof SecretResolutionError) {
+            logger.warn(
+              {
+                eventType: "lifecycle_measurement.credential_unavailable",
+                applicationId: connection.applicationId ?? undefined,
+                connectionId: connection.id,
+                provider: connection.provider,
+                reason: "secret_unresolvable",
+              },
+              "Lifecycle measurement results client unavailable",
+            );
+            return null;
+          }
           throw error;
         }
         try {
@@ -414,6 +438,16 @@ export function registerLifecycleMeasurementCollectionCapability(
           });
         } catch (error) {
           if (error instanceof LifecycleMeasurementResultsCredentialError) {
+            logger.warn(
+              {
+                eventType: "lifecycle_measurement.credential_unavailable",
+                applicationId: connection.applicationId ?? undefined,
+                connectionId: connection.id,
+                provider: connection.provider,
+                reason: "credential_invalid",
+              },
+              "Lifecycle measurement results client unavailable",
+            );
             return null;
           }
           throw error;

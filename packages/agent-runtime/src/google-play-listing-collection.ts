@@ -51,6 +51,7 @@ export function createGooglePlayListingCollectionHandler(dependencies: {
   collect: GooglePlayListingCollector;
   expectedManifestRevision: string;
   loadConfiguration(applicationId: string): Promise<unknown>;
+  logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
@@ -82,6 +83,18 @@ export function createGooglePlayListingCollectionHandler(dependencies: {
     try {
       collected = await dependencies.collect(connection);
     } catch (error) {
+      dependencies.logger?.warn(
+        {
+          eventType: "google_play_listing.collection_failed",
+          applicationId: run.applicationId,
+          connectionId: connection.id,
+          errorCode:
+            error instanceof GooglePlayMcpError
+              ? `google_play_listing.${error.kind}`
+              : "google_play_listing.unavailable",
+        },
+        "Google Play listing collection failed",
+      );
       if (error instanceof GooglePlayMcpError && !error.retryable) {
         throw new NonRetryableAgentError(error.message, { cause: error });
       }
@@ -194,6 +207,7 @@ export function registerGooglePlayListingCollectionCapability(
       connections: new PostgresIntegrationConnectionStore(database.sql),
       store: new PostgresStoreListingStore(database.sql),
       expectedManifestRevision: config.manifestRevision,
+      logger,
       loadConfiguration: async (applicationId) => {
         const rows = await database.sql<Array<{ configuration: unknown }>>`
           SELECT configuration

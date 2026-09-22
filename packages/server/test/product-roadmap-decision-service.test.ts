@@ -6,8 +6,7 @@ import type {
   RoadmapItemCreateInput,
 } from "@lantern/contracts";
 import type { ProductRoadmapDecisionStore } from "@lantern/db";
-import { createLogger } from "@lantern/observability";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ProductRoadmapDecisionService } from "../src/product-roadmap-decision-service.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
@@ -88,7 +87,7 @@ function harness() {
   const store = new MemoryRoadmapStore();
   const service = new ProductRoadmapDecisionService(
     store,
-    createLogger({ service: "product-roadmap-decision-test", level: "silent" }),
+    vi.fn(async () => {}),
     now,
   );
   return { store, service };

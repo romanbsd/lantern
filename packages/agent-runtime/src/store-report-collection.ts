@@ -99,6 +99,7 @@ export function createStoreReportCollectionHandler(dependencies: {
   measurements: MeasurementStore;
   collectors: StoreReportCollectorRegistry;
   loadConfiguration(applicationId: string): Promise<unknown>;
+  logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
@@ -160,16 +161,26 @@ export function createStoreReportCollectionHandler(dependencies: {
           false,
         );
     } catch (error) {
-      await dependencies.measurements.recordCollectionFailure(
-        failedCursor(
-          previous,
-          run,
-          input,
-          connection,
-          storageStream,
-          attemptedAt,
-          error,
-        ),
+      const failure = failedCursor(
+        previous,
+        run,
+        input,
+        connection,
+        storageStream,
+        attemptedAt,
+        error,
+      );
+      await dependencies.measurements.recordCollectionFailure(failure);
+      dependencies.logger?.warn(
+        {
+          eventType: "store_report.collection_failed",
+          applicationId: run.applicationId,
+          connectionId: connection.id,
+          provider: input.provider,
+          stream: storageStream,
+          errorCode: failure.errorCode,
+        },
+        "Store report collection failed",
       );
       if (error instanceof StoreReportCollectorError && !error.retryable)
         throw new NonRetryableAgentError(error.message, { cause: error });
@@ -328,6 +339,7 @@ export function registerStoreReportCollectionCapability(
         ...(maxObjectBytes === undefined ? {} : { maxObjectBytes }),
       }),
       collectors: registry,
+      logger,
       loadConfiguration: async (applicationId) => {
         const rows = await database.sql<Array<{ configuration: unknown }>>`
           SELECT configuration FROM application_configurations

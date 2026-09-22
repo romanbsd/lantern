@@ -53,6 +53,7 @@ export function createAsoConnectInspectionHandler(dependencies: {
     locale?: string;
     proposal?: StoreListingProposal;
   }): Promise<Exclude<AsoConnectResult, { kind: "metadata_publication" }>>;
+  logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
@@ -114,6 +115,18 @@ export function createAsoConnectInspectionHandler(dependencies: {
         ...(proposal ? { proposal } : {}),
       });
     } catch (error) {
+      dependencies.logger?.warn(
+        {
+          eventType: "aso_connect.inspection_failed",
+          applicationId: run.applicationId,
+          connectionId: connection.id,
+          errorCode:
+            error instanceof AsoConnectError
+              ? `aso_connect.${error.kind}`
+              : "aso_connect.unavailable",
+        },
+        "ASO Connect inspection failed",
+      );
       if (error instanceof AsoConnectError && !error.retryable) {
         throw new NonRetryableAgentError(error.message, { cause: error });
       }
@@ -208,6 +221,7 @@ export function registerAsoConnectInspectionCapability(
       connections: new PostgresIntegrationConnectionStore(database.sql),
       listings: new PostgresStoreListingStore(database.sql),
       evidence: new PostgresEvidenceStore(database.sql),
+      logger,
       loadConfiguration: async (applicationId) => {
         const rows = await database.sql<Array<{ configuration: unknown }>>`
           SELECT configuration FROM application_configurations

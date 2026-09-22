@@ -1,12 +1,13 @@
 import { currentLogContext, type LogContext } from "./context.js";
 import type {
   AuditEventInput,
+  AuditLevel,
   AuditRecorder,
   AuditRecorderEvent,
   AuditSink,
 } from "./audit.js";
 import type { LanternLogger } from "./logger.js";
-import { normalizeError } from "./sanitize.js";
+import { normalizeError, sanitizeForLogging } from "./sanitize.js";
 
 export function createAuditRecorder(options: {
   audit: AuditSink | undefined;
@@ -14,8 +15,13 @@ export function createAuditRecorder(options: {
   service: string;
 }): AuditRecorder {
   return async (event) => {
-    if (!options.audit) return;
     const input = auditEventFromContext(options.service, event);
+    const level: AuditLevel = input.level ?? "info";
+    // Operational stream mirrors durable audit so audited mutations are
+    // visible in stdout/aggregators even when the audit sink is absent.
+    options.logger[level](logFieldsFromAudit(input), input.message);
+
+    if (!options.audit) return;
     try {
       await options.audit.record(input);
     } catch (error) {
@@ -65,6 +71,28 @@ function auditEventFromContext(
       : {}),
     ...(event.correlationId === undefined && context.correlationId
       ? { correlationId: context.correlationId }
+      : {}),
+  };
+}
+
+function logFieldsFromAudit(input: AuditEventInput): Record<string, unknown> {
+  const metadata = sanitizeForLogging(input.metadata ?? {});
+  return {
+    eventType: input.eventType,
+    ...(input.companyId != null ? { companyId: input.companyId } : {}),
+    ...(input.applicationId != null
+      ? { applicationId: input.applicationId }
+      : {}),
+    ...(input.runId != null ? { runId: input.runId } : {}),
+    ...(input.actor ? { actor: input.actor } : {}),
+    ...(input.requestId != null ? { requestId: input.requestId } : {}),
+    ...(input.traceId != null ? { traceId: input.traceId } : {}),
+    ...(input.correlationId != null
+      ? { correlationId: input.correlationId }
+      : {}),
+    ...(input.source != null ? { source: input.source } : {}),
+    ...(metadata && typeof metadata === "object" && !Array.isArray(metadata)
+      ? (metadata as Record<string, unknown>)
       : {}),
   };
 }

@@ -7,12 +7,12 @@ import {
   type RoadmapItemCreateInput,
 } from "@lantern/contracts";
 import { canonicalSha256, type ProductRoadmapDecisionStore } from "@lantern/db";
-import type { LanternLogger } from "@lantern/observability";
+import type { AuditRecorder } from "@lantern/observability";
 
 export class ProductRoadmapDecisionService {
   constructor(
     private readonly roadmap: ProductRoadmapDecisionStore,
-    private readonly logger: LanternLogger,
+    private readonly audit: AuditRecorder,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -41,15 +41,16 @@ export class ProductRoadmapDecisionService {
       createdAt: this.now().toISOString(),
     });
     const stored = await this.roadmap.createItem(item);
-    this.logger.info(
-      {
-        eventType: "product.roadmap_item_created",
-        applicationId,
+    await this.audit({
+      eventType: "product.roadmap_item_created",
+      message: "Product roadmap item recorded",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
         roadmapItemId: stored.item.id,
         replayed: stored.replayed,
       },
-      "Product roadmap item recorded",
-    );
+    });
     return stored;
   }
 
@@ -84,10 +85,12 @@ export class ProductRoadmapDecisionService {
       createdBy: actorId,
       createdAt: this.now().toISOString(),
     });
-    this.logger.info(
-      {
-        eventType: "product.roadmap_decision_recorded",
-        applicationId,
+    await this.audit({
+      eventType: "product.roadmap_decision_recorded",
+      message: "Product roadmap decision evaluated and recorded",
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
         roadmapItemId,
         decisionId: stored.decision.id,
         action: stored.decision.action,
@@ -96,8 +99,7 @@ export class ProductRoadmapDecisionService {
         supersedesDecisionId: stored.decision.supersedesDecisionId,
         replayed: stored.replayed,
       },
-      "Product roadmap decision evaluated and recorded",
-    );
+    });
     return stored;
   }
 

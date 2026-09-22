@@ -68,13 +68,11 @@ const fakeSql = Object.assign(
   { begin: async (run: (sql: unknown) => Promise<unknown>) => run(fakeSql) },
 ) as unknown as DatabaseClient["sql"];
 const audit = vi.fn(async () => {});
-const logger = { info: vi.fn() };
 
 function service() {
   return new PosthogContractScheduleService(
     fakeSql,
     audit,
-    logger as never,
     () => new Date(now),
   );
 }
@@ -143,7 +141,6 @@ describe("PostHog managed contract schedule service", () => {
     };
     fixture.schedules = [];
     audit.mockClear();
-    logger.info.mockClear();
   });
 
   it("fails closed when the application, contract, or connection is missing", async () => {
@@ -276,7 +273,6 @@ describe("PostHog managed contract schedule service", () => {
         actor: { kind: "human", id: "operator-1" },
       }),
     );
-    expect(logger.info).toHaveBeenCalled();
     setContract(["new_event"]);
     const revised = await scheduling.preview(applicationId, options);
     expect(revised.changes.map((item) => item.action)).toEqual([

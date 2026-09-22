@@ -251,6 +251,16 @@ export function createPosthogCollectionHandler(dependencies: {
         },
       );
       await dependencies.measurements.recordCollectionFailure(failure);
+      dependencies.logger?.warn(
+        {
+          eventType: "posthog.collection_failed",
+          applicationId: run.applicationId,
+          connectionId: connection.id,
+          stream,
+          errorCode: failure.errorCode,
+        },
+        "PostHog collection failed",
+      );
       if (error instanceof PosthogCollectorError && !error.retryable)
         throw new NonRetryableAgentError(error.message, { cause: error });
       throw error;

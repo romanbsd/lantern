@@ -337,6 +337,7 @@ export function createRepositoryCiEvidenceCollectionHandler(dependencies: {
       );
       dependencies.logger?.warn(
         {
+          eventType: "repository_ci.collection_failed",
           applicationId: run.applicationId,
           bindingId: binding.id,
           errorCode: mapGitHubErrorCode(error),

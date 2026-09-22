@@ -65,6 +65,7 @@ export function createSearchConsoleCollectionHandler(dependencies: {
   measurements: SearchConsoleMeasurementStore;
   loadConfiguration(applicationId: string): Promise<unknown>;
   collectorFor(connection: IntegrationConnection): SearchConsoleReportCollector;
+  logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
@@ -121,6 +122,16 @@ export function createSearchConsoleCollectionHandler(dependencies: {
         error,
       });
       await dependencies.measurements.recordCollectionFailure(failure);
+      dependencies.logger?.warn(
+        {
+          eventType: "search_console.collection_failed",
+          applicationId: run.applicationId,
+          connectionId: connection.id,
+          stream: storageStream,
+          errorCode: failure.errorCode,
+        },
+        "Search Console collection failed",
+      );
       if (error instanceof SearchConsoleCollectorError && !error.retryable) {
         throw new NonRetryableAgentError(error.message, { cause: error });
       }
@@ -185,6 +196,7 @@ export function registerSearchConsoleCollectionCapability(
     createSearchConsoleCollectionHandler({
       connections,
       measurements,
+      logger,
       loadConfiguration: async (applicationId) => {
         const rows = await database.sql<Array<{ configuration: unknown }>>`
           SELECT configuration FROM application_configurations
