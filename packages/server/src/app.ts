@@ -45,6 +45,7 @@ import {
   PostgresStoreListingStore,
   PostgresProductFeedbackStore,
   PostgresProductRoadmapDecisionStore,
+  PostgresProductGoalCommitmentStore,
   PostgresReleaseArtifactStore,
   PostgresReleaseTrainStore,
   PostgresSocialExportStore,
@@ -78,6 +79,7 @@ import {
   type StoreListingStore,
   type ProductFeedbackStore,
   type ProductRoadmapDecisionStore,
+  type ProductGoalCommitmentStore,
   type ReleaseArtifactStore,
   type ReleaseTrainStore,
   type SocialExportStore,
@@ -130,6 +132,8 @@ import { createLifecycleMeasurementRouter } from "./routes/lifecycle-measurement
 import { createExperimentDecisionsRouter } from "./routes/experiment-decisions.js";
 import { createProductRoadmapDecisionsRouter } from "./routes/product-roadmap-decisions.js";
 import { ProductRoadmapDecisionService } from "./product-roadmap-decision-service.js";
+import { createProductGoalCommitmentsRouter } from "./routes/product-goal-commitments.js";
+import { ProductGoalCommitmentService } from "./product-goal-commitment-service.js";
 import {
   ExperimentDecisionService,
   experimentDecisionMaxAgeHoursFromEnv,
@@ -231,6 +235,7 @@ export function createApp(options: {
   storeListingStore?: StoreListingStore;
   productFeedbackStore?: ProductFeedbackStore;
   productRoadmapDecisionStore?: ProductRoadmapDecisionStore;
+  productGoalCommitmentStore?: ProductGoalCommitmentStore;
   releaseArtifactStore?: ReleaseArtifactStore;
   releaseTrainStore?: ReleaseTrainStore;
   socialExportStore?: SocialExportStore;
@@ -337,6 +342,9 @@ export function createApp(options: {
   const productRoadmapDecisionStore =
     options.productRoadmapDecisionStore ??
     new PostgresProductRoadmapDecisionStore(options.database.sql);
+  const productGoalCommitmentStore =
+    options.productGoalCommitmentStore ??
+    new PostgresProductGoalCommitmentStore(options.database.sql);
   const releaseArtifactStore =
     options.releaseArtifactStore ??
     new PostgresReleaseArtifactStore(options.database.sql);
@@ -453,6 +461,10 @@ export function createApp(options: {
     productRoadmapDecisionStore,
     logger.child({ component: "product-roadmap-decisions" }),
   );
+  const productGoalCommitments = new ProductGoalCommitmentService(
+    productGoalCommitmentStore,
+    logger.child({ component: "product-goal-commitments" }),
+  );
   const commands = new OperatorCommandService(
     applicationStore,
     assetApprovalStore,
@@ -482,6 +494,7 @@ export function createApp(options: {
     socialPublisherReservationStore,
     lifecycleMeasurementStore,
     productRoadmapDecisions,
+    productGoalCommitments,
   );
   if (options.payloadCommandSecrets?.length) {
     app.use(
@@ -663,6 +676,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/product",
     createProductRoadmapDecisionsRouter(productRoadmapDecisions),
+  );
+  app.use(
+    "/api/applications/:applicationId/product",
+    createProductGoalCommitmentsRouter(productGoalCommitments),
   );
   app.use(
     "/api/applications/:applicationId/lifecycle",
