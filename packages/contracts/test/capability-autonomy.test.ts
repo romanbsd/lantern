@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import {
+  CapabilityAutonomyPolicyBodySchema,
+  CapabilityNameSchema,
+  isIanaTimeZone,
+} from "../src/capability-autonomy.js";
+
+function body(overrides: Record<string, unknown> = {}) {
+  return {
+    capability: "social.publish",
+    actionType: "mastodon_post",
+    autonomyLevel: "low_risk_execute",
+    maxRiskClass: 1,
+    reversibleOnly: true,
+    permittedAudienceClasses: ["existing_users"],
+    maxAudienceSize: null,
+    timeWindows: null,
+    maxSpendPerActionMicros: "0",
+    rollingSpendCeiling: null,
+    evidence: { minimumCount: 1, maxAgeSeconds: 3600 },
+    effectiveFrom: "2026-01-01T00:00:00.000Z",
+    expiresAt: "2027-01-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+const accepts = (overrides: Record<string, unknown>) =>
+  CapabilityAutonomyPolicyBodySchema.safeParse(body(overrides)).success;
+
+describe("capability autonomy policy contract", () => {
+  it("accepts an exact, bounded policy", () => {
+    expect(CapabilityAutonomyPolicyBodySchema.parse(body())).toEqual(body());
+    expect(
+      CapabilityAutonomyPolicyBodySchema.parse(
+        body({
+          autonomyLevel: "bounded_spend",
+          maxSpendPerActionMicros: "5000000",
+          rollingSpendCeiling: { ceilingMicros: "50000000", periodDays: 7 },
+          timeWindows: {
+            timezone: "Europe/Berlin",
+            windows: [{ daysOfWeek: [1, 5], start: "09:00", end: "24:00" }],
+          },
+        }),
+      ).autonomyLevel,
+    ).toBe("bounded_spend");
+  });
+
+  it("refuses wildcard and malformed scope names", () => {
+    for (const name of [
+      "*",
+      "social.*",
+      "Social.publish",
+      "social..publish",
+      "social-",
+      "social__publish",
+    ])
+      expect(CapabilityNameSchema.safeParse(name).success).toBe(false);
+  });
+
+  it("refuses authority the level does not carry", () => {
+    expect(accepts({ expiresAt: "2026-01-01T00:00:00.000Z" })).toBe(false);
+    expect(accepts({ reversibleOnly: false })).toBe(false);
+    expect(accepts({ maxSpendPerActionMicros: "1" })).toBe(false);
+    expect(
+      accepts({ autonomyLevel: "bounded_spend", reversibleOnly: true }),
+    ).toBe(false);
+    expect(
+      accepts({ rollingSpendCeiling: { ceilingMicros: "1", periodDays: 1 } }),
+    ).toBe(false);
+    expect(
+      accepts({ permittedAudienceClasses: ["internal", "internal"] }),
+    ).toBe(false);
+    expect(accepts({ permittedAudienceClasses: [] })).toBe(false);
+    expect(
+      accepts({
+        autonomyLevel: "bounded_spend",
+        maxSpendPerActionMicros: "5000000",
+        rollingSpendCeiling: { ceilingMicros: "4999999", periodDays: 30 },
+      }),
+    ).toBe(false);
+    // Non-executing levels may leave reversibleOnly off.
+    expect(accepts({ autonomyLevel: "propose", reversibleOnly: false })).toBe(
+      true,
+    );
+  });
+
+  it("refuses unknown zones, overnight and duplicate-day windows", () => {
+    expect(isIanaTimeZone("America/New_York")).toBe(true);
+    expect(isIanaTimeZone("Mars/Olympus")).toBe(false);
+    // Aliases and offsets are refused so each zone has one canonical spelling.
+    expect(isIanaTimeZone("US/Eastern")).toBe(false);
+    expect(isIanaTimeZone("+02:00")).toBe(false);
+    const windows = (timezone: string, window: Record<string, unknown>) => ({
+      timeWindows: { timezone, windows: [window] },
+    });
+    const ok = { daysOfWeek: [1], start: "09:00", end: "17:00" };
+    expect(accepts(windows("UTC", ok))).toBe(true);
+    expect(accepts(windows("Mars/Olympus", ok))).toBe(false);
+    expect(
+      accepts(windows("UTC", { ...ok, start: "22:00", end: "02:00" })),
+    ).toBe(false);
+    expect(accepts(windows("UTC", { ...ok, daysOfWeek: [2, 2] }))).toBe(false);
+    expect(accepts(windows("UTC", { ...ok, daysOfWeek: [8] }))).toBe(false);
+    expect(accepts(windows("UTC", { ...ok, start: "24:00" }))).toBe(false);
+  });
+});
