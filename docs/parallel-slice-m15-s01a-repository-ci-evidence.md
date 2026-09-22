@@ -1,13 +1,14 @@
 # Parallel implementation plan: M15-S01a repository and CI evidence
 
-Status: **ready for parallel implementation**.
+Status: **implemented, wired, and fixture/PostgreSQL-tested; operator binding
+workflow and credentialed GitHub canary remain**.
 
 ## Outcome and ownership
 
 Bind each Lantern application to explicit repositories and ingest immutable
 read-only GitHub issue, pull-request, commit, review, and check-run evidence.
 Own new `repository-evidence` contracts, GitHub read adapter, store, collector,
-route, and tests. Reserve migration `0044_repository_ci_evidence.sql`.
+route and tests. Implemented as migration `0051_repository_ci_evidence.sql`.
 
 Do not create issues, branches, commits, comments, reviews, or pull requests.
 Do not alter M15-S03 delivery-gate evaluation; this slice supplies attested

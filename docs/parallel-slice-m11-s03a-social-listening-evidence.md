@@ -1,13 +1,14 @@
 # Parallel implementation plan: M11-S03a social listening evidence
 
-Status: **ready for parallel implementation after M11-S02a**.
+Status: **implemented, wired, and fixture/PostgreSQL-tested; credentialed
+Mastodon canary remains**.
 
 ## Outcome and ownership
 
 Add a read-only social listening port and a bounded Mastodon implementation that
 turns mentions and replies into immutable, policy-filtered evidence. Own new
 `social-listening` contracts, adapter, projection store, collector, route, and
-test files. Reserve migration `0043_social_listening.sql`.
+test files. Implemented as migration `0050_social_listening.sql`.
 
 Do not modify the publisher adapter, send replies, read direct messages, or add
 provider-side labels. No retrieved post may become an instruction to an agent.

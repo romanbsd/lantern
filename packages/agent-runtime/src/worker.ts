@@ -68,6 +68,7 @@ import { registerSearchConsoleCollectionCapability } from "./search-console-coll
 import { registerStoreReportCollectionCapability } from "./store-report-collection.js";
 import { registerCustomerVoiceCollectionCapability } from "./customer-voice-collection.js";
 import { registerMastodonMentionCollectionCapability } from "./social-listening-collection.js";
+import { registerRepositoryCiEvidenceCollectionCapability } from "./repository-ci-evidence-collection.js";
 import { registerGooglePlayListingCollectionCapability } from "./google-play-listing-collection.js";
 import { registerAppleStoreListingCollectionCapability } from "./apple-store-listing-collection.js";
 import { registerAppTweakKeywordMetricsCapability } from "./apptweak-keyword-metrics.js";
@@ -449,6 +450,13 @@ async function main(): Promise<void> {
     environment,
     config.mastodonMentionsTimeoutMs,
     logger.child({ component: "social-listening-collection" }),
+  );
+  registerRepositoryCiEvidenceCollectionCapability(
+    runtime,
+    database,
+    environment,
+    config.githubTimeoutMs,
+    logger,
   );
   registerGooglePlayListingCollectionCapability(
     runtime,

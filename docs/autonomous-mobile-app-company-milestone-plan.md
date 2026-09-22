@@ -124,13 +124,13 @@ and milestone status edits to one final integration pass.
 | Slice                                                                   | Independent responsibility                        | Reserved migration |
 | ----------------------------------------------------------------------- | ------------------------------------------------- | ------------------ |
 | [M10-S02a](parallel-slice-m10-s02a-attribution-confidence-evaluator.md) | Attribution evidence grading, without causal math | `0042`             |
-| [M11-S03a](parallel-slice-m11-s03a-social-listening-evidence.md)        | Read-only public mention/reply evidence           | `0043`             |
-| [M15-S01a](parallel-slice-m15-s01a-repository-ci-evidence.md)           | Read-only repository and CI evidence              | `0044`             |
+| [M11-S03a](parallel-slice-m11-s03a-social-listening-evidence.md)        | Read-only public mention/reply evidence           | `0050`             |
+| [M15-S01a](parallel-slice-m15-s01a-repository-ci-evidence.md)           | Read-only repository and CI evidence              | `0051`             |
 
 ## Invariants and component boundaries
 
-M10-S02a is now complete; its row above is retained as the wave's migration
-allocation record. M11-S03a and M15-S01a remain independently assignable.
+M10-S02a, M11-S03a, and M15-S01a are complete at the fixture/PostgreSQL-tested
+foundation level; the rows above retain the wave's final migration allocation.
 
 ```mermaid
 flowchart TB
@@ -1649,6 +1649,10 @@ and canary account all pass.
 
 Parallel foundation handoff: [M11-S03a implementation plan](parallel-slice-m11-s03a-social-listening-evidence.md).
 
+Status: **M11-S03a read-only Mastodon public mention/reply collection is wired
+into the worker and application-scoped API and fixture/PostgreSQL-tested;
+credentialed provider canary and response workflow remain**.
+
 Build: official mention/comment/review ingestion; AppFollow optional for
 review-inbox reply workflows; uncertain urgency/topic/sentiment
 classification; product/support opportunity routing; approved replies until
@@ -1781,6 +1785,10 @@ Goal: extend governed work from growth into mobile product delivery.
 ### M15-S01 — Repository and issue adapters
 
 Parallel foundation handoff: [M15-S01a implementation plan](parallel-slice-m15-s01a-repository-ci-evidence.md).
+
+Status: **M15-S01a read-only GitHub repository/CI evidence collection is wired
+into the worker and application-scoped API and fixture/PostgreSQL-tested;
+operator binding workflow and credentialed GitHub canary remain**.
 
 Build: bind repositories, branches, issue projects, CI, and owners to apps;
 least-privilege GitHub issue/PR/status adapters (official API/MCP); immutable

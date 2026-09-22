@@ -261,6 +261,12 @@ const EnvironmentSchema = z
       .min(1_000)
       .max(120_000)
       .default(30_000),
+    LANTERN_GITHUB_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(120_000)
+      .default(30_000),
     LANTERN_MEMORY_PROJECTOR_POLL_MS: z.coerce
       .number()
       .int()
@@ -362,6 +368,7 @@ export type WorkerConfig = {
   chatwootTimeoutMs: number;
   chatwootAllowedHosts: readonly string[];
   mastodonMentionsTimeoutMs: number;
+  githubTimeoutMs: number;
   memoryProjectorPollMs: number;
   memoryProjectorLeaseMs: number;
   memoryProjectorBatchSize: number;
@@ -461,6 +468,7 @@ export function loadWorkerConfig(
     chatwootTimeoutMs: value.LANTERN_CHATWOOT_TIMEOUT_MS,
     chatwootAllowedHosts: value.LANTERN_CHATWOOT_ALLOWED_HOSTS,
     mastodonMentionsTimeoutMs: value.LANTERN_MASTODON_MENTIONS_TIMEOUT_MS,
+    githubTimeoutMs: value.LANTERN_GITHUB_TIMEOUT_MS,
     memoryProjectorPollMs: value.LANTERN_MEMORY_PROJECTOR_POLL_MS,
     memoryProjectorLeaseMs: value.LANTERN_MEMORY_PROJECTOR_LEASE_MS,
     memoryProjectorBatchSize: value.LANTERN_MEMORY_PROJECTOR_BATCH_SIZE,
