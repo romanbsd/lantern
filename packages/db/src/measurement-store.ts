@@ -191,7 +191,15 @@ export class PostgresMeasurementStore {
     }
   }
 
-  async ingest(raw: MeasurementIngestion): Promise<MeasurementIngestionResult> {
+  /**
+   * `inTransaction` lets a caller persist its own ledger row atomically with
+   * the measurement (e.g. a paid-media report revision linked to the
+   * artifact) without a second measurement framework.
+   */
+  async ingest(
+    raw: MeasurementIngestion,
+    inTransaction?: (transaction: Sql) => Promise<void>,
+  ): Promise<MeasurementIngestionResult> {
     const ingestion = validateMeasurementIngestion(
       raw,
       this.blobStore ? this.maxObjectBytes : MAX_RAW_ARTIFACT_BYTES,
@@ -226,6 +234,7 @@ export class PostgresMeasurementStore {
         observations.push(await insertObservation(transaction, item));
       }
       const cursor = await upsertCursor(transaction, ingestion.cursor);
+      await inTransaction?.(transaction);
       await insertCompanyEvent(transaction, {
         companyId: cursor.companyId,
         applicationId: cursor.applicationId,
