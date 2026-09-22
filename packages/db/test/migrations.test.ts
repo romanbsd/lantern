@@ -417,6 +417,21 @@ describe("applyMigrations", () => {
     );
   });
 
+  it("defines application-scoped repository bindings and CI projections", async () => {
+    const source = await readFile(
+      new URL("../migrations/0051_repository_ci_evidence.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE repository_bindings");
+    expect(source).toContain("CREATE TABLE repository_ci_items");
+    expect(source).toContain("repository_bindings_application_fk");
+    expect(source).toContain("repository_bindings_connection_fk");
+    expect(source).toContain("repository_ci_items_evidence_fk");
+    expect(source).toContain(
+      "PRIMARY KEY (application_id, repository_binding_id, item_type, external_key)",
+    );
+  });
+
   it("applies only named SQL migrations in deterministic order once", async () => {
     const directory = await mkdtemp(join(tmpdir(), "lantern-migrations-"));
     temporaryDirectories.push(directory);
