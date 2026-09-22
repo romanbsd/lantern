@@ -64,6 +64,7 @@ export default defineConfig({
               "packages/db/src/memory-recall-quality-store.ts",
               "packages/db/src/product-roadmap-decision-store.ts",
               "packages/db/src/product-goal-commitment-store.ts",
+              "packages/db/src/social-listening-store.ts",
               "packages/publishing/src/creative-variant-store.ts",
               "packages/memory/src/postgres-memory.ts",
               "packages/agent-runtime/src/pg-boss-transport.ts",

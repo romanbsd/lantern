@@ -20,6 +20,7 @@ export * from "./release-trains.js";
 export * from "./pattern-promotion.js";
 export * from "./scheduling.js";
 export * from "./social-exports.js";
+export * from "./social-listening.js";
 export * from "./social-publisher.js";
 export * from "./store-listings.js";
 export * from "./application-scope.js";

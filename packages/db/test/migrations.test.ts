@@ -400,6 +400,23 @@ describe("applyMigrations", () => {
     expect(source).toContain("sequence bigint GENERATED ALWAYS AS IDENTITY");
   });
 
+  it("defines an application-scoped social listening mention projection", async () => {
+    const source = await readFile(
+      new URL("../migrations/0050_social_listening.sql", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("CREATE TABLE social_listening_mentions");
+    expect(source).toContain(
+      "PRIMARY KEY (application_id, provider, external_key_sha256)",
+    );
+    expect(source).toContain("social_listening_mentions_application_fk");
+    expect(source).toContain("social_listening_mentions_connection_fk");
+    expect(source).toContain("social_listening_mentions_evidence_fk");
+    expect(source).toContain(
+      "lifecycle text NOT NULL CHECK (lifecycle IN ('active', 'deleted'))",
+    );
+  });
+
   it("applies only named SQL migrations in deterministic order once", async () => {
     const directory = await mkdtemp(join(tmpdir(), "lantern-migrations-"));
     temporaryDirectories.push(directory);

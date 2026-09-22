@@ -60,6 +60,7 @@ import {
   PostgresEveRunBindingStore,
   PostgresEvidenceStore,
   PostgresRunStore,
+  PostgresSocialListeningStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
@@ -140,6 +141,7 @@ import {
   experimentDecisionMaxAgeHoursFromEnv,
 } from "./experiment-decision-service.js";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
+import { createSocialListeningRouter } from "./routes/social-listening.js";
 import { createPosthogContractCoverageRouter } from "./routes/posthog-contract-coverage.js";
 import { PosthogContractCoverageService } from "./posthog-contract-coverage-service.js";
 import { createChatwootWebhookRouter } from "./routes/chatwoot-webhooks.js";
@@ -639,6 +641,12 @@ export function createApp(options: {
       new PosthogContractCoverageService(
         new PostgresPosthogContractCoverageStore(options.database.sql),
       ),
+    ),
+  );
+  app.use(
+    "/api/applications/:applicationId/social-listening",
+    createSocialListeningRouter(
+      new PostgresSocialListeningStore(options.database.sql),
     ),
   );
   app.use(

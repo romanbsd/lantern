@@ -86,6 +86,51 @@ export type MastodonStatus = z.infer<typeof MastodonStatusSchema>;
 
 const MastodonStatusListSchema = z.array(MastodonStatusSchema).max(200);
 
+const MastodonNotificationStatusSchema = z.looseObject({
+  id: z.string(),
+  url: z.string().nullable().optional(),
+  uri: z.string(),
+  content: z.string(),
+  created_at: z.string(),
+  edited_at: z.string().nullable().optional(),
+  in_reply_to_id: z.string().nullable().optional(),
+  visibility: z.string(),
+  account: MastodonAccountSchema,
+});
+export type MastodonNotificationStatus = z.infer<
+  typeof MastodonNotificationStatusSchema
+>;
+
+const MastodonNotificationSchema = z.looseObject({
+  id: z.string(),
+  type: z.string(),
+  created_at: z.string(),
+  status: MastodonNotificationStatusSchema.nullable().optional(),
+});
+export type MastodonNotification = z.infer<typeof MastodonNotificationSchema>;
+
+const MastodonNotificationListSchema = z
+  .array(MastodonNotificationSchema)
+  .max(30);
+
+// Mastodon paginates notifications via the `Link` response header (RFC 8288),
+// not a body field — https://docs.joinmastodon.org/api/guidelines/#pagination.
+// Only `rel="next"` is followed; `rel="prev"` is ignored since this collector
+// never walks backward.
+function parseNextMaxId(linkHeader: string | null): string | null {
+  if (!linkHeader) return null;
+  for (const part of linkHeader.split(",")) {
+    const match = /<([^>]+)>\s*;\s*rel="next"/.exec(part.trim());
+    if (!match?.[1]) continue;
+    try {
+      return new URL(match[1]).searchParams.get("max_id");
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 // Blocks loopback, private, link-local (including the cloud metadata IP),
 // and common internal-only suffixes so an operator-entered or
 // attacker-influenced account identity can't point this Bearer-token-bearing
@@ -798,5 +843,46 @@ export class MastodonClient {
       { method: "GET", ...(signal ? { signal } : {}) },
     );
     return parseJson(response, MastodonStatusListSchema, this.maxResponseBytes);
+  }
+
+  /**
+   * Bounded single page of mention notifications, newest-first, per
+   * https://docs.joinmastodon.org/methods/notifications/. Callers drive
+   * pagination themselves with the returned `nextMaxId`; this method never
+   * follows more than one page. Pass `minId` (not `maxId`) to fetch the top
+   * of the timeline down to a previously recorded watermark — per
+   * https://docs.joinmastodon.org/api/guidelines/#pagination, `maxId` alone
+   * always walks strictly backward into history and never returns to page 1.
+   */
+  async listMentionNotifications(
+    options: {
+      limit?: number;
+      maxId?: string | null;
+      minId?: string | null;
+    } = {},
+    signal?: AbortSignal,
+  ): Promise<{
+    notifications: readonly MastodonNotification[];
+    nextMaxId: string | null;
+  }> {
+    const limit = Math.min(Math.max(options.limit ?? 30, 1), 30);
+    const params = new URLSearchParams();
+    params.set("limit", String(limit));
+    params.append("types[]", "mention");
+    if (options.maxId) params.set("max_id", options.maxId);
+    if (options.minId) params.set("min_id", options.minId);
+    const response = await this.request(
+      `/api/v1/notifications?${params.toString()}`,
+      { method: "GET", ...(signal ? { signal } : {}) },
+    );
+    const notifications = await parseJson(
+      response,
+      MastodonNotificationListSchema,
+      this.maxResponseBytes,
+    );
+    return {
+      notifications,
+      nextMaxId: parseNextMaxId(response.headers.get("Link")),
+    };
   }
 }
