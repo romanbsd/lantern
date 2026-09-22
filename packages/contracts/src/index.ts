@@ -32,6 +32,7 @@ export * from "./patterns.js";
 export * from "./publishing.js";
 export * from "./product-feedback.js";
 export * from "./product-roadmap-decisions.js";
+export * from "./product-goal-commitments.js";
 export * from "./release-artifacts.js";
 export * from "./release-readiness.js";
 export * from "./release-trains.js";
