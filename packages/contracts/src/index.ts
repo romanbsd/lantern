@@ -50,3 +50,4 @@ export * from "./google-play-release-submission.js";
 export * from "./google-play-open-testing.js";
 export * from "./google-play-release-lifecycle.js";
 export * from "./repository-ci-evidence.js";
+export * from "./paid-media-reconciliation.js";

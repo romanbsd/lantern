@@ -66,6 +66,7 @@ export default defineConfig({
               "packages/db/src/product-goal-commitment-store.ts",
               "packages/db/src/social-listening-store.ts",
               "packages/db/src/repository-ci-evidence-store.ts",
+              "packages/db/src/paid-media-reconciliation-store.ts",
               "packages/db/src/attribution-confidence-store.ts",
               "packages/db/src/billed-tool-call-store.ts",
               "packages/db/src/posthog-contract-coverage-store.ts",
