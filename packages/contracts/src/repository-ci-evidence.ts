@@ -1,0 +1,262 @@
+import { z } from "zod";
+import { IsoDateTimeSchema } from "./common.js";
+import {
+  IntegrationConnectionIdSchema,
+  RepositoryBindingIdSchema,
+} from "./identifiers.js";
+
+export const githubProvider = "github";
+export const repositoryCiEvidenceCollectionCapability =
+  "evidence.collect.repository_ci.github";
+export const githubRepositoryReadScope = "repo:read";
+// ponytail: like mastodonAdapterRevision, a manually bumped marker for the
+// request/response mapping this adapter implements (no versioned SDK to pin).
+export const githubAdapterRevision = "github@1.0.0";
+
+const GitHubShaSchema = z.string().regex(/^[a-f0-9]{40}$/);
+
+// Shared with the adapter's GitHubCheckRunSchema (packages/adapters/src/
+// github.ts) so a value GitHub adds only needs updating in one place.
+export const GitHubCheckStatusSchema = z.enum([
+  "queued",
+  "in_progress",
+  "completed",
+  "waiting",
+  "requested",
+  "pending",
+]);
+export const GitHubCheckConclusionSchema = z.enum([
+  "success",
+  "failure",
+  "neutral",
+  "cancelled",
+  "timed_out",
+  "action_required",
+  "stale",
+  "skipped",
+  "startup_failure",
+]);
+
+// Single source of truth for the identity format, shared by the schema
+// (test) and the parser (exec) below so the two can never drift apart.
+const GITHUB_REPOSITORY_IDENTITY_PATTERN =
+  /^github:\/\/installations\/([0-9]+)\/repositories\/([0-9]+)$/;
+
+/**
+ * GitHub repository IDs (not owner/name, which change on rename or transfer)
+ * are the immutable identity. The installation ID is embedded so a binding
+ * is also pinned to the exact GitHub App installation that authorized it.
+ */
+export const GitHubRepositoryIdentitySchema = z
+  .string()
+  .regex(GITHUB_REPOSITORY_IDENTITY_PATTERN);
+
+export function githubRepositoryIdentity(
+  installationId: string,
+  repositoryId: string,
+): string {
+  return `github://installations/${installationId}/repositories/${repositoryId}`;
+}
+
+export function parseGitHubRepositoryIdentity(identity: string): {
+  installationId: string;
+  repositoryId: string;
+} {
+  const match = GITHUB_REPOSITORY_IDENTITY_PATTERN.exec(identity);
+  if (!match?.[1] || !match[2]) {
+    throw new Error(`Invalid GitHub repository identity: ${identity}`);
+  }
+  return { installationId: match[1], repositoryId: match[2] };
+}
+
+// A GitHub login (org or user): alphanumeric or single hyphens, no
+// leading/trailing/consecutive hyphen, max 39 chars — narrower than a
+// repository name, which additionally allows `.`/`_` and up to 100 chars.
+const GitHubOwnerSchema = z
+  .string()
+  .min(1)
+  .max(39)
+  .regex(/^[A-Za-z0-9](?:-?[A-Za-z0-9])*$/);
+
+const GitHubRepositoryNameSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(/^[A-Za-z0-9._-]+$/);
+
+const GitHubBranchNameSchema = z.string().min(1).max(250);
+
+export const RepositoryBindingInputSchema = z
+  .object({
+    connectionId: IntegrationConnectionIdSchema,
+    repositoryIdentity: GitHubRepositoryIdentitySchema,
+    owner: GitHubOwnerSchema,
+    name: GitHubRepositoryNameSchema,
+    allowedBaseBranches: z.array(GitHubBranchNameSchema).min(1).max(50),
+    allowedWorkflows: z.array(z.string().min(1).max(250)).max(100).default([]),
+    issueProject: z.string().min(1).max(200).nullable().default(null),
+  })
+  .strict();
+export type RepositoryBindingInput = z.infer<
+  typeof RepositoryBindingInputSchema
+>;
+
+export const RepositoryCiEvidenceCollectionInputSchema = z
+  .object({
+    provider: z.literal(githubProvider),
+    bindingId: RepositoryBindingIdSchema,
+    expectedRepositoryIdentity: GitHubRepositoryIdentitySchema,
+    pageSize: z.number().int().min(1).max(100).default(50),
+    pageLimit: z.number().int().min(1).max(20).default(5),
+    itemLimit: z.number().int().min(1).max(500).default(200),
+    freshnessHours: z.number().int().min(1).max(168).default(24),
+  })
+  .strict();
+export type RepositoryCiEvidenceCollectionInput = z.infer<
+  typeof RepositoryCiEvidenceCollectionInputSchema
+>;
+
+export const RepositoryCiItemTypeSchema = z.enum([
+  "issue",
+  "pull_request",
+  "review",
+  "check_run",
+]);
+export type RepositoryCiItemType = z.infer<typeof RepositoryCiItemTypeSchema>;
+
+// Bounded, control-character-stripped free text from GitHub issues, PR
+// descriptions, commit messages, and review bodies. This is untrusted
+// provider content: it is stored verbatim as inert data (never parsed,
+// rendered, or treated as instructions) and only ever bounded/sanitized for
+// storage hygiene — see packages/core/src/repository-ci-evidence.ts.
+const UntrustedRepositoryTextSchema = z.string().max(4_000).nullable();
+
+export const RepositoryIssueEvidenceContentSchema = z
+  .object({
+    kind: z.literal("repository_issue"),
+    schemaVersion: z.literal("1.0.0"),
+    provider: z.literal(githubProvider),
+    repositoryId: z.string().min(1).max(50),
+    number: z.number().int().positive(),
+    nodeId: z.string().min(1).max(200),
+    state: z.enum(["open", "closed"]),
+    title: UntrustedRepositoryTextSchema,
+    bodyText: UntrustedRepositoryTextSchema,
+    sourceUrl: z.string().min(1).max(2_048),
+    untrusted: z.literal(true),
+  })
+  .strict();
+export type RepositoryIssueEvidenceContent = z.infer<
+  typeof RepositoryIssueEvidenceContentSchema
+>;
+
+export const RepositoryPullRequestEvidenceContentSchema = z
+  .object({
+    kind: z.literal("repository_pull_request"),
+    schemaVersion: z.literal("1.0.0"),
+    provider: z.literal(githubProvider),
+    repositoryId: z.string().min(1).max(50),
+    number: z.number().int().positive(),
+    nodeId: z.string().min(1).max(200),
+    state: z.enum(["open", "closed", "merged"]),
+    draft: z.boolean(),
+    baseBranch: GitHubBranchNameSchema,
+    headBranch: GitHubBranchNameSchema,
+    headSha: GitHubShaSchema,
+    mergedAt: IsoDateTimeSchema.nullable(),
+    title: UntrustedRepositoryTextSchema,
+    bodyText: UntrustedRepositoryTextSchema,
+    sourceUrl: z.string().min(1).max(2_048),
+    untrusted: z.literal(true),
+  })
+  .strict();
+export type RepositoryPullRequestEvidenceContent = z.infer<
+  typeof RepositoryPullRequestEvidenceContentSchema
+>;
+
+export const RepositoryReviewEvidenceContentSchema = z
+  .object({
+    kind: z.literal("repository_review"),
+    schemaVersion: z.literal("1.0.0"),
+    provider: z.literal(githubProvider),
+    repositoryId: z.string().min(1).max(50),
+    pullRequestNumber: z.number().int().positive(),
+    reviewId: z.string().min(1).max(200),
+    state: z.enum([
+      "approved",
+      "changes_requested",
+      "commented",
+      "dismissed",
+      "pending",
+    ]),
+    authorLogin: z.string().min(1).max(400).nullable(),
+    submittedAt: IsoDateTimeSchema.nullable(),
+    bodyText: UntrustedRepositoryTextSchema,
+    sourceUrl: z.string().min(1).max(2_048),
+    untrusted: z.literal(true),
+  })
+  .strict();
+export type RepositoryReviewEvidenceContent = z.infer<
+  typeof RepositoryReviewEvidenceContentSchema
+>;
+
+export const RepositoryCommitEvidenceContentSchema = z
+  .object({
+    kind: z.literal("repository_commit"),
+    schemaVersion: z.literal("1.0.0"),
+    provider: z.literal(githubProvider),
+    repositoryId: z.string().min(1).max(50),
+    sha: GitHubShaSchema,
+    parentShas: z.array(GitHubShaSchema).max(50),
+    authorLogin: z.string().min(1).max(400).nullable(),
+    authoredAt: IsoDateTimeSchema.nullable(),
+    message: UntrustedRepositoryTextSchema,
+    sourceUrl: z.string().min(1).max(2_048),
+    untrusted: z.literal(true),
+  })
+  .strict();
+export type RepositoryCommitEvidenceContent = z.infer<
+  typeof RepositoryCommitEvidenceContentSchema
+>;
+
+// A check-run's identity for "current state" purposes is (repository, head
+// SHA, workflow, check name) — NOT the provider's check_run id, which a
+// rerun always mints fresh. Keying the current-state projection this way
+// means a rerun naturally becomes an update of the same row (see
+// recordRepositoryCiItemInTransaction), while every individual run/rerun
+// still lands in evidence_records forever, immutable and unerased.
+export const RepositoryCheckEvidenceContentSchema = z
+  .object({
+    kind: z.literal("repository_check"),
+    schemaVersion: z.literal("1.0.0"),
+    provider: z.literal(githubProvider),
+    repositoryId: z.string().min(1).max(50),
+    headSha: GitHubShaSchema,
+    workflowName: z.string().min(1).max(250),
+    checkName: z.string().min(1).max(250),
+    checkRunId: z.string().min(1).max(200),
+    attempt: z.number().int().min(1),
+    status: GitHubCheckStatusSchema,
+    conclusion: GitHubCheckConclusionSchema.nullable(),
+    startedAt: IsoDateTimeSchema.nullable(),
+    completedAt: IsoDateTimeSchema.nullable(),
+    detailsUrl: z.string().min(1).max(2_048).nullable(),
+    untrusted: z.literal(true),
+  })
+  .strict();
+export type RepositoryCheckEvidenceContent = z.infer<
+  typeof RepositoryCheckEvidenceContentSchema
+>;
+
+export const RepositoryCiEvidenceContentSchema = z.discriminatedUnion("kind", [
+  RepositoryIssueEvidenceContentSchema,
+  RepositoryPullRequestEvidenceContentSchema,
+  RepositoryReviewEvidenceContentSchema,
+  RepositoryCommitEvidenceContentSchema,
+  RepositoryCheckEvidenceContentSchema,
+]);
+export type RepositoryCiEvidenceContent = z.infer<
+  typeof RepositoryCiEvidenceContentSchema
+>;
+
+export const REPOSITORY_CI_EVIDENCE_SOURCE = "repository_ci:github";

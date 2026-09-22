@@ -30,3 +30,4 @@ export * from "./s3-artifact-blob-store.js";
 export * from "./s3-artifact-smoke.js";
 export * from "./unifapi.js";
 export * from "./mastodon.js";
+export * from "./github.js";
