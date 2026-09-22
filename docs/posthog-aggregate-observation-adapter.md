@@ -128,12 +128,38 @@ unmeasured states stay distinct. A catalog-missing/firing-observed contradiction
 is flagged instead of silently choosing one signal. A bounded scan of 500
 runs reports `truncated` and cannot claim complete coverage when truncated.
 
-The view performs no provider calls and does not schedule missing measurements.
+The view performs no provider calls. M14-S02f provides an explicit operator
+activation path for missing measurements, described below.
 Only runs created after this slice include the contract hash in their output,
 so older runs cannot prove the current contract. A `covered` result means
 recent evidence exists for every declared event, not that every user was
-identified or that instrumentation is perfectly complete. Production
-scheduling and a credentialed PostHog canary remain future work.
+identified or that instrumentation is perfectly complete. A credentialed
+PostHog canary remains future work.
+
+## Contract-driven collection schedules (M14-S02f)
+
+The operator Schedules panel can preview and apply managed daily collection
+schedules for every event in the application's current PostHog event contract.
+Choose an enabled, application-scoped PostHog connection with the collection
+capability and `query:read`, `project:read`, and `event_definition:read` grants;
+provide a bounded lookback, freshness target, and honest consent and coverage
+caveats. Preview lists schedules to create, update, leave unchanged, or disable.
+Apply requires explicit confirmation and the preview's desired-plan hash. A
+changed contract or collection setting invalidates the preview rather than
+silently applying a different desired plan. Concurrent edits to Lantern-managed
+schedules are reconciled to the same previewed desired plan; custom schedules
+are never changed. The UI retains one request ID across ambiguous retries.
+
+Lantern reconciles only schedules marked as its own PostHog-contract schedules.
+It never deletes an operator schedule. Removing an event from the contract
+disables its managed schedule; adding an event creates one. Each daily UTC run
+revalidates the event contract and connection, reads only aggregate counts, and
+uses the existing durable schedule/run path. Credentials remain in the
+connection's secret reference, never in the schedule template. Reconciliation
+and resulting schedule IDs are audited. The coverage view selects the latest
+completed run per contract event (plus the newest catalog audit), so frequent
+runs for one event cannot hide another event behind a global limit. These are
+fixture and PostgreSQL-path guarantees, not a live PostHog canary.
 
 ## Application event contract (M14-S02a)
 

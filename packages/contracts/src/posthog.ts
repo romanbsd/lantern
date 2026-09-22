@@ -6,6 +6,59 @@ export const posthogProjectReadScope = "project:read";
 export const posthogEventDefinitionReadScope = "event_definition:read";
 export const posthogCollectionCapability = "measurement.collect.posthog";
 export const posthogMaxLookbackDays = 90;
+export const posthogManagedScheduleCreator = "lantern-posthog-contract";
+const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+
+/** Operator intent for the daily collection of every declared event. */
+export const PosthogContractScheduleOptionsSchema = z
+  .object({
+    connectionId: z.uuid(),
+    lookbackDays: z
+      .number()
+      .int()
+      .min(1)
+      .max(posthogMaxLookbackDays)
+      .default(28),
+    freshnessHours: z.number().int().min(1).max(168).default(48),
+    consentCaveat: z.string().trim().min(1).max(1_000),
+    coverageCaveat: z.string().trim().min(1).max(1_000),
+  })
+  .strict();
+export type PosthogContractScheduleOptions = z.infer<
+  typeof PosthogContractScheduleOptionsSchema
+>;
+
+export const PosthogContractScheduleApplySchema =
+  PosthogContractScheduleOptionsSchema.extend({
+    requestId: z.uuid(),
+    expectedPlanSha256: Sha256Schema,
+  }).strict();
+export type PosthogContractScheduleApply = z.infer<
+  typeof PosthogContractScheduleApplySchema
+>;
+
+export const PosthogContractSchedulePreviewSchema = z
+  .object({
+    applicationId: z.uuid(),
+    eventSchemaVersion: z.string().min(1),
+    eventSchemaSha256: Sha256Schema,
+    planSha256: Sha256Schema,
+    changes: z.array(
+      z
+        .object({
+          event: z.string().nullable(),
+          name: z.string(),
+          action: z.enum(["create", "update", "disable", "unchanged"]),
+          cronExpression: z.string(),
+          scheduleId: z.uuid().nullable(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type PosthogContractSchedulePreview = z.infer<
+  typeof PosthogContractSchedulePreviewSchema
+>;
 /** Descriptive event-count coverage, never person/identity coverage or a causal outcome. */
 export type PosthogEventFiringCoverage = {
   event: string;

@@ -335,6 +335,7 @@ import type {
 import type { EveFleetService } from "./eve-fleet-service.js";
 import type { ProductRoadmapDecisionService } from "./product-roadmap-decision-service.js";
 import type { ProductGoalCommitmentService } from "./product-goal-commitment-service.js";
+import type { PosthogContractScheduleService } from "./posthog-contract-schedules.js";
 import {
   appMarketScanScheduleNames,
   buildAppMarketScanSchedules,
@@ -468,6 +469,10 @@ export class OperatorCommandService {
       ProductGoalCommitmentService,
       "createCommitment" | "createLink"
     >,
+    private readonly posthogContractSchedules?: Pick<
+      PosthogContractScheduleService,
+      "preview" | "apply"
+    >,
   ) {}
 
   async execute(
@@ -476,6 +481,21 @@ export class OperatorCommandService {
   ): Promise<unknown> {
     const command = PayloadOperatorCommandSchema.parse(rawCommand);
     switch (command.type) {
+      case "posthog_contract_schedules.preview":
+        if (!this.posthogContractSchedules)
+          throw new Error("PostHog contract scheduling is unavailable");
+        return this.posthogContractSchedules.preview(
+          command.applicationId,
+          command.input,
+        );
+      case "posthog_contract_schedules.apply":
+        if (!this.posthogContractSchedules)
+          throw new Error("PostHog contract scheduling is unavailable");
+        return this.posthogContractSchedules.apply(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
       case "application.create":
         return this.createApplication(command.input, actorId);
       case "application.budget_limit.update":

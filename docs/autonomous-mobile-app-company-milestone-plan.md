@@ -1747,9 +1747,10 @@ available to later planning.
 
 Status: **M14-S02a versioned PostHog event contract, M14-S02b bounded
 event-catalog audit, M14-S02c per-event trend firing coverage, M14-S02d
-bounded ordered event funnels, and M14-S02e read-only whole-contract coverage
-view implemented and fixture/PostgreSQL-tested; credentialed funnel canary,
-actively scheduled whole-contract collection, and identity coverage remain**.
+bounded ordered event funnels, M14-S02e read-only whole-contract coverage
+view, and M14-S02f operator-activated daily contract collection implemented
+and fixture/PostgreSQL-tested; credentialed funnel canary and identity
+coverage remain**.
 See [PostHog aggregate observation adapter](posthog-aggregate-observation-adapter.md).
 
 Build: configurable funnels/cohorts and privacy-safe aggregate queries; PostHog

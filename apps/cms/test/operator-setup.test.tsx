@@ -463,6 +463,120 @@ describe("OperatorSetup", () => {
     );
     expect(html).not.toContain("Archive");
   });
+
+  it("previews PostHog contract schedules and retains the apply key after ambiguity", async () => {
+    const connectionId = "e3333333-3333-4333-8333-333333333333";
+    const configured = {
+      ...setup,
+      configuration: ApplicationConfigurationSchema.parse({
+        productSummary: "A test application.",
+        analytics: {
+          posthogEventSchema: {
+            version: "spore-v1",
+            events: ["onboarding_completed"],
+          },
+        },
+      }),
+      integrationConnections: [
+        {
+          id: connectionId,
+          scope: "application" as const,
+          provider: "posthog",
+          displayName: "PostHog",
+          accountIdentity: "12345",
+          secretRef: "LANTERN_POSTHOG_API_KEY_JSON",
+          enabled: true,
+          healthStatus: "unchecked",
+          lastCheckedAt: null,
+        },
+      ],
+    };
+    const preview = {
+      applicationId,
+      eventSchemaVersion: "spore-v1",
+      eventSchemaSha256: "a".repeat(64),
+      planSha256: "b".repeat(64),
+      changes: [
+        {
+          event: "onboarding_completed",
+          name: "PostHog onboarding_completed",
+          action: "create",
+          cronExpression: "17 2 * * *",
+          scheduleId: null,
+        },
+      ],
+    };
+    vi.mocked(submitLanternCommand)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ result: preview }), { status: 200 }),
+      )
+      .mockRejectedValueOnce(new Error("connection closed after dispatch"))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ result: { scheduleIds: [connectionId] } }),
+          {
+            status: 200,
+          },
+        ),
+      );
+    const { container } = renderSetup(configured, "schedules");
+    changeInput(
+      container.querySelector<HTMLTextAreaElement>(
+        `#posthog-plan-consent-${applicationId}`,
+      )!,
+      "Only consented aggregate events are measured.",
+    );
+    changeInput(
+      container.querySelector<HTMLTextAreaElement>(
+        `#posthog-plan-coverage-${applicationId}`,
+      )!,
+      "Some sessions may be missing.",
+    );
+    const form = container
+      .querySelector(`#posthog-plan-consent-${applicationId}`)!
+      .closest("form")!;
+    form.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Inspect every event"),
+    );
+    const section = container.querySelector(
+      '[aria-label="PostHog contract collection"]',
+    )!;
+    const apply = Array.from(section.querySelectorAll("button")).find(
+      (button) => button.textContent?.includes("Activate or reconcile"),
+    )!;
+    expect(apply.disabled).toBe(true);
+    const confirm = section.querySelector<HTMLInputElement>(
+      'input[type="checkbox"]',
+    )!;
+    confirm.click();
+    flushSync(() => {});
+    expect(apply.disabled).toBe(false);
+    apply.click();
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain(
+        "connection closed after dispatch",
+      ),
+    );
+    apply.click();
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Daily collection reconciled"),
+    );
+    const calls = vi.mocked(submitLanternCommand).mock.calls;
+    expect(calls.map((call) => call[0].type)).toEqual([
+      "posthog_contract_schedules.preview",
+      "posthog_contract_schedules.apply",
+      "posthog_contract_schedules.apply",
+    ]);
+    expect(calls[1]?.[0]).toMatchObject({
+      applicationId,
+      input: { expectedPlanSha256: preview.planSha256 },
+    });
+    expect(calls[2]?.[0]).toEqual(calls[1]?.[0]);
+    expect(calls[2]?.[1]).toBe(calls[1]?.[1]);
+  });
 });
 
 function changeInput(
