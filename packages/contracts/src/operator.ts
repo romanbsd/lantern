@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { ContentReviewPolicySchema } from "./content-review.js";
 import { MoneyMicrosSchema } from "./budgets.js";
-import { ApplicationSchema, ApplicationSlugSchema } from "./common.js";
+import {
+  ApplicationSchema,
+  ApplicationSlugSchema,
+  GoalSchema,
+} from "./common.js";
 import {
   ApplicationIdSchema,
   IntegrationConnectionIdSchema,
@@ -45,6 +49,10 @@ import {
   RoadmapDecisionRequestSchema,
   RoadmapItemCreateInputSchema,
 } from "./product-roadmap-decisions.js";
+import {
+  GoalCommitmentCreateInputSchema,
+  RoadmapItemGoalCommitmentLinkCreateInputSchema,
+} from "./product-goal-commitments.js";
 import {
   RunScheduleInputSchema,
   RunSchedulePatchSchema,
@@ -181,15 +189,6 @@ const AnalyticsSchema = z
     searchConsoleSiteUrl: OptionalIdentifierSchema.default(null),
     firstPartyAnalyticsId: OptionalIdentifierSchema.default(null),
     posthogEventSchema: PosthogEventSchemaSchema.optional(),
-  })
-  .strict();
-
-const GoalSchema = z
-  .object({
-    slug: ApplicationSlugSchema,
-    title: z.string().min(1).max(200),
-    targetMetric: z.string().min(1).max(200).optional(),
-    description: z.string().min(1).max(2_000),
   })
   .strict();
 
@@ -794,6 +793,21 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       applicationId: ApplicationIdSchema,
       roadmapItemId: RoadmapItemIdSchema,
       input: RoadmapDecisionRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("product_goal_commitment.create"),
+      applicationId: ApplicationIdSchema,
+      input: GoalCommitmentCreateInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("product_roadmap_item_goal_commitment_link.create"),
+      applicationId: ApplicationIdSchema,
+      roadmapItemId: RoadmapItemIdSchema,
+      input: RoadmapItemGoalCommitmentLinkCreateInputSchema,
     })
     .strict(),
 ]);
