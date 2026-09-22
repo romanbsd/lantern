@@ -161,6 +161,25 @@ completed run per contract event (plus the newest catalog audit), so frequent
 runs for one event cannot hide another event behind a global limit. These are
 fixture and PostgreSQL-path guarantees, not a live PostHog canary.
 
+### Ordered-funnel schedules (M14-S02g)
+
+The optional `funnels` array in the versioned application PostHog event contract declares named ordered funnels. Each funnel has a stable key and two to five distinct steps, all of which must appear in `events`. For example:
+
+```json
+{
+  "version": "spore-events-v2",
+  "events": ["onboarding_started", "onboarding_completed"],
+  "funnels": [
+    {
+      "key": "onboarding",
+      "steps": ["onboarding_started", "onboarding_completed"]
+    }
+  ]
+}
+```
+
+The same operator preview/confirmation reconciles one daily managed schedule per event and per declared funnel. Removed funnels are disabled, never deleted; custom schedules remain untouched. Each funnel run reloads the current contract and refuses a removed or reordered definition before any provider call. Funnel observations use their own stream and remain aggregate descriptive signals with zero identity coverage and attribution confidence. This does not establish user-level journey coverage or a causal experiment outcome. Tested with fixtures and PostgreSQL; a credentialed funnel canary remains pending.
+
 ## Application event contract (M14-S02a)
 
 Before scheduling `measurement.collect.posthog`, set `configuration.analytics.posthogEventSchema` for the application, for example:

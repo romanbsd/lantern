@@ -124,7 +124,7 @@ if (!databaseUrl) {
     );
 
     await sql`UPDATE application_configurations
-      SET configuration = ${sql.json({ productSummary: "Spore", analytics: { posthogEventSchema: { version: "spore-v2", events: [events[0], "purchase_completed"] } } })}
+      SET configuration = ${sql.json({ productSummary: "Spore", analytics: { posthogEventSchema: { version: "spore-v2", events: [events[0], "purchase_completed"], funnels: [{ key: "activation", steps: [events[0], "purchase_completed"] }] } } })}
       WHERE application_id = ${applicationId}`;
     await expect(
       service.apply(applicationId, input, "operator-1"),
@@ -136,6 +136,7 @@ if (!databaseUrl) {
           event: "purchase_completed",
           action: "create",
         }),
+        expect.objectContaining({ funnelKey: "activation", action: "create" }),
         expect.objectContaining({ event: null, action: "disable" }),
       ]),
     );
@@ -149,24 +150,34 @@ if (!databaseUrl) {
       "operator-1",
     );
     const reconciled = await store.list(applicationId);
-    expect(reconciled).toHaveLength(3);
+    expect(reconciled).toHaveLength(4);
+    expect(
+      reconciled.find(
+        (schedule) =>
+          (schedule.template.input as { funnelKey?: string }).funnelKey ===
+          "activation",
+      )?.template.input,
+    ).toMatchObject({
+      event: events[0],
+      funnelSteps: ["purchase_completed"],
+    });
     expect(
       reconciled.find(
         (schedule) =>
           (schedule.template.input as { event?: string }).event === events[1],
       )?.enabled,
     ).toBe(false);
-    expect(reconciled.filter((schedule) => schedule.enabled)).toHaveLength(2);
+    expect(reconciled.filter((schedule) => schedule.enabled)).toHaveLength(3);
     expect(
       (
         await store.claimDue(
-          new Date("2026-09-23T04:00:00Z"),
+          new Date("2026-09-23T06:00:00Z"),
           "worker",
           60_000,
           100,
         )
       ).map((occurrence) => occurrence.scheduleId),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     expect(audit).toHaveBeenCalledWith(
       expect.objectContaining({
         eventType: "posthog.contract_schedules.reconciled",

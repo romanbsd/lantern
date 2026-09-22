@@ -114,6 +114,19 @@ export function createPosthogCollectionHandler(dependencies: {
       throw new NonRetryableAgentError(
         "PostHog event is not declared in this application's event schema",
       );
+    if (input.funnelKey) {
+      const funnel = eventSchema.funnels?.find(
+        (item) => item.key === input.funnelKey,
+      );
+      const steps = [input.event, ...(input.funnelSteps ?? [])];
+      if (
+        funnel?.steps.length !== steps.length ||
+        funnel.steps.some((step, index) => step !== steps[index])
+      )
+        throw new NonRetryableAgentError(
+          "Managed PostHog funnel no longer matches application contract",
+        );
+    }
     const eventSchemaSha256 = canonicalSha256(eventSchema);
     const connection = await dependencies.connections.get(
       run.applicationId,

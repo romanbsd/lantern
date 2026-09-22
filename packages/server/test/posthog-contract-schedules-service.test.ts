@@ -79,12 +79,21 @@ function service() {
   );
 }
 
-function setContract(events: string[]) {
+function setContract(
+  events: string[],
+  funnels?: { key: string; steps: string[] }[],
+) {
   fixture.application = {
     company_id: companyId,
     configuration: {
       productSummary: "Spore",
-      analytics: { posthogEventSchema: { version: "v1", events } },
+      analytics: {
+        posthogEventSchema: {
+          version: "v1",
+          events,
+          ...(funnels ? { funnels } : {}),
+        },
+      },
     },
   };
 }
@@ -284,5 +293,65 @@ describe("PostHog managed contract schedule service", () => {
       "operator-1",
     );
     expect(fixture.schedules.filter((item) => item.enabled)).toHaveLength(1);
+  });
+
+  it("creates declared funnel schedules and pauses them when removed", async () => {
+    setContract(
+      ["install", "signup"],
+      [{ key: "activation", steps: ["install", "signup"] }],
+    );
+    const scheduling = service();
+    const preview = await scheduling.preview(applicationId, options);
+    expect(preview.changes).toMatchObject([
+      { event: "install", action: "create", funnelKey: null },
+      { event: "signup", action: "create", funnelKey: null },
+      { event: "install", action: "create", funnelKey: "activation" },
+    ]);
+    await scheduling.apply(
+      applicationId,
+      {
+        ...options,
+        requestId: randomUUID(),
+        expectedPlanSha256: preview.planSha256,
+      },
+      "operator-1",
+    );
+    expect(fixture.schedules).toHaveLength(3);
+    expect(
+      fixture.schedules.find(
+        (schedule) =>
+          (schedule.template.input as { funnelKey?: string }).funnelKey ===
+          "activation",
+      )?.enabled,
+    ).toBe(true);
+    setContract(["install", "signup"]);
+    const revised = await scheduling.preview(applicationId, options);
+    expect(revised.changes.at(-1)).toMatchObject({
+      action: "disable",
+      funnelKey: null,
+    });
+    await expect(
+      scheduling.apply(
+        applicationId,
+        {
+          ...options,
+          requestId: randomUUID(),
+          expectedPlanSha256: preview.planSha256,
+        },
+        "operator-1",
+      ),
+    ).rejects.toThrow("preview again");
+    await scheduling.apply(
+      applicationId,
+      {
+        ...options,
+        requestId: randomUUID(),
+        expectedPlanSha256: revised.planSha256,
+      },
+      "operator-1",
+    );
+    expect(
+      fixture.schedules.filter((schedule) => schedule.enabled),
+    ).toHaveLength(2);
   });
 });

@@ -795,9 +795,9 @@ function PosthogContractScheduleControls({
         PostHog event-contract collection
       </h3>
       <p className="text-sm text-lantern-ink/65">
-        Preview and activate one staggered daily UTC read per declared event.
-        Removed events are paused, not deleted. PostHog observations remain
-        descriptive, not experiment results.
+        Preview and activate staggered daily UTC reads for declared events and
+        ordered funnels. Removed definitions are paused, not deleted. PostHog
+        observations remain descriptive, not experiment results.
       </p>
       {!contract ? (
         <EmptyState>
@@ -810,7 +810,8 @@ function PosthogContractScheduleControls({
       ) : (
         <form onSubmit={requestPreview} className="grid gap-3 md:grid-cols-2">
           <p className="md:col-span-2 text-sm">
-            Contract {contract.version} · {contract.events.length} events
+            Contract {contract.version} · {contract.events.length} events ·{" "}
+            {contract.funnels?.length ?? 0} funnels
           </p>
           {formLabel("Connection", `posthog-plan-connection-${setup.id}`)}
           <select
@@ -911,8 +912,11 @@ function PosthogContractScheduleControls({
             <ul className="mt-2 max-h-64 space-y-1 overflow-auto">
               {preview.changes.map((change) => (
                 <li key={change.name}>
-                  {change.action}: {change.event ?? change.name} ·{" "}
-                  {change.cronExpression} UTC
+                  {change.action}:{" "}
+                  {change.funnelKey
+                    ? `funnel ${change.funnelKey}`
+                    : (change.event ?? change.name)}{" "}
+                  · {change.cronExpression} UTC
                 </li>
               ))}
             </ul>
