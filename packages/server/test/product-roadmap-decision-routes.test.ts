@@ -14,6 +14,7 @@ const evidenceId = "33333333-3333-4333-8333-333333333333";
 function appFor(service: {
   createItem: ReturnType<typeof vi.fn>;
   getItem: ReturnType<typeof vi.fn>;
+  listItems: ReturnType<typeof vi.fn>;
   decide: ReturnType<typeof vi.fn>;
   listDecisions: ReturnType<typeof vi.fn>;
 }) {
@@ -50,6 +51,9 @@ function service() {
       replayed: false,
     })),
     getItem: vi.fn(async () => ({ id: roadmapItemId })),
+    listItems: vi.fn(async () => [
+      { item: { id: roadmapItemId }, activeDecision: null },
+    ]),
     decide: vi.fn(async () => ({
       decision: { id: randomUUID(), verdict: "accepted" },
       replayed: false,
@@ -77,6 +81,18 @@ describe("product roadmap decision routes", () => {
       body,
       "operator-1",
     );
+  });
+
+  it("lists roadmap items scoped to the application", async () => {
+    const target = service();
+    const response = await request(appFor(target)).get(
+      `/api/applications/${applicationId}/product/roadmap-items?limit=25`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      items: [{ item: { id: roadmapItemId }, activeDecision: null }],
+    });
+    expect(target.listItems).toHaveBeenCalledWith(applicationId, 25);
   });
 
   it("retrieves a roadmap item by id", async () => {

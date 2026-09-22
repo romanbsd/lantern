@@ -22,6 +22,7 @@ type CommandStatus =
 const workspaceTabs = [
   ["Overview", ""],
   ["Learning", "learning"],
+  ["Roadmap", "roadmap"],
   ["Campaigns", "campaigns"],
   ["Listing", "listing"],
   ["Measurement", "measurement"],

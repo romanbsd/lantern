@@ -104,4 +104,8 @@ export class ProductRoadmapDecisionService {
   listDecisions(applicationId: string, roadmapItemId: string, limit?: number) {
     return this.roadmap.listDecisions(applicationId, roadmapItemId, limit);
   }
+
+  listItems(applicationId: string, limit?: number) {
+    return this.roadmap.listItems(applicationId, limit);
+  }
 }

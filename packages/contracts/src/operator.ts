@@ -6,6 +6,7 @@ import {
   ApplicationIdSchema,
   IntegrationConnectionIdSchema,
   OpportunityIdSchema,
+  RoadmapItemIdSchema,
   RunScheduleIdSchema,
 } from "./identifiers.js";
 import { ApprovalSchema } from "./publishing.js";
@@ -40,6 +41,10 @@ import {
   ProductFeedbackSubmissionInputSchema,
   ProductFeedbackTriageInputSchema,
 } from "./product-feedback.js";
+import {
+  RoadmapDecisionRequestSchema,
+  RoadmapItemCreateInputSchema,
+} from "./product-roadmap-decisions.js";
 import {
   RunScheduleInputSchema,
   RunSchedulePatchSchema,
@@ -774,6 +779,21 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("agent.reconcile"),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("product_roadmap_item.create"),
+      applicationId: ApplicationIdSchema,
+      input: RoadmapItemCreateInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("product_roadmap_decision.decide"),
+      applicationId: ApplicationIdSchema,
+      roadmapItemId: RoadmapItemIdSchema,
+      input: RoadmapDecisionRequestSchema,
     })
     .strict(),
 ]);

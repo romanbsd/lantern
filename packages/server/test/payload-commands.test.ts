@@ -15,6 +15,7 @@ import type {
   IntegrationConnectionStore,
   OpportunityPlanningStore,
   ProductFeedbackStore,
+  ProductRoadmapDecisionStore,
 } from "@lantern/db";
 import { canonicalSha256 } from "@lantern/db";
 import type {
@@ -342,6 +343,52 @@ function stores() {
     submit: submitProductFeedback,
     triage: triageProductFeedback,
   };
+  const roadmapItem = {
+    id: "95959595-9595-4595-8595-959595959595",
+    applicationId,
+    requestId: "96969696-9696-4696-8696-969696969696",
+    requestSha256:
+      "0000000000000000000000000000000000000000000000000000000000000000".slice(
+        0,
+        64,
+      ),
+    title: "Reduce onboarding drop-off",
+    problem: "Users abandon onboarding before activation",
+    originEvidenceId: "97979797-9797-4797-8797-979797979797",
+    originOpportunityId: null,
+    createdBy: "payload-user:7",
+    createdAt: "2026-09-06T10:00:00.000Z",
+  };
+  const createRoadmapItem: ProductRoadmapDecisionStore["createItem"] = vi.fn(
+    async () => ({ item: roadmapItem, replayed: false }),
+  );
+  const createRoadmapDecision: ProductRoadmapDecisionStore["createDecision"] =
+    vi.fn(async (input) => ({
+      decision: {
+        id: "98989898-9898-4898-8898-989898989898",
+        applicationId: input.applicationId,
+        roadmapItemId: input.roadmapItemId,
+        requestId: input.requestId,
+        requestSha256: input.requestSha256,
+        action: input.action,
+        citedEvidenceId: input.citedEvidenceId,
+        supersedesDecisionId: input.supersedesDecisionId,
+        rationale: input.rationale,
+        verdict: "accepted" as const,
+        reasonCodes: [],
+        policyVersion: "1.0.0",
+        createdBy: input.createdBy,
+        createdAt: input.createdAt,
+      },
+      replayed: false,
+    }));
+  const productRoadmapStore: ProductRoadmapDecisionStore = {
+    createItem: createRoadmapItem,
+    getItem: async () => roadmapItem,
+    createDecision: createRoadmapDecision,
+    listDecisions: async () => [],
+    listItems: async () => [],
+  };
   return {
     applications,
     assetApprovals,
@@ -367,6 +414,9 @@ function stores() {
     productFeedback,
     submitProductFeedback,
     triageProductFeedback,
+    productRoadmapStore,
+    createRoadmapItem,
+    createRoadmapDecision,
   };
 }
 
@@ -397,6 +447,7 @@ function application(options: {
       },
       opportunityPlanningStore: options.stores.opportunityPlanning,
       productFeedbackStore: options.stores.productFeedback,
+      productRoadmapDecisionStore: options.stores.productRoadmapStore,
       storeListingStore: {
         requireCurrentProposal: options.stores.requireCurrentProposal,
       } as never,
@@ -1943,6 +1994,108 @@ describe("Payload command boundary", () => {
       "payload-user:7",
     );
     expect(JSON.stringify(record.mock.calls)).not.toContain(reason);
+  });
+
+  it("creates a roadmap item and decides on it by delegating to the roadmap service", async () => {
+    const state = stores();
+    const { app, record } = application({ stores: state });
+    const created = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "product_roadmap_item.create",
+          applicationId,
+          input: {
+            requestId: "96969696-9696-4696-8696-969696969696",
+            title: "Reduce onboarding drop-off",
+            problem: "Users abandon onboarding before activation",
+            originEvidenceId: "97979797-9797-4797-8797-979797979797",
+            originOpportunityId: null,
+          },
+        },
+      });
+    expect(created.status).toBe(200);
+    expect(state.createRoadmapItem).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        title: "Reduce onboarding drop-off",
+      }),
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "product_roadmap_item.created",
+        metadata: expect.objectContaining({
+          roadmapItemId: "95959595-9595-4595-8595-959595959595",
+          replayed: false,
+        }),
+      }),
+    );
+
+    const decided = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "product_roadmap_decision.decide",
+          applicationId,
+          roadmapItemId: "95959595-9595-4595-8595-959595959595",
+          input: {
+            requestId: "99999999-9999-4999-8999-999999999999",
+            action: "propose",
+            citedEvidenceId: "97979797-9797-4797-8797-979797979797",
+            supersedesDecisionId: null,
+            rationale: "Backed by activation drop-off metric",
+          },
+        },
+      });
+    expect(decided.status).toBe(200);
+    expect(state.createRoadmapDecision).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId,
+        roadmapItemId: "95959595-9595-4595-8595-959595959595",
+        action: "propose",
+      }),
+    );
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "product_roadmap_decision.decided",
+        metadata: expect.objectContaining({
+          decisionId: "98989898-9898-4898-8898-989898989898",
+          verdict: "accepted",
+        }),
+      }),
+    );
+  });
+
+  it("fails closed when the roadmap store is unavailable", async () => {
+    const state = stores();
+    const commands = new OperatorCommandService(
+      state.applications,
+      state.assetApprovals,
+      state.externalActions,
+      async () => undefined,
+    );
+    await expect(
+      commands.execute(
+        {
+          type: "product_roadmap_item.create",
+          applicationId,
+          input: {
+            requestId: "96969696-9696-4696-8696-969696969696",
+            title: "Reduce onboarding drop-off",
+            problem: "Users abandon onboarding before activation",
+            originEvidenceId: "97979797-9797-4797-8797-979797979797",
+            originOpportunityId: null,
+          },
+        },
+        "payload-user:7",
+      ),
+    ).rejects.toThrow("Product roadmap is unavailable");
   });
 
   it("queues a project-scoped competitor source claim with content idempotency", async () => {

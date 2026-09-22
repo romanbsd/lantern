@@ -54,6 +54,15 @@ type ItemRow = {
 
 type DecisionRow = { specification: unknown };
 
+type ItemWithActiveDecisionRow = ItemRow & {
+  active_decision_specification: unknown;
+};
+
+export type RoadmapItemSummary = {
+  item: RoadmapItem;
+  activeDecision: RoadmapDecision | null;
+};
+
 const itemColumns = `
   id::text, application_id::text, request_id::text, request_sha256,
   title, problem, origin_evidence_id::text,
@@ -90,6 +99,10 @@ export interface ProductRoadmapDecisionStore {
     roadmapItemId: string,
     limit?: number,
   ): Promise<readonly RoadmapDecision[]>;
+  listItems(
+    applicationId: string,
+    limit?: number,
+  ): Promise<readonly RoadmapItemSummary[]>;
 }
 
 export class PostgresProductRoadmapDecisionStore implements ProductRoadmapDecisionStore {
@@ -281,6 +294,36 @@ export class PostgresProductRoadmapDecisionStore implements ProductRoadmapDecisi
       LIMIT ${boundedLimit}
     `;
     return rows.map(mapDecision);
+  }
+
+  async listItems(applicationId: string, limit = 100) {
+    const boundedLimit = Math.max(1, Math.min(limit, 200));
+    // One query for items plus each item's current accepted decision (via a
+    // lateral join keyed on the same sequence ordering as
+    // activeDecisionIdFor) rather than one decision query per item.
+    const rows = await this.sql<ItemWithActiveDecisionRow[]>`
+      SELECT ${this.sql.unsafe(itemColumns)},
+        active_decision.specification AS active_decision_specification
+      FROM product_roadmap_items item
+      LEFT JOIN LATERAL (
+        SELECT specification
+        FROM product_roadmap_decisions decision
+        WHERE decision.application_id = item.application_id
+          AND decision.roadmap_item_id = item.id
+          AND decision.verdict = 'accepted'
+        ORDER BY decision.sequence DESC
+        LIMIT 1
+      ) active_decision ON true
+      WHERE item.application_id = ${applicationId}
+      ORDER BY item.created_at DESC, item.id
+      LIMIT ${boundedLimit}
+    `;
+    return rows.map((row) => ({
+      item: mapItem(row),
+      activeDecision: row.active_decision_specification
+        ? RoadmapDecisionSchema.parse(row.active_decision_specification)
+        : null,
+    }));
   }
 }
 

@@ -68,6 +68,20 @@ class MemoryRoadmapStore implements ProductRoadmapDecisionStore {
         value.applicationId === application && value.roadmapItemId === item,
     );
   }
+  async listItems(application: string) {
+    return this.items
+      .filter((item) => item.applicationId === application)
+      .map((item) => ({
+        item,
+        activeDecision:
+          this.decisions.find(
+            (decision) =>
+              decision.applicationId === application &&
+              decision.roadmapItemId === item.id &&
+              decision.verdict === "accepted",
+          ) ?? null,
+      }));
+  }
 }
 
 function harness() {
@@ -193,5 +207,33 @@ describe("ProductRoadmapDecisionService", () => {
     const history = await service.listDecisions(applicationId, roadmapItemId);
     expect(history).toHaveLength(1);
     expect(history[0]).toMatchObject({ roadmapItemId });
+  });
+
+  it("lists items scoped to the application with their current accepted decision", async () => {
+    const { service } = harness();
+    const created = await service.createItem(
+      applicationId,
+      itemInput(),
+      "operator-1",
+    );
+    await service.decide(
+      applicationId,
+      created.item.id,
+      decisionRequest(),
+      "operator-1",
+    );
+    await service.createItem(
+      "99999999-9999-4999-8999-999999999999",
+      itemInput({ requestId: randomUUID() }),
+      "operator-1",
+    );
+
+    const items = await service.listItems(applicationId);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.item.id).toBe(created.item.id);
+    expect(items[0]?.activeDecision).toMatchObject({
+      roadmapItemId: created.item.id,
+      verdict: "accepted",
+    });
   });
 });
