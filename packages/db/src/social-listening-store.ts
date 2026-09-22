@@ -1,0 +1,223 @@
+import type { CollectionCursor, Evidence } from "@lantern/company-model";
+import type { Sql } from "postgres";
+import { recordEvidenceInTransaction } from "./evidence-store.js";
+import { PostgresMeasurementStore } from "./measurement-store.js";
+
+export type SocialListeningMentionState = {
+  companyId: string;
+  applicationId: string;
+  provider: string;
+  connectionId: string;
+  externalKeySha256: string;
+  evidence: Evidence;
+  lifecycle: "active" | "deleted";
+  sourceUpdatedAt: string;
+  seenAt: string;
+};
+
+export class SocialListeningConflictError extends Error {
+  override readonly name = "SocialListeningConflictError";
+}
+
+/**
+ * Additive-correction upsert mirroring recordCustomerVoiceItemInTransaction:
+ * history stays in evidence_records (immutable); only the current-state
+ * projection row is compared/replaced, keyed by (application, provider,
+ * external key) and ordered by the source's own updated timestamp so an
+ * out-of-order/replayed page can never regress a newer known state.
+ */
+export async function recordSocialListeningMentionInTransaction(
+  transaction: Sql,
+  input: SocialListeningMentionState,
+): Promise<"created" | "updated" | "unchanged" | "stale"> {
+  const evidence = await recordEvidenceInTransaction(
+    transaction,
+    input.evidence,
+  );
+  const currentRows = await transaction<
+    Array<{ current_evidence_id: string; source_updated_at: Date }>
+  >`
+    SELECT current_evidence_id, source_updated_at
+      FROM social_listening_mentions
+     WHERE application_id = ${input.applicationId}
+       AND provider = ${input.provider}
+       AND external_key_sha256 = ${input.externalKeySha256}
+     FOR UPDATE
+  `;
+  const current = currentRows[0];
+  if (!current) {
+    await transaction`
+      INSERT INTO social_listening_mentions (
+        application_id, company_id, provider, connection_id,
+        external_key_sha256, current_evidence_id, lifecycle,
+        source_updated_at, first_seen_at, last_seen_at
+      ) VALUES (
+        ${input.applicationId}, ${input.companyId}, ${input.provider},
+        ${input.connectionId}, ${input.externalKeySha256},
+        ${evidence.id}, ${input.lifecycle}, ${input.sourceUpdatedAt},
+        ${input.seenAt}, ${input.seenAt}
+      )
+    `;
+    return "created";
+  }
+  const incomingTime = new Date(input.sourceUpdatedAt).getTime();
+  const currentTime = current.source_updated_at.getTime();
+  if (incomingTime < currentTime) return "stale";
+  if (incomingTime === currentTime) {
+    if (current.current_evidence_id !== evidence.id) {
+      throw new SocialListeningConflictError(
+        "A mention source version changed without a newer timestamp",
+      );
+    }
+    await transaction`
+      UPDATE social_listening_mentions SET last_seen_at = GREATEST(last_seen_at, ${input.seenAt})
+       WHERE application_id = ${input.applicationId}
+         AND provider = ${input.provider} AND external_key_sha256 = ${input.externalKeySha256}
+    `;
+    return "unchanged";
+  }
+  await transaction`
+    UPDATE social_listening_mentions SET current_evidence_id = ${evidence.id},
+           lifecycle = ${input.lifecycle}, source_updated_at = ${input.sourceUpdatedAt},
+           last_seen_at = GREATEST(last_seen_at, ${input.seenAt})
+     WHERE application_id = ${input.applicationId}
+       AND provider = ${input.provider} AND external_key_sha256 = ${input.externalKeySha256}
+  `;
+  return "updated";
+}
+
+export type SocialListeningMentionRow = {
+  externalKeySha256: string;
+  lifecycle: "active" | "deleted";
+  sourceUpdatedAt: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  evidenceId: string;
+  content: Evidence["content"];
+};
+
+export interface SocialListeningStore {
+  getCursor(
+    applicationId: string,
+    provider: string,
+    stream: string,
+  ): Promise<CollectionCursor | null>;
+  recordCollectionSuccess(cursor: CollectionCursor): Promise<CollectionCursor>;
+  recordCollectionFailure(cursor: CollectionCursor): Promise<CollectionCursor>;
+  getMentionState(
+    applicationId: string,
+    provider: string,
+    externalKeySha256: string,
+  ): Promise<{
+    lifecycle: "active" | "deleted";
+    sourceUpdatedAt: string;
+  } | null>;
+  recordMention(
+    input: SocialListeningMentionState,
+  ): Promise<"created" | "updated" | "unchanged" | "stale">;
+  listMentions(
+    applicationId: string,
+    options?: { limit?: number; includeDeleted?: boolean },
+  ): Promise<readonly SocialListeningMentionRow[]>;
+}
+
+export class PostgresSocialListeningStore implements SocialListeningStore {
+  private readonly cursors: PostgresMeasurementStore;
+
+  constructor(private readonly sql: Sql) {
+    this.cursors = new PostgresMeasurementStore(sql);
+  }
+
+  getCursor(applicationId: string, provider: string, stream: string) {
+    return this.cursors.getCursor(applicationId, provider, stream);
+  }
+
+  recordCollectionSuccess(cursor: CollectionCursor) {
+    return this.cursors.recordCollectionSuccess(cursor);
+  }
+
+  recordCollectionFailure(cursor: CollectionCursor) {
+    return this.cursors.recordCollectionFailure(cursor);
+  }
+
+  /**
+   * Lets callers reuse an already-recorded lifecycle/timestamp instead of
+   * minting a fresh one on every re-observation (e.g. a provider-supplied
+   * deletion tombstone has no source timestamp of its own).
+   */
+  async getMentionState(
+    applicationId: string,
+    provider: string,
+    externalKeySha256: string,
+  ): Promise<{
+    lifecycle: "active" | "deleted";
+    sourceUpdatedAt: string;
+  } | null> {
+    const rows = await this.sql<
+      Array<{ lifecycle: "active" | "deleted"; source_updated_at: Date }>
+    >`
+      SELECT lifecycle, source_updated_at
+        FROM social_listening_mentions
+       WHERE application_id = ${applicationId}
+         AND provider = ${provider}
+         AND external_key_sha256 = ${externalKeySha256}
+    `;
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      lifecycle: row.lifecycle,
+      sourceUpdatedAt: row.source_updated_at.toISOString(),
+    };
+  }
+
+  async recordMention(
+    input: SocialListeningMentionState,
+  ): Promise<"created" | "updated" | "unchanged" | "stale"> {
+    return this.sql.begin((rawTransaction) =>
+      recordSocialListeningMentionInTransaction(
+        rawTransaction as unknown as Sql,
+        input,
+      ),
+    );
+  }
+
+  async listMentions(
+    applicationId: string,
+    options: { limit?: number; includeDeleted?: boolean } = {},
+  ): Promise<readonly SocialListeningMentionRow[]> {
+    const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+    const includeDeleted = options.includeDeleted ?? false;
+    const rows = await this.sql<
+      Array<{
+        external_key_sha256: string;
+        lifecycle: "active" | "deleted";
+        source_updated_at: Date;
+        first_seen_at: Date;
+        last_seen_at: Date;
+        evidence_id: string;
+        content: Evidence["content"];
+      }>
+    >`
+      SELECT item.external_key_sha256, item.lifecycle, item.source_updated_at,
+             item.first_seen_at, item.last_seen_at,
+             item.current_evidence_id AS evidence_id, evidence.content
+        FROM social_listening_mentions item
+        JOIN evidence_records evidence
+          ON evidence.application_id = item.application_id
+         AND evidence.id = item.current_evidence_id
+       WHERE item.application_id = ${applicationId}
+         AND (${includeDeleted} OR item.lifecycle = 'active')
+       ORDER BY item.source_updated_at DESC, item.external_key_sha256 ASC
+       LIMIT ${limit}
+    `;
+    return rows.map((row) => ({
+      externalKeySha256: row.external_key_sha256,
+      lifecycle: row.lifecycle,
+      sourceUpdatedAt: row.source_updated_at.toISOString(),
+      firstSeenAt: row.first_seen_at.toISOString(),
+      lastSeenAt: row.last_seen_at.toISOString(),
+      evidenceId: row.evidence_id,
+      content: row.content,
+    }));
+  }
+}

@@ -67,6 +67,7 @@ import { registerPosthogCollectionCapability } from "./posthog-collection.js";
 import { registerSearchConsoleCollectionCapability } from "./search-console-collection.js";
 import { registerStoreReportCollectionCapability } from "./store-report-collection.js";
 import { registerCustomerVoiceCollectionCapability } from "./customer-voice-collection.js";
+import { registerMastodonMentionCollectionCapability } from "./social-listening-collection.js";
 import { registerGooglePlayListingCollectionCapability } from "./google-play-listing-collection.js";
 import { registerAppleStoreListingCollectionCapability } from "./apple-store-listing-collection.js";
 import { registerAppTweakKeywordMetricsCapability } from "./apptweak-keyword-metrics.js";
@@ -441,6 +442,13 @@ async function main(): Promise<void> {
     config.chatwootTimeoutMs,
     config.chatwootAllowedHosts,
     logger.child({ component: "customer-voice-collection" }),
+  );
+  registerMastodonMentionCollectionCapability(
+    runtime,
+    database,
+    environment,
+    config.mastodonMentionsTimeoutMs,
+    logger.child({ component: "social-listening-collection" }),
   );
   registerGooglePlayListingCollectionCapability(
     runtime,

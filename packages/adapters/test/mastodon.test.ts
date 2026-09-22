@@ -592,6 +592,102 @@ describe("MastodonClient", () => {
     await client.recentStatuses("1", { limit: 999 });
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
+
+  it("requests only mention-type notifications and clamps the page size to the documented bound", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      expect(url).toContain("types%5B%5D=mention");
+      expect(url).toContain("limit=30");
+      expect(url).not.toContain("max_id");
+      return jsonResponse([]);
+    });
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await client.listMentionNotifications({ limit: 999 });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("forwards a maxId cursor and extracts the next cursor from the Link response header", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      expect(url).toContain("max_id=100");
+      return jsonResponse(
+        [
+          {
+            id: "200",
+            type: "mention",
+            created_at: "2026-09-11T12:00:00.000Z",
+            status: {
+              id: "999",
+              url: "https://mastodon.social/@spore/999",
+              uri: "https://mastodon.social/@spore/999",
+              content: "<p>hello @app</p>",
+              created_at: "2026-09-11T12:00:00.000Z",
+              edited_at: null,
+              in_reply_to_id: null,
+              visibility: "public",
+              account,
+            },
+          },
+        ],
+        200,
+        {
+          Link: '<https://mastodon.social/api/v1/notifications?max_id=199>; rel="next", <https://mastodon.social/api/v1/notifications?min_id=200>; rel="prev"',
+        },
+      );
+    });
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    const page = await client.listMentionNotifications({ maxId: "100" });
+    expect(page.notifications).toHaveLength(1);
+    expect(page.notifications[0]?.status?.id).toBe("999");
+    expect(page.nextMaxId).toBe("199");
+  });
+
+  it("forwards a minId floor instead of maxId to fetch the top of the timeline", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      expect(url).toContain("min_id=100");
+      expect(url).not.toContain("max_id");
+      return jsonResponse([]);
+    });
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    await client.listMentionNotifications({ minId: "100" });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("returns a null next cursor when the Link header carries no rel=next", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse([]));
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    const page = await client.listMentionNotifications();
+    expect(page.nextMaxId).toBeNull();
+  });
+
+  it("tolerates a notification whose status is null (already deleted/unavailable at fetch time)", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse([
+        {
+          id: "201",
+          type: "mention",
+          created_at: "2026-09-11T12:00:00.000Z",
+          status: null,
+        },
+      ]),
+    );
+    const client = new MastodonClient("mastodon.social", "secret-token", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      dnsLookup: safeDnsLookup,
+    });
+    const page = await client.listMentionNotifications();
+    expect(page.notifications[0]?.status).toBeNull();
+  });
 });
 
 describe("pinnedLookup", () => {

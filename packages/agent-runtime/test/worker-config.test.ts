@@ -64,6 +64,7 @@ describe("loadWorkerConfig", () => {
       customerVoiceFeedAllowedHosts: [],
       chatwootTimeoutMs: 30_000,
       chatwootAllowedHosts: [],
+      mastodonMentionsTimeoutMs: 30_000,
       memoryProjectorPollMs: 1_000,
       memoryProjectorLeaseMs: 60_000,
       memoryProjectorBatchSize: 25,
