@@ -25,6 +25,19 @@ describe("PostHog collection input", () => {
     expect(
       PosthogCollectionInputSchema.safeParse({
         ...funnel,
+        funnelKey: "activation",
+      }).success,
+    ).toBe(true);
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...funnel,
+        funnelKey: "activation",
+        funnelSteps: undefined,
+      }).success,
+    ).toBe(false);
+    expect(
+      PosthogCollectionInputSchema.safeParse({
+        ...funnel,
         metric: `a${"b".repeat(112)}`,
       }).success,
     ).toBe(true);
@@ -139,5 +152,41 @@ describe("application PostHog event contract", () => {
         },
       }).success,
     ).toBe(false);
+  });
+
+  it("accepts only distinct, declared, bounded ordered funnel definitions", () => {
+    const base = {
+      productSummary: "Spore",
+      analytics: {
+        posthogEventSchema: {
+          version: "spore-events-v2",
+          events: ["install", "signup", "activated"],
+          funnels: [
+            { key: "activation", steps: ["install", "signup", "activated"] },
+          ],
+        },
+      },
+    };
+    expect(ApplicationConfigurationSchema.safeParse(base).success).toBe(true);
+    for (const funnels of [
+      [{ key: "activation", steps: ["install", "missing"] }],
+      [{ key: "activation", steps: ["install", "install"] }],
+      [{ key: "activation", steps: ["install"] }],
+      [
+        { key: "activation", steps: ["install", "signup"] },
+        { key: "activation", steps: ["signup", "activated"] },
+      ],
+    ])
+      expect(
+        ApplicationConfigurationSchema.safeParse({
+          ...base,
+          analytics: {
+            posthogEventSchema: {
+              ...base.analytics.posthogEventSchema,
+              funnels,
+            },
+          },
+        }).success,
+      ).toBe(false);
   });
 });

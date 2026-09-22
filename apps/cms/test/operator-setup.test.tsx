@@ -473,7 +473,13 @@ describe("OperatorSetup", () => {
         analytics: {
           posthogEventSchema: {
             version: "spore-v1",
-            events: ["onboarding_completed"],
+            events: ["onboarding_completed", "session_started"],
+            funnels: [
+              {
+                key: "activation",
+                steps: ["onboarding_completed", "session_started"],
+              },
+            ],
           },
         },
       }),
@@ -502,6 +508,14 @@ describe("OperatorSetup", () => {
           name: "PostHog onboarding_completed",
           action: "create",
           cronExpression: "17 2 * * *",
+          scheduleId: null,
+        },
+        {
+          event: "onboarding_completed",
+          funnelKey: "activation",
+          name: "PostHog funnel activation",
+          action: "create",
+          cronExpression: "12 4 * * *",
           scheduleId: null,
         },
       ],
@@ -541,6 +555,7 @@ describe("OperatorSetup", () => {
     await vi.waitFor(() =>
       expect(container.textContent).toContain("Inspect every event"),
     );
+    expect(container.textContent).toContain("funnel activation");
     const section = container.querySelector(
       '[aria-label="PostHog contract collection"]',
     )!;

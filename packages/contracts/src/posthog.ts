@@ -47,6 +47,7 @@ export const PosthogContractSchedulePreviewSchema = z
       z
         .object({
           event: z.string().nullable(),
+          funnelKey: z.string().nullable().default(null),
           name: z.string(),
           action: z.enum(["create", "update", "disable", "unchanged"]),
           cronExpression: z.string(),
@@ -168,6 +169,8 @@ export const PosthogCollectionInputSchema = z
       .min(1)
       .max(4)
       .optional(),
+    /** Set only by a contract-managed schedule; revalidated at execution. */
+    funnelKey: z.string().trim().min(1).max(80).optional(),
     /** When present, collect complete day-N retention cohorts instead of event totals. */
     returningEvent: z.string().trim().min(1).max(120).optional(),
     retentionDays: z
@@ -193,6 +196,12 @@ export const PosthogCollectionInputSchema = z
   })
   .strict()
   .superRefine((value, context) => {
+    if (value.funnelKey && !value.funnelSteps)
+      context.addIssue({
+        code: "custom",
+        path: ["funnelKey"],
+        message: "Managed funnel key requires funnel steps",
+      });
     if (value.funnelSteps) {
       if (value.returningEvent || value.retentionDays !== undefined) {
         context.addIssue({

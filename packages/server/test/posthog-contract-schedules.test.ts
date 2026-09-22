@@ -63,4 +63,35 @@ describe("PostHog event-contract schedule definitions", () => {
       }),
     ).toThrow();
   });
+
+  it("builds a distinct, stable daily ordered-funnel run template", () => {
+    const options = {
+      events: ["install", "signup", "activated"],
+      funnels: [
+        { key: "activation", steps: ["install", "signup", "activated"] },
+      ],
+      collection,
+      schemaRef: "company/v1",
+      schemaHash: "a".repeat(64),
+    };
+    const first = buildPosthogContractSchedules(options);
+    const second = buildPosthogContractSchedules(options);
+    expect(first).toEqual(second);
+    expect(first).toHaveLength(4);
+    const funnel = first.find((item) => item.funnelKey === "activation");
+    expect(funnel?.schedule).toMatchObject({
+      timezone: "UTC",
+      template: {
+        capability: "measurement.collect.posthog",
+        input: {
+          event: "install",
+          funnelSteps: ["signup", "activated"],
+          funnelKey: "activation",
+        },
+      },
+    });
+    expect(funnel?.schedule.cronExpression).toMatch(/^[0-5]?\d [45] \* \* \*$/);
+    expect(new Set(first.map((item) => item.schedule.name)).size).toBe(4);
+    expect(JSON.stringify(funnel)).not.toContain("apiKey");
+  });
 });

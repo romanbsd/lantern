@@ -176,6 +176,22 @@ export const PosthogEventSchemaSchema = z
   .object({
     version: z.string().trim().min(1).max(80),
     events: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
+    funnels: z
+      .array(
+        z
+          .object({
+            key: z
+              .string()
+              .trim()
+              .min(1)
+              .max(80)
+              .regex(/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/),
+            steps: z.array(z.string().trim().min(1).max(120)).min(2).max(5),
+          })
+          .strict(),
+      )
+      .max(20)
+      .optional(),
   })
   .strict()
   .superRefine((value, context) => {
@@ -185,6 +201,26 @@ export const PosthogEventSchemaSchema = z
         path: ["events"],
         message: "Event names must be unique",
       });
+    const keys = new Set<string>();
+    const events = new Set(value.events);
+    for (const [index, funnel] of (value.funnels ?? []).entries()) {
+      if (keys.has(funnel.key))
+        context.addIssue({
+          code: "custom",
+          path: ["funnels", index, "key"],
+          message: "Funnel keys must be unique",
+        });
+      keys.add(funnel.key);
+      if (
+        new Set(funnel.steps).size !== funnel.steps.length ||
+        funnel.steps.some((step) => !events.has(step))
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["funnels", index, "steps"],
+          message: "Funnel steps must be distinct declared events",
+        });
+    }
   });
 
 const AnalyticsSchema = z

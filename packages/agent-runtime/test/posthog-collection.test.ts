@@ -232,6 +232,54 @@ describe("PostHog collection capability", () => {
     expect(context.collectFunnel).not.toHaveBeenCalled();
   });
 
+  it("revalidates managed funnel order before querying PostHog", async () => {
+    const managedRun = {
+      ...run,
+      input: {
+        ...(run.input as Record<string, unknown>),
+        funnelSteps: ["session_started"],
+        funnelKey: "activation",
+      },
+    } as Run;
+    const configured = {
+      productSummary: "Spore",
+      analytics: {
+        posthogEventSchema: {
+          version: "spore-events-v2",
+          events: ["onboarding_completed", "session_started"],
+          funnels: [
+            {
+              key: "activation",
+              steps: ["onboarding_completed", "session_started"],
+            },
+          ],
+        },
+      },
+    };
+    const valid = setup(connection, managedRun, true, configured);
+    await valid.invoke();
+    expect(valid.collectFunnel).toHaveBeenCalledOnce();
+    const removed = setup(connection, managedRun);
+    await expect(removed.invoke()).rejects.toThrow("no longer matches");
+    expect(removed.collectFunnel).not.toHaveBeenCalled();
+    const reordered = setup(connection, managedRun, true, {
+      ...configured,
+      analytics: {
+        posthogEventSchema: {
+          ...configured.analytics.posthogEventSchema,
+          funnels: [
+            {
+              key: "activation",
+              steps: ["session_started", "onboarding_completed"],
+            },
+          ],
+        },
+      },
+    });
+    await expect(reordered.invoke()).rejects.toThrow("no longer matches");
+    expect(reordered.collectFunnel).not.toHaveBeenCalled();
+  });
+
   it("records observed firing without claiming a complete window from partial buckets", async () => {
     const context = setup();
     const result = await context.invoke();
