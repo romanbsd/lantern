@@ -169,6 +169,8 @@ import {
   type ProductFeedbackTriageInput,
   type RoadmapItemCreateInput,
   type RoadmapDecisionRequest,
+  type GoalCommitmentCreateInput,
+  type RoadmapItemGoalCommitmentLinkCreateInput,
   SocialExportPackageRequestSchema,
   SocialManualPublicationRequestSchema,
   type SocialExportPackage,
@@ -332,6 +334,7 @@ import type {
 } from "@lantern/publishing";
 import type { EveFleetService } from "./eve-fleet-service.js";
 import type { ProductRoadmapDecisionService } from "./product-roadmap-decision-service.js";
+import type { ProductGoalCommitmentService } from "./product-goal-commitment-service.js";
 import {
   appMarketScanScheduleNames,
   buildAppMarketScanSchedules,
@@ -460,6 +463,10 @@ export class OperatorCommandService {
     private readonly productRoadmap?: Pick<
       ProductRoadmapDecisionService,
       "createItem" | "decide"
+    >,
+    private readonly productGoalCommitments?: Pick<
+      ProductGoalCommitmentService,
+      "createCommitment" | "createLink"
     >,
   ) {}
 
@@ -731,6 +738,19 @@ export class OperatorCommandService {
         );
       case "product_roadmap_decision.decide":
         return this.decideProductRoadmapItem(
+          command.applicationId,
+          command.roadmapItemId,
+          command.input,
+          actorId,
+        );
+      case "product_goal_commitment.create":
+        return this.createProductGoalCommitment(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "product_roadmap_item_goal_commitment_link.create":
+        return this.createProductRoadmapItemGoalCommitmentLink(
           command.applicationId,
           command.roadmapItemId,
           command.input,
@@ -2115,6 +2135,71 @@ export class OperatorCommandService {
         verdict: result.decision.verdict,
         reasonCodes: result.decision.reasonCodes,
         supersedesDecisionId: result.decision.supersedesDecisionId,
+        replayed: result.replayed,
+      },
+    });
+    return result;
+  }
+
+  async createProductGoalCommitment(
+    applicationId: string,
+    rawInput: GoalCommitmentCreateInput,
+    actorId: string,
+  ) {
+    if (!this.productGoalCommitments)
+      throw new Error("Product goal commitments are unavailable");
+    const companyId = await this.applications.companyId(
+      ApplicationIdSchema.parse(applicationId),
+    );
+    if (!companyId) throw missingApplication(applicationId);
+    const result = await this.productGoalCommitments.createCommitment(
+      applicationId,
+      rawInput,
+      actorId,
+    );
+    await this.audit({
+      eventType: "product_goal_commitment.created",
+      message: "Product goal commitment recorded",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        goalCommitmentId: result.commitment.id,
+        goalSlug: result.commitment.goalSlug,
+        supersedesCommitmentId: result.commitment.supersedesCommitmentId,
+        replayed: result.replayed,
+      },
+    });
+    return result;
+  }
+
+  async createProductRoadmapItemGoalCommitmentLink(
+    applicationId: string,
+    roadmapItemId: string,
+    rawInput: RoadmapItemGoalCommitmentLinkCreateInput,
+    actorId: string,
+  ) {
+    if (!this.productGoalCommitments)
+      throw new Error("Product goal commitments are unavailable");
+    const companyId = await this.applications.companyId(
+      ApplicationIdSchema.parse(applicationId),
+    );
+    if (!companyId) throw missingApplication(applicationId);
+    const result = await this.productGoalCommitments.createLink(
+      applicationId,
+      roadmapItemId,
+      rawInput,
+      actorId,
+    );
+    await this.audit({
+      eventType: "product_roadmap_item_goal_commitment_link.created",
+      message: "Roadmap item linked to goal commitment",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        roadmapItemId,
+        goalCommitmentId: result.link.goalCommitmentId,
         replayed: result.replayed,
       },
     });

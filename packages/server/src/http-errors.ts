@@ -91,6 +91,18 @@ import {
   RoadmapItemNotFoundError,
   RoadmapItemRequestConflictError,
   RoadmapOpportunityNotFoundError,
+  GoalNotFoundError,
+  GoalTargetMetricMissingError,
+  GoalCommitmentSeriesNotFoundError,
+  GoalCommitmentSeriesMismatchError,
+  GoalCommitmentBaselineNotFoundError,
+  GoalCommitmentBaselineSeriesMismatchError,
+  GoalCommitmentBaselineNotPastError,
+  GoalCommitmentEvidenceNotFoundError,
+  GoalCommitmentNotFoundError,
+  GoalCommitmentRequestConflictError,
+  GoalCommitmentSupersessionError,
+  GoalCommitmentLinkRequestConflictError,
 } from "@lantern/db";
 import { SupportProviderError } from "@lantern/adapters";
 import { ZodError } from "zod";
@@ -211,7 +223,12 @@ export function classifyHttpError(
     error instanceof LearningPromotionCandidateNotFoundError ||
     error instanceof RoadmapItemNotFoundError ||
     error instanceof RoadmapEvidenceNotFoundError ||
-    error instanceof RoadmapOpportunityNotFoundError
+    error instanceof RoadmapOpportunityNotFoundError ||
+    error instanceof GoalNotFoundError ||
+    error instanceof GoalCommitmentSeriesNotFoundError ||
+    error instanceof GoalCommitmentBaselineNotFoundError ||
+    error instanceof GoalCommitmentEvidenceNotFoundError ||
+    error instanceof GoalCommitmentNotFoundError
   ) {
     return knownError(
       error,
@@ -283,7 +300,13 @@ export function classifyHttpError(
     error instanceof RoadmapItemRequestConflictError ||
     error instanceof RoadmapDecisionRequestConflictError ||
     error instanceof RoadmapDecisionSupersessionError ||
-    error instanceof RoadmapDecisionInvariantError
+    error instanceof RoadmapDecisionInvariantError ||
+    error instanceof GoalTargetMetricMissingError ||
+    error instanceof GoalCommitmentSeriesMismatchError ||
+    error instanceof GoalCommitmentBaselineSeriesMismatchError ||
+    error instanceof GoalCommitmentBaselineNotPastError ||
+    error instanceof GoalCommitmentRequestConflictError ||
+    error instanceof GoalCommitmentLinkRequestConflictError
   ) {
     return knownError(
       error,
@@ -291,6 +314,18 @@ export function classifyHttpError(
       "http.request.policy_rejected",
       "HTTP request was rejected by policy",
     );
+  }
+  if (error instanceof GoalCommitmentSupersessionError) {
+    return {
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      logMessage: "Goal commitment was rejected by supersession policy",
+      body: {
+        error: error.name,
+        message: error.message,
+        reason: error.reason,
+      },
+    };
   }
   if (error instanceof LifecycleDeliveryNotReadyError) {
     return {

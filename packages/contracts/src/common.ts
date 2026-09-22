@@ -61,3 +61,16 @@ export const EvidenceReferenceSchema = z
   })
   .strict();
 export type EvidenceReference = z.infer<typeof EvidenceReferenceSchema>;
+
+// Lives here (not operator.ts) so product-goal-commitments.ts can reuse its
+// field schemas without an operator.ts <-> product-goal-commitments.ts
+// import cycle.
+export const GoalSchema = z
+  .object({
+    slug: ApplicationSlugSchema,
+    title: z.string().min(1).max(200),
+    targetMetric: z.string().min(1).max(200).optional(),
+    description: z.string().min(1).max(2_000),
+  })
+  .strict();
+export type Goal = z.infer<typeof GoalSchema>;
