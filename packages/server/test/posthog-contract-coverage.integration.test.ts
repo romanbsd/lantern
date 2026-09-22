@@ -104,9 +104,56 @@ if (!databaseUrl) {
         { event: "session_started", firing: "observed" },
       ],
     });
-    expect(await store.listCompletedRuns(otherApplicationId, 501)).toEqual([]);
+    expect(
+      await store.listCompletedRuns(
+        otherApplicationId,
+        501,
+        eventSchemaSha256,
+        eventSchema.events,
+      ),
+    ).toEqual([]);
     await expect(service.get(otherApplicationId)).rejects.toThrow(
       "no valid PostHog event contract",
     );
+  });
+
+  it("finds the latest run for each event despite more than 500 newer runs for one event", async () => {
+    const repeatedOutput = {
+      eventSchemaSha256,
+      eventFiring: {
+        event: eventSchema.events[0],
+        startDate: "2026-09-18",
+        endDate: "2026-09-20",
+        expectedDays: 3,
+        measuredDays: 3,
+        positiveDays: 1,
+        totalCount: "7",
+        status: "observed",
+        windowComplete: true,
+      },
+    };
+    await sql`INSERT INTO agent_runs
+      (id, company_id, application_id, role, capability, status, input, output,
+       idempotency_key, trace_id, requested_by_kind, requested_by_id,
+       started_at, completed_at)
+      SELECT gen_random_uuid(), ${companyId}, ${applicationId},
+        'analytics-collector', 'measurement.collect.posthog', 'completed',
+        ${sql.json({ freshnessHours: 48 })}, ${sql.json(repeatedOutput)},
+        'posthog-noise-' || n::text, gen_random_uuid(), 'service', 'test',
+        '2026-09-21T07:20:00Z'::timestamptz,
+        '2026-09-21T07:30:00Z'::timestamptz
+      FROM generate_series(1, 600) AS n`;
+    const service = new PosthogContractCoverageService(
+      new PostgresPosthogContractCoverageStore(sql),
+      () => new Date("2026-09-21T08:00:00Z"),
+    );
+    expect(await service.get(applicationId)).toMatchObject({
+      status: "covered",
+      truncated: false,
+      events: [
+        { event: "onboarding_completed", firing: "observed" },
+        { event: "session_started", firing: "observed" },
+      ],
+    });
   });
 }

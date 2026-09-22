@@ -44,6 +44,12 @@ import {
   googlePlayReleaseLifecycleCollectionCapability,
   googlePlayPublisherScope,
   googlePlayReportingScope,
+  posthogCollectionCapability,
+  posthogEventDefinitionReadScope,
+  posthogProjectReadScope,
+  posthogProvider,
+  posthogQueryReadScope,
+  PosthogContractSchedulePreviewSchema,
   searchConsoleProvider,
   searchConsoleReadOnlyScope,
   type ApplicationId,
@@ -53,6 +59,7 @@ import {
   type MarketClaimInput,
   type MoneyMicros,
   type PayloadOperatorCommand,
+  type PosthogContractSchedulePreview,
   type RunScheduleId,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
@@ -118,6 +125,7 @@ export function OperatorSetup({
         open={section === "schedules"}
       >
         <ScheduleControls setup={setup} />
+        <PosthogContractScheduleControls setup={setup} />
         <AppMarketScanPlanControls setup={setup} />
         <MemoryProjectionControls applicationId={setup.id} />
       </SetupSection>
@@ -652,6 +660,287 @@ function ScheduleControls({ setup }: { setup: ApplicationSetup }) {
   );
 }
 
+function PosthogContractScheduleControls({
+  setup,
+}: {
+  setup: ApplicationSetup;
+}) {
+  const router = useRouter();
+  const connections = setup.integrationConnections.filter(
+    (connection) =>
+      connection.provider === posthogProvider &&
+      connection.scope === "application" &&
+      connection.enabled,
+  );
+  const [connectionId, setConnectionId] = useState(connections[0]?.id ?? "");
+  const [lookbackDays, setLookbackDays] = useState("28");
+  const [freshnessHours, setFreshnessHours] = useState("48");
+  const [consentCaveat, setConsentCaveat] = useState("");
+  const [coverageCaveat, setCoverageCaveat] = useState("");
+  const [preview, setPreview] = useState<PosthogContractSchedulePreview | null>(
+    null,
+  );
+  const [confirmed, setConfirmed] = useState(false);
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const retry = useRef<{ requestId: string; idempotencyKey: string } | null>(
+    null,
+  );
+
+  function invalidatePreview() {
+    setPreview(null);
+    setConfirmed(false);
+    retry.current = null;
+  }
+
+  function options() {
+    return {
+      connectionId,
+      lookbackDays: Number(lookbackDays),
+      freshnessHours: Number(freshnessHours),
+      consentCaveat: consentCaveat.trim(),
+      coverageCaveat: coverageCaveat.trim(),
+    };
+  }
+
+  async function requestPreview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!connections.some((connection) => connection.id === connectionId)) {
+      setStatus({ kind: "error", message: "Select a PostHog connection." });
+      return;
+    }
+    setStatus({ kind: "loading" });
+    try {
+      const response = await submitLanternCommand({
+        type: "posthog_contract_schedules.preview",
+        applicationId: asApplicationId(setup.id),
+        input: options(),
+      });
+      const body: unknown = await response.json();
+      if (!response.ok) {
+        setStatus({
+          kind: "error",
+          message: messageFromResponseBody(response.status, body),
+        });
+        return;
+      }
+      const parsed = PosthogContractSchedulePreviewSchema.parse(
+        (body as { result?: unknown }).result,
+      );
+      setPreview(parsed);
+      retry.current = null;
+      setConfirmed(false);
+      setStatus({
+        kind: "success",
+        message: "Review the collection changes below.",
+      });
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message: error instanceof Error ? error.message : "Preview failed.",
+      });
+    }
+  }
+
+  async function apply() {
+    if (!preview || !confirmed || status.kind === "loading") return;
+    const attempt = retry.current ?? {
+      requestId: crypto.randomUUID(),
+      idempotencyKey: crypto.randomUUID(),
+    };
+    retry.current = attempt;
+    setStatus({ kind: "loading" });
+    try {
+      const response = await submitLanternCommand(
+        {
+          type: "posthog_contract_schedules.apply",
+          applicationId: asApplicationId(setup.id),
+          input: {
+            ...options(),
+            requestId: attempt.requestId,
+            expectedPlanSha256: preview.planSha256,
+          },
+        },
+        asIdempotencyKey(attempt.idempotencyKey),
+      );
+      if (!response.ok) {
+        const body: unknown = await response.json();
+        if (response.status === 409) invalidatePreview();
+        setStatus({
+          kind: "error",
+          message: messageFromResponseBody(response.status, body),
+        });
+        return;
+      }
+      retry.current = null;
+      setPreview(null);
+      setConfirmed(false);
+      setStatus({ kind: "success", message: "Daily collection reconciled." });
+      router.refresh();
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message:
+          error instanceof Error ? error.message : "Collection setup failed.",
+      });
+    }
+  }
+
+  const contract = setup.configuration.analytics.posthogEventSchema;
+  return (
+    <section
+      className="space-y-3 rounded-xl border border-lantern-ink/10 bg-lantern-paper/40 p-4"
+      aria-label="PostHog contract collection"
+    >
+      <h3 className="font-display text-lg text-lantern-ink">
+        PostHog event-contract collection
+      </h3>
+      <p className="text-sm text-lantern-ink/65">
+        Preview and activate one staggered daily UTC read per declared event.
+        Removed events are paused, not deleted. PostHog observations remain
+        descriptive, not experiment results.
+      </p>
+      {!contract ? (
+        <EmptyState>
+          Configure an application PostHog event schema first.
+        </EmptyState>
+      ) : connections.length === 0 ? (
+        <EmptyState>
+          Create and enable an application-scoped PostHog connection first.
+        </EmptyState>
+      ) : (
+        <form onSubmit={requestPreview} className="grid gap-3 md:grid-cols-2">
+          <p className="md:col-span-2 text-sm">
+            Contract {contract.version} · {contract.events.length} events
+          </p>
+          {formLabel("Connection", `posthog-plan-connection-${setup.id}`)}
+          <select
+            id={`posthog-plan-connection-${setup.id}`}
+            value={connectionId}
+            onChange={(event) => {
+              setConnectionId(event.target.value);
+              invalidatePreview();
+            }}
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          >
+            {connections.map((connection) => (
+              <option key={connection.id} value={connection.id}>
+                {connection.displayName} · project {connection.accountIdentity}
+              </option>
+            ))}
+          </select>
+          {formLabel("Lookback days", `posthog-plan-lookback-${setup.id}`)}
+          <input
+            id={`posthog-plan-lookback-${setup.id}`}
+            type="number"
+            min={1}
+            max={90}
+            value={lookbackDays}
+            onChange={(event) => {
+              setLookbackDays(event.target.value);
+              invalidatePreview();
+            }}
+            required
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          />
+          {formLabel("Freshness hours", `posthog-plan-freshness-${setup.id}`)}
+          <input
+            id={`posthog-plan-freshness-${setup.id}`}
+            type="number"
+            min={1}
+            max={168}
+            value={freshnessHours}
+            onChange={(event) => {
+              setFreshnessHours(event.target.value);
+              invalidatePreview();
+            }}
+            required
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          />
+          {formLabel("Consent caveat", `posthog-plan-consent-${setup.id}`)}
+          <textarea
+            id={`posthog-plan-consent-${setup.id}`}
+            value={consentCaveat}
+            onChange={(event) => {
+              setConsentCaveat(event.target.value);
+              invalidatePreview();
+            }}
+            maxLength={1000}
+            required
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          />
+          {formLabel("Coverage caveat", `posthog-plan-coverage-${setup.id}`)}
+          <textarea
+            id={`posthog-plan-coverage-${setup.id}`}
+            value={coverageCaveat}
+            onChange={(event) => {
+              setCoverageCaveat(event.target.value);
+              invalidatePreview();
+            }}
+            maxLength={1000}
+            required
+            disabled={status.kind === "loading"}
+            className={fieldClass}
+          />
+          <button
+            type="submit"
+            className={secondaryButtonClass}
+            disabled={status.kind === "loading"}
+          >
+            Preview daily collection
+          </button>
+        </form>
+      )}
+      {preview ? (
+        <div className="space-y-3 text-sm">
+          <p>
+            {preview.changes.filter((item) => item.action === "create").length}{" "}
+            create ·{" "}
+            {preview.changes.filter((item) => item.action === "update").length}{" "}
+            update ·{" "}
+            {preview.changes.filter((item) => item.action === "disable").length}{" "}
+            pause
+          </p>
+          <details>
+            <summary className="cursor-pointer">
+              Inspect every event and schedule change
+            </summary>
+            <ul className="mt-2 max-h-64 space-y-1 overflow-auto">
+              {preview.changes.map((change) => (
+                <li key={change.name}>
+                  {change.action}: {change.event ?? change.name} ·{" "}
+                  {change.cronExpression} UTC
+                </li>
+              ))}
+            </ul>
+          </details>
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(event) => setConfirmed(event.target.checked)}
+              disabled={status.kind === "loading"}
+            />
+            Activate the previewed daily provider reads for this application.
+          </label>
+          <button
+            type="button"
+            className={primaryButtonClass}
+            disabled={!confirmed || status.kind === "loading"}
+            onClick={() => void apply()}
+          >
+            Activate or reconcile collection
+          </button>
+        </div>
+      ) : null}
+      <StatusMessage status={status} />
+    </section>
+  );
+}
+
 function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
   const router = useRouter();
   const [provider, setProvider] = useState("google-pagespeed-insights");
@@ -755,6 +1044,7 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
           <option value="google-pagespeed-insights" />
           <option value={ga4Provider} />
           <option value={searchConsoleProvider} />
+          <option value={posthogProvider} />
           <option value={appleAppStoreConnectProvider} />
           <option value={appTweakProvider} />
           <option value={appMarketProvider} />
@@ -849,6 +1139,19 @@ function integrationProviderDefaults(
       secretRef: "LANTERN_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON",
       capabilities: ["measurement.collect.search_console"],
       grantedScopes: [searchConsoleReadOnlyScope],
+      applicationOnly: true,
+    };
+  if (provider === posthogProvider)
+    return {
+      displayName: "PostHog product analytics",
+      accountIdentity: "",
+      secretRef: "LANTERN_POSTHOG_API_KEY_JSON",
+      capabilities: [posthogCollectionCapability],
+      grantedScopes: [
+        posthogQueryReadScope,
+        posthogProjectReadScope,
+        posthogEventDefinitionReadScope,
+      ],
       applicationOnly: true,
     };
   if (provider === appleAppStoreConnectProvider)

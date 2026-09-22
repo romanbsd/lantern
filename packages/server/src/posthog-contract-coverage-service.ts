@@ -12,18 +12,25 @@ import { z } from "zod";
 
 const maxEvidenceRuns = 500;
 
-const CoverageOutputSchema = z.object({
-  eventSchemaSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  eventCoverage: z.union([
-    z.object({
-      status: z.enum(["complete", "incomplete"]),
-      observedEvents: z.array(z.string()),
-      unseenEvents: z.array(z.string()),
-    }),
-    z.object({ status: z.enum(["not_authorized", "unavailable"]) }),
-  ]),
-  eventFiring: PosthogEventFiringCoverageSchema.nullable().optional(),
-});
+const CoverageOutputSchema = z
+  .object({
+    eventSchemaSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    eventCoverage: z
+      .union([
+        z.object({
+          status: z.enum(["complete", "incomplete"]),
+          observedEvents: z.array(z.string()),
+          unseenEvents: z.array(z.string()),
+        }),
+        z.object({ status: z.enum(["not_authorized", "unavailable"]) }),
+      ])
+      .optional(),
+    eventFiring: PosthogEventFiringCoverageSchema.nullable().optional(),
+  })
+  .refine(
+    (output) =>
+      output.eventCoverage !== undefined || output.eventFiring != null,
+  );
 const RunInputSchema = z.object({
   freshnessHours: z.number().int().min(1).max(168).default(48),
 });
@@ -35,6 +42,8 @@ export type PosthogContractCoverageReader = {
   listCompletedRuns(
     applicationId: string,
     limit: number,
+    eventSchemaSha256: string,
+    events: readonly string[],
   ): Promise<PosthogCoverageRun[]>;
 };
 
@@ -79,6 +88,8 @@ export class PosthogContractCoverageService {
     const rows = await this.reader.listCompletedRuns(
       applicationId,
       maxEvidenceRuns + 1,
+      eventSchemaSha256,
+      eventSchema.events,
     );
     const truncated = rows.length > maxEvidenceRuns;
     const currentRuns = rows.slice(0, maxEvidenceRuns).flatMap((row) => {
@@ -98,7 +109,9 @@ export class PosthogContractCoverageService {
         },
       ];
     });
-    const catalogRun = currentRuns[0];
+    const catalogRun = currentRuns.find(
+      (run) => run.output.eventCoverage !== undefined,
+    );
     const catalogFresh = catalogRun
       ? evaluatedAt.getTime() - catalogRun.completedAt.getTime() >= 0 &&
         evaluatedAt.getTime() - catalogRun.completedAt.getTime() <=

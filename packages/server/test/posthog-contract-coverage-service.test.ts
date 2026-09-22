@@ -107,7 +107,12 @@ describe("PostHog whole-contract coverage", () => {
     ]);
     const report = await service.get(applicationId);
     expect(getApplication).toHaveBeenCalledWith(applicationId);
-    expect(listCompletedRuns).toHaveBeenCalledWith(applicationId, 501);
+    expect(listCompletedRuns).toHaveBeenCalledWith(
+      applicationId,
+      501,
+      schemaHash,
+      eventSchema.events,
+    );
     expect(report).toMatchObject({
       applicationId,
       eventSchemaVersion: "spore-events-v1",

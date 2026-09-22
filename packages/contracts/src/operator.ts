@@ -54,6 +54,10 @@ import {
   RoadmapItemGoalCommitmentLinkCreateInputSchema,
 } from "./product-goal-commitments.js";
 import {
+  PosthogContractScheduleApplySchema,
+  PosthogContractScheduleOptionsSchema,
+} from "./posthog.js";
+import {
   RunScheduleInputSchema,
   RunSchedulePatchSchema,
   ScheduleRunNowInputSchema,
@@ -445,6 +449,20 @@ export const ApprovalResolutionSchema = z
   .strict();
 
 export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("posthog_contract_schedules.preview"),
+      applicationId: ApplicationIdSchema,
+      input: PosthogContractScheduleOptionsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("posthog_contract_schedules.apply"),
+      applicationId: ApplicationIdSchema,
+      input: PosthogContractScheduleApplySchema,
+    })
+    .strict(),
   z
     .object({
       type: z.literal("application.create"),

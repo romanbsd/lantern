@@ -134,6 +134,7 @@ import { createProductRoadmapDecisionsRouter } from "./routes/product-roadmap-de
 import { ProductRoadmapDecisionService } from "./product-roadmap-decision-service.js";
 import { createProductGoalCommitmentsRouter } from "./routes/product-goal-commitments.js";
 import { ProductGoalCommitmentService } from "./product-goal-commitment-service.js";
+import { PosthogContractScheduleService } from "./posthog-contract-schedules.js";
 import {
   ExperimentDecisionService,
   experimentDecisionMaxAgeHoursFromEnv,
@@ -465,6 +466,11 @@ export function createApp(options: {
     productGoalCommitmentStore,
     logger.child({ component: "product-goal-commitments" }),
   );
+  const posthogContractSchedules = new PosthogContractScheduleService(
+    options.database.sql,
+    recordAudit,
+    logger.child({ component: "posthog-contract-schedules" }),
+  );
   const commands = new OperatorCommandService(
     applicationStore,
     assetApprovalStore,
@@ -495,6 +501,7 @@ export function createApp(options: {
     lifecycleMeasurementStore,
     productRoadmapDecisions,
     productGoalCommitments,
+    posthogContractSchedules,
   );
   if (options.payloadCommandSecrets?.length) {
     app.use(
