@@ -125,3 +125,8 @@ export const IdempotencyKeySchema = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]+$/)
   .brand<"IdempotencyKey">();
 export type IdempotencyKey = z.infer<typeof IdempotencyKeySchema>;
+
+export const RepositoryBindingIdSchema = z
+  .uuid()
+  .brand<"RepositoryBindingId">();
+export type RepositoryBindingId = z.infer<typeof RepositoryBindingIdSchema>;
