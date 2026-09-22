@@ -1,0 +1,369 @@
+import { z } from "zod";
+import { MoneyMicrosSchema } from "./budgets.js";
+import { IsoDateTimeSchema } from "./common.js";
+import { ApplicationIdSchema } from "./identifiers.js";
+
+/**
+ * M13-S01a: versioned, application-scoped capability-autonomy policy.
+ * Levels are ordered from least to most authority.
+ */
+export const AutonomyLevels = [
+  "observe",
+  "propose",
+  "draft",
+  "low_risk_execute",
+  "bounded_spend",
+] as const;
+export const AutonomyLevelSchema = z.enum(AutonomyLevels);
+export type AutonomyLevel = z.infer<typeof AutonomyLevelSchema>;
+
+export const CapabilityAutonomyImpactClassSchema = z.enum([
+  "read_only",
+  "draft",
+  "external_mutation",
+]);
+export type CapabilityAutonomyImpactClass = z.infer<
+  typeof CapabilityAutonomyImpactClassSchema
+>;
+
+/** Same integer scale as external_actions.risk_class (0 through 4). */
+export const CapabilityAutonomyRiskClassSchema = z.number().int().min(0).max(4);
+
+export const AudienceClassSchema = z.enum([
+  "none",
+  "internal",
+  "testers",
+  "existing_users",
+  "public",
+]);
+export type AudienceClass = z.infer<typeof AudienceClassSchema>;
+
+export const PolicyRevisionStatusSchema = z.enum([
+  "draft",
+  "active",
+  "retired",
+]);
+export type PolicyRevisionStatus = z.infer<typeof PolicyRevisionStatusSchema>;
+
+const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+
+// Exact dotted identifiers only: "*" and other glob characters cannot parse,
+// so no revision can grant authority by wildcard.
+const ExactIdentifierSchema = z
+  .string()
+  .min(1)
+  .max(200)
+  // Same identifier grammar as schedule and billed-tool capabilities.
+  .regex(/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/);
+export const CapabilityNameSchema = ExactIdentifierSchema;
+export const CapabilityActionTypeSchema = ExactIdentifierSchema;
+
+const LocalStartTimeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+// "24:00" closes a window at midnight; it can never start one.
+const LocalEndTimeSchema = z.union([LocalStartTimeSchema, z.literal("24:00")]);
+
+/** ISO weekdays (1 = Monday); start inclusive, end exclusive, no wrap. */
+export const AutonomyTimeWindowSchema = z
+  .object({
+    daysOfWeek: z
+      .array(z.number().int().min(1).max(7))
+      .min(1)
+      .max(7)
+      .refine((days) => new Set(days).size === days.length, "Duplicate day"),
+    start: LocalStartTimeSchema,
+    end: LocalEndTimeSchema,
+  })
+  .strict()
+  .refine((window) => window.start < window.end, {
+    message: "Window end must follow start; split overnight windows in two",
+  });
+export type AutonomyTimeWindow = z.infer<typeof AutonomyTimeWindowSchema>;
+
+export function isIanaTimeZone(value: string): boolean {
+  try {
+    // Canonical IANA names only (no aliases, no raw offsets), so one zone
+    // has one spelling and one digest.
+    return (
+      !/^[+-]/.test(value) &&
+      new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions()
+        .timeZone === value
+    );
+  } catch {
+    return false;
+  }
+}
+
+export const AutonomyTimeWindowsSchema = z
+  .object({
+    timezone: z.string().min(1).max(64).refine(isIanaTimeZone, {
+      message: "Unknown IANA timezone",
+    }),
+    windows: z.array(AutonomyTimeWindowSchema).min(1).max(28),
+  })
+  .strict();
+export type AutonomyTimeWindows = z.infer<typeof AutonomyTimeWindowsSchema>;
+
+export const AutonomyEvidenceRequirementSchema = z
+  .object({
+    minimumCount: z.number().int().min(0).max(100),
+    maxAgeSeconds: z
+      .number()
+      .int()
+      .min(1)
+      .max(366 * 24 * 3600),
+  })
+  .strict();
+
+export const RollingSpendCeilingSchema = z
+  .object({
+    ceilingMicros: MoneyMicrosSchema,
+    periodDays: z.number().int().min(1).max(366),
+  })
+  .strict();
+
+/** The authority-bearing policy body; its canonical digest is policySha256. */
+export const CapabilityAutonomyPolicyBodySchema = z
+  .object({
+    capability: CapabilityNameSchema,
+    actionType: CapabilityActionTypeSchema,
+    autonomyLevel: AutonomyLevelSchema,
+    maxRiskClass: CapabilityAutonomyRiskClassSchema,
+    reversibleOnly: z.boolean(),
+    permittedAudienceClasses: z
+      .array(AudienceClassSchema)
+      .min(1)
+      .max(AudienceClassSchema.options.length)
+      .refine((classes) => new Set(classes).size === classes.length, {
+        message: "permittedAudienceClasses must be unique",
+      }),
+    maxAudienceSize: z.number().int().min(0).nullable(),
+    timeWindows: AutonomyTimeWindowsSchema.nullable(),
+    maxSpendPerActionMicros: MoneyMicrosSchema,
+    rollingSpendCeiling: RollingSpendCeilingSchema.nullable(),
+    evidence: AutonomyEvidenceRequirementSchema,
+    effectiveFrom: IsoDateTimeSchema,
+    expiresAt: IsoDateTimeSchema,
+  })
+  .strict()
+  .superRefine((body, context) => {
+    if (Date.parse(body.expiresAt) <= Date.parse(body.effectiveFrom))
+      context.addIssue({
+        code: "custom",
+        path: ["expiresAt"],
+        message: "expiresAt must follow effectiveFrom",
+      });
+    const executes =
+      body.autonomyLevel === "low_risk_execute" ||
+      body.autonomyLevel === "bounded_spend";
+    // Execution levels never authorize irreversible effects; make the policy
+    // say so rather than rely on a hidden evaluator default.
+    if (executes && !body.reversibleOnly)
+      context.addIssue({
+        code: "custom",
+        path: ["reversibleOnly"],
+        message: "Execution levels must be reversible-only",
+      });
+    const spends = BigInt(body.maxSpendPerActionMicros) > 0n;
+    if (body.autonomyLevel === "bounded_spend" && !spends)
+      context.addIssue({
+        code: "custom",
+        path: ["maxSpendPerActionMicros"],
+        message: "bounded_spend requires a positive per-action spend",
+      });
+    else if (body.autonomyLevel !== "bounded_spend" && spends)
+      context.addIssue({
+        code: "custom",
+        path: ["maxSpendPerActionMicros"],
+        message: "Only bounded_spend may set a positive per-action spend",
+      });
+    if (body.autonomyLevel !== "bounded_spend" && body.rollingSpendCeiling)
+      context.addIssue({
+        code: "custom",
+        path: ["rollingSpendCeiling"],
+        message: "Only bounded_spend may declare a rolling spend ceiling",
+      });
+    // A ceiling below one permitted action could never be satisfied.
+    if (
+      body.rollingSpendCeiling &&
+      BigInt(body.rollingSpendCeiling.ceilingMicros) <
+        BigInt(body.maxSpendPerActionMicros)
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["rollingSpendCeiling"],
+        message: "Rolling ceiling must cover the per-action spend limit",
+      });
+  });
+export type CapabilityAutonomyPolicyBody = z.infer<
+  typeof CapabilityAutonomyPolicyBodySchema
+>;
+
+export const CapabilityAutonomyActorSchema = z
+  .object({
+    kind: z.enum(["human", "agent", "service"]),
+    id: z.string().min(1).max(200),
+  })
+  .strict();
+export type CapabilityAutonomyActor = z.infer<
+  typeof CapabilityAutonomyActorSchema
+>;
+
+const ReasonSchema = z.string().trim().min(1).max(1000);
+
+export const CapabilityAutonomyPolicyRevisionSchema = z
+  .object({
+    id: z.uuid(),
+    applicationId: ApplicationIdSchema,
+    version: z.number().int().min(1),
+    status: PolicyRevisionStatusSchema,
+    policy: CapabilityAutonomyPolicyBodySchema,
+    policySha256: Sha256Schema,
+    requestId: z.uuid(),
+    requestSha256: Sha256Schema,
+    supersedesRevisionId: z.uuid().nullable(),
+    createdBy: CapabilityAutonomyActorSchema,
+    creationReason: ReasonSchema,
+    createdAt: IsoDateTimeSchema,
+    activatedBy: CapabilityAutonomyActorSchema.nullable(),
+    activationReason: ReasonSchema.nullable(),
+    activatedAt: IsoDateTimeSchema.nullable(),
+    retiredBy: CapabilityAutonomyActorSchema.nullable(),
+    retirementReason: ReasonSchema.nullable(),
+    retiredAt: IsoDateTimeSchema.nullable(),
+  })
+  .strict();
+export type CapabilityAutonomyPolicyRevision = z.infer<
+  typeof CapabilityAutonomyPolicyRevisionSchema
+>;
+
+export const CapabilityKillControlSchema = z
+  .object({
+    applicationId: ApplicationIdSchema,
+    capability: CapabilityNameSchema,
+    killed: z.boolean(),
+    reason: ReasonSchema,
+    actor: CapabilityAutonomyActorSchema,
+    requestId: z.uuid(),
+    createdAt: IsoDateTimeSchema,
+    updatedAt: IsoDateTimeSchema,
+  })
+  .strict();
+export type CapabilityKillControl = z.infer<typeof CapabilityKillControlSchema>;
+
+export const CreatePolicyDraftInputSchema = z
+  .object({
+    requestId: z.uuid(),
+    policy: CapabilityAutonomyPolicyBodySchema,
+    reason: ReasonSchema,
+  })
+  .strict();
+export type CreatePolicyDraftInput = z.infer<
+  typeof CreatePolicyDraftInputSchema
+>;
+
+export const ActivatePolicyRevisionInputSchema = z
+  .object({
+    requestId: z.uuid(),
+    // Optimistic concurrency: the caller's view of the currently active
+    // revision for the same capability/action type (null when none).
+    expectedActiveRevisionId: z.uuid().nullable(),
+    reason: ReasonSchema,
+  })
+  .strict();
+export type ActivatePolicyRevisionInput = z.infer<
+  typeof ActivatePolicyRevisionInputSchema
+>;
+
+export const RetirePolicyRevisionInputSchema = z
+  .object({ requestId: z.uuid(), reason: ReasonSchema })
+  .strict();
+export type RetirePolicyRevisionInput = z.infer<
+  typeof RetirePolicyRevisionInputSchema
+>;
+
+export const SetCapabilityKillInputSchema = z
+  .object({ requestId: z.uuid(), killed: z.boolean(), reason: ReasonSchema })
+  .strict();
+export type SetCapabilityKillInput = z.infer<
+  typeof SetCapabilityKillInputSchema
+>;
+
+export const AutonomyEvidenceReferenceSchema = z
+  .object({ id: z.string().min(1).max(200), observedAt: IsoDateTimeSchema })
+  .strict();
+
+export const CapabilityActionProposalSchema = z
+  .object({
+    capability: CapabilityNameSchema,
+    actionType: CapabilityActionTypeSchema,
+    impactClass: CapabilityAutonomyImpactClassSchema,
+    riskClass: CapabilityAutonomyRiskClassSchema,
+    reversible: z.boolean(),
+    // Absent means undeclared, which execution levels treat as unbounded.
+    proposedSpendMicros: MoneyMicrosSchema.optional(),
+    audienceClass: AudienceClassSchema,
+    audienceSize: z.number().int().min(0).optional(),
+    requestedAt: IsoDateTimeSchema,
+    evidence: z.array(AutonomyEvidenceReferenceSchema).max(200),
+  })
+  .strict();
+export type CapabilityActionProposal = z.infer<
+  typeof CapabilityActionProposalSchema
+>;
+
+/** Preview input: the server clock, not the caller, supplies requestedAt. */
+export const CapabilityActionPreviewSchema =
+  CapabilityActionProposalSchema.omit({ requestedAt: true });
+export type CapabilityActionPreview = z.infer<
+  typeof CapabilityActionPreviewSchema
+>;
+
+export const AutonomyDispositionSchema = z.enum([
+  "authorize_without_approval",
+  "require_approval",
+  "deny",
+]);
+export type AutonomyDisposition = z.infer<typeof AutonomyDispositionSchema>;
+
+/**
+ * Stable machine-readable reason codes, in the fixed order the evaluator
+ * reports them. Never renumber or rename: callers persist these.
+ */
+export const AutonomyReasonCodes = [
+  "platform_emergency_stop",
+  "application_external_actions_disabled",
+  "capability_killed",
+  "policy_missing",
+  "policy_ambiguous",
+  "policy_scope_mismatch",
+  "policy_not_active",
+  "policy_not_yet_effective",
+  "policy_expired",
+  "level_observe_only",
+  "level_disallows_draft",
+  "level_disallows_external_mutation",
+  "risk_class_exceeds_policy",
+  "irreversible_action",
+  "spend_undeclared",
+  "spend_not_permitted",
+  "spend_exceeds_per_action_limit",
+  "audience_class_not_permitted",
+  "audience_size_undeclared",
+  "audience_size_exceeds_limit",
+  "outside_time_window",
+  "evidence_insufficient",
+  "evidence_stale",
+  "within_policy",
+] as const;
+export type AutonomyReasonCode = (typeof AutonomyReasonCodes)[number];
+
+export const AutonomyEvaluationSchema = z
+  .object({
+    disposition: AutonomyDispositionSchema,
+    reasons: z.array(z.enum(AutonomyReasonCodes)).min(1),
+    policyRevisionId: z.uuid().nullable(),
+    policySha256: Sha256Schema.nullable(),
+    constraints: z.record(z.string(), z.json()),
+  })
+  .strict();
+export type AutonomyEvaluation = z.infer<typeof AutonomyEvaluationSchema>;

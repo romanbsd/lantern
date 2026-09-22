@@ -150,8 +150,8 @@ visible in stdout even when the audit sink is absent or fails.
   direct **logger** call for runtime lifecycle that is not durable audit
   (queue start/stop, schedule enqueue, run progress, collector success). Do
   not also `logger.info` the same event after `audit(...)` — dual-write covers
-  it. Kill switches and other fail-closed safety events use audit `level:
-  "warn"` (or `"error"` when apply failed).
+  it. Kill switches and other fail-closed safety events use audit
+  `level: "warn"` (or `"error"` when apply failed).
 - Collection / capability handlers that call `recordCollectionFailure` (or
   equivalent) must `logger.warn` with `eventType: "<domain>.collection_failed"`
   (or domain-specific failure type), application/connection/stream ids, and
