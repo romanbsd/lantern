@@ -456,7 +456,7 @@ export function createApp(options: {
     experimentDecisionStore,
     lifecycleMeasurementStore,
     lifecycleStore,
-    logger.child({ component: "experiment-decisions" }),
+    recordAudit,
     options.experimentDecisionMaxAgeHours ??
       experimentDecisionMaxAgeHoursFromEnv(
         process.env.LANTERN_EXPERIMENT_DECISION_MAX_AGE_HOURS,
@@ -464,16 +464,15 @@ export function createApp(options: {
   );
   const productRoadmapDecisions = new ProductRoadmapDecisionService(
     productRoadmapDecisionStore,
-    logger.child({ component: "product-roadmap-decisions" }),
+    recordAudit,
   );
   const productGoalCommitments = new ProductGoalCommitmentService(
     productGoalCommitmentStore,
-    logger.child({ component: "product-goal-commitments" }),
+    recordAudit,
   );
   const posthogContractSchedules = new PosthogContractScheduleService(
     options.database.sql,
     recordAudit,
-    logger.child({ component: "posthog-contract-schedules" }),
   );
   const commands = new OperatorCommandService(
     applicationStore,

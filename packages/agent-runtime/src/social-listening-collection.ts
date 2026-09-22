@@ -232,6 +232,7 @@ export function createMastodonMentionCollectionHandler(dependencies: {
       );
       dependencies.logger?.warn(
         {
+          eventType: "social_listening.mastodon_mentions_failed",
           applicationId: run.applicationId,
           connectionId: connection.id,
           errorCode: mapMastodonErrorCode(error),

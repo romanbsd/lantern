@@ -115,8 +115,7 @@ not required unless requested.
   absent; use run-stable provider correlation and collision-free progress IDs.
 - For billed tools, reserve before dispatch, persist the provider outcome before
   settling, and never automatically replay an executing or ambiguous call.
-- Never swallow errors. Log important actions with identifiers and attribution,
-  not secrets or sensitive content.
+- Never swallow errors. Follow the logging rules below.
 - Add behavior-rich tests for authorization, isolation, accounting, lifecycle,
   idempotency, cancellation, stale-memory conflicts, corrections, ambiguous
   retries, and prompt injection. Include negative/refusal cases.
@@ -130,6 +129,45 @@ not required unless requested.
   Serialize migration/bootstrap or run those suites independently; do not
   misclassify the harness race as product behavior.
 - Preserve unrelated work and never stage it accidentally.
+
+## Logging
+
+Operational logs (`createLogger` / pino) and durable audit (`AuditRecorder` →
+PostgreSQL) are complementary. `createAuditRecorder` dual-writes every audit
+event to the operational logger at the same level, so audited mutations are
+visible in stdout even when the audit sink is absent or fails.
+
+- Use `@lantern/observability` only — no `console.*` in production paths.
+  Structured fields always include `eventType` (dotted, stable) plus scope
+  identifiers (`applicationId`, `companyId`, `runId`, …) and attribution
+  (`actor` / operator id). Put `err: normalizeError(error)` on failures.
+- Log important actions and never swallow errors: if you catch to record
+  failure state, map a domain error, or continue, emit a log (or rethrow into
+  a path that does) before returning. Silent `catch {}` is only for
+  non-semantic parse/cancel cleanup where the outcome is already explicit.
+- Prefer **audit** for consequential control-plane mutations (policy, budget,
+  approvals, fleet, bindings, kill switches, operator commands). Prefer a
+  direct **logger** call for runtime lifecycle that is not durable audit
+  (queue start/stop, schedule enqueue, run progress, collector success). Do
+  not also `logger.info` the same event after `audit(...)` — dual-write covers
+  it. Kill switches and other fail-closed safety events use audit `level:
+  "warn"` (or `"error"` when apply failed).
+- Collection / capability handlers that call `recordCollectionFailure` (or
+  equivalent) must `logger.warn` with `eventType: "<domain>.collection_failed"`
+  (or domain-specific failure type), application/connection/stream ids, and
+  `errorCode` before rethrowing. Worker run lifecycle logs alone are not enough
+  for collector-specific triage.
+- HTTP: expected domain 4xx go through `classifyHttpError` (warn); unexpected
+  failures hit the app error handler (error). Route-local catches that map to
+  status codes should still warn when the rejection is security- or
+  policy-relevant (auth signature, quarantine, rate limit).
+- Never log secrets, tokens, credentials, raw provider bodies, or unredacted
+  PII. Pass metadata through sanitization / pino redaction; prefer ids,
+  digests, reason codes, and counts over content.
+- Levels: `info` for successful important actions; `warn` for rejected,
+  degraded, or safety-significant outcomes that still completed a path;
+  `error` for unexpected failures and persistence faults; `fatal` only for
+  process-killing startup failures.
 
 ## Claims and guiding question
 

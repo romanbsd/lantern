@@ -65,6 +65,7 @@ export function createGa4CollectionHandler(dependencies: {
   connections: Pick<IntegrationConnectionStore, "get">;
   measurements: Ga4MeasurementStore;
   collectorFor: Ga4CollectorFactory;
+  logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
@@ -114,6 +115,16 @@ export function createGa4CollectionHandler(dependencies: {
         error,
       });
       await dependencies.measurements.recordCollectionFailure(failure);
+      dependencies.logger?.warn(
+        {
+          eventType: "ga4.collection_failed",
+          applicationId: run.applicationId,
+          connectionId: connection.id,
+          stream: storageStream,
+          errorCode: failure.errorCode,
+        },
+        "GA4 collection failed",
+      );
       if (error instanceof Ga4CollectorError && !error.retryable) {
         throw new NonRetryableAgentError(error.message, { cause: error });
       }
@@ -175,6 +186,7 @@ export function registerGa4CollectionCapability(
     createGa4CollectionHandler({
       connections,
       measurements,
+      logger,
       collectorFor: (connection) => {
         if (!connection.secretRef)
           throw new Ga4CollectorError(

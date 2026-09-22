@@ -11,7 +11,6 @@ import {
   type ExperimentDecisionStore,
   type LifecycleMeasurementRecord,
 } from "@lantern/db";
-import { createLogger } from "@lantern/observability";
 import { describe, expect, it, vi } from "vitest";
 import {
   ExperimentDecisionService,
@@ -168,7 +167,7 @@ function harness(record: LifecycleMeasurementRecord | null = measurement()) {
       findAdmittedSnapshotByEvidence: async () => record,
     },
     { transitionExperiment },
-    createLogger({ service: "experiment-decision-test", level: "silent" }),
+    vi.fn(async () => {}),
     24,
     now,
   );

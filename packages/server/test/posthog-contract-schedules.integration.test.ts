@@ -33,7 +33,6 @@ if (!databaseUrl) {
   let sql: ReturnType<typeof postgres>;
   let service: PosthogContractScheduleService;
   const audit = vi.fn(async () => {});
-  const logger = { info: vi.fn() };
 
   beforeAll(async () => {
     sql = postgres(databaseUrl, { max: 1, prepare: false });
@@ -77,7 +76,6 @@ if (!databaseUrl) {
     service = new PosthogContractScheduleService(
       sql,
       audit,
-      logger as never,
       () => new Date("2026-09-22T00:00:00.000Z"),
     );
   });

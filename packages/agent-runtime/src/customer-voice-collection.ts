@@ -106,6 +106,7 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
   store: CustomerVoiceStore;
   sensors: CustomerVoiceSensorRegistry;
   loadConfiguration(applicationId: string): Promise<unknown>;
+  logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
@@ -262,15 +263,25 @@ export function createCustomerVoiceCollectionHandler(dependencies: {
         truncated: cursor !== null,
       };
     } catch (error) {
-      await dependencies.store.recordCollectionFailure(
-        failureCursor(
-          previous,
-          run,
-          input.provider,
+      const failure = failureCursor(
+        previous,
+        run,
+        input.provider,
+        stream,
+        attemptedAt,
+        error,
+      );
+      await dependencies.store.recordCollectionFailure(failure);
+      dependencies.logger?.warn(
+        {
+          eventType: "customer_voice.collection_failed",
+          applicationId: run.applicationId,
+          connectionId: connection.id,
+          provider: input.provider,
           stream,
-          attemptedAt,
-          error,
-        ),
+          errorCode: failure.errorCode,
+        },
+        "Customer voice collection failed",
       );
       if (error instanceof NonRetryableAgentError) throw error;
       if (error instanceof CustomerVoiceSensorError && !error.retryable)
@@ -401,6 +412,7 @@ export function registerCustomerVoiceCollectionCapability(
       connections: new PostgresIntegrationConnectionStore(database.sql),
       store: new PostgresCustomerVoiceStore(database.sql),
       sensors: registry,
+      logger,
       loadConfiguration: async (applicationId) => {
         const rows = await database.sql<
           Array<{ configuration: unknown }>

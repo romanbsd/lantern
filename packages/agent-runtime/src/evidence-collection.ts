@@ -50,6 +50,7 @@ export function createPageSpeedEvidenceHandler(dependencies: {
   collector: PageSpeedEvidenceCollector;
   evidenceStore: EvidenceCollectionStore;
   loadTarget: EvidenceTargetLoader;
+  logger?: LanternLogger;
   now?: () => Date;
 }): AgentCapabilityHandler {
   const now = dependencies.now ?? (() => new Date());
@@ -98,6 +99,22 @@ export function createPageSpeedEvidenceHandler(dependencies: {
         input.strategy,
       );
     } catch (error) {
+      dependencies.logger?.warn(
+        {
+          eventType: "pagespeed.collection_failed",
+          applicationId: run.applicationId,
+          strategy: input.strategy,
+          errorCode:
+            error instanceof PageSpeedCollectorError
+              ? error.statusCode !== null
+                ? `pagespeed.${String(error.statusCode)}`
+                : error.retryable
+                  ? "pagespeed.retryable"
+                  : "pagespeed.permanent"
+              : "pagespeed.unavailable",
+        },
+        "PageSpeed evidence collection failed",
+      );
       if (error instanceof PageSpeedCollectorError && !error.retryable) {
         throw new NonRetryableAgentError(error.message, { cause: error });
       }
@@ -164,6 +181,7 @@ export function registerEvidenceCollectionCapabilities(
             logger.child({ component: "pagespeed" }),
           ),
           evidenceStore,
+          logger,
           loadTarget: async (applicationId) => {
             const rows = await database.sql<
               Array<{

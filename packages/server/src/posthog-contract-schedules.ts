@@ -32,7 +32,7 @@ import {
   RunScheduleConflictError,
   type DatabaseClient,
 } from "@lantern/db";
-import type { AuditRecorder, LanternLogger } from "@lantern/observability";
+import type { AuditRecorder } from "@lantern/observability";
 import type { Sql } from "postgres";
 
 type PlanAction = {
@@ -150,7 +150,6 @@ export class PosthogContractScheduleService {
   constructor(
     private readonly sql: DatabaseClient["sql"],
     private readonly audit: AuditRecorder,
-    private readonly logger: LanternLogger,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -259,6 +258,7 @@ export class PosthogContractScheduleService {
       },
       {},
     );
+    // createAuditRecorder dual-writes to the operational logger.
     await this.audit({
       eventType: "posthog.contract_schedules.reconciled",
       message: "PostHog contract collection schedules reconciled",
@@ -273,15 +273,6 @@ export class PosthogContractScheduleService {
         scheduleIds: result.scheduleIds,
       },
     });
-    this.logger.info(
-      {
-        eventType: "posthog.contract_schedules.reconciled",
-        applicationId,
-        requestId,
-        counts,
-      },
-      "PostHog contract collection schedules reconciled",
-    );
     return { preview: result.preview, scheduleIds: result.scheduleIds };
   }
 
