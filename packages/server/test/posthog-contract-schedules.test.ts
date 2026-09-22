@@ -94,4 +94,16 @@ describe("PostHog event-contract schedule definitions", () => {
     expect(new Set(first.map((item) => item.schedule.name)).size).toBe(4);
     expect(JSON.stringify(funnel)).not.toContain("apiKey");
   });
+
+  it("rejects a funnel with fewer than two steps at the builder boundary", () => {
+    expect(() =>
+      buildPosthogContractSchedules({
+        events: ["install"],
+        funnels: [{ key: "activation", steps: ["install"] }],
+        collection,
+        schemaRef: "company/v1",
+        schemaHash: "a".repeat(64),
+      }),
+    ).toThrow("at least two steps");
+  });
 });

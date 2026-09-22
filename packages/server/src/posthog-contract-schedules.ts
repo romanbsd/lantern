@@ -64,6 +64,28 @@ export function buildPosthogContractSchedules(options: {
   const collection = PosthogContractScheduleOptionsSchema.parse(
     options.collection,
   );
+  const scheduleFor = (
+    name: string,
+    cronExpression: string,
+    input: RunScheduleInput["template"]["input"],
+  ): RunScheduleInput => ({
+    name,
+    cronExpression,
+    timezone: "UTC",
+    jitterSeconds: 0,
+    misfirePolicy: "latest",
+    misfireGraceSeconds: 14_400,
+    maxCatchUpRuns: 1,
+    enabled: true,
+    template: {
+      role: "growth-analyst",
+      capability: posthogCollectionCapability,
+      recipient: "worker",
+      input,
+      schemaRef: options.schemaRef,
+      schemaHash: options.schemaHash,
+    },
+  });
   const eventSchedules = options.events.map((event) => {
     const hash = canonicalSha256(event);
     const minuteSlot = Number.parseInt(hash.slice(0, 8), 16) % 120;
@@ -83,37 +105,24 @@ export function buildPosthogContractSchedules(options: {
     return {
       event,
       funnelKey: null,
-      schedule: {
-        name: `PostHog ${shortName} [${hash.slice(0, 16)}]`,
-        cronExpression: `${String(minuteSlot % 60)} ${String(2 + Math.floor(minuteSlot / 60))} * * *`,
-        timezone: "UTC",
-        jitterSeconds: 0,
-        misfirePolicy: "latest" as const,
-        misfireGraceSeconds: 14_400,
-        maxCatchUpRuns: 1,
-        enabled: true,
-        template: {
-          role: "growth-analyst",
-          capability: posthogCollectionCapability,
-          recipient: "worker",
-          input,
-          schemaRef: options.schemaRef,
-          schemaHash: options.schemaHash,
-        },
-      },
+      schedule: scheduleFor(
+        `PostHog ${shortName} [${hash.slice(0, 16)}]`,
+        `${String(minuteSlot % 60)} ${String(2 + Math.floor(minuteSlot / 60))} * * *`,
+        input,
+      ),
     };
   });
   const funnelSchedules = (options.funnels ?? []).map((funnel) => {
     const hash = canonicalSha256(funnel.key);
     const minuteSlot = Number.parseInt(hash.slice(0, 8), 16) % 120;
     const key = `posthog_funnel_${hash.slice(0, 24)}`;
-    const event = funnel.steps[0];
-    if (event === undefined)
+    const [event, ...funnelSteps] = funnel.steps;
+    if (event === undefined || funnelSteps.length === 0)
       throw new Error("PostHog funnel must contain at least two steps");
     const input = {
       connectionId: collection.connectionId,
       event,
-      funnelSteps: funnel.steps.slice(1),
+      funnelSteps,
       funnelKey: funnel.key,
       stream: key,
       metric: key,
@@ -126,24 +135,11 @@ export function buildPosthogContractSchedules(options: {
     return {
       event,
       funnelKey: funnel.key,
-      schedule: {
-        name: `PostHog funnel ${funnel.key} [${hash.slice(0, 16)}]`,
-        cronExpression: `${String(minuteSlot % 60)} ${String(4 + Math.floor(minuteSlot / 60))} * * *`,
-        timezone: "UTC",
-        jitterSeconds: 0,
-        misfirePolicy: "latest" as const,
-        misfireGraceSeconds: 14_400,
-        maxCatchUpRuns: 1,
-        enabled: true,
-        template: {
-          role: "growth-analyst",
-          capability: posthogCollectionCapability,
-          recipient: "worker" as const,
-          input,
-          schemaRef: options.schemaRef,
-          schemaHash: options.schemaHash,
-        },
-      },
+      schedule: scheduleFor(
+        `PostHog funnel ${funnel.key} [${hash.slice(0, 16)}]`,
+        `${String(minuteSlot % 60)} ${String(4 + Math.floor(minuteSlot / 60))} * * *`,
+        input,
+      ),
     };
   });
   return [...eventSchedules, ...funnelSchedules];

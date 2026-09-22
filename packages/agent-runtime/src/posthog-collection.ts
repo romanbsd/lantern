@@ -119,9 +119,10 @@ export function createPosthogCollectionHandler(dependencies: {
         (item) => item.key === input.funnelKey,
       );
       const steps = [input.event, ...(input.funnelSteps ?? [])];
+      const declaredSteps = funnel?.steps ?? [];
       if (
-        funnel?.steps.length !== steps.length ||
-        funnel.steps.some((step, index) => step !== steps[index])
+        declaredSteps.length !== steps.length ||
+        declaredSteps.some((step, index) => step !== steps[index])
       )
         throw new NonRetryableAgentError(
           "Managed PostHog funnel no longer matches application contract",
