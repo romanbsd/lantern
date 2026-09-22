@@ -622,6 +622,94 @@ describe("PostgresDashboardStore", () => {
       store.applicationSlugForHost("shared.example.org"),
     ).rejects.toThrow(/Multiple active applications/);
   });
+
+  it("rejects an empty applicationRoadmap identifier", async () => {
+    const sql = (async () => []) as unknown as Sql;
+    const store = new PostgresDashboardStore(sql);
+
+    await expect(store.applicationRoadmap("")).rejects.toThrow(
+      /applicationId is required/,
+    );
+  });
+
+  it("returns null when applicationRoadmap cannot find the application", async () => {
+    const sql = ((strings: TemplateStringsArray) => {
+      if (strings.join("").includes("SELECT app.id::text, app.name")) {
+        return Promise.resolve([]);
+      }
+      throw new Error(`Unexpected query: ${strings.join("")}`);
+    }) as unknown as Sql;
+
+    await expect(
+      new PostgresDashboardStore(sql).applicationRoadmap(
+        "11111111-1111-4111-8111-111111111111",
+      ),
+    ).resolves.toBeNull();
+  });
+
+  it("assembles a bounded roadmap listing with bounded evidence metadata, no content", async () => {
+    const { sql, queries } = roadmapListSql();
+
+    const roadmap = await new PostgresDashboardStore(sql).applicationRoadmap(
+      "11111111-1111-4111-8111-111111111111",
+    );
+
+    expect(roadmap).toMatchObject({
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Spore",
+      items: [
+        {
+          item: { id: "22222222-2222-4222-8222-222222222222" },
+          activeDecision: { verdict: "accepted" },
+        },
+      ],
+      evidenceOptions: [
+        {
+          id: "33333333-3333-4333-8333-333333333333",
+          source: "app_store_review",
+          observedAt: "2026-09-06T10:00:00.000Z",
+        },
+      ],
+    });
+    expect(
+      queries.some((query) => query.includes("FROM product_roadmap_items")),
+    ).toBe(true);
+    expect(
+      queries.some(
+        (query) =>
+          query.includes("FROM evidence_records") &&
+          query.includes("SELECT id::text, source, observed_at"),
+      ),
+    ).toBe(true);
+  });
+
+  it("returns null when applicationRoadmapItem cannot find the item", async () => {
+    const { sql } = roadmapListSql({ itemRows: [] });
+
+    await expect(
+      new PostgresDashboardStore(sql).applicationRoadmapItem(
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+      ),
+    ).resolves.toBeNull();
+  });
+
+  it("assembles roadmap item detail with ordered decision history and evidence options", async () => {
+    const { sql } = roadmapListSql();
+
+    const detail = await new PostgresDashboardStore(sql).applicationRoadmapItem(
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222",
+    );
+
+    expect(detail).toMatchObject({
+      applicationId: "11111111-1111-4111-8111-111111111111",
+      applicationName: "Spore",
+      item: { id: "22222222-2222-4222-8222-222222222222" },
+      decisions: [{ verdict: "accepted" }, { verdict: "refused" }],
+      evidenceOptions: [{ id: "33333333-3333-4333-8333-333333333333" }],
+    });
+  });
 });
 
 function portfolioSql(): { sql: Sql; queries: string[] } {
@@ -793,6 +881,93 @@ function learningSql(
       return Promise.resolve([]);
     }
     throw new Error(`Unexpected learning query: ${query}`);
+  }) as unknown as Sql;
+  sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];
+  return { sql, queries };
+}
+
+function roadmapListSql(
+  options: {
+    itemRows?: readonly unknown[];
+  } = {},
+): { sql: Sql; queries: string[] } {
+  const queries: string[] = [];
+  const itemRow = {
+    id: "22222222-2222-4222-8222-222222222222",
+    application_id: "11111111-1111-4111-8111-111111111111",
+    request_id: "44444444-4444-4444-8444-444444444444",
+    request_sha256: "a".repeat(64),
+    title: "Reduce onboarding drop-off",
+    problem: "Users abandon onboarding before activation",
+    origin_evidence_id: "33333333-3333-4333-8333-333333333333",
+    origin_opportunity_id: null,
+    created_by: "operator-1",
+    created_at: new Date("2026-09-06T10:00:00.000Z"),
+  };
+  const acceptedDecision = {
+    id: "55555555-5555-4555-8555-555555555555",
+    applicationId: "11111111-1111-4111-8111-111111111111",
+    roadmapItemId: "22222222-2222-4222-8222-222222222222",
+    requestId: "66666666-6666-4666-8666-666666666666",
+    requestSha256: "b".repeat(64),
+    action: "commit" as const,
+    citedEvidenceId: "33333333-3333-4333-8333-333333333333",
+    supersedesDecisionId: null,
+    rationale: "Backed by activation drop-off metric",
+    verdict: "accepted" as const,
+    reasonCodes: [],
+    policyVersion: "1.0.0",
+    createdBy: "operator-1",
+    createdAt: "2026-09-06T10:05:00.000Z",
+  };
+  const refusedDecision = {
+    ...acceptedDecision,
+    id: "77777777-7777-4777-8777-777777777777",
+    requestId: "88888888-8888-4888-8888-888888888888",
+    action: "propose" as const,
+    verdict: "refused" as const,
+    reasonCodes: ["roadmap_item_already_decided" as const],
+    createdAt: "2026-09-06T10:01:00.000Z",
+  };
+  const sql = ((strings: TemplateStringsArray) => {
+    const query = strings.join("");
+    queries.push(query);
+    if (query.includes("SELECT app.id::text, app.name")) {
+      return Promise.resolve([
+        { id: "11111111-1111-4111-8111-111111111111", name: "Spore" },
+      ]);
+    }
+    if (query.includes("FROM product_roadmap_items item")) {
+      return Promise.resolve(
+        (
+          options.itemRows ?? [
+            { ...itemRow, active_decision_specification: acceptedDecision },
+          ]
+        ).map((row) => row),
+      );
+    }
+    if (query.includes("FROM product_roadmap_items")) {
+      return Promise.resolve(options.itemRows?.length === 0 ? [] : [itemRow]);
+    }
+    if (query.includes("FROM product_roadmap_decisions")) {
+      return Promise.resolve([
+        { specification: acceptedDecision },
+        { specification: refusedDecision },
+      ]);
+    }
+    if (
+      query.includes("FROM evidence_records") &&
+      query.includes("SELECT id::text, source, observed_at")
+    ) {
+      return Promise.resolve([
+        {
+          id: "33333333-3333-4333-8333-333333333333",
+          source: "app_store_review",
+          observed_at: new Date("2026-09-06T10:00:00.000Z"),
+        },
+      ]);
+    }
+    throw new Error(`Unexpected roadmap query: ${query}`);
   }) as unknown as Sql;
   sql.unsafe = ((source: string) => source) as unknown as Sql["unsafe"];
   return { sql, queries };

@@ -481,6 +481,7 @@ export function createApp(options: {
     evidence,
     socialPublisherReservationStore,
     lifecycleMeasurementStore,
+    productRoadmapDecisions,
   );
   if (options.payloadCommandSecrets?.length) {
     app.use(

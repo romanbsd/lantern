@@ -259,6 +259,70 @@ if (!databaseUrl) {
     expect(committed.decision.supersedesDecisionId).toBe(proposed.decision.id);
   });
 
+  it("lists items scoped to the application with their current accepted decision", async () => {
+    const store = new PostgresProductRoadmapDecisionStore(sql);
+    const withDecision = (
+      await store.createItem(
+        roadmapItem({
+          id: randomUUID(),
+          requestId: randomUUID(),
+          title: "Has an accepted decision",
+        }),
+      )
+    ).item;
+    const withoutDecision = (
+      await store.createItem(
+        roadmapItem({
+          id: randomUUID(),
+          requestId: randomUUID(),
+          title: "No decision yet",
+        }),
+      )
+    ).item;
+    await store.createItem(
+      roadmapItem({
+        id: randomUUID(),
+        requestId: randomUUID(),
+        applicationId: otherApplicationId,
+        originEvidenceId: otherApplicationEvidenceId,
+        originOpportunityId: null,
+        title: "Belongs to another application",
+      }),
+    );
+
+    const proposed = await store.createDecision(
+      decisionInput({
+        id: randomUUID(),
+        roadmapItemId: withDecision.id,
+        requestId: randomUUID(),
+        action: "propose",
+        createdAt: "2026-09-20T01:00:00.000Z",
+      }),
+    );
+    const committed = await store.createDecision(
+      decisionInput({
+        id: randomUUID(),
+        roadmapItemId: withDecision.id,
+        requestId: randomUUID(),
+        action: "commit",
+        supersedesDecisionId: proposed.decision.id,
+        createdAt: "2026-09-20T01:01:00.000Z",
+      }),
+    );
+
+    const items = await store.listItems(applicationId);
+    const byId = new Map(items.map((summary) => [summary.item.id, summary]));
+    // Earlier tests in this shared fixture leave their own items behind, so
+    // assert presence/scoping rather than an exact count.
+    expect(byId.get(withDecision.id)?.activeDecision?.id).toBe(
+      committed.decision.id,
+    );
+    expect(byId.get(withoutDecision.id)?.activeDecision).toBeNull();
+    expect(
+      items.every((summary) => summary.item.applicationId === applicationId),
+    ).toBe(true);
+  });
+
   function roadmapItem(patch: Partial<RoadmapItem> = {}): RoadmapItem {
     return RoadmapItemSchema.parse({
       id: "50000000-0000-4000-8000-000000000001",

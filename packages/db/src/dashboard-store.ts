@@ -10,6 +10,8 @@ import {
   type StoreListingProposal,
   type StoreListingSnapshot,
   type ProductFeedback,
+  type RoadmapDecision,
+  type RoadmapItem,
   type MemoryRecallQualitySummary,
   type ExperimentDecisionRecord,
   type ExperimentDecisionMaterialization,
@@ -36,6 +38,10 @@ import { PostgresStoreListingStore } from "./store-listing-store.js";
 import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
 import { PostgresMemoryRecallQualityStore } from "./memory-recall-quality-store.js";
 import { PostgresExperimentDecisionStore } from "./experiment-decision-store.js";
+import {
+  PostgresProductRoadmapDecisionStore,
+  type RoadmapItemSummary,
+} from "./product-roadmap-decision-store.js";
 import { PostgresReleaseArtifactStore } from "./release-artifact-store.js";
 import { PostgresExternalActionStore } from "./external-action-store.js";
 import {
@@ -267,6 +273,27 @@ export type ApplicationLearning = {
     assetTitle: string;
     verdict: "failed";
   }[];
+};
+
+export type RoadmapEvidenceOption = {
+  id: string;
+  source: string;
+  observedAt: string;
+};
+
+export type ApplicationRoadmap = {
+  id: string;
+  name: string;
+  items: readonly RoadmapItemSummary[];
+  evidenceOptions: readonly RoadmapEvidenceOption[];
+};
+
+export type ApplicationRoadmapItem = {
+  applicationId: string;
+  applicationName: string;
+  item: RoadmapItem;
+  decisions: readonly RoadmapDecision[];
+  evidenceOptions: readonly RoadmapEvidenceOption[];
 };
 
 export type ApplicationCampaigns = {
@@ -969,6 +996,93 @@ export class PostgresDashboardStore {
       }));
     }
     return learning;
+  }
+
+  async applicationRoadmap(
+    rawApplicationId: string,
+  ): Promise<ApplicationRoadmap | null> {
+    const applicationId = rawApplicationId.trim();
+    if (!applicationId) throw new Error("applicationId is required");
+
+    const identityRows = await this.sql<Array<{ id: string; name: string }>>`
+      SELECT app.id::text, app.name
+        FROM applications app
+       WHERE app.id = ${applicationId}
+       LIMIT 1
+    `;
+    const identity = identityRows[0];
+    if (!identity) return null;
+
+    const [items, evidenceOptions] = await Promise.all([
+      new PostgresProductRoadmapDecisionStore(this.sql).listItems(
+        applicationId,
+      ),
+      this.roadmapEvidenceOptions(applicationId),
+    ]);
+
+    return {
+      id: identity.id,
+      name: identity.name,
+      items,
+      evidenceOptions,
+    };
+  }
+
+  async applicationRoadmapItem(
+    rawApplicationId: string,
+    rawRoadmapItemId: string,
+  ): Promise<ApplicationRoadmapItem | null> {
+    const applicationId = rawApplicationId.trim();
+    const roadmapItemId = rawRoadmapItemId.trim();
+    if (!applicationId || !roadmapItemId)
+      throw new Error("applicationId and roadmapItemId are required");
+
+    const identityRows = await this.sql<Array<{ id: string; name: string }>>`
+      SELECT app.id::text, app.name
+        FROM applications app
+       WHERE app.id = ${applicationId}
+       LIMIT 1
+    `;
+    const identity = identityRows[0];
+    if (!identity) return null;
+
+    const roadmapStore = new PostgresProductRoadmapDecisionStore(this.sql);
+    const [item, decisions, evidenceOptions] = await Promise.all([
+      roadmapStore.getItem(applicationId, roadmapItemId),
+      roadmapStore.listDecisions(applicationId, roadmapItemId, 200),
+      this.roadmapEvidenceOptions(applicationId),
+    ]);
+    if (!item) return null;
+
+    return {
+      applicationId: identity.id,
+      applicationName: identity.name,
+      item,
+      decisions,
+      evidenceOptions,
+    };
+  }
+
+  // Bounded metadata only (id, source, observed_at) — evidence content never
+  // leaves the database merely to populate a selector.
+  private async roadmapEvidenceOptions(
+    applicationId: string,
+  ): Promise<readonly RoadmapEvidenceOption[]> {
+    const rows = await this.sql<
+      Array<{ id: string; source: string; observed_at: Date }>
+    >`
+      SELECT id::text, source, observed_at
+      FROM evidence_records
+      WHERE application_id = ${applicationId}
+        AND (expires_at IS NULL OR expires_at > clock_timestamp())
+      ORDER BY observed_at DESC, id
+      LIMIT 200
+    `;
+    return rows.map((row) => ({
+      id: row.id,
+      source: row.source,
+      observedAt: row.observed_at.toISOString(),
+    }));
   }
 
   async applicationCampaigns(

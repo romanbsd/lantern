@@ -34,6 +34,17 @@ export function createProductRoadmapDecisionsRouter(
     },
   );
 
+  router.get<{ applicationId: string }>(
+    "/roadmap-items",
+    async (request, response) => {
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      );
+      const { limit } = ListQuerySchema.parse(request.query);
+      response.json({ items: await service.listItems(applicationId, limit) });
+    },
+  );
+
   router.get<{ applicationId: string; roadmapItemId: string }>(
     "/roadmap-items/:roadmapItemId",
     async (request, response) => {

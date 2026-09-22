@@ -167,6 +167,8 @@ import {
   ProductFeedbackTriageInputSchema,
   type ProductFeedbackSubmissionInput,
   type ProductFeedbackTriageInput,
+  type RoadmapItemCreateInput,
+  type RoadmapDecisionRequest,
   SocialExportPackageRequestSchema,
   SocialManualPublicationRequestSchema,
   type SocialExportPackage,
@@ -329,6 +331,7 @@ import type {
   PayloadPublicationService,
 } from "@lantern/publishing";
 import type { EveFleetService } from "./eve-fleet-service.js";
+import type { ProductRoadmapDecisionService } from "./product-roadmap-decision-service.js";
 import {
   appMarketScanScheduleNames,
   buildAppMarketScanSchedules,
@@ -454,6 +457,10 @@ export class OperatorCommandService {
     >,
     private readonly socialPublisherReservations?: SocialPublisherReservationStore,
     private readonly lifecycleMeasurement?: LifecycleMeasurementStore,
+    private readonly productRoadmap?: Pick<
+      ProductRoadmapDecisionService,
+      "createItem" | "decide"
+    >,
   ) {}
 
   async execute(
@@ -716,6 +723,19 @@ export class OperatorCommandService {
         return this.fleet().runtimeAction(command.key, "restart", actorId);
       case "agent.reconcile":
         return this.fleet().reconcile(actorId);
+      case "product_roadmap_item.create":
+        return this.createProductRoadmapItem(
+          command.applicationId,
+          command.input,
+          actorId,
+        );
+      case "product_roadmap_decision.decide":
+        return this.decideProductRoadmapItem(
+          command.applicationId,
+          command.roadmapItemId,
+          command.input,
+          actorId,
+        );
     }
   }
 
@@ -2029,6 +2049,73 @@ export class OperatorCommandService {
         status: result.status,
         priority: result.priority,
         version: result.version,
+      },
+    });
+    return result;
+  }
+
+  async createProductRoadmapItem(
+    applicationId: string,
+    rawInput: RoadmapItemCreateInput,
+    actorId: string,
+  ) {
+    if (!this.productRoadmap) throw new Error("Product roadmap is unavailable");
+    const companyId = await this.applications.companyId(
+      ApplicationIdSchema.parse(applicationId),
+    );
+    if (!companyId) throw missingApplication(applicationId);
+    const result = await this.productRoadmap.createItem(
+      applicationId,
+      rawInput,
+      actorId,
+    );
+    await this.audit({
+      eventType: "product_roadmap_item.created",
+      message: "Product roadmap item recorded",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        roadmapItemId: result.item.id,
+        originEvidenceId: result.item.originEvidenceId,
+        originOpportunityId: result.item.originOpportunityId,
+        replayed: result.replayed,
+      },
+    });
+    return result;
+  }
+
+  async decideProductRoadmapItem(
+    applicationId: string,
+    roadmapItemId: string,
+    rawInput: RoadmapDecisionRequest,
+    actorId: string,
+  ) {
+    if (!this.productRoadmap) throw new Error("Product roadmap is unavailable");
+    const companyId = await this.applications.companyId(
+      ApplicationIdSchema.parse(applicationId),
+    );
+    if (!companyId) throw missingApplication(applicationId);
+    const result = await this.productRoadmap.decide(
+      applicationId,
+      roadmapItemId,
+      rawInput,
+      actorId,
+    );
+    await this.audit({
+      eventType: "product_roadmap_decision.decided",
+      message: "Product roadmap decision evaluated and recorded",
+      companyId,
+      applicationId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        roadmapItemId,
+        decisionId: result.decision.id,
+        action: result.decision.action,
+        verdict: result.decision.verdict,
+        reasonCodes: result.decision.reasonCodes,
+        supersedesDecisionId: result.decision.supersedesDecisionId,
+        replayed: result.replayed,
       },
     });
     return result;
