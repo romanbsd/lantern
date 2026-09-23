@@ -3,6 +3,7 @@ import type { ExternalAction } from "@lantern/company-model";
 import {
   findExternalActionReplay,
   proposeAndAuditExternalAction,
+  proposeExternalAction,
 } from "../src/external-action-proposal.js";
 
 function action(overrides: Partial<ExternalAction> = {}): ExternalAction {
@@ -84,8 +85,45 @@ describe("findExternalActionReplay", () => {
   });
 });
 
+describe("proposeExternalAction", () => {
+  it("forwards notBefore and guard to propose", async () => {
+    const proposed = action();
+    const guard = vi.fn(async () => undefined);
+    const externalActions = {
+      propose: vi.fn(async () => proposed),
+    };
+
+    await proposeExternalAction({
+      externalActions,
+      action: proposed,
+      notBefore: "2026-09-24T00:00:00.000Z",
+      guard,
+    });
+
+    expect(externalActions.propose).toHaveBeenCalledWith(
+      proposed,
+      "2026-09-24T00:00:00.000Z",
+      guard,
+    );
+  });
+
+  it("omits optional args when not provided", async () => {
+    const proposed = action();
+    const externalActions = {
+      propose: vi.fn(async () => proposed),
+    };
+
+    await proposeExternalAction({
+      externalActions,
+      action: proposed,
+    });
+
+    expect(externalActions.propose).toHaveBeenCalledWith(proposed);
+  });
+});
+
 describe("proposeAndAuditExternalAction", () => {
-  it("persists the action and writes one audit event by default", async () => {
+  it("persists the action and writes one audit event", async () => {
     const proposed = action({ id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" });
     const externalActions = {
       propose: vi.fn(async () => proposed),
@@ -120,56 +158,5 @@ describe("proposeAndAuditExternalAction", () => {
         requestSha256: proposed.requestSha256,
       },
     });
-  });
-
-  it("forwards notBefore and guard to propose", async () => {
-    const proposed = action();
-    const guard = vi.fn(async () => undefined);
-    const externalActions = {
-      propose: vi.fn(async () => proposed),
-    };
-
-    await proposeAndAuditExternalAction({
-      externalActions,
-      audit: vi.fn(async () => undefined),
-      action: proposed,
-      notBefore: "2026-09-24T00:00:00.000Z",
-      guard,
-      writeAudit: false,
-      auditEventType: "unused",
-      auditMessage: "unused",
-      companyId: proposed.companyId,
-      applicationId: proposed.applicationId,
-      actorId: "operator-1",
-      auditMetadata: () => ({}),
-    });
-
-    expect(externalActions.propose).toHaveBeenCalledWith(
-      proposed,
-      "2026-09-24T00:00:00.000Z",
-      guard,
-    );
-  });
-
-  it("skips audit when writeAudit is false", async () => {
-    const proposed = action();
-    const audit = vi.fn(async () => undefined);
-
-    await proposeAndAuditExternalAction({
-      externalActions: {
-        propose: vi.fn(async () => proposed),
-      },
-      audit,
-      action: proposed,
-      writeAudit: false,
-      auditEventType: "social_publisher.publication_proposed",
-      auditMessage: "Official Mastodon publication proposed",
-      companyId: proposed.companyId,
-      applicationId: proposed.applicationId,
-      actorId: "operator-1",
-      auditMetadata: () => ({ actionId: proposed.id }),
-    });
-
-    expect(audit).not.toHaveBeenCalled();
   });
 });

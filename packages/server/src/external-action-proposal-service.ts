@@ -97,6 +97,7 @@ import type { ExternalActionCommandStore } from "./operator-command-types.js";
 import {
   findExternalActionReplay,
   proposeAndAuditExternalAction,
+  proposeExternalAction,
 } from "./external-action-proposal.js";
 
 function missingApplication(applicationId: string): ApplicationNotFoundError {
@@ -665,18 +666,10 @@ export class ExternalActionProposalService {
               providerReference: null,
             },
           );
-          return proposeAndAuditExternalAction({
+          return proposeExternalAction({
             externalActions: this.externalActions,
-            audit: this.audit,
             action,
             notBefore: input.scheduledAt ?? null,
-            writeAudit: false,
-            auditEventType: "social_publisher.publication_proposed",
-            auditMessage: "Official Mastodon publication proposed",
-            companyId: connection.companyId,
-            applicationId,
-            actorId,
-            auditMetadata: () => ({}),
           });
         },
       );
