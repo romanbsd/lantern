@@ -5,10 +5,10 @@ import {
 import { Router } from "express";
 import { z } from "zod";
 import { operatorFrom } from "../http.js";
-import type { OperatorCommandService } from "../operator-command-service.js";
+import type { ApprovalCommandService } from "../approval-command-service.js";
 
 export function createAssetReviewsRouter(
-  commands: OperatorCommandService,
+  commands: ApprovalCommandService,
 ): Router {
   const router = Router({ mergeParams: true });
 

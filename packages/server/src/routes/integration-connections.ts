@@ -15,11 +15,11 @@ import type {
   SupportEventStore,
 } from "@lantern/db";
 import { operatorFrom } from "../http.js";
-import type { OperatorCommandService } from "../operator-command-service.js";
+import type { IntegrationConnectionCommandService } from "../integration-connection-command-service.js";
 
 export function createIntegrationConnectionsRouter(
   store: IntegrationConnectionStore,
-  commands: OperatorCommandService,
+  commands: IntegrationConnectionCommandService,
   supportEvents?: SupportEventStore,
   webhookPublicBaseUrl = "",
 ): Router {

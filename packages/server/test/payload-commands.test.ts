@@ -28,8 +28,9 @@ import { createApp } from "../src/app.js";
 import type {
   CustomerVoicePrivacyCommands,
   ExternalActionCommandStore,
-} from "../src/operator-command-service.js";
-import { OperatorCommandService } from "../src/operator-command-service.js";
+} from "../src/operator-command-types.js";
+import { testOperatorCommands } from "./helpers/command-services.js";
+import { ProductFeedbackCommandService } from "../src/product-feedback-command-service.js";
 
 const commandSecret = "payload-command-secret-at-least-32-characters";
 const previousCommandSecret = "previous-command-secret-at-least-32-characters";
@@ -464,12 +465,13 @@ function application(options: {
 describe("Payload command boundary", () => {
   it("fails closed when privacy command storage is unavailable", async () => {
     const state = stores();
-    const commands = new OperatorCommandService(
-      state.applications,
-      state.assetApprovals,
-      state.externalActions,
-      async () => undefined,
-    );
+    const commands = testOperatorCommands({
+      applicationStore: state.applications,
+      productFeedback: new ProductFeedbackCommandService(
+        state.applications,
+        async () => undefined,
+      ),
+    });
     await expect(
       commands.execute(
         {
@@ -2026,7 +2028,8 @@ describe("Payload command boundary", () => {
     );
     expect(record).toHaveBeenCalledWith(
       expect.objectContaining({
-        eventType: "product_roadmap_item.created",
+        eventType: "product.roadmap_item_created",
+        companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         metadata: expect.objectContaining({
           roadmapItemId: "95959595-9595-4595-8595-959595959595",
           replayed: false,
@@ -2063,7 +2066,8 @@ describe("Payload command boundary", () => {
     );
     expect(record).toHaveBeenCalledWith(
       expect.objectContaining({
-        eventType: "product_roadmap_decision.decided",
+        eventType: "product.roadmap_decision_recorded",
+        companyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         metadata: expect.objectContaining({
           decisionId: "98989898-9898-4898-8898-989898989898",
           verdict: "accepted",
@@ -2072,14 +2076,38 @@ describe("Payload command boundary", () => {
     );
   });
 
+  it("refuses a roadmap command for an unknown application before the product store", async () => {
+    const state = stores();
+    const { app } = application({ stores: state });
+    const response = await request(app)
+      .post("/internal/payload/commands")
+      .set("Authorization", `Bearer ${commandSecret}`)
+      .set("X-Lantern-Service-Id", serviceId)
+      .send({
+        actor: { id: "payload-user:7" },
+        command: {
+          type: "product_roadmap_item.create",
+          applicationId: "b2222222-2222-4222-8222-222222222222",
+          input: {
+            requestId: "96969696-9696-4696-8696-969696969696",
+            title: "Reduce onboarding drop-off",
+            problem: "Users abandon onboarding before activation",
+            originEvidenceId: "97979797-9797-4797-8797-979797979797",
+            originOpportunityId: null,
+          },
+        },
+      });
+    expect(response.status).toBe(404);
+    expect(response.body.error).toBe("ApplicationNotFoundError");
+    expect(state.createRoadmapItem).not.toHaveBeenCalled();
+  });
+
   it("fails closed when the roadmap store is unavailable", async () => {
     const state = stores();
-    const commands = new OperatorCommandService(
-      state.applications,
-      state.assetApprovals,
-      state.externalActions,
-      async () => undefined,
-    );
+    const commands = testOperatorCommands({
+      applicationStore: state.applications,
+      // Roadmap deliberately omitted so the dispatcher fails closed.
+    });
     await expect(
       commands.execute(
         {

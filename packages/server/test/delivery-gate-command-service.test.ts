@@ -6,7 +6,7 @@ import {
 import type { ApplicationStore } from "@lantern/db";
 import { EvidenceIdempotencyConflictError } from "@lantern/db";
 import type { Evidence } from "@lantern/company-model";
-import { OperatorCommandService } from "../src/operator-command-service.js";
+import { LifecycleOpsCommandService } from "../src/lifecycle-ops-command-service.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const otherApplicationId = "22222222-2222-4222-8222-222222222222";
@@ -129,32 +129,16 @@ function policy(overrides: Record<string, unknown> = {}) {
 }
 
 function commands(delivery?: ReturnType<typeof evidenceStore>["store"]) {
-  return new OperatorCommandService(
+  return new LifecycleOpsCommandService(
     applicationStore(),
-    {} as never,
-    {} as never,
     async () => undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
     undefined,
     undefined,
     delivery,
   );
 }
 
-describe("OperatorCommandService delivery gate evidence", () => {
+describe("LifecycleOpsCommandService delivery gate evidence", () => {
   it("throws when the delivery gate evidence store is not configured", async () => {
     const service = commands(undefined);
     await expect(

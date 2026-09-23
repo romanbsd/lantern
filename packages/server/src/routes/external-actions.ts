@@ -2,10 +2,8 @@ import { Router } from "express";
 import { ApplicationIdSchema } from "@lantern/contracts";
 import { z } from "zod";
 import { operatorFrom } from "../http.js";
-import type {
-  ExternalActionCommandStore,
-  OperatorCommandService,
-} from "../operator-command-service.js";
+import type { ExternalActionCommandStore } from "../operator-command-types.js";
+import type { ApprovalCommandService } from "../approval-command-service.js";
 
 const Resolution = z.object({
   status: z.enum(["approved", "rejected"]),
@@ -14,7 +12,7 @@ const Resolution = z.object({
 
 export function createExternalActionsRouter(
   store: Pick<ExternalActionCommandStore, "list" | "pendingApprovals">,
-  commands: OperatorCommandService,
+  commands: ApprovalCommandService,
 ): Router {
   const router = Router({ mergeParams: true });
   router.get<{ applicationId: string }>("/", async (request, response) => {

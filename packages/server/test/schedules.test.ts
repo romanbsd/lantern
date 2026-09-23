@@ -19,7 +19,8 @@ import type {
 } from "@lantern/db";
 import type { RunControl } from "../src/routes/runs.js";
 import { createApp } from "../src/app.js";
-import { OperatorCommandService } from "../src/operator-command-service.js";
+import { testOperatorCommands } from "./helpers/command-services.js";
+import { ScheduleCommandService } from "../src/schedule-command-service.js";
 
 const trustedOrigin = "https://trusted.example";
 const applicationId = "a1111111-1111-4111-8111-111111111111";
@@ -151,16 +152,16 @@ function harness() {
     sessionResolver: async () => operator,
     trustedOrigins: [trustedOrigin],
   });
-  const commands = new OperatorCommandService(
-    applications,
-    {} as never,
-    {} as never,
-    async () => undefined,
-    undefined,
-    integrationConnections,
-    runControl,
-    schedules,
-  );
+  const commands = testOperatorCommands({
+    applicationStore: applications,
+    schedules: new ScheduleCommandService(
+      applications,
+      async () => undefined,
+      schedules,
+      integrationConnections,
+      runControl,
+    ),
+  });
   return {
     app,
     commands,

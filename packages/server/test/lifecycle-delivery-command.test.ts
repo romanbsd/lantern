@@ -13,9 +13,9 @@ import {
   canonicalSha256,
 } from "@lantern/db";
 import {
+  ExternalActionProposalService,
   LifecycleDeliveryNotReadyError,
-  OperatorCommandService,
-} from "../src/operator-command-service.js";
+} from "../src/external-action-proposal-service.js";
 
 const companyId = "faaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const applicationId = "a1111111-1111-4111-8111-111111111111";
@@ -117,113 +117,107 @@ function createService(options: {
 }) {
   const recordedRevisions: unknown[] = [];
   const proposed: ExternalAction[] = [];
-  const service = new OperatorCommandService(
-    {
-      list: async () => [
-        {
-          id: applicationId,
-          slug: "delivery-app",
-          name: "Delivery App",
-          status: "active",
-          defaultMonthlyBudgetMicros: "1000000",
-          timezone: "UTC",
-          createdAt: "2026-09-01T00:00:00.000Z",
-          updatedAt: "2026-09-01T00:00:00.000Z",
-          controls: {
-            externalActionsEnabled: true,
-            modelActionsEnabled: true,
-            publishingEnabled: true,
-          },
-          configuration: {},
+  const applications = {
+    list: async () => [
+      {
+        id: applicationId,
+        slug: "delivery-app",
+        name: "Delivery App",
+        status: "active",
+        defaultMonthlyBudgetMicros: "1000000",
+        timezone: "UTC",
+        createdAt: "2026-09-01T00:00:00.000Z",
+        updatedAt: "2026-09-01T00:00:00.000Z",
+        controls: {
+          externalActionsEnabled: true,
+          modelActionsEnabled: true,
+          publishingEnabled: true,
         },
-      ],
-      companyId: async () => companyId,
-    } as never,
-    { list: async () => [] } as never,
-    {
-      list: async () => options.existingActions ?? [],
-      propose: async (action: ExternalAction) => {
-        proposed.push(action);
-        return action;
+        configuration: {},
       },
-      pendingApprovals: async () => [],
-      resolve: async () => {
-        throw new Error("not used");
-      },
-    } as never,
+    ],
+    companyId: async () => companyId,
+  } as never;
+  const externalActions = {
+    list: async () => options.existingActions ?? [],
+    propose: async (action: ExternalAction) => {
+      proposed.push(action);
+      return action;
+    },
+    pendingApprovals: async () => [],
+    resolve: async () => {
+      throw new Error("not used");
+    },
+  } as never;
+  const connections = {
+    get: async () =>
+      options.connection === undefined ? connection() : options.connection,
+  } as never;
+  const engagementEvidence = {
+    get: async (_applicationId: string, id: string) =>
+      options.evidence === undefined
+        ? {
+            id,
+            companyId,
+            applicationId,
+            source: "lifecycle:audience_dry_run",
+            content: audienceContent(),
+            contentSha256: canonicalSha256(audienceContent()),
+            sensitivity: "internal",
+          }
+        : options.evidence,
+    record: async () => {
+      throw new Error("not used");
+    },
+  } as never;
+  const lifecycleDelivery = {
+    latestRevision: async () => options.latestRevision ?? null,
+    recordRevision: async (input: unknown) => {
+      recordedRevisions.push(input);
+      return input;
+    },
+    claimCommand: async (input: {
+      applicationId: string;
+      connectionId: string;
+      journeyKey: string;
+      revision: number;
+      commandKind: string;
+      idempotencyKey: string;
+      requestSha256: string;
+    }) => {
+      const existingAction = (options.existingActions ?? [])[0];
+      if (!existingAction) return { claimed: true, claim: null };
+      return {
+        claimed: false,
+        claim: {
+          ...input,
+          idempotencyKey: existingAction.idempotencyKey,
+          requestSha256: existingAction.requestSha256,
+          actionId: existingAction.id,
+          createdAt: "2026-09-11T00:00:00.000Z",
+        },
+      };
+    },
+    attachCommandAction: async () => undefined,
+  } as never;
+  const service = new ExternalActionProposalService(
+    applications,
+    externalActions,
     async () => undefined,
-    undefined,
-    {
-      get: async () =>
-        options.connection === undefined ? connection() : options.connection,
-    } as never,
+    connections,
     undefined,
     undefined,
     undefined,
     undefined,
     undefined,
     undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {
-      get: async (_applicationId: string, id: string) =>
-        options.evidence === undefined
-          ? {
-              id,
-              companyId,
-              applicationId,
-              source: "lifecycle:audience_dry_run",
-              content: audienceContent(),
-              contentSha256: canonicalSha256(audienceContent()),
-              sensitivity: "internal",
-            }
-          : options.evidence,
-      record: async () => {
-        throw new Error("not used");
-      },
-    } as never,
-    undefined,
-    undefined,
-    {
-      latestRevision: async () => options.latestRevision ?? null,
-      recordRevision: async (input: unknown) => {
-        recordedRevisions.push(input);
-        return input;
-      },
-      claimCommand: async (input: {
-        applicationId: string;
-        connectionId: string;
-        journeyKey: string;
-        revision: number;
-        commandKind: string;
-        idempotencyKey: string;
-        requestSha256: string;
-      }) => {
-        const existingAction = (options.existingActions ?? [])[0];
-        if (!existingAction) return { claimed: true, claim: null };
-        return {
-          claimed: false,
-          claim: {
-            ...input,
-            idempotencyKey: existingAction.idempotencyKey,
-            requestSha256: existingAction.requestSha256,
-            actionId: existingAction.id,
-            createdAt: "2026-09-11T00:00:00.000Z",
-          },
-        };
-      },
-      attachCommandAction: async () => undefined,
-    } as never,
+    lifecycleDelivery,
+    engagementEvidence,
   );
   return { service, recordedRevisions, proposed };
 }
 
-describe("OperatorCommandService lifecycle delivery", () => {
+describe("ExternalActionProposalService lifecycle delivery", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-11T12:00:00.000Z"));

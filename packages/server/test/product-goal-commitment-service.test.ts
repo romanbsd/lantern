@@ -5,11 +5,15 @@ import type {
   RoadmapItemGoalCommitmentLink,
   RoadmapItemGoalCommitmentLinkCreateInput,
 } from "@lantern/contracts";
-import type { ProductGoalCommitmentStore } from "@lantern/db";
+import {
+  ApplicationNotFoundError,
+  type ProductGoalCommitmentStore,
+} from "@lantern/db";
 import { describe, expect, it, vi } from "vitest";
 import { ProductGoalCommitmentService } from "../src/product-goal-commitment-service.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
+const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const roadmapItemId = "22222222-2222-4222-8222-222222222222";
 const evidenceId = "33333333-3333-4333-8333-333333333333";
 const seriesId = "44444444-4444-4444-8444-444444444444";
@@ -113,14 +117,16 @@ class MemoryGoalCommitmentStore implements ProductGoalCommitmentStore {
   }
 }
 
-function harness() {
+function harness(resolvedCompanyId: string | null = companyId) {
   const store = new MemoryGoalCommitmentStore();
+  const audit = vi.fn(async () => {});
   const service = new ProductGoalCommitmentService(
     store,
-    vi.fn(async () => {}),
+    { companyId: async () => resolvedCompanyId },
+    audit,
     now,
   );
-  return { store, service };
+  return { store, service, audit };
 }
 
 function commitmentInput(
@@ -152,13 +158,20 @@ function linkInput(
 
 describe("ProductGoalCommitmentService", () => {
   it("records a goal commitment with a deterministic content digest", async () => {
-    const { service, store } = harness();
+    const { service, store, audit } = harness();
     const result = await service.createCommitment(
       applicationId,
       commitmentInput(),
       "operator-1",
     );
     expect(result.replayed).toBe(false);
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "product.goal_commitment_recorded",
+        companyId,
+        applicationId,
+      }),
+    );
     expect(store.commitments[0]).toMatchObject({
       applicationId,
       goalSlug: "activation",
@@ -234,8 +247,25 @@ describe("ProductGoalCommitmentService", () => {
     expect(activation[0]?.goalSlug).toBe("activation");
   });
 
+  it("refuses a goal mutation when the application does not exist", async () => {
+    const { service, store } = harness(null);
+    await expect(
+      service.createCommitment(applicationId, commitmentInput(), "operator-1"),
+    ).rejects.toBeInstanceOf(ApplicationNotFoundError);
+    await expect(
+      service.createLink(
+        applicationId,
+        roadmapItemId,
+        linkInput(),
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ApplicationNotFoundError);
+    expect(store.commitments).toHaveLength(0);
+    expect(store.links).toHaveLength(0);
+  });
+
   it("links a roadmap item to a goal commitment with a deterministic digest", async () => {
-    const { service, store } = harness();
+    const { service, store, audit } = harness();
     const commitmentId = randomUUID();
     const result = await service.createLink(
       applicationId,
@@ -244,6 +274,13 @@ describe("ProductGoalCommitmentService", () => {
       "operator-1",
     );
     expect(result.replayed).toBe(false);
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "product.roadmap_item_goal_commitment_linked",
+        companyId,
+        applicationId,
+      }),
+    );
     expect(store.links[0]).toMatchObject({
       applicationId,
       roadmapItemId,

@@ -20,13 +20,14 @@ import {
 } from "@lantern/contracts";
 import type {
   ApplicationStore,
-  AssetApprovalStore,
   CampaignStore,
   IntegrationConnectionStore,
   ReleaseArtifactStore,
 } from "@lantern/db";
-import type { ExternalActionCommandStore } from "../src/operator-command-service.js";
-import { OperatorCommandService } from "../src/operator-command-service.js";
+import type { ExternalActionCommandStore } from "../src/operator-command-types.js";
+import { ExternalActionProposalService } from "../src/external-action-proposal-service.js";
+import { GooglePlayReleaseLifecycleCommandService } from "../src/google-play-release-lifecycle-command-service.js";
+import type { RunControl } from "../src/routes/runs.js";
 
 const companyId = "11111111-1111-4111-8111-111111111111";
 const applicationId = "22222222-2222-4222-8222-222222222222";
@@ -197,7 +198,7 @@ const connection: IntegrationConnection = {
 function service(
   allowedArtifact = artifact,
   existingActions: readonly ExternalAction[] = [],
-  runControl?: ConstructorParameters<typeof OperatorCommandService>[6],
+  runControl?: RunControl,
 ) {
   const propose = vi.fn(async (action: ExternalAction) => action);
   const externalActions = {
@@ -217,28 +218,38 @@ function service(
   const artifacts = {
     get: vi.fn(async () => allowedArtifact),
   } as unknown as ReleaseArtifactStore;
+  const audit = vi.fn(async () => undefined);
+  const proposals = new ExternalActionProposalService(
+    applications,
+    externalActions,
+    audit,
+    connections,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    artifacts,
+    undefined,
+    undefined,
+    campaigns,
+  );
+  const lifecycle = new GooglePlayReleaseLifecycleCommandService(
+    applications,
+    audit,
+    externalActions,
+    runControl,
+  );
   return {
     propose,
-    commands: new OperatorCommandService(
-      applications,
-      {} as AssetApprovalStore,
-      externalActions,
-      vi.fn(async () => undefined),
-      undefined,
-      connections,
-      runControl,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      campaigns,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      artifacts,
-    ),
+    commands: {
+      proposeGooglePlayReleaseSubmission:
+        proposals.proposeGooglePlayReleaseSubmission.bind(proposals),
+      proposeGooglePlayOpenTesting:
+        proposals.proposeGooglePlayOpenTesting.bind(proposals),
+      observeGooglePlayReleaseLifecycle:
+        lifecycle.observeGooglePlayReleaseLifecycle.bind(lifecycle),
+    },
   };
 }
 
@@ -477,7 +488,7 @@ describe("Google Play open-testing promotion command", () => {
       create,
       get: vi.fn(),
       cancel: vi.fn(),
-    } as unknown as ConstructorParameters<typeof OperatorCommandService>[6];
+    } as unknown as RunControl;
     const test = service(artifact, [source, promotion], runControl);
 
     await expect(
@@ -539,7 +550,7 @@ describe("Google Play open-testing promotion command", () => {
       create,
       get: vi.fn(),
       cancel: vi.fn(),
-    } as unknown as ConstructorParameters<typeof OperatorCommandService>[6];
+    } as unknown as RunControl;
     const test = service(artifact, [source, promotion], runControl);
     await expect(
       test.commands.observeGooglePlayReleaseLifecycle(
@@ -579,7 +590,7 @@ describe("Google Play open-testing promotion command", () => {
       create,
       get: vi.fn(),
       cancel: vi.fn(),
-    } as unknown as ConstructorParameters<typeof OperatorCommandService>[6];
+    } as unknown as RunControl;
     const test = service(artifact, [], runControl);
     await expect(
       test.commands.observeGooglePlayReleaseLifecycle(
@@ -614,7 +625,7 @@ describe("Google Play open-testing promotion command", () => {
         create,
         get: vi.fn(),
         cancel: vi.fn(),
-      } as unknown as ConstructorParameters<typeof OperatorCommandService>[6];
+      } as unknown as RunControl;
       const test = service(artifact, [promotion], runControl);
       await expect(
         test.commands.observeGooglePlayReleaseLifecycle(
@@ -639,7 +650,7 @@ describe("Google Play open-testing promotion command", () => {
       create,
       get: vi.fn(),
       cancel: vi.fn(),
-    } as unknown as ConstructorParameters<typeof OperatorCommandService>[6];
+    } as unknown as RunControl;
     const test = service(artifact, [promotion], runControl);
     await expect(
       test.commands.observeGooglePlayReleaseLifecycle(
