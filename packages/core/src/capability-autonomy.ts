@@ -25,8 +25,8 @@ export type CapabilityAutonomyEvaluationInput = {
   platformEmergencyStop: boolean;
 };
 
-// Every catalog code must be classified here, so a new reason cannot
-// silently default to require_approval.
+// Every catalog code must be classified here. Only within_policy on its own
+// authorizes; anything else fails closed to approval or denial.
 const DISPOSITION_OF: Record<
   AutonomyReasonCode,
   "deny" | "require_approval" | "authorize_without_approval"
@@ -229,11 +229,10 @@ function finish(
   if (reasons.size === 0) reasons.add("within_policy");
   const ordered = AutonomyReasonCodes.filter((code) => reasons.has(code));
   const dispositions = ordered.map((code) => DISPOSITION_OF[code]);
-  let disposition: AutonomyEvaluation["disposition"] =
-    "authorize_without_approval";
+  let disposition: AutonomyEvaluation["disposition"] = "require_approval";
   if (dispositions.includes("deny")) disposition = "deny";
-  else if (dispositions.includes("require_approval"))
-    disposition = "require_approval";
+  else if (ordered.length === 1 && ordered[0] === "within_policy")
+    disposition = "authorize_without_approval";
   return AutonomyEvaluationSchema.parse({
     disposition,
     reasons: ordered,
