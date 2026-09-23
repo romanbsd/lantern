@@ -40,7 +40,7 @@ RUN cargo build --locked --release \
 # Runtime base for the worker image: Python 3.12 (matching the native venv for
 # bounded Growth OS child processes) plus Node.js 26 pinned to the version used
 # by local builds. The build and server stages stay on the lean node image.
-FROM python:3.12-slim-trixie AS runtime-base
+FROM python:3.14-slim-trixie AS runtime-base
 SHELL ["/bin/bash", "-lc"]
 ENV NVM_DIR=/opt/nvm \
     NODE_VERSION=26.8.1
