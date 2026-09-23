@@ -4,10 +4,10 @@ import {
 } from "@lantern/contracts";
 import { Router } from "express";
 import { operatorFrom } from "../http.js";
-import type { OperatorCommandService } from "../operator-command-service.js";
+import type { ExternalActionProposalService } from "../external-action-proposal-service.js";
 
 export function createLifecycleDeliveryRouter(
-  commands: OperatorCommandService,
+  proposals: ExternalActionProposalService,
 ): Router {
   const router = Router({ mergeParams: true });
 
@@ -18,7 +18,7 @@ export function createLifecycleDeliveryRouter(
         request.params.applicationId,
       );
       const input = LifecycleDeliveryProposalInputSchema.parse(request.body);
-      const preview = await commands.previewLifecycleDelivery(
+      const preview = await proposals.previewLifecycleDelivery(
         applicationId,
         input,
       );
@@ -33,7 +33,7 @@ export function createLifecycleDeliveryRouter(
         request.params.applicationId,
       );
       const input = LifecycleDeliveryProposalInputSchema.parse(request.body);
-      const action = await commands.proposeLifecycleDelivery(
+      const action = await proposals.proposeLifecycleDelivery(
         applicationId,
         input,
         operatorFrom(response).id,

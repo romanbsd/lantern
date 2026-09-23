@@ -9,11 +9,11 @@ import {
 } from "@lantern/contracts";
 import type { ApplicationStore } from "@lantern/db";
 import { operatorFrom } from "../http.js";
-import type { OperatorCommandService } from "../operator-command-service.js";
+import type { ApplicationCommandService } from "../application-command-service.js";
 
 export function createApplicationsRouter(
   applicationStore: ApplicationStore,
-  commands: OperatorCommandService,
+  commands: ApplicationCommandService,
 ): Router {
   const router = Router();
 

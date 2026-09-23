@@ -6,11 +6,11 @@ import {
 import type { AssetApprovalStore } from "@lantern/db";
 import { z } from "zod";
 import { operatorFrom } from "../http.js";
-import type { OperatorCommandService } from "../operator-command-service.js";
+import type { ApprovalCommandService } from "../approval-command-service.js";
 
 export function createApprovalsRouter(
   approvals: AssetApprovalStore,
-  commands: OperatorCommandService,
+  commands: ApprovalCommandService,
 ): Router {
   const router = Router({ mergeParams: true });
 

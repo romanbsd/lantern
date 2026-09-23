@@ -13,7 +13,9 @@ import {
   PostgresIntegrationConnectionStore,
   PostgresLifecycleDeliveryStore,
 } from "@lantern/db";
-import { OperatorCommandService } from "../src/operator-command-service.js";
+import { ApprovalCommandService } from "../src/approval-command-service.js";
+import { ExternalActionProposalService } from "../src/external-action-proposal-service.js";
+import { LifecycleOpsCommandService } from "../src/lifecycle-ops-command-service.js";
 
 const databaseUrl = databaseUrlForTests();
 
@@ -36,7 +38,12 @@ if (!databaseUrl) {
     release: "85555555-5555-4555-8555-555555555556",
   };
   let sql: ReturnType<typeof postgres>;
-  let commands: OperatorCommandService;
+  let commands: {
+    evaluateLifecycleAudienceDryRun: LifecycleOpsCommandService["evaluateLifecycleAudienceDryRun"];
+    previewLifecycleDelivery: ExternalActionProposalService["previewLifecycleDelivery"];
+    proposeLifecycleDelivery: ExternalActionProposalService["proposeLifecycleDelivery"];
+    resolveExternalAction: ApprovalCommandService["resolveExternalAction"];
+  };
   let connections: PostgresIntegrationConnectionStore;
 
   const noopStore = { list: async () => [] };
@@ -184,12 +191,24 @@ if (!databaseUrl) {
 
     const evidence = new PostgresEvidenceStore(sql);
     connections = new PostgresIntegrationConnectionStore(sql);
-    commands = new OperatorCommandService(
-      new PostgresApplicationStore(sql),
-      noopStore as never,
-      new PostgresExternalActionStore(sql),
-      async () => undefined,
-      undefined,
+    const applicationStore = new PostgresApplicationStore(sql);
+    const externalActions = new PostgresExternalActionStore(sql);
+    const lifecycleDelivery = new PostgresLifecycleDeliveryStore(sql);
+    const engagementEvidence = {
+      record: evidence.record.bind(evidence),
+      get: evidence.get.bind(evidence),
+    };
+    const audit = async () => undefined;
+    const lifecycleOps = new LifecycleOpsCommandService(
+      applicationStore,
+      audit,
+      connections,
+      engagementEvidence,
+    );
+    const proposals = new ExternalActionProposalService(
+      applicationStore,
+      externalActions,
+      audit,
       connections,
       undefined,
       undefined,
@@ -197,21 +216,37 @@ if (!databaseUrl) {
       undefined,
       undefined,
       undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
-        record: evidence.record.bind(evidence),
-        get: evidence.get.bind(evidence),
-      },
-      undefined,
-      undefined,
-      new PostgresLifecycleDeliveryStore(sql),
+      lifecycleDelivery,
+      engagementEvidence,
     );
+    const approvals = new ApprovalCommandService(
+      applicationStore,
+      noopStore as never,
+      externalActions,
+      audit,
+      undefined,
+      undefined,
+      lifecycleDelivery,
+    );
+    commands = {
+      evaluateLifecycleAudienceDryRun: (applicationId, request, actorId) =>
+        lifecycleOps.evaluateLifecycleAudienceDryRun(
+          applicationId,
+          request,
+          actorId,
+        ),
+      previewLifecycleDelivery: (applicationId, request) =>
+        proposals.previewLifecycleDelivery(applicationId, request),
+      proposeLifecycleDelivery: (applicationId, request, actorId) =>
+        proposals.proposeLifecycleDelivery(applicationId, request, actorId),
+      resolveExternalAction: (applicationId, actionId, input, actorId) =>
+        approvals.resolveExternalAction(
+          applicationId,
+          actionId,
+          input,
+          actorId,
+        ),
+    };
   });
 
   afterAll(async () => {

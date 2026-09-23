@@ -9,10 +9,10 @@ import {
 } from "@lantern/contracts";
 import { Router } from "express";
 import { operatorFrom } from "../http.js";
-import type { OperatorCommandService } from "../operator-command-service.js";
+import type { ReleaseTrainCommandService } from "../release-train-command-service.js";
 
 export function createReleaseTrainsRouter(
-  commands: OperatorCommandService,
+  commands: ReleaseTrainCommandService,
 ): Router {
   const router = Router({ mergeParams: true });
 

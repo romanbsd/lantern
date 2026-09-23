@@ -121,9 +121,24 @@ import { createExternalActionsRouter } from "./routes/external-actions.js";
 import { requestLogging, templatedPath } from "./request-logging.js";
 import { classifyHttpError } from "./http-errors.js";
 import { OperatorCommandService } from "./operator-command-service.js";
-import type { ExternalActionCommandStore } from "./operator-command-service.js";
-import type { MemoryProjectionCommands } from "./operator-command-service.js";
-import type { CustomerVoicePrivacyCommands } from "./operator-command-service.js";
+import { ApplicationCommandService } from "./application-command-service.js";
+import { ApprovalCommandService } from "./approval-command-service.js";
+import { CampaignCommandService } from "./campaign-command-service.js";
+import { CollectionQueueService } from "./collection-queue-service.js";
+import { ExternalActionProposalService } from "./external-action-proposal-service.js";
+import { GooglePlayReleaseLifecycleCommandService } from "./google-play-release-lifecycle-command-service.js";
+import { IntegrationConnectionCommandService } from "./integration-connection-command-service.js";
+import { LifecycleOpsCommandService } from "./lifecycle-ops-command-service.js";
+import { OpportunityPlanningCommandService } from "./opportunity-planning-command-service.js";
+import { ProductFeedbackCommandService } from "./product-feedback-command-service.js";
+import { ReleaseTrainCommandService } from "./release-train-command-service.js";
+import { ScheduleCommandService } from "./schedule-command-service.js";
+import { SocialExportCommandService } from "./social-export-command-service.js";
+import type {
+  CustomerVoicePrivacyCommands,
+  ExternalActionCommandStore,
+  MemoryProjectionCommands,
+} from "./operator-command-types.js";
 import { createPayloadCommandsRouter } from "./routes/payload-commands.js";
 import { createPayloadAgentsRouter } from "./routes/payload-agents.js";
 import { EveFleetService } from "./eve-fleet-service.js";
@@ -464,48 +479,132 @@ export function createApp(options: {
   );
   const productRoadmapDecisions = new ProductRoadmapDecisionService(
     productRoadmapDecisionStore,
+    applicationStore,
     recordAudit,
   );
   const productGoalCommitments = new ProductGoalCommitmentService(
     productGoalCommitmentStore,
+    applicationStore,
     recordAudit,
   );
   const posthogContractSchedules = new PosthogContractScheduleService(
     options.database.sql,
     recordAudit,
   );
-  const commands = new OperatorCommandService(
+  const collectionQueues = options.runControl
+    ? new CollectionQueueService(
+        applicationStore,
+        integrationConnectionStore,
+        options.runControl,
+        recordAudit,
+      )
+    : undefined;
+  const externalActionProposals = new ExternalActionProposalService(
+    applicationStore,
+    externalActionStore,
+    recordAudit,
+    integrationConnectionStore,
+    storeListingStore,
+    socialExportStore,
+    socialPublisherReservationStore,
+    payloadDraftService,
+    payloadPublicationService,
+    releaseArtifactStore,
+    lifecycleDeliveryStore,
+    evidence,
+    campaignStore,
+  );
+  const applicationCommands = new ApplicationCommandService(
+    applicationStore,
+    recordAudit,
+  );
+  const approvalCommands = new ApprovalCommandService(
     applicationStore,
     assetApprovalStore,
     externalActionStore,
     recordAudit,
-    options.memoryProjectionCommands,
+    assetReviewStore,
+    options.runControl,
+    lifecycleDeliveryStore,
+  );
+  const campaignCommands = new CampaignCommandService(
+    recordAudit,
+    campaignStore,
+  );
+  const googlePlayReleaseLifecycleCommands =
+    new GooglePlayReleaseLifecycleCommandService(
+      applicationStore,
+      recordAudit,
+      externalActionStore,
+      options.runControl,
+    );
+  const integrationConnectionCommands = new IntegrationConnectionCommandService(
+    recordAudit,
     integrationConnectionStore,
     options.runControl,
-    scheduleStore,
-    customerVoicePrivacy,
-    opportunityPlanningStore,
-    assetReviewStore,
-    campaignStore,
-    payloadDraftService,
-    payloadPublicationService,
-    eveFleet,
-    productFeedbackStore,
-    storeListingStore,
-    releaseArtifactStore,
-    socialExportStore,
-    evidence,
-    evidence,
     supportEventStore,
-    lifecycleDeliveryStore,
-    releaseTrainStore,
+  );
+  const lifecycleOpsCommands = new LifecycleOpsCommandService(
+    applicationStore,
+    recordAudit,
+    integrationConnectionStore,
     evidence,
-    socialPublisherReservationStore,
+    evidence,
     lifecycleMeasurementStore,
-    productRoadmapDecisions,
+  );
+  const opportunityPlanningCommands = new OpportunityPlanningCommandService(
+    recordAudit,
+    opportunityPlanningStore,
+  );
+  const productFeedbackCommands = new ProductFeedbackCommandService(
+    applicationStore,
+    recordAudit,
+    productFeedbackStore,
+    customerVoicePrivacy,
+  );
+  const releaseTrainCommands = new ReleaseTrainCommandService(
+    applicationStore,
+    externalActionStore,
+    recordAudit,
+    releaseTrainStore,
+    releaseArtifactStore,
+    evidence,
+    evidence,
+  );
+  const scheduleCommands = new ScheduleCommandService(
+    applicationStore,
+    recordAudit,
+    scheduleStore,
+    integrationConnectionStore,
+    options.runControl,
+  );
+  const socialExportCommands = new SocialExportCommandService(
+    recordAudit,
+    socialExportStore,
+  );
+  const commands = new OperatorCommandService({
+    applications: applicationCommands,
+    approvals: approvalCommands,
+    campaigns: campaignCommands,
+    googlePlayReleaseLifecycle: googlePlayReleaseLifecycleCommands,
+    integrationConnections: integrationConnectionCommands,
+    lifecycleOps: lifecycleOpsCommands,
+    opportunityPlanning: opportunityPlanningCommands,
+    productFeedback: productFeedbackCommands,
+    releaseTrains: releaseTrainCommands,
+    schedules: scheduleCommands,
+    socialExports: socialExportCommands,
+    audit: recordAudit,
+    ...(collectionQueues ? { collectionQueues } : {}),
+    externalActionProposals,
+    ...(options.memoryProjectionCommands
+      ? { memoryProjections: options.memoryProjectionCommands }
+      : {}),
+    eveFleet,
+    productRoadmap: productRoadmapDecisions,
     productGoalCommitments,
     posthogContractSchedules,
-  );
+  });
   if (options.payloadCommandSecrets?.length) {
     app.use(
       "/internal/payload/commands",
@@ -625,13 +724,13 @@ export function createApp(options: {
   });
   app.use(
     "/api/applications",
-    createApplicationsRouter(applicationStore, commands),
+    createApplicationsRouter(applicationStore, applicationCommands),
   );
   app.use(
     "/api/applications/:applicationId/integration-connections",
     createIntegrationConnectionsRouter(
       integrationConnectionStore,
-      commands,
+      integrationConnectionCommands,
       supportEventStore,
       options.webhookPublicBaseUrl ?? "http://127.0.0.1:3210",
     ),
@@ -669,7 +768,7 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/schedules",
-    createSchedulesRouter(scheduleStore, commands),
+    createSchedulesRouter(scheduleStore, scheduleCommands),
   );
   app.use(
     "/api/applications/:applicationId/budget-reservations",
@@ -677,11 +776,11 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/approvals",
-    createApprovalsRouter(assetApprovalStore, commands),
+    createApprovalsRouter(assetApprovalStore, approvalCommands),
   );
   app.use(
     "/api/applications/:applicationId/assets",
-    createAssetReviewsRouter(commands),
+    createAssetReviewsRouter(approvalCommands),
   );
   app.use(
     "/api/applications/:applicationId/evidence",
@@ -709,15 +808,15 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/lifecycle",
-    createLifecycleEngagementRouter(commands),
+    createLifecycleEngagementRouter(lifecycleOpsCommands),
   );
   app.use(
     "/api/applications/:applicationId/lifecycle",
-    createLifecycleDeliveryRouter(commands),
+    createLifecycleDeliveryRouter(externalActionProposals),
   );
   app.use(
     "/api/applications/:applicationId/lifecycle",
-    createLifecycleMeasurementRouter(commands),
+    createLifecycleMeasurementRouter(lifecycleOpsCommands),
   );
   app.use(
     "/api/applications/:applicationId/lifecycle",
@@ -725,26 +824,29 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/opportunity-planning",
-    createOpportunityPlanningRouter(opportunityPlanningStore, commands),
+    createOpportunityPlanningRouter(
+      opportunityPlanningStore,
+      opportunityPlanningCommands,
+    ),
   );
   app.use(
     "/api/applications/:applicationId/campaigns",
-    createCampaignsRouter(campaignStore, commands),
+    createCampaignsRouter(campaignStore, campaignCommands),
   );
   app.use(
     "/api/applications/:applicationId/campaigns/:campaignId/social-exports",
-    createCampaignSocialExportsRouter(commands),
+    createCampaignSocialExportsRouter(socialExportCommands),
   );
   app.use(
     "/api/applications/:applicationId/social-exports",
-    createSocialExportPackagesRouter(socialExportStore, commands),
+    createSocialExportPackagesRouter(socialExportStore, socialExportCommands),
   );
   app.use(
     "/api/applications/:applicationId/content-drafts",
     createContentDraftsRouter(
       payloadDraftService,
       payloadPublicationService,
-      commands,
+      externalActionProposals,
     ),
   );
   app.use(
@@ -761,19 +863,19 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/delivery-gate-evaluations",
-    createDeliveryGatesRouter(commands),
+    createDeliveryGatesRouter(lifecycleOpsCommands),
   );
   app.use(
     "/api/applications/:applicationId/release-trains",
-    createReleaseTrainsRouter(commands),
+    createReleaseTrainsRouter(releaseTrainCommands),
   );
   app.use(
     "/api/applications/:applicationId/external-actions",
-    createExternalActionsRouter(externalActionStore, commands),
+    createExternalActionsRouter(externalActionStore, approvalCommands),
   );
   app.use(
     "/api/applications/:applicationId/social-publications",
-    createSocialPublisherRouter(externalActionStore, commands),
+    createSocialPublisherRouter(externalActionStore, externalActionProposals),
   );
   if (options.runControl) {
     app.use(
