@@ -35,7 +35,7 @@ attention, not a new tab and not another dump section.
 - Every app-scoped read throws if `applicationId` is missing.
 - Home attention count is `attention.length` from `deriveAttention`, never `summary.attentionRequired`.
 - Tailwind is imported only from `apps/cms/src/app/(operator)/`. Payload `/admin` must not import it.
-- No `@payloadcms/ui`, shadcn, MUI, or `@lantern/ui` dashboard components in the shell.
+- No `@payloadcms/ui`, shadcn, MUI, or second standalone dashboard component library in the shell.
 - Empty chart series: do not mount the chart. Gap ≠ 0.
 - No Paperclip/OpenSoul HTTP from operator pages.
 - No M08-S02 store-write controls on Listing.

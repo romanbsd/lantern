@@ -20,17 +20,17 @@ did we learn, and what should we decide next?
 
 ## Locked decisions
 
-| Topic                | Decision                                                                                                                                  |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Host                 | **B** — Lantern operator shell in `apps/cms`. Payload session for auth.                                                                   |
-| Payload role         | Login, `users` / `media` / `learn-pages`, draft/preview/publish provider, command + Agents HTTP relay. Not the operator chrome.           |
-| Paperclip / OpenSoul | Later **separate** app. No Work/goals/tasks pages. Signed task bridge unchanged. Dashboard does not call Paperclip.                       |
-| Home                 | **Hybrid** — attention queue first, then at most four snapshot-honest charts.                                                             |
-| Chart data           | Home = point-in-time snapshot. Workspaces = batched 28-day measurement windows.                                                           |
-| Sitemap              | **App workspace is the place.** Short portfolio nav.                                                                                      |
-| Widgets              | Small custom Lantern kit + Recharts wrapper. Tailwind **only** on the operator route group. No Payload UI, shadcn, MUI, or `packages/ui`. |
-| Writes               | Existing `POST /payload-api/lantern/commands` → `OperatorCommandService`.                                                                 |
-| Reads                | CMS SELECT-only projection methods. Not one giant `snapshot()` per page.                                                                  |
+| Topic                | Decision                                                                                                                                                 |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Host                 | **B** — Lantern operator shell in `apps/cms`. Payload session for auth.                                                                                  |
+| Payload role         | Login, `users` / `media` / `learn-pages`, draft/preview/publish provider, command + Agents HTTP relay. Not the operator chrome.                          |
+| Paperclip / OpenSoul | Later **separate** app. No Work/goals/tasks pages. Signed task bridge unchanged. Dashboard does not call Paperclip.                                      |
+| Home                 | **Hybrid** — attention queue first, then at most four snapshot-honest charts.                                                                            |
+| Chart data           | Home = point-in-time snapshot. Workspaces = batched 28-day measurement windows.                                                                          |
+| Sitemap              | **App workspace is the place.** Short portfolio nav.                                                                                                     |
+| Widgets              | Small custom Lantern kit + Recharts wrapper. Tailwind **only** on the operator route group. No Payload UI, shadcn, MUI, or second standalone UI package. |
+| Writes               | Existing `POST /payload-api/lantern/commands` → `OperatorCommandService`.                                                                                |
+| Reads                | CMS SELECT-only projection methods. Not one giant `snapshot()` per page.                                                                                 |
 
 ## Invariants (unchanged)
 
@@ -52,7 +52,7 @@ did we learn, and what should we decide next?
 - Unauthenticated requests go to Payload login, then return to the operator URL.
 - Nginx: `/` serves the shell. `/admin` remains Payload collections.
 - Public learn/preview routes are unchanged.
-- `packages/ui` `OperatorDashboard` is not mounted from the gateway.
+- The retired standalone Vite dashboard is not mounted from the gateway.
 - `/admin/agents` and `/admin/agents/:agentKey` redirect to `/agents` so
   existing ops docs keep working until they are updated.
 
@@ -219,7 +219,7 @@ Unchanged Payload `/admin`. The shell does not embed collection tables.
 ### Not pages
 
 Audit log is not a nav item (optional Overview drawer later).
-`packages/ui` console stays unused.
+The retired standalone console has been removed.
 
 ## Data flow
 
@@ -286,7 +286,7 @@ title (the question), axis units, legend when multiple series, and a caption
 (source + window). Empty series → do not mount the chart. Gap ≠ 0.
 
 **Do not add:** `@payloadcms/ui` in the shell, shadcn, MUI, hand-rolled SVG
-chart engines, leftover `@lantern/ui` dashboard components, a second global
+chart engines, a second dashboard component library, a second global
 CSS pipeline that reaches `/admin`.
 
 ## Errors and empty states
@@ -328,8 +328,7 @@ Approvals renders field diffs not JSON; Setup confirm for archive/privacy;
 unknown id is 404.
 
 **Refusal:** chart API does not invent series; Listing has no store-write
-control; no Paperclip HTTP from operator pages; `packages/ui` console not
-mounted.
+control; no Paperclip HTTP from operator pages; no second standalone operator console is mounted.
 
 Focused Vitest first, then serialized real-PostgreSQL suites for new store
 methods, then `./scripts/quality.sh`. No Payload chrome visual regression.
@@ -342,7 +341,7 @@ No live Paperclip E2E. No fake time-series generators.
 - M08-S02 approval-gated store writes.
 - GrowthBook / PostHog product analytics UI.
 - In-house A/B or stats engine.
-- Reviving `packages/ui` as the gateway.
+- Adding a second standalone operator application to the gateway.
 - Audit-log nav item, generic series explorer, dashboard widget marketplace.
 - Embedding Payload collection tables in the shell.
 - A Feedback nav tab or a second dump of `snapshot.productFeedback`.

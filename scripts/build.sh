@@ -41,9 +41,6 @@ node "$repository_root/scripts/render-eve-fleet-seed.mjs"
 
 "$repository_root/scripts/eve-marketing-team.sh" build
 
-cd "$repository_root/packages/ui"
-./node_modules/.bin/vite build
-
 cd "$repository_root/apps/cms"
 # Payload's Sass loader remains more reliable under Next's stable webpack
 # pipeline; Turbopack currently spawns an internal port-bound helper for it.
