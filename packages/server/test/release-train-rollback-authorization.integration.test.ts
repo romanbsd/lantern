@@ -11,7 +11,8 @@ import {
 } from "@lantern/db";
 import { canonicalSha256 } from "@lantern/core";
 import { RELEASE_TRAIN_ROLLBACK_AUTHORIZATION_CAPABILITY } from "@lantern/contracts";
-import { OperatorCommandService } from "../src/operator-command-service.js";
+import { ApprovalCommandService } from "../src/approval-command-service.js";
+import { ReleaseTrainCommandService } from "../src/release-train-command-service.js";
 
 const databaseUrl = databaseUrlForTests();
 
@@ -32,7 +33,11 @@ if (!databaseUrl) {
   const artifactSha256 = "2".repeat(64);
   const submissionRequestSha256 = "7".repeat(64);
   let sql: ReturnType<typeof postgres>;
-  let commands: OperatorCommandService;
+  let commands: {
+    requestReleaseTrainRollbackAuthorization: ReleaseTrainCommandService["requestReleaseTrainRollbackAuthorization"];
+    commandReleaseTrain: ReleaseTrainCommandService["commandReleaseTrain"];
+    resolveExternalAction: ApprovalCommandService["resolveExternalAction"];
+  };
   let trains: PostgresReleaseTrainStore;
   let actions: PostgresExternalActionStore;
 
@@ -123,38 +128,48 @@ if (!databaseUrl) {
   function buildCommands(
     releaseTrains: PostgresReleaseTrainStore,
     externalActions: PostgresExternalActionStore = actions,
-  ): OperatorCommandService {
-    const evidence = externalActions;
-    const noop = { list: async () => [] };
-    return new OperatorCommandService(
-      new PostgresApplicationStore(sql),
-      noop as never,
-      evidence,
-      async () => undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      // Lifecycle delivery and release-train evidence are not this suite's
-      // dependencies; the release-train store is.
-      undefined,
+  ): {
+    requestReleaseTrainRollbackAuthorization: ReleaseTrainCommandService["requestReleaseTrainRollbackAuthorization"];
+    commandReleaseTrain: ReleaseTrainCommandService["commandReleaseTrain"];
+    resolveExternalAction: ApprovalCommandService["resolveExternalAction"];
+  } {
+    const applicationStore = new PostgresApplicationStore(sql);
+    const audit = async () => undefined;
+    const trains = new ReleaseTrainCommandService(
+      applicationStore,
+      externalActions,
+      audit,
       releaseTrains,
-      undefined,
     );
+    const approvals = new ApprovalCommandService(
+      applicationStore,
+      { list: async () => [] } as never,
+      externalActions,
+      audit,
+    );
+    return {
+      requestReleaseTrainRollbackAuthorization: (
+        applicationId,
+        trainId,
+        request,
+        actorId,
+      ) =>
+        trains.requestReleaseTrainRollbackAuthorization(
+          applicationId,
+          trainId,
+          request,
+          actorId,
+        ),
+      commandReleaseTrain: (applicationId, trainId, request, actorId) =>
+        trains.commandReleaseTrain(applicationId, trainId, request, actorId),
+      resolveExternalAction: (applicationId, actionId, input, actorId) =>
+        approvals.resolveExternalAction(
+          applicationId,
+          actionId,
+          input,
+          actorId,
+        ),
+    };
   }
 
   /**

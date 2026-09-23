@@ -28,8 +28,9 @@ import { createApp } from "../src/app.js";
 import type {
   CustomerVoicePrivacyCommands,
   ExternalActionCommandStore,
-} from "../src/operator-command-service.js";
-import { OperatorCommandService } from "../src/operator-command-service.js";
+} from "../src/operator-command-types.js";
+import { testOperatorCommands } from "./helpers/command-services.js";
+import { ProductFeedbackCommandService } from "../src/product-feedback-command-service.js";
 
 const commandSecret = "payload-command-secret-at-least-32-characters";
 const previousCommandSecret = "previous-command-secret-at-least-32-characters";
@@ -464,12 +465,13 @@ function application(options: {
 describe("Payload command boundary", () => {
   it("fails closed when privacy command storage is unavailable", async () => {
     const state = stores();
-    const commands = new OperatorCommandService(
-      state.applications,
-      state.assetApprovals,
-      state.externalActions,
-      async () => undefined,
-    );
+    const commands = testOperatorCommands({
+      applicationStore: state.applications,
+      productFeedback: new ProductFeedbackCommandService(
+        state.applications,
+        async () => undefined,
+      ),
+    });
     await expect(
       commands.execute(
         {
@@ -2074,12 +2076,10 @@ describe("Payload command boundary", () => {
 
   it("fails closed when the roadmap store is unavailable", async () => {
     const state = stores();
-    const commands = new OperatorCommandService(
-      state.applications,
-      state.assetApprovals,
-      state.externalActions,
-      async () => undefined,
-    );
+    const commands = testOperatorCommands({
+      applicationStore: state.applications,
+      // Roadmap deliberately omitted so the dispatcher fails closed.
+    });
     await expect(
       commands.execute(
         {

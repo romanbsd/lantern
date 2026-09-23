@@ -9,12 +9,12 @@ import type {
   PayloadPublicationService,
 } from "@lantern/publishing";
 import { operatorFrom } from "../http.js";
-import type { OperatorCommandService } from "../operator-command-service.js";
+import type { ExternalActionProposalService } from "../external-action-proposal-service.js";
 
 export function createContentDraftsRouter(
   drafts: Pick<PayloadDraftService, "list">,
   publications: Pick<PayloadPublicationService, "list">,
-  commands: OperatorCommandService,
+  proposals: ExternalActionProposalService,
 ): Router {
   const router = Router({ mergeParams: true });
 
@@ -32,7 +32,7 @@ export function createContentDraftsRouter(
         request.params.applicationId,
       );
       const mutation = PayloadDraftMutationInputSchema.parse(request.body);
-      const action = await commands.proposePayloadDraft(
+      const action = await proposals.proposePayloadDraft(
         applicationId,
         mutation,
         operatorFrom(response).id,
@@ -60,7 +60,7 @@ export function createContentDraftsRouter(
       const mutation = PayloadPublicationMutationInputSchema.parse(
         request.body,
       );
-      const action = await commands.proposePayloadPublication(
+      const action = await proposals.proposePayloadPublication(
         applicationId,
         mutation,
         operatorFrom(response).id,

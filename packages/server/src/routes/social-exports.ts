@@ -11,7 +11,7 @@ import {
 import { socialExportBundle, renderSocialExportMarkdown } from "@lantern/core";
 import type { SocialExportStore } from "@lantern/db";
 import { operatorFrom } from "../http.js";
-import type { OperatorCommandService } from "../operator-command-service.js";
+import type { SocialExportCommandService } from "../social-export-command-service.js";
 
 const RevisionSchema = SocialExportPackageRevisionSchema.shape.revision;
 const PackageIdSchema = SocialExportPackageSchema.shape.id;
@@ -21,7 +21,7 @@ const PackageIdSchema = SocialExportPackageSchema.shape.id;
  * campaignId; it must match the request path or the request is rejected.
  */
 export function createCampaignSocialExportsRouter(
-  commands: OperatorCommandService,
+  commands: SocialExportCommandService,
 ): Router {
   const router = Router({ mergeParams: true });
 
@@ -76,7 +76,7 @@ export function createCampaignSocialExportsRouter(
  */
 export function createSocialExportPackagesRouter(
   store: SocialExportStore,
-  commands: OperatorCommandService,
+  commands: SocialExportCommandService,
 ): Router {
   const router = Router({ mergeParams: true });
 

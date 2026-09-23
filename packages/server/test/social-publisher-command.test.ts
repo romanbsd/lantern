@@ -16,7 +16,6 @@ import {
 } from "@lantern/contracts";
 import type {
   ApplicationStore,
-  AssetApprovalStore,
   CampaignStore,
   IntegrationConnectionStore,
   SocialExportStore,
@@ -27,7 +26,7 @@ import {
   IntegrationConnectionStateError,
 } from "@lantern/db";
 import type { ExternalActionCommandStore } from "../src/operator-command-service.js";
-import { OperatorCommandService } from "../src/operator-command-service.js";
+import { ExternalActionProposalService } from "../src/external-action-proposal-service.js";
 
 const companyId = "11111111-1111-4111-8111-111111111111";
 const applicationId = "22222222-2222-4222-8222-222222222222";
@@ -213,33 +212,20 @@ function service(
     propose,
     findByIdempotencyKey,
     audit,
-    commands: new OperatorCommandService(
+    commands: new ExternalActionProposalService(
       applications,
-      {} as AssetApprovalStore,
       externalActions,
       audit,
-      undefined, // memoryProjections
-      connections, // integrationConnections
-      undefined, // runControl
-      undefined, // schedules
-      undefined, // customerVoicePrivacy
-      undefined, // opportunityPlanning
-      undefined, // assetReviews
-      campaigns, // campaigns
-      undefined, // payloadDrafts
-      undefined, // payloadPublications
-      undefined, // eveFleet
-      undefined, // productFeedback
-      undefined, // storeListings
-      undefined, // releaseArtifacts
-      packages, // socialExports
-      undefined, // lifecycleEngagementEvidence
-      undefined, // deliveryGateEvidence
-      undefined, // supportEvents
-      undefined, // lifecycleDelivery
-      undefined, // releaseTrains
-      undefined, // releaseTrainEvidence
+      connections,
+      undefined,
+      packages,
       socialPublisherReservations,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      campaigns,
     ),
   };
 }

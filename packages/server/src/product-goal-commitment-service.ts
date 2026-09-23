@@ -48,7 +48,7 @@ export class ProductGoalCommitmentService {
       createdAt: this.now().toISOString(),
     });
     await this.audit({
-      eventType: "product.goal_commitment_recorded",
+      eventType: "product_goal_commitment.created",
       message: "Product goal commitment recorded",
       applicationId,
       actor: { kind: "human", id: actorId },
@@ -92,7 +92,7 @@ export class ProductGoalCommitmentService {
       createdAt: this.now().toISOString(),
     });
     await this.audit({
-      eventType: "product.roadmap_item_goal_commitment_linked",
+      eventType: "product_roadmap_item_goal_commitment_link.created",
       message: "Roadmap item linked to goal commitment",
       applicationId,
       actor: { kind: "human", id: actorId },

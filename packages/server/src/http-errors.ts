@@ -119,7 +119,7 @@ import {
   CreativeVariantConflictError,
   CreativeVariantNotFoundError,
 } from "@lantern/publishing";
-import { LifecycleDeliveryNotReadyError } from "./operator-command-service.js";
+import { LifecycleDeliveryNotReadyError } from "./external-action-proposal-service.js";
 import {
   AttributionEvidenceInvalidError,
   AttributionSubjectNotFoundError,

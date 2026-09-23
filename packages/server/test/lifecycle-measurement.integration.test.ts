@@ -56,7 +56,6 @@ import {
   PostgresApplicationStore,
   PostgresAuditStore,
   PostgresEvidenceStore,
-  PostgresExternalActionStore,
   PostgresIntegrationConnectionStore,
   PostgresLifecycleDeliveryStore,
   PostgresLifecycleMeasurementStore,
@@ -71,7 +70,7 @@ import {
   lifecycleMeasurementLookWindow,
   lifecycleMeasurementReadoutSha256,
 } from "@lantern/core";
-import { OperatorCommandService } from "../src/operator-command-service.js";
+import { LifecycleOpsCommandService } from "../src/lifecycle-ops-command-service.js";
 
 const databaseUrl = databaseUrlForTests();
 const HOUR_MS = 60 * 60 * 1_000;
@@ -114,7 +113,7 @@ if (!databaseUrl) {
   };
   const operator = { id: "operator-1" };
   let sql: ReturnType<typeof postgres>;
-  let commands: OperatorCommandService;
+  let commands: LifecycleOpsCommandService;
   let connections: PostgresIntegrationConnectionStore;
   let evidence: PostgresEvidenceStore;
 
@@ -1022,10 +1021,9 @@ if (!databaseUrl) {
       }
     }
     connections = new PostgresIntegrationConnectionStore(sql);
-    commands = new OperatorCommandService(
-      new PostgresApplicationStore(sql),
-      { list: async () => [] } as never,
-      new PostgresExternalActionStore(sql),
+    const applicationStore = new PostgresApplicationStore(sql);
+    commands = new LifecycleOpsCommandService(
+      applicationStore,
       // The audit sink is real here: the admission event is part of what this
       // suite asserts, so it must be the row the production recorder writes.
       createAuditRecorder({
@@ -1037,30 +1035,10 @@ if (!databaseUrl) {
         }),
         service: "lantern-server",
       }),
-      undefined,
       connections,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      new PostgresLifecycleDeliveryStore(sql),
-      undefined,
-      undefined,
-      undefined,
-      new PostgresLifecycleMeasurementStore(sql),
       evidence,
+      evidence,
+      new PostgresLifecycleMeasurementStore(sql),
     );
   });
 

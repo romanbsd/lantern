@@ -9,7 +9,7 @@ import {
 } from "@lantern/contracts";
 import type { RunScheduleStore } from "@lantern/db";
 import { operatorFrom } from "../http.js";
-import type { OperatorCommandService } from "../operator-command-service.js";
+import type { ScheduleCommandService } from "../schedule-command-service.js";
 
 const UpdateScheduleBodySchema = z
   .object({
@@ -20,7 +20,7 @@ const UpdateScheduleBodySchema = z
 
 export function createSchedulesRouter(
   store: RunScheduleStore,
-  commands: OperatorCommandService,
+  commands: ScheduleCommandService,
 ): Router {
   const router = Router({ mergeParams: true });
 

@@ -13,11 +13,11 @@ import {
 } from "@lantern/contracts";
 import type { CampaignStore } from "@lantern/db";
 import { operatorFrom } from "../http.js";
-import type { OperatorCommandService } from "../operator-command-service.js";
+import type { CampaignCommandService } from "../campaign-command-service.js";
 
 export function createCampaignsRouter(
   store: CampaignStore,
-  commands: OperatorCommandService,
+  commands: CampaignCommandService,
 ): Router {
   const router = Router({ mergeParams: true });
 

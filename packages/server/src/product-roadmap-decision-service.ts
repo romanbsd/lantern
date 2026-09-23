@@ -42,12 +42,14 @@ export class ProductRoadmapDecisionService {
     });
     const stored = await this.roadmap.createItem(item);
     await this.audit({
-      eventType: "product.roadmap_item_created",
+      eventType: "product_roadmap_item.created",
       message: "Product roadmap item recorded",
       applicationId,
       actor: { kind: "human", id: actorId },
       metadata: {
         roadmapItemId: stored.item.id,
+        originEvidenceId: stored.item.originEvidenceId,
+        originOpportunityId: stored.item.originOpportunityId,
         replayed: stored.replayed,
       },
     });
@@ -86,7 +88,7 @@ export class ProductRoadmapDecisionService {
       createdAt: this.now().toISOString(),
     });
     await this.audit({
-      eventType: "product.roadmap_decision_recorded",
+      eventType: "product_roadmap_decision.decided",
       message: "Product roadmap decision evaluated and recorded",
       applicationId,
       actor: { kind: "human", id: actorId },
