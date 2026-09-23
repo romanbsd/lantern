@@ -1,17 +1,24 @@
 import { randomUUID } from "node:crypto";
 import {
+  ApplicationIdSchema,
   RoadmapDecisionRequestSchema,
   RoadmapItemCreateInputSchema,
   RoadmapItemSchema,
   type RoadmapDecisionRequest,
   type RoadmapItemCreateInput,
 } from "@lantern/contracts";
-import { canonicalSha256, type ProductRoadmapDecisionStore } from "@lantern/db";
+import {
+  canonicalSha256,
+  type ApplicationStore,
+  type ProductRoadmapDecisionStore,
+} from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
+import { missingApplication } from "./operator-command-helpers.js";
 
 export class ProductRoadmapDecisionService {
   constructor(
     private readonly roadmap: ProductRoadmapDecisionStore,
+    private readonly applications: Pick<ApplicationStore, "companyId">,
     private readonly audit: AuditRecorder,
     private readonly now: () => Date = () => new Date(),
   ) {}
@@ -21,6 +28,7 @@ export class ProductRoadmapDecisionService {
     raw: RoadmapItemCreateInput,
     actorId: string,
   ) {
+    const companyId = await this.requireCompany(applicationId);
     const request = RoadmapItemCreateInputSchema.parse(raw);
     const item = RoadmapItemSchema.parse({
       id: randomUUID(),
@@ -42,8 +50,9 @@ export class ProductRoadmapDecisionService {
     });
     const stored = await this.roadmap.createItem(item);
     await this.audit({
-      eventType: "product_roadmap_item.created",
+      eventType: "product.roadmap_item_created",
       message: "Product roadmap item recorded",
+      companyId,
       applicationId,
       actor: { kind: "human", id: actorId },
       metadata: {
@@ -66,6 +75,7 @@ export class ProductRoadmapDecisionService {
     raw: RoadmapDecisionRequest,
     actorId: string,
   ) {
+    const companyId = await this.requireCompany(applicationId);
     const request = RoadmapDecisionRequestSchema.parse(raw);
     const stored = await this.roadmap.createDecision({
       id: randomUUID(),
@@ -88,8 +98,9 @@ export class ProductRoadmapDecisionService {
       createdAt: this.now().toISOString(),
     });
     await this.audit({
-      eventType: "product_roadmap_decision.decided",
+      eventType: "product.roadmap_decision_recorded",
       message: "Product roadmap decision evaluated and recorded",
+      companyId,
       applicationId,
       actor: { kind: "human", id: actorId },
       metadata: {
@@ -111,5 +122,13 @@ export class ProductRoadmapDecisionService {
 
   listItems(applicationId: string, limit?: number) {
     return this.roadmap.listItems(applicationId, limit);
+  }
+
+  private async requireCompany(applicationId: string): Promise<string> {
+    const companyId = await this.applications.companyId(
+      ApplicationIdSchema.parse(applicationId),
+    );
+    if (!companyId) throw missingApplication(applicationId);
+    return companyId;
   }
 }
