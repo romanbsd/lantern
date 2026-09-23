@@ -162,16 +162,18 @@ CREATE TRIGGER capability_autonomy_revisions_immutable
   BEFORE UPDATE ON capability_autonomy_policy_revisions
   FOR EACH ROW EXECUTE FUNCTION capability_autonomy_revisions_immutable();
 
--- Revisions are history; only the application's own deletion may drop them.
+-- Revisions are history and a kill row is the only record of a kill; only
+-- the application's own deletion may drop them. Deleting a kill row directly
+-- would silently re-enable the capability without a human or an audit.
 -- This relies on PostgreSQL deleting the parent applications row before its
 -- ON DELETE CASCADE reaches revisions, so the parent is invisible here; the
 -- store integration test "refuses direct revision deletes but cascades
 -- application deletion" pins that ordering.
-CREATE OR REPLACE FUNCTION capability_autonomy_revisions_no_delete() RETURNS trigger
+CREATE OR REPLACE FUNCTION capability_autonomy_no_delete() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM applications WHERE id = OLD.application_id) THEN
-    RAISE EXCEPTION 'capability autonomy policy revisions are immutable'
+    RAISE EXCEPTION '%', TG_ARGV[0]
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   RETURN OLD;
@@ -180,7 +182,9 @@ $$;
 
 CREATE TRIGGER capability_autonomy_revisions_no_delete
   BEFORE DELETE ON capability_autonomy_policy_revisions
-  FOR EACH ROW EXECUTE FUNCTION capability_autonomy_revisions_no_delete();
+  FOR EACH ROW EXECUTE FUNCTION capability_autonomy_no_delete(
+    'capability autonomy policy revisions are immutable'
+  );
 
 CREATE TABLE capability_autonomy_kill_controls (
   application_id uuid NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
@@ -199,3 +203,9 @@ CREATE TABLE capability_autonomy_kill_controls (
     REFERENCES capability_autonomy_commands(application_id, request_id)
     ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED
 );
+
+CREATE TRIGGER capability_autonomy_kill_controls_no_delete
+  BEFORE DELETE ON capability_autonomy_kill_controls
+  FOR EACH ROW EXECUTE FUNCTION capability_autonomy_no_delete(
+    'capability kill controls cannot be deleted; re-enable through the service'
+  );

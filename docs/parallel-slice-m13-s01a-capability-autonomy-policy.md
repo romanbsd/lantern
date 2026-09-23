@@ -61,7 +61,8 @@ evaluated constraints. It never reserves money or creates approvals.
 ## Lifecycle and persistence
 
 - Revisions are immutable (update and delete triggers; only the
-  application's own cascade deletion removes them). Only
+  application's own cascade deletion removes them; kill rows are guarded the
+  same way, since deleting one would silently re-enable a capability). Only
   `draft → active → retired` and `draft → retired` are allowed, and a partial
   unique index keeps at most one active revision per tuple. Supersession is
   written only by the draft → active transition. A table check mirrors the

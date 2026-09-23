@@ -412,6 +412,20 @@ if (!databaseUrl) {
           now,
         }),
       ).rejects.toMatchObject({ reason: "revision_already_retired" });
+      const unused = await draft(policy({ actionType: "unused_post" }));
+      const retiredDraft = await store.retire({
+        applicationId,
+        revisionId: unused.result.revision.id,
+        requestId: randomUUID(),
+        requestSha256: "e".repeat(64),
+        actor: agent,
+        reason: "never needed",
+        now,
+      });
+      expect(retiredDraft.result).toMatchObject({
+        previousStatus: "draft",
+        revision: { status: "retired", activatedAt: null },
+      });
       expect(
         (
           await store.evaluationContext(
@@ -632,6 +646,11 @@ if (!databaseUrl) {
         DELETE FROM capability_autonomy_policy_revisions
         WHERE application_id = ${doomed} AND id = ${second.result.revision.id}
       `).rejects.toThrow(/immutable/);
+      // Deleting the kill row would silently re-enable the capability.
+      await expect(sql`
+        DELETE FROM capability_autonomy_kill_controls
+        WHERE application_id = ${doomed}
+      `).rejects.toThrow(/cannot be deleted/);
       await expect(sql`
         UPDATE capability_autonomy_policy_revisions
         SET activated_at = ${now}, activated_by = 'x', activated_by_kind = 'human',
