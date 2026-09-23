@@ -49,11 +49,15 @@ import {
   type DatabaseClient,
   type IntegrationConnectionStore,
   type MeasurementIngestion,
-  type MeasurementIngestionResult,
 } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
 import { deterministicUuid } from "./deterministic-id.js";
 import { NonRetryableAgentError } from "./execution-error.js";
+import {
+  buildFailedCollectionCursor,
+  runMetricCollectionPipeline,
+  type MeasurementCollectionStore,
+} from "./measurement-collection-pipeline.js";
 import type {
   AgentCapabilityHandler,
   AgentWorkerRuntime,
@@ -84,19 +88,9 @@ export class StoreReportCollectorRegistry {
   }
 }
 
-type MeasurementStore = {
-  getCursor(
-    applicationId: string,
-    provider: string,
-    stream: string,
-  ): Promise<CollectionCursor | null>;
-  ingest(input: MeasurementIngestion): Promise<MeasurementIngestionResult>;
-  recordCollectionFailure(cursor: CollectionCursor): Promise<CollectionCursor>;
-};
-
 export function createStoreReportCollectionHandler(dependencies: {
   connections: Pick<IntegrationConnectionStore, "get">;
-  measurements: MeasurementStore;
+  measurements: MeasurementCollectionStore;
   collectors: StoreReportCollectorRegistry;
   loadConfiguration(applicationId: string): Promise<unknown>;
   logger?: LanternLogger;
@@ -121,107 +115,83 @@ export function createStoreReportCollectionHandler(dependencies: {
         `No store report collector is registered for ${input.provider}`,
       );
     const storageStream = `store.${input.reportKind}.${connection.id}`;
-    const previous = await dependencies.measurements.getCursor(
-      run.applicationId,
-      input.provider,
-      storageStream,
-    );
-    const attemptedAt = now();
-    const window = collectionWindow(attemptedAt, previous, input);
-    await progress({
-      stage: "provider_collection_started",
+    return runMetricCollectionPipeline<StoreReport>({
+      run,
+      progress,
+      measurements: dependencies.measurements,
+      ...(dependencies.logger ? { logger: dependencies.logger } : {}),
       provider: input.provider,
+      storageStream,
       connectionId: connection.id,
-      stream: storageStream,
-      startDate: window.startDate,
-      endDate: window.endDate,
-    });
-    let report: StoreReport;
-    try {
-      const providerRequest = {
+      now,
+      windowFor: (previous, attemptedAt) =>
+        collectionWindow(attemptedAt, previous, input),
+      collect: async (window) => {
+        const providerRequest = {
+          accountIdentity: connection.accountIdentity,
+          reportKind: input.reportKind,
+          startDate: window.startDate,
+          endDate: window.endDate,
+          rowLimit: input.rowLimit,
+          segmentLimit: input.segmentLimit,
+          compressedByteLimit: input.compressedByteLimit,
+          decompressedByteLimit: input.decompressedByteLimit,
+        };
+        const report = await collector.collect(providerRequest);
+        if (
+          report.provider !== input.provider ||
+          report.accountIdentity !== connection.accountIdentity ||
+          canonicalSha256(report.request) !== canonicalSha256(providerRequest)
+        )
+          throw new StoreReportCollectorError(
+            "Store report result does not match the authorized request",
+            input.provider,
+            "account_mismatch",
+            false,
+          );
+        return report;
+      },
+      buildFailedCursor: ({ previous, attemptedAt, error }) =>
+        failedCursor(
+          previous,
+          run,
+          input,
+          connection,
+          storageStream,
+          attemptedAt,
+          error,
+        ),
+      isNonRetryable: (error) =>
+        error instanceof StoreReportCollectorError && !error.retryable,
+      failureEventType: "store_report.collection_failed",
+      failureLogMessage: "Store report collection failed",
+      failureLogFields: { provider: input.provider },
+      buildIngestion: ({ previous, attemptedAt, window, report }) =>
+        measurementIngestion(
+          previous,
+          run,
+          input,
+          connection,
+          storageStream,
+          attemptedAt,
+          window,
+          report,
+        ),
+      successResult: (stored, _report, window) => ({
+        provider: input.provider,
+        connectionId: connection.id,
         accountIdentity: connection.accountIdentity,
         reportKind: input.reportKind,
-        startDate: window.startDate,
-        endDate: window.endDate,
-        rowLimit: input.rowLimit,
-        segmentLimit: input.segmentLimit,
-        compressedByteLimit: input.compressedByteLimit,
-        decompressedByteLimit: input.decompressedByteLimit,
-      };
-      report = await collector.collect(providerRequest);
-      if (
-        report.provider !== input.provider ||
-        report.accountIdentity !== connection.accountIdentity ||
-        canonicalSha256(report.request) !== canonicalSha256(providerRequest)
-      )
-        throw new StoreReportCollectorError(
-          "Store report result does not match the authorized request",
-          input.provider,
-          "account_mismatch",
-          false,
-        );
-    } catch (error) {
-      const failure = failedCursor(
-        previous,
-        run,
-        input,
-        connection,
-        storageStream,
-        attemptedAt,
-        error,
-      );
-      await dependencies.measurements.recordCollectionFailure(failure);
-      dependencies.logger?.warn(
-        {
-          eventType: "store_report.collection_failed",
-          applicationId: run.applicationId,
-          connectionId: connection.id,
-          provider: input.provider,
-          stream: storageStream,
-          errorCode: failure.errorCode,
-        },
-        "Store report collection failed",
-      );
-      if (error instanceof StoreReportCollectorError && !error.retryable)
-        throw new NonRetryableAgentError(error.message, { cause: error });
-      throw error;
-    }
-    const stored = await dependencies.measurements.ingest(
-      measurementIngestion(
-        previous,
-        run,
-        input,
-        connection,
-        storageStream,
-        attemptedAt,
-        window,
-        report,
-      ),
-    );
-    await progress({
-      stage: "measurement_recorded",
-      provider: input.provider,
-      connectionId: connection.id,
-      stream: storageStream,
-      artifactId: stored.artifact.id,
-      observationCount: stored.observations.length,
-      cursorVersion: stored.cursor.version,
-      noData: stored.observations.length === 0,
+        stream: storageStream,
+        artifactId: stored.artifact.id,
+        observationCount: stored.observations.length,
+        cursorVersion: stored.cursor.version,
+        windowStart: window.startDate,
+        windowEnd: window.endDate,
+        noData: stored.observations.length === 0,
+        caveats: [input.privacyCaveat, input.coverageCaveat],
+      }),
     });
-    return {
-      provider: input.provider,
-      connectionId: connection.id,
-      accountIdentity: connection.accountIdentity,
-      reportKind: input.reportKind,
-      stream: storageStream,
-      artifactId: stored.artifact.id,
-      observationCount: stored.observations.length,
-      cursorVersion: stored.cursor.version,
-      windowStart: window.startDate,
-      windowEnd: window.endDate,
-      noData: stored.observations.length === 0,
-      caveats: [input.privacyCaveat, input.coverageCaveat],
-    };
   };
 }
 
@@ -642,26 +612,20 @@ function failedCursor(
   };
   const kind =
     error instanceof StoreReportCollectorError ? error.kind : "unavailable";
-  return createCursor(
+  return buildFailedCollectionCursor({
     previous,
     run,
-    input,
-    storageStream,
+    provider: input.provider,
+    stream: storageStream,
+    createdBy: { kind: "service", id: "store-report-collector" },
+    cursor: cursorValue,
     attemptedAt,
-    cursorValue,
-    {
-      watermarkAt: previous?.watermarkAt ?? null,
-      lastSuccessAt: previous?.lastSuccessAt ?? null,
-      freshUntil: previous?.freshUntil ?? null,
-      status: "failed",
-      errorCode: `store_report.${kind}`,
-      errorMessage:
-        error instanceof Error
-          ? error.message.slice(0, 2_000)
-          : "Store report collection failed",
-      provenance: previous?.provenance ?? [],
-    },
-  );
+    errorCode: `store_report.${kind}`,
+    errorMessage:
+      error instanceof Error
+        ? error.message.slice(0, 2_000)
+        : "Store report collection failed",
+  });
 }
 
 function createCursor(
