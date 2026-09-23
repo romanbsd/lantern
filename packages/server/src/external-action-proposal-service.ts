@@ -94,6 +94,10 @@ import type {
   PayloadPublicationService,
 } from "@lantern/publishing";
 import type { ExternalActionCommandStore } from "./operator-command-types.js";
+import {
+  findExternalActionReplay,
+  proposeAndAuditExternalAction,
+} from "./external-action-proposal.js";
 
 function missingApplication(applicationId: string): ApplicationNotFoundError {
   return new ApplicationNotFoundError(`Application ${applicationId} not found`);
@@ -365,23 +369,24 @@ export class ExternalActionProposalService {
       approvalId: randomUUID(),
       providerReference: null,
     });
-    const stored = await this.externalActions.propose(action);
-    await this.audit({
-      eventType: "aso_connect.publication_proposed",
-      message: "ASO Connect metadata publication proposed",
+    return proposeAndAuditExternalAction({
+      externalActions: this.externalActions,
+      audit: this.audit,
+      action,
+      auditEventType: "aso_connect.publication_proposed",
+      auditMessage: "ASO Connect metadata publication proposed",
       companyId: connection.companyId,
       applicationId,
-      actor: { kind: "human", id: actorId },
-      metadata: {
+      actorId,
+      auditMetadata: (stored) => ({
         actionId: stored.id,
         approvalId: stored.approvalId,
         connectionId: connection.id,
         proposalId: proposal.id,
         proposalContentSha256: proposal.targetContentSha256,
         requestSha256: stored.requestSha256,
-      },
+      }),
     });
-    return stored;
   }
 
   async proposeSocialPublication(
@@ -440,13 +445,14 @@ export class ExternalActionProposalService {
       );
     };
 
-    const existingByIdempotencyKey =
-      await this.externalActions.findByIdempotencyKey(
-        applicationId,
-        mastodonPublicationCapability,
-        idempotencyKey,
-      );
-    if (existingByIdempotencyKey && isSameRequest(existingByIdempotencyKey)) {
+    const existingByIdempotencyKey = await findExternalActionReplay({
+      externalActions: this.externalActions,
+      applicationId,
+      capability: mastodonPublicationCapability,
+      idempotencyKey,
+      isSameRequest,
+    });
+    if (existingByIdempotencyKey) {
       return existingByIdempotencyKey;
     }
 
@@ -598,12 +604,14 @@ export class ExternalActionProposalService {
           // loser returns the winner's already-created action instead of a
           // spurious rate-limit rejection caused by seeing it as a
           // frequency-policy reservation.
-          const raceExisting = await this.externalActions.findByIdempotencyKey(
+          const raceExisting = await findExternalActionReplay({
+            externalActions: this.externalActions,
             applicationId,
-            mastodonPublicationCapability,
+            capability: mastodonPublicationCapability,
             idempotencyKey,
-          );
-          if (raceExisting && isSameRequest(raceExisting)) {
+            isSameRequest,
+          });
+          if (raceExisting) {
             return raceExisting;
           }
           proposalState.isNew = true;
@@ -657,10 +665,19 @@ export class ExternalActionProposalService {
               providerReference: null,
             },
           );
-          return this.externalActions.propose(
+          return proposeAndAuditExternalAction({
+            externalActions: this.externalActions,
+            audit: this.audit,
             action,
-            input.scheduledAt ?? null,
-          );
+            notBefore: input.scheduledAt ?? null,
+            writeAudit: false,
+            auditEventType: "social_publisher.publication_proposed",
+            auditMessage: "Official Mastodon publication proposed",
+            companyId: connection.companyId,
+            applicationId,
+            actorId,
+            auditMetadata: () => ({}),
+          });
         },
       );
     if (proposalState.isNew) {
@@ -828,23 +845,24 @@ export class ExternalActionProposalService {
       approvalId: randomUUID(),
       providerReference: null,
     });
-    const stored = await this.externalActions.propose(action);
-    await this.audit({
-      eventType: "google_play.publication_proposed",
-      message: "Google Play metadata publication proposed",
+    return proposeAndAuditExternalAction({
+      externalActions: this.externalActions,
+      audit: this.audit,
+      action,
+      auditEventType: "google_play.publication_proposed",
+      auditMessage: "Google Play metadata publication proposed",
       companyId: connection.companyId,
       applicationId,
-      actor: { kind: "human", id: actorId },
-      metadata: {
+      actorId,
+      auditMetadata: (stored) => ({
         actionId: stored.id,
         approvalId: stored.approvalId,
         connectionId: connection.id,
         proposalId: proposal.id,
         proposalContentSha256: proposal.targetContentSha256,
         requestSha256: stored.requestSha256,
-      },
+      }),
     });
-    return stored;
   }
 
   async proposeGooglePlayReleaseSubmission(
