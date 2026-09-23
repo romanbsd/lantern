@@ -387,5 +387,14 @@ export const AutonomyEvaluationSchema = z
     policySha256: Sha256Schema.nullable(),
     constraints: z.record(z.string(), z.json()),
   })
-  .strict();
+  .strict()
+  // Authorization is exactly within_policy alone, so a stored evaluation
+  // cannot claim authorization next to a failing reason.
+  .refine(
+    ({ disposition, reasons }) =>
+      (disposition === "authorize_without_approval") ===
+        (reasons.length === 1 && reasons[0] === "within_policy") &&
+      (reasons.length === 1 || !reasons.includes("within_policy")),
+    { message: "disposition does not match reasons" },
+  );
 export type AutonomyEvaluation = z.infer<typeof AutonomyEvaluationSchema>;

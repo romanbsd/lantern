@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  AutonomyEvaluationSchema,
   CapabilityAutonomyPolicyBodySchema,
   CapabilityNameSchema,
   isIanaTimeZone,
@@ -102,5 +103,23 @@ describe("capability autonomy policy contract", () => {
     expect(accepts(windows("UTC", { ...ok, daysOfWeek: [2, 2] }))).toBe(false);
     expect(accepts(windows("UTC", { ...ok, daysOfWeek: [8] }))).toBe(false);
     expect(accepts(windows("UTC", { ...ok, start: "24:00" }))).toBe(false);
+  });
+
+  it("authorizes an evaluation only for within_policy alone", () => {
+    const valid = (disposition: string, reasons: string[]) =>
+      AutonomyEvaluationSchema.safeParse({
+        disposition,
+        reasons,
+        policyRevisionId: null,
+        policySha256: null,
+        constraints: {},
+      }).success;
+    expect(valid("authorize_without_approval", ["within_policy"])).toBe(true);
+    expect(valid("deny", ["policy_missing"])).toBe(true);
+    expect(valid("authorize_without_approval", ["policy_missing"])).toBe(false);
+    expect(valid("deny", ["within_policy"])).toBe(false);
+    expect(
+      valid("require_approval", ["within_policy", "risk_class_exceeds_policy"]),
+    ).toBe(false);
   });
 });

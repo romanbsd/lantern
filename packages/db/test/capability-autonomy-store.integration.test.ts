@@ -192,13 +192,29 @@ if (!databaseUrl) {
       });
       const replay = await draft(body, { requestId });
       expect(replay).toEqual({ result: first.result, replayed: true });
-      // A stored result that no longer satisfies the contract is refused,
-      // not republished.
-      await sql`
+      // The ledger refuses rewrites; with the guard bypassed, a stored result
+      // that no longer satisfies the contract is refused, not republished.
+      const tamper = sql`
         UPDATE capability_autonomy_commands
         SET result = jsonb_set(result, '{revision,policy,capability}', '"social.*"')
         WHERE application_id = ${applicationId} AND request_id = ${requestId}
       `;
+      await expect(tamper).rejects.toThrow(/append-only/);
+      await sql.begin(async (transaction) => {
+        await transaction`
+          ALTER TABLE capability_autonomy_commands
+          DISABLE TRIGGER capability_autonomy_commands_append_only
+        `;
+        await transaction`
+          UPDATE capability_autonomy_commands
+          SET result = jsonb_set(result, '{revision,policy,capability}', '"social.*"')
+          WHERE application_id = ${applicationId} AND request_id = ${requestId}
+        `;
+        await transaction`
+          ALTER TABLE capability_autonomy_commands
+          ENABLE TRIGGER capability_autonomy_commands_append_only
+        `;
+      });
       await expect(draft(body, { requestId })).rejects.toThrow();
 
       await expect(
@@ -651,6 +667,15 @@ if (!databaseUrl) {
         DELETE FROM capability_autonomy_kill_controls
         WHERE application_id = ${doomed}
       `).rejects.toThrow(/cannot be deleted/);
+      await expect(sql`
+        UPDATE capability_autonomy_kill_controls
+        SET killed = false, actor_kind = 'agent', actor_id = 'sneak'
+        WHERE application_id = ${doomed}
+      `).rejects.toThrow(/only a human/);
+      await expect(sql`
+        DELETE FROM capability_autonomy_commands
+        WHERE application_id = ${doomed}
+      `).rejects.toThrow(/append-only/);
       await expect(sql`
         UPDATE capability_autonomy_policy_revisions
         SET activated_at = ${now}, activated_by = 'x', activated_by_kind = 'human',

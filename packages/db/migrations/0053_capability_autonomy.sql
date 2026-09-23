@@ -209,3 +209,39 @@ CREATE TRIGGER capability_autonomy_kill_controls_no_delete
   FOR EACH ROW EXECUTE FUNCTION capability_autonomy_no_delete(
     'capability kill controls cannot be deleted; re-enable through the service'
   );
+
+-- Mirrors the store rule so no writer can lift a kill without a human.
+CREATE OR REPLACE FUNCTION capability_autonomy_kill_reenable_human() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.killed AND NOT NEW.killed AND NEW.actor_kind <> 'human' THEN
+    RAISE EXCEPTION 'only a human may re-enable a killed capability'
+      USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER capability_autonomy_kill_reenable_human
+  BEFORE UPDATE ON capability_autonomy_kill_controls
+  FOR EACH ROW EXECUTE FUNCTION capability_autonomy_kill_reenable_human();
+
+-- The command ledger is append-only: rewriting a digest or result would let
+-- a retry replay something the original request never produced.
+CREATE OR REPLACE FUNCTION capability_autonomy_commands_append_only() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'capability autonomy commands are append-only'
+    USING ERRCODE = 'integrity_constraint_violation';
+END;
+$$;
+
+CREATE TRIGGER capability_autonomy_commands_append_only
+  BEFORE UPDATE ON capability_autonomy_commands
+  FOR EACH ROW EXECUTE FUNCTION capability_autonomy_commands_append_only();
+
+CREATE TRIGGER capability_autonomy_commands_no_delete
+  BEFORE DELETE ON capability_autonomy_commands
+  FOR EACH ROW EXECUTE FUNCTION capability_autonomy_no_delete(
+    'capability autonomy commands are append-only'
+  );

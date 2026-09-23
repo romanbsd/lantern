@@ -56,13 +56,17 @@ evaluated constraints. It never reserves money or creates approvals.
   irreversible action, excess or unpermitted spend, spend left undeclared at
   an execution level, audience class or
   size, time window, insufficient or stale evidence.
-- Authorize: no reasons, reported as `within_policy`.
+- Authorize: no reasons, reported as `within_policy`. The evaluation schema
+  refuses authorization with any other reason, and `within_policy` with any
+  other disposition.
 
 ## Lifecycle and persistence
 
 - Revisions are immutable (update and delete triggers; only the
   application's own cascade deletion removes them; kill rows are guarded the
-  same way, since deleting one would silently re-enable a capability). Only
+  same way, since deleting one would silently re-enable a capability; a
+  trigger also refuses a non-human re-enable, and the command ledger is
+  append-only). Only
   `draft → active → retired` and `draft → retired` are allowed, and a partial
   unique index keeps at most one active revision per tuple. Supersession is
   written only by the draft → active transition. A table check mirrors the
