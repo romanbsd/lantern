@@ -82,6 +82,7 @@ export type ActivationResult = {
 export type CapabilityAutonomyEvaluationContext = {
   externalActionsEnabled: boolean;
   capabilityKilled: boolean;
+  killControl: CapabilityKillControl | null;
   activeRevisions: readonly CapabilityAutonomyPolicyRevision[];
 };
 
@@ -301,18 +302,20 @@ export class PostgresCapabilityAutonomyStore {
     return this.sql.begin(
       "isolation level repeatable read read only",
       async (transaction) => {
+        // application_controls is keyed by application, so this is one row.
         const [controls] = await transaction<
-          { external_actions_enabled: boolean; killed: boolean | null }[]
+          { external_actions_enabled: boolean }[]
         >`
-          SELECT coalesce(c.external_actions_enabled, false) AS external_actions_enabled,
-            k.killed
+          SELECT coalesce(c.external_actions_enabled, false) AS external_actions_enabled
           FROM applications a
           LEFT JOIN application_controls c ON c.application_id = a.id
-          LEFT JOIN capability_autonomy_kill_controls k
-            ON k.application_id = a.id AND k.capability = ${capability}
           WHERE a.id = ${applicationId}
         `;
         if (!controls) return null;
+        const [kill] = await transaction<KillRow[]>`
+          SELECT * FROM capability_autonomy_kill_controls
+          WHERE application_id = ${applicationId} AND capability = ${capability}
+        `;
         const rows = await transaction<RevisionRow[]>`
           SELECT r.* FROM capability_autonomy_policy_revisions r
           WHERE r.application_id = ${applicationId}
@@ -322,7 +325,8 @@ export class PostgresCapabilityAutonomyStore {
         `;
         return {
           externalActionsEnabled: controls.external_actions_enabled,
-          capabilityKilled: controls.killed ?? false,
+          capabilityKilled: kill?.killed ?? false,
+          killControl: kill ? mapKill(kill) : null,
           activeRevisions: rows.map(mapRevision),
         };
       },

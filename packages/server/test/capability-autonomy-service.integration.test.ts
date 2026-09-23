@@ -274,12 +274,18 @@ if (!databaseUrl) {
         "social.publish",
         "mastodon_post",
       );
-      await service.retire(
-        applicationId,
-        activeRevision!.id,
-        { requestId: randomUUID(), reason: "incident" },
-        agent,
-      );
+      expect(
+        await service.retire(
+          applicationId,
+          activeRevision!.id,
+          { requestId: randomUUID(), reason: "incident" },
+          agent,
+        ),
+      ).toMatchObject({
+        revision: { status: "retired" },
+        previousStatus: "active",
+        replayed: false,
+      });
       expect(
         (await service.preview(applicationId, proposal())).reasons,
       ).toEqual(["policy_missing"]);

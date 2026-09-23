@@ -1,5 +1,7 @@
 import {
+  AutonomyEvaluationSchema,
   AutonomyLevels,
+  autonomyLevelExecutes,
   AutonomyReasonCodes,
   type ApplicationControls,
   type AutonomyEvaluation,
@@ -64,8 +66,7 @@ const MINIMUM_LEVEL: Record<CapabilityAutonomyImpactClass, AutonomyLevel> = {
 };
 
 const levelRank = (level: AutonomyLevel) => AutonomyLevels.indexOf(level);
-const executes = (level: AutonomyLevel) =>
-  levelRank(level) >= levelRank("low_risk_execute");
+const executes = autonomyLevelExecutes;
 
 /**
  * Pure, deterministic autonomy decision. It never reserves or settles funds
@@ -233,13 +234,13 @@ function finish(
   if (dispositions.includes("deny")) disposition = "deny";
   else if (dispositions.includes("require_approval"))
     disposition = "require_approval";
-  return {
+  return AutonomyEvaluationSchema.parse({
     disposition,
     reasons: ordered,
     policyRevisionId: revision?.id ?? null,
     policySha256: revision?.policySha256 ?? null,
     constraints,
-  };
+  });
 }
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];

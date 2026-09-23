@@ -34,7 +34,6 @@ export type CapabilityAutonomyStore = Pick<
   | "evaluationContext"
   | "getRevision"
   | "listRevisions"
-  | "killControl"
   | "applicationExists"
 >;
 
@@ -179,7 +178,7 @@ export class CapabilityAutonomyService {
         replayed: stored.replayed,
       },
     );
-    return { revision, replayed: stored.replayed };
+    return { ...stored.result, replayed: stored.replayed };
   }
 
   async setKill(
@@ -267,7 +266,7 @@ export class CapabilityAutonomyService {
       throw new CapabilityAutonomyNotFoundError("Application was not found");
     return {
       activeRevision: context.activeRevisions[0] ?? null,
-      killControl: await this.store.killControl(applicationId, capability),
+      killControl: context.killControl,
     };
   }
 

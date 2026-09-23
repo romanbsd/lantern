@@ -17,6 +17,10 @@ export const AutonomyLevels = [
 export const AutonomyLevelSchema = z.enum(AutonomyLevels);
 export type AutonomyLevel = z.infer<typeof AutonomyLevelSchema>;
 
+/** Levels that may act without a human: every level from low_risk_execute up. */
+export const autonomyLevelExecutes = (level: AutonomyLevel) =>
+  AutonomyLevels.indexOf(level) >= AutonomyLevels.indexOf("low_risk_execute");
+
 export const CapabilityAutonomyImpactClassSchema = z.enum([
   "read_only",
   "draft",
@@ -152,12 +156,9 @@ export const CapabilityAutonomyPolicyBodySchema = z
         path: ["expiresAt"],
         message: "expiresAt must follow effectiveFrom",
       });
-    const executes =
-      body.autonomyLevel === "low_risk_execute" ||
-      body.autonomyLevel === "bounded_spend";
     // Execution levels never authorize irreversible effects; make the policy
     // say so rather than rely on a hidden evaluator default.
-    if (executes && !body.reversibleOnly)
+    if (autonomyLevelExecutes(body.autonomyLevel) && !body.reversibleOnly)
       context.addIssue({
         code: "custom",
         path: ["reversibleOnly"],

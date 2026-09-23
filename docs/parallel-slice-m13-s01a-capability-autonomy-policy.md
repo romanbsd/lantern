@@ -63,7 +63,10 @@ evaluated constraints. It never reserves money or creates approvals.
 - Revisions are immutable (update and delete triggers; only the
   application's own cascade deletion removes them). Only
   `draft → active → retired` and `draft → retired` are allowed, and a partial
-  unique index keeps at most one active revision per tuple. Composite foreign keys scope
+  unique index keeps at most one active revision per tuple. Supersession is
+  written only by the draft → active transition. A table check mirrors the
+  contract's level rules (execution levels reversible-only; spend only and
+  always at `bounded_spend`). Composite foreign keys scope
   supersession and command rows to the application; self-supersession and
   inverted effective ranges are rejected by constraints.
 - Every command (`create_draft`, `activate`, `retire`, `set_kill`) runs in one
@@ -80,6 +83,8 @@ evaluated constraints. It never reserves money or creates approvals.
   their reason, since the kill row is updated in place.
 - A missing `application_controls` row evaluates as external actions
   disabled (deny), not as a missing application.
+- Controls, kill row and active revisions are read in one repeatable-read
+  snapshot; `current` returns that same kill row.
 - Authority comparison is conservative: a policy whose time windows equal the
   union of several adjacent current windows still counts as an increase and
   needs a human, and so does a different timezone.
