@@ -67,8 +67,10 @@ export async function proposeAndAuditExternalAction(options: {
   const stored = await proposeExternalAction({
     externalActions: options.externalActions,
     action: options.action,
-    notBefore: options.notBefore,
-    guard: options.guard,
+    ...(options.notBefore !== undefined
+      ? { notBefore: options.notBefore }
+      : {}),
+    ...(options.guard !== undefined ? { guard: options.guard } : {}),
   });
   await options.audit({
     eventType: options.auditEventType,

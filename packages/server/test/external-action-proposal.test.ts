@@ -159,4 +159,34 @@ describe("proposeAndAuditExternalAction", () => {
       },
     });
   });
+
+  it("forwards notBefore and guard when they are present", async () => {
+    const proposed = action();
+    const guard = vi.fn(async () => undefined);
+    const externalActions = {
+      propose: vi.fn(async () => proposed),
+    };
+    const audit = vi.fn(async () => undefined);
+
+    await proposeAndAuditExternalAction({
+      externalActions,
+      audit,
+      action: proposed,
+      notBefore: "2026-09-24T00:00:00.000Z",
+      guard,
+      auditEventType: "social_publisher.publication_proposed",
+      auditMessage: "Official Mastodon publication proposed",
+      companyId: proposed.companyId,
+      applicationId: proposed.applicationId,
+      actorId: "operator-1",
+      auditMetadata: () => ({}),
+    });
+
+    expect(externalActions.propose).toHaveBeenCalledWith(
+      proposed,
+      "2026-09-24T00:00:00.000Z",
+      guard,
+    );
+    expect(audit).toHaveBeenCalledOnce();
+  });
 });
