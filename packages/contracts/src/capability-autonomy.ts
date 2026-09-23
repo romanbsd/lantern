@@ -251,6 +251,27 @@ export const CapabilityKillControlSchema = z
   .strict();
 export type CapabilityKillControl = z.infer<typeof CapabilityKillControlSchema>;
 
+// Command results, stored for idempotent replay and re-validated on read.
+export const PolicyDraftResultSchema = z
+  .object({ revision: CapabilityAutonomyPolicyRevisionSchema })
+  .strict();
+export const PolicyActivationResultSchema = z
+  .object({
+    revision: CapabilityAutonomyPolicyRevisionSchema,
+    supersededRevisionId: z.uuid().nullable(),
+    authorityIncreases: z.array(z.string()),
+  })
+  .strict();
+export const PolicyRetirementResultSchema = z
+  .object({
+    revision: CapabilityAutonomyPolicyRevisionSchema,
+    previousStatus: PolicyRevisionStatusSchema,
+  })
+  .strict();
+export const CapabilityKillResultSchema = z
+  .object({ control: CapabilityKillControlSchema })
+  .strict();
+
 export const CreatePolicyDraftInputSchema = z
   .object({
     requestId: z.uuid(),

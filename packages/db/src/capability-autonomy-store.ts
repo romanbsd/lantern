@@ -1,6 +1,10 @@
 import {
   CapabilityAutonomyPolicyRevisionSchema,
   CapabilityKillControlSchema,
+  CapabilityKillResultSchema,
+  PolicyActivationResultSchema,
+  PolicyDraftResultSchema,
+  PolicyRetirementResultSchema,
   type CapabilityAutonomyActor,
   type CapabilityAutonomyPolicyBody,
   type CapabilityAutonomyPolicyRevision,
@@ -167,17 +171,26 @@ export class PostgresCapabilityAutonomyStore {
   constructor(private readonly sql: Sql) {}
 
   createDraft(input: CreatePolicyDraftCommand) {
-    return this.command(input, "create_draft", async (transaction) => {
-      const { capability, actionType } = input.policy;
-      await lockTuple(transaction, input.applicationId, capability, actionType);
-      const [next] = await transaction<{ version: number }[]>`
+    return this.command(
+      input,
+      "create_draft",
+      PolicyDraftResultSchema,
+      async (transaction) => {
+        const { capability, actionType } = input.policy;
+        await lockTuple(
+          transaction,
+          input.applicationId,
+          capability,
+          actionType,
+        );
+        const [next] = await transaction<{ version: number }[]>`
         SELECT COALESCE(max(version), 0) + 1 AS version
         FROM capability_autonomy_policy_revisions
         WHERE application_id = ${input.applicationId}
           AND capability = ${capability} AND action_type = ${actionType}
       `;
-      if (!next) throw new Error("Revision version query returned no row");
-      await transaction`
+        if (!next) throw new Error("Revision version query returned no row");
+        await transaction`
         INSERT INTO capability_autonomy_policy_revisions (
           application_id, id, capability, action_type, version, status,
           autonomy_level, max_risk_class, reversible_only,
@@ -195,14 +208,16 @@ export class PostgresCapabilityAutonomyStore {
           ${input.actor.id}, ${input.reason}, ${input.now}
         )
       `;
-      return { revision: await revisionFor(transaction, input) };
-    });
+        return { revision: await revisionFor(transaction, input) };
+      },
+    );
   }
 
   activate(input: ActivatePolicyRevisionCommand) {
     return this.command(
       input,
       "activate",
+      PolicyActivationResultSchema,
       async (transaction): Promise<ActivationResult> => {
         const target = await lockedRevision(transaction, input);
         const current = await activeRevision(
@@ -249,27 +264,38 @@ export class PostgresCapabilityAutonomyStore {
 
   /** Retirement only removes authority, so any actor may do it at once. */
   retire(input: RetirePolicyRevisionCommand) {
-    return this.command(input, "retire", async (transaction) => {
-      const target = await lockedRevision(transaction, input);
-      if (target.status === "retired")
-        throw new CapabilityAutonomyTransitionError("revision_already_retired");
-      await retireRow(transaction, input, target.id);
-      return {
-        revision: await revisionFor(transaction, {
-          applicationId: input.applicationId,
-          id: input.revisionId,
-        }),
-        previousStatus: target.status,
-      };
-    });
+    return this.command(
+      input,
+      "retire",
+      PolicyRetirementResultSchema,
+      async (transaction) => {
+        const target = await lockedRevision(transaction, input);
+        if (target.status === "retired")
+          throw new CapabilityAutonomyTransitionError(
+            "revision_already_retired",
+          );
+        await retireRow(transaction, input, target.id);
+        return {
+          revision: await revisionFor(transaction, {
+            applicationId: input.applicationId,
+            id: input.revisionId,
+          }),
+          previousStatus: target.status,
+        };
+      },
+    );
   }
 
   /** Killing is immediate for any actor; re-enabling needs a human. */
   setKill(input: SetCapabilityKillCommand) {
-    return this.command(input, "set_kill", async (transaction) => {
-      if (!input.killed && input.actor.kind !== "human")
-        throw new CapabilityAutonomyAuthorityError(["capability_enabled"]);
-      const [row] = await transaction<KillRow[]>`
+    return this.command(
+      input,
+      "set_kill",
+      CapabilityKillResultSchema,
+      async (transaction) => {
+        if (!input.killed && input.actor.kind !== "human")
+          throw new CapabilityAutonomyAuthorityError(["capability_enabled"]);
+        const [row] = await transaction<KillRow[]>`
         INSERT INTO capability_autonomy_kill_controls (
           application_id, capability, killed, reason, actor_kind, actor_id,
           request_id, created_at, updated_at
@@ -287,9 +313,10 @@ export class PostgresCapabilityAutonomyStore {
           updated_at = EXCLUDED.updated_at
         RETURNING *
       `;
-      if (!row) throw new Error("Kill control upsert returned no row");
-      return { control: mapKill(row) };
-    });
+        if (!row) throw new Error("Kill control upsert returned no row");
+        return { control: mapKill(row) };
+      },
+    );
   }
 
   /** Null when the application does not exist. */
@@ -380,6 +407,9 @@ export class PostgresCapabilityAutonomyStore {
   private command<T>(
     input: CommandBase,
     command: CommandKind,
+    // Replays are contract-checked like fresh results, which map through
+    // the revision and kill schemas.
+    resultSchema: { parse(value: unknown): T },
     work: (transaction: TransactionSql) => Promise<T>,
   ): Promise<{ result: T; replayed: boolean }> {
     return this.sql.begin(async (transaction) => {
@@ -389,7 +419,7 @@ export class PostgresCapabilityAutonomyStore {
         )
       `;
       const [prior] = await transaction<
-        { request_sha256: string; command: string; result: T }[]
+        { request_sha256: string; command: string; result: unknown }[]
       >`
         SELECT request_sha256, command, result FROM capability_autonomy_commands
         WHERE application_id = ${input.applicationId}
@@ -403,7 +433,7 @@ export class PostgresCapabilityAutonomyStore {
           throw new CapabilityAutonomyRequestConflictError(
             "Request id is already attached to different content",
           );
-        return { result: prior.result, replayed: true };
+        return { result: resultSchema.parse(prior.result), replayed: true };
       }
       const [application] = await transaction`
         SELECT 1 FROM applications WHERE id = ${input.applicationId}

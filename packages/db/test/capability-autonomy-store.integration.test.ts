@@ -192,6 +192,14 @@ if (!databaseUrl) {
       });
       const replay = await draft(body, { requestId });
       expect(replay).toEqual({ result: first.result, replayed: true });
+      // A stored result that no longer satisfies the contract is refused,
+      // not republished.
+      await sql`
+        UPDATE capability_autonomy_commands
+        SET result = jsonb_set(result, '{revision,policy,capability}', '"social.*"')
+        WHERE application_id = ${applicationId} AND request_id = ${requestId}
+      `;
+      await expect(draft(body, { requestId })).rejects.toThrow();
 
       await expect(
         draft(policy({ actionType: "replay_post", maxRiskClass: 0 }), {
@@ -637,6 +645,21 @@ if (!databaseUrl) {
           activated_by = 'someone-else'
         WHERE application_id = ${doomed} AND id = ${firstId}
       `).rejects.toThrow(/immutable/);
+
+      // A supersession chain must still cascade in any row order.
+      const third = await draft(policy({ actionType: "doomed" }), {
+        application: doomed,
+      });
+      await store.activate({
+        applicationId: doomed,
+        revisionId: third.result.revision.id,
+        expectedActiveRevisionId: firstId,
+        requestId: randomUUID(),
+        requestSha256: canonicalSha256({ doomed: 3 }),
+        actor: human,
+        reason: "operator review",
+        now,
+      });
 
       await sql`DELETE FROM applications WHERE id = ${doomed}`;
       const [remaining] = await sql<{ count: string }[]>`
