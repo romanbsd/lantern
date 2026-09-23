@@ -31,11 +31,15 @@ import {
   type DatabaseClient,
   type IntegrationConnectionStore,
   type MeasurementIngestion,
-  type MeasurementIngestionResult,
 } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
 import { deterministicUuid } from "./deterministic-id.js";
 import { NonRetryableAgentError } from "./execution-error.js";
+import {
+  buildFailedCollectionCursor,
+  runMetricCollectionPipeline,
+  type MeasurementCollectionStore,
+} from "./measurement-collection-pipeline.js";
 import type {
   AgentCapabilityHandler,
   AgentWorkerRuntime,
@@ -47,15 +51,7 @@ export type Ga4ReportCollector = {
   collect(request: Ga4ReportRequest): Promise<Ga4Report>;
 };
 
-export type Ga4MeasurementStore = {
-  getCursor(
-    applicationId: string,
-    provider: string,
-    stream: string,
-  ): Promise<CollectionCursor | null>;
-  ingest(input: MeasurementIngestion): Promise<MeasurementIngestionResult>;
-  recordCollectionFailure(cursor: CollectionCursor): Promise<CollectionCursor>;
-};
+export type Ga4MeasurementStore = MeasurementCollectionStore;
 
 export type Ga4CollectorFactory = (
   connection: IntegrationConnection,
@@ -77,93 +73,67 @@ export function createGa4CollectionHandler(dependencies: {
     );
     assertUsableConnection(connection, run.applicationId);
     const storageStream = `${input.stream}.${connection.id}`;
-    const previous = await dependencies.measurements.getCursor(
-      run.applicationId,
-      ga4Provider,
-      storageStream,
-    );
-    const attemptedAt = now();
-    const window = collectionWindow(attemptedAt, previous, input);
-    await progress({
-      stage: "provider_collection_started",
-      provider: ga4Provider,
-      connectionId: connection.id,
-      stream: storageStream,
-      startDate: window.startDate,
-      endDate: window.endDate,
-    });
-    let report: Ga4Report;
-    try {
-      report = await dependencies.collectorFor(connection).collect({
-        property: connection.accountIdentity,
-        startDate: window.startDate,
-        endDate: window.endDate,
-        metrics: input.metrics,
-        dimensions: input.dimensions,
-        dataStreamIds: input.dataStreamIds,
-        conversionEvents: input.conversionEvents,
-        rowLimit: input.rowLimit,
-      });
-    } catch (error) {
-      const failure = failedCursor({
-        previous,
-        run,
-        input,
-        connection,
-        storageStream,
-        attemptedAt,
-        error,
-      });
-      await dependencies.measurements.recordCollectionFailure(failure);
-      dependencies.logger?.warn(
-        {
-          eventType: "ga4.collection_failed",
-          applicationId: run.applicationId,
-          connectionId: connection.id,
-          stream: storageStream,
-          errorCode: failure.errorCode,
-        },
-        "GA4 collection failed",
-      );
-      if (error instanceof Ga4CollectorError && !error.retryable) {
-        throw new NonRetryableAgentError(error.message, { cause: error });
-      }
-      throw error;
-    }
-    const ingestion = measurementIngestion({
-      previous,
+    return runMetricCollectionPipeline<Ga4Report>({
       run,
-      input,
-      connection,
+      progress,
+      measurements: dependencies.measurements,
+      ...(dependencies.logger ? { logger: dependencies.logger } : {}),
+      provider: ga4Provider,
       storageStream,
-      attemptedAt,
-      window,
-      report,
-    });
-    const stored = await dependencies.measurements.ingest(ingestion);
-    await progress({
-      stage: "measurement_recorded",
-      provider: ga4Provider,
       connectionId: connection.id,
-      stream: storageStream,
-      artifactId: stored.artifact.id,
-      observationCount: stored.observations.length,
-      cursorVersion: stored.cursor.version,
-      noData: stored.observations.length === 0,
+      now,
+      windowFor: (previous, attemptedAt) =>
+        collectionWindow(attemptedAt, previous, input),
+      collect: (window) =>
+        dependencies.collectorFor(connection).collect({
+          property: connection.accountIdentity,
+          startDate: window.startDate,
+          endDate: window.endDate,
+          metrics: input.metrics,
+          dimensions: input.dimensions,
+          dataStreamIds: input.dataStreamIds,
+          conversionEvents: input.conversionEvents,
+          rowLimit: input.rowLimit,
+        }),
+      buildFailedCursor: ({ previous, attemptedAt, error }) =>
+        failedCursor({
+          previous,
+          run,
+          input,
+          connection,
+          storageStream,
+          attemptedAt,
+          error,
+        }),
+      isNonRetryable: (error) =>
+        error instanceof Ga4CollectorError && !error.retryable,
+      failureEventType: "ga4.collection_failed",
+      failureLogMessage: "GA4 collection failed",
+      buildIngestion: ({ previous, attemptedAt, window, report }) =>
+        measurementIngestion({
+          previous,
+          run,
+          input,
+          connection,
+          storageStream,
+          attemptedAt,
+          window,
+          report,
+        }),
+      successResult: (stored, _report, window) => ({
+        provider: ga4Provider,
+        connectionId: connection.id,
+        property: connection.accountIdentity,
+        stream: storageStream,
+        artifactId: stored.artifact.id,
+        observationCount: stored.observations.length,
+        cursorVersion: stored.cursor.version,
+        windowStart: window.startDate,
+        windowEnd: window.endDate,
+        noData: stored.observations.length === 0,
+        caveats: [input.consentCaveat, input.coverageCaveat],
+      }),
     });
-    return {
-      provider: ga4Provider,
-      connectionId: connection.id,
-      property: connection.accountIdentity,
-      stream: storageStream,
-      artifactId: stored.artifact.id,
-      observationCount: stored.observations.length,
-      cursorVersion: stored.cursor.version,
-      windowStart: window.startDate,
-      windowEnd: window.endDate,
-      noData: stored.observations.length === 0,
-      caveats: [input.consentCaveat, input.coverageCaveat],
-    };
   };
 }
 
@@ -487,7 +457,6 @@ function failedCursor(arguments_: {
     attemptedAt,
     error,
   } = arguments_;
-  const timestamp = attemptedAt.toISOString();
   const cursorValue: JsonValue = previous?.cursor ?? {
     connectionId: connection.id,
     property: connection.accountIdentity,
@@ -503,35 +472,16 @@ function failedCursor(arguments_: {
     error instanceof Error
       ? error.message.slice(0, 2_000)
       : "GA4 collection failed";
-  return parseCompanyDefinition<CollectionCursor>("CollectionCursor", {
-    id:
-      previous?.id ??
-      deterministicUuid(
-        `${run.applicationId}:${ga4Provider}:${storageStream}:cursor`,
-      ),
-    type: "collection_cursor",
-    schemaVersion: "1.0.0",
-    companyId: run.companyId,
-    applicationId: run.applicationId,
-    createdAt: previous?.createdAt ?? timestamp,
-    createdBy: { kind: "service", id: "ga4-collector" },
-    traceId: run.traceId,
-    causationId: run.id,
-    correlationId: run.correlationId ?? run.id,
-    provenance: previous?.provenance ?? [],
+  return buildFailedCollectionCursor({
+    previous,
+    run,
     provider: ga4Provider,
     stream: storageStream,
+    createdBy: { kind: "service", id: "ga4-collector" },
     cursor: cursorValue,
-    cursorSha256: canonicalSha256(cursorValue),
-    watermarkAt: previous?.watermarkAt ?? null,
-    lastAttemptAt: timestamp,
-    lastSuccessAt: previous?.lastSuccessAt ?? null,
-    freshUntil: previous?.freshUntil ?? null,
-    status: "failed",
+    attemptedAt,
     errorCode: code,
     errorMessage: message,
-    updatedAt: timestamp,
-    version: (previous?.version ?? 0) + 1,
   });
 }
 

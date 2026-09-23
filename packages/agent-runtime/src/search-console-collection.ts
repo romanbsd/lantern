@@ -33,11 +33,15 @@ import {
   type DatabaseClient,
   type IntegrationConnectionStore,
   type MeasurementIngestion,
-  type MeasurementIngestionResult,
 } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
 import { deterministicUuid } from "./deterministic-id.js";
 import { NonRetryableAgentError } from "./execution-error.js";
+import {
+  buildFailedCollectionCursor,
+  runMetricCollectionPipeline,
+  type MeasurementCollectionStore,
+} from "./measurement-collection-pipeline.js";
 import type {
   AgentCapabilityHandler,
   AgentWorkerRuntime,
@@ -50,15 +54,7 @@ export type SearchConsoleReportCollector = {
   collect(request: SearchConsoleReportRequest): Promise<SearchConsoleReport>;
 };
 
-export type SearchConsoleMeasurementStore = {
-  getCursor(
-    applicationId: string,
-    provider: string,
-    stream: string,
-  ): Promise<CollectionCursor | null>;
-  ingest(input: MeasurementIngestion): Promise<MeasurementIngestionResult>;
-  recordCollectionFailure(cursor: CollectionCursor): Promise<CollectionCursor>;
-};
+export type SearchConsoleMeasurementStore = MeasurementCollectionStore;
 
 export function createSearchConsoleCollectionHandler(dependencies: {
   connections: Pick<IntegrationConnectionStore, "get">;
@@ -84,96 +80,71 @@ export function createSearchConsoleCollectionHandler(dependencies: {
       input.expectedSiteUrl,
     );
     const storageStream = `${input.stream}.${connection.id}`;
-    const previous = await dependencies.measurements.getCursor(
-      run.applicationId,
-      searchConsoleProvider,
+    return runMetricCollectionPipeline<SearchConsoleReport>({
+      run,
+      progress,
+      measurements: dependencies.measurements,
+      ...(dependencies.logger ? { logger: dependencies.logger } : {}),
+      provider: searchConsoleProvider,
       storageStream,
-    );
-    const attemptedAt = now();
-    const window = collectionWindow(attemptedAt, previous, input);
-    await progress({
-      stage: "provider_collection_started",
-      provider: searchConsoleProvider,
       connectionId: connection.id,
-      stream: storageStream,
-      startDate: window.startDate,
-      endDate: window.endDate,
-    });
-    let report: SearchConsoleReport;
-    try {
-      report = await dependencies.collectorFor(connection).collect({
-        siteUrl: connection.accountIdentity,
-        startDate: window.startDate,
-        endDate: window.endDate,
-        metrics: input.metrics,
-        dimensions: input.dimensions,
-        searchType: input.searchType,
-        aggregationType: input.aggregationType,
-        rowLimit: input.rowLimit,
-      });
-    } catch (error) {
-      const failure = failedCursor({
-        previous,
-        run,
-        input,
-        connection,
-        storageStream,
-        attemptedAt,
-        error,
-      });
-      await dependencies.measurements.recordCollectionFailure(failure);
-      dependencies.logger?.warn(
-        {
-          eventType: "search_console.collection_failed",
-          applicationId: run.applicationId,
-          connectionId: connection.id,
-          stream: storageStream,
-          errorCode: failure.errorCode,
-        },
-        "Search Console collection failed",
-      );
-      if (error instanceof SearchConsoleCollectorError && !error.retryable) {
-        throw new NonRetryableAgentError(error.message, { cause: error });
-      }
-      throw error;
-    }
-    const stored = await dependencies.measurements.ingest(
-      measurementIngestion({
-        previous,
-        run,
-        input,
-        connection,
-        storageStream,
-        attemptedAt,
-        window,
-        report,
+      now,
+      windowFor: (previous, attemptedAt) =>
+        collectionWindow(attemptedAt, previous, input),
+      collect: (window) =>
+        dependencies.collectorFor(connection).collect({
+          siteUrl: connection.accountIdentity,
+          startDate: window.startDate,
+          endDate: window.endDate,
+          metrics: input.metrics,
+          dimensions: input.dimensions,
+          searchType: input.searchType,
+          aggregationType: input.aggregationType,
+          rowLimit: input.rowLimit,
+        }),
+      buildFailedCursor: ({ previous, attemptedAt, error }) =>
+        failedCursor({
+          previous,
+          run,
+          input,
+          connection,
+          storageStream,
+          attemptedAt,
+          error,
+        }),
+      isNonRetryable: (error) =>
+        error instanceof SearchConsoleCollectorError && !error.retryable,
+      failureEventType: "search_console.collection_failed",
+      failureLogMessage: "Search Console collection failed",
+      buildIngestion: ({ previous, attemptedAt, window, report }) =>
+        measurementIngestion({
+          previous,
+          run,
+          input,
+          connection,
+          storageStream,
+          attemptedAt,
+          window,
+          report,
+        }),
+      successProgress: (_stored, report) => ({
+        rowLimitReached: report.rowLimitReached,
       }),
-    );
-    await progress({
-      stage: "measurement_recorded",
-      provider: searchConsoleProvider,
-      connectionId: connection.id,
-      stream: storageStream,
-      artifactId: stored.artifact.id,
-      observationCount: stored.observations.length,
-      cursorVersion: stored.cursor.version,
-      noData: stored.observations.length === 0,
-      rowLimitReached: report.rowLimitReached,
+      successResult: (stored, report, window) => ({
+        provider: searchConsoleProvider,
+        connectionId: connection.id,
+        siteUrl: connection.accountIdentity,
+        stream: storageStream,
+        artifactId: stored.artifact.id,
+        observationCount: stored.observations.length,
+        cursorVersion: stored.cursor.version,
+        windowStart: window.startDate,
+        windowEnd: window.endDate,
+        noData: stored.observations.length === 0,
+        rowLimitReached: report.rowLimitReached,
+        caveats: [input.privacyCaveat, input.coverageCaveat],
+      }),
     });
-    return {
-      provider: searchConsoleProvider,
-      connectionId: connection.id,
-      siteUrl: connection.accountIdentity,
-      stream: storageStream,
-      artifactId: stored.artifact.id,
-      observationCount: stored.observations.length,
-      cursorVersion: stored.cursor.version,
-      windowStart: window.startDate,
-      windowEnd: window.endDate,
-      noData: stored.observations.length === 0,
-      rowLimitReached: report.rowLimitReached,
-      caveats: [input.privacyCaveat, input.coverageCaveat],
-    };
   };
 }
 
@@ -519,7 +490,6 @@ function failedCursor(arguments_: {
     attemptedAt,
     error,
   } = arguments_;
-  const timestamp = attemptedAt.toISOString();
   const cursorValue: JsonValue = previous?.cursor ?? {
     connectionId: connection.id,
     property: connection.accountIdentity,
@@ -535,35 +505,16 @@ function failedCursor(arguments_: {
     error instanceof Error
       ? error.message.slice(0, 2_000)
       : "Search Console collection failed";
-  return parseCompanyDefinition<CollectionCursor>("CollectionCursor", {
-    id:
-      previous?.id ??
-      deterministicUuid(
-        `${run.applicationId}:${searchConsoleProvider}:${storageStream}:cursor`,
-      ),
-    type: "collection_cursor",
-    schemaVersion: "1.0.0",
-    companyId: run.companyId,
-    applicationId: run.applicationId,
-    createdAt: previous?.createdAt ?? timestamp,
-    createdBy: { kind: "service", id: "search-console-collector" },
-    traceId: run.traceId,
-    causationId: run.id,
-    correlationId: run.correlationId ?? run.id,
-    provenance: previous?.provenance ?? [],
+  return buildFailedCollectionCursor({
+    previous,
+    run,
     provider: searchConsoleProvider,
     stream: storageStream,
+    createdBy: { kind: "service", id: "search-console-collector" },
     cursor: cursorValue,
-    cursorSha256: canonicalSha256(cursorValue),
-    watermarkAt: previous?.watermarkAt ?? null,
-    lastAttemptAt: timestamp,
-    lastSuccessAt: previous?.lastSuccessAt ?? null,
-    freshUntil: previous?.freshUntil ?? null,
-    status: "failed",
+    attemptedAt,
     errorCode: code,
     errorMessage: message,
-    updatedAt: timestamp,
-    version: (previous?.version ?? 0) + 1,
   });
 }
 

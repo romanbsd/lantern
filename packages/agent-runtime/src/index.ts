@@ -30,6 +30,7 @@ export * from "./role-delegation.js";
 export * from "./memory-recall-authorization.js";
 export * from "./memory-tool-contract.js";
 export * from "./market-claim.js";
+export * from "./measurement-collection-pipeline.js";
 export * from "./learning-promotion-reevaluation.js";
 export * from "./model-routing.js";
 export * from "./schedule-dispatcher.js";
