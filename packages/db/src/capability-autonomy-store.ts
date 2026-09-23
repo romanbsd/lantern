@@ -384,14 +384,6 @@ export class PostgresCapabilityAutonomyStore {
     return rows.map(mapRevision);
   }
 
-  async killControl(applicationId: string, capability: string) {
-    const [row] = await this.sql<KillRow[]>`
-      SELECT * FROM capability_autonomy_kill_controls
-      WHERE application_id = ${applicationId} AND capability = ${capability}
-    `;
-    return row ? mapKill(row) : null;
-  }
-
   async applicationExists(applicationId: string) {
     const rows = await this.sql`
       SELECT 1 FROM applications WHERE id = ${applicationId}
@@ -407,8 +399,8 @@ export class PostgresCapabilityAutonomyStore {
   private command<T>(
     input: CommandBase,
     command: CommandKind,
-    // Replays are contract-checked like fresh results, which map through
-    // the revision and kill schemas.
+    // Fresh and replayed results pass the same contract check, so nothing
+    // is stored that a retry could not replay.
     resultSchema: { parse(value: unknown): T },
     work: (transaction: TransactionSql) => Promise<T>,
   ): Promise<{ result: T; replayed: boolean }> {
@@ -442,7 +434,7 @@ export class PostgresCapabilityAutonomyStore {
         throw new CapabilityAutonomyNotFoundError("Application was not found");
       // Revision/kill rows cite this command through deferred foreign keys,
       // so the command row can carry the finished result.
-      const result = await work(transaction);
+      const result = resultSchema.parse(await work(transaction));
       await transaction`
         INSERT INTO capability_autonomy_commands (
           application_id, request_id, request_sha256, command, actor_kind,

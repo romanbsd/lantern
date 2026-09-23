@@ -101,7 +101,8 @@ CREATE TABLE capability_autonomy_policy_revisions (
   -- Mirrors the contract so a writer bypassing the service cannot store an
   -- irreversible executing level or spend outside bounded_spend.
   CONSTRAINT capability_autonomy_revisions_level_authority CHECK (
-    (autonomy_level NOT IN ('low_risk_execute', 'bounded_spend') OR reversible_only)
+    -- Listing non-executing levels makes any new level reversible-only.
+    (autonomy_level IN ('observe', 'propose', 'draft') OR reversible_only)
     AND ((autonomy_level = 'bounded_spend') = (max_spend_per_action_micros > 0))
   ),
   CONSTRAINT capability_autonomy_revisions_document_identity CHECK (
