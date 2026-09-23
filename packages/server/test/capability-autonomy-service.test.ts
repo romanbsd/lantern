@@ -79,10 +79,12 @@ function harness(emergencyStop: () => Promise<boolean> = async () => false) {
       async (): Promise<{
         externalActionsEnabled: boolean;
         capabilityKilled: boolean;
+        killControl: null;
         activeRevisions: CapabilityAutonomyPolicyRevision[];
       } | null> => ({
         externalActionsEnabled: true,
         capabilityKilled: false,
+        killControl: null,
         activeRevisions: [revision],
       }),
     ),

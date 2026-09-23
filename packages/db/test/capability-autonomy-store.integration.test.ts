@@ -85,6 +85,28 @@ if (!databaseUrl) {
     });
   };
 
+  // Bypasses the store to prove the table itself refuses bad rows.
+  const rawInsert = (
+    body: CapabilityAutonomyPolicyBody,
+    options: { application?: string; id?: string; supersedes?: string } = {},
+  ) => sql`
+    INSERT INTO capability_autonomy_policy_revisions (
+      application_id, id, capability, action_type, version, status,
+      autonomy_level, max_risk_class, reversible_only,
+      max_spend_per_action_micros, effective_from, expires_at, policy,
+      policy_sha256, request_id, request_sha256, supersedes_revision_id,
+      created_by_kind, created_by, creation_reason, created_at
+    ) VALUES (
+      ${options.application ?? applicationId}, ${options.id ?? randomUUID()},
+      ${body.capability}, ${body.actionType}, 99, 'draft',
+      ${body.autonomyLevel}, ${body.maxRiskClass}, ${body.reversibleOnly},
+      ${body.maxSpendPerActionMicros}, ${body.effectiveFrom},
+      ${body.expiresAt}, ${sql.json(body)}, ${"c".repeat(64)},
+      ${randomUUID()}, ${"c".repeat(64)}, ${options.supersedes ?? null},
+      'human', 'operator-1', 'raw insert', ${now}
+    )
+  `;
+
   const activate = (
     revisionId: string,
     expectedActiveRevisionId: string | null,
@@ -234,7 +256,7 @@ if (!databaseUrl) {
           application: "20000000-0000-4000-8000-00000000dead",
         }),
       ).rejects.toBeInstanceOf(CapabilityAutonomyNotFoundError);
-      // Composite foreign keys refuse cross-application supersession.
+      // Supersession is written only by activation, never re-pointed.
       const { result: foreign } = await draft(
         policy({ actionType: "isolated_post" }),
         { application: otherApplicationId },
@@ -247,18 +269,37 @@ if (!databaseUrl) {
           WHERE application_id = ${otherApplicationId}
             AND id = ${foreign.revision.id}
         `,
+      ).rejects.toThrow(/immutable/);
+      // Composite foreign keys refuse cross-application supersession.
+      await expect(
+        rawInsert(policy({ actionType: "isolated_post" }), {
+          application: otherApplicationId,
+          supersedes: result.revision.id,
+        }),
       ).rejects.toThrow(/supersedes_fk/);
     });
 
     it("refuses self-supersession and invalid effective ranges in the database", async () => {
-      const { result } = await draft(policy({ actionType: "constraint_post" }));
+      const id = randomUUID();
       await expect(
-        sql`
-          UPDATE capability_autonomy_policy_revisions
-          SET supersedes_revision_id = id
-          WHERE application_id = ${applicationId} AND id = ${result.revision.id}
-        `,
+        rawInsert(policy({ actionType: "constraint_post" }), {
+          id,
+          supersedes: id,
+        }),
       ).rejects.toThrow(/no_self_supersession/);
+      // The table mirrors the contract's level/authority rules.
+      await expect(
+        rawInsert({
+          ...policy({ actionType: "constraint_post" }),
+          reversibleOnly: false,
+        }),
+      ).rejects.toThrow(/level_authority/);
+      await expect(
+        rawInsert({
+          ...policy({ actionType: "constraint_post" }),
+          maxSpendPerActionMicros: "1",
+        }),
+      ).rejects.toThrow(/level_authority/);
       const body = policy({ actionType: "range_post" });
       await expect(
         sql`
@@ -463,9 +504,11 @@ if (!databaseUrl) {
         replayed: true,
       });
       expect(
-        (await store.evaluationContext(applicationId, capability, "send"))
-          ?.capabilityKilled,
-      ).toBe(true);
+        await store.evaluationContext(applicationId, capability, "send"),
+      ).toMatchObject({
+        capabilityKilled: true,
+        killControl: killed.result.control,
+      });
       expect(
         (await store.evaluationContext(otherApplicationId, capability, "send"))
           ?.capabilityKilled,
@@ -512,6 +555,7 @@ if (!databaseUrl) {
       ).toEqual({
         externalActionsEnabled: false,
         capabilityKilled: false,
+        killControl: null,
         activeRevisions: [],
       });
       expect(
@@ -536,6 +580,7 @@ if (!databaseUrl) {
       ).toEqual({
         externalActionsEnabled: false,
         capabilityKilled: false,
+        killControl: null,
         activeRevisions: [],
       });
     });

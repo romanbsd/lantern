@@ -98,6 +98,12 @@ CREATE TABLE capability_autonomy_policy_revisions (
     AND (retired_at IS NULL) = (retirement_reason IS NULL)
     AND ((status = 'retired') = (retired_at IS NOT NULL))
   ),
+  -- Mirrors the contract so a writer bypassing the service cannot store an
+  -- irreversible executing level or spend outside bounded_spend.
+  CONSTRAINT capability_autonomy_revisions_level_authority CHECK (
+    (autonomy_level NOT IN ('low_risk_execute', 'bounded_spend') OR reversible_only)
+    AND ((autonomy_level = 'bounded_spend') = (max_spend_per_action_micros > 0))
+  ),
   CONSTRAINT capability_autonomy_revisions_document_identity CHECK (
     policy->>'capability' IS NOT DISTINCT FROM capability
     AND policy->>'actionType' IS NOT DISTINCT FROM action_type
@@ -116,7 +122,7 @@ CREATE UNIQUE INDEX capability_autonomy_revisions_one_active
 
 -- History reads use the version_unique index backwards.
 
-CREATE FUNCTION capability_autonomy_revisions_immutable() RETURNS trigger
+CREATE OR REPLACE FUNCTION capability_autonomy_revisions_immutable() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.application_id IS DISTINCT FROM OLD.application_id
@@ -140,7 +146,8 @@ BEGIN
              NEW.activation_reason)
             IS DISTINCT FROM (OLD.activated_at, OLD.activated_by,
                               OLD.activated_by_kind, OLD.activation_reason))
-    OR (OLD.supersedes_revision_id IS NOT NULL
+    -- Supersession is recorded only by the draft -> active transition.
+    OR (NOT (OLD.status = 'draft' AND NEW.status = 'active')
         AND NEW.supersedes_revision_id IS DISTINCT FROM OLD.supersedes_revision_id)
   THEN
     RAISE EXCEPTION 'capability autonomy policy revisions are immutable'
@@ -154,9 +161,12 @@ CREATE TRIGGER capability_autonomy_revisions_immutable
   BEFORE UPDATE ON capability_autonomy_policy_revisions
   FOR EACH ROW EXECUTE FUNCTION capability_autonomy_revisions_immutable();
 
--- Revisions are history; only the application's own deletion (which has
--- already removed the parent row when the cascade reaches here) may drop them.
-CREATE FUNCTION capability_autonomy_revisions_no_delete() RETURNS trigger
+-- Revisions are history; only the application's own deletion may drop them.
+-- This relies on PostgreSQL deleting the parent applications row before its
+-- ON DELETE CASCADE reaches revisions, so the parent is invisible here; the
+-- store integration test "refuses direct revision deletes but cascades
+-- application deletion" pins that ordering.
+CREATE OR REPLACE FUNCTION capability_autonomy_revisions_no_delete() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM applications WHERE id = OLD.application_id) THEN
