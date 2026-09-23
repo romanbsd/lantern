@@ -19,7 +19,6 @@ packages/agent-runtime/tsconfig.json
 packages/runwisp/tsconfig.json
 packages/eve-fleet/tsconfig.json
 packages/server/tsconfig.json
-packages/ui/tsconfig.json
 apps/cms/tsconfig.json
 apps/eve-marketing-team/tsconfig.json
 "

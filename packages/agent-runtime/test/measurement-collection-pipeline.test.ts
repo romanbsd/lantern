@@ -19,11 +19,13 @@ const run = {
   correlationId: null,
 } as Run;
 
-function fakeStore(overrides: {
-  getCursor?: MeasurementCollectionStore["getCursor"];
-  ingest?: MeasurementCollectionStore["ingest"];
-  recordCollectionFailure?: MeasurementCollectionStore["recordCollectionFailure"];
-} = {}) {
+function fakeStore(
+  overrides: {
+    getCursor?: MeasurementCollectionStore["getCursor"];
+    ingest?: MeasurementCollectionStore["ingest"];
+    recordCollectionFailure?: MeasurementCollectionStore["recordCollectionFailure"];
+  } = {},
+) {
   const getCursor = vi.fn(async () => null);
   const ingest = vi.fn(async (input: MeasurementIngestion) => ({
     artifact: input.artifact,

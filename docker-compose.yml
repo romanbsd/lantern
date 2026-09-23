@@ -336,7 +336,7 @@ services:
   gateway:
     build:
       context: .
-      target: ui
+      target: gateway
     user: "101:101"
     ports:
       - "${LANTERN_HTTP_PORT:-8080}:8080"

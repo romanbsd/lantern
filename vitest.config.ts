@@ -8,13 +8,12 @@ export default defineConfig({
       "apps/*/test/**/*.test.tsx",
       "scripts/test/**/*.test.ts",
     ],
-    exclude: ["packages/ui/test/**", "**/*.vcr.test.ts"],
+    exclude: ["**/*.vcr.test.ts"],
     coverage: {
       provider: "v8",
       reporter: ["text", "json-summary", "lcov"],
       include: ["packages/*/src/**", "apps/*/src/**"],
       exclude: [
-        "packages/ui/**",
         "apps/cms/src/app/**",
         "apps/cms/src/components/LanternDashboard.tsx",
         "apps/cms/src/lantern-dashboard-store.ts",

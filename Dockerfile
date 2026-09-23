@@ -152,9 +152,8 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=5 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:3211/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
 CMD ["node", "apps/cms/server.js"]
 
-FROM nginx:stable-alpine AS ui
+FROM nginx:stable-alpine AS gateway
 COPY deploy/docker/nginx.conf /etc/nginx/nginx.conf
-COPY --from=build /workspace/packages/ui/dist /usr/share/nginx/html
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=5 \
   CMD ["wget", "-q", "--spider", "http://127.0.0.1:8080/"]
