@@ -1,16 +1,23 @@
 import { randomUUID } from "node:crypto";
 import {
+  ApplicationIdSchema,
   GoalCommitmentCreateInputSchema,
   RoadmapItemGoalCommitmentLinkCreateInputSchema,
   type GoalCommitmentCreateInput,
   type RoadmapItemGoalCommitmentLinkCreateInput,
 } from "@lantern/contracts";
-import { canonicalSha256, type ProductGoalCommitmentStore } from "@lantern/db";
+import {
+  canonicalSha256,
+  type ApplicationStore,
+  type ProductGoalCommitmentStore,
+} from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
+import { missingApplication } from "./operator-command-helpers.js";
 
 export class ProductGoalCommitmentService {
   constructor(
     private readonly commitments: ProductGoalCommitmentStore,
+    private readonly applications: Pick<ApplicationStore, "companyId">,
     private readonly audit: AuditRecorder,
     private readonly now: () => Date = () => new Date(),
   ) {}
@@ -20,6 +27,7 @@ export class ProductGoalCommitmentService {
     raw: GoalCommitmentCreateInput,
     actorId: string,
   ) {
+    const companyId = await this.requireCompany(applicationId);
     const request = GoalCommitmentCreateInputSchema.parse(raw);
     const stored = await this.commitments.createCommitment({
       id: randomUUID(),
@@ -48,8 +56,9 @@ export class ProductGoalCommitmentService {
       createdAt: this.now().toISOString(),
     });
     await this.audit({
-      eventType: "product_goal_commitment.created",
+      eventType: "product.goal_commitment_recorded",
       message: "Product goal commitment recorded",
+      companyId,
       applicationId,
       actor: { kind: "human", id: actorId },
       metadata: {
@@ -76,6 +85,7 @@ export class ProductGoalCommitmentService {
     raw: RoadmapItemGoalCommitmentLinkCreateInput,
     actorId: string,
   ) {
+    const companyId = await this.requireCompany(applicationId);
     const request = RoadmapItemGoalCommitmentLinkCreateInputSchema.parse(raw);
     const stored = await this.commitments.createLink({
       id: randomUUID(),
@@ -92,8 +102,9 @@ export class ProductGoalCommitmentService {
       createdAt: this.now().toISOString(),
     });
     await this.audit({
-      eventType: "product_roadmap_item_goal_commitment_link.created",
+      eventType: "product.roadmap_item_goal_commitment_linked",
       message: "Roadmap item linked to goal commitment",
+      companyId,
       applicationId,
       actor: { kind: "human", id: actorId },
       metadata: {
@@ -127,5 +138,13 @@ export class ProductGoalCommitmentService {
       goalCommitmentId,
       limit,
     );
+  }
+
+  private async requireCompany(applicationId: string): Promise<string> {
+    const companyId = await this.applications.companyId(
+      ApplicationIdSchema.parse(applicationId),
+    );
+    if (!companyId) throw missingApplication(applicationId);
+    return companyId;
   }
 }

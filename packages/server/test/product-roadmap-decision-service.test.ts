@@ -5,11 +5,15 @@ import type {
   RoadmapItem,
   RoadmapItemCreateInput,
 } from "@lantern/contracts";
-import type { ProductRoadmapDecisionStore } from "@lantern/db";
+import {
+  ApplicationNotFoundError,
+  type ProductRoadmapDecisionStore,
+} from "@lantern/db";
 import { describe, expect, it, vi } from "vitest";
 import { ProductRoadmapDecisionService } from "../src/product-roadmap-decision-service.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
+const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const roadmapItemId = "22222222-2222-4222-8222-222222222222";
 const evidenceId = "33333333-3333-4333-8333-333333333333";
 const now = () => new Date("2026-09-20T12:00:00.000Z");
@@ -83,14 +87,16 @@ class MemoryRoadmapStore implements ProductRoadmapDecisionStore {
   }
 }
 
-function harness() {
+function harness(resolvedCompanyId: string | null = companyId) {
   const store = new MemoryRoadmapStore();
+  const audit = vi.fn(async () => {});
   const service = new ProductRoadmapDecisionService(
     store,
-    vi.fn(async () => {}),
+    { companyId: async () => resolvedCompanyId },
+    audit,
     now,
   );
-  return { store, service };
+  return { store, service, audit };
 }
 
 function itemInput(
@@ -121,13 +127,20 @@ function decisionRequest(
 
 describe("ProductRoadmapDecisionService", () => {
   it("records a roadmap item with a deterministic content digest", async () => {
-    const { service, store } = harness();
+    const { service, store, audit } = harness();
     const result = await service.createItem(
       applicationId,
       itemInput(),
       "operator-1",
     );
     expect(result.replayed).toBe(false);
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "product.roadmap_item_created",
+        companyId,
+        applicationId,
+      }),
+    );
     expect(store.items[0]).toMatchObject({
       applicationId,
       title: "Reduce onboarding drop-off",
@@ -167,8 +180,25 @@ describe("ProductRoadmapDecisionService", () => {
     ).resolves.toBeNull();
   });
 
+  it("refuses a roadmap mutation when the application does not exist", async () => {
+    const { service, store } = harness(null);
+    await expect(
+      service.createItem(applicationId, itemInput(), "operator-1"),
+    ).rejects.toBeInstanceOf(ApplicationNotFoundError);
+    await expect(
+      service.decide(
+        applicationId,
+        roadmapItemId,
+        decisionRequest(),
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(ApplicationNotFoundError);
+    expect(store.items).toHaveLength(0);
+    expect(store.decisions).toHaveLength(0);
+  });
+
   it("records a decision, passing the store's verdict through unchanged", async () => {
-    const { service, store } = harness();
+    const { service, store, audit } = harness();
     const result = await service.decide(
       applicationId,
       roadmapItemId,
@@ -176,6 +206,13 @@ describe("ProductRoadmapDecisionService", () => {
       "operator-1",
     );
     expect(result.replayed).toBe(false);
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "product.roadmap_decision_recorded",
+        companyId,
+        applicationId,
+      }),
+    );
     expect(result.decision).toMatchObject({
       applicationId,
       roadmapItemId,

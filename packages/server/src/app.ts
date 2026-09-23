@@ -479,10 +479,12 @@ export function createApp(options: {
   );
   const productRoadmapDecisions = new ProductRoadmapDecisionService(
     productRoadmapDecisionStore,
+    applicationStore,
     recordAudit,
   );
   const productGoalCommitments = new ProductGoalCommitmentService(
     productGoalCommitmentStore,
+    applicationStore,
     recordAudit,
   );
   const posthogContractSchedules = new PosthogContractScheduleService(
