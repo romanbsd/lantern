@@ -544,9 +544,10 @@ if (!databaseUrl) {
         createdAt: now,
         updatedAt: "2026-06-01T13:00:00.000Z",
       });
-      expect(await store.killControl(applicationId, capability)).toEqual(
-        enabled.result.control,
-      );
+      expect(
+        (await store.evaluationContext(applicationId, capability, "send"))
+          ?.killControl,
+      ).toEqual(enabled.result.control);
     });
 
     it("reads application controls into the evaluation context", async () => {
