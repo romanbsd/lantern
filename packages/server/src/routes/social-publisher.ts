@@ -5,10 +5,8 @@ import {
   mastodonPublicationCapability,
 } from "@lantern/contracts";
 import { operatorFrom } from "../http.js";
-import type {
-  ExternalActionCommandStore,
-  OperatorCommandService,
-} from "../operator-command-service.js";
+import type { ExternalActionCommandStore } from "../operator-command-service.js";
+import type { ExternalActionProposalService } from "../external-action-proposal-service.js";
 
 function requestPackageId(request: unknown): string | undefined {
   if (
@@ -30,7 +28,7 @@ function requestPackageId(request: unknown): string | undefined {
  */
 export function createSocialPublisherRouter(
   store: Pick<ExternalActionCommandStore, "list">,
-  commands: OperatorCommandService,
+  proposals: ExternalActionProposalService,
 ): Router {
   const router = Router({ mergeParams: true });
 
@@ -56,7 +54,7 @@ export function createSocialPublisherRouter(
       request.params.applicationId,
     );
     const input = SocialPublicationProposalInputSchema.parse(request.body);
-    const action = await commands.proposeSocialPublication(
+    const action = await proposals.proposeSocialPublication(
       applicationId,
       input,
       operatorFrom(response).id,

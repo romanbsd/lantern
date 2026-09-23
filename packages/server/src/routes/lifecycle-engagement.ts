@@ -4,10 +4,10 @@ import {
 } from "@lantern/contracts";
 import { Router } from "express";
 import { operatorFrom } from "../http.js";
-import type { OperatorCommandService } from "../operator-command-service.js";
+import type { LifecycleOpsCommandService } from "../lifecycle-ops-command-service.js";
 
 export function createLifecycleEngagementRouter(
-  commands: OperatorCommandService,
+  commands: LifecycleOpsCommandService,
 ): Router {
   const router = Router({ mergeParams: true });
 

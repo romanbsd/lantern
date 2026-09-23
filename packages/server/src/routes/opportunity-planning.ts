@@ -8,11 +8,11 @@ import {
 } from "@lantern/contracts";
 import type { OpportunityPlanningStore } from "@lantern/db";
 import { operatorFrom } from "../http.js";
-import type { OperatorCommandService } from "../operator-command-service.js";
+import type { OpportunityPlanningCommandService } from "../opportunity-planning-command-service.js";
 
 export function createOpportunityPlanningRouter(
   store: OpportunityPlanningStore,
-  commands: OperatorCommandService,
+  commands: OpportunityPlanningCommandService,
 ): Router {
   const router = Router({ mergeParams: true });
 

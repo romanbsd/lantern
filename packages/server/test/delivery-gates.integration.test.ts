@@ -9,7 +9,7 @@ import {
   EvidenceIdempotencyConflictError,
 } from "@lantern/db";
 import { canonicalSha256 } from "@lantern/core";
-import { OperatorCommandService } from "../src/operator-command-service.js";
+import { LifecycleOpsCommandService } from "../src/lifecycle-ops-command-service.js";
 
 const databaseUrl = databaseUrlForTests();
 
@@ -28,11 +28,7 @@ if (!databaseUrl) {
   const mycologistId = "22222222-2222-4222-8222-222222222222";
   const thirdAppId = "93333333-3333-4333-8333-333333333333";
   let sql: ReturnType<typeof postgres>;
-  let commands: OperatorCommandService;
-
-  const noopStore = {
-    list: async () => [],
-  };
+  let commands: LifecycleOpsCommandService;
 
   function report(overrides: Record<string, unknown> = {}) {
     const now = new Date().toISOString();
@@ -138,25 +134,9 @@ if (!databaseUrl) {
 
     const applications = new PostgresApplicationStore(sql);
     const evidence = new PostgresEvidenceStore(sql);
-    commands = new OperatorCommandService(
+    commands = new LifecycleOpsCommandService(
       applications,
-      noopStore as never,
-      noopStore as never,
       async () => undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
       undefined,
       undefined,
       {

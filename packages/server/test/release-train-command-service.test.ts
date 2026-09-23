@@ -44,7 +44,8 @@ import {
   evaluateDeliveryGate,
 } from "@lantern/core";
 import type { Evidence, ExternalAction } from "@lantern/company-model";
-import { OperatorCommandService } from "../src/operator-command-service.js";
+import { ApprovalCommandService } from "../src/approval-command-service.js";
+import { ReleaseTrainCommandService } from "../src/release-train-command-service.js";
 
 const applicationId = "11111111-1111-4111-8111-111111111111";
 const otherApplicationId = "22222222-2222-4222-8222-222222222222";
@@ -820,162 +821,156 @@ function commands(
     },
   );
   const recordedEvidence = fake.evidence;
-  const service = new OperatorCommandService(
-    applicationStore(options.controls),
-    {} as never,
-    {
-      list: async () => storedActions(),
-      get: async () => null,
-      propose: async (
-        action: ExternalAction,
-        _notBefore?: string | null,
-        guard?: (transaction: unknown) => Promise<void>,
-      ) => {
-        options.raceBeforeProposal?.();
-        if (guard) await guard({});
-        const raced = options.racedProposal;
-        if (
-          raced?.idempotencyKey === action.idempotencyKey &&
-          raced.requestSha256 === action.requestSha256
-        ) {
-          return {
+  const applications = applicationStore(options.controls);
+  const externalActions = {
+    list: async () => storedActions(),
+    get: async () => null,
+    propose: async (
+      action: ExternalAction,
+      _notBefore?: string | null,
+      guard?: (transaction: unknown) => Promise<void>,
+    ) => {
+      options.raceBeforeProposal?.();
+      if (guard) await guard({});
+      const raced = options.racedProposal;
+      if (
+        raced?.idempotencyKey === action.idempotencyKey &&
+        raced.requestSha256 === action.requestSha256
+      ) {
+        return {
+          applicationId,
+          companyId,
+          capability: action.capability,
+          status: "pending_approval",
+          providerReference: null,
+          ...raced,
+        } as unknown as ExternalAction;
+      }
+      const existing = storedActions().find(
+        (candidate) =>
+          candidate.capability === action.capability &&
+          candidate.idempotencyKey === action.idempotencyKey,
+      );
+      if (existing) {
+        // The real store refuses a key that committed a different request.
+        if (existing.requestSha256 !== action.requestSha256) {
+          throw new ExternalActionConflictError(
+            "External-action idempotency key was reused for a different request",
+          );
+        }
+        return existing;
+      }
+      proposed.push(action);
+      return action;
+    },
+    resolve: async (
+      _applicationId: string,
+      id: string,
+      status: "approved" | "rejected",
+    ) => {
+      const action = proposed.find((candidate) => candidate.id === id);
+      if (!action) throw new Error("External action was not found");
+      action.status = status;
+      return action;
+    },
+  } as never;
+  const releaseArtifacts = {
+    get: async () =>
+      options.artifact === null
+        ? null
+        : {
+            id: artifactId,
             applicationId,
-            companyId,
-            capability: action.capability,
-            status: "pending_approval",
-            providerReference: null,
-            ...raced,
-          } as unknown as ExternalAction;
+            campaignId,
+            platform: "google_play",
+            revision: 2,
+            sha256: artifactSha256,
+            status: "verified",
+            ci: { commitSha: "abcdef1234567890abcdef1234567890abcdef12" },
+            ...(options.artifact ?? {}),
+          },
+  } as never;
+  const deliveryGateEvidence = {
+    get: async () =>
+      options.gate === null ? null : (options.gate ?? gateEvidence()),
+  } as never;
+  const releaseTrainEvidence = {
+    get: async (requestedApplicationId: string, id: string) => {
+      if (requestedApplicationId !== applicationId) return null;
+      if (id === providerEvidenceId) return providerEvidence();
+      if (id === guardrailSampleEvidenceId) return guardrailSampleEvidence();
+      return recordedEvidence.get(id) ?? null;
+    },
+    record: async (record: Evidence) => {
+      const existing = recordedEvidence.get(record.id);
+      if (existing) {
+        if (existing.contentSha256 !== record.contentSha256) {
+          throw new Error("Evidence content conflicts with the stored record");
         }
-        const existing = storedActions().find(
-          (candidate) =>
-            candidate.capability === action.capability &&
-            candidate.idempotencyKey === action.idempotencyKey,
+        return existing;
+      }
+      recordedEvidence.set(record.id, record);
+      fake.recorded.records.push(record);
+      return record;
+    },
+    getNewestReleaseObservation: async (
+      requestedApplicationId: string,
+      source: string,
+      release: { artifactId: string; track: string; versionCode: number },
+    ) => {
+      if (requestedApplicationId !== applicationId) return null;
+      if (source !== "google-play-mcp:release-lifecycle") return null;
+      const records = [providerEvidence()];
+      if (supersedingProviderObservation !== null) {
+        const content = {
+          ...(providerEvidence().content as Record<string, unknown>),
+          ...supersedingProviderObservation,
+        };
+        records.push(
+          evidence(
+            supersedingProviderEvidenceId,
+            "google-play-mcp:release-lifecycle",
+            content,
+            supersedingProviderObservation.observedAt,
+          ),
         );
-        if (existing) {
-          // The real store refuses a key that committed a different request.
-          if (existing.requestSha256 !== action.requestSha256) {
-            throw new ExternalActionConflictError(
-              "External-action idempotency key was reused for a different request",
-            );
-          }
-          return existing;
-        }
-        proposed.push(action);
-        return action;
-      },
-      resolve: async (
-        _applicationId: string,
-        id: string,
-        status: "approved" | "rejected",
-      ) => {
-        const action = proposed.find((candidate) => candidate.id === id);
-        if (!action) throw new Error("External action was not found");
-        action.status = status;
-        return action;
-      },
-    } as never,
+      }
+      const matching = records.filter((record) => {
+        const content = record.content as {
+          artifactId: string;
+          track: string;
+          versionCode: number;
+        };
+        return (
+          content.artifactId === release.artifactId &&
+          content.track === release.track &&
+          content.versionCode === release.versionCode
+        );
+      });
+      const observedAt = (record: Evidence) => Date.parse(record.observedAt);
+      matching.sort((left, right) => observedAt(right) - observedAt(left));
+      return matching[0] ?? null;
+    },
+  } as never;
+  const trains = new ReleaseTrainCommandService(
+    applications,
+    externalActions,
     audit as never,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {
-      get: async () =>
-        options.artifact === null
-          ? null
-          : {
-              id: artifactId,
-              applicationId,
-              campaignId,
-              platform: "google_play",
-              revision: 2,
-              sha256: artifactSha256,
-              status: "verified",
-              ci: { commitSha: "abcdef1234567890abcdef1234567890abcdef12" },
-              ...(options.artifact ?? {}),
-            },
-    } as never,
-    undefined,
-    undefined,
-    {
-      get: async () =>
-        options.gate === null ? null : (options.gate ?? gateEvidence()),
-    } as never,
-    undefined,
-    // Lifecycle delivery is not this slice's dependency.
-    undefined,
     fake.store,
-    {
-      get: async (requestedApplicationId: string, id: string) => {
-        if (requestedApplicationId !== applicationId) return null;
-        if (id === providerEvidenceId) return providerEvidence();
-        if (id === guardrailSampleEvidenceId) return guardrailSampleEvidence();
-        return recordedEvidence.get(id) ?? null;
-      },
-      record: async (record: Evidence) => {
-        const existing = recordedEvidence.get(record.id);
-        if (existing) {
-          if (existing.contentSha256 !== record.contentSha256) {
-            throw new Error(
-              "Evidence content conflicts with the stored record",
-            );
-          }
-          return existing;
-        }
-        recordedEvidence.set(record.id, record);
-        fake.recorded.records.push(record);
-        return record;
-      },
-      getNewestReleaseObservation: async (
-        requestedApplicationId: string,
-        source: string,
-        release: { artifactId: string; track: string; versionCode: number },
-      ) => {
-        if (requestedApplicationId !== applicationId) return null;
-        if (source !== "google-play-mcp:release-lifecycle") return null;
-        const records = [providerEvidence()];
-        if (supersedingProviderObservation !== null) {
-          const content = {
-            ...(providerEvidence().content as Record<string, unknown>),
-            ...supersedingProviderObservation,
-          };
-          records.push(
-            evidence(
-              supersedingProviderEvidenceId,
-              "google-play-mcp:release-lifecycle",
-              content,
-              supersedingProviderObservation.observedAt,
-            ),
-          );
-        }
-        const matching = records.filter((record) => {
-          const content = record.content as {
-            artifactId: string;
-            track: string;
-            versionCode: number;
-          };
-          return (
-            content.artifactId === release.artifactId &&
-            content.track === release.track &&
-            content.versionCode === release.versionCode
-          );
-        });
-        const observedAt = (record: Evidence) => Date.parse(record.observedAt);
-        matching.sort((left, right) => observedAt(right) - observedAt(left));
-        return matching[0] ?? null;
-      },
-    } as never,
+    releaseArtifacts,
+    releaseTrainEvidence,
+    deliveryGateEvidence,
   );
+  const approvals = new ApprovalCommandService(
+    applications,
+    {} as never,
+    externalActions,
+    audit as never,
+  );
+  const service = Object.assign(trains, {
+    resolveExternalAction: approvals.resolveExternalAction.bind(approvals),
+  });
+
   return {
     service,
     recorded: fake.recorded,

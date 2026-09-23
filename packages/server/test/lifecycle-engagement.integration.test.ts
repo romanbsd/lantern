@@ -10,7 +10,7 @@ import {
   EvidenceIdempotencyConflictError,
 } from "@lantern/db";
 import { lifecycleSelectionPolicySha256 } from "@lantern/core";
-import { OperatorCommandService } from "../src/operator-command-service.js";
+import { LifecycleOpsCommandService } from "../src/lifecycle-ops-command-service.js";
 
 const databaseUrl = databaseUrlForTests();
 
@@ -26,11 +26,7 @@ if (!databaseUrl) {
   const applicationId = "81111111-1111-4111-8111-111111111111";
   const otherApplicationId = "82222222-2222-4222-8222-222222222222";
   let sql: ReturnType<typeof postgres>;
-  let commands: OperatorCommandService;
-
-  const noopStore = {
-    list: async () => [],
-  };
+  let commands: LifecycleOpsCommandService;
 
   function journey(connectionId: string) {
     return {
@@ -154,26 +150,10 @@ if (!databaseUrl) {
 
     const applications = new PostgresApplicationStore(sql);
     const evidence = new PostgresEvidenceStore(sql);
-    commands = new OperatorCommandService(
+    commands = new LifecycleOpsCommandService(
       applications,
-      noopStore as never,
-      noopStore as never,
       async () => undefined,
-      undefined,
       new PostgresIntegrationConnectionStore(sql),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
       {
         record: evidence.record.bind(evidence),
         get: evidence.get.bind(evidence),
