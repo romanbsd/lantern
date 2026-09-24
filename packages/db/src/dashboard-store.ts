@@ -15,6 +15,10 @@ import {
   type MemoryRecallQualitySummary,
   type ExperimentDecisionRecord,
   type ExperimentDecisionMaterialization,
+  ExperimentMeasurementBindingSchema,
+  type ExperimentMeasurementBinding,
+  ExperimentSchema,
+  type Experiment,
   type ReleaseArtifact,
   type ReleaseCampaignReadiness,
   appMarketCollectionCapability,
@@ -38,6 +42,7 @@ import { PostgresStoreListingStore } from "./store-listing-store.js";
 import { PostgresProductFeedbackStore } from "./product-feedback-store.js";
 import { PostgresMemoryRecallQualityStore } from "./memory-recall-quality-store.js";
 import { PostgresExperimentDecisionStore } from "./experiment-decision-store.js";
+import { PostgresLifecycleMeasurementStore } from "./lifecycle-measurement-store.js";
 import {
   PostgresProductRoadmapDecisionStore,
   type RoadmapItemSummary,
@@ -254,6 +259,30 @@ export type ApplicationOverview = {
   };
 };
 
+export type ApplicationLearningExperimentOption = {
+  id: string;
+  title: string;
+  status: Experiment["status"];
+  binding: ExperimentMeasurementBinding | null;
+};
+
+export type ApplicationLearningMeasurementPlanOption = {
+  id: string;
+  planKey: string;
+  revision: number;
+  createdAt: string;
+};
+
+export type ApplicationLearningAdmittedMeasurementOption = {
+  evidenceId: string;
+  planId: string;
+  planKey: string;
+  decision: string;
+  admissible: boolean;
+  observedAt: string;
+  allowedUses: readonly string[];
+};
+
 export type ApplicationLearning = {
   id: string;
   name: string;
@@ -268,6 +297,11 @@ export type ApplicationLearning = {
   memoryQuality: MemoryRecallQualitySummary;
   experimentDecisions: readonly ExperimentDecisionRecord[];
   experimentDecisionMaterializations: readonly ExperimentDecisionMaterialization[];
+  decisionWorkspace: {
+    experiments: readonly ApplicationLearningExperimentOption[];
+    measurementPlans: readonly ApplicationLearningMeasurementPlanOption[];
+    admittedMeasurements: readonly ApplicationLearningAdmittedMeasurementOption[];
+  };
   blockingReviews?: readonly {
     id: string;
     assetTitle: string;
@@ -900,6 +934,10 @@ export class PostgresDashboardStore {
       memoryQuality,
       experimentDecisions,
       experimentDecisionMaterializations,
+      experimentRows,
+      bindingRows,
+      measurementPlans,
+      measurementSnapshots,
     ] = await Promise.all([
       new PostgresOpportunityPlanningStore(this.sql).snapshot(applicationId),
       new PostgresProductFeedbackStore(this.sql).list(applicationId),
@@ -961,7 +999,87 @@ export class PostgresDashboardStore {
         undefined,
         20,
       ),
+      this.sql<Array<{ specification: unknown }>>`
+          SELECT specification
+            FROM experiments
+           WHERE application_id = ${applicationId}
+             AND status IN (
+               'draft', 'approved', 'running', 'insufficient_data'
+             )
+           ORDER BY updated_at DESC, id DESC
+           LIMIT 50
+        `,
+      this.sql<
+        Array<{
+          id: string;
+          application_id: string;
+          experiment_id: string;
+          measurement_plan_id: string;
+          request_id: string;
+          request_sha256: string;
+          created_by: string;
+          created_at: Date;
+        }>
+      >`
+          SELECT id::text, application_id::text, experiment_id::text,
+                 measurement_plan_id::text, request_id::text, request_sha256,
+                 created_by, created_at
+            FROM experiment_measurement_bindings
+           WHERE application_id = ${applicationId}
+           ORDER BY created_at DESC, id DESC
+           LIMIT 100
+        `,
+      new PostgresLifecycleMeasurementStore(this.sql).listPlanRevisions(
+        applicationId,
+        50,
+      ),
+      new PostgresLifecycleMeasurementStore(this.sql).listSnapshots(
+        applicationId,
+        50,
+      ),
     ]);
+
+    const bindingsByExperiment = new Map(
+      bindingRows.map((row) => {
+        const binding = ExperimentMeasurementBindingSchema.parse({
+          id: row.id,
+          applicationId: row.application_id,
+          experimentId: row.experiment_id,
+          measurementPlanId: row.measurement_plan_id,
+          requestId: row.request_id,
+          requestSha256: row.request_sha256,
+          createdBy: row.created_by,
+          createdAt: row.created_at.toISOString(),
+        });
+        return [binding.experimentId, binding] as const;
+      }),
+    );
+    const decisionExperiments = experimentRows.map((row) => {
+      const experiment = ExperimentSchema.parse(row.specification);
+      return {
+        id: experiment.id,
+        title: experiment.title,
+        status: experiment.status,
+        binding: bindingsByExperiment.get(experiment.id) ?? null,
+      };
+    });
+    const measurementPlanOptions = measurementPlans.map((plan) => ({
+      id: plan.id,
+      planKey: plan.planKey,
+      revision: plan.revision,
+      createdAt: plan.createdAt,
+    }));
+    const admittedMeasurementOptions = measurementSnapshots
+      .filter((snapshot) => snapshot.evidenceId)
+      .map((snapshot) => ({
+        evidenceId: snapshot.evidenceId,
+        planId: snapshot.planId,
+        planKey: snapshot.planKey,
+        decision: snapshot.decision.decision,
+        admissible: snapshot.decision.admissible,
+        observedAt: snapshot.observedAt,
+        allowedUses: snapshot.decision.allowedUses,
+      }));
 
     const lifecycle = lifecycleRows[0];
     const learning: ApplicationLearning = {
@@ -987,6 +1105,11 @@ export class PostgresDashboardStore {
       memoryQuality,
       experimentDecisions,
       experimentDecisionMaterializations,
+      decisionWorkspace: {
+        experiments: decisionExperiments,
+        measurementPlans: measurementPlanOptions,
+        admittedMeasurements: admittedMeasurementOptions,
+      },
     };
     if (blockingRows.length > 0) {
       learning.blockingReviews = blockingRows.map((row) => ({

@@ -9,6 +9,9 @@ import {
   OpportunityRankingEvaluationRequestSchema,
   OpportunityRankingWeightsSchema,
   type ApplicationId,
+  type EvidenceId,
+  type ExperimentDecisionAction,
+  type ExperimentId,
   type OpportunityDispositionStatus,
   type OpportunityId,
   type OpportunityPlanningSnapshot,
@@ -65,6 +68,7 @@ export function OperatorLearning({
   return (
     <main className="space-y-8">
       <OutcomesSection learning={learning} />
+      <ExperimentDecisionControls learning={learning} />
       <ExperimentDecisionsSection learning={learning} />
       <MemoryQualitySection learning={learning} />
       <OpportunityPlanningControls learning={learning} />
@@ -77,11 +81,290 @@ export function OperatorLearning({
   );
 }
 
+function ExperimentDecisionControls({
+  learning,
+}: {
+  learning: ApplicationLearning;
+}) {
+  const router = useRouter();
+  const workspace = learning.decisionWorkspace;
+  const unboundExperiments = workspace.experiments.filter(
+    (experiment) => experiment.binding === null,
+  );
+  const boundExperiments = workspace.experiments.filter(
+    (experiment) =>
+      experiment.binding !== null &&
+      (experiment.status === "running" ||
+        experiment.status === "insufficient_data"),
+  );
+  const [bindExperimentId, setBindExperimentId] = useState(
+    unboundExperiments[0]?.id ?? "",
+  );
+  const [measurementPlanId, setMeasurementPlanId] = useState(
+    workspace.measurementPlans[0]?.id ?? "",
+  );
+  const [decideExperimentId, setDecideExperimentId] = useState(
+    boundExperiments[0]?.id ?? "",
+  );
+  const selectedBound = boundExperiments.find(
+    (experiment) => experiment.id === decideExperimentId,
+  );
+  const admittedForBinding = workspace.admittedMeasurements.filter(
+    (measurement) =>
+      selectedBound?.binding?.measurementPlanId === measurement.planId,
+  );
+  const [measurementEvidenceId, setMeasurementEvidenceId] = useState(
+    admittedForBinding[0]?.evidenceId ?? "",
+  );
+  const [action, setAction] = useState<ExperimentDecisionAction>("stop");
+  const [rationale, setRationale] = useState("");
+  const [bindStatus, setBindStatus] = useState<FormStatus>({ kind: "idle" });
+  const [decideStatus, setDecideStatus] = useState<FormStatus>({
+    kind: "idle",
+  });
+
+  async function bind(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!bindExperimentId || !measurementPlanId) {
+      setBindStatus({
+        kind: "error",
+        message: "Select an experiment and measurement plan.",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "experiment.measurement.bind",
+        applicationId: asApplicationId(learning.id),
+        experimentId: asExperimentId(bindExperimentId),
+        input: {
+          requestId: crypto.randomUUID(),
+          measurementPlanId,
+        },
+      },
+      setBindStatus,
+      router.refresh,
+    );
+    if (ok) {
+      setBindStatus({ kind: "success", message: "Measurement plan bound." });
+      router.refresh();
+    }
+  }
+
+  async function decide(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!decideExperimentId || !measurementEvidenceId || !rationale.trim()) {
+      setDecideStatus({
+        kind: "error",
+        message: "Select evidence and enter a rationale.",
+      });
+      return;
+    }
+    const ok = await executeCommand(
+      {
+        type: "experiment.decision.record",
+        applicationId: asApplicationId(learning.id),
+        experimentId: asExperimentId(decideExperimentId),
+        input: {
+          requestId: crypto.randomUUID(),
+          measurementEvidenceId: asEvidenceId(measurementEvidenceId),
+          action,
+          rationale: rationale.trim(),
+        },
+      },
+      setDecideStatus,
+      router.refresh,
+    );
+    if (ok) {
+      setDecideStatus({ kind: "success", message: "Decision recorded." });
+      setRationale("");
+      router.refresh();
+    }
+  }
+
+  return (
+    <section
+      className="space-y-4"
+      aria-labelledby="experiment-decision-controls-heading"
+    >
+      <h2
+        id="experiment-decision-controls-heading"
+        className="text-xl font-semibold tracking-tight"
+      >
+        Record experiment decisions
+      </h2>
+      <p className="text-sm text-lantern-ink/65">
+        Bind a lifecycle measurement plan, decide against admitted evidence,
+        then materialize accepted decisions below. Policy stays deterministic;
+        this only submits operator intent.
+      </p>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <h3 className="font-semibold">Bind measurement</h3>
+          {unboundExperiments.length === 0 ||
+          workspace.measurementPlans.length === 0 ? (
+            <p className="mt-3 text-sm text-lantern-ink/65">
+              Need an unbound experiment and at least one measurement plan
+              revision.
+            </p>
+          ) : (
+            <form onSubmit={bind} className="mt-3 space-y-3">
+              {formLabel("Experiment", `bind-experiment-${learning.id}`)}
+              <select
+                id={`bind-experiment-${learning.id}`}
+                value={bindExperimentId}
+                onChange={(event) => setBindExperimentId(event.target.value)}
+                disabled={bindStatus.kind === "loading"}
+                className={fieldClass}
+                required
+              >
+                {unboundExperiments.map((experiment) => (
+                  <option key={experiment.id} value={experiment.id}>
+                    {experiment.title} · {experiment.status}
+                  </option>
+                ))}
+              </select>
+              {formLabel("Measurement plan", `bind-plan-${learning.id}`)}
+              <select
+                id={`bind-plan-${learning.id}`}
+                value={measurementPlanId}
+                onChange={(event) => setMeasurementPlanId(event.target.value)}
+                disabled={bindStatus.kind === "loading"}
+                className={fieldClass}
+                required
+              >
+                {workspace.measurementPlans.map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {plan.planKey} · r{plan.revision}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                className={primaryButtonClass}
+                disabled={bindStatus.kind === "loading"}
+              >
+                Bind plan
+              </button>
+              <StatusMessage status={bindStatus} />
+            </form>
+          )}
+        </Card>
+        <Card>
+          <h3 className="font-semibold">Decide</h3>
+          {boundExperiments.length === 0 ? (
+            <p className="mt-3 text-sm text-lantern-ink/65">
+              Bind a running or insufficient-data experiment first.
+            </p>
+          ) : (
+            <form onSubmit={decide} className="mt-3 space-y-3">
+              {formLabel("Experiment", `decide-experiment-${learning.id}`)}
+              <select
+                id={`decide-experiment-${learning.id}`}
+                value={decideExperimentId}
+                onChange={(event) => {
+                  const nextId = event.target.value;
+                  setDecideExperimentId(nextId);
+                  const next = boundExperiments.find(
+                    (experiment) => experiment.id === nextId,
+                  );
+                  const admitted = workspace.admittedMeasurements.filter(
+                    (measurement) =>
+                      next?.binding?.measurementPlanId === measurement.planId,
+                  );
+                  setMeasurementEvidenceId(admitted[0]?.evidenceId ?? "");
+                }}
+                disabled={decideStatus.kind === "loading"}
+                className={fieldClass}
+                required
+              >
+                {boundExperiments.map((experiment) => (
+                  <option key={experiment.id} value={experiment.id}>
+                    {experiment.title} · {experiment.status}
+                  </option>
+                ))}
+              </select>
+              {formLabel(
+                "Admitted measurement evidence",
+                `decide-evidence-${learning.id}`,
+              )}
+              <select
+                id={`decide-evidence-${learning.id}`}
+                value={measurementEvidenceId}
+                onChange={(event) =>
+                  setMeasurementEvidenceId(event.target.value)
+                }
+                disabled={decideStatus.kind === "loading"}
+                className={fieldClass}
+                required
+              >
+                {admittedForBinding.length === 0 ? (
+                  <option value="">
+                    No admitted evidence for this binding
+                  </option>
+                ) : (
+                  admittedForBinding.map((measurement) => (
+                    <option
+                      key={measurement.evidenceId}
+                      value={measurement.evidenceId}
+                    >
+                      {measurement.decision}
+                      {measurement.admissible ? "" : " · inadmissible"} ·{" "}
+                      {new Date(measurement.observedAt).toLocaleString()}
+                    </option>
+                  ))
+                )}
+              </select>
+              {formLabel("Action", `decide-action-${learning.id}`)}
+              <select
+                id={`decide-action-${learning.id}`}
+                value={action}
+                onChange={(event) =>
+                  setAction(event.target.value as ExperimentDecisionAction)
+                }
+                disabled={decideStatus.kind === "loading"}
+                className={fieldClass}
+              >
+                <option value="stop">Stop</option>
+                <option value="continue">Continue</option>
+                <option value="scale">Scale</option>
+              </select>
+              {formLabel("Rationale", `decide-rationale-${learning.id}`)}
+              <textarea
+                id={`decide-rationale-${learning.id}`}
+                value={rationale}
+                onChange={(event) => setRationale(event.target.value)}
+                maxLength={2_000}
+                required
+                rows={3}
+                disabled={decideStatus.kind === "loading"}
+                className={fieldClass}
+              />
+              <button
+                type="submit"
+                className={primaryButtonClass}
+                disabled={
+                  decideStatus.kind === "loading" ||
+                  admittedForBinding.length === 0
+                }
+              >
+                Record decision
+              </button>
+              <StatusMessage status={decideStatus} />
+            </form>
+          )}
+        </Card>
+      </div>
+    </section>
+  );
+}
+
 function ExperimentDecisionsSection({
   learning,
 }: {
   learning: ApplicationLearning;
 }) {
+  const router = useRouter();
   const materializations = new Map(
     learning.experimentDecisionMaterializations.map((effect) => [
       effect.decisionId,
@@ -131,9 +414,12 @@ function ExperimentDecisionsSection({
                     : ""}
                 </p>
               ) : decision.verdict === "accepted" ? (
-                <p className="mt-2 text-sm font-medium text-amber-700">
-                  Accepted, not yet materialized
-                </p>
+                <MaterializeDecisionButton
+                  applicationId={learning.id}
+                  experimentId={decision.experimentId}
+                  decisionId={decision.id}
+                  onDone={router.refresh}
+                />
               ) : null}
               {decision.reasonCodes.length > 0 ? (
                 <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-lantern-ink/70">
@@ -147,6 +433,66 @@ function ExperimentDecisionsSection({
         </div>
       )}
     </section>
+  );
+}
+
+function MaterializeDecisionButton({
+  applicationId,
+  experimentId,
+  decisionId,
+  onDone,
+}: {
+  applicationId: string;
+  experimentId: string;
+  decisionId: string;
+  onDone: () => void;
+}) {
+  const [confirmed, setConfirmed] = useState(false);
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+
+  async function materialize() {
+    if (!confirmed || status.kind === "loading") return;
+    const ok = await executeCommand(
+      {
+        type: "experiment.decision.materialize",
+        applicationId: asApplicationId(applicationId),
+        experimentId: asExperimentId(experimentId),
+        decisionId,
+        input: {},
+      },
+      setStatus,
+      onDone,
+    );
+    if (ok) {
+      setStatus({ kind: "success", message: "Decision materialized." });
+      onDone();
+    }
+  }
+
+  return (
+    <div className="mt-3 space-y-2">
+      <p className="text-sm font-medium text-amber-700">
+        Accepted, not yet materialized
+      </p>
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={confirmed}
+          onChange={(event) => setConfirmed(event.target.checked)}
+          disabled={status.kind === "loading"}
+        />
+        Apply the accepted decision to experiment lifecycle state.
+      </label>
+      <button
+        type="button"
+        className={secondaryButtonClass}
+        disabled={!confirmed || status.kind === "loading"}
+        onClick={() => void materialize()}
+      >
+        Materialize
+      </button>
+      <StatusMessage status={status} />
+    </div>
   );
 }
 
@@ -863,6 +1209,14 @@ function formLabel(label: string, controlName: string) {
 
 function asApplicationId(value: string): ApplicationId {
   return value as ApplicationId;
+}
+
+function asExperimentId(value: string): ExperimentId {
+  return value as ExperimentId;
+}
+
+function asEvidenceId(value: string): EvidenceId {
+  return value as EvidenceId;
 }
 
 function asOpportunityId(value: string): OpportunityId {

@@ -103,6 +103,11 @@ const emptyLearning: ApplicationLearning = {
   memoryQuality,
   experimentDecisions: [],
   experimentDecisionMaterializations: [],
+  decisionWorkspace: {
+    experiments: [],
+    measurementPlans: [],
+    admittedMeasurements: [],
+  },
 };
 
 const populatedLearning: ApplicationLearning = {
@@ -150,6 +155,11 @@ const populatedLearning: ApplicationLearning = {
       createdAt: "2026-09-10T12:01:00.000Z",
     }),
   ],
+  decisionWorkspace: {
+    experiments: [],
+    measurementPlans: [],
+    admittedMeasurements: [],
+  },
   opportunityPlanning: OpportunityPlanningSnapshotSchema.parse({
     policy: {
       applicationId,
@@ -361,6 +371,109 @@ describe("OperatorLearning", () => {
 
     expect(html).toContain("No ranked opportunities.");
     expect(html).toContain("No product feedback has been recorded.");
+    expect(html).toContain("Record experiment decisions");
+    expect(html).toContain(
+      "Need an unbound experiment and at least one measurement plan",
+    );
+  });
+
+  it("binds a measurement plan through the operator command", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ replayed: false }, { status: 201 }),
+    );
+    const experimentId = "13131313-1313-4313-8313-131313131313";
+    const planId = "19191919-1919-4919-8919-191919191919";
+    const { container, root } = renderLearning({
+      ...emptyLearning,
+      decisionWorkspace: {
+        experiments: [
+          {
+            id: experimentId,
+            title: "Onboarding nudge",
+            status: "running",
+            binding: null,
+          },
+        ],
+        measurementPlans: [
+          {
+            id: planId,
+            planKey: "activation",
+            revision: 2,
+            createdAt: "2026-09-10T00:00:00.000Z",
+          },
+        ],
+        admittedMeasurements: [],
+      },
+    });
+    await submitForm(container.querySelectorAll("form")[0] as HTMLFormElement);
+    expect(submitLanternCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "experiment.measurement.bind",
+        experimentId,
+        input: expect.objectContaining({ measurementPlanId: planId }),
+      }),
+    );
+    expect(refresh).toHaveBeenCalled();
+    root.unmount();
+  });
+
+  it("materializes an accepted decision after confirm", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValue(
+      Response.json({ replayed: false }, { status: 201 }),
+    );
+    const decisionId = "12121212-1212-4212-8212-121212121212";
+    const experimentId = "13131313-1313-4313-8313-131313131313";
+    const { container, root } = renderLearning({
+      ...emptyLearning,
+      experimentDecisions: [
+        ExperimentDecisionRecordSchema.parse({
+          id: decisionId,
+          applicationId,
+          experimentId,
+          bindingId: "14141414-1414-4414-8414-141414141414",
+          measurementSnapshotId: "15151515-1515-4515-8515-151515151515",
+          measurementEvidenceId: "16161616-1616-4616-8616-161616161616",
+          requestId: "17171717-1717-4717-8717-171717171717",
+          requestSha256: "a".repeat(64),
+          action: "stop",
+          rationale: "Guardrail tripped.",
+          verdict: "accepted",
+          reasonCodes: [],
+          measurementDecision: "stop_harm",
+          measurementAdmissible: true,
+          measurementIssues: [],
+          measurementAllowedUses: ["experiment_decision_evidence"],
+          measurementObservedAt: "2026-09-10T10:00:00.000Z",
+          policyVersion: "1.0.0",
+          maxSnapshotAgeHours: 168,
+          experimentStatus: "running",
+          createdBy: "payload-user:7",
+          createdAt: "2026-09-10T12:00:00.000Z",
+        }),
+      ],
+    });
+    expect(container.textContent).toContain("Accepted, not yet materialized");
+    const checkbox = container.querySelector<HTMLInputElement>(
+      'input[type="checkbox"]',
+    )!;
+    checkbox.click();
+    flushSync(() => {});
+    const button = Array.from(container.querySelectorAll("button")).find(
+      (entry) => entry.textContent === "Materialize",
+    ) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    button.click();
+    await vi.waitFor(() =>
+      expect(submitLanternCommand).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "experiment.decision.materialize",
+          experimentId,
+          decisionId,
+          input: {},
+        }),
+      ),
+    );
+    root.unmount();
   });
 
   it("renders outcomes, policy version, and blocking reviews when they exist", () => {

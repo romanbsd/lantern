@@ -252,6 +252,11 @@ describe("PostgresDashboardStore", () => {
       },
       productFeedback: [],
     });
+    expect(learning?.decisionWorkspace).toEqual({
+      experiments: [],
+      measurementPlans: [],
+      admittedMeasurements: [],
+    });
     expect(learning?.blockingReviews).toBeUndefined();
     expect(
       queries.some((query) => query.includes("JOIN application_controls")),
@@ -855,6 +860,18 @@ function learningSql(
             "Activation improved without harming retention.",
         },
       ]);
+    }
+    if (query.includes("FROM experiments") && query.includes("AND status IN")) {
+      return Promise.resolve([]);
+    }
+    if (query.includes("FROM experiment_measurement_bindings")) {
+      return Promise.resolve([]);
+    }
+    if (query.includes("FROM lifecycle_measurement_plans")) {
+      return Promise.resolve([]);
+    }
+    if (query.includes("FROM lifecycle_measurement_snapshots")) {
+      return Promise.resolve([]);
     }
     if (query.includes("FROM asset_reviews review")) {
       return Promise.resolve(options.blocking ?? []);
