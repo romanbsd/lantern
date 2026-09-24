@@ -28,6 +28,7 @@ import {
   RepositoryPullRequestEvidenceContentSchema,
   RepositoryReviewEvidenceContentSchema,
   repositoryCiEvidenceCollectionCapability,
+  repositoryCiStream,
   REPOSITORY_CI_EVIDENCE_SOURCE,
   type RepositoryCiItemType,
 } from "@lantern/contracts";
@@ -131,7 +132,7 @@ export function createRepositoryCiEvidenceCollectionHandler(dependencies: {
       throw error;
     }
     const client = dependencies.createClient(secret);
-    const stream = `repository_ci.github.${binding.id}`;
+    const stream = repositoryCiStream(binding.id);
     const previous = await dependencies.store.getCursor(
       run.applicationId,
       githubProvider,

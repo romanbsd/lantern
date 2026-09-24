@@ -1,7 +1,8 @@
 # Parallel implementation plan: M15-S01a repository and CI evidence
 
 Status: **implemented, wired, and fixture/PostgreSQL-tested; operator binding
-workflow and credentialed GitHub canary remain**.
+workflow follows in [M15-S01b](parallel-slice-m15-s01b-operator-repository-bindings.md);
+credentialed GitHub canary remains**.
 
 ## Outcome and ownership
 

@@ -22,7 +22,12 @@ import {
   type ReleaseArtifact,
   type ReleaseCampaignReadiness,
   appMarketCollectionCapability,
+  githubProvider,
+  githubRepositoryReadScope,
   googlePlayOpenTestingPromotionCapability,
+  repositoryCiEvidenceCollectionCapability,
+  repositoryCiStreamPrefix,
+  githubRepositoryIdentityPatternSource,
   GooglePlayReleaseLifecycleEvidenceContentSchema,
   googlePlayReleaseSubmissionCapability,
   type GooglePlayReleaseLifecycleEvidenceContent,
@@ -396,6 +401,30 @@ export type ApplicationSetup = {
   };
   integrationConnections: DashboardApplication["integrationConnections"];
   schedules: DashboardApplication["schedules"];
+  repositoryBindings: readonly SetupRepositoryBinding[];
+  /** Connections that satisfy the binding policy; never carries secretRef. */
+  repositoryConnections: readonly {
+    id: string;
+    displayName: string;
+    repositoryIdentity: string;
+  }[];
+};
+
+export type SetupRepositoryBinding = {
+  id: string;
+  connectionId: string;
+  connectionDisplayName: string;
+  repositoryIdentity: string;
+  owner: string;
+  name: string;
+  allowedBaseBranches: readonly string[];
+  allowedWorkflows: readonly string[];
+  issueProject: string | null;
+  enabled: boolean;
+  version: number;
+  updatedAt: string;
+  collection: DashboardApplication["measurement"]["collections"][number] | null;
+  latestRun: { id: string; status: string; createdAt: string } | null;
 };
 
 type OverviewIdentityRow = {
@@ -449,6 +478,33 @@ type SetupIdentityRow = {
   external_actions_enabled: boolean;
   publishing_enabled: boolean;
   company_id: string;
+};
+
+type SetupRepositoryBindingRow = {
+  id: string;
+  connection_id: string;
+  connection_display_name: string;
+  repository_identity: string;
+  owner: string;
+  name: string;
+  allowed_base_branches: string[];
+  allowed_workflows: string[];
+  issue_project: string | null;
+  enabled: boolean;
+  version: number;
+  updated_at: Date | string;
+  run_id: string | null;
+  run_status: string | null;
+  run_created_at: Date | string | null;
+} & {
+  [K in keyof MeasurementCollectionRow as `cursor_${K}`]:
+    MeasurementCollectionRow[K] | null;
+};
+
+type SetupRepositoryConnectionRow = {
+  id: string;
+  display_name: string;
+  account_identity: string;
 };
 
 type SetupScheduleRow = {
@@ -1504,7 +1560,12 @@ export class PostgresDashboardStore {
     const identity = identityRows[0];
     if (!identity) return null;
 
-    const [connectionRows, scheduleRows] = await Promise.all([
+    const [
+      connectionRows,
+      scheduleRows,
+      repositoryBindingRows,
+      repositoryConnectionRows,
+    ] = await Promise.all([
       this.sql<MeasurementConnectionRow[]>`
         SELECT connection.id::text, connection.scope, connection.provider,
                connection.display_name, connection.account_identity,
@@ -1527,6 +1588,69 @@ export class PostgresDashboardStore {
           FROM run_schedules schedule
          WHERE schedule.application_id = ${applicationId}
          ORDER BY schedule.name, schedule.id
+         LIMIT 100
+      `,
+      this.sql<SetupRepositoryBindingRow[]>`
+        SELECT binding.id::text, binding.connection_id::text,
+               connection.display_name AS connection_display_name,
+               binding.repository_identity, binding.owner, binding.name,
+               binding.allowed_base_branches, binding.allowed_workflows,
+               binding.issue_project, binding.enabled, binding.version,
+               binding.updated_at,
+               cursor.provider AS cursor_provider,
+               cursor.stream AS cursor_stream,
+               CASE
+                 WHEN cursor.stream IS NULL THEN NULL
+                 WHEN cursor.status = 'failed' THEN 'failed'
+                 WHEN cursor.last_success_at IS NULL THEN 'never'
+                 WHEN cursor.fresh_until <= now() THEN 'stale'
+                 ELSE 'healthy'
+               END AS cursor_status,
+               cursor.watermark_at AS cursor_watermark_at,
+               cursor.last_attempt_at AS cursor_last_attempt_at,
+               cursor.last_success_at AS cursor_last_success_at,
+               cursor.fresh_until AS cursor_fresh_until,
+               cursor.error_code AS cursor_error_code,
+               cursor.error_message AS cursor_error_message,
+               run.id::text AS run_id, run.status::text AS run_status,
+               run.created_at AS run_created_at
+          FROM repository_bindings binding
+          JOIN integration_connections connection
+            ON connection.application_id = binding.application_id
+           AND connection.id = binding.connection_id
+          LEFT JOIN collection_cursors cursor
+            ON cursor.application_id = binding.application_id
+           AND cursor.provider = ${githubProvider}
+           AND cursor.stream = ${repositoryCiStreamPrefix} || binding.id::text
+          LEFT JOIN LATERAL (
+            SELECT candidate.id, candidate.status, candidate.created_at
+              FROM agent_runs candidate
+             WHERE candidate.application_id = binding.application_id
+               AND candidate.capability = ${repositoryCiEvidenceCollectionCapability}
+               AND candidate.input ->> 'bindingId' = binding.id::text
+             ORDER BY candidate.created_at DESC, candidate.id DESC
+             LIMIT 1
+          ) run ON true
+         WHERE binding.application_id = ${applicationId}
+         ORDER BY binding.created_at, binding.id
+         LIMIT 100
+      `,
+      // Mirrors the server binding policy so the form only offers usable
+      // connections; the command service re-checks authoritatively.
+      this.sql<SetupRepositoryConnectionRow[]>`
+        SELECT connection.id::text, connection.display_name,
+               connection.account_identity
+          FROM integration_connections connection
+         WHERE connection.application_id = ${applicationId}
+           AND connection.scope = 'application'
+           AND connection.provider = ${githubProvider}
+           AND connection.enabled
+           AND connection.account_identity
+               ~ ${githubRepositoryIdentityPatternSource}
+           AND connection.capabilities ? ${repositoryCiEvidenceCollectionCapability}
+           AND connection.granted_scopes ? ${githubRepositoryReadScope}
+           AND connection.secret_ref IS NOT NULL
+         ORDER BY connection.display_name, connection.id
          LIMIT 100
       `,
     ]);
@@ -1557,6 +1681,12 @@ export class PostgresDashboardStore {
       readiness: { activation },
       integrationConnections: connectionRows.map(mapMeasurementConnection),
       schedules: scheduleRows.map(mapSetupSchedule),
+      repositoryBindings: repositoryBindingRows.map(mapSetupRepositoryBinding),
+      repositoryConnections: repositoryConnectionRows.map((row) => ({
+        id: row.id,
+        displayName: row.display_name,
+        repositoryIdentity: row.account_identity,
+      })),
     };
   }
 
@@ -1973,6 +2103,50 @@ function mapMeasurementConnection(
     enabled: row.enabled,
     healthStatus: row.health_status,
     lastCheckedAt: isoTimestamp(row.last_checked_at),
+  };
+}
+
+function mapSetupRepositoryBinding(
+  row: SetupRepositoryBindingRow,
+): SetupRepositoryBinding {
+  return {
+    id: row.id,
+    connectionId: row.connection_id,
+    connectionDisplayName: row.connection_display_name,
+    repositoryIdentity: row.repository_identity,
+    owner: row.owner,
+    name: row.name,
+    allowedBaseBranches: row.allowed_base_branches,
+    allowedWorkflows: row.allowed_workflows,
+    issueProject: row.issue_project,
+    enabled: row.enabled,
+    version: row.version,
+    updatedAt: requiredIso(row.updated_at),
+    collection:
+      row.cursor_provider &&
+      row.cursor_stream &&
+      row.cursor_status &&
+      row.cursor_last_attempt_at
+        ? mapMeasurementCollection({
+            provider: row.cursor_provider,
+            stream: row.cursor_stream,
+            status: row.cursor_status,
+            watermark_at: row.cursor_watermark_at,
+            last_attempt_at: row.cursor_last_attempt_at,
+            last_success_at: row.cursor_last_success_at,
+            fresh_until: row.cursor_fresh_until,
+            error_code: row.cursor_error_code,
+            error_message: row.cursor_error_message,
+          })
+        : null,
+    latestRun:
+      row.run_id && row.run_status && row.run_created_at
+        ? {
+            id: row.run_id,
+            status: row.run_status,
+            createdAt: requiredIso(row.run_created_at),
+          }
+        : null,
   };
 }
 

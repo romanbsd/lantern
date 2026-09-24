@@ -509,6 +509,7 @@ const repositoryBinding: RepositoryBinding = {
   applicationId,
   provider: githubProvider,
   connectionId,
+  repositoryIdentity,
   repositoryId: "1001",
   owner: "acme",
   name: "widgets",
@@ -517,6 +518,11 @@ const repositoryBinding: RepositoryBinding = {
   issueProject: null,
   capabilities: [repositoryCiEvidenceCollectionCapability],
   enabled: true,
+  version: 1,
+  createdBy: "operator",
+  updatedBy: "operator",
+  createdAt: "2026-09-01T00:00:00Z",
+  updatedAt: "2026-09-01T00:00:00Z",
 };
 
 const connection: IntegrationConnection = {

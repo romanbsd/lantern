@@ -160,6 +160,7 @@ import {
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
 import { createSocialListeningRouter } from "./routes/social-listening.js";
 import { createRepositoryCiEvidenceRouter } from "./routes/repository-ci-evidence.js";
+import { RepositoryBindingCommandService } from "./repository-binding-command-service.js";
 import { createPosthogContractCoverageRouter } from "./routes/posthog-contract-coverage.js";
 import { PosthogContractCoverageService } from "./posthog-contract-coverage-service.js";
 import { createChatwootWebhookRouter } from "./routes/chatwoot-webhooks.js";
@@ -492,12 +493,24 @@ export function createApp(options: {
     options.database.sql,
     recordAudit,
   );
+  const repositoryCiEvidenceStore = new PostgresRepositoryCiEvidenceStore(
+    options.database.sql,
+  );
+  const repositoryBindings = new RepositoryBindingCommandService(
+    applicationStore,
+    // Always transaction-bound: an injected pool-backed store would take a
+    // second pool connection inside the mutation transaction.
+    (transaction) => new PostgresIntegrationConnectionStore(transaction),
+    repositoryCiEvidenceStore,
+    recordAudit,
+  );
   const collectionQueues = options.runControl
     ? new CollectionQueueService(
         applicationStore,
         integrationConnectionStore,
         options.runControl,
         recordAudit,
+        repositoryCiEvidenceStore,
       )
     : undefined;
   const externalActionProposals = new ExternalActionProposalService(
@@ -621,6 +634,7 @@ export function createApp(options: {
     posthogContractSchedules,
     experimentDecisions,
     supportHumanAssist,
+    repositoryBindings,
   });
   if (options.payloadCommandSecrets?.length) {
     app.use(
@@ -768,9 +782,7 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/repository-ci-evidence",
-    createRepositoryCiEvidenceRouter(
-      new PostgresRepositoryCiEvidenceStore(options.database.sql),
-    ),
+    createRepositoryCiEvidenceRouter(repositoryCiEvidenceStore),
   );
   app.use(
     "/api/applications/:applicationId/support-investigation",

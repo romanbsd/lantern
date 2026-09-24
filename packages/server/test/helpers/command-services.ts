@@ -110,6 +110,9 @@ export function testOperatorServices(
     ...(overrides.posthogContractSchedules
       ? { posthogContractSchedules: overrides.posthogContractSchedules }
       : {}),
+    ...(overrides.repositoryBindings
+      ? { repositoryBindings: overrides.repositoryBindings }
+      : {}),
   };
 }
 

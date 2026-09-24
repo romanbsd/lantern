@@ -50,6 +50,7 @@ import {
   posthogProvider,
   posthogQueryReadScope,
   PosthogContractSchedulePreviewSchema,
+  RepositoryCiCollectionQueueRequestSchema,
   searchConsoleProvider,
   searchConsoleReadOnlyScope,
   type ApplicationId,
@@ -60,6 +61,7 @@ import {
   type MoneyMicros,
   type PayloadOperatorCommand,
   type PosthogContractSchedulePreview,
+  type RepositoryBindingId,
   type RunScheduleId,
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
@@ -118,6 +120,7 @@ export function OperatorSetup({
         <IntegrationConnectionControls setup={setup} />
         <AppTweakKeywordMetricsControls setup={setup} />
         <AppMarketControls setup={setup} />
+        <RepositoryBindingControls setup={setup} />
       </SetupSection>
       <SetupSection
         id="schedules"
@@ -1984,6 +1987,367 @@ function CustomerVoicePrivacyControls({
       </button>
       <StatusMessage status={status} />
     </form>
+  );
+}
+
+type RepositoryBinding = ApplicationSetup["repositoryBindings"][number];
+
+/**
+ * One logical UI operation keeps its request id across failed or ambiguous
+ * submissions and only drops it after confirmed success. Changing the
+ * payload starts a new logical operation, so the server never sees one
+ * request id with two contents from this form.
+ */
+function useRetainedCommand() {
+  const router = useRouter();
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const retained = useRef<{ fingerprint: string; requestId: string } | null>(
+    null,
+  );
+
+  async function submit(
+    payload: unknown,
+    build: (requestId: string) => PayloadOperatorCommand,
+    successMessage: string,
+  ) {
+    if (status.kind === "loading") return;
+    const fingerprint = JSON.stringify(payload);
+    const attempt =
+      retained.current?.fingerprint === fingerprint
+        ? retained.current
+        : { fingerprint, requestId: crypto.randomUUID() };
+    retained.current = attempt;
+    let command: PayloadOperatorCommand;
+    try {
+      command = build(attempt.requestId);
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message: error instanceof Error ? error.message : "Invalid request",
+      });
+      return;
+    }
+    const ok = await executeCommand(command, setStatus);
+    if (!ok) return;
+    retained.current = null;
+    setStatus({ kind: "success", message: successMessage });
+    router.refresh();
+  }
+
+  return { status, submit, busy: status.kind === "loading" };
+}
+
+function RepositoryBindingControls({ setup }: { setup: ApplicationSetup }) {
+  const connections = setup.repositoryConnections;
+  const [chosenConnectionId, setConnectionId] = useState("");
+  // Eligible connections change on refresh while state persists; never keep
+  // a selection that no longer matches an option.
+  const connection =
+    connections.find((item) => item.id === chosenConnectionId) ??
+    connections[0];
+  const [owner, setOwner] = useState("");
+  const [name, setName] = useState("");
+  const [branches, setBranches] = useState("main");
+  const [workflows, setWorkflows] = useState("");
+  const [issueProject, setIssueProject] = useState("");
+  const create = useRetainedCommand();
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!connection) return;
+    const input = {
+      connectionId: asIntegrationConnectionId(connection.id),
+      repositoryIdentity: connection.repositoryIdentity,
+      owner: owner.trim(),
+      name: name.trim(),
+      allowedBaseBranches: commaSeparated(branches),
+      allowedWorkflows: commaSeparated(workflows),
+      issueProject: issueProject.trim() || null,
+    };
+    void create.submit(
+      input,
+      (requestId) => ({
+        type: "repository_ci.binding.create",
+        applicationId: asApplicationId(setup.id),
+        input: { ...input, requestId },
+      }),
+      "Repository binding created.",
+    );
+  }
+
+  return (
+    <section
+      className="space-y-3 rounded-xl border border-lantern-ink/10 bg-lantern-paper/40 p-4"
+      aria-label="GitHub repositories"
+    >
+      <div>
+        <h3 className="font-display text-lg text-lantern-ink">
+          GitHub repositories
+        </h3>
+        <p className="text-sm text-lantern-ink/65">
+          Bind repositories for read-only CI evidence. Identity comes from the
+          connection&apos;s installation and repository id, never owner/name.
+        </p>
+      </div>
+      {setup.repositoryBindings.length === 0 ? (
+        <EmptyState>No repositories are bound.</EmptyState>
+      ) : (
+        <ul className="space-y-3">
+          {setup.repositoryBindings.map((binding) => (
+            <RepositoryBindingItem
+              key={binding.id}
+              applicationId={setup.id}
+              binding={binding}
+            />
+          ))}
+        </ul>
+      )}
+      {connections.length === 0 ? (
+        <EmptyState>
+          Create an enabled application-scoped GitHub connection whose identity
+          names one repository and grants repository CI collection first.
+        </EmptyState>
+      ) : (
+        <form onSubmit={submit} className="grid gap-3 md:grid-cols-2">
+          <div className="md:col-span-2">
+            {formLabel("Connection", `repository-connection-${setup.id}`)}
+            <select
+              id={`repository-connection-${setup.id}`}
+              value={connection?.id ?? ""}
+              onChange={(event) => setConnectionId(event.target.value)}
+              disabled={create.busy}
+              className={fieldClass}
+            >
+              {connections.map((connection) => (
+                <option key={connection.id} value={connection.id}>
+                  {connection.displayName} · {connection.repositoryIdentity}
+                </option>
+              ))}
+            </select>
+          </div>
+          <RepositoryPolicyFields
+            idPrefix={`repository-new-${setup.id}`}
+            disabled={create.busy}
+            values={{ owner, name, branches, workflows, issueProject }}
+            setters={{
+              owner: setOwner,
+              name: setName,
+              branches: setBranches,
+              workflows: setWorkflows,
+              issueProject: setIssueProject,
+            }}
+          />
+          <button
+            type="submit"
+            className={primaryButtonClass}
+            disabled={create.busy}
+          >
+            Bind repository
+          </button>
+        </form>
+      )}
+      <StatusMessage status={create.status} />
+    </section>
+  );
+}
+
+type PolicyField = "owner" | "name" | "branches" | "workflows" | "issueProject";
+
+function RepositoryPolicyFields({
+  idPrefix,
+  disabled,
+  values,
+  setters,
+}: {
+  idPrefix: string;
+  disabled: boolean;
+  values: Record<PolicyField, string>;
+  setters: Record<PolicyField, (value: string) => void>;
+}) {
+  const fields: { key: PolicyField; label: string; required: boolean }[] = [
+    { key: "owner", label: "Owner (display)", required: true },
+    { key: "name", label: "Name (display)", required: true },
+    { key: "branches", label: "Allowed base branches", required: true },
+    { key: "workflows", label: "Allowed workflows", required: false },
+    { key: "issueProject", label: "Issue project", required: false },
+  ];
+  return fields.map((field) => (
+    <div key={field.key}>
+      {formLabel(field.label, `${idPrefix}-${field.key}`)}
+      <input
+        id={`${idPrefix}-${field.key}`}
+        value={values[field.key]}
+        onChange={(event) => setters[field.key](event.target.value)}
+        required={field.required}
+        disabled={disabled}
+        className={fieldClass}
+      />
+    </div>
+  ));
+}
+
+function RepositoryBindingItem({
+  applicationId,
+  binding,
+}: {
+  applicationId: string;
+  binding: RepositoryBinding;
+}) {
+  const [owner, setOwner] = useState(binding.owner);
+  const [name, setName] = useState(binding.name);
+  const [branches, setBranches] = useState(
+    binding.allowedBaseBranches.join(", "),
+  );
+  const [workflows, setWorkflows] = useState(
+    binding.allowedWorkflows.join(", "),
+  );
+  const [issueProject, setIssueProject] = useState(binding.issueProject ?? "");
+  // Re-seed edit fields from the server-normalized policy whenever the
+  // version moves, without remounting (which would drop status messages).
+  const [seededVersion, setSeededVersion] = useState(binding.version);
+  if (seededVersion !== binding.version) {
+    setSeededVersion(binding.version);
+    setOwner(binding.owner);
+    setName(binding.name);
+    setBranches(binding.allowedBaseBranches.join(", "));
+    setWorkflows(binding.allowedWorkflows.join(", "));
+    setIssueProject(binding.issueProject ?? "");
+  }
+  const update = useRetainedCommand();
+  const toggle = useRetainedCommand();
+  const collect = useRetainedCommand();
+  const busy = update.busy || toggle.busy || collect.busy;
+  const bindingId = binding.id as RepositoryBindingId;
+  const target = { applicationId: asApplicationId(applicationId), bindingId };
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = {
+      expectedVersion: binding.version,
+      owner: owner.trim(),
+      name: name.trim(),
+      allowedBaseBranches: commaSeparated(branches),
+      allowedWorkflows: commaSeparated(workflows),
+      issueProject: issueProject.trim() || null,
+    };
+    void update.submit(
+      { bindingId, ...input },
+      (requestId) => ({
+        type: "repository_ci.binding.update",
+        ...target,
+        input: { ...input, requestId },
+      }),
+      "Repository policy saved.",
+    );
+  }
+
+  function setEnabled() {
+    const input = {
+      expectedVersion: binding.version,
+      enabled: !binding.enabled,
+    };
+    void toggle.submit(
+      { bindingId, ...input },
+      (requestId) => ({
+        type: "repository_ci.binding.enabled",
+        ...target,
+        input: { ...input, requestId },
+      }),
+      input.enabled ? "Repository enabled." : "Repository disabled.",
+    );
+  }
+
+  function queue() {
+    void collect.submit(
+      { bindingId, collect: true },
+      (requestId) => ({
+        type: "repository_ci.collection.queue",
+        ...target,
+        input: RepositoryCiCollectionQueueRequestSchema.parse({ requestId }),
+      }),
+      "Collection queued.",
+    );
+  }
+
+  const collection = binding.collection;
+  return (
+    <li
+      className="space-y-2 rounded-lg border border-lantern-ink/10 bg-white p-3 text-sm"
+      data-repository-binding={binding.id}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>
+          <strong>
+            {binding.owner}/{binding.name}
+          </strong>{" "}
+          · {binding.repositoryIdentity} · {binding.connectionDisplayName} ·{" "}
+          {binding.enabled ? "enabled" : "disabled"} · v{binding.version}
+        </span>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className={secondaryButtonClass}
+            disabled={busy}
+            onClick={setEnabled}
+          >
+            {binding.enabled ? "Disable" : "Enable"}
+          </button>
+          <button
+            type="button"
+            className={secondaryButtonClass}
+            disabled={busy || !binding.enabled}
+            onClick={queue}
+          >
+            Collect now
+          </button>
+        </div>
+      </div>
+      <p className="text-lantern-ink/65">
+        Branches {binding.allowedBaseBranches.join(", ")} · Workflows{" "}
+        {binding.allowedWorkflows.length > 0
+          ? binding.allowedWorkflows.join(", ")
+          : "all"}
+        {binding.issueProject ? ` · Issues ${binding.issueProject}` : ""}
+      </p>
+      <p className="text-lantern-ink/65">
+        Collection:{" "}
+        {collection
+          ? [
+              collection.status,
+              `last attempt ${collection.lastAttemptAt}`,
+              collection.errorCode,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "never collected"}
+        {binding.latestRun
+          ? ` · latest run ${binding.latestRun.status} (${binding.latestRun.createdAt})`
+          : ""}
+      </p>
+      <details>
+        <summary className="cursor-pointer">Edit policy</summary>
+        <form onSubmit={save} className="mt-2 grid gap-3 md:grid-cols-2">
+          <RepositoryPolicyFields
+            idPrefix={`repository-${binding.id}`}
+            disabled={busy}
+            values={{ owner, name, branches, workflows, issueProject }}
+            setters={{
+              owner: setOwner,
+              name: setName,
+              branches: setBranches,
+              workflows: setWorkflows,
+              issueProject: setIssueProject,
+            }}
+          />
+          <button type="submit" className={primaryButtonClass} disabled={busy}>
+            Save policy
+          </button>
+        </form>
+      </details>
+      <StatusMessage status={update.status} />
+      <StatusMessage status={toggle.status} />
+      <StatusMessage status={collect.status} />
+    </li>
   );
 }
 

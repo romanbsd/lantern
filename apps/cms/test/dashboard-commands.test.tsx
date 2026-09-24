@@ -187,6 +187,8 @@ function setupForAlpha(
     },
     integrationConnections: [],
     schedules: [],
+    repositoryBindings: [],
+    repositoryConnections: [],
     ...overrides,
   };
 }

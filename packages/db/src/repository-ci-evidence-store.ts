@@ -12,6 +12,7 @@ export type RepositoryBinding = {
   applicationId: string;
   provider: string;
   connectionId: string;
+  repositoryIdentity: string;
   repositoryId: string;
   owner: string;
   name: string;
@@ -20,7 +21,60 @@ export type RepositoryBinding = {
   issueProject: string | null;
   capabilities: readonly string[];
   enabled: boolean;
+  version: number;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
 };
+
+export type RepositoryBindingPolicy = Pick<
+  RepositoryBinding,
+  "owner" | "name" | "allowedBaseBranches" | "allowedWorkflows" | "issueProject"
+>;
+
+/** Ledger key: request id plus the canonical digest of what it asked for. */
+export type RepositoryBindingMutationRequest = {
+  applicationId: string;
+  requestId: string;
+  requestSha256: string;
+  actorId: string;
+};
+
+/**
+ * Policy gate run only for a request id the ledger has not seen, under its
+ * advisory lock: a same-content retry replays even if the gate would now
+ * reject, and a reused id with different content still fails closed. It
+ * receives the mutation's transaction and must read through it: a second
+ * pool connection taken while this one is held can exhaust the pool.
+ */
+export type RepositoryBindingPrecondition = (transaction: Sql) => Promise<void>;
+
+export type RepositoryBindingMutationResult = {
+  binding: RepositoryBinding;
+  replayed: boolean;
+};
+
+export type RepositoryBindingCreate = RepositoryBindingMutationRequest &
+  RepositoryBindingPolicy &
+  Pick<
+    RepositoryBinding,
+    | "companyId"
+    | "provider"
+    | "connectionId"
+    | "repositoryIdentity"
+    | "repositoryId"
+    | "capabilities"
+  >;
+
+export class RepositoryBindingNotFoundError extends Error {
+  override readonly name = "RepositoryBindingNotFoundError";
+}
+
+/** Stale version, duplicate repository, or reused request id. */
+export class RepositoryBindingConflictError extends Error {
+  override readonly name = "RepositoryBindingConflictError";
+}
 
 export type RepositoryCiItemState = {
   companyId: string;
@@ -137,6 +191,7 @@ type BindingRow = {
   application_id: string;
   provider: string;
   connection_id: string;
+  repository_identity: string;
   repository_id: string;
   owner: string;
   name: string;
@@ -145,7 +200,34 @@ type BindingRow = {
   issue_project: string | null;
   capabilities: string[];
   enabled: boolean;
+  version: number;
+  created_by: string;
+  updated_by: string;
+  created_at: Date;
+  updated_at: Date;
 };
+
+const BINDING_COLUMNS = [
+  "id",
+  "company_id",
+  "application_id",
+  "provider",
+  "connection_id",
+  "repository_identity",
+  "repository_id",
+  "owner",
+  "name",
+  "allowed_base_branches",
+  "allowed_workflows",
+  "issue_project",
+  "capabilities",
+  "enabled",
+  "version",
+  "created_by",
+  "updated_by",
+  "created_at",
+  "updated_at",
+] as const;
 
 function mapBinding(row: BindingRow): RepositoryBinding {
   return {
@@ -154,6 +236,7 @@ function mapBinding(row: BindingRow): RepositoryBinding {
     applicationId: row.application_id,
     provider: row.provider,
     connectionId: row.connection_id,
+    repositoryIdentity: row.repository_identity,
     repositoryId: row.repository_id,
     owner: row.owner,
     name: row.name,
@@ -162,13 +245,38 @@ function mapBinding(row: BindingRow): RepositoryBinding {
     issueProject: row.issue_project,
     capabilities: row.capabilities,
     enabled: row.enabled,
+    version: row.version,
+    createdBy: row.created_by,
+    updatedBy: row.updated_by,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
   };
 }
 
+type MutationOperation = "create" | "update" | "set_enabled";
+
 export interface RepositoryCiEvidenceStore {
+  /** Idempotent by request id; a duplicate repository conflicts. */
   createBinding(
-    input: Omit<RepositoryBinding, "id"> & { id?: string },
-  ): Promise<RepositoryBinding>;
+    input: RepositoryBindingCreate,
+    precondition?: RepositoryBindingPrecondition,
+  ): Promise<RepositoryBindingMutationResult>;
+  /** Replaces the mutable policy only when the version still matches. */
+  updateBindingPolicy(
+    input: RepositoryBindingMutationRequest & {
+      bindingId: string;
+      expectedVersion: number;
+      policy: RepositoryBindingPolicy;
+    },
+  ): Promise<RepositoryBindingMutationResult>;
+  setBindingEnabled(
+    input: RepositoryBindingMutationRequest & {
+      bindingId: string;
+      expectedVersion: number;
+      enabled: boolean;
+    },
+    precondition?: RepositoryBindingPrecondition,
+  ): Promise<RepositoryBindingMutationResult>;
   getBinding(
     applicationId: string,
     bindingId: string,
@@ -204,30 +312,74 @@ export class PostgresRepositoryCiEvidenceStore implements RepositoryCiEvidenceSt
     this.cursors = new PostgresMeasurementStore(sql);
   }
 
-  async createBinding(
-    input: Omit<RepositoryBinding, "id"> & { id?: string },
-  ): Promise<RepositoryBinding> {
-    const rows = await this.sql<BindingRow[]>`
-      INSERT INTO repository_bindings (
-        ${input.id ? this.sql`id,` : this.sql``}
-        company_id, application_id, provider, connection_id, repository_id,
-        owner, name, allowed_base_branches, allowed_workflows, issue_project,
-        capabilities, enabled
-      ) VALUES (
-        ${input.id ? this.sql`${input.id},` : this.sql``}
-        ${input.companyId}, ${input.applicationId}, ${input.provider},
-        ${input.connectionId}, ${input.repositoryId}, ${input.owner},
-        ${input.name}, ${this.sql.json(input.allowedBaseBranches)},
-        ${this.sql.json(input.allowedWorkflows)}, ${input.issueProject},
-        ${this.sql.json(input.capabilities)}, ${input.enabled}
-      )
-      RETURNING id, company_id, application_id, provider, connection_id,
-                repository_id, owner, name, allowed_base_branches,
-                allowed_workflows, issue_project, capabilities, enabled
-    `;
-    const row = rows[0];
-    if (!row) throw new Error("Repository binding insert returned no row");
-    return mapBinding(row);
+  createBinding(
+    input: RepositoryBindingCreate,
+    precondition?: RepositoryBindingPrecondition,
+  ): Promise<RepositoryBindingMutationResult> {
+    return this.mutate(input, "create", precondition, async (transaction) => {
+      const rows = await transaction<BindingRow[]>`
+        INSERT INTO repository_bindings (
+          company_id, application_id, provider, connection_id,
+          repository_identity, repository_id, owner, name,
+          allowed_base_branches, allowed_workflows, issue_project,
+          capabilities, enabled, created_by, updated_by
+        ) VALUES (
+          ${input.companyId}, ${input.applicationId}, ${input.provider},
+          ${input.connectionId}, ${input.repositoryIdentity},
+          ${input.repositoryId}, ${input.owner}, ${input.name},
+          ${transaction.json([...input.allowedBaseBranches])},
+          ${transaction.json([...input.allowedWorkflows])},
+          ${input.issueProject}, ${transaction.json([...input.capabilities])},
+          true, ${input.actorId}, ${input.actorId}
+        )
+        ON CONFLICT (application_id, provider, repository_id) DO NOTHING
+        RETURNING ${transaction(BINDING_COLUMNS)}
+      `;
+      if (!rows[0])
+        throw new RepositoryBindingConflictError(
+          "This repository is already bound for the application",
+        );
+      return rows[0];
+    });
+  }
+
+  updateBindingPolicy(
+    input: RepositoryBindingMutationRequest & {
+      bindingId: string;
+      expectedVersion: number;
+      policy: RepositoryBindingPolicy;
+    },
+  ): Promise<RepositoryBindingMutationResult> {
+    const { policy } = input;
+    return this.mutate(input, "update", undefined, (transaction) =>
+      this.versionedUpdate(
+        transaction,
+        input,
+        transaction`
+          owner = ${policy.owner}, name = ${policy.name},
+          allowed_base_branches = ${transaction.json([...policy.allowedBaseBranches])},
+          allowed_workflows = ${transaction.json([...policy.allowedWorkflows])},
+          issue_project = ${policy.issueProject}
+        `,
+      ),
+    );
+  }
+
+  setBindingEnabled(
+    input: RepositoryBindingMutationRequest & {
+      bindingId: string;
+      expectedVersion: number;
+      enabled: boolean;
+    },
+    precondition?: RepositoryBindingPrecondition,
+  ): Promise<RepositoryBindingMutationResult> {
+    return this.mutate(input, "set_enabled", precondition, (transaction) =>
+      this.versionedUpdate(
+        transaction,
+        input,
+        transaction`enabled = ${input.enabled}`,
+      ),
+    );
   }
 
   async getBinding(
@@ -235,10 +387,7 @@ export class PostgresRepositoryCiEvidenceStore implements RepositoryCiEvidenceSt
     bindingId: string,
   ): Promise<RepositoryBinding | null> {
     const rows = await this.sql<BindingRow[]>`
-      SELECT id, company_id, application_id, provider, connection_id,
-             repository_id, owner, name, allowed_base_branches,
-             allowed_workflows, issue_project, capabilities, enabled
-        FROM repository_bindings
+      SELECT ${this.sql(BINDING_COLUMNS)} FROM repository_bindings
        WHERE application_id = ${applicationId} AND id = ${bindingId}
     `;
     const row = rows[0];
@@ -249,14 +398,101 @@ export class PostgresRepositoryCiEvidenceStore implements RepositoryCiEvidenceSt
     applicationId: string,
   ): Promise<readonly RepositoryBinding[]> {
     const rows = await this.sql<BindingRow[]>`
-      SELECT id, company_id, application_id, provider, connection_id,
-             repository_id, owner, name, allowed_base_branches,
-             allowed_workflows, issue_project, capabilities, enabled
-        FROM repository_bindings
+      SELECT ${this.sql(BINDING_COLUMNS)} FROM repository_bindings
        WHERE application_id = ${applicationId}
-       ORDER BY created_at ASC
+       ORDER BY created_at ASC, id ASC
     `;
     return rows.map(mapBinding);
+  }
+
+  /**
+   * One transaction per request id: the advisory lock serializes concurrent
+   * retries of the same request, so exactly one applies the mutation and
+   * every other attempt replays its recorded snapshot. The binding row
+   * itself is serialized by the version predicate in versionedUpdate.
+   */
+  private mutate(
+    request: RepositoryBindingMutationRequest,
+    operation: MutationOperation,
+    precondition: RepositoryBindingPrecondition | undefined,
+    apply: (transaction: Sql) => Promise<BindingRow>,
+  ): Promise<RepositoryBindingMutationResult> {
+    return this.sql.begin(async (rawTransaction) => {
+      const transaction = rawTransaction as unknown as Sql;
+      await transaction`
+        SELECT pg_advisory_xact_lock(
+          hashtextextended(${`${request.applicationId}:repository-binding-request:${request.requestId}`}, 0)
+        )
+      `;
+      const prior = await transaction<
+        Array<{
+          operation: MutationOperation;
+          request_sha256: string;
+          result: RepositoryBinding;
+        }>
+      >`
+        SELECT operation, request_sha256, result
+          FROM repository_binding_mutations
+         WHERE application_id = ${request.applicationId}
+           AND request_id = ${request.requestId}
+      `;
+      if (prior[0]) {
+        if (
+          prior[0].operation !== operation ||
+          prior[0].request_sha256 !== request.requestSha256
+        )
+          throw new RepositoryBindingConflictError(
+            "Request id was already used for a different binding mutation",
+          );
+        return { binding: prior[0].result, replayed: true };
+      }
+      await precondition?.(transaction);
+      const binding = mapBinding(await apply(transaction));
+      await transaction`
+        INSERT INTO repository_binding_mutations (
+          application_id, company_id, request_id, binding_id, operation,
+          request_sha256, binding_version, result, actor_id
+        ) VALUES (
+          ${binding.applicationId}, ${binding.companyId}, ${request.requestId},
+          ${binding.id}, ${operation}, ${request.requestSha256},
+          ${binding.version}, ${transaction.json(binding)}, ${request.actorId}
+        )
+      `;
+      return { binding, replayed: false };
+    });
+  }
+
+  private async versionedUpdate(
+    transaction: Sql,
+    input: RepositoryBindingMutationRequest & {
+      bindingId: string;
+      expectedVersion: number;
+    },
+    assignments: ReturnType<Sql>,
+  ): Promise<BindingRow> {
+    // READ COMMITTED re-evaluates the version predicate after a concurrent
+    // writer commits, so of two updates at the same version one wins.
+    const rows = await transaction<BindingRow[]>`
+      UPDATE repository_bindings
+         SET ${assignments}, version = version + 1,
+             updated_by = ${input.actorId}, updated_at = clock_timestamp()
+       WHERE application_id = ${input.applicationId}
+         AND id = ${input.bindingId}
+         AND version = ${input.expectedVersion}
+      RETURNING ${transaction(BINDING_COLUMNS)}
+    `;
+    if (rows[0]) return rows[0];
+    const current = await transaction<Array<{ version: number }>>`
+      SELECT version FROM repository_bindings
+       WHERE application_id = ${input.applicationId} AND id = ${input.bindingId}
+    `;
+    if (!current[0])
+      throw new RepositoryBindingNotFoundError(
+        "Repository binding was not found for this application",
+      );
+    throw new RepositoryBindingConflictError(
+      `Repository binding changed (expected version ${String(input.expectedVersion)}, current ${String(current[0].version)}); reload and retry`,
+    );
   }
 
   getCursor(applicationId: string, provider: string, stream: string) {

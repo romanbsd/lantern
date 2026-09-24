@@ -126,6 +126,7 @@ and milestone status edits to one final integration pass.
 | [M10-S02a](parallel-slice-m10-s02a-attribution-confidence-evaluator.md) | Attribution evidence grading, without causal math | `0042`             |
 | [M11-S03a](parallel-slice-m11-s03a-social-listening-evidence.md)        | Read-only public mention/reply evidence           | `0050`             |
 | [M15-S01a](parallel-slice-m15-s01a-repository-ci-evidence.md)           | Read-only repository and CI evidence              | `0051`             |
+| [M15-S01b](parallel-slice-m15-s01b-operator-repository-bindings.md)     | Operator-managed repository bindings              | `0055`             |
 
 ## Invariants and component boundaries
 
@@ -1795,11 +1796,15 @@ Goal: extend governed work from growth into mobile product delivery.
 
 ### M15-S01 — Repository and issue adapters
 
-Parallel foundation handoff: [M15-S01a implementation plan](parallel-slice-m15-s01a-repository-ci-evidence.md).
+Parallel foundation handoff: [M15-S01a implementation plan](parallel-slice-m15-s01a-repository-ci-evidence.md),
+[M15-S01b operator bindings](parallel-slice-m15-s01b-operator-repository-bindings.md).
 
 Status: **M15-S01a read-only GitHub repository/CI evidence collection is wired
-into the worker and application-scoped API and fixture/PostgreSQL-tested;
-operator binding workflow and credentialed GitHub canary remain**.
+into the worker and application-scoped API and fixture/PostgreSQL-tested.
+M15-S01b operator-managed repository bindings (create, policy edit,
+enable/disable, bounded manual collection via Payload Setup) are implemented
+and locally unit/PostgreSQL tested only; credentialed GitHub canary and
+end-to-end operator exercise remain**.
 
 Build: bind repositories, branches, issue projects, CI, and owners to apps;
 least-privilege GitHub issue/PR/status adapters (official API/MCP); immutable

@@ -584,6 +584,8 @@ describe("PostgresDashboardStore", () => {
       },
       integrationConnections: [],
       schedules: [],
+      repositoryBindings: [],
+      repositoryConnections: [],
     });
     expect(setup?.readiness.activation.ready).toBe(false);
     expect(
@@ -1222,7 +1224,10 @@ function setupSql(): { sql: Sql; queries: string[] } {
     if (query.includes("FROM integration_connections")) {
       return Promise.resolve([]);
     }
-    if (query.includes("FROM run_schedules")) {
+    if (
+      query.includes("FROM run_schedules") ||
+      query.includes("FROM repository_bindings")
+    ) {
       return Promise.resolve([]);
     }
     throw new Error(`Unexpected setup query: ${query}`);
