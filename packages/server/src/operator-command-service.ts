@@ -21,6 +21,7 @@ import type { PosthogContractScheduleService } from "./posthog-contract-schedule
 import type { ReleaseTrainCommandService } from "./release-train-command-service.js";
 import type { ScheduleCommandService } from "./schedule-command-service.js";
 import type { SocialExportCommandService } from "./social-export-command-service.js";
+import type { ExperimentDecisionService } from "./experiment-decision-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-types.js";
 
 export type {
@@ -56,6 +57,10 @@ export type OperatorCommandServices = {
   posthogContractSchedules?: Pick<
     PosthogContractScheduleService,
     "preview" | "apply"
+  >;
+  experimentDecisions?: Pick<
+    ExperimentDecisionService,
+    "bind" | "decide" | "materialize"
   >;
 };
 
@@ -110,6 +115,11 @@ export function buildOperatorCommandHandlers(
     requireService(
       services.posthogContractSchedules,
       "PostHog contract scheduling is unavailable",
+    );
+  const experimentDecisions = () =>
+    requireService(
+      services.experimentDecisions,
+      "Experiment decision service is unavailable",
     );
 
   const memoryCommand = async (
@@ -370,6 +380,28 @@ export function buildOperatorCommandHandlers(
       services.opportunityPlanning.recordOpportunityDisposition(
         command.applicationId,
         command.opportunityId,
+        command.input,
+        actorId,
+      ),
+    "experiment.measurement.bind": (command, actorId) =>
+      experimentDecisions().bind(
+        command.applicationId,
+        command.experimentId,
+        command.input,
+        actorId,
+      ),
+    "experiment.decision.record": (command, actorId) =>
+      experimentDecisions().decide(
+        command.applicationId,
+        command.experimentId,
+        command.input,
+        actorId,
+      ),
+    "experiment.decision.materialize": (command, actorId) =>
+      experimentDecisions().materialize(
+        command.applicationId,
+        command.experimentId,
+        command.decisionId,
         command.input,
         actorId,
       ),

@@ -604,6 +604,7 @@ export function createApp(options: {
     productRoadmap: productRoadmapDecisions,
     productGoalCommitments,
     posthogContractSchedules,
+    experimentDecisions,
   });
   if (options.payloadCommandSecrets?.length) {
     app.use(

@@ -90,6 +90,11 @@ function learningForAlpha(
     productFeedback: [],
     experimentDecisions: [],
     experimentDecisionMaterializations: [],
+    decisionWorkspace: {
+      experiments: [],
+      measurementPlans: [],
+      admittedMeasurements: [],
+    },
     memoryQuality: {
       windowDays: 30,
       recallCount: 0,

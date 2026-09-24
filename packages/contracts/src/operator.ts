@@ -8,11 +8,17 @@ import {
 } from "./common.js";
 import {
   ApplicationIdSchema,
+  ExperimentIdSchema,
   IntegrationConnectionIdSchema,
   OpportunityIdSchema,
   RoadmapItemIdSchema,
   RunScheduleIdSchema,
 } from "./identifiers.js";
+import {
+  ExperimentDecisionMaterializationRequestSchema,
+  ExperimentDecisionRequestSchema,
+  ExperimentMeasurementBindingRequestSchema,
+} from "./experiment-decisions.js";
 import { ApprovalSchema } from "./publishing.js";
 import { Ga4CollectionInputSchema } from "./ga4.js";
 import { SearchConsoleCollectionInputSchema } from "./search-console.js";
@@ -790,6 +796,31 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       applicationId: ApplicationIdSchema,
       opportunityId: OpportunityIdSchema,
       input: OpportunityDispositionRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("experiment.measurement.bind"),
+      applicationId: ApplicationIdSchema,
+      experimentId: ExperimentIdSchema,
+      input: ExperimentMeasurementBindingRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("experiment.decision.record"),
+      applicationId: ApplicationIdSchema,
+      experimentId: ExperimentIdSchema,
+      input: ExperimentDecisionRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("experiment.decision.materialize"),
+      applicationId: ApplicationIdSchema,
+      experimentId: ExperimentIdSchema,
+      decisionId: z.uuid(),
+      input: ExperimentDecisionMaterializationRequestSchema,
     })
     .strict(),
   z
