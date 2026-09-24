@@ -1387,9 +1387,12 @@ fixture-tested; credentialed real-service verification remains pending.
 The broader [Chatwoot integration specification](lantern-chatwoot-integration-spec.md)
 extends this seam in explicit authority stages: passive webhooks, scoped
 read-only investigation, human-assist mutations, controlled AgentBot replies,
-and product-learning projection. The webhook/API adapter stays native and thin;
-agents call Lantern's provider-neutral support tools rather than raw Chatwoot or
-a generic Chatwoot MCP server.
+and product-learning projection. Human-assist mutations (M16-S01c-a) are
+`support.human_assist.propose` commands. They create a pending `ExternalAction`
+for `support.chatwoot.human_assist` and run only after an exact approval
+through `ExternalActionRuntime` and `ChatwootSupportActions`. The webhook/API
+adapter stays native and thin; agents call Lantern's provider-neutral support
+tools rather than raw Chatwoot or a generic Chatwoot MCP server.
 
 ```mermaid
 flowchart LR

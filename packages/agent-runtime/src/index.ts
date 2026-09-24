@@ -13,6 +13,7 @@ export * from "./store-report-collection.js";
 export * from "./execution-error.js";
 export * from "./billed-tool-call-service.js";
 export * from "./external-action-runtime.js";
+export * from "./chatwoot-support-actions.js";
 export * from "./google-play-publication-actions.js";
 export * from "./google-play-release-submission-actions.js";
 export * from "./lifecycle-delivery-actions.js";

@@ -95,6 +95,7 @@ import {
   type CreativeVariantStore,
 } from "@lantern/publishing";
 import { resolveSecret } from "@lantern/config";
+import { SupportHumanAssistCommandService } from "./support-human-assist-command-service.js";
 import {
   defaultEveFleetReconcilePaths,
   RunWispUnixClient,
@@ -582,6 +583,20 @@ export function createApp(options: {
     recordAudit,
     socialExportStore,
   );
+  const supportHumanAssist = new SupportHumanAssistCommandService(
+    applicationStore,
+    externalActionStore,
+    recordAudit,
+    integrationConnectionStore,
+    supportEventStore,
+    evidence,
+    {
+      chatwootAllowedHosts,
+      chatwootTimeoutMs,
+      loadSecret: (secretRef) =>
+        resolveSecret(process.env, { name: secretRef }).reveal(),
+    },
+  );
   const commands = new OperatorCommandService({
     applications: applicationCommands,
     approvals: approvalCommands,
@@ -605,6 +620,7 @@ export function createApp(options: {
     productGoalCommitments,
     posthogContractSchedules,
     experimentDecisions,
+    supportHumanAssist,
   });
   if (options.payloadCommandSecrets?.length) {
     app.use(
