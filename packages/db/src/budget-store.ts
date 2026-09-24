@@ -10,6 +10,7 @@ import {
 import {
   assertBudgetReservationAllowed,
   budgetScopeMatches,
+  type BudgetDimensions,
   type BudgetUsage,
 } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
@@ -43,6 +44,21 @@ export type StoredReservation = {
   status: "reserved" | "settled" | "released";
   createdAt: string;
   settledAt: string | null;
+};
+
+/** Read-only budget snapshot; never a reservation. */
+export type BudgetQuote = {
+  dimensions: {
+    applicationId: string;
+    agentId: string;
+    experimentId: string | null;
+    toolId: string;
+  };
+  billingMonth: string;
+  observedAt: string;
+  expiresAt: string;
+  limits: BudgetLimit[];
+  usages: BudgetUsage[];
 };
 
 export class IdempotencyConflictError extends Error {
@@ -102,6 +118,143 @@ function consumedMicros(
   return BigInt(row.estimated_cost_micros);
 }
 
+type BudgetApplicationRow = {
+  timezone: string;
+  default_monthly_budget_micros: string;
+  billing_month: string;
+  observed_at: Date;
+};
+
+/** Active application row plus one clock reading for the billing month. */
+async function activeBudgetApplication(
+  tx: TransactionSql,
+  applicationId: string,
+  lock: boolean,
+): Promise<BudgetApplicationRow> {
+  const applications = await tx<BudgetApplicationRow[]>`
+    SELECT timezone,
+           default_monthly_budget_micros::text,
+           to_char(clock.observed_at AT TIME ZONE timezone, 'YYYY-MM') AS billing_month,
+           clock.observed_at
+      FROM applications
+     CROSS JOIN (SELECT clock_timestamp() AS observed_at) clock
+     WHERE id = ${applicationId}
+       AND status = 'active'
+     ${lock ? tx`FOR UPDATE OF applications` : tx``}
+  `;
+  const application = applications[0];
+  if (!application)
+    throw new ApplicationNotFoundError(
+      `Active application not found: ${applicationId}`,
+    );
+  return application;
+}
+
+/**
+ * The one place enabled limits (with the application default) and current
+ * month usage are loaded. reserve() locks what it reads; quote() does not.
+ */
+async function loadBudgetState(
+  tx: TransactionSql,
+  applicationId: string,
+  application: BudgetApplicationRow,
+  lock: boolean,
+): Promise<{ limits: BudgetLimit[]; usages: BudgetUsage[] }> {
+  const limitRows = await tx<
+    Array<{
+      application_id: string | null;
+      scope: BudgetLimit["scope"];
+      scope_id: string;
+      monthly_limit_micros: string;
+      warning_percent: number;
+      enabled: boolean;
+      updated_at: Date;
+    }>
+  >`
+    SELECT application_id::text, scope, scope_id, monthly_limit_micros::text,
+           warning_percent, enabled, updated_at
+      FROM budget_limits
+     WHERE enabled
+       AND (application_id = ${applicationId} OR scope = 'portfolio')
+     ${lock ? tx`FOR SHARE` : tx``}
+  `;
+
+  const limits = limitRows.map((row) =>
+    BudgetLimitSchema.parse({
+      applicationId: row.application_id,
+      scope: row.scope,
+      scopeId: row.scope_id,
+      monthlyLimitMicros: row.monthly_limit_micros,
+      warningPercent: row.warning_percent,
+      enabled: row.enabled,
+      updatedAt: row.updated_at.toISOString(),
+    }),
+  );
+  if (!limits.some((limit) => limit.scope === "application")) {
+    limits.push(
+      BudgetLimitSchema.parse({
+        applicationId,
+        scope: "application",
+        scopeId: applicationId,
+        monthlyLimitMicros: application.default_monthly_budget_micros,
+        warningPercent: 80,
+        enabled: true,
+        updatedAt: application.observed_at.toISOString(),
+      }),
+    );
+  }
+
+  // Non-portfolio limits only ever match rows in their own application
+  // (budgetScopeMatches short-circuits on applicationId), so fetch just this
+  // application's month rows instead of every application's.
+  const rows = await tx<StoredReservationRow[]>`
+    SELECT ${reservationColumns(tx)}
+      FROM budget_reservations
+     WHERE billing_month = ${application.billing_month}
+       AND application_id = ${applicationId}
+       AND status <> 'released'
+  `;
+
+  // Portfolio spans all applications; compute it as a scalar SUM rather than
+  // materializing every application's rows. CASE mirrors consumedMicros().
+  let portfolioUsedMicros = 0n;
+  if (limits.some((limit) => limit.scope === "portfolio")) {
+    const [portfolio] = await tx<[{ used: string }]>`
+      SELECT COALESCE(SUM(
+        CASE WHEN status = 'settled'
+             THEN actual_cost_micros
+             ELSE estimated_cost_micros END
+      ), 0)::text AS used
+        FROM budget_reservations
+       WHERE billing_month = ${application.billing_month}
+         AND status <> 'released'
+    `;
+    portfolioUsedMicros = BigInt(portfolio.used);
+  }
+
+  const usages: BudgetUsage[] = limits.map((limit) => {
+    const used =
+      limit.scope === "portfolio"
+        ? portfolioUsedMicros
+        : rows.reduce((total, row) => {
+            const matches = budgetScopeMatches(limit, {
+              applicationId: row.application_id,
+              agentId: row.agent_id,
+              experimentId: row.experiment_id,
+              toolId: row.tool_id,
+            });
+            return matches ? total + consumedMicros(row) : total;
+          }, 0n);
+    return {
+      scope: limit.scope,
+      scopeId: limit.scopeId,
+      usedMicros: used.toString(),
+    };
+  });
+
+  return { limits, usages };
+}
+
 export class PostgresBudgetStore {
   constructor(private readonly sql: Sql) {}
 
@@ -114,28 +267,11 @@ export class PostgresBudgetStore {
     const digest = requestDigest(request);
 
     return this.sql.begin(async (tx) => {
-      const applications = await tx<
-        [
-          {
-            timezone: string;
-            default_monthly_budget_micros: string;
-            billing_month: string;
-          }?,
-        ]
-      >`
-        SELECT timezone,
-               default_monthly_budget_micros::text,
-               to_char(clock_timestamp() AT TIME ZONE timezone, 'YYYY-MM') AS billing_month
-          FROM applications
-         WHERE id = ${request.applicationId}
-           AND status = 'active'
-         FOR UPDATE
-      `;
-      const application = applications[0];
-      if (!application)
-        throw new ApplicationNotFoundError(
-          `Active application not found: ${request.applicationId}`,
-        );
+      const application = await activeBudgetApplication(
+        tx,
+        request.applicationId,
+        true,
+      );
 
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`budget:portfolio:${application.billing_month}`}, 0))`;
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`budget:application:${request.applicationId}:${application.billing_month}`}, 0))`;
@@ -159,98 +295,12 @@ export class PostgresBudgetStore {
         return mapReservation(existing[0]);
       }
 
-      const limitRows = await tx<
-        Array<{
-          application_id: string | null;
-          scope: BudgetLimit["scope"];
-          scope_id: string;
-          monthly_limit_micros: string;
-          warning_percent: number;
-          enabled: boolean;
-          updated_at: Date;
-        }>
-      >`
-        SELECT application_id::text, scope, scope_id, monthly_limit_micros::text,
-               warning_percent, enabled, updated_at
-          FROM budget_limits
-         WHERE enabled
-           AND (application_id = ${request.applicationId} OR scope = 'portfolio')
-         FOR SHARE
-      `;
-
-      const limits = limitRows.map((row) =>
-        BudgetLimitSchema.parse({
-          applicationId: row.application_id,
-          scope: row.scope,
-          scopeId: row.scope_id,
-          monthlyLimitMicros: row.monthly_limit_micros,
-          warningPercent: row.warning_percent,
-          enabled: row.enabled,
-          updatedAt: row.updated_at.toISOString(),
-        }),
+      const { limits, usages } = await loadBudgetState(
+        tx,
+        request.applicationId,
+        application,
+        true,
       );
-      if (!limits.some((limit) => limit.scope === "application")) {
-        limits.push(
-          BudgetLimitSchema.parse({
-            applicationId: request.applicationId,
-            scope: "application",
-            scopeId: request.applicationId,
-            monthlyLimitMicros: application.default_monthly_budget_micros,
-            warningPercent: 80,
-            enabled: true,
-            updatedAt: new Date().toISOString(),
-          }),
-        );
-      }
-
-      // Non-portfolio limits only ever match rows in their own application
-      // (budgetScopeMatches short-circuits on applicationId), so fetch just this
-      // application's month rows instead of every application's.
-      const rows = await tx<StoredReservationRow[]>`
-        SELECT ${reservationColumns(tx)}
-          FROM budget_reservations
-         WHERE billing_month = ${application.billing_month}
-           AND application_id = ${request.applicationId}
-           AND status <> 'released'
-      `;
-
-      // Portfolio spans all applications; compute it as a scalar SUM rather than
-      // materializing every application's rows. CASE mirrors consumedMicros().
-      let portfolioUsedMicros = 0n;
-      if (limits.some((limit) => limit.scope === "portfolio")) {
-        const [portfolio] = await tx<[{ used: string }]>`
-          SELECT COALESCE(SUM(
-            CASE WHEN status = 'settled'
-                 THEN actual_cost_micros
-                 ELSE estimated_cost_micros END
-          ), 0)::text AS used
-            FROM budget_reservations
-           WHERE billing_month = ${application.billing_month}
-             AND status <> 'released'
-        `;
-        portfolioUsedMicros = BigInt(portfolio.used);
-      }
-
-      const usages: BudgetUsage[] = limits.map((limit) => {
-        const used =
-          limit.scope === "portfolio"
-            ? portfolioUsedMicros
-            : rows.reduce((total, row) => {
-                const matches = budgetScopeMatches(limit, {
-                  applicationId: row.application_id,
-                  agentId: row.agent_id,
-                  experimentId: row.experiment_id,
-                  toolId: row.tool_id,
-                });
-                return matches ? total + consumedMicros(row) : total;
-              }, 0n);
-        return {
-          scope: limit.scope,
-          scopeId: limit.scopeId,
-          usedMicros: used.toString(),
-        };
-      });
-
       assertBudgetReservationAllowed(request, limits, usages);
       const reservationId = randomUUID();
       const inserted = await tx<StoredReservationRow[]>`
@@ -268,6 +318,60 @@ export class PostgresBudgetStore {
         throw new Error("Budget reservation insert returned no row");
       return mapReservation(inserted[0]);
     });
+  }
+
+  /**
+   * Non-reserving availability snapshot for `dimensions`: the same limits
+   * (application default included) and month usage reserve() evaluates with
+   * assertBudgetReservationAllowed. It holds no lock and reserves nothing;
+   * callers must treat it as stale after expiresAt and a later activation
+   * must still call reserve().
+   */
+  async quote(
+    dimensions: BudgetDimensions,
+    ttlSeconds: number,
+  ): Promise<BudgetQuote> {
+    if (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 3_600)
+      throw new Error("Budget quote TTL must be 1..3600 seconds");
+    return this.sql.begin(
+      "isolation level repeatable read read only",
+      async (tx) => {
+        const application = await activeBudgetApplication(
+          tx,
+          dimensions.applicationId,
+          false,
+        );
+        const state = await loadBudgetState(
+          tx,
+          dimensions.applicationId,
+          application,
+          false,
+        );
+        const matching = state.limits.filter((limit) =>
+          budgetScopeMatches(limit, dimensions),
+        );
+        return {
+          dimensions: {
+            applicationId: dimensions.applicationId,
+            agentId: dimensions.agentId,
+            experimentId: dimensions.experimentId ?? null,
+            toolId: dimensions.toolId,
+          },
+          billingMonth: application.billing_month,
+          observedAt: application.observed_at.toISOString(),
+          expiresAt: new Date(
+            application.observed_at.getTime() + ttlSeconds * 1_000,
+          ).toISOString(),
+          limits: matching,
+          usages: state.usages.filter((usage) =>
+            matching.some(
+              (limit) =>
+                limit.scope === usage.scope && limit.scopeId === usage.scopeId,
+            ),
+          ),
+        };
+      },
+    );
   }
 
   async settle(
