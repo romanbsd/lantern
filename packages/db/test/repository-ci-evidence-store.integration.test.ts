@@ -6,8 +6,11 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   canonicalSha256,
+  PostgresDashboardStore,
   PostgresEvidenceStore,
   PostgresRepositoryCiEvidenceStore,
+  RepositoryBindingConflictError,
+  RepositoryBindingNotFoundError,
   RepositoryCiConflictError,
 } from "../src/index.js";
 import { recordRepositoryCiItemInTransaction } from "../src/repository-ci-evidence-store.js";
@@ -56,19 +59,21 @@ if (!databaseUrl) {
        granted_scopes, account_identity, manifest_revision, created_by)
       VALUES (${connectionId}, ${companyId}, ${applicationId}, 'application',
        'github', 'GitHub fixture', '["evidence.collect.repository_ci.github"]',
-       '["repo:read"]', 'github://installations/1', 'github@1.0.0', 'test')`;
+       '["repo:read"]', 'github://installations/1/repositories/1001', 'github@1.0.0', 'test')`;
     await sql`INSERT INTO integration_connections
       (id, company_id, application_id, scope, provider, display_name, capabilities,
        granted_scopes, account_identity, manifest_revision, created_by)
       VALUES (${otherConnectionId}, ${companyId}, ${otherApplicationId}, 'application',
        'github', 'GitHub fixture', '["evidence.collect.repository_ci.github"]',
-       '["repo:read"]', 'github://installations/2', 'github@1.0.0', 'test')`;
+       '["repo:read"]', 'github://installations/2/repositories/1002', 'github@1.0.0', 'test')`;
     store = new PostgresRepositoryCiEvidenceStore(sql);
-    const binding = await store.createBinding({
+    const { binding } = await store.createBinding({
+      ...mutation("80808080-8080-4080-8080-808080808080"),
       companyId,
       applicationId,
       provider: "github",
       connectionId,
+      repositoryIdentity: "github://installations/1/repositories/1001",
       repositoryId: "1001",
       owner: "acme",
       name: "widgets",
@@ -76,14 +81,15 @@ if (!databaseUrl) {
       allowedWorkflows: ["ci.yml"],
       issueProject: null,
       capabilities: ["evidence.collect.repository_ci.github"],
-      enabled: true,
     });
     bindingId = binding.id;
     await store.createBinding({
+      ...mutation("81818181-8181-4181-8181-818181818181", otherApplicationId),
       companyId,
       applicationId: otherApplicationId,
       provider: "github",
       connectionId: otherConnectionId,
+      repositoryIdentity: "github://installations/2/repositories/1002",
       repositoryId: "1002",
       owner: "acme",
       name: "gadgets",
@@ -91,7 +97,6 @@ if (!databaseUrl) {
       allowedWorkflows: [],
       issueProject: null,
       capabilities: ["evidence.collect.repository_ci.github"],
-      enabled: true,
     });
   });
 
@@ -376,6 +381,350 @@ if (!databaseUrl) {
     const stored = all.find((item) => item.id === commitEvidence.id);
     expect(stored?.content).toMatchObject({ sha: "d".repeat(40) });
   });
+
+  describe("operator binding mutations", () => {
+    const policy = {
+      owner: "acme",
+      name: "tools",
+      allowedBaseBranches: ["main"],
+      allowedWorkflows: [],
+      issueProject: null,
+    };
+    let toolsBindingId: string;
+
+    const toolsApplicationId = "89898989-8989-4989-8989-898989898989";
+
+    beforeAll(async () => {
+      await sql`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros)
+        VALUES (${toolsApplicationId}, ${companyId}, 'tools-app', 'Tools App', 'active', 1000000)`;
+      await sql`INSERT INTO integration_connections
+        (id, company_id, application_id, scope, provider, display_name, capabilities,
+         granted_scopes, account_identity, manifest_revision, created_by, secret_ref)
+        VALUES ('82828282-8282-4282-8282-828282828282', ${companyId}, ${toolsApplicationId},
+         'application', 'github', 'Tools', '["evidence.collect.repository_ci.github"]',
+         '["repo:read"]', 'github://installations/1/repositories/2002', 'github@1.0.0',
+         'test', 'LANTERN_GITHUB_TOOLS')`;
+    });
+
+    function createTools(
+      requestId: string,
+      overrides: Partial<typeof policy> = {},
+    ) {
+      return store.createBinding({
+        ...mutation(requestId, toolsApplicationId),
+        requestSha256: canonicalSha256({ requestId, ...policy, ...overrides }),
+        companyId,
+        toolsApplicationId,
+        provider: "github",
+        connectionId: "82828282-8282-4282-8282-828282828282",
+        repositoryIdentity: "github://installations/1/repositories/2002",
+        repositoryId: "2002",
+        capabilities: ["evidence.collect.repository_ci.github"],
+        ...policy,
+        ...overrides,
+      });
+    }
+
+    it("replays a create from a fresh store and fails closed on reused request content", async () => {
+      const requestId = "83838383-8383-4383-8383-838383838383";
+      const created = await createTools(requestId);
+      expect(created).toMatchObject({
+        replayed: false,
+        binding: {
+          version: 1,
+          enabled: true,
+          createdBy: "operator:test",
+          repositoryIdentity: "github://installations/1/repositories/2002",
+        },
+      });
+      toolsBindingId = created.binding.id;
+
+      const restarted = new PostgresRepositoryCiEvidenceStore(sql);
+      const replay = await restarted.createBinding({
+        ...mutation(requestId, toolsApplicationId),
+        requestSha256: canonicalSha256({ requestId, ...policy }),
+        companyId,
+        toolsApplicationId,
+        provider: "github",
+        connectionId: "82828282-8282-4282-8282-828282828282",
+        repositoryIdentity: "github://installations/1/repositories/2002",
+        repositoryId: "2002",
+        capabilities: ["evidence.collect.repository_ci.github"],
+        ...policy,
+      });
+      expect(replay).toEqual({ binding: created.binding, replayed: true });
+
+      await expect(
+        createTools(requestId, { name: "renamed" }),
+      ).rejects.toBeInstanceOf(RepositoryBindingConflictError);
+      await expect(
+        createTools("84848484-8484-4484-8484-848484848484"),
+      ).rejects.toThrow("already bound");
+      const [ledger] = await sql<Array<{ count: number }>>`
+        SELECT count(*)::int AS count FROM repository_binding_mutations
+         WHERE application_id = ${toolsApplicationId} AND binding_id = ${toolsBindingId}`;
+      expect(ledger?.count).toBe(1);
+    });
+
+    it("lets exactly one of two concurrent same-version updates win", async () => {
+      const secondSql = postgres(databaseUrl, { max: 1, prepare: false });
+      await secondSql.unsafe(`SET search_path TO ${quote(schema)}, public`);
+      try {
+        const update = (
+          target: PostgresRepositoryCiEvidenceStore,
+          requestId: string,
+          name: string,
+        ) =>
+          target.updateBindingPolicy({
+            ...mutation(requestId, toolsApplicationId),
+            requestSha256: canonicalSha256({ requestId, name }),
+            bindingId: toolsBindingId,
+            expectedVersion: 1,
+            policy: { ...policy, name },
+          });
+        const results = await Promise.allSettled([
+          update(store, "85858585-8585-4585-8585-858585858585", "left"),
+          update(
+            new PostgresRepositoryCiEvidenceStore(secondSql),
+            "86868686-8686-4686-8686-868686868686",
+            "right",
+          ),
+        ]);
+        const winners = results.filter(
+          (result) => result.status === "fulfilled",
+        );
+        const losers = results.filter(
+          (result): result is PromiseRejectedResult =>
+            result.status === "rejected",
+        );
+        expect(winners).toHaveLength(1);
+        expect(losers).toHaveLength(1);
+        expect(losers[0]?.reason).toBeInstanceOf(
+          RepositoryBindingConflictError,
+        );
+        const current = await store.getBinding(
+          toolsApplicationId,
+          toolsBindingId,
+        );
+        expect(current).toMatchObject({
+          version: 2,
+          name: (
+            winners[0] as PromiseFulfilledResult<{ binding: { name: string } }>
+          ).value.binding.name,
+          connectionId: "82828282-8282-4282-8282-828282828282",
+          repositoryIdentity: "github://installations/1/repositories/2002",
+        });
+      } finally {
+        await secondSql.end({ timeout: 5 });
+      }
+    });
+
+    it("toggles with optimistic concurrency, replays, and stays application-scoped", async () => {
+      const requestId = "87878787-8787-4787-8787-878787878787";
+      const disable = (applicationScope = toolsApplicationId) =>
+        store.setBindingEnabled({
+          ...mutation(requestId, applicationScope),
+          requestSha256: canonicalSha256({ requestId, enabled: false }),
+          bindingId: toolsBindingId,
+          expectedVersion: 2,
+          enabled: false,
+        });
+      const disabled = await disable();
+      expect(disabled.binding).toMatchObject({ enabled: false, version: 3 });
+      await expect(disable()).resolves.toEqual({
+        binding: disabled.binding,
+        replayed: true,
+      });
+      await expect(disable(otherApplicationId)).rejects.toBeInstanceOf(
+        RepositoryBindingNotFoundError,
+      );
+      await expect(
+        store.setBindingEnabled({
+          ...mutation(
+            "88888888-8888-4888-8888-888888888888",
+            toolsApplicationId,
+          ),
+          bindingId: toolsBindingId,
+          expectedVersion: 2,
+          enabled: true,
+        }),
+      ).rejects.toThrow("expected version 2, current 3");
+    });
+
+    it("rejects cross-application ledger rows and mismatched identities in the schema", async () => {
+      await expect(
+        sql`INSERT INTO repository_binding_mutations
+          (application_id, company_id, request_id, binding_id, operation,
+           request_sha256, binding_version, result, actor_id)
+          VALUES (${otherApplicationId}, ${companyId}, gen_random_uuid(),
+           ${toolsBindingId}, 'update', ${"a".repeat(64)}, 99, '{}', 'test')`,
+      ).rejects.toThrow(/repository_binding_mutations_binding_fk/);
+      await expect(
+        sql`UPDATE repository_bindings
+               SET repository_identity = 'github://installations/1/repositories/9999'
+             WHERE id = ${toolsBindingId}`,
+      ).rejects.toThrow("repository binding identity is immutable");
+      await expect(
+        sql`UPDATE repository_bindings
+               SET repository_identity = 'github://installations/1/repositories/9999',
+                   repository_id = '9999'
+             WHERE id = ${toolsBindingId}`,
+      ).rejects.toThrow("repository binding identity is immutable");
+      await expect(
+        sql`UPDATE repository_bindings SET connection_id = gen_random_uuid()
+             WHERE id = ${toolsBindingId}`,
+      ).rejects.toThrow("repository binding identity is immutable");
+      await expect(
+        sql`INSERT INTO repository_bindings
+          (company_id, application_id, provider, connection_id, repository_identity,
+           repository_id, owner, name, allowed_base_branches, allowed_workflows,
+           capabilities, enabled, created_by, updated_by)
+          VALUES (${companyId}, ${toolsApplicationId}, 'github',
+           '82828282-8282-4282-8282-828282828282',
+           'github://installations/1/repositories/2002', '9999', 'acme', 'x',
+           '["main"]', '[]', '[]', true, 'test', 'test')`,
+      ).rejects.toThrow(/repository_bindings_identity_check/);
+      await expect(
+        sql`UPDATE repository_binding_mutations SET request_sha256 = ${"b".repeat(64)}
+             WHERE binding_id = ${toolsBindingId}`,
+      ).rejects.toThrow("repository binding mutations are append-only");
+      await expect(
+        sql`DELETE FROM repository_bindings WHERE id = ${toolsBindingId}`,
+      ).rejects.toThrow("repository binding mutations are append-only");
+    });
+
+    it("runs the policy gate only for a new request id, so a same-content retry replays", async () => {
+      const request = mutation(
+        "77777777-7777-4777-8777-777777777777",
+        toolsApplicationId,
+      );
+      const current = await store.getBinding(
+        toolsApplicationId,
+        toolsBindingId,
+      );
+      if (!current) throw new Error("tools binding missing");
+      const toggle = (precondition: () => Promise<void>) =>
+        store.setBindingEnabled(
+          {
+            ...request,
+            bindingId: toolsBindingId,
+            expectedVersion: current.version,
+            enabled: !current.enabled,
+          },
+          precondition,
+        );
+      const refused = new Error("connection revoked");
+      await expect(toggle(() => Promise.reject(refused))).rejects.toBe(refused);
+      await expect(
+        store.getBinding(toolsApplicationId, toolsBindingId),
+      ).resolves.toEqual(current);
+
+      const applied = await toggle(async () => undefined);
+      expect(applied.replayed).toBe(false);
+      await expect(toggle(() => Promise.reject(refused))).resolves.toEqual({
+        binding: applied.binding,
+        replayed: true,
+      });
+    });
+
+    it("lets application deletion cascade the append-only ledger", async () => {
+      const doomedApplicationId = "87878787-8787-4787-8787-878787878787";
+      const doomedConnectionId = "86868686-8686-4686-8686-868686868686";
+      await sql`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros)
+        VALUES (${doomedApplicationId}, ${companyId}, 'doomed-app', 'Doomed App', 'active', 1000000)`;
+      await sql`INSERT INTO integration_connections
+        (id, company_id, application_id, scope, provider, display_name, capabilities,
+         granted_scopes, account_identity, manifest_revision, created_by, secret_ref)
+        VALUES (${doomedConnectionId}, ${companyId}, ${doomedApplicationId},
+         'application', 'github', 'Doomed', '["evidence.collect.repository_ci.github"]',
+         '["repo:read"]', 'github://installations/1/repositories/3003', 'github@1.0.0',
+         'test', 'LANTERN_GITHUB_DOOMED')`;
+      await store.createBinding({
+        ...mutation(
+          "85858585-8585-4585-8585-858585858585",
+          doomedApplicationId,
+        ),
+        companyId,
+        provider: "github",
+        connectionId: doomedConnectionId,
+        repositoryIdentity: "github://installations/1/repositories/3003",
+        repositoryId: "3003",
+        capabilities: ["evidence.collect.repository_ci.github"],
+        ...policy,
+      });
+
+      await sql`DELETE FROM applications WHERE id = ${doomedApplicationId}`;
+      const [remaining] = await sql<[{ count: number }]>`
+        SELECT count(*)::int AS count FROM repository_binding_mutations
+         WHERE application_id = ${doomedApplicationId}`;
+      expect(remaining.count).toBe(0);
+    });
+
+    it("projects bindings, collection status, and eligible connections into setup without secrets", async () => {
+      await sql`INSERT INTO collection_cursors
+        (application_id, id, company_id, provider, stream, cursor, cursor_sha256,
+         last_attempt_at, status, error_code, trace_id, created_by_kind, created_by_id,
+         version)
+        VALUES (${toolsApplicationId}, gen_random_uuid(), ${companyId}, 'github',
+         ${`repository_ci.github.${toolsBindingId}`}, '{}', ${"b".repeat(64)},
+         '2026-09-20T11:00:00Z', 'failed', 'rate_limited', gen_random_uuid(),
+         'service', 'test', 1)`;
+      await sql`INSERT INTO agent_runs
+        (id, company_id, application_id, role, capability, status, input,
+         idempotency_key, trace_id, requested_by_kind, requested_by_id)
+        VALUES (gen_random_uuid(), ${companyId}, ${toolsApplicationId}, 'researcher',
+         'evidence.collect.repository_ci.github', 'queued',
+         ${sql.json({ bindingId: toolsBindingId })}, 'repository-ci:test',
+         gen_random_uuid(), 'human', 'operator:test')`;
+      for (const id of [applicationId, toolsApplicationId]) {
+        await sql`INSERT INTO application_controls (application_id) VALUES (${id})`;
+        await sql`INSERT INTO application_configurations (application_id, configuration)
+          VALUES (${id}, '{"productSummary":"Repository fixture"}')`;
+      }
+      const dashboard = new PostgresDashboardStore(sql);
+      const setup = await dashboard.applicationSetup(toolsApplicationId);
+      expect(setup?.repositoryBindings).toEqual([
+        expect.objectContaining({
+          id: toolsBindingId,
+          connectionDisplayName: "Tools",
+          repositoryIdentity: "github://installations/1/repositories/2002",
+          enabled: true,
+          version: 4,
+          collection: expect.objectContaining({
+            status: "failed",
+            errorCode: "rate_limited",
+          }),
+          latestRun: expect.objectContaining({ status: "queued" }),
+        }),
+      ]);
+      expect(setup?.repositoryConnections).toEqual([
+        {
+          id: "82828282-8282-4282-8282-828282828282",
+          displayName: "Tools",
+          repositoryIdentity: "github://installations/1/repositories/2002",
+        },
+      ]);
+      expect(JSON.stringify(setup?.repositoryBindings)).not.toContain(
+        "LANTERN_GITHUB_TOOLS",
+      );
+      // The fixture connection for the first application has no secret
+      // reference, so it is not offered for binding.
+      const plain = await dashboard.applicationSetup(applicationId);
+      expect(plain?.repositoryConnections).toEqual([]);
+      expect(plain?.repositoryBindings.map((item) => item.id)).toEqual([
+        bindingId,
+      ]);
+    });
+  });
+
+  function mutation(requestId: string, scope = applicationId) {
+    return {
+      applicationId: scope,
+      requestId,
+      requestSha256: canonicalSha256({ requestId }),
+      actorId: "operator:test",
+    };
+  }
 
   function issue(input: {
     evidenceId: string;

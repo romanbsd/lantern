@@ -103,6 +103,8 @@ import {
   GoalCommitmentRequestConflictError,
   GoalCommitmentSupersessionError,
   GoalCommitmentLinkRequestConflictError,
+  RepositoryBindingConflictError,
+  RepositoryBindingNotFoundError,
 } from "@lantern/db";
 import {
   ChatwootSupportActionError,
@@ -231,7 +233,8 @@ export function classifyHttpError(
     error instanceof GoalCommitmentSeriesNotFoundError ||
     error instanceof GoalCommitmentBaselineNotFoundError ||
     error instanceof GoalCommitmentEvidenceNotFoundError ||
-    error instanceof GoalCommitmentNotFoundError
+    error instanceof GoalCommitmentNotFoundError ||
+    error instanceof RepositoryBindingNotFoundError
   ) {
     return knownError(
       error,
@@ -309,7 +312,8 @@ export function classifyHttpError(
     error instanceof GoalCommitmentBaselineSeriesMismatchError ||
     error instanceof GoalCommitmentBaselineNotPastError ||
     error instanceof GoalCommitmentRequestConflictError ||
-    error instanceof GoalCommitmentLinkRequestConflictError
+    error instanceof GoalCommitmentLinkRequestConflictError ||
+    error instanceof RepositoryBindingConflictError
   ) {
     return knownError(
       error,

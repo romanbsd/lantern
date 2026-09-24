@@ -8,6 +8,9 @@ import {
   AsoConnectInspectionInputSchema,
   CustomerVoiceCollectionInputSchema,
   MarketClaimInputSchema,
+  RepositoryBindingIdSchema,
+  RepositoryCiCollectionQueueRequestSchema,
+  RepositoryCiEvidenceCollectionInputSchema,
   SearchConsoleSiteUrlSchema,
   StoreReportCollectionInputSchema,
   GooglePlayListingCollectionInputSchema,
@@ -42,9 +45,11 @@ import {
   googlePlayMcpProvider,
   googlePlayPublisherScope,
   googlePlayReportingScope,
+  githubProvider,
   marketClaimCapability,
   parseAppleAppAccountIdentity,
   parseGooglePlayAccountIdentity,
+  repositoryCiEvidenceCollectionCapability,
   searchConsoleProvider,
   searchConsoleReadOnlyScope,
   storeReportCollectionCapability,
@@ -57,6 +62,7 @@ import {
   type GooglePlayListingCollectionInput,
   type MarketClaimInput,
   type OperatorApplication,
+  type RepositoryCiCollectionQueueRequest,
   type SearchConsoleCollectionInput,
   type StoreReportCollectionInput,
 } from "@lantern/contracts";
@@ -64,12 +70,16 @@ import {
   ApplicationNotFoundError,
   type ApplicationStore,
   type IntegrationConnectionStore,
+  RepositoryBindingConflictError,
+  RepositoryBindingNotFoundError,
+  type RepositoryCiEvidenceStore,
 } from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
 import {
   queueCapabilityRunFromConnection,
   queueCapabilityRunWithoutConnection,
 } from "./capability-run-queue.js";
+import { repositoryBindingConnectionRejection } from "./repository-binding-command-service.js";
 import type { RunControl } from "./routes/runs.js";
 
 function missingApplication(applicationId: string): ApplicationNotFoundError {
@@ -82,6 +92,10 @@ export class CollectionQueueService {
     private readonly connections: IntegrationConnectionStore,
     private readonly runControl: RunControl,
     private readonly audit: AuditRecorder,
+    private readonly repositoryBindings?: Pick<
+      RepositoryCiEvidenceStore,
+      "getBinding"
+    >,
   ) {}
 
   private async requireApplication(
@@ -542,6 +556,72 @@ export class CollectionQueueService {
         operation: input.operation.kind,
         accountIdentity: connection.accountIdentity,
         manifestRevision: connection.manifestRevision,
+      }),
+    });
+    return run;
+  }
+
+  /**
+   * Queues the existing read-only GitHub collector for one binding. The
+   * repository identity comes from the authoritative binding row, never the
+   * caller; the request id is the run idempotency key, so an ambiguous retry
+   * replays the same run instead of queuing another.
+   */
+  async queueRepositoryCiCollection(
+    rawApplicationId: string,
+    rawBindingId: string,
+    raw: RepositoryCiCollectionQueueRequest,
+    actorId: string,
+  ): Promise<Run> {
+    const applicationId = ApplicationIdSchema.parse(rawApplicationId);
+    const bindingId = RepositoryBindingIdSchema.parse(rawBindingId);
+    const { requestId, ...bounds } =
+      RepositoryCiCollectionQueueRequestSchema.parse(raw);
+    if (!this.repositoryBindings)
+      throw new Error("Repository binding store is unavailable");
+    const binding = await this.repositoryBindings.getBinding(
+      applicationId,
+      bindingId,
+    );
+    if (!binding)
+      throw new RepositoryBindingNotFoundError(
+        "Repository binding was not found for this application",
+      );
+    if (!binding.enabled)
+      throw new RepositoryBindingConflictError(
+        "Repository binding is disabled; enable it before collecting",
+      );
+    const { run } = await queueCapabilityRunFromConnection({
+      runControl: this.runControl,
+      connections: this.connections,
+      audit: this.audit,
+      applicationId,
+      connectionId: binding.connectionId,
+      actorId,
+      assertConnection: (connection) =>
+        repositoryBindingConnectionRejection(
+          connection,
+          applicationId,
+          binding.repositoryIdentity,
+        ),
+      role: "researcher",
+      capability: repositoryCiEvidenceCollectionCapability,
+      input: RepositoryCiEvidenceCollectionInputSchema.parse({
+        provider: githubProvider,
+        bindingId: binding.id,
+        expectedRepositoryIdentity: binding.repositoryIdentity,
+        ...bounds,
+      }),
+      idempotencyKey: `repository-ci:${applicationId}:${requestId}`,
+      auditEventType: "repository_ci.collection.queued",
+      auditMessage: "Repository CI evidence collection queued",
+      auditMetadata: (connection) => ({
+        connectionId: connection.id,
+        bindingId: binding.id,
+        bindingVersion: binding.version,
+        repositoryIdentity: binding.repositoryIdentity,
+        requestId,
+        ...bounds,
       }),
     });
     return run;

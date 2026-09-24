@@ -19,6 +19,7 @@ import type { ProductGoalCommitmentService } from "./product-goal-commitment-ser
 import type { ProductRoadmapDecisionService } from "./product-roadmap-decision-service.js";
 import type { PosthogContractScheduleService } from "./posthog-contract-schedules.js";
 import type { ReleaseTrainCommandService } from "./release-train-command-service.js";
+import type { RepositoryBindingCommandService } from "./repository-binding-command-service.js";
 import type { ScheduleCommandService } from "./schedule-command-service.js";
 import type { SocialExportCommandService } from "./social-export-command-service.js";
 import type { ExperimentDecisionService } from "./experiment-decision-service.js";
@@ -64,6 +65,7 @@ export type OperatorCommandServices = {
     "bind" | "decide" | "materialize"
   >;
   supportHumanAssist?: SupportHumanAssistCommandService;
+  repositoryBindings?: RepositoryBindingCommandService;
 };
 
 type CommandOf<T extends PayloadOperatorCommand["type"]> = Extract<
@@ -127,6 +129,12 @@ export function buildOperatorCommandHandlers(
     requireService(
       services.supportHumanAssist,
       "Support human-assist actions are unavailable",
+    );
+
+  const repositoryBindings = () =>
+    requireService(
+      services.repositoryBindings,
+      "Repository binding service is unavailable",
     );
 
   const memoryCommand = async (
@@ -415,6 +423,33 @@ export function buildOperatorCommandHandlers(
         command.applicationId,
         command.experimentId,
         command.decisionId,
+        command.input,
+        actorId,
+      ),
+    "repository_ci.binding.create": (command, actorId) =>
+      repositoryBindings().createBinding(
+        command.applicationId,
+        command.input,
+        actorId,
+      ),
+    "repository_ci.binding.update": (command, actorId) =>
+      repositoryBindings().updateBinding(
+        command.applicationId,
+        command.bindingId,
+        command.input,
+        actorId,
+      ),
+    "repository_ci.binding.enabled": (command, actorId) =>
+      repositoryBindings().setBindingEnabled(
+        command.applicationId,
+        command.bindingId,
+        command.input,
+        actorId,
+      ),
+    "repository_ci.collection.queue": (command, actorId) =>
+      collectionQueues().queueRepositoryCiCollection(
+        command.applicationId,
+        command.bindingId,
         command.input,
         actorId,
       ),

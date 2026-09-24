@@ -11,9 +11,16 @@ import {
   ExperimentIdSchema,
   IntegrationConnectionIdSchema,
   OpportunityIdSchema,
+  RepositoryBindingIdSchema,
   RoadmapItemIdSchema,
   RunScheduleIdSchema,
 } from "./identifiers.js";
+import {
+  RepositoryBindingCreateRequestSchema,
+  RepositoryBindingEnabledRequestSchema,
+  RepositoryBindingUpdateRequestSchema,
+  RepositoryCiCollectionQueueRequestSchema,
+} from "./repository-ci-evidence.js";
 import {
   ExperimentDecisionMaterializationRequestSchema,
   ExperimentDecisionRequestSchema,
@@ -829,6 +836,37 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       experimentId: ExperimentIdSchema,
       decisionId: z.uuid(),
       input: ExperimentDecisionMaterializationRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("repository_ci.binding.create"),
+      applicationId: ApplicationIdSchema,
+      input: RepositoryBindingCreateRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("repository_ci.binding.update"),
+      applicationId: ApplicationIdSchema,
+      bindingId: RepositoryBindingIdSchema,
+      input: RepositoryBindingUpdateRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("repository_ci.binding.enabled"),
+      applicationId: ApplicationIdSchema,
+      bindingId: RepositoryBindingIdSchema,
+      input: RepositoryBindingEnabledRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("repository_ci.collection.queue"),
+      applicationId: ApplicationIdSchema,
+      bindingId: RepositoryBindingIdSchema,
+      input: RepositoryCiCollectionQueueRequestSchema,
     })
     .strict(),
   z

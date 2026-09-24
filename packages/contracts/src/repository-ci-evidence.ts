@@ -8,6 +8,11 @@ import {
 export const githubProvider = "github";
 export const repositoryCiEvidenceCollectionCapability =
   "evidence.collect.repository_ci.github";
+
+/** Collection-cursor stream for one binding; shared by collector and reads. */
+export const repositoryCiStreamPrefix = "repository_ci.github.";
+export const repositoryCiStream = (bindingId: string): string =>
+  `${repositoryCiStreamPrefix}${bindingId}`;
 export const githubRepositoryReadScope = "repo:read";
 // ponytail: like mastodonAdapterRevision, a manually bumped marker for the
 // request/response mapping this adapter implements (no versioned SDK to pin).
@@ -41,6 +46,9 @@ export const GitHubCheckConclusionSchema = z.enum([
 // (test) and the parser (exec) below so the two can never drift apart.
 const GITHUB_REPOSITORY_IDENTITY_PATTERN =
   /^github:\/\/installations\/([0-9]+)\/repositories\/([0-9]+)$/;
+/** The same pattern for PostgreSQL `~` filters (ARE accepts this syntax). */
+export const githubRepositoryIdentityPatternSource =
+  GITHUB_REPOSITORY_IDENTITY_PATTERN.source;
 
 /**
  * GitHub repository IDs (not owner/name, which change on rename or transfer)
@@ -84,21 +92,120 @@ const GitHubRepositoryNameSchema = z
   .max(100)
   .regex(/^[A-Za-z0-9._-]+$/);
 
-const GitHubBranchNameSchema = z.string().min(1).max(250);
+// A subset of git check-ref-format: no whitespace, control characters, or
+// ref metacharacters; no leading/trailing slash, empty segment, segment
+// starting with a dot, ".lock" segment suffix, trailing dot, "..", or "@{".
+const GitHubBranchNameSchema = z
+  .string()
+  .min(1)
+  .max(250)
+  .regex(
+    /^(?!\/)(?!.*\/$)(?!.*\/\/)(?!.*\.\.)(?!.*@\{)(?!\.)(?!.*\/\.)(?!.*\.$)(?!.*\.lock(?:\/|$))[^\s~^:?*[\\\p{Cc}]+$/u,
+  );
+
+// Workflow display names (the collector matches job.workflow_name) may
+// contain spaces, so entries are trimmed rather than rejected for them.
+const GitHubWorkflowNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(250)
+  .regex(/^[^\p{Cc}]+$/u);
+
+// Allowlists are sets: duplicates are rejected (not silently merged) and the
+// accepted set is sorted so equal policies always hash and store identically.
+function uniqueSortedList<T extends z.ZodType<string>>(
+  item: T,
+  bounds: { min: number; max: number },
+) {
+  return z
+    .array(item)
+    .min(bounds.min)
+    .max(bounds.max)
+    .superRefine((values, context) => {
+      if (new Set(values).size !== values.length)
+        context.addIssue({ code: "custom", message: "Entries must be unique" });
+    })
+    .transform((values) => [...values].sort());
+}
+
+const RepositoryBindingPolicyShape = {
+  owner: GitHubOwnerSchema,
+  name: GitHubRepositoryNameSchema,
+  allowedBaseBranches: uniqueSortedList(GitHubBranchNameSchema, {
+    min: 1,
+    max: 50,
+  }),
+  allowedWorkflows: uniqueSortedList(GitHubWorkflowNameSchema, {
+    min: 0,
+    max: 100,
+  }).default([]),
+  issueProject: z.string().trim().min(1).max(200).nullable().default(null),
+};
 
 export const RepositoryBindingInputSchema = z
   .object({
     connectionId: IntegrationConnectionIdSchema,
     repositoryIdentity: GitHubRepositoryIdentitySchema,
-    owner: GitHubOwnerSchema,
-    name: GitHubRepositoryNameSchema,
-    allowedBaseBranches: z.array(GitHubBranchNameSchema).min(1).max(50),
-    allowedWorkflows: z.array(z.string().min(1).max(250)).max(100).default([]),
-    issueProject: z.string().min(1).max(200).nullable().default(null),
+    ...RepositoryBindingPolicyShape,
   })
   .strict();
 export type RepositoryBindingInput = z.infer<
   typeof RepositoryBindingInputSchema
+>;
+
+/**
+ * connectionId and repositoryIdentity are fixed at creation; update carries
+ * only the mutable descriptive/policy fields (strict, so an attempt to send
+ * either immutable field is rejected rather than ignored).
+ */
+export const RepositoryBindingCreateRequestSchema =
+  RepositoryBindingInputSchema.extend({
+    requestId: z.uuid(),
+  }).strict();
+export type RepositoryBindingCreateRequest = z.input<
+  typeof RepositoryBindingCreateRequestSchema
+>;
+
+export const RepositoryBindingUpdateRequestSchema = z
+  .object({
+    requestId: z.uuid(),
+    expectedVersion: z.number().int().positive(),
+    ...RepositoryBindingPolicyShape,
+    // Update replaces the whole policy: omitting a field must fail closed,
+    // not silently default (an empty workflow list means "all workflows").
+    allowedWorkflows: RepositoryBindingPolicyShape.allowedWorkflows.unwrap(),
+    issueProject: RepositoryBindingPolicyShape.issueProject.unwrap(),
+  })
+  .strict();
+export type RepositoryBindingUpdateRequest = z.input<
+  typeof RepositoryBindingUpdateRequestSchema
+>;
+
+export const RepositoryBindingEnabledRequestSchema = z
+  .object({
+    requestId: z.uuid(),
+    expectedVersion: z.number().int().positive(),
+    enabled: z.boolean(),
+  })
+  .strict();
+export type RepositoryBindingEnabledRequest = z.input<
+  typeof RepositoryBindingEnabledRequestSchema
+>;
+
+const CollectionBoundsShape = {
+  pageSize: z.number().int().min(1).max(100).default(50),
+  pageLimit: z.number().int().min(1).max(20).default(5),
+  itemLimit: z.number().int().min(1).max(500).default(200),
+  freshnessHours: z.number().int().min(1).max(168).default(24),
+};
+
+/** Operator request; binding identity is derived server-side, never sent. */
+export const RepositoryCiCollectionQueueRequestSchema = z
+  .object({ requestId: z.uuid(), ...CollectionBoundsShape })
+  .strict();
+export type RepositoryCiCollectionQueueRequest = z.input<
+  typeof RepositoryCiCollectionQueueRequestSchema
 >;
 
 export const RepositoryCiEvidenceCollectionInputSchema = z
@@ -106,10 +213,7 @@ export const RepositoryCiEvidenceCollectionInputSchema = z
     provider: z.literal(githubProvider),
     bindingId: RepositoryBindingIdSchema,
     expectedRepositoryIdentity: GitHubRepositoryIdentitySchema,
-    pageSize: z.number().int().min(1).max(100).default(50),
-    pageLimit: z.number().int().min(1).max(20).default(5),
-    itemLimit: z.number().int().min(1).max(500).default(200),
-    freshnessHours: z.number().int().min(1).max(168).default(24),
+    ...CollectionBoundsShape,
   })
   .strict();
 export type RepositoryCiEvidenceCollectionInput = z.infer<

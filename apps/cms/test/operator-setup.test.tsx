@@ -55,6 +55,8 @@ const setup: ApplicationSetup = {
   },
   integrationConnections: [],
   schedules: [],
+  repositoryBindings: [],
+  repositoryConnections: [],
 };
 
 function renderSetup(value: ApplicationSetup = setup, section?: string) {
@@ -591,6 +593,275 @@ describe("OperatorSetup", () => {
     });
     expect(calls[2]?.[0]).toEqual(calls[1]?.[0]);
     expect(calls[2]?.[1]).toBe(calls[1]?.[1]);
+  });
+  describe("GitHub repositories", () => {
+    const connectionId = "e3333333-3333-4333-8333-333333333333";
+    const bindingId = "b4444444-4444-4444-8444-444444444444";
+    const repositoryIdentity = "github://installations/42/repositories/1001";
+    const binding: ApplicationSetup["repositoryBindings"][number] = {
+      id: bindingId,
+      connectionId,
+      connectionDisplayName: "Spore GitHub",
+      repositoryIdentity,
+      owner: "spore",
+      name: "app",
+      allowedBaseBranches: ["main"],
+      allowedWorkflows: ["ci"],
+      issueProject: null,
+      enabled: false,
+      version: 3,
+      updatedAt: "2026-09-20T10:00:00.000Z",
+      collection: {
+        provider: "github",
+        stream: `repository_ci.github.${bindingId}`,
+        status: "failed",
+        watermarkAt: null,
+        lastAttemptAt: "2026-09-20T11:00:00.000Z",
+        lastSuccessAt: null,
+        freshUntil: null,
+        errorCode: "rate_limited",
+        errorMessage: "slow down",
+      },
+      latestRun: {
+        id: "c5555555-5555-4555-8555-555555555555",
+        status: "failed",
+        createdAt: "2026-09-20T11:00:00.000Z",
+      },
+    };
+    const githubSetup: ApplicationSetup = {
+      ...setup,
+      integrationConnections: [
+        {
+          id: connectionId,
+          scope: "application",
+          provider: "github",
+          displayName: "Spore GitHub",
+          accountIdentity: repositoryIdentity,
+          secretRef: "LANTERN_GITHUB_TOKEN_SECRET",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: null,
+        },
+      ],
+      repositoryConnections: [
+        { id: connectionId, displayName: "Spore GitHub", repositoryIdentity },
+      ],
+      repositoryBindings: [binding],
+    };
+
+    function section(container: HTMLElement) {
+      return container.querySelector<HTMLElement>(
+        'section[aria-label="GitHub repositories"]',
+      )!;
+    }
+
+    function button(root: HTMLElement, label: string) {
+      return Array.from(root.querySelectorAll("button")).find(
+        (candidate) => candidate.textContent === label,
+      ) as HTMLButtonElement;
+    }
+
+    it("shows binding policy and collection status without secret references", () => {
+      const repositories = section(renderSetup(githubSetup).container);
+      const text = repositories.textContent ?? "";
+      expect(text).toContain("spore/app");
+      expect(text).toContain(repositoryIdentity);
+      expect(text).toContain("disabled · v3");
+      expect(text).toContain("failed");
+      expect(text).toContain("rate_limited");
+      expect(repositories.innerHTML).not.toContain(
+        "LANTERN_GITHUB_TOKEN_SECRET",
+      );
+      expect(button(repositories, "Collect now").disabled).toBe(true);
+    });
+
+    it("retains the create request id across an ambiguous retry and resets it after success", async () => {
+      vi.mocked(submitLanternCommand)
+        .mockRejectedValueOnce(new Error("connection closed"))
+        .mockResolvedValue(
+          new Response(JSON.stringify({ ok: true }), { status: 200 }),
+        );
+      const repositories = section(
+        renderSetup({ ...githubSetup, repositoryBindings: [] }).container,
+      );
+      const prefix = `#repository-new-${applicationId}`;
+      changeInput(repositories.querySelector(`${prefix}-owner`)!, " spore ");
+      changeInput(repositories.querySelector(`${prefix}-name`)!, "app");
+      changeInput(
+        repositories.querySelector(`${prefix}-branches`)!,
+        "release, main",
+      );
+      const form = repositories.querySelector("form")!;
+      const submit = () =>
+        form.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      submit();
+      await vi.waitFor(() =>
+        expect(repositories.textContent).toContain("connection closed"),
+      );
+      submit();
+      await vi.waitFor(() =>
+        expect(repositories.textContent).toContain(
+          "Repository binding created.",
+        ),
+      );
+      submit();
+      await vi.waitFor(() =>
+        expect(vi.mocked(submitLanternCommand)).toHaveBeenCalledTimes(3),
+      );
+
+      const commands = vi
+        .mocked(submitLanternCommand)
+        .mock.calls.map((call) => call[0] as { input: { requestId: string } });
+      expect(commands[0]).toEqual({
+        type: "repository_ci.binding.create",
+        applicationId,
+        input: {
+          requestId: commands[0]!.input.requestId,
+          connectionId,
+          repositoryIdentity,
+          owner: "spore",
+          name: "app",
+          allowedBaseBranches: ["release", "main"],
+          allowedWorkflows: [],
+          issueProject: null,
+        },
+      });
+      expect(commands[1]).toEqual(commands[0]);
+      expect(commands[2]!.input.requestId).not.toBe(
+        commands[0]!.input.requestId,
+      );
+    });
+
+    it("starts a new request id when the operator changes the payload", async () => {
+      vi.mocked(submitLanternCommand).mockResolvedValue(
+        new Response(JSON.stringify({ message: "stale" }), { status: 409 }),
+      );
+      const repositories = section(renderSetup(githubSetup).container);
+      const form = repositories.querySelector<HTMLFormElement>(
+        `[data-repository-binding="${bindingId}"] form`,
+      )!;
+      const submit = () =>
+        form.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      submit();
+      await vi.waitFor(() =>
+        expect(repositories.textContent).toContain("stale"),
+      );
+      changeInput(
+        repositories.querySelector(`#repository-${bindingId}-workflows`)!,
+        "ci, release",
+      );
+      submit();
+      await vi.waitFor(() =>
+        expect(vi.mocked(submitLanternCommand)).toHaveBeenCalledTimes(2),
+      );
+
+      const commands = vi
+        .mocked(submitLanternCommand)
+        .mock.calls.map((call) => call[0] as { input: { requestId: string } });
+      expect(commands[0]).toMatchObject({
+        type: "repository_ci.binding.update",
+        applicationId,
+        bindingId,
+        input: { expectedVersion: 3, allowedWorkflows: ["ci"] },
+      });
+      expect(commands[1]).toMatchObject({
+        input: { allowedWorkflows: ["ci", "release"] },
+      });
+      expect(commands[1]!.input.requestId).not.toBe(
+        commands[0]!.input.requestId,
+      );
+    });
+
+    it("enables with the expected version and queues bounded collection", async () => {
+      vi.mocked(submitLanternCommand).mockResolvedValue(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+      const repositories = section(
+        renderSetup({
+          ...githubSetup,
+          repositoryBindings: [
+            binding,
+            {
+              ...binding,
+              id: "b6666666-6666-4666-8666-666666666666",
+              enabled: true,
+            },
+          ],
+        }).container,
+      );
+      const [disabled, enabled] = Array.from(
+        repositories.querySelectorAll<HTMLElement>("[data-repository-binding]"),
+      );
+      button(disabled!, "Enable").click();
+      await vi.waitFor(() =>
+        expect(disabled!.textContent).toContain("Repository enabled."),
+      );
+      button(enabled!, "Collect now").click();
+      await vi.waitFor(() =>
+        expect(enabled!.textContent).toContain("Collection queued."),
+      );
+
+      const commands = vi.mocked(submitLanternCommand).mock.calls;
+      expect(commands[0]?.[0]).toMatchObject({
+        type: "repository_ci.binding.enabled",
+        bindingId,
+        input: { expectedVersion: 3, enabled: true },
+      });
+      expect(commands[1]?.[0]).toMatchObject({
+        type: "repository_ci.collection.queue",
+        bindingId: "b6666666-6666-4666-8666-666666666666",
+        input: {
+          pageSize: 50,
+          pageLimit: 5,
+          itemLimit: 200,
+          freshnessHours: 24,
+        },
+      });
+    });
+
+    it("re-seeds the edit form from a refreshed version and keeps the save status", async () => {
+      vi.mocked(submitLanternCommand).mockResolvedValue(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+      const { container, root } = renderSetup(githubSetup);
+      const repositories = section(container);
+      const workflows = () =>
+        repositories.querySelector<HTMLInputElement>(
+          `#repository-${bindingId}-workflows`,
+        )!;
+      changeInput(workflows(), "release, ci");
+      repositories
+        .querySelector<HTMLFormElement>(
+          `[data-repository-binding="${bindingId}"] form`,
+        )!
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      await vi.waitFor(() =>
+        expect(repositories.textContent).toContain("Repository policy saved."),
+      );
+
+      flushSync(() => {
+        root.render(
+          <OperatorSetup
+            setup={{
+              ...githubSetup,
+              repositoryBindings: [
+                { ...binding, version: 4, allowedWorkflows: ["ci", "release"] },
+              ],
+            }}
+          />,
+        );
+      });
+
+      expect(workflows().value).toBe("ci, release");
+      expect(repositories.textContent).toContain("Repository policy saved.");
+      expect(repositories.textContent).toContain("v4");
+    });
   });
 });
 
