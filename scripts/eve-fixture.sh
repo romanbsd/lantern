@@ -9,7 +9,7 @@ operation=${1:-eval}
 case "$operation" in
   build)
     cd "$fixture_root"
-    exec "$eve" build
+    exec "$eve" build --skip-sandbox-prewarm
     ;;
   eval)
     cd "$fixture_root"

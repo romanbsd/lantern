@@ -109,8 +109,8 @@ importers:
   apps/eve-host-fixture:
     dependencies:
       eve:
-        specifier: ^0.62.0
-        version: 0.62.0(@opentelemetry/api@1.9.1)(ai@7.0.106(zod@4.6.5))
+        specifier: ^0.64.0
+        version: 0.64.1(@opentelemetry/api@1.9.1)(ai@7.0.106(zod@4.6.5))
     devDependencies:
       typescript:
         specifier: ^6.0.3
@@ -125,8 +125,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/agent-runtime
       eve:
-        specifier: ^0.62.0
-        version: 0.62.0(@opentelemetry/api@1.9.1)(ai@7.0.106(zod@4.6.5))
+        specifier: ^0.64.0
+        version: 0.64.1(@opentelemetry/api@1.9.1)(ai@7.0.106(zod@4.6.5))
     devDependencies:
       typescript:
         specifier: ^6.0.3
@@ -214,8 +214,8 @@ importers:
         specifier: workspace:*
         version: link:../publishing
       eve:
-        specifier: ^0.62.0
-        version: 0.62.0(@opentelemetry/api@1.9.1)(ai@7.0.106(zod@4.6.5))
+        specifier: ^0.64.0
+        version: 0.64.1(@opentelemetry/api@1.9.1)(ai@7.0.106(zod@4.6.5))
       pg-boss:
         specifier: ^12.33.6
         version: 12.33.6
@@ -2264,10 +2264,6 @@ packages:
     cpu: [x64]
     os: [linux]
 
-  '@smithy/core@3.34.1':
-    resolution: {integrity: sha512-dLcOUxz8YCv1RZUMKq6GbyUf95pLbrqh34bPvpCZ1+CByFF31BEAFewZjsGCnVsZTKdThNENfGyAgk2TJqVwSw==}
-    engines: {node: '>=18.0.0'}
-
   '@smithy/core@3.35.0':
     resolution: {integrity: sha512-zRMhfkByhT2snNdr1si24vJitU6Cr9ix2MikUfWmkAgp4jrNP0GcKSP5YvwQ+TlI8AZXER5QOGJn3JsVtSD9/A==}
     engines: {node: '>=18.0.0'}
@@ -2286,10 +2282,6 @@ packages:
 
   '@smithy/signature-v4@5.7.3':
     resolution: {integrity: sha512-7ImGm+FkHRLcBaRttIAMZ6bzJZWb2cJGoYjq46F2UjycujWzrL9GEN9h4w7eQyXJYnltrUhxbbieBAIRrdqpow==}
-    engines: {node: '>=18.0.0'}
-
-  '@smithy/types@4.18.0':
-    resolution: {integrity: sha512-CgB6HHWer/vrKps24ulRIbpcpb7K4xAU7SkZ7YHzBPlwHsvsrCJFEXK421s+cJzX+ZrqtA/TuU5w1HzI7k9N8A==}
     engines: {node: '>=18.0.0'}
 
   '@smithy/types@4.19.0':
@@ -3457,14 +3449,15 @@ packages:
     resolution: {integrity: sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==}
     engines: {node: '>= 0.6'}
 
-  eve@0.62.0:
-    resolution: {integrity: sha512-tQ9bb4CT/EhxVSpnSUu/HjWCDu9Enk719H6i8ZOk6N7xv43zdB7TBn5+h+95EVfK+S0bU2fd9Cxq2bXWVS0EQQ==}
+  eve@0.64.1:
+    resolution: {integrity: sha512-dOvgtqg6RAx1I8x5cuzQeKyMXx8YXhEwixQGjdDRJUne6g46tcHNHz4IObOq92+SfSiL4wdS0SqnZnMrH4oOeQ==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
       '@opentelemetry/api': ^1.0.0
       ai: ^7.0.105
       braintrust: ^3.0.0
+      chat: ^4.41.0
       dd-trace: ^6.13.0
       just-bash: ^3.1.0
       microsandbox: ^0.5.0
@@ -3472,6 +3465,8 @@ packages:
       '@opentelemetry/api':
         optional: true
       braintrust:
+        optional: true
+      chat:
         optional: true
       dd-trace:
         optional: true
@@ -5046,10 +5041,6 @@ packages:
   undici@7.29.1:
     resolution: {integrity: sha512-RYONW2MeafgYlkVOKYKkA/Ag7BmXqgIWCa8t1m0JcxrQg9pI9lEqRhAOruOBCbAohOa/gkCF+iPi9hrgvTzu6Q==}
     engines: {node: '>=20.18.1'}
-
-  undici@8.10.2:
-    resolution: {integrity: sha512-/y4/bH9YNU5hi9NIrpOuvGXFcxrj3CMrV+/AYpowAYTpHn8gX/XPFjNy766FPoYY0miQhdW977JFWKGNhBdwyQ==}
-    engines: {node: '>=22.19.0'}
 
   undici@8.11.0:
     resolution: {integrity: sha512-AdzuGcAkzhbha3GgCSoUBx2P0quwym6qdFNCQz/fDGZc8w9XJ741wHUbt2kTmfPz+ZIOMkySFkiY7RXmiDDC8w==}
@@ -6872,11 +6863,6 @@ snapshots:
   '@runwisp/linux-x64@0.16.4':
     optional: true
 
-  '@smithy/core@3.34.1':
-    dependencies:
-      '@smithy/types': 4.18.0
-      tslib: 2.8.1
-
   '@smithy/core@3.35.0':
     dependencies:
       '@smithy/types': 4.19.0
@@ -6884,8 +6870,8 @@ snapshots:
 
   '@smithy/credential-provider-imds@4.5.2':
     dependencies:
-      '@smithy/core': 3.34.1
-      '@smithy/types': 4.18.0
+      '@smithy/core': 3.35.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/fetch-http-handler@5.8.0':
@@ -6902,12 +6888,8 @@ snapshots:
 
   '@smithy/signature-v4@5.7.3':
     dependencies:
-      '@smithy/core': 3.34.1
-      '@smithy/types': 4.18.0
-      tslib: 2.8.1
-
-  '@smithy/types@4.18.0':
-    dependencies:
+      '@smithy/core': 3.35.0
+      '@smithy/types': 4.19.0
       tslib: 2.8.1
 
   '@smithy/types@4.19.0':
@@ -7966,7 +7948,7 @@ snapshots:
 
   etag@1.8.1: {}
 
-  eve@0.62.0(@opentelemetry/api@1.9.1)(ai@7.0.106(zod@4.6.5)):
+  eve@0.64.1(@opentelemetry/api@1.9.1)(ai@7.0.106(zod@4.6.5)):
     dependencies:
       ai: 7.0.106(zod@4.6.5)
       nitro: 3.0.260903-beta
@@ -8388,7 +8370,7 @@ snapshots:
       parse5: 8.0.1
       saxes: 6.0.0
       tough-cookie: 6.0.2
-      undici: 8.10.2
+      undici: 8.11.0
       w3c-xmlserializer: 5.0.0
       webidl-conversions: 8.0.1
       whatwg-mimetype: 5.0.0
@@ -9586,9 +9568,6 @@ snapshots:
   undici@7.29.0: {}
 
   undici@7.29.1: {}
-
-  undici@8.10.2:
-    optional: true
 
   undici@8.11.0: {}
 

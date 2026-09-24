@@ -37,7 +37,7 @@ case "$operation" in
       "$eve" info --agent "$role" --json >/dev/null
       (
         cd "$application_root/agents/$role"
-        "$eve" build
+        "$eve" build --skip-sandbox-prewarm
       )
     done
     exec node "$repository_root/scripts/eve-marketing-verify.mjs"
