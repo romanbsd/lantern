@@ -111,6 +111,12 @@ Spore and Mycologist still supply the first reviewed filesystem policy packs. Ap
 | Native and Docker VPS operations                | artifacts implemented, host verification pending   | runnable services   | systemd/Nginx, Docker Compose, standalone CMS packaging, backup/restore scripts; clean Ubuntu and restore drills remain pending                                                         |
 | Full closed-loop acceptance                     | partial                                            | all prior items     | Experiment decision/outcome/learning workflow is durable and API-visible; no automatic scheduler or live Spore-to-Mycologist provider E2E has been exercised                            |
 
+Reconciliation after `1add604e`: the authenticated Payload Learning workspace
+now exposes experiment measurement binding, deterministic decision recording,
+and explicit accepted-decision materialization through the existing domain
+services. Full closed-loop acceptance remains partial because automatic
+decision scheduling and a live cross-application provider E2E are still absent.
+
 ## Requirements-to-evidence matrix
 
 | Requirement                                     | Production path                                | Executable evidence                         | Independent oracle / negative control                                                                      |

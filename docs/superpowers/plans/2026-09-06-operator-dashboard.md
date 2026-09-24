@@ -24,8 +24,15 @@ of retroactively claiming how every procedural step was performed.
 | 7–11  | Learning, campaigns, listing, measurement, and setup               | `a9eeddd`, `2dc74b6`, `aba5792`, `5f6a0c3`, `6fecff5` |
 | 12    | Snapshot dump retired; operator pages are the production dashboard | `bdaba17`                                             |
 
-The next roadmap slice is G2-S00 production proofing. Store writes remain
-blocked until that real-service gate passes.
+Follow-on commit `1add604e` extended the Learning workspace with experiment
+measurement binding, deterministic decision recording, and explicitly
+confirmed accepted-decision materialization. It reuses the signed command relay
+and authoritative domain services rather than introducing dashboard-owned
+policy or persistence.
+
+The next roadmap work remains production proofing and unfinished provider
+adapters/automation. This follow-on adds a human operator seam only; it does not
+satisfy a real-service gate or authorize autonomous store writes.
 
 **Revision:** After `f026426` (in-house product intake). Feedback is Learning +
 attention, not a new tab and not another dump section.

@@ -1,6 +1,6 @@
 # Autonomous mobile-app company milestone plan
 
-Status: approved direction; implementation roadmap reconciled 2026-09-19
+Status: approved direction; implementation roadmap reconciled 2026-09-24
 
 Delivery: M01 through M07-S03 and the prerequisite M04-S05 are complete at the
 levels stated below. M08-S01a's provider-neutral read-side workspace is locally
@@ -1542,9 +1542,11 @@ products provide.
 
 ### M10-S01 — Experiment provider adapters and decision ledger
 
-Status: **decision ledger, accepted-decision materialization, native GrowthBook
-result ingestion, and PostHog daily event totals and bounded D1–D14 retention implemented;
-PostHog funnels and GrowthBook flag mutation remain**. See
+Status: **decision ledger, accepted-decision materialization, authenticated
+operator bind/decide/materialize controls, native GrowthBook result ingestion,
+and PostHog daily event totals and bounded D1–D14 retention implemented;
+PostHog funnels, automatic decision scheduling, and GrowthBook flag mutation
+remain**. See
 [M10-S01a experiment decision ledger](experiment-decision-ledger-plan.md) and
 [M10-S01b accepted decision materialization](experiment-decision-materialization-plan.md).
 
@@ -1572,6 +1574,13 @@ guards remain deterministic Lantern policy over provider timestamps.
 Exit: golden fixtures reproduce Lantern stop/continue/scale decisions from
 pinned provider result artifacts; peeking or stale provider windows cannot
 silently win; Lantern never becomes the runtime flag evaluator.
+
+The Payload Learning workspace now reads an application-scoped decision
+workspace and relays measurement binding, `stop`/`continue`/`scale` decision
+recording, and explicitly confirmed accepted-decision materialization to the
+existing authoritative services. This closes the human operator seam; it does
+not make provider evaluation autonomous or establish credentialed/browser E2E
+or production proof.
 
 ### M10-S02 — Attribution and causal confidence
 
