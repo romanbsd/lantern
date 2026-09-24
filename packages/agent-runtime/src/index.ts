@@ -44,3 +44,6 @@ export * from "./unifapi-public-data.js";
 export * from "./unifapi-serp-evidence.js";
 export * from "./worker-runtime.js";
 export * from "./paid-media-reconciliation.js";
+export * from "./capability-autonomy-service.js";
+export * from "./capability-reliability-service.js";
+export * from "./capability-reliability-safety-projector.js";

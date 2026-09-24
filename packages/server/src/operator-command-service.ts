@@ -2,6 +2,7 @@ import {
   PayloadOperatorCommandSchema,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
+import type { CapabilityReliabilityService } from "@lantern/agent-runtime";
 import type { AuditRecorder } from "@lantern/observability";
 import type { CollectionQueueService } from "./collection-queue-service.js";
 import type { ExternalActionProposalService } from "./external-action-proposal-service.js";
@@ -66,6 +67,10 @@ export type OperatorCommandServices = {
   >;
   supportHumanAssist?: SupportHumanAssistCommandService;
   repositoryBindings?: RepositoryBindingCommandService;
+  capabilityReliability?: Pick<
+    CapabilityReliabilityService,
+    "createConfig" | "recompute" | "recordDecision"
+  >;
 };
 
 type CommandOf<T extends PayloadOperatorCommand["type"]> = Extract<
@@ -135,6 +140,12 @@ export function buildOperatorCommandHandlers(
     requireService(
       services.repositoryBindings,
       "Repository binding service is unavailable",
+    );
+
+  const reliability = () =>
+    requireService(
+      services.capabilityReliability,
+      "Capability reliability service is unavailable",
     );
 
   const memoryCommand = async (
@@ -426,6 +437,21 @@ export function buildOperatorCommandHandlers(
         command.input,
         actorId,
       ),
+    "capability_reliability.config.create": (command, actorId) =>
+      reliability().createConfig(command.applicationId, command.input, {
+        kind: "human",
+        id: actorId,
+      }),
+    "capability_reliability.recompute": (command, actorId) =>
+      reliability().recompute(command.applicationId, command.input, {
+        kind: "human",
+        id: actorId,
+      }),
+    "capability_reliability.decision.record": (command, actorId) =>
+      reliability().recordDecision(command.applicationId, command.input, {
+        kind: "human",
+        id: actorId,
+      }),
     "repository_ci.binding.create": (command, actorId) =>
       repositoryBindings().createBinding(
         command.applicationId,

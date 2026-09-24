@@ -28,4 +28,5 @@ export * from "./application-readiness.js";
 export * from "./application-lifecycle.js";
 export * from "./repository-ci-evidence.js";
 export * from "./capability-autonomy.js";
+export * from "./capability-reliability.js";
 export * from "./paid-media-draft-simulation.js";

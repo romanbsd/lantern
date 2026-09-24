@@ -27,6 +27,11 @@ import {
   ExperimentMeasurementBindingRequestSchema,
 } from "./experiment-decisions.js";
 import { ApprovalSchema } from "./publishing.js";
+import {
+  CreateReliabilityConfigInputSchema,
+  RecomputeReliabilityInputSchema,
+  RecordReliabilityDecisionInputSchema,
+} from "./capability-reliability.js";
 import { Ga4CollectionInputSchema } from "./ga4.js";
 import { SearchConsoleCollectionInputSchema } from "./search-console.js";
 import { StoreReportCollectionInputSchema } from "./store-reports.js";
@@ -867,6 +872,27 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       applicationId: ApplicationIdSchema,
       bindingId: RepositoryBindingIdSchema,
       input: RepositoryCiCollectionQueueRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("capability_reliability.config.create"),
+      applicationId: ApplicationIdSchema,
+      input: CreateReliabilityConfigInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("capability_reliability.recompute"),
+      applicationId: ApplicationIdSchema,
+      input: RecomputeReliabilityInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("capability_reliability.decision.record"),
+      applicationId: ApplicationIdSchema,
+      input: RecordReliabilityDecisionInputSchema,
     })
     .strict(),
   z
