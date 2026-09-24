@@ -1,7 +1,8 @@
 # M10-S01a — Experiment decision ledger
 
-Status: implemented in this slice; real provider adapters and automatic
-experiment outcome materialization remain future work.
+Status: implemented, with accepted-decision materialization and authenticated
+Payload operator controls now delivered. Automatic decision scheduling and
+remaining provider work remain future work.
 
 ## Purpose
 
@@ -28,7 +29,8 @@ flowchart LR
   B --> D
   R[Operator decision request] --> D
   D --> L[(Experiment decision ledger)]
-  L -. later slice .-> T[Experiment lifecycle transition]
+  L --> M[Accepted-decision materializer]
+  M --> T[Experiment lifecycle transition]
 ```
 
 ## Contract and policy
@@ -103,15 +105,20 @@ state, but not free-text rationale or provider content.
   must continue to normalize into admitted evidence rather than write this
   ledger directly.
 
-## Verification and next slice
+## Verification and delivered follow-on
 
 Behavior tests cover accepted and refused actions, stale/future evidence,
 inactive experiments, safe stopping, cross-plan rejection, HTTP validation, and
 lineage persistence. Migration/application and repository quality gates verify
 the PostgreSQL schema and production wiring.
 
-The next dependent slice should implement an idempotent decision materializer:
-an accepted ledger row becomes an explicit experiment lifecycle transition and
-outcome evidence, preserving decision ID as causation. It must never materialize
-a refused decision and must reconcile ambiguous/replayed writes without
-re-evaluating the provider result.
+M10-S01b delivered the idempotent materializer: an accepted ledger row becomes
+an explicit experiment lifecycle transition and outcome evidence while
+preserving the decision ID as causation. Commit `1add604e` subsequently exposed
+measurement binding, decision recording, and explicit materialization through
+the authenticated Payload Learning workspace. These controls relay to the same
+authoritative services; they do not evaluate provider results or mutate
+PostgreSQL directly.
+
+Automatic evaluation scheduling, credentialed provider exercises, and the
+separate `won → scaled` rollout decision remain outside this slice.

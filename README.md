@@ -418,7 +418,12 @@ and recalled-pattern provenance are not wired yet. The operator Learning page
 shows each application's ranked opportunities, evidence citations, and current
 decision. Its controls configure the versioned weights, submit normalized
 impact/effort/fit assessments, and record accept/reject/defer reasons through
-the same private signed command boundary as other operator mutations.
+the same private signed command boundary as other operator mutations. The same
+workspace also presents active experiments, eligible measurement plans, and
+admitted measurement snapshots so an operator can bind, record a deterministic
+`stop`/`continue`/`scale` decision, and explicitly materialize an accepted
+decision. Those actions invoke Lantern's existing domain services; Payload is
+only the authenticated read model and command relay.
 Evidence records retain bounded canonical JSON as well as its verified digest,
 and recent application evidence is passed to marketing agents only as untrusted
 context. See [the evidence collection plan](docs/authoritative-evidence-collection-plan.md).

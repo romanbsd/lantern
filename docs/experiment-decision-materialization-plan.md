@@ -1,6 +1,7 @@
 # M10-S01b — Accepted experiment decision materialization
 
-Status: implemented in this slice; provider adapters and the separate
+Status: implemented and exposed through authenticated Payload operator
+controls; automatic decision scheduling, provider proof, and the separate
 `won → scaled` rollout action remain future work.
 
 ## Purpose
@@ -78,9 +79,13 @@ sequenceDiagram
 - `POST /api/applications/:applicationId/lifecycle/experiments/:experimentId/decisions/:decisionId/materializations`
 - `GET /api/applications/:applicationId/lifecycle/experiments/:experimentId/decision-materializations`
 
-Payload shows the resulting status change beside each decision and calls out
-accepted decisions that have not yet been materialized. PostgreSQL remains the
-source of truth; Payload does not infer an effect from the decision verdict.
+Payload shows the resulting status change beside each decision, calls out
+accepted decisions that have not yet been materialized, and requires an
+explicit confirmation before relaying materialization through the signed
+operator command boundary. The same Learning workspace can bind an experiment
+to a measurement plan and record a `stop`, `continue`, or `scale` decision
+against admitted measurement evidence. PostgreSQL remains the source of truth;
+Payload does not infer an effect from the decision verdict.
 
 ## Verification boundary
 
@@ -90,3 +95,9 @@ causation. Route tests prove authenticated actor relay and application/
 experiment/decision scoping. Migration tests verify the exactly-once and
 composite-foreign-key constraints; real-PostgreSQL migration and lifecycle
 suites exercise the production schema and transition store.
+
+Commit `1add604e` adds RTL/component coverage for measurement binding and
+confirmed materialization plus dashboard-store tests for the
+application-scoped read model. Direct UI coverage of decision recording, a
+credentialed provider-to-decision browser exercise, and production deployment
+proof have not yet been completed.
