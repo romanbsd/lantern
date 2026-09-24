@@ -52,3 +52,4 @@ export * from "./support-investigation-store.js";
 export * from "./schema.js";
 export * from "./paid-media-reconciliation-store.js";
 export * from "./capability-autonomy-store.js";
+export * from "./paid-media-draft-store.js";

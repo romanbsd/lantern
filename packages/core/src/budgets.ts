@@ -60,8 +60,13 @@ function usageFor(limit: BudgetLimit, usages: readonly BudgetUsage[]): bigint {
   return BigInt(matching?.usedMicros ?? "0");
 }
 
+/**
+ * Pure evaluation shared by reservation and non-reserving quotes: only the
+ * scope dimensions and the requested amount participate.
+ */
 export function evaluateBudgetReservation(
-  request: BudgetReservationRequest,
+  request: Pick<BudgetReservationRequest, "estimatedCostMicros"> &
+    BudgetDimensions,
   limits: readonly BudgetLimit[],
   usages: readonly BudgetUsage[],
 ): BudgetEvaluation {
