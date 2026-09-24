@@ -68,6 +68,7 @@ export default defineConfig({
               "packages/db/src/paid-media-reconciliation-store.ts",
               "packages/db/src/capability-autonomy-store.ts",
               "packages/db/src/capability-reliability-store.ts",
+              "packages/db/src/support-product-signal-store.ts",
               "packages/db/src/attribution-confidence-store.ts",
               "packages/db/src/billed-tool-call-store.ts",
               "packages/db/src/posthog-contract-coverage-store.ts",

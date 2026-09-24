@@ -1411,7 +1411,12 @@ A support-endpoint mapping may refine it by provider account and inbox; email,
 free text, labels, contact search, and fuzzy application names never establish
 scope. Chatwoot may be a `ProductFeedback` intake channel, but Lantern owns
 feedback deduplication, triage, opportunity ranking, and learning. Labels such
-as `feature-request` are routing projections, not votes. Raw payloads and
+as `feature-request` are routing projections, not votes. M16-S01e-a adds a
+derived support-signal ledger: redacted support evidence can be proposed,
+validated, and explicitly clustered, and only a validated cluster can be
+materialized into canonical `ProductFeedback` with `sourceKind=support_summary`.
+Support volume, labels, and message counts do not set priority or prove cause.
+See [M16-S01e-a](parallel-slice-m16-s01e-support-product-signals.md). Raw payloads and
 attachments use restricted configurable retention and never enter general
 prompts or Mnemon. Customer-visible writes use collision-free idempotency and
 resulting-state reconciliation after ambiguous responses.

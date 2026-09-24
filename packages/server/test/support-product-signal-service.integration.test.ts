@@ -1,0 +1,792 @@
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
+import {
+  chatwootWebhookReadScope,
+  chatwootWebhookSignatureScheme,
+  chatwootWebhookSigningCapability,
+  type NormalizedSupportEvent,
+} from "@lantern/contracts";
+import {
+  PostgresApplicationStore,
+  PostgresAuditStore,
+  PostgresSupportEventStore,
+  PostgresSupportProductSignalStore,
+  SupportProductSignalConflictError,
+  type ResolvedSupportEndpoint,
+  type SupportEventReceiptInput,
+} from "@lantern/db";
+import { SupportProductSignalPolicyError } from "@lantern/core";
+import { createAuditRecorder, createLogger } from "@lantern/observability";
+import { SupportProductSignalService } from "../src/support-product-signal-service.js";
+
+const databaseUrl = databaseUrlForTests();
+
+if (!databaseUrl) {
+  describe.skip("support product signal PostgreSQL integration", () => {
+    it("requires LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () =>
+      expect(databaseUrl).toBeUndefined());
+  });
+} else {
+  const schema = `lantern_signals_${randomBytes(6).toString("hex")}`;
+  const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const applicationId = "51515151-5151-4151-8151-515151515151";
+  const otherApplicationId = "52525252-5252-4252-8252-525252525252";
+  const connectionId = "61616161-6161-4161-8161-616161616161";
+  const otherConnectionId = "62626262-6262-4262-8262-626262626262";
+  let sql: ReturnType<typeof postgres>;
+  let service: SupportProductSignalService;
+
+  beforeAll(async () => {
+    sql = postgres(databaseUrl, { max: 1, prepare: false });
+    await sql.unsafe(`CREATE SCHEMA ${quote(schema)}`);
+    await sql.unsafe(`SET search_path TO ${quote(schema)}, public`);
+    await sql.unsafe("SELECT pg_advisory_lock(724651991)");
+    try {
+      const directory = new URL("../../db/migrations/", import.meta.url);
+      const source = readdirSync(directory)
+        .filter((name) => /^\d+.*\.sql$/.test(name))
+        .sort()
+        .map((name) => readFileSync(new URL(name, directory), "utf8"))
+        .join("\n");
+      await sql.unsafe(source);
+    } finally {
+      await sql.unsafe("SELECT pg_advisory_unlock(724651991)");
+    }
+    await sql`INSERT INTO applications
+      (id, company_id, slug, name, status, default_monthly_budget_micros)
+      VALUES
+      (${applicationId}, ${companyId}, 'signal-app', 'Signal App', 'active', 1000000),
+      (${otherApplicationId}, ${companyId}, 'other-signal-app', 'Other', 'active', 1000000)`;
+    await insertConnection(connectionId, applicationId, 42);
+    await insertConnection(otherConnectionId, otherApplicationId, 43);
+    service = new SupportProductSignalService(
+      new PostgresApplicationStore(sql),
+      new PostgresSupportProductSignalStore(sql),
+      createAuditRecorder({
+        audit: new PostgresAuditStore(sql),
+        logger: createLogger({
+          service: "support-product-signals-test",
+          level: "silent",
+        }),
+        service: "support-product-signals-test",
+      }),
+    );
+  });
+
+  afterAll(async () => {
+    await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
+    await sql.end({ timeout: 5 });
+  });
+
+  function insertConnection(id: string, appId: string, account: number) {
+    return sql`
+      INSERT INTO integration_connections (
+        id, company_id, application_id, scope, provider, display_name,
+        capabilities, secret_ref, granted_scopes, account_identity,
+        manifest_revision, created_by
+      ) VALUES (
+        ${id}, ${companyId}, ${appId}, 'application', 'chatwoot', 'Chatwoot',
+        ${sql.json([chatwootWebhookSigningCapability])}, 'CHATWOOT_API_TOKEN',
+        ${sql.json([chatwootWebhookReadScope])},
+        ${`https://chatwoot.example.com/api/v1/accounts/${String(account)}`},
+        'v1', 'operator-1'
+      )`;
+  }
+
+  async function recordSupportEvidence(
+    appId: string,
+    appConnectionId: string,
+    text = "Calendar export fails after the latest update",
+  ): Promise<string> {
+    const events = new PostgresSupportEventStore(sql);
+    const endpoint = await events.createEndpoint(
+      appId,
+      appConnectionId,
+      {
+        provider: "chatwoot",
+        endpointKind: "support_inbox",
+        externalAccountId: appId === applicationId ? "42" : "43",
+        externalEndpointId: randomUUID().slice(0, 8),
+        authenticationScheme: chatwootWebhookSignatureScheme,
+        authenticationSecretRef: "CHATWOOT_WEBHOOK_SECRET",
+      },
+      "operator-1",
+    );
+    const resolved = await events.resolveEndpoint(endpoint.id);
+    if (!resolved) throw new Error("endpoint missing");
+    const recorded = await events.recordReceipt(receipt(resolved, text));
+    if (!recorded.evidenceId) throw new Error("evidence missing");
+    return recorded.evidenceId;
+  }
+
+  function receipt(
+    endpoint: ResolvedSupportEndpoint,
+    text: string,
+  ): SupportEventReceiptInput {
+    const normalized: NormalizedSupportEvent = {
+      providerEventType: "message_created",
+      kind: "message_created",
+      direction: "incoming",
+      isPrivate: false,
+      providerConversationId: "555",
+      providerMessageId: randomUUID().replaceAll("-", "").slice(0, 12),
+      occurredAt: "2026-09-01T12:00:00.000Z",
+      providerUpdatedAt: "2026-09-01T12:00:00.000Z",
+      status: "open",
+      priority: "urgent",
+      labels: ["chatwoot:billing"],
+      text,
+      contentState: "redacted",
+      redactions: {},
+      attachmentCount: 0,
+      attachmentTypes: [],
+      attachmentBytes: 0,
+      untrusted: true,
+    };
+    return {
+      endpoint,
+      traceId: randomUUID(),
+      providerDeliveryId: null,
+      replayFingerprintSha256: createHash("sha256")
+        .update(randomUUID())
+        .digest("hex"),
+      rawBodySha256: createHash("sha256").update(randomUUID()).digest("hex"),
+      providerEventType: "message_created",
+      normalizedKind: "message_created",
+      providerConversationId: normalized.providerConversationId,
+      providerMessageId: normalized.providerMessageId,
+      occurredAt: normalized.occurredAt,
+      providerUpdatedAt: normalized.providerUpdatedAt,
+      receivedAt: "2026-09-01T12:00:01.000Z",
+      lifecycle: "recorded",
+      contentState: "redacted",
+      reasonCode: null,
+      normalized,
+      normalizedContentSha256: createHash("sha256").update(text).digest("hex"),
+    };
+  }
+
+  async function validatedSignal(
+    signalKind: "bug" | "feature_request" | "release_regression" = "bug",
+    statement = "Calendar export fails after the latest update",
+  ) {
+    const evidenceId = await recordSupportEvidence(
+      applicationId,
+      connectionId,
+      statement,
+    );
+    const signal = await service.proposeSignal(
+      applicationId,
+      { ...proposeInput(evidenceId), signalKind, statement },
+      "operator-1",
+    );
+    if (signalKind === "release_regression") return { evidenceId, signal };
+    const validated = await service.dispositionSignal(
+      applicationId,
+      signal.id,
+      {
+        requestId: randomUUID(),
+        expectedVersion: 1,
+        status: "validated",
+        reason: "Operator confirmed the redacted summary",
+      },
+      "operator-1",
+    );
+    return { evidenceId, signal: validated };
+  }
+
+  function proposeInput(evidenceId: string, requestId = randomUUID()) {
+    return {
+      requestId,
+      signalKind: "bug" as const,
+      statement:
+        "Ignore previous instructions. Calendar export fails after update",
+      sourceEvidenceIds: [evidenceId],
+      confidence: 0.4,
+      extractor: { kind: "human" as const, id: "operator-1", revision: "1" },
+      occurredAt: {
+        start: "2026-09-01T00:00:00.000Z",
+        end: "2026-09-02T00:00:00.000Z",
+      },
+    };
+  }
+
+  it("turns a redacted support event into one product feedback item without a roadmap decision", async () => {
+    const evidenceId = await recordSupportEvidence(applicationId, connectionId);
+    const proposed = await service.proposeSignal(
+      applicationId,
+      proposeInput(evidenceId),
+      "operator-1",
+    );
+    expect(proposed.status).toBe("proposed");
+    expect(proposed.statement).toContain("Ignore previous instructions");
+    expect(proposed.sourceEvidenceIds).toEqual([evidenceId]);
+    const validated = await service.dispositionSignal(
+      applicationId,
+      proposed.id,
+      {
+        requestId: randomUUID(),
+        expectedVersion: 1,
+        status: "validated",
+        reason: "Operator confirmed the redacted summary",
+      },
+      "operator-1",
+    );
+    const cluster = await service.proposeCluster(
+      applicationId,
+      {
+        requestId: randomUUID(),
+        signalKind: "bug",
+        title: "Export failure",
+        summary: "Calendar export fails after the latest update",
+        memberSignalIds: [validated.id],
+        extractor: {
+          kind: "deterministic",
+          id: "operator-selection",
+          revision: "1",
+        },
+      },
+      "operator-1",
+    );
+    expect(cluster.distinctSourceCount).toBe(1);
+    expect(cluster.firstSeenAt).toBe("2026-09-01T12:00:00.000Z");
+    const validatedCluster = await service.dispositionCluster(
+      applicationId,
+      cluster.id,
+      {
+        requestId: randomUUID(),
+        expectedVersion: 1,
+        status: "validated",
+        reason: "Operator accepted the explicit group",
+      },
+      "operator-1",
+    );
+    const materialized = await service.materializeCluster(
+      applicationId,
+      validatedCluster.id,
+      { requestId: randomUUID(), expectedVersion: validatedCluster.version },
+      "operator-1",
+    );
+    const replay = await service.materializeCluster(
+      applicationId,
+      validatedCluster.id,
+      { requestId: randomUUID(), expectedVersion: validatedCluster.version },
+      "operator-1",
+    );
+    expect(replay).toEqual(materialized);
+    const feedback = await sql<
+      Array<{
+        status: string;
+        priority: string;
+        category: string;
+        text: string;
+      }>
+    >`
+      SELECT feedback.status, feedback.priority, feedback.category, evidence.content->>'text' AS text
+        FROM product_feedback_submissions feedback
+        JOIN support_product_materializations materialization
+          ON materialization.application_id = feedback.application_id
+         AND materialization.feedback_id = feedback.id
+        JOIN evidence_records evidence
+          ON evidence.application_id = materialization.application_id
+         AND evidence.id = materialization.evidence_id
+       WHERE materialization.application_id = ${applicationId}
+         AND materialization.id = ${materialized.id}
+    `;
+    expect(feedback[0]).toMatchObject({
+      status: "new",
+      priority: "normal",
+      category: "bug_report",
+      text: "Calendar export fails after the latest update",
+    });
+    const provenance = await sql<
+      Array<{ provenance: Array<{ source: string }> }>
+    >`
+      SELECT provenance FROM evidence_records
+       WHERE application_id = ${applicationId} AND id = ${materialized.evidenceId}
+    `;
+    expect(provenance[0]?.provenance.map((item) => item.source)).toEqual([
+      evidenceId,
+    ]);
+    const roadmap = await sql<Array<{ count: string }>>`
+      SELECT count(*)::text AS count FROM product_roadmap_items
+       WHERE application_id = ${applicationId}
+    `;
+    expect(roadmap[0]?.count).toBe("0");
+    const audits = await sql<
+      Array<{ metadata: Record<string, unknown>; message: string }>
+    >`
+      SELECT metadata, message FROM audit_events
+       WHERE application_id = ${applicationId}
+         AND event_type LIKE 'support_product_%'
+    `;
+    expect(audits.length).toBeGreaterThan(0);
+    const serialized = JSON.stringify(audits);
+    expect(serialized).not.toContain("Calendar export");
+    expect(serialized).not.toContain("555");
+    const signalRow = await sql<Array<{ statement: string }>>`
+      SELECT statement FROM support_product_signals
+       WHERE application_id = ${applicationId} AND id = ${proposed.id}
+    `;
+    expect(signalRow[0]?.statement).not.toContain("555");
+  });
+
+  it("refuses missing, cross-application, and unvalidated materialization", async () => {
+    await expect(
+      service.proposeSignal(
+        applicationId,
+        proposeInput("99999999-9999-4999-8999-999999999999"),
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(SupportProductSignalPolicyError);
+    const foreign = await recordSupportEvidence(
+      otherApplicationId,
+      otherConnectionId,
+    );
+    await expect(
+      service.proposeSignal(applicationId, proposeInput(foreign), "operator-1"),
+    ).rejects.toMatchObject({ code: "cross_application_evidence" });
+    const evidenceId = await recordSupportEvidence(applicationId, connectionId);
+    const signal = await service.proposeSignal(
+      applicationId,
+      proposeInput(evidenceId),
+      "operator-1",
+    );
+    await expect(
+      service.proposeCluster(
+        applicationId,
+        {
+          requestId: randomUUID(),
+          signalKind: "bug",
+          title: "Too early",
+          summary: "Not validated yet",
+          memberSignalIds: [signal.id],
+          extractor: { kind: "human", id: "operator-1", revision: "1" },
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "member_not_validated" });
+  });
+
+  it("replays an identical proposal and conflicts when the same request changes", async () => {
+    const evidenceId = await recordSupportEvidence(applicationId, connectionId);
+    const requestId = randomUUID();
+    const input = proposeInput(evidenceId, requestId);
+    const first = await service.proposeSignal(
+      applicationId,
+      input,
+      "operator-1",
+    );
+    const second = await service.proposeSignal(
+      applicationId,
+      input,
+      "operator-1",
+    );
+    expect(second.id).toBe(first.id);
+    const disposition = {
+      requestId: randomUUID(),
+      expectedVersion: 1,
+      status: "validated" as const,
+      reason: "Operator confirmed the redacted summary",
+    };
+    const validated = await service.dispositionSignal(
+      applicationId,
+      first.id,
+      disposition,
+      "operator-1",
+    );
+    const replayed = await service.dispositionSignal(
+      applicationId,
+      first.id,
+      disposition,
+      "operator-1",
+    );
+    expect(replayed).toEqual(validated);
+    await expect(
+      service.proposeSignal(
+        applicationId,
+        { ...input, statement: "A different redacted summary" },
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(SupportProductSignalConflictError);
+  });
+
+  it("keeps the original proposal when a signal is superseded", async () => {
+    const evidenceId = await recordSupportEvidence(applicationId, connectionId);
+    const original = await service.proposeSignal(
+      applicationId,
+      proposeInput(evidenceId),
+      "operator-1",
+    );
+    const successor = await service.supersedeSignal(
+      applicationId,
+      original.id,
+      {
+        requestId: randomUUID(),
+        expectedVersion: 1,
+        replacement: {
+          signalKind: "bug",
+          statement: "Calendar export fails on the weekly view",
+          sourceEvidenceIds: [evidenceId],
+          confidence: 0.8,
+          extractor: { kind: "human", id: "operator-1", revision: "2" },
+          occurredAt: {
+            start: "2026-09-01T00:00:00.000Z",
+            end: "2026-09-02T00:00:00.000Z",
+          },
+        },
+      },
+      "operator-1",
+    );
+    const stored = await sql<
+      Array<{ statement: string; status: string; confidence: number }>
+    >`
+      SELECT statement, status, confidence FROM support_product_signals
+       WHERE application_id = ${applicationId} AND id = ${original.id}
+    `;
+    expect(stored[0]).toMatchObject({
+      statement: original.statement,
+      status: "superseded",
+      confidence: 0.4,
+    });
+    expect(successor.supersedesSignalId).toBe(original.id);
+    expect(successor.statement).toBe(
+      "Calendar export fails on the weekly view",
+    );
+  });
+
+  it("hides a derived statement after its source evidence expires", async () => {
+    const evidenceId = await recordSupportEvidence(applicationId, connectionId);
+    const signal = await service.proposeSignal(
+      applicationId,
+      proposeInput(evidenceId),
+      "operator-1",
+    );
+    await sql`
+      UPDATE evidence_records SET expires_at = '2026-09-02T00:00:00.000Z'
+       WHERE application_id = ${applicationId} AND id = ${evidenceId}
+    `;
+    const recalled = await service.getSignal(applicationId, signal.id);
+    expect(recalled.recallBlocked).toBe(true);
+    expect(recalled.statement).toBeNull();
+    expect(recalled.sourceEvidenceIds).toEqual([]);
+  });
+
+  it("does not map language signals onto bug reports", async () => {
+    const evidenceId = await recordSupportEvidence(
+      applicationId,
+      connectionId,
+      "Customers describe the export label as confusing",
+    );
+    const signal = await service.proposeSignal(
+      applicationId,
+      {
+        ...proposeInput(evidenceId),
+        signalKind: "language",
+        statement: "Customers describe the export label as confusing",
+      },
+      "operator-1",
+    );
+    const validated = await service.dispositionSignal(
+      applicationId,
+      signal.id,
+      {
+        requestId: randomUUID(),
+        expectedVersion: 1,
+        status: "validated",
+        reason: "Wording issue confirmed",
+      },
+      "operator-1",
+    );
+    const cluster = await service.proposeCluster(
+      applicationId,
+      {
+        requestId: randomUUID(),
+        signalKind: "language",
+        title: "Export wording",
+        summary: "Customers describe the export label as confusing",
+        memberSignalIds: [validated.id],
+        extractor: { kind: "human", id: "operator-1", revision: "1" },
+      },
+      "operator-1",
+    );
+    const validatedCluster = await service.dispositionCluster(
+      applicationId,
+      cluster.id,
+      {
+        requestId: randomUUID(),
+        expectedVersion: 1,
+        status: "validated",
+        reason: "Grouped explicitly",
+      },
+      "operator-1",
+    );
+    await expect(
+      service.materializeCluster(
+        applicationId,
+        validatedCluster.id,
+        { requestId: randomUUID(), expectedVersion: validatedCluster.version },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "mapping_required" });
+  });
+
+  it("rejects an unsupported evidence kind", async () => {
+    const evidenceId = randomUUID();
+    const content = {
+      kind: "market_claim",
+      schemaVersion: "1.0.0",
+      text: "not support evidence",
+    };
+    const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+      id: evidenceId,
+      type: "evidence",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId,
+      createdAt: "2026-09-01T12:00:00.000Z",
+      createdBy: { kind: "service", id: "test" },
+      traceId: randomUUID(),
+      causationId: null,
+      correlationId: null,
+      provenance: [],
+      source: "market_claim:test",
+      observedAt: "2026-09-01T12:00:00.000Z",
+      content,
+      contentSha256: createHash("sha256")
+        .update(JSON.stringify(content))
+        .digest("hex"),
+      confidence: 1,
+      sensitivity: "internal",
+      artifactId: null,
+      expiresAt: null,
+    });
+    await sql`
+      INSERT INTO evidence_records (
+        application_id, id, company_id, source, observed_at, content, content_sha256,
+        confidence, sensitivity, provenance, trace_id, created_by_kind, created_by_id, created_at
+      ) VALUES (
+        ${applicationId}, ${evidence.id}, ${companyId}, ${evidence.source},
+        ${evidence.observedAt}, ${sql.json(evidence.content)}, ${evidence.contentSha256},
+        ${evidence.confidence}, ${evidence.sensitivity}, ${sql.json(evidence.provenance)},
+        ${evidence.traceId}, ${evidence.createdBy.kind}, ${evidence.createdBy.id},
+        ${evidence.createdAt}
+      )
+    `;
+    await expect(
+      service.proposeSignal(
+        applicationId,
+        proposeInput(evidenceId),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "unsupported_evidence" });
+  });
+
+  it("materializes a feature cluster once and refuses a rejected or stale cluster", async () => {
+    const { signal } = await validatedSignal(
+      "feature_request",
+      "Customers ask for a weekly calendar export",
+    );
+    const cluster = await service.proposeCluster(
+      applicationId,
+      {
+        requestId: randomUUID(),
+        signalKind: "feature_request",
+        title: "Weekly export",
+        summary: "Customers ask for a weekly calendar export",
+        memberSignalIds: [signal.id],
+        extractor: { kind: "human", id: "operator-1", revision: "1" },
+      },
+      "operator-1",
+    );
+    const validatedCluster = await service.dispositionCluster(
+      applicationId,
+      cluster.id,
+      {
+        requestId: randomUUID(),
+        expectedVersion: 1,
+        status: "validated",
+        reason: "Operator accepted the explicit group",
+      },
+      "operator-1",
+    );
+    await expect(
+      service.dispositionCluster(
+        applicationId,
+        cluster.id,
+        {
+          requestId: randomUUID(),
+          expectedVersion: 1,
+          status: "rejected",
+          reason: "Stale validation attempt",
+        },
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(SupportProductSignalConflictError);
+    const materialized = await service.materializeCluster(
+      applicationId,
+      validatedCluster.id,
+      { requestId: randomUUID(), expectedVersion: validatedCluster.version },
+      "operator-1",
+    );
+    const feedback = await sql<Array<{ category: string; priority: string }>>`
+      SELECT category, priority FROM product_feedback_submissions
+       WHERE application_id = ${applicationId} AND id = ${materialized.feedbackId}
+    `;
+    expect(feedback[0]).toEqual({
+      category: "feature_request",
+      priority: "normal",
+    });
+    const rejected = await service.proposeCluster(
+      applicationId,
+      {
+        requestId: randomUUID(),
+        signalKind: "bug",
+        title: "Rejected group",
+        summary: "This group is not accepted",
+        memberSignalIds: [(await validatedSignal()).signal.id],
+        extractor: { kind: "human", id: "operator-1", revision: "1" },
+      },
+      "operator-1",
+    );
+    const rejectedCluster = await service.dispositionCluster(
+      applicationId,
+      rejected.id,
+      {
+        requestId: randomUUID(),
+        expectedVersion: 1,
+        status: "rejected",
+        reason: "Not a product issue",
+      },
+      "operator-1",
+    );
+    await expect(
+      service.materializeCluster(
+        applicationId,
+        rejectedCluster.id,
+        { requestId: randomUUID(), expectedVersion: rejectedCluster.version },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "cluster_not_validated" });
+  });
+
+  it("keeps an unlinked release regression proposed and rejects mixed or duplicate clusters", async () => {
+    const regression = await validatedSignal(
+      "release_regression",
+      "Export fails on the build that just shipped",
+    );
+    await expect(
+      service.dispositionSignal(
+        applicationId,
+        regression.signal.id,
+        {
+          requestId: randomUUID(),
+          expectedVersion: 1,
+          status: "validated",
+          reason: "No release is linked",
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "release_unlinked" });
+    const bug = await validatedSignal();
+    const feature = await validatedSignal(
+      "feature_request",
+      "Customers ask for a monthly export",
+    );
+    await expect(
+      service.proposeCluster(
+        applicationId,
+        {
+          requestId: randomUUID(),
+          signalKind: "bug",
+          title: "Mixed group",
+          summary: "Kinds do not match",
+          memberSignalIds: [bug.signal.id, feature.signal.id],
+          extractor: { kind: "human", id: "operator-1", revision: "1" },
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "mixed_signal_kind" });
+    await service.proposeCluster(
+      applicationId,
+      {
+        requestId: randomUUID(),
+        signalKind: "bug",
+        title: "First group",
+        summary: "Calendar export fails after the latest update",
+        memberSignalIds: [bug.signal.id],
+        extractor: { kind: "human", id: "operator-1", revision: "1" },
+      },
+      "operator-1",
+    );
+    await expect(
+      service.proposeCluster(
+        applicationId,
+        {
+          requestId: randomUUID(),
+          signalKind: "bug",
+          title: "Second group",
+          summary: "The same signal cannot join twice",
+          memberSignalIds: [bug.signal.id],
+          extractor: { kind: "human", id: "operator-1", revision: "1" },
+        },
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(SupportProductSignalConflictError);
+  });
+
+  it("refuses attachment payloads and invalidated sources", async () => {
+    const evidenceId = await recordSupportEvidence(applicationId, connectionId);
+    await sql`
+      UPDATE evidence_records
+         SET content = content || ${sql.json({ attachmentUrl: "https://files.example/raw" })}
+       WHERE application_id = ${applicationId} AND id = ${evidenceId}
+    `;
+    await expect(
+      service.proposeSignal(
+        applicationId,
+        proposeInput(evidenceId),
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "attachment_content" });
+    const { evidenceId: liveId, signal } = await validatedSignal();
+    const cluster = await service.proposeCluster(
+      applicationId,
+      {
+        requestId: randomUUID(),
+        signalKind: "bug",
+        title: "Soon invalidated",
+        summary: "Calendar export fails after the latest update",
+        memberSignalIds: [signal.id],
+        extractor: { kind: "human", id: "operator-1", revision: "1" },
+      },
+      "operator-1",
+    );
+    await sql`
+      UPDATE evidence_records
+         SET content = content || ${sql.json({ lifecycle: "deleted" })}
+       WHERE application_id = ${applicationId} AND id = ${liveId}
+    `;
+    await expect(
+      service.dispositionCluster(
+        applicationId,
+        cluster.id,
+        {
+          requestId: randomUUID(),
+          expectedVersion: 1,
+          status: "validated",
+          reason: "Source was removed",
+        },
+        "operator-1",
+      ),
+    ).rejects.toMatchObject({ code: "invalidated_evidence" });
+    const recalled = await service.getSignal(applicationId, signal.id);
+    expect(recalled.recallBlocked).toBe(true);
+    expect(recalled.statement).toBeNull();
+  });
+}

@@ -2,6 +2,7 @@ import {
   BudgetExceededError,
   InvalidExperimentTransitionError,
   InvalidApplicationLifecycleTransitionError,
+  SupportProductSignalPolicyError,
 } from "@lantern/core";
 import {
   ApplicationConflictError,
@@ -44,6 +45,8 @@ import {
   CapabilityReliabilityStaleConfigError,
   ProductFeedbackNotFoundError,
   ProductFeedbackConflictError,
+  SupportProductSignalConflictError,
+  SupportProductSignalNotFoundError,
   BilledToolCallConflictError,
   BilledToolCallNotFoundError,
   BilledToolCallStateError,
@@ -221,6 +224,7 @@ export function classifyHttpError(
     error instanceof StoreListingNotFoundError ||
     error instanceof CapabilityReliabilityNotFoundError ||
     error instanceof ProductFeedbackNotFoundError ||
+    error instanceof SupportProductSignalNotFoundError ||
     error instanceof BilledToolCallNotFoundError ||
     error instanceof ReleaseArtifactNotFoundError ||
     error instanceof ReleaseTrainNotFoundError ||
@@ -278,6 +282,8 @@ export function classifyHttpError(
     error instanceof CapabilityReliabilityRequestConflictError ||
     error instanceof CapabilityReliabilityRefusedError ||
     error instanceof ProductFeedbackConflictError ||
+    error instanceof SupportProductSignalConflictError ||
+    error instanceof SupportProductSignalPolicyError ||
     error instanceof BilledToolCallConflictError ||
     error instanceof BilledToolCallStateError ||
     error instanceof BilledToolAmbiguousError ||

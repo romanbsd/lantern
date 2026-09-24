@@ -42,6 +42,7 @@ import {
   PostgresCustomerVoiceStore,
   PostgresSupportEventStore,
   PostgresSupportInvestigationStore,
+  PostgresSupportProductSignalStore,
   PostgresCampaignStore,
   PostgresEveFleetStore,
   PostgresStoreListingStore,
@@ -169,6 +170,11 @@ import { createPosthogContractCoverageRouter } from "./routes/posthog-contract-c
 import { PosthogContractCoverageService } from "./posthog-contract-coverage-service.js";
 import { createChatwootWebhookRouter } from "./routes/chatwoot-webhooks.js";
 import { createSupportInvestigationRouter } from "./routes/support-investigation.js";
+import {
+  createSupportProductClustersRouter,
+  createSupportProductSignalsRouter,
+} from "./routes/support-product-signals.js";
+import { SupportProductSignalService } from "./support-product-signal-service.js";
 import { createOpenSoulTasksRouter } from "./routes/opensoul-tasks.js";
 import { OpenSoulTaskService } from "./opensoul-task-service.js";
 import { createSchedulesRouter } from "./routes/schedules.js";
@@ -575,6 +581,11 @@ export function createApp(options: {
     recordAudit,
     opportunityPlanningStore,
   );
+  const supportProductSignals = new SupportProductSignalService(
+    applicationStore,
+    new PostgresSupportProductSignalStore(options.database.sql),
+    recordAudit,
+  );
   const productFeedbackCommands = new ProductFeedbackCommandService(
     applicationStore,
     recordAudit,
@@ -652,6 +663,7 @@ export function createApp(options: {
     supportHumanAssist,
     repositoryBindings,
     capabilityReliability,
+    supportProductSignals,
   });
   if (options.payloadCommandSecrets?.length) {
     app.use(
@@ -800,6 +812,14 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/repository-ci-evidence",
     createRepositoryCiEvidenceRouter(repositoryCiEvidenceStore),
+  );
+  app.use(
+    "/api/applications/:applicationId/support-product-signals",
+    createSupportProductSignalsRouter(supportProductSignals),
+  );
+  app.use(
+    "/api/applications/:applicationId/support-product-clusters",
+    createSupportProductClustersRouter(supportProductSignals),
   );
   app.use(
     "/api/applications/:applicationId/support-investigation",
