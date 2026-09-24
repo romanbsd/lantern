@@ -39,18 +39,27 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 ## Eve
 
 - Source: `https://github.com/vercel/eve`
-- Published package reviewed on 2026-09-20: `eve@0.61.1`; Node `>=24`;
+- Published package reviewed on 2026-09-24: `eve@0.64.1`; Node `>=24`;
   Apache-2.0. Lantern declares the operator-requested compatible range
-  `^0.61.1`, while `pnpm-lock.yaml` retains the exact resolved artifact and
+  `^0.64.0`, while `pnpm-lock.yaml` retains the exact `0.64.1` artifact and
   integrity for reproducible deployments.
 - Runtime: filesystem-first TypeScript agent framework with instructions,
   skills, typed tools, MCP connections, channels, schedules, subagents, durable
   sessions, compiled artifacts, and evals.
 - Integration decision: use for all newly created organizational agents behind
   a Lantern-owned run/session facade. Resolve and review upgrades explicitly;
-  do not float `latest` in production. Eve 0.61 removed the former `task_update`
-  framework tool, so Lantern validates only current built-ins and keeps progress
-  reporting in its durable run/message audit path. Eve's nested `agentRouter`
+  do not float `latest` in production. The 0.63/0.64 migration audit found no
+  Lantern-authored background tools, legacy `TaskExec`/`postMessage` calls,
+  sandbox definitions, or consumers of Eve subagent lifecycle statuses. Builds
+  therefore pass `--skip-sandbox-prewarm` instead of installing an unused
+  provider runtime. The three role tools remain bounded `defineTool`
+  request/response calls; future
+  durable/background work must use `defineWorkflowTool`. Interactive Eve
+  channels should use `auto` task delivery and scheduled fan-out should use
+  `cohort` when Lantern adds those Eve-owned surfaces. Eve 0.61 removed the
+  former `task_update` framework tool, so Lantern validates only current
+  built-ins and keeps progress reporting in its durable run/message audit path.
+  Eve's nested `agentRouter`
   is intentionally not enabled: RunWisp-managed role services and Lantern child
   runs remain the authoritative fleet and delegation model.
 - Authority boundary: Eve may execute reasoning and agent-local workflow;

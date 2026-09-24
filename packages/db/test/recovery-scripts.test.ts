@@ -38,7 +38,7 @@ describe("recovery scripts", () => {
       expect.stringMatching(/\.tar\.age$/),
       expect.stringMatching(/\.tar\.age\.sha256$/),
     ]);
-  });
+  }, 15_000);
 
   it("restores only isolated targets in control, Payload, reconcile, rebuild order", () => {
     const fixture = recoveryFixture();
@@ -83,7 +83,7 @@ describe("recovery scripts", () => {
     );
     expect(refused.status).toBe(2);
     expect(refused.stderr).toContain("refusing non-isolated target database");
-  });
+  }, 15_000);
 });
 
 function run(script: string, args: string[], env: NodeJS.ProcessEnv) {

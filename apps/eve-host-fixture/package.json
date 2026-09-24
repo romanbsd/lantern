@@ -4,13 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "eve build",
+    "build": "eve build --skip-sandbox-prewarm",
     "eval": "eve eval --strict --skip-report",
     "start": "eve start --host 127.0.0.1",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "eve": "^0.62.0"
+    "eve": "^0.64.0"
   },
   "devDependencies": {
     "typescript": "^6.0.3"

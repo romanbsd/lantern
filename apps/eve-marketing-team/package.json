@@ -4,14 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "eve build",
+    "build": "eve build --skip-sandbox-prewarm",
     "info": "../../scripts/eve-marketing-team.sh info",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.72",
     "@lantern/agent-runtime": "workspace:*",
-    "eve": "^0.62.0"
+    "eve": "^0.64.0"
   },
   "devDependencies": {
     "typescript": "^6.0.3"

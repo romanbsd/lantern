@@ -4,7 +4,7 @@ Pinned for the Lantern Eve fleet control plane:
 
 | Component       | Version / path                                          |
 | --------------- | ------------------------------------------------------- |
-| Eve             | `0.52.1` (`apps/eve-marketing-team`)                    |
+| Eve             | `^0.64.0` / locked `0.64.1` (`apps/eve-marketing-team`) |
 | RunWisp         | `0.16.3` (`@lantern/runwisp` dependency)                |
 | RunWisp OpenAPI | checked in at `packages/runwisp/openapi.json`           |
 | Worker bind     | `127.0.0.1` + stable TCP ports `20200`–`20207`          |
@@ -50,9 +50,17 @@ Until that mid-turn test passes on the pinned Eve build, keep each role's
 durable Workflow world on its own `.eve/.workflow-data` path (or the equivalent
 bind-mounted state directory) — not a shared filesystem world across roles.
 
+Eve workflow step identities include the installed Eve version. The 0.64.1
+upgrade correctly rejected replay of a local 0.61.1 fixture log as divergent.
+Before an Eve version rollout, stop leasing new Eve-backed work, drain or
+explicitly cancel active turns, deploy all role bundles together, then let
+Lantern reconcile unfinished authoritative runs into fresh Eve sessions. Never
+delete or rewrite authoritative Lantern run, evidence, budget, or audit data to
+make an old Eve workflow replay.
+
 ## Host assumptions
 
-- Ubuntu/Debian VPS, Node compatible with Eve `0.52.1`, `pnpm` workspace.
+- Ubuntu/Debian VPS, Node compatible with Eve `0.64.1`, `pnpm` workspace.
 - Secrets in root-owned env files under `/etc/lantern/eve-workers/`.
 - One shared Workflow database if/when enabled (`WORKFLOW_QUEUE_NAMESPACE=eve`
   unless the pinned Eve docs remove it).
