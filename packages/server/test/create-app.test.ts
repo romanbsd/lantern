@@ -287,6 +287,10 @@ describe("createApp", () => {
     const response = await request(app).get("/api/applications");
     expect(response.status).toBe(401);
     expect(response.body).toEqual({ error: "unauthorized" });
+    const reliability = await request(app).get(
+      "/api/applications/11111111-1111-4111-8111-111111111111/capability-reliability/current?capability=a.b&actionType=c",
+    );
+    expect(reliability.status).toBe(401);
   });
 
   it("returns application rows for authenticated GET /api/applications", async () => {

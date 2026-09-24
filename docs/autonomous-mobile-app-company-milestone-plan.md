@@ -1725,6 +1725,11 @@ emergency stop blocks new effects.
 
 ### M13-S02 — Reliability scorecards
 
+Parallel foundation handoff: [M13-S02a implementation plan](parallel-slice-m13-s02a-capability-reliability-scorecards.md)
+— deterministic scorecards, recommendation-only promotion, and automatic
+capability kill on attributed critical incidents (PostgreSQL-tested; cost
+linkage, non-Chatwoot evidence links, and UI remain open).
+
 Build: score schema/evidence/reviewer edits/action success/reconciliation/
 incidents/outcome confidence/cost predictability; minimum sample/window;
 human-approved promotion initially and immediate automatic downgrade; version

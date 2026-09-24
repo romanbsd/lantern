@@ -38,6 +38,10 @@ import {
   CampaignReferenceError,
   StoreListingConflictError,
   StoreListingNotFoundError,
+  CapabilityReliabilityNotFoundError,
+  CapabilityReliabilityRefusedError,
+  CapabilityReliabilityRequestConflictError,
+  CapabilityReliabilityStaleConfigError,
   ProductFeedbackNotFoundError,
   ProductFeedbackConflictError,
   BilledToolCallConflictError,
@@ -215,6 +219,7 @@ export function classifyHttpError(
     error instanceof PayloadDraftAssetNotFoundError ||
     error instanceof CreativeVariantNotFoundError ||
     error instanceof StoreListingNotFoundError ||
+    error instanceof CapabilityReliabilityNotFoundError ||
     error instanceof ProductFeedbackNotFoundError ||
     error instanceof BilledToolCallNotFoundError ||
     error instanceof ReleaseArtifactNotFoundError ||
@@ -270,6 +275,8 @@ export function classifyHttpError(
     error instanceof PayloadPublicationStateError ||
     error instanceof CreativeVariantConflictError ||
     error instanceof StoreListingConflictError ||
+    error instanceof CapabilityReliabilityRequestConflictError ||
+    error instanceof CapabilityReliabilityRefusedError ||
     error instanceof ProductFeedbackConflictError ||
     error instanceof BilledToolCallConflictError ||
     error instanceof BilledToolCallStateError ||
@@ -321,6 +328,18 @@ export function classifyHttpError(
       "http.request.policy_rejected",
       "HTTP request was rejected by policy",
     );
+  }
+  if (error instanceof CapabilityReliabilityStaleConfigError) {
+    return {
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      logMessage: "Reliability config was rejected as stale",
+      body: {
+        error: error.name,
+        message: error.message,
+        currentActiveConfigId: error.currentActiveConfigId,
+      },
+    };
   }
   if (error instanceof GoalCommitmentSupersessionError) {
     return {

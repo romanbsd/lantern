@@ -2145,6 +2145,28 @@ missing, cross-application, terminal, or stale record rolls back the complete
 edit. Request digests and transaction advisory locks make accepted retries
 deterministic without creating duplicate campaigns or partial calendar state.
 
+### Capability reliability and safety downgrades
+
+M13-S02a ([slice plan](parallel-slice-m13-s02a-capability-reliability-scorecards.md))
+scores each exact `(application, capability, actionType)` from authoritative
+records only. Those records are external actions classified by a pinned
+strict-schema registry, approvals, attribution assessments, evidence, and
+capability-attributed `operational_alerts`, all read as of an explicit cutoff.
+Scorecards are immutable and reproducible. They store normalized source facts
+and SHA-256 digests. Missing samples are `insufficient_data`, never zero.
+
+A scorecard recommends `promote`, `hold`, or `downgrade` and changes no
+authority. Writes go only through `OperatorCommandService`. An accepted
+downgrade may kill the capability through `CapabilityAutonomyService`, which
+now lives in `agent-runtime` so the worker shares it.
+
+The worker's safety projector turns every attributed critical alert occurrence
+into an idempotent receipt and a capability kill. Because of this, an
+outcome-unknown external action (`external_action.reconciliation_required`)
+kills its capability. Unattributable critical alerts raise a
+`capability_reliability.incident_unclassified` alert instead. Resolving an
+alert never re-enables a capability; re-enabling stays human-only.
+
 ## Authentication and secrets
 
 Payload's built-in authentication protects the operator shell.

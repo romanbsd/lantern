@@ -19,8 +19,9 @@ Owned files:
   and `capabilityAutonomyAuthorityIncreases`.
 - `packages/db/migrations/0053_capability_autonomy.sql` and
   `packages/db/src/capability-autonomy-store.ts`.
-- `packages/server/src/capability-autonomy-service.ts` — the single mutation
-  and preview seam.
+- `packages/agent-runtime/src/capability-autonomy-service.ts` — the single
+  mutation and preview seam (moved from `packages/server` in M13-S02a so the
+  worker's safety projector shares it; the server path re-exports it).
 - `packages/server/src/routes/capability-autonomy.ts` — unmounted factory for
   `/api/applications/:applicationId/capability-autonomy`.
 

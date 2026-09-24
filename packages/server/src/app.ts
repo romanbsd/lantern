@@ -5,6 +5,8 @@ import express, {
 } from "express";
 import {
   BilledToolCallService,
+  CapabilityAutonomyService,
+  CapabilityReliabilityService,
   type BilledToolPolicy,
   UnifapiSerpEvidenceProjector,
 } from "@lantern/agent-runtime";
@@ -62,6 +64,8 @@ import {
   PostgresRunStore,
   PostgresSocialListeningStore,
   PostgresRepositoryCiEvidenceStore,
+  PostgresCapabilityAutonomyStore,
+  PostgresCapabilityReliabilityStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
@@ -183,6 +187,7 @@ import {
 } from "./routes/social-exports.js";
 import { createSocialPublisherRouter } from "./routes/social-publisher.js";
 import { createAttributionConfidenceRouter } from "./routes/attribution-confidence.js";
+import { createCapabilityReliabilityRouter } from "./routes/capability-reliability.js";
 import { AttributionConfidenceService } from "./attribution-confidence-service.js";
 import { createLearningPromotionsRouter } from "./routes/learning-promotions.js";
 import { LearningPromotionService } from "./learning-promotion-service.js";
@@ -610,6 +615,17 @@ export function createApp(options: {
         resolveSecret(process.env, { name: secretRef }).reveal(),
     },
   );
+  const capabilityReliability = new CapabilityReliabilityService(
+    new PostgresCapabilityReliabilityStore(options.database.sql),
+    new CapabilityAutonomyService(
+      new PostgresCapabilityAutonomyStore(options.database.sql),
+      recordAudit,
+      // ponytail: no platform emergency-stop source yet; fail closed. Only
+      // setKill/current are reachable here, and neither consults it.
+      () => Promise.resolve(true),
+    ),
+    recordAudit,
+  );
   const commands = new OperatorCommandService({
     applications: applicationCommands,
     approvals: approvalCommands,
@@ -635,6 +651,7 @@ export function createApp(options: {
     experimentDecisions,
     supportHumanAssist,
     repositoryBindings,
+    capabilityReliability,
   });
   if (options.payloadCommandSecrets?.length) {
     app.use(
@@ -818,6 +835,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/attribution-confidence",
     createAttributionConfidenceRouter(attributionConfidence),
+  );
+  app.use(
+    "/api/applications/:applicationId/capability-reliability",
+    createCapabilityReliabilityRouter(capabilityReliability),
   );
   app.use(
     "/api/applications/:applicationId/learning-promotions",

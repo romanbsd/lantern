@@ -7,6 +7,8 @@ import {
 import {
   createDatabaseClient,
   PostgresAuditStore,
+  PostgresCapabilityAutonomyStore,
+  PostgresCapabilityReliabilityStore,
   PostgresRunStore,
   PostgresExternalActionStore,
   PostgresOperationalAlertStore,
@@ -49,6 +51,9 @@ import {
 } from "@lantern/memory";
 import { materializeSecretEnvironment } from "@lantern/config";
 import { PgBossAgentTransport } from "./pg-boss-transport.js";
+import { CapabilityAutonomyService } from "./capability-autonomy-service.js";
+import { CapabilityReliabilityService } from "./capability-reliability-service.js";
+import { CapabilityReliabilitySafetyProjector } from "./capability-reliability-safety-projector.js";
 import {
   createMarketingEveRegistrations,
   registerMarketingCapabilities,
@@ -107,6 +112,7 @@ type WorkerResources = {
   runtime: AgentWorkerRuntime;
   actionRuntime: ExternalActionRuntime;
   memoryProjector: MemoryOutboxProjector;
+  safetyProjector: CapabilityReliabilitySafetyProjector;
   memoryBackend: MnemonDerivedMemoryBackend;
   telemetry: TelemetryRuntime;
   scheduler: ScheduleDispatcher;
@@ -343,6 +349,27 @@ async function main(): Promise<void> {
       batchSize: config.schedulerBatchSize,
     },
   );
+  // ponytail: no platform emergency-stop source exists yet, so any autonomy
+  // evaluation here fails closed; the projector only kills.
+  const capabilityAutonomy = new CapabilityAutonomyService(
+    new PostgresCapabilityAutonomyStore(database.sql),
+    recordAudit,
+    () => Promise.resolve(true),
+  );
+  const reliabilityStore = new PostgresCapabilityReliabilityStore(database.sql);
+  const safetyProjector = new CapabilityReliabilitySafetyProjector(
+    reliabilityStore,
+    capabilityAutonomy,
+    new CapabilityReliabilityService(
+      reliabilityStore,
+      capabilityAutonomy,
+      recordAudit,
+    ),
+    alerts,
+    recordAudit,
+    logger.child({ component: "capability-reliability-safety" }),
+    { pollIntervalMs: 15_000 },
+  );
   // Make partial startup resources visible to the shared shutdown path.
   resources = {
     database,
@@ -350,6 +377,7 @@ async function main(): Promise<void> {
     runtime,
     actionRuntime,
     memoryProjector,
+    safetyProjector,
     memoryBackend,
     telemetry,
     scheduler,
@@ -584,6 +612,7 @@ async function main(): Promise<void> {
   await runtime.start();
   scheduler.start();
   memoryProjector.start();
+  safetyProjector.start();
   await actionRuntime.start();
   const healthHost = config.healthHost;
   const healthPort = config.healthPort;
@@ -749,6 +778,7 @@ async function shutdown(signal: string): Promise<void> {
   if (current.retentionTimer) clearInterval(current.retentionTimer);
   current.actionRuntime.stop();
   current.memoryProjector.stop();
+  current.safetyProjector.stop();
   const healthServer = current.healthServer;
   const artifactBlobStore = current.artifactBlobStore;
   const cleanupSteps = [
