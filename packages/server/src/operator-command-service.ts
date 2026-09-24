@@ -22,6 +22,7 @@ import type { ReleaseTrainCommandService } from "./release-train-command-service
 import type { ScheduleCommandService } from "./schedule-command-service.js";
 import type { SocialExportCommandService } from "./social-export-command-service.js";
 import type { ExperimentDecisionService } from "./experiment-decision-service.js";
+import type { SupportHumanAssistCommandService } from "./support-human-assist-command-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-types.js";
 
 export type {
@@ -62,6 +63,7 @@ export type OperatorCommandServices = {
     ExperimentDecisionService,
     "bind" | "decide" | "materialize"
   >;
+  supportHumanAssist?: SupportHumanAssistCommandService;
 };
 
 type CommandOf<T extends PayloadOperatorCommand["type"]> = Extract<
@@ -120,6 +122,11 @@ export function buildOperatorCommandHandlers(
     requireService(
       services.experimentDecisions,
       "Experiment decision service is unavailable",
+    );
+  const supportHumanAssist = () =>
+    requireService(
+      services.supportHumanAssist,
+      "Support human-assist actions are unavailable",
     );
 
   const memoryCommand = async (
@@ -308,6 +315,12 @@ export function buildOperatorCommandHandlers(
       ),
     "social_publication.propose": (command, actorId) =>
       proposals().proposeSocialPublication(
+        command.applicationId,
+        command.input,
+        actorId,
+      ),
+    "support.human_assist.propose": (command, actorId) =>
+      supportHumanAssist().propose(
         command.applicationId,
         command.input,
         actorId,

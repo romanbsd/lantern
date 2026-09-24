@@ -1855,9 +1855,9 @@ Goal: add remaining departments without isolated models or agent silos.
 
 ### M16-S01 — Support and incident intake
 
-Status: **in progress; M16-S01a passive webhook evidence and M16-S01b exact
-read-only investigation are implemented and locally tested. Credentialed
-Chatwoot proof and M16-S01c through M16-S01e remain**.
+Status: **in progress; M16-S01a, M16-S01b, and M16-S01c-a non-customer-visible
+human-assist actions are implemented and locally tested. Credentialed Chatwoot
+proof, customer-visible replies, and M16-S01d through M16-S01e remain**.
 
 Build: in-house product-feedback intake is already the M05 path (no Fider).
 For support conversations, prefer Chatwoot or an existing support adapter
@@ -1911,12 +1911,20 @@ evidence through Lantern services rather than labels or fuzzy identity.
 Exit: an authorized agent can investigate one case without mutation or
 cross-application disclosure; every citation rehydrates through policy.
 
-**M16-S01c — Human-assist actions.** Add private-note, namespaced-label,
-assignment, status, and handoff operations through `OperatorCommandService` and
-the existing `ExternalAction` lifecycle. Lantern owns exact input digests,
-approval, idempotency, audit, and ambiguous-write reconciliation;
-`ChatwootSupportProvider` only performs the bounded REST operation. Labels and
-private notes remain projections. Customer-visible replies require approval.
+**M16-S01c — Human-assist actions.**
+
+Parallel handoff: [M16-S01c-a implementation plan](parallel-slice-m16-s01c-chatwoot-human-assist-actions.md).
+
+Status: **M16-S01c-a implemented and locally/PostgreSQL tested; credentialed
+Chatwoot proof pending. Customer-visible replies and AgentBot participation
+remain.**
+
+Add private-note, namespaced-label, assignment, status, and handoff operations
+through `OperatorCommandService` and the existing `ExternalAction` lifecycle.
+Lantern owns exact input digests, approval, idempotency, audit, and
+ambiguous-write reconciliation. A bounded Chatwoot write adapter performs one
+REST operation. Labels and private notes remain projections. Customer-visible
+replies require a later slice.
 
 Exit: Chatwoot agents receive concise evidence-backed notes and handoffs, while
 retries cannot duplicate visible effects.

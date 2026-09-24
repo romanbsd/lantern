@@ -35,6 +35,7 @@ import {
 import { AsoConnectInspectionInputSchema } from "./aso-connect.js";
 import { AsoConnectPublicationProposalInputSchema } from "./aso-connect.js";
 import { SocialPublicationProposalInputSchema } from "./social-publisher.js";
+import { SupportHumanAssistProposalInputSchema } from "./support-actions.js";
 import { GooglePlayPublicationProposalInputSchema } from "./google-play-publication.js";
 import { GooglePlayReleaseSubmissionProposalInputSchema } from "./google-play-release-submission.js";
 import {
@@ -714,6 +715,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("social_publication.propose"),
       applicationId: ApplicationIdSchema,
       input: SocialPublicationProposalInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("support.human_assist.propose"),
+      applicationId: ApplicationIdSchema,
+      input: SupportHumanAssistProposalInputSchema,
     })
     .strict(),
   z

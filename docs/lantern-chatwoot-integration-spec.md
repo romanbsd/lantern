@@ -498,10 +498,22 @@ mutating Chatwoot.
 
 ### Phase 3 --- Human-assist mode
 
-Implement private notes, suggested replies, labels, assignment/handoff
-and audit trail. Customer-visible messages require approval.
+M16-S01c-a implements approval-gated, non-customer-visible operations:
+private notes, Lantern-owned label add/remove, assignment, status, and a
+single-call handoff. The command is `support.human_assist.propose`. The
+capability is `support.chatwoot.human_assist` and the granted scope is
+`chatwoot.conversations.human_assist`. Approval binds the canonical request
+digest, including the provider-state digest captured at proposal time.
+Chatwoot 4.17.1 has no durable client correlation field, so a timeout after
+dispatch moves the action to `reconciling` and is not replayed. Desired-state
+writes succeed only after a provider readback. Labels are projections:
+Chatwoot's label API overwrites the full list, and only `lantern:*` labels
+from the fixed set may be added or removed. Private-note text is stored on
+the action request and is excluded from audit metadata and adapter logs.
+Suggested replies and customer-visible messages are not in this slice.
 
 **Exit:** Lantern materially assists humans from within Chatwoot.
+Customer-visible replies and AgentBot participation remain later slices.
 
 ### Phase 4 --- Controlled autonomous support
 

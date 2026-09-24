@@ -104,7 +104,10 @@ import {
   GoalCommitmentSupersessionError,
   GoalCommitmentLinkRequestConflictError,
 } from "@lantern/db";
-import { SupportProviderError } from "@lantern/adapters";
+import {
+  ChatwootSupportActionError,
+  SupportProviderError,
+} from "@lantern/adapters";
 import { ZodError } from "zod";
 import {
   BilledToolAmbiguousError,
@@ -376,6 +379,9 @@ export function classifyHttpError(
   if (error instanceof SupportProviderError) {
     return classifySupportProviderError(error);
   }
+  if (error instanceof ChatwootSupportActionError) {
+    return classifyChatwootSupportActionError(error);
+  }
   if (error instanceof SupportInvestigationMalformedSnapshotError) {
     return {
       status: 502,
@@ -421,6 +427,52 @@ function classifySupportProviderError(
         status: 502,
         eventType: "http.request.upstream_error",
         logMessage: "Support provider request failed",
+        body,
+      };
+  }
+}
+
+function classifyChatwootSupportActionError(
+  error: ChatwootSupportActionError,
+): HttpErrorClassification {
+  const body = { error: error.name, message: error.message, code: error.code };
+  switch (error.code) {
+    case "not_found":
+      return knownError(
+        error,
+        404,
+        "http.request.not_found",
+        "HTTP resource was not found",
+      );
+    case "rate_limit":
+      return {
+        status: 429,
+        eventType: "http.request.upstream_error",
+        logMessage: "Chatwoot rate limited the human-assist preflight",
+        body,
+      };
+    case "outage":
+      return {
+        status: 503,
+        eventType: "http.request.upstream_error",
+        logMessage: "Chatwoot was unavailable for the human-assist preflight",
+        body,
+      };
+    case "inbox_mismatch":
+    case "provider_state_mismatch":
+      return knownError(
+        error,
+        409,
+        "http.request.conflict",
+        "Chatwoot human-assist preflight did not match the bound inbox",
+      );
+    case "authentication":
+    case "authorization_scope":
+    case "malformed":
+      return {
+        status: 502,
+        eventType: "http.request.upstream_error",
+        logMessage: "Chatwoot human-assist preflight failed",
         body,
       };
   }
