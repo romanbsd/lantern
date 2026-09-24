@@ -1,8 +1,10 @@
 # Lantern ↔ Chatwoot Integration Specification
 
-**Status:** Accepted architecture; M16-S01a passive evidence and M16-S01b exact
-read-only investigation are implemented and locally tested; credentialed
-Chatwoot proof and mutation/AgentBot slices remain\
+**Status:** Accepted architecture; M16-S01a passive evidence, M16-S01b exact
+read-only investigation, M16-S01c-a non-customer-visible human-assist actions,
+and M16-S01e-a validated support-signal materialization are implemented and
+locally tested; credentialed Chatwoot proof, customer-visible replies, and
+AgentBot participation remain\
 **Audience:** Codex / Lantern maintainers\
 **Scope:** Customer support, communication, evidence ingestion,
 agent-assisted support, and human handoff.
@@ -556,6 +558,45 @@ At minimum:
 
 Safety, privacy, authorization, accounting, lifecycle and isolation
 boundaries require behavioral tests, not only unit tests.
+
+## 21a. Support-to-product signals (M16-S01e-a)
+
+Chatwoot evidence is not a product decision. The derived ledger is:
+
+```text
+redacted support evidence
+  -> proposed signal
+  -> deterministic validation or rejection
+  -> explicit cluster
+  -> canonical ProductFeedback
+```
+
+`SupportProductSignalService` is the only mutation owner. Operators call it
+through `OperatorCommandService`. Reads are authenticated and
+application-scoped. The service hydrates every source evidence row and ignores
+caller-supplied scope, timestamps, redaction state, and provider identity.
+
+A signal statement is a bounded redacted summary. Rows do not store customer
+names, addresses, raw conversation ids, tokens, attachment bytes, or Chatwoot
+payloads. Corrections and supersession append a successor. The original
+statement, confidence, extractor, and evidence list stay unchanged.
+
+Cluster membership is an explicit id list. Validation requires every member to
+be a validated signal of the same kind and application. `firstSeenAt`,
+`lastSeenAt`, and distinct source count are computed from canonical evidence.
+Confidence and support volume cannot bypass validation or set feedback
+priority. A `release_regression` stays proposed until it cites a release in
+the same application. Language and satisfaction signals are not silently
+mapped to bug reports.
+
+Materialization of one validated cluster revision creates one
+`ProductFeedback` item in `new` / `normal` and one `customer_voice` evidence
+record with `sourceKind=support_summary`. Provenance points at the authorized
+source evidence. The same cluster revision replays that result. It does not
+create a roadmap item, accept an opportunity, or claim a causal outcome.
+
+Remaining M16-S01e work: automated extraction, opportunity and roadmap links,
+release-outcome measurement, and Mnemon promotion only after aggregation.
 
 ## 22. Definition of done
 

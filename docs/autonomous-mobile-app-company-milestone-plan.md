@@ -1865,9 +1865,10 @@ Goal: add remaining departments without isolated models or agent silos.
 
 ### M16-S01 — Support and incident intake
 
-Status: **in progress; M16-S01a, M16-S01b, and M16-S01c-a non-customer-visible
-human-assist actions are implemented and locally tested. Credentialed Chatwoot
-proof, customer-visible replies, and M16-S01d through M16-S01e remain**.
+Status: **in progress; M16-S01a, M16-S01b, M16-S01c-a non-customer-visible
+human-assist actions, and M16-S01e-a validated signal materialization are
+implemented and locally tested. Credentialed Chatwoot proof, customer-visible
+replies, M16-S01d, and the rest of M16-S01e remain**.
 
 Build: in-house product-feedback intake is already the M05 path (no Fider).
 For support conversations, prefer Chatwoot or an existing support adapter
@@ -1956,6 +1957,13 @@ redacted source evidence. Preserve extractor identity, confidence, corrections,
 and source links; aggregate before Mnemon promotion. Connect validated signals
 to opportunities, hypotheses, decisions, releases, and outcomes without treating
 support volume as causal proof.
+
+Parallel handoff: [M16-S01e-a implementation plan](parallel-slice-m16-s01e-support-product-signals.md).
+
+Status: **M16-S01e-a validated signal ledger and product-feedback
+materialization are implemented and locally/PostgreSQL tested. Automated
+extraction, opportunity/roadmap/release links, outcome measurement, and Mnemon
+promotion remain. Credentialed Chatwoot proof remains pending.**
 
 Exit: a recurring support pattern starts an evidence-backed cross-department
 response and later shows whether the change improved the declared outcome,

@@ -46,6 +46,7 @@ export * from "./store-listings.js";
 export * from "./support-events.js";
 export * from "./support-investigation.js";
 export * from "./support-actions.js";
+export * from "./support-product-signals.js";
 export * from "./google-play-publication.js";
 export * from "./google-play-release-submission.js";
 export * from "./google-play-open-testing.js";

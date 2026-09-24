@@ -48,6 +48,14 @@ import { AsoConnectInspectionInputSchema } from "./aso-connect.js";
 import { AsoConnectPublicationProposalInputSchema } from "./aso-connect.js";
 import { SocialPublicationProposalInputSchema } from "./social-publisher.js";
 import { SupportHumanAssistProposalInputSchema } from "./support-actions.js";
+import {
+  SupportProductClusterDispositionInputSchema,
+  SupportProductClusterProposeInputSchema,
+  SupportProductMaterializeInputSchema,
+  SupportProductSignalDispositionInputSchema,
+  SupportProductSignalProposeInputSchema,
+  SupportProductSignalSupersedeInputSchema,
+} from "./support-product-signals.js";
 import { GooglePlayPublicationProposalInputSchema } from "./google-play-publication.js";
 import { GooglePlayReleaseSubmissionProposalInputSchema } from "./google-play-release-submission.js";
 import {
@@ -965,6 +973,52 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       applicationId: ApplicationIdSchema,
       roadmapItemId: RoadmapItemIdSchema,
       input: RoadmapItemGoalCommitmentLinkCreateInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("support_product_signal.propose"),
+      applicationId: ApplicationIdSchema,
+      input: SupportProductSignalProposeInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("support_product_signal.disposition"),
+      applicationId: ApplicationIdSchema,
+      signalId: z.uuid(),
+      input: SupportProductSignalDispositionInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("support_product_signal.supersede"),
+      applicationId: ApplicationIdSchema,
+      signalId: z.uuid(),
+      input: SupportProductSignalSupersedeInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("support_product_cluster.propose"),
+      applicationId: ApplicationIdSchema,
+      input: SupportProductClusterProposeInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("support_product_cluster.disposition"),
+      applicationId: ApplicationIdSchema,
+      clusterId: z.uuid(),
+      input: SupportProductClusterDispositionInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("support_product_cluster.materialize_feedback"),
+      applicationId: ApplicationIdSchema,
+      clusterId: z.uuid(),
+      input: SupportProductMaterializeInputSchema,
     })
     .strict(),
 ]);

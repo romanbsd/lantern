@@ -25,6 +25,7 @@ import type { ScheduleCommandService } from "./schedule-command-service.js";
 import type { SocialExportCommandService } from "./social-export-command-service.js";
 import type { ExperimentDecisionService } from "./experiment-decision-service.js";
 import type { SupportHumanAssistCommandService } from "./support-human-assist-command-service.js";
+import type { SupportProductSignalService } from "./support-product-signal-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-types.js";
 
 export type {
@@ -71,6 +72,7 @@ export type OperatorCommandServices = {
     CapabilityReliabilityService,
     "createConfig" | "recompute" | "recordDecision"
   >;
+  supportProductSignals?: SupportProductSignalService;
 };
 
 type CommandOf<T extends PayloadOperatorCommand["type"]> = Extract<
@@ -146,6 +148,11 @@ export function buildOperatorCommandHandlers(
     requireService(
       services.capabilityReliability,
       "Capability reliability service is unavailable",
+    );
+  const supportProductSignals = () =>
+    requireService(
+      services.supportProductSignals,
+      "Support product signal service is unavailable",
     );
 
   const memoryCommand = async (
@@ -507,6 +514,46 @@ export function buildOperatorCommandHandlers(
       goals().createLink(
         command.applicationId,
         command.roadmapItemId,
+        command.input,
+        actorId,
+      ),
+    "support_product_signal.propose": (command, actorId) =>
+      supportProductSignals().proposeSignal(
+        command.applicationId,
+        command.input,
+        actorId,
+      ),
+    "support_product_signal.disposition": (command, actorId) =>
+      supportProductSignals().dispositionSignal(
+        command.applicationId,
+        command.signalId,
+        command.input,
+        actorId,
+      ),
+    "support_product_signal.supersede": (command, actorId) =>
+      supportProductSignals().supersedeSignal(
+        command.applicationId,
+        command.signalId,
+        command.input,
+        actorId,
+      ),
+    "support_product_cluster.propose": (command, actorId) =>
+      supportProductSignals().proposeCluster(
+        command.applicationId,
+        command.input,
+        actorId,
+      ),
+    "support_product_cluster.disposition": (command, actorId) =>
+      supportProductSignals().dispositionCluster(
+        command.applicationId,
+        command.clusterId,
+        command.input,
+        actorId,
+      ),
+    "support_product_cluster.materialize_feedback": (command, actorId) =>
+      supportProductSignals().materializeCluster(
+        command.applicationId,
+        command.clusterId,
         command.input,
         actorId,
       ),
