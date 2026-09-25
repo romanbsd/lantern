@@ -547,8 +547,8 @@ importers:
         specifier: workspace:*
         version: link:../contracts
       runwisp:
-        specifier: ^0.16.4
-        version: 0.16.4
+        specifier: ^1.0.1
+        version: 1.0.1
       smol-toml:
         specifier: ^1.9.0
         version: 1.9.0
@@ -2294,23 +2294,23 @@ packages:
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
 
-  '@runwisp/darwin-arm64@0.16.4':
-    resolution: {integrity: sha512-jW19ulHkAOal1RIkjCNsm9bYKo5aQ6UajVg5+s/IWYZxHqIeMGogS7ZMawVgn5eKyROG1X3ifY7KFW3u7GnQsQ==}
+  '@runwisp/darwin-arm64@1.0.1':
+    resolution: {integrity: sha512-FOqGwPk5eBW2cfrHrf+OGzF8RkWp5cDmvcUr62LKa1gwtiMyI8wiacGvGaokpE+M37xAC+Hc55DkwWYdONfVVQ==}
     cpu: [arm64]
     os: [darwin]
 
-  '@runwisp/darwin-x64@0.16.4':
-    resolution: {integrity: sha512-80OOkcHIFBWLryckumTu+u6ZElSqIZ3c3LsI4foHTgAKnNdJI9/bZLpl7m8dyreLabvVXOTN/DN2C5wZTDhfWg==}
+  '@runwisp/darwin-x64@1.0.1':
+    resolution: {integrity: sha512-PXj3vGNYkBsIlvR9SP/JBt7jBUKUbt3SxXwN7smxXlApu9F8c7ha886APBn/Vzyper4hb2nBagJrqkT3jwUVlg==}
     cpu: [x64]
     os: [darwin]
 
-  '@runwisp/linux-arm64@0.16.4':
-    resolution: {integrity: sha512-SnHHDmVTTxigCxCd5tu4v0lMAoLoPH023ljwja93ckU1vcNeoyOFvviYoXXWCUZPmhvCzTeJKWn08NQCJGdlQg==}
+  '@runwisp/linux-arm64@1.0.1':
+    resolution: {integrity: sha512-pNeleBZx9SsSxIdpF93t3LXnN2iQraZSXrChKDzYaqqqBzOB/RL8sou4/PgLdaq6AkWj9lZo24QiE8Mbsiaevg==}
     cpu: [arm64]
     os: [linux]
 
-  '@runwisp/linux-x64@0.16.4':
-    resolution: {integrity: sha512-cbllH8ltAwecqmpsYbYMrqZtJp1pNtZ5ZPmW5b9DLAxngFApZVUjOjiUKFmzO9uXBLIcDdNlQiCnJI5Z3fUGJw==}
+  '@runwisp/linux-x64@1.0.1':
+    resolution: {integrity: sha512-BSaF7gOeW3PYARmuj/JTw+ifruicDvXbmga8bwGMeC5gdQq9v2tFzUcJXRp3dbL4lTB6fFIUqXfc7BhuStfeAg==}
     cpu: [x64]
     os: [linux]
 
@@ -4842,8 +4842,8 @@ packages:
   run-parallel@1.2.0:
     resolution: {integrity: sha512-5l4VyZR86LZ/lDxZTR6jqL8AFE2S0IFLMP26AbjsLVADxHdhB/c0GUsH+y39UfCi3dzz8OlQuPmnaJOMoDHQBA==}
 
-  runwisp@0.16.4:
-    resolution: {integrity: sha512-4Pbm9eddkBgcrXFpzeU7qDPhbIbd1+o5COJKr89MpJpY4FrOZfmIAGMsFSZtLCtioGVMykjV9i+rH4ZYV3rp9Q==}
+  runwisp@1.0.1:
+    resolution: {integrity: sha512-tb4vFPhOKWu0KY/HMecOrI1dPgNF+fvMP7Lty+/aQ6AP2xlgzADtERqF60M2woytHvJ6l2Y57YABKQgR9Vx8mQ==}
     hasBin: true
 
   safe-buffer@5.2.1:
@@ -7133,16 +7133,16 @@ snapshots:
 
   '@rolldown/pluginutils@1.0.1': {}
 
-  '@runwisp/darwin-arm64@0.16.4':
+  '@runwisp/darwin-arm64@1.0.1':
     optional: true
 
-  '@runwisp/darwin-x64@0.16.4':
+  '@runwisp/darwin-x64@1.0.1':
     optional: true
 
-  '@runwisp/linux-arm64@0.16.4':
+  '@runwisp/linux-arm64@1.0.1':
     optional: true
 
-  '@runwisp/linux-x64@0.16.4':
+  '@runwisp/linux-x64@1.0.1':
     optional: true
 
   '@smithy/core@3.35.0':
@@ -9596,12 +9596,12 @@ snapshots:
     dependencies:
       queue-microtask: 1.2.3
 
-  runwisp@0.16.4:
+  runwisp@1.0.1:
     optionalDependencies:
-      '@runwisp/darwin-arm64': 0.16.4
-      '@runwisp/darwin-x64': 0.16.4
-      '@runwisp/linux-arm64': 0.16.4
-      '@runwisp/linux-x64': 0.16.4
+      '@runwisp/darwin-arm64': 1.0.1
+      '@runwisp/darwin-x64': 1.0.1
+      '@runwisp/linux-arm64': 1.0.1
+      '@runwisp/linux-x64': 1.0.1
 
   safe-buffer@5.2.1: {}
 
