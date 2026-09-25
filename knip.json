@@ -36,5 +36,6 @@
       },
       "ignoreDependencies": ["runwisp"]
     }
-  }
+  },
+  "ignore": ["vendor/**"]
 }
