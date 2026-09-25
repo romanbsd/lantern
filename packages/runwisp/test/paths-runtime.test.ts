@@ -4,6 +4,7 @@ import type { EveFleetAgent } from "@lantern/contracts";
 import { eveFleetAgentFixture } from "../../contracts/test/eve-fleet-fixtures.js";
 import {
   DEFAULT_EVE_FLEET_RECONCILE_PATHS,
+  RunWispUnixClient,
   composeEveFleetRuntime,
   defaultEveFleetReconcilePaths,
   eveFleetAgentSnapshot,
@@ -140,6 +141,67 @@ describe("composeEveFleetRuntime and loadEveFleetRuntimeMap", () => {
     );
     expect(supervisorError).toBe("socket down");
     expect(runtimeByKey.get("director")?.supervisorReachable).toBe(false);
+  });
+
+  it("carries the latest run's end reason into the derived process state", async () => {
+    // The process state of a unit lives in its latest run, so the run mapping
+    // and the lastRun merge both have to preserve `endReason`.
+    const runs: Record<string, unknown> = {
+      "eve-director": {
+        items: [
+          {
+            id: "run-director",
+            taskName: "eve-director",
+            status: "running",
+            exitCode: 0,
+            startedAt: "2026-09-25T10:00:00Z",
+          },
+        ],
+      },
+      "eve-archivist": {
+        items: [
+          {
+            id: "run-archivist",
+            taskName: "eve-archivist",
+            status: "ended",
+            endReason: "start_failed",
+            exitCode: 1,
+            startedAt: "2026-09-25T10:00:00Z",
+            endedAt: "2026-09-25T10:00:01Z",
+          },
+        ],
+      },
+    };
+    const client = new RunWispUnixClient({
+      socketPath: "/tmp/lantern-unused-runwisp.sock",
+      fetchImpl: (async (input: RequestInfo) => {
+        const url = new URL(String(input));
+        if (url.pathname === "/api/tasks") {
+          return new Response(
+            JSON.stringify({
+              items: [
+                { name: "eve-director", kind: "service", restart: "always" },
+                { name: "eve-archivist", kind: "service", restart: "always" },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        const taskName = url.searchParams.get("taskName") ?? "";
+        return new Response(JSON.stringify(runs[taskName] ?? { items: [] }), {
+          status: 200,
+        });
+      }) as never,
+    });
+
+    const { runtimeByKey } = await loadEveFleetRuntimeMap(
+      [agent("director", 20_200), agent("archivist", 20_201)],
+      client,
+      async () => new Response("ok", { status: 200 }),
+    );
+
+    expect(runtimeByKey.get("director")?.processState).toBe("running");
+    expect(runtimeByKey.get("archivist")?.processState).toBe("fatal");
   });
 
   it("flags drift when applied revision lags", () => {

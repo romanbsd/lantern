@@ -116,6 +116,9 @@ export async function loadEveFleetRuntimeMap(
                 ...(latest.status !== undefined
                   ? { status: latest.status }
                   : {}),
+                ...(latest.endReason !== undefined
+                  ? { endReason: latest.endReason }
+                  : {}),
                 ...(latest.exitCode !== undefined
                   ? { exitCode: latest.exitCode }
                   : {}),

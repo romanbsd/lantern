@@ -29,9 +29,9 @@ describe("RunWispUnixClient", () => {
             {
               name: "eve-director",
               kind: "service",
-              state: "running",
+              restart: "always",
               instances: 1,
-              lastRun: { exitCode: null },
+              lastRun: { status: "running", exitCode: null },
             },
           ],
         }),
@@ -59,27 +59,321 @@ describe("RunWispUnixClient", () => {
     await expect(client.listTasks()).rejects.toThrow(/unreachable/i);
   });
 
-  it("maps process states and exit codes from task snapshots", () => {
+  it("maps process states from the run lifecycle the supervisor actually reports", () => {
     const client = new RunWispUnixClient({
       socketPath: "/tmp/lantern-unused-runwisp.sock",
     });
-    expect(client.processStateFor(null)).toBe("absent");
-    expect(client.processStateFor({ name: "a", state: "fatal" })).toBe("fatal");
-    expect(client.processStateFor({ name: "a", state: "restarting" })).toBe(
-      "restarting",
-    );
-    expect(client.processStateFor({ name: "a", status: "stopped" })).toBe(
-      "stopped",
-    );
-    expect(client.processStateFor({ name: "a", state: "active" })).toBe(
-      "running",
-    );
+    const cases: readonly (readonly [
+      string,
+      Parameters<typeof client.processStateFor>[0],
+      string,
+    ])[] = [
+      ["no task in the supervisor", null, "absent"],
+      // GET /api/tasks returns a definition with no state field, so the process
+      // state comes from the unit's latest run (Run.status + Run.endReason).
+      [
+        "declared with no recorded run",
+        { name: "eve-director", kind: "service", autostart: false },
+        "unknown",
+      ],
+      [
+        "running",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "always",
+          lastRun: { status: "running" },
+        },
+        "running",
+      ],
+      [
+        "pending",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "always",
+          lastRun: { status: "pending" },
+        },
+        "running",
+      ],
+      [
+        "stopped by an operator",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "always",
+          lastRun: { status: "ended", endReason: "stopped" },
+        },
+        "stopped",
+      ],
+      [
+        "stopped by daemon shutdown",
+        {
+          name: "eve-director",
+          kind: "service",
+          lastRun: { status: "ended", endReason: "daemon_stopped" },
+        },
+        "stopped",
+      ],
+      [
+        "supervisor exhausted its restart attempts",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "always",
+          lastRun: { status: "ended", endReason: "start_failed" },
+        },
+        "fatal",
+      ],
+      [
+        "failed with a restart policy",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "always",
+          lastRun: { status: "ended", endReason: "failed", exitCode: 1 },
+        },
+        "restarting",
+      ],
+      [
+        "failed with restart disabled",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "never",
+          lastRun: { status: "ended", endReason: "crashed" },
+        },
+        "fatal",
+      ],
+      [
+        "clean exit on a restart-never service",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "never",
+          lastRun: { status: "ended", endReason: "succeeded" },
+        },
+        "stopped",
+      ],
+      [
+        "clean exit on a restart-on-failure service",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "on_failure",
+          lastRun: { status: "ended", endReason: "succeeded" },
+        },
+        "stopped",
+      ],
+      [
+        "clean exit on a restart-always service",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "always",
+          lastRun: { status: "ended", endReason: "succeeded" },
+        },
+        "restarting",
+      ],
+      [
+        "missed tick is not a restart trigger",
+        {
+          name: "probe",
+          kind: "task",
+          lastRun: { status: "ended", endReason: "missed" },
+        },
+        "stopped",
+      ],
+      [
+        "failed task",
+        {
+          name: "probe",
+          kind: "task",
+          lastRun: { status: "ended", endReason: "failed", exitCode: 7 },
+        },
+        "stopped",
+      ],
+      [
+        "timed-out task",
+        {
+          name: "probe",
+          kind: "task",
+          lastRun: { status: "ended", endReason: "timeout" },
+        },
+        "stopped",
+      ],
+      [
+        "unrecognized run status",
+        { name: "eve-director", lastRun: { status: "quantum" } },
+        "unknown",
+      ],
+      [
+        "unrecognized end reason",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "always",
+          lastRun: { status: "ended", endReason: "preempted" },
+        },
+        "unknown",
+      ],
+      [
+        "ended with no recorded end reason",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "always",
+          lastRun: { status: "ended" },
+        },
+        "unknown",
+      ],
+      [
+        "task that failed to start is still fatal",
+        {
+          name: "probe",
+          kind: "task",
+          lastRun: { status: "ended", endReason: "start_failed" },
+        },
+        "fatal",
+      ],
+      [
+        "absent kind is refused rather than guessed as a service",
+        {
+          name: "eve-director",
+          restart: "always",
+          lastRun: { status: "ended", endReason: "failed" },
+        },
+        "unknown",
+      ],
+      [
+        "failed service without a restart policy uses the always default",
+        {
+          name: "eve-director",
+          kind: "service",
+          lastRun: { status: "ended", endReason: "failed" },
+        },
+        "restarting",
+      ],
+      [
+        "clean exit on a service without a restart policy uses the always default",
+        {
+          name: "eve-director",
+          kind: "service",
+          lastRun: { status: "ended", endReason: "succeeded" },
+        },
+        "restarting",
+      ],
+      [
+        "unrecognized restart policy",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "sometimes",
+          lastRun: { status: "ended", endReason: "succeeded" },
+        },
+        "unknown",
+      ],
+      [
+        "restart policy compared case-insensitively",
+        {
+          name: "eve-director",
+          kind: "service",
+          restart: "ALWAYS",
+          lastRun: { status: "ended", endReason: "succeeded" },
+        },
+        "restarting",
+      ],
+    ];
+    for (const [label, task, expected] of cases) {
+      expect(client.processStateFor(task), label).toBe(expected);
+    }
+  });
+
+  it("maps process states for payloads recorded from a live RunWisp daemon", () => {
+    const client = new RunWispUnixClient({
+      socketPath: "/tmp/lantern-unused-runwisp.sock",
+    });
+    // Shapes captured from `runwisp` 1.0.1 over its control socket:
+    // a running service, a service left FATAL after exhausting restart
+    // attempts, a service done after a clean exit, and finished tasks.
+    const snapshots = [
+      {
+        name: "longrunner",
+        kind: "service",
+        restart: "always",
+        autostart: true,
+        instances: 1,
+        lastRun: { status: "running" },
+        expected: "running",
+      },
+      {
+        name: "dead",
+        kind: "service",
+        restart: "always",
+        autostart: true,
+        instances: 1,
+        lastRun: {
+          id: "01M3C9RDTXQB2NQSDPNDHTEA84",
+          status: "ended",
+          endReason: "start_failed",
+          exitCode: 1,
+        },
+        expected: "fatal",
+      },
+      {
+        name: "succeeds",
+        kind: "service",
+        restart: "on_failure",
+        autostart: true,
+        instances: 1,
+        lastRun: {
+          status: "ended",
+          endReason: "succeeded",
+          exitCode: 0,
+        },
+        expected: "stopped",
+      },
+      {
+        name: "oneshot",
+        kind: "task",
+        autostart: false,
+        lastRun: {
+          status: "ended",
+          endReason: "succeeded",
+          exitCode: 0,
+        },
+        expected: "stopped",
+      },
+      {
+        name: "stopper",
+        kind: "task",
+        autostart: false,
+        lastRun: {
+          status: "ended",
+          endReason: "stopped",
+          exitCode: -1,
+        },
+        expected: "stopped",
+      },
+    ] as const;
+    for (const { expected, ...task } of snapshots) {
+      expect(client.processStateFor(task), task.name).toBe(expected);
+    }
+    // A service declared with autostart disabled has no run history at all.
     expect(
-      client.processStateFor({ name: "a", lastRun: { status: "running" } }),
-    ).toBe("running");
-    expect(client.processStateFor({ name: "a", state: "weird" })).toBe(
-      "unknown",
-    );
+      client.processStateFor({
+        name: "never",
+        kind: "service",
+        restart: "always",
+        autostart: false,
+      }),
+    ).toBe("unknown");
+  });
+
+  it("maps exit codes from task snapshots", () => {
+    const client = new RunWispUnixClient({
+      socketPath: "/tmp/lantern-unused-runwisp.sock",
+    });
     expect(client.lastExitCode(null)).toBeNull();
     expect(
       client.lastExitCode({
@@ -117,6 +411,50 @@ describe("RunWispUnixClient", () => {
     expect(await client.getTask("missing")).toBeNull();
   });
 
+  it("attaches the latest run when reading a single task", async () => {
+    const client = new RunWispUnixClient({
+      socketPath: "/tmp/lantern-unused-runwisp.sock",
+      fetchImpl: (async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/api/tasks/eve-dead")) {
+          // The single-task endpoint returns a definition with no run history.
+          return new Response(
+            JSON.stringify({
+              name: "eve-dead",
+              kind: "service",
+              restart: "always",
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "run-dead",
+                taskName: "eve-dead",
+                status: "ended",
+                endReason: "start_failed",
+                exitCode: 1,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }) as never,
+    });
+
+    const task = await client.getTask("eve-dead");
+    expect(task?.lastRun).toEqual({
+      id: "run-dead",
+      status: "ended",
+      endReason: "start_failed",
+      exitCode: 1,
+    });
+    // Without the merge the state would read `unknown` for every unit.
+    expect(client.processStateFor(task)).toBe("fatal");
+  });
+
   it("lists runs through GET /api/runs and maps the documented run fields", async () => {
     const requests: string[] = [];
     const client = new RunWispUnixClient({
@@ -129,7 +467,8 @@ describe("RunWispUnixClient", () => {
               {
                 id: "run-1",
                 taskName: "eve-director",
-                status: "failed",
+                status: "ended",
+                endReason: "start_failed",
                 exitCode: 3,
                 startedAt: "2026-09-25T10:00:00Z",
                 endedAt: "2026-09-25T10:00:09Z",
@@ -146,7 +485,8 @@ describe("RunWispUnixClient", () => {
       {
         id: "run-1",
         taskName: "eve-director",
-        status: "failed",
+        status: "ended",
+        endReason: "start_failed",
         exitCode: 3,
         startedAt: "2026-09-25T10:00:00Z",
         endedAt: "2026-09-25T10:00:09Z",
@@ -195,7 +535,12 @@ describe("RunWispUnixClient", () => {
         }
         if (url.includes("/api/tasks/present")) {
           return new Response(
-            JSON.stringify({ name: "present", state: "up" }),
+            JSON.stringify({
+              name: "present",
+              kind: "service",
+              restart: "always",
+              lastRun: { status: "running" },
+            }),
             {
               status: 200,
             },
@@ -234,7 +579,8 @@ describe("RunWispUnixClient", () => {
     expect(
       client.processStateFor({
         name: "a",
-        instances: [{ state: "exited" }],
+        kind: "service",
+        lastRun: { status: "ended", endReason: "stopped" },
       }),
     ).toBe("stopped");
     expect(

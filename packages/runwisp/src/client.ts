@@ -2,10 +2,47 @@ import { Agent, fetch as undiciFetch, type Dispatcher } from "undici";
 import { z } from "zod";
 import type { EveFleetProcessState } from "@lantern/contracts";
 
+/**
+ * `Run.endReason` values in the pinned RunWisp 1.0 OpenAPI `EndReason` enum. A
+ * value outside this set means the supervisor's vocabulary moved, so the caller
+ * reports `unknown` instead of guessing at a plausible state.
+ */
+const KNOWN_END_REASONS = new Set([
+  "succeeded",
+  "failed",
+  "stopped",
+  "timeout",
+  "crashed",
+  "skipped",
+  "log_overflow",
+  "queue_full",
+  "dst_skipped",
+  "daemon_stopped",
+  "missed",
+  "start_failed",
+]);
+
+/**
+ * `Task.restart` values in the pinned RunWisp 1.0 OpenAPI enum. The field is
+ * parsed permissively — one drifted value must not fail the whole task list —
+ * so an unrecognized policy maps to `unknown` instead of a guessed state.
+ */
+const KNOWN_RESTART_POLICIES = new Set(["never", "always", "on_failure"]);
+
+/**
+ * End reasons after which RunWisp still restarts a supervised service. The
+ * upstream `failures` schema names exactly these as the retry/restart triggers;
+ * `start_failed` is handled separately because it means the attempts are spent.
+ */
+const RESTART_TRIGGERING_END_REASONS = new Set([
+  "failed",
+  "timeout",
+  "crashed",
+  "log_overflow",
+]);
+
 type RunWispTaskInstance = {
   index?: number | undefined;
-  status?: string | undefined;
-  state?: string | undefined;
   exitCode?: number | null | undefined;
   lastExitCode?: number | null | undefined;
   [key: string]: unknown;
@@ -13,12 +50,17 @@ type RunWispTaskInstance = {
 
 export type RunWispTaskSnapshot = {
   name: string;
+  /**
+   * `task | service` per the pinned OpenAPI enum. Optional because the schema
+   * requires only `name` / `manualTrigger` / `runOnStart` / `autostart`, and a
+   * value outside the enum parses as absent; `processStateFor` refuses to guess
+   * a state in that case.
+   */
   kind?: "task" | "service" | undefined;
   description?: string | undefined;
   group?: string | undefined;
   autostart?: boolean | undefined;
-  status?: string | undefined;
-  state?: string | undefined;
+  restart?: string | undefined;
   instances?: RunWispTaskInstance[] | number | null | undefined;
   lastRun?:
     | {
@@ -35,8 +77,6 @@ export type RunWispTaskSnapshot = {
 
 const TaskInstanceSchema: z.ZodType<RunWispTaskInstance> = z.looseObject({
   index: z.number().int().optional(),
-  status: z.string().optional(),
-  state: z.string().optional(),
   exitCode: z.number().int().nullable().optional(),
   lastExitCode: z.number().int().nullable().optional(),
 });
@@ -47,8 +87,7 @@ const TaskResponseSchema: z.ZodType<RunWispTaskSnapshot> = z.looseObject({
   description: z.string().optional(),
   group: z.string().optional(),
   autostart: z.boolean().optional(),
-  status: z.string().optional(),
-  state: z.string().optional(),
+  restart: z.string().optional(),
   instances: z
     .union([z.array(TaskInstanceSchema), z.number().int().nonnegative()])
     .nullable()
@@ -72,6 +111,7 @@ const RunListItemSchema = z.looseObject({
   id: z.string(),
   taskName: z.string().optional(),
   status: z.string().optional(),
+  endReason: z.string().optional(),
   exitCode: z.number().int().nullable().optional(),
   startedAt: z.string().optional(),
   endedAt: z.string().nullable().optional(),
@@ -85,6 +125,7 @@ export type RunWispRunSnapshot = {
   id: string;
   taskName?: string;
   status?: string;
+  endReason?: string;
   exitCode?: number | null;
   startedAt?: string;
   endedAt?: string | null;
@@ -109,9 +150,29 @@ function toRunSnapshot(
     id: item.id,
     ...(item.taskName !== undefined ? { taskName: item.taskName } : {}),
     ...(item.status !== undefined ? { status: item.status } : {}),
+    ...(item.endReason !== undefined ? { endReason: item.endReason } : {}),
     ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
     ...(item.startedAt !== undefined ? { startedAt: item.startedAt } : {}),
     ...(item.endedAt !== undefined ? { endedAt: item.endedAt } : {}),
+  };
+}
+
+/** Attaches a unit's latest run, the only place its process state lives. */
+function withLatestRun(
+  task: RunWispTaskSnapshot,
+  latest: RunWispRunSnapshot | null,
+): RunWispTaskSnapshot {
+  if (!latest) return task;
+  return {
+    ...task,
+    lastRun: {
+      id: latest.id,
+      ...(latest.status !== undefined ? { status: latest.status } : {}),
+      ...(latest.endReason !== undefined
+        ? { endReason: latest.endReason }
+        : {}),
+      ...(latest.exitCode !== undefined ? { exitCode: latest.exitCode } : {}),
+    },
   };
 }
 
@@ -155,9 +216,16 @@ export class RunWispUnixClient {
     return body.items ?? [];
   }
 
+  /**
+   * A unit's definition, with its latest run attached under `lastRun`.
+   * `GET /api/tasks/{name}` returns no run history, and `processStateFor`
+   * derives the process state from `lastRun`, so reading a task without it
+   * would report every unit as `unknown`.
+   */
   async getTask(name: string): Promise<RunWispTaskSnapshot | null> {
+    let task: RunWispTaskSnapshot;
     try {
-      return TaskResponseSchema.parse(
+      task = TaskResponseSchema.parse(
         await this.requestJson("GET", `/api/tasks/${encodeURIComponent(name)}`),
       );
     } catch (error) {
@@ -166,6 +234,7 @@ export class RunWispUnixClient {
       }
       throw error;
     }
+    return withLatestRun(task, await this.latestRun(name));
   }
 
   async restartTask(name: string): Promise<void> {
@@ -258,26 +327,43 @@ export class RunWispUnixClient {
     }
   }
 
+  /**
+   * `GET /api/tasks` returns a unit's definition, never its state: RunWisp 1.0
+   * has no task-level `state` field, so the process state has to be derived from
+   * the unit's latest run, which `loadEveFleetRuntimeMap` merges in as
+   * `lastRun`. `Run.status` is `pending | running | ended`, `Run.endReason`
+   * names why it ended, and a service's `restart` policy (upstream default
+   * `always`) says whether it comes back.
+   */
   processStateFor(task: RunWispTaskSnapshot | null): EveFleetProcessState {
     if (!task) return "absent";
-    const instance = Array.isArray(task.instances)
-      ? task.instances[0]
-      : undefined;
-    const raw = (
-      task.state ??
-      task.status ??
-      instance?.state ??
-      instance?.status ??
-      task.lastRun?.status ??
-      ""
-    ).toLowerCase();
-    if (raw.includes("fatal")) return "fatal";
-    if (raw.includes("restart")) return "restarting";
-    if (raw.includes("run") || raw.includes("up") || raw.includes("active")) {
-      return "running";
+    const run = task.lastRun;
+    if (!run) return "unknown";
+    const status = run.status?.toLowerCase();
+    if (status === "running" || status === "pending") return "running";
+    if (status !== "ended") return "unknown";
+    const endReason = run.endReason?.toLowerCase();
+    if (endReason === "stopped" || endReason === "daemon_stopped") {
+      return "stopped";
     }
-    if (raw.includes("stop") || raw.includes("exited")) return "stopped";
-    return "unknown";
+    // RunWisp marks a unit FATAL once its restart attempts are spent, and that
+    // applies to a task as much as to a service.
+    if (endReason === "start_failed") return "fatal";
+    if (endReason === undefined || !KNOWN_END_REASONS.has(endReason)) {
+      return "unknown";
+    }
+    // Supervision only exists for services, and the parse drops a `kind` that
+    // is absent or outside the pinned enum. Guessing "service" there would map
+    // a failed task to `restarting`, so refuse instead.
+    if (task.kind === "task") return "stopped";
+    if (task.kind !== "service") return "unknown";
+    const restartPolicy = task.restart?.toLowerCase() ?? "always";
+    if (!KNOWN_RESTART_POLICIES.has(restartPolicy)) return "unknown";
+    if (RESTART_TRIGGERING_END_REASONS.has(endReason)) {
+      // A failure is only terminal when restarts are disabled.
+      return restartPolicy === "never" ? "fatal" : "restarting";
+    }
+    return restartPolicy === "always" ? "restarting" : "stopped";
   }
 
   lastExitCode(task: RunWispTaskSnapshot | null): number | null {
