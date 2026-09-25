@@ -6,6 +6,10 @@ Lantern is a multi-application autonomous growth lab. It starts with Spore and M
 
 Requirements: Docker with Compose v2.
 
+For a staged first-use checklist, safe Mycologist pilot, and production
+promotion criteria, follow the
+[operational pilot launch plan](docs/operational-pilot-launch-plan.md).
+
 ```sh
 ./scripts/docker-local.sh
 ```
