@@ -59,6 +59,19 @@ describe("loadConfig", () => {
     });
   });
 
+  it("treats blank previous service credentials as not configured", () => {
+    expect(
+      loadConfig({
+        ...baseEnvironment,
+        LANTERN_CMS_COMMAND_PREVIOUS_SECRET: "",
+        LANTERN_OPENSOUL_PREVIOUS_SIGNING_SECRET: "",
+      }),
+    ).toMatchObject({
+      cmsCommandSecrets: [baseEnvironment.LANTERN_CMS_COMMAND_SECRET],
+      openSoulSigningSecrets: [baseEnvironment.LANTERN_OPENSOUL_SIGNING_SECRET],
+    });
+  });
+
   it("parses explicit runtime values", () => {
     const config = loadConfig({
       ...baseEnvironment,

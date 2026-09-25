@@ -19,7 +19,7 @@ export type RunWispTaskSnapshot = {
   autostart?: boolean | undefined;
   status?: string | undefined;
   state?: string | undefined;
-  instances?: RunWispTaskInstance[] | null | undefined;
+  instances?: RunWispTaskInstance[] | number | null | undefined;
   lastRun?:
     | {
         id?: string | undefined;
@@ -49,7 +49,10 @@ const TaskResponseSchema: z.ZodType<RunWispTaskSnapshot> = z.looseObject({
   autostart: z.boolean().optional(),
   status: z.string().optional(),
   state: z.string().optional(),
-  instances: z.array(TaskInstanceSchema).nullable().optional(),
+  instances: z
+    .union([z.array(TaskInstanceSchema), z.number().int().nonnegative()])
+    .nullable()
+    .optional(),
   lastRun: z
     .looseObject({
       id: z.string().optional(),
@@ -182,10 +185,24 @@ export class RunWispUnixClient {
     }));
   }
 
-  /** Most recent run for a task (last list entry; API append order). */
+  /** Most recent run for a task, using an explicit server-side sort. */
   async latestRun(taskName: string): Promise<RunWispRunSnapshot | null> {
-    const runs = await this.listRuns(taskName);
-    return runs.at(-1) ?? null;
+    const body = RunsListSchema.parse(
+      await this.requestJson(
+        "GET",
+        `/api/tasks/${encodeURIComponent(taskName)}/runs?limit=1&sortField=createdAt&sortDirection=desc`,
+      ),
+    );
+    const item = body.items?.[0];
+    if (!item) return null;
+    return {
+      id: item.id,
+      ...(item.task !== undefined ? { task: item.task } : {}),
+      ...(item.status !== undefined ? { status: item.status } : {}),
+      ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
+      ...(item.startAt !== undefined ? { startAt: item.startAt } : {}),
+      ...(item.endAt !== undefined ? { endAt: item.endAt } : {}),
+    };
   }
 
   async *streamRunLog(
@@ -234,11 +251,15 @@ export class RunWispUnixClient {
 
   processStateFor(task: RunWispTaskSnapshot | null): EveFleetProcessState {
     if (!task) return "absent";
+    const instance = Array.isArray(task.instances)
+      ? task.instances[0]
+      : undefined;
     const raw = (
       task.state ??
       task.status ??
-      task.instances?.[0]?.state ??
-      task.instances?.[0]?.status ??
+      instance?.state ??
+      instance?.status ??
+      task.lastRun?.status ??
       ""
     ).toLowerCase();
     if (raw.includes("fatal")) return "fatal";
@@ -252,10 +273,13 @@ export class RunWispUnixClient {
 
   lastExitCode(task: RunWispTaskSnapshot | null): number | null {
     if (!task) return null;
+    const instance = Array.isArray(task.instances)
+      ? task.instances[0]
+      : undefined;
     return (
       task.lastRun?.exitCode ??
-      task.instances?.[0]?.lastExitCode ??
-      task.instances?.[0]?.exitCode ??
+      instance?.lastExitCode ??
+      instance?.exitCode ??
       null
     );
   }

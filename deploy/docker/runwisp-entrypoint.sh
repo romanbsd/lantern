@@ -41,8 +41,10 @@ while IFS= read -r role || [ -n "$role" ]; do
     '' | \#*) continue ;;
   esac
   mkdir -p "$workflow_root/$role" "$agents_root/$role"
-  rm -rf "$agents_root/$role/.eve"
-  ln -sfn "$workflow_root/$role" "$agents_root/$role/.eve"
+  if [ ! -L "$agents_root/$role/.eve" ]; then
+    rm -rf "$agents_root/$role/.eve"
+    ln -s "$workflow_root/$role" "$agents_root/$role/.eve"
+  fi
   printf 'OPENAI_API_KEY=%s\n' "$OPENAI_API_KEY" >"$secrets_dir/$role.env"
   if [ "$role" = "researcher" ] && [ -n "${UNIFAPI_API_KEY:-}" ]; then
     printf 'UNIFAPI_API_KEY=%s\n' "$UNIFAPI_API_KEY" >>"$secrets_dir/$role.env"
@@ -52,14 +54,13 @@ done <"$roles_file"
 # Named volumes often arrive root-owned; RunWisp/Eve run as node.
 if [ "$(id -u)" -eq 0 ]; then
   chown -R node:node \
-    /etc/lantern \
-    /etc/runwisp/conf.d \
-    /var/lib/runwisp \
-    /var/lib/lantern \
-    /run/lantern \
-    "$fleet_var" \
-    "$agents_root"
-fi
+      /etc/lantern \
+      /etc/runwisp/conf.d \
+      /var/lib/runwisp \
+      "$workflow_root" \
+      /run/lantern \
+      "$fleet_var"
+  fi
 
 if [ ! -f "$conf_d/eve-workers.toml" ]; then
   cp /etc/runwisp/eve-workers.seed.toml "$conf_d/eve-workers.toml"

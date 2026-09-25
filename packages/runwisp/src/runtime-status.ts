@@ -43,7 +43,7 @@ export async function probeEveHealth(
 
 export type EveFleetRuntimeClient = Pick<
   RunWispUnixClient,
-  "processStateFor" | "lastExitCode" | "listTasks" | "getTask"
+  "processStateFor" | "lastExitCode" | "listTasks" | "getTask" | "latestRun"
 >;
 
 export async function composeEveFleetRuntime(input: {
@@ -105,6 +105,25 @@ export async function loadEveFleetRuntimeMap(
   let supervisorError: string | null = null;
   try {
     tasks = [...(await client.listTasks())];
+    tasks = await Promise.all(
+      tasks.map(async (task) => {
+        const latest = await client.latestRun(task.name);
+        return latest
+          ? {
+              ...task,
+              lastRun: {
+                id: latest.id,
+                ...(latest.status !== undefined
+                  ? { status: latest.status }
+                  : {}),
+                ...(latest.exitCode !== undefined
+                  ? { exitCode: latest.exitCode }
+                  : {}),
+              },
+            }
+          : task;
+      }),
+    );
   } catch (error) {
     supervisorError =
       error instanceof Error ? error.message : "supervisor unreachable";

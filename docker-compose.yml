@@ -32,6 +32,7 @@ x-eve-fleet-paths: &eve-fleet-paths
   LANTERN_EVE_ENDPOINTS_JSON: /opt/lantern/current/var/eve-fleet/endpoints.json
   LANTERN_EVE_AGENT_HOSTS_JSON_FILE: /opt/lantern/current/var/eve-fleet/agent-hosts.json
   RUNWISP_CONFIG: /etc/runwisp/runwisp.toml
+  RUNWISP_DATA: /var/lib/runwisp
 
 x-eve-fleet-volumes: &eve-fleet-volumes
   - runwisp-runtime:/run/lantern
@@ -48,7 +49,7 @@ services:
       POSTGRES_USER: lantern_migrator
       POSTGRES_PASSWORD: ${LANTERN_MIGRATOR_DB_PASSWORD:?Set LANTERN_MIGRATOR_DB_PASSWORD}
     volumes:
-      - lantern-db-data:/var/lib/postgresql/data
+      - lantern-db-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U lantern_migrator -d lantern"]
       interval: 5s
@@ -62,7 +63,7 @@ services:
       POSTGRES_USER: lantern_payload
       POSTGRES_PASSWORD: ${PAYLOAD_DB_PASSWORD:?Set PAYLOAD_DB_PASSWORD}
     volumes:
-      - payload-db-data:/var/lib/postgresql/data
+      - payload-db-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U lantern_payload -d lantern_payload"]
       interval: 5s
@@ -104,6 +105,9 @@ services:
     build:
       context: .
       target: runwisp
+    # The entrypoint initializes fresh named-volume ownership, then drops to
+    # the unprivileged node user before starting RunWisp.
+    user: "0:0"
     environment:
       <<: *eve-fleet-paths
       OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY}
@@ -127,6 +131,7 @@ services:
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
     restart: unless-stopped
     networks: [backend]
     logging: *lantern-logging
@@ -153,6 +158,9 @@ services:
     build:
       context: .
       target: server
+    # Share RunWisp's network namespace so Eve remains loopback-only while the
+    # control plane can perform health checks and relay commands.
+    network_mode: "service:runwisp"
     environment:
       <<: *eve-fleet-paths
       NODE_ENV: ${NODE_ENV:-development}
@@ -194,7 +202,6 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     restart: unless-stopped
-    networks: [backend]
     logging: *lantern-logging
 
   worker:
@@ -313,7 +320,7 @@ services:
       PAYLOAD_SECRET: ${PAYLOAD_SECRET:?Set PAYLOAD_SECRET}
       LANTERN_CMS_COMMAND_SECRET: ${LANTERN_CMS_COMMAND_SECRET:?Set LANTERN_CMS_COMMAND_SECRET}
       LANTERN_CMS_SERVICE_ID: ${LANTERN_CMS_SERVICE_ID:-payload-cms}
-      LANTERN_COMMAND_URL: http://server:3210
+      LANTERN_COMMAND_URL: http://runwisp:3210
       PAYLOAD_SERVER_URL: ${PAYLOAD_SERVER_URL:-http://localhost:8080}
       PAYLOAD_DB_PUSH: ${PAYLOAD_DB_PUSH:-true}
       LANTERN_LOG_LEVEL: ${LANTERN_LOG_LEVEL:-info}

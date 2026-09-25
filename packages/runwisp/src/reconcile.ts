@@ -122,12 +122,18 @@ export async function reconcileEveFleet(
       error instanceof Error ? error.message : "Invalid fleet config",
     );
   }
-  const tempDir = join(dirname(deps.paths.workersTomlPath), ".tmp");
-  await mkdir(tempDir, { recursive: true });
   const stamp = `${String(Date.now())}.${String(process.pid)}`;
-  const tempToml = join(tempDir, `eve-workers.${stamp}.toml`);
-  const tempEndpoints = join(tempDir, `endpoints.${stamp}.json`);
-  const tempHosts = join(tempDir, `agent-hosts.${stamp}.json`);
+  const workersTempDir = join(dirname(deps.paths.workersTomlPath), ".tmp");
+  const endpointsTempDir = join(dirname(deps.paths.endpointsJsonPath), ".tmp");
+  const hostsTempDir = join(dirname(deps.paths.agentHostsJsonPath), ".tmp");
+  await Promise.all(
+    [...new Set([workersTempDir, endpointsTempDir, hostsTempDir])].map((path) =>
+      mkdir(path, { recursive: true }),
+    ),
+  );
+  const tempToml = join(workersTempDir, `eve-workers.${stamp}.toml`);
+  const tempEndpoints = join(endpointsTempDir, `endpoints.${stamp}.json`);
+  const tempHosts = join(hostsTempDir, `agent-hosts.${stamp}.json`);
   await writeFile(tempToml, rendered.workersToml, { mode: 0o644 });
   await writeFile(tempEndpoints, rendered.endpointsJson, { mode: 0o644 });
   await writeFile(tempHosts, rendered.agentHostsJson, { mode: 0o644 });
@@ -136,7 +142,7 @@ export async function reconcileEveFleet(
     deps.runValidate ??
     ((configPath: string) =>
       runRunwispValidate(configPath, deps.paths.runwispBinary));
-  const tempRoot = join(tempDir, `runwisp-root.${stamp}.toml`);
+  const tempRoot = join(workersTempDir, `runwisp-root.${stamp}.toml`);
   await writeFile(
     tempRoot,
     [
