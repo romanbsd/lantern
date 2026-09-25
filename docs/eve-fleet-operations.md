@@ -73,9 +73,15 @@ Exit codes for `health`: `0` all healthy, `1` unhealthy worker, `2` tooling erro
   issues `POST /api/tasks/<service>/restart`. A stopped role fails the reconcile
   health probe, so reconcile records `failed` instead of `applied`.
 - Do not run `runwisp service install`. Lantern's own
-  `lantern-runwisp.service` starts `runwisp daemon` directly, and `service
-install` would add a second unit plus an environment drop-in. See
+  `lantern-runwisp.service` starts `runwisp daemon` directly, so that command
+  would only add a second unit plus an environment drop-in. See
   [eve-self-hosting-notes.md](eve-self-hosting-notes.md).
+- Roles report their `processState` from the latest run, because RunWisp 1.0
+  exposes no supervisor state field: `running` while a run is live, `stopped`
+  after a clean exit or an operator/daemon stop, `fatal` once the supervisor has
+  spent its restart attempts (run `endReason = "start_failed"`, which RunWisp
+  logs as `marked FATAL`), and `restarting` while it sits between attempts. A
+  role declared but never started has no run history and reads `unknown`.
 
 ## Generated artifacts (no secrets)
 
