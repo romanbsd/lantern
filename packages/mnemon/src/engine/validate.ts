@@ -128,7 +128,7 @@ function requireStringList(
   return unique;
 }
 
-export function parseTimestamp(value: string, field: string): Date {
+function parseTimestamp(value: string, field: string): Date {
   if (!/([zZ]|[+-]\d{2}:\d{2})$/.test(value)) {
     fail(
       field,
@@ -165,7 +165,7 @@ export function validateEmbedding(
   return copy;
 }
 
-export function validateWeight(weight: number, field = "weight"): number {
+function validateWeight(weight: number, field = "weight"): number {
   if (!Number.isFinite(weight) || weight < 0 || weight > 1) {
     fail(
       field,

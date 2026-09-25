@@ -24,7 +24,7 @@ import {
 } from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
 
-export const DEFAULT_EXPERIMENT_DECISION_MAX_AGE_HOURS = 24 * 7;
+const DEFAULT_EXPERIMENT_DECISION_MAX_AGE_HOURS = 24 * 7;
 
 export function experimentDecisionMaxAgeHoursFromEnv(
   value: string | undefined,

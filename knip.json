@@ -1,9 +1,40 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "tags": [
-    "-lintignore"
-  ],
+  "tags": ["-lintignore"],
   "workspaces": {
-    ".": {}
+    ".": {
+      "entry": ["scripts/*.mjs"],
+      "vitest": {
+        "config": ["vitest.config.ts", "vitest.vcr.config.ts"]
+      }
+    },
+    "apps/cms": {
+      "payload": {
+        "config": [],
+        "entry": ["payload.config.ts", "src/app/(payload)/admin/importMap.ts"]
+      },
+      "ignore": ["src/payload-types.ts"]
+    },
+    "packages/agent-runtime": {
+      "entry": ["src/worker.ts", "src/queue-init.ts"]
+    },
+    "packages/db": {
+      "entry": ["src/migrate-cli.ts", "src/provision-roles-cli.ts"]
+    },
+    "packages/eve-fleet": {
+      "vitest": {
+        "entry": ["test/**/*.test.ts"]
+      }
+    },
+    "packages/mnemon": {
+      "entry": ["src/index.ts", "test/fixtures/build-embeddings.ts"],
+      "ignoreBinaries": ["sqlite3"]
+    },
+    "packages/runwisp": {
+      "vitest": {
+        "entry": ["test/**/*.test.ts"]
+      },
+      "ignoreDependencies": ["runwisp"]
+    }
   }
 }

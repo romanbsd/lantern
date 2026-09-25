@@ -21,7 +21,7 @@ export function minMaxNormalize(values: readonly number[]): number[] {
   return values.map((v) => (v - min) / (max - min));
 }
 
-export function isGraphElite(
+function isGraphElite(
   signals: { keyword: number; similarity: number },
   hasQueryEmbedding: boolean,
 ): boolean {

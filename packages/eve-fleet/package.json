@@ -21,9 +21,7 @@
     "@lantern/config": "workspace:*",
     "@lantern/contracts": "workspace:*",
     "@lantern/db": "workspace:*",
-    "@lantern/runwisp": "workspace:*",
-    "postgres": "^3.4.9",
-    "zod": "^4.6.5"
+    "@lantern/runwisp": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.2",

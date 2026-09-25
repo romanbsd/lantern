@@ -16,12 +16,11 @@ import type { Pool } from "pg";
 import { quoteIdent } from "../../src/config.js";
 import type { InsightCategory, Mnemon, RecallIntent } from "../../src/types.js";
 
-export type Side = "typescript" | "go" | "cpp";
-export type Judgment =
-  "harmful" | "neutral" | "intentionally_safer" | "architectural";
-export type RememberAction = "added" | "skipped" | "updated";
+type Side = "typescript" | "go" | "cpp";
+type Judgment = "harmful" | "neutral" | "intentionally_safer" | "architectural";
+type RememberAction = "added" | "skipped" | "updated";
 
-export interface CorpusMemory {
+interface CorpusMemory {
   key: string;
   content: string;
   category?: InsightCategory;
@@ -29,7 +28,7 @@ export interface CorpusMemory {
   createdAt: string;
 }
 
-export interface CorpusQuery {
+interface CorpusQuery {
   id: string;
   query: string;
   intent?: RecallIntent;
@@ -43,7 +42,7 @@ export interface Fixtures {
   queries: CorpusQuery[];
 }
 
-export interface RecallHitView {
+interface RecallHitView {
   key?: string;
   score: number;
   intent: string;
@@ -84,7 +83,7 @@ export interface Mismatch {
   sides?: Partial<Record<Side, unknown>>;
 }
 
-export interface PairMetrics {
+interface PairMetrics {
   reference: Side;
   decisionAgreement: number;
   edgeAgreement: number;
@@ -92,7 +91,7 @@ export interface PairMetrics {
   expectedHitRate: { typescript: number; reference: number };
 }
 
-export type EmbeddingMode = "disabled" | "ollama";
+type EmbeddingMode = "disabled" | "ollama";
 
 export interface CliRunOptions {
   embeddings: EmbeddingMode;

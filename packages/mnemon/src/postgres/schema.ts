@@ -72,7 +72,7 @@ export interface AnchorHit {
   signals: string[];
 }
 
-export interface StaticSignalHit {
+interface StaticSignalHit {
   id: string;
   keyword: number;
   entity: number;

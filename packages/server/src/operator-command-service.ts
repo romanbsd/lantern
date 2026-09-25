@@ -29,11 +29,7 @@ import type { SupportHumanAssistCommandService } from "./support-human-assist-co
 import type { SupportProductSignalService } from "./support-product-signal-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-types.js";
 
-export type {
-  CustomerVoicePrivacyCommands,
-  ExternalActionCommandStore,
-  MemoryProjectionCommands,
-} from "./operator-command-types.js";
+export type { ExternalActionCommandStore } from "./operator-command-types.js";
 
 export { LifecycleDeliveryNotReadyError };
 
@@ -94,7 +90,7 @@ function requireService<T>(value: T | undefined, message: string): T {
   return value;
 }
 
-export function buildOperatorCommandHandlers(
+function buildOperatorCommandHandlers(
   services: OperatorCommandServices,
 ): OperatorCommandHandlerMap {
   const collectionQueues = () =>

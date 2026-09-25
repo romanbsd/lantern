@@ -88,7 +88,7 @@ export interface DiffResult {
 }
 
 /** Same phrase list as Go. Bare "not" is excluded so scientific text does not look like CONFLICT. */
-export const DIFF_NEGATION_PHRASES = [
+const DIFF_NEGATION_PHRASES = [
   "no longer",
   "don't",
   "doesn't",

@@ -82,7 +82,7 @@ import {
 import { missingApplication } from "./operator-command-helpers.js";
 import type { ExternalActionCommandStore } from "./operator-command-types.js";
 
-export function releaseTrainGateReference(
+function releaseTrainGateReference(
   evidence: Evidence | null,
 ): ReleaseTrainEligibilityGate | null {
   if (evidence?.source !== DELIVERY_GATE_EVIDENCE_SOURCE) {
@@ -103,7 +103,7 @@ export function releaseTrainGateReference(
 /**
  * Reconciliation reads the attestation recorded with each observation rather
  * than re-deriving it, so a stored decision cannot be reinterpreted later.
- */ export function releaseTrainRecordedObservations(
+ */ function releaseTrainRecordedObservations(
   observations: readonly ReleaseTrainObservation[],
 ): ReleaseTrainRecordedObservation[] {
   return observations.map((observation) => ({
@@ -130,7 +130,7 @@ export function releaseTrainGateReference(
  * request ID is hashed rather than embedded: it may run to the full
  * `IdempotencyKey` length, and the composed key must still fit the
  * external-action key limit for every request the contract accepts.
- */ export function releaseTrainRollbackIdempotencyKey(
+ */ function releaseTrainRollbackIdempotencyKey(
   trainId: string,
   requestId: string,
 ): string {
@@ -141,7 +141,7 @@ export function releaseTrainGateReference(
  * The guard a consequential transition hands the store so it can re-read the
  * provider record the decision cited. A decision that rested on no record — an
  * operator claim — yields no guard because there is nothing to re-derive.
- */ export function releaseTrainProviderEvidenceGuard(
+ */ function releaseTrainProviderEvidenceGuard(
   evidenceId: string | null,
 ): ReleaseTrainProviderEvidenceGuard | null {
   return evidenceId === null
@@ -152,7 +152,7 @@ export function releaseTrainGateReference(
 /**
  * The guardrail samples a continued rollout rests on. Only samples that cited
  * an immutable record carry a guard; a caller claim has nothing to re-read.
- */ export function releaseTrainGuardrailEvidenceGuards(
+ */ function releaseTrainGuardrailEvidenceGuards(
   metrics: readonly {
     metricKey: string;
     evidenceId?: string | null;

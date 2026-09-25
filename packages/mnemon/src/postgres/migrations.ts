@@ -4,7 +4,7 @@ import { quoteIdent } from "../config.js";
 import { MnemonConfigurationError } from "../errors.js";
 import { wrapDatabaseError, withTransaction } from "./transaction.js";
 
-export const MIGRATION_VERSION = 3;
+const MIGRATION_VERSION = 3;
 
 export async function runMigrations(
   pool: Pool,

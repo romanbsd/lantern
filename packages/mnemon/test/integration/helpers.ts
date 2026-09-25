@@ -29,7 +29,7 @@ export async function postgresAvailable(): Promise<boolean> {
   }
 }
 
-export function uniqueSchema(): string {
+function uniqueSchema(): string {
   return `mnemon_t_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
 }
 

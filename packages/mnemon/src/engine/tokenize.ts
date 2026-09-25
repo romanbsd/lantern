@@ -63,7 +63,7 @@ export function tokenize(text: string): Set<string> {
   return tokens;
 }
 
-export function insightTokens(
+function insightTokens(
   content: string,
   tags: readonly string[],
   entities: readonly string[],

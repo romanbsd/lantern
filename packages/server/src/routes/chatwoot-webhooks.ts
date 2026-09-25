@@ -24,7 +24,7 @@ import { z } from "zod";
 
 const endpointIdSchema = z.uuid();
 
-export type ChatwootWebhookRateLimit = {
+type ChatwootWebhookRateLimit = {
   windowMs: number;
   maxRequests: number;
 };
