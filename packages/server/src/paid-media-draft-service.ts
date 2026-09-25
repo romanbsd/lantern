@@ -45,7 +45,7 @@ export type PaidMediaDraftPolicy = {
   budgetQuoteTtlSeconds: number;
 };
 
-export const defaultPaidMediaDraftPolicy: PaidMediaDraftPolicy = {
+const defaultPaidMediaDraftPolicy: PaidMediaDraftPolicy = {
   revision: "paid-media-draft-policy@1",
   reconciliationMaxAgeHours: 36,
   allowPartialReconciliation: false,

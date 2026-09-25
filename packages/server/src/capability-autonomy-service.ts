@@ -2,5 +2,4 @@
 export {
   CapabilityAutonomyService,
   HistoryLimitSchema,
-  type CapabilityAutonomyStore,
 } from "@lantern/agent-runtime";

@@ -67,7 +67,7 @@ function insightSelect(embedding: boolean): string {
   return embedding ? `${INSIGHT_COLS}, embedding` : INSIGHT_COLS;
 }
 
-export class UniqueViolationError extends Error {
+class UniqueViolationError extends Error {
   readonly code = UNIQUE_VIOLATION;
 }
 

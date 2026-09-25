@@ -1,6 +1,5 @@
 import { knownCapabilities } from "@lantern/agent-runtime";
 import type { RunSchedule, RunScheduleInput } from "@lantern/contracts";
-import { parseGooglePlayAccountIdentity } from "@lantern/contracts";
 import { canonicalJson } from "@lantern/core";
 import { ApplicationNotFoundError, RunScheduleStateError } from "@lantern/db";
 import { z } from "zod";
@@ -48,11 +47,3 @@ export function isUniqueViolation(error: unknown): boolean {
  */
 export const LIFECYCLE_MEASUREMENT_PLAN_REQUEST_NAMESPACE =
   "lifecycle.measurement.plan";
-
-export function safeGooglePlayPackage(accountIdentity: string): string | null {
-  try {
-    return parseGooglePlayAccountIdentity(accountIdentity).packageName;
-  } catch {
-    return null;
-  }
-}

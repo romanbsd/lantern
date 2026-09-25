@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-import postgres from "postgres";
 import { PgBossAgentTransport } from "../packages/agent-runtime/dist/index.js";
-import { PostgresRunStore } from "../packages/db/dist/index.js";
+import {
+  createDatabaseClient,
+  PostgresRunStore,
+} from "../packages/db/dist/index.js";
 import { createLogger } from "../packages/observability/dist/index.js";
 
 if (process.argv.length !== 4 || process.argv[2] !== "--yes") {
@@ -14,7 +16,7 @@ const logger = createLogger({
   service: "lantern-agent-run-replay",
   level: process.env.LANTERN_LOG_LEVEL ?? "info",
 });
-const sql = postgres(databaseUrl, { max: 2, prepare: false });
+const database = createDatabaseClient(databaseUrl);
 const transport = PgBossAgentTransport.fromConnectionString(
   databaseUrl,
   logger,
@@ -23,7 +25,7 @@ const transport = PgBossAgentTransport.fromConnectionString(
 
 try {
   await transport.start();
-  const run = await new PostgresRunStore(sql).requeueDeadLetter(
+  const run = await new PostgresRunStore(database.sql).requeueDeadLetter(
     runId,
     (transaction) => transport.replayDeadLetter(transaction, runId),
   );
@@ -33,5 +35,5 @@ try {
   );
 } finally {
   await transport.stop();
-  await sql.end({ timeout: 5 });
+  await database.close();
 }

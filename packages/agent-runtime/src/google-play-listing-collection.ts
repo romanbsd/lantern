@@ -6,7 +6,6 @@ import type {
 import { parseCompanyDefinition } from "@lantern/company-model";
 import {
   GooglePlayMcpError,
-  googlePlayMcpAdapterRevision,
   withStdioGooglePlayMcp,
   type GooglePlayMcpListing,
 } from "@lantern/adapters";
@@ -292,5 +291,3 @@ function assertAuthorizedConnection(
   }
   return packageName;
 }
-
-export { googlePlayMcpAdapterRevision };

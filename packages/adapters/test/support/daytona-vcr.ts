@@ -7,13 +7,13 @@ const fixtureName = "daytona-sandbox-lifecycle.json";
 const fixtureDirectory = fileURLToPath(
   new URL("../recordings/", import.meta.url),
 );
-export const daytonaVcrProvenancePath = new URL(
+const daytonaVcrProvenancePath = new URL(
   "../recordings/daytona-sandbox-lifecycle.provenance.json",
   import.meta.url,
 );
 
 export const daytonaVcrApiKeyPlaceholder = "vcr-replay-key";
-export const daytonaVcrDefaultApiUrl = "https://app.daytona.io/api";
+const daytonaVcrDefaultApiUrl = "https://app.daytona.io/api";
 
 export type DaytonaVcrProvenance = {
   source: "synthetic" | "recorded";

@@ -52,12 +52,9 @@ export const LifecycleProviderIdentifierSchema = z
   .max(200)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 
-export const LifecycleProviderJourneyIdSchema =
-  LifecycleProviderIdentifierSchema;
-export const LifecycleProviderTemplateKeySchema =
-  LifecycleProviderIdentifierSchema;
-export const LifecycleProviderCohortKeySchema =
-  LifecycleProviderIdentifierSchema;
+const LifecycleProviderJourneyIdSchema = LifecycleProviderIdentifierSchema;
+const LifecycleProviderTemplateKeySchema = LifecycleProviderIdentifierSchema;
+const LifecycleProviderCohortKeySchema = LifecycleProviderIdentifierSchema;
 
 /**
  * A provider-issued opaque alias for a registered test recipient. It must be a

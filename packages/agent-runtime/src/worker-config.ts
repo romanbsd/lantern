@@ -8,7 +8,7 @@ import {
   type MarketingRoleId,
 } from "./marketing-role-packs.js";
 
-export const defaultEveAgentHosts = Object.freeze(
+const defaultEveAgentHosts = Object.freeze(
   Object.fromEntries(
     marketingRoleIds.map((roleId, index) => [
       roleId,

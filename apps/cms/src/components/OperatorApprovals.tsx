@@ -53,7 +53,7 @@ export function OperatorApprovals({
   );
 }
 
-export function ApprovalDecisionCard({
+function ApprovalDecisionCard({
   approval,
 }: {
   approval: DashboardPendingApproval;

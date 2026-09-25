@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-import postgres from "postgres";
-import { PostgresExternalActionStore } from "../packages/db/dist/index.js";
+import {
+  createDatabaseClient,
+  PostgresExternalActionStore,
+} from "../packages/db/dist/index.js";
 import { createLogger } from "../packages/observability/dist/index.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -9,7 +11,8 @@ const logger = createLogger({
   service: "lantern-recovery-reconciliation",
   level: process.env.LANTERN_LOG_LEVEL ?? "info",
 });
-const sql = postgres(databaseUrl, { max: 1, prepare: false });
+const database = createDatabaseClient(databaseUrl);
+const { sql } = database;
 
 try {
   const recovered = await new PostgresExternalActionStore(
@@ -40,5 +43,5 @@ try {
     "Expired external-action leases moved to manual reconciliation",
   );
 } finally {
-  await sql.end({ timeout: 5 });
+  await database.close();
 }

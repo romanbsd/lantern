@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import postgres from "postgres";
-import { PostgresG2ProductionProofStore } from "../packages/db/dist/index.js";
+import {
+  createDatabaseClient,
+  PostgresG2ProductionProofStore,
+} from "../packages/db/dist/index.js";
 
 const [referencesPath] = process.argv.slice(2);
 if (!referencesPath)
@@ -10,13 +12,13 @@ if (!referencesPath)
   );
 if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
 const references = JSON.parse(await readFile(referencesPath, "utf8"));
-const sql = postgres(process.env.DATABASE_URL, { max: 1, prepare: false });
+const database = createDatabaseClient(process.env.DATABASE_URL);
 try {
-  const report = await new PostgresG2ProductionProofStore(sql).verify(
+  const report = await new PostgresG2ProductionProofStore(database.sql).verify(
     references,
   );
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   if (!report.passed) process.exitCode = 2;
 } finally {
-  await sql.end({ timeout: 5 });
+  await database.close();
 }

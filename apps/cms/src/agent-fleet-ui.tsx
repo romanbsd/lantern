@@ -46,7 +46,7 @@ export async function fetchLanternAgentsJson<T>(
   return response.json() as Promise<T>;
 }
 
-export async function commandErrorMessage(
+async function commandErrorMessage(
   response: Response,
   fallback: string,
 ): Promise<string> {
@@ -66,7 +66,7 @@ export async function commandErrorMessage(
   return fallback;
 }
 
-export async function runLanternAgentCommand(
+async function runLanternAgentCommand(
   command: PayloadOperatorCommand,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   let response: Response;
