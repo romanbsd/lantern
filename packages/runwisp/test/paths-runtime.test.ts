@@ -103,6 +103,7 @@ describe("composeEveFleetRuntime and loadEveFleetRuntimeMap", () => {
         { name: "eve-director", state: "stopped" },
       ]),
       getTask: vi.fn(),
+      latestRun: vi.fn(async () => null),
     };
     const runtime = await composeEveFleetRuntime({
       agent: disabled,
@@ -131,6 +132,7 @@ describe("composeEveFleetRuntime and loadEveFleetRuntimeMap", () => {
         throw new Error("socket down");
       }),
       getTask: vi.fn(),
+      latestRun: vi.fn(async () => null),
     };
     const { runtimeByKey, supervisorError } = await loadEveFleetRuntimeMap(
       [director],

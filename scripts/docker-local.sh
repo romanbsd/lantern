@@ -48,7 +48,8 @@ case "$command" in
     compose ps
     ;;
   config)
-    compose config
+    compose config --quiet
+    echo "Compose configuration is valid."
     ;;
   *)
     echo "Usage: $0 [up|down|logs [service]|status|config]" >&2

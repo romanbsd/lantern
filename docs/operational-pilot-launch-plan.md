@@ -132,6 +132,11 @@ docker compose version
 ./scripts/docker-local.sh config
 ```
 
+The `config` command validates the resolved Compose configuration without
+printing it, because the resolved output can contain credentials. Use targeted
+service inspection after startup instead of rendering the complete resolved
+configuration into a terminal or log.
+
 An installed Docker CLI is not sufficient; the Docker daemon must also be
 running.
 
@@ -198,6 +203,22 @@ diagnostics; see [Eve fleet operations](eve-fleet-operations.md).
 Start with `app-market-mcp`. It uses public Apple market data, requires no
 store credential, and is a safer first integration than a write-capable store
 adapter.
+
+Create the application-scoped connection in **Mycologist → Setup →
+Connections → Provider connections**:
+
+1. Set **Provider** to `app-market-mcp`. The form fills **Display name** with
+   `Public Apple market`, **Account identity** with the pinned public-market
+   identity, and leaves **Secret reference** empty.
+2. Leave **Portfolio scope** off and click **Create connection**.
+3. In **Public App Store market map**, select that connection, enter one
+   keyword, leave **Storefront country** as `US`, and click **Collect market
+   map**.
+
+The recurring **App Store market scan plan** is optional for the first manual
+collection. Install it only after the product pack has the real Apple app ID
+and the operator can provide the real numeric Studio Apple ID; do not invent
+either identifier to satisfy the form.
 
 Run a bounded Mycologist market scan using terms such as:
 
@@ -330,9 +351,17 @@ quality failure as a product defect:
 
 ```sh
 pnpm install --frozen-lockfile
+PAYLOAD_DATABASE_URL=postgresql://build:build@127.0.0.1/build \
+LANTERN_DATABASE_URL=postgresql://build:build@127.0.0.1/build \
+PAYLOAD_SECRET=build-only-placeholder-value-32-characters \
+LANTERN_CMS_COMMAND_SECRET=build-only-command-value-32-characters \
 pnpm build
 ./scripts/quality.sh
 ```
+
+Those build-only values are deliberately non-secret and are not used to
+connect to PostgreSQL. The local Compose services receive their real runtime
+URLs and secrets from `.env.compose`.
 
 Some package checks consume generated declaration files from dependent local
 packages. A stale or absent `dist` tree can therefore fail a check even when

@@ -65,7 +65,9 @@ describe("reconcileEveFleet", () => {
   it("atomically installs and reloads when validation passes", async () => {
     const directory = await mkdtemp(join(tmpdir(), "lantern-reconcile-ok-"));
     temporaryDirectories.push(directory);
-    const workersTomlPath = join(directory, "eve-workers.toml");
+    const workersTomlPath = join(directory, "runwisp", "eve-workers.toml");
+    const endpointsJsonPath = join(directory, "endpoints", "endpoints.json");
+    const agentHostsJsonPath = join(directory, "hosts", "agent-hosts.json");
     const tasks: RunWispTaskSnapshot[] = [
       { name: "eve-director", state: "running" },
     ];
@@ -84,8 +86,8 @@ describe("reconcileEveFleet", () => {
         fleetEnvFile: "/etc/lantern/eve-fleet.env",
         workerSecretsDir: "/etc/lantern/eve-workers",
         workersTomlPath,
-        endpointsJsonPath: join(directory, "endpoints.json"),
-        agentHostsJsonPath: join(directory, "agent-hosts.json"),
+        endpointsJsonPath,
+        agentHostsJsonPath,
         runwispConfigPath: join(directory, "runwisp.toml"),
       },
       runValidate: async () => ({ ok: true, detail: "valid" }),
@@ -94,9 +96,8 @@ describe("reconcileEveFleet", () => {
     expect(result.applied).toBe(true);
     expect(reloaded).toBe(true);
     expect(await readFile(workersTomlPath, "utf8")).toContain("eve-director");
-    expect(
-      await readFile(join(directory, "agent-hosts.json"), "utf8"),
-    ).toContain("20200");
+    expect(await readFile(endpointsJsonPath, "utf8")).toContain("20200");
+    expect(await readFile(agentHostsJsonPath, "utf8")).toContain("20200");
   });
 
   it("records applied revision per agent on divergent desired revisions", async () => {

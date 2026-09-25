@@ -65,6 +65,8 @@ if (!databaseUrl) {
       desiredRevision: 5,
       appliedRevision: 5,
       lastReconcileStatus: "applied",
+      createdAt: expect.stringMatching(/Z$/),
+      updatedAt: expect.stringMatching(/Z$/),
     });
     await expect(store.get("researcher")).resolves.toMatchObject({
       desiredRevision: 2,

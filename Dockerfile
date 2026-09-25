@@ -119,6 +119,11 @@ COPY --from=build --chown=node:node /workspace/node_modules /opt/lantern/current
 COPY --from=build --chown=node:node /workspace/package.json /opt/lantern/current/package.json
 COPY --from=build --chown=node:node /workspace/packages /opt/lantern/current/packages
 COPY --from=build --chown=node:node /workspace/apps/eve-marketing-team /opt/lantern/current/apps/eve-marketing-team
+RUN for agent_dir in /opt/lantern/current/apps/eve-marketing-team/agents/*; do \
+      role="$(basename "$agent_dir")"; \
+      rm -rf "$agent_dir/.eve"; \
+      ln -s "/var/lib/lantern/eve-workflow/$role" "$agent_dir/.eve"; \
+    done
 COPY --from=build --chown=node:node --chmod=755 /workspace/scripts/start-eve-worker /opt/lantern/current/scripts/start-eve-worker
 COPY --chmod=755 deploy/docker/runwisp-entrypoint.sh /usr/local/bin/runwisp-entrypoint
 COPY deploy/runwisp/runwisp.toml /etc/runwisp/runwisp.toml

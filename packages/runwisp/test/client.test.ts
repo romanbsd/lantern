@@ -30,6 +30,7 @@ describe("RunWispUnixClient", () => {
               name: "eve-director",
               kind: "service",
               state: "running",
+              instances: 1,
               lastRun: { exitCode: null },
             },
           ],
@@ -44,6 +45,7 @@ describe("RunWispUnixClient", () => {
       const client = new RunWispUnixClient({ socketPath });
       const tasks = await client.listTasks();
       expect(tasks).toHaveLength(1);
+      expect(tasks[0]?.instances).toBe(1);
       expect(client.processStateFor(tasks[0]!)).toBe("running");
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -72,6 +74,9 @@ describe("RunWispUnixClient", () => {
     expect(client.processStateFor({ name: "a", state: "active" })).toBe(
       "running",
     );
+    expect(
+      client.processStateFor({ name: "a", lastRun: { status: "running" } }),
+    ).toBe("running");
     expect(client.processStateFor({ name: "a", state: "weird" })).toBe(
       "unknown",
     );
@@ -90,7 +95,7 @@ describe("RunWispUnixClient", () => {
     ).toBe(3);
   });
 
-  it("latestRun returns the last listed run over a mocked fetch", async () => {
+  it("latestRun requests the newest run explicitly", async () => {
     const client = new RunWispUnixClient({
       socketPath: "/tmp/lantern-unused-runwisp.sock",
       fetchImpl: (async (input: RequestInfo) => {
@@ -98,10 +103,10 @@ describe("RunWispUnixClient", () => {
         if (url.includes("/api/tasks/") && !url.includes("/runs")) {
           return new Response("missing", { status: 404 });
         }
-        return new Response(
-          JSON.stringify({ items: [{ id: "run-a" }, { id: "run-b" }] }),
-          { status: 200 },
-        );
+        expect(url).toContain("limit=1&sortField=createdAt&sortDirection=desc");
+        return new Response(JSON.stringify({ items: [{ id: "run-b" }] }), {
+          status: 200,
+        });
       }) as never,
     });
     expect(await client.latestRun("eve-director")).toEqual(

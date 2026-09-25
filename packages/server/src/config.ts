@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { lanternLogLevels } from "@lantern/observability";
 
+const optionalRotatedSecret = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z.string().min(32).optional(),
+);
+
 const EnvironmentSchema = z
   .object({
     NODE_ENV: z
@@ -37,13 +42,13 @@ const EnvironmentSchema = z
       .regex(/^[1-9][0-9]*$/)
       .default("1000000"),
     LANTERN_CMS_COMMAND_SECRET: z.string().min(32),
-    LANTERN_CMS_COMMAND_PREVIOUS_SECRET: z.string().min(32).optional(),
+    LANTERN_CMS_COMMAND_PREVIOUS_SECRET: optionalRotatedSecret,
     LANTERN_CMS_SERVICE_ID: z
       .string()
       .regex(/^[a-z][a-z0-9-]{2,63}$/u)
       .default("payload-cms"),
     LANTERN_OPENSOUL_SIGNING_SECRET: z.string().min(32),
-    LANTERN_OPENSOUL_PREVIOUS_SIGNING_SECRET: z.string().min(32).optional(),
+    LANTERN_OPENSOUL_PREVIOUS_SIGNING_SECRET: optionalRotatedSecret,
     LANTERN_OPENSOUL_SERVICE_ID: z
       .string()
       .regex(/^[a-z][a-z0-9-]{2,63}$/u)

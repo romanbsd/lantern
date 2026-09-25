@@ -21,12 +21,12 @@ type FleetRow = {
   xmpp_jid: string | null;
   desired_revision: string;
   applied_revision: string | null;
-  last_reconcile_at: Date | null;
+  last_reconcile_at: Date | string | null;
   last_reconcile_status: EveFleetReconcileStatus | null;
   last_reconcile_error: string | null;
-  archived_at: Date | null;
-  created_at: Date;
-  updated_at: Date;
+  archived_at: Date | string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
 };
 
 export class EveFleetAgentNotFoundError extends Error {
@@ -233,11 +233,21 @@ function mapAgent(row: FleetRow): EveFleetAgent {
     desiredRevision: Number(row.desired_revision),
     appliedRevision:
       row.applied_revision === null ? null : Number(row.applied_revision),
-    lastReconcileAt: row.last_reconcile_at?.toISOString() ?? null,
+    lastReconcileAt: isoOrNull(row.last_reconcile_at),
     lastReconcileStatus: row.last_reconcile_status,
     lastReconcileError: row.last_reconcile_error,
-    archivedAt: row.archived_at?.toISOString() ?? null,
-    createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString(),
+    archivedAt: isoOrNull(row.archived_at),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
   });
+}
+
+function iso(value: Date | string): string {
+  return value instanceof Date
+    ? value.toISOString()
+    : new Date(value).toISOString();
+}
+
+function isoOrNull(value: Date | string | null): string | null {
+  return value === null ? null : iso(value);
 }
