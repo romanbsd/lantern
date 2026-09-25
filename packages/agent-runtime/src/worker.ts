@@ -15,6 +15,8 @@ import {
   PostgresScheduleStore,
   PostgresEveRunBindingStore,
   PostgresIntegrationConnectionStore,
+  PostgresCodingSandboxStore,
+  PostgresRepositoryCiEvidenceStore,
   PostgresSupportInvestigationStore,
   type DatabaseClient,
 } from "@lantern/db";
@@ -24,8 +26,11 @@ import {
   PostgresPayloadDraftRepository,
   PostgresPayloadPublicationRepository,
 } from "@lantern/publishing";
+// Subpath keeps the Daytona SDK (and its key handling) out of Eve bundles.
+import { DaytonaCodingSandboxProvider } from "@lantern/adapters/daytona";
 import {
   DittofeedLifecycleDeliveryClient,
+  GitHubClient,
   PageSpeedCollector,
   S3ArtifactBlobStore,
 } from "@lantern/adapters";
@@ -51,6 +56,7 @@ import {
 } from "@lantern/memory";
 import { materializeSecretEnvironment } from "@lantern/config";
 import { PgBossAgentTransport } from "./pg-boss-transport.js";
+import { CodingSandboxRuntime } from "./coding-sandbox-runtime.js";
 import { CapabilityAutonomyService } from "./capability-autonomy-service.js";
 import { CapabilityReliabilityService } from "./capability-reliability-service.js";
 import { CapabilityReliabilitySafetyProjector } from "./capability-reliability-safety-projector.js";
@@ -93,7 +99,7 @@ import { registerLearningPromotionReevaluationCapability } from "./learning-prom
 import { AgentWorkerRuntime } from "./worker-runtime.js";
 import { AgentRunCoordinator } from "./coordinator.js";
 import { ScheduleDispatcher } from "./schedule-dispatcher.js";
-import { loadWorkerConfig } from "./worker-config.js";
+import { loadWorkerConfig, type WorkerConfig } from "./worker-config.js";
 import { registerIntegrationHealthCapabilities } from "./integration-health.js";
 import {
   ExternalActionAdapterRegistry,
@@ -111,6 +117,7 @@ type WorkerResources = {
   retentionTimer?: NodeJS.Timeout;
   runtime: AgentWorkerRuntime;
   actionRuntime: ExternalActionRuntime;
+  codingSandboxRuntime?: CodingSandboxRuntime;
   memoryProjector: MemoryOutboxProjector;
   safetyProjector: CapabilityReliabilitySafetyProjector;
   memoryBackend: MnemonDerivedMemoryBackend;
@@ -131,6 +138,7 @@ async function main(): Promise<void> {
     { name: "AWS_ACCESS_KEY_ID", required: false },
     { name: "AWS_SECRET_ACCESS_KEY", required: false },
     { name: "AWS_SESSION_TOKEN", required: false },
+    { name: "LANTERN_DAYTONA_API_KEY", required: false },
   ]);
   const config = loadWorkerConfig(environment);
   logger.level = config.logLevel;
@@ -337,6 +345,13 @@ async function main(): Promise<void> {
     },
     alerts,
   );
+  const codingSandboxRuntime = createCodingSandboxRuntime(
+    config,
+    environment,
+    database,
+    artifactBlobStore,
+    alerts,
+  );
   const scheduler = new ScheduleDispatcher(
     new PostgresScheduleStore(database.sql),
     runStore,
@@ -376,6 +391,7 @@ async function main(): Promise<void> {
     ...(artifactBlobStore ? { artifactBlobStore } : {}),
     runtime,
     actionRuntime,
+    ...(codingSandboxRuntime ? { codingSandboxRuntime } : {}),
     memoryProjector,
     safetyProjector,
     memoryBackend,
@@ -614,6 +630,7 @@ async function main(): Promise<void> {
   memoryProjector.start();
   safetyProjector.start();
   await actionRuntime.start();
+  await codingSandboxRuntime?.start();
   const healthHost = config.healthHost;
   const healthPort = config.healthPort;
   const healthServer = createServer((request, response) => {
@@ -777,6 +794,7 @@ async function shutdown(signal: string): Promise<void> {
   if (!current) return;
   if (current.retentionTimer) clearInterval(current.retentionTimer);
   current.actionRuntime.stop();
+  current.codingSandboxRuntime?.stop();
   current.memoryProjector.stop();
   current.safetyProjector.stop();
   const healthServer = current.healthServer;
@@ -849,3 +867,56 @@ await main().catch(async (error: unknown) => {
   await shutdown("startupFailure");
   lifecycle.forceExit();
 });
+
+/**
+ * Coding jobs need both Daytona and artifact storage: a job whose transcript
+ * and patch cannot be stored must never run. The Daytona key stays in this
+ * process; it is never written to config, PostgreSQL, or sandboxes.
+ */
+function createCodingSandboxRuntime(
+  config: WorkerConfig,
+  environment: NodeJS.ProcessEnv,
+  database: DatabaseClient,
+  artifactBlobStore: S3ArtifactBlobStore | undefined,
+  alerts: PostgresOperationalAlertStore,
+): CodingSandboxRuntime | undefined {
+  const apiKey = environment.LANTERN_DAYTONA_API_KEY;
+  const missing = [
+    ...(apiKey ? [] : ["LANTERN_DAYTONA_API_KEY"]),
+    ...(config.daytonaSnapshot || config.daytonaImage
+      ? []
+      : ["LANTERN_DAYTONA_SNAPSHOT or LANTERN_DAYTONA_IMAGE"]),
+    ...(artifactBlobStore ? [] : ["LANTERN_ARTIFACT_S3_URI"]),
+  ];
+  if (missing.length > 0 || !apiKey || !artifactBlobStore) {
+    logger.warn(
+      { eventType: "coding_sandbox.runtime_disabled", missing },
+      "Coding sandbox jobs disabled: required configuration is missing",
+    );
+    return undefined;
+  }
+  return new CodingSandboxRuntime({
+    store: new PostgresCodingSandboxStore(database.sql),
+    bindings: new PostgresRepositoryCiEvidenceStore(database.sql),
+    connections: new PostgresIntegrationConnectionStore(database.sql),
+    environment,
+    createGitHubClient: (token) =>
+      new GitHubClient(token, { timeoutMs: config.githubTimeoutMs }),
+    provider: new DaytonaCodingSandboxProvider({
+      apiKey,
+      ...(config.daytonaApiUrl ? { apiUrl: config.daytonaApiUrl } : {}),
+      ...(config.daytonaTarget ? { target: config.daytonaTarget } : {}),
+      ...(config.daytonaSnapshot ? { snapshot: config.daytonaSnapshot } : {}),
+      ...(config.daytonaImage ? { image: config.daytonaImage } : {}),
+    }),
+    artifacts: artifactBlobStore,
+    logger: logger.child({ component: "coding-sandbox" }),
+    alerts,
+    workerId: `lantern-worker:${String(process.pid)}`,
+    options: {
+      pollIntervalMs: config.codingSandboxPollMs,
+      leaseMs: config.codingSandboxLeaseMs,
+      heartbeatMs: config.codingSandboxHeartbeatMs,
+    },
+  });
+}

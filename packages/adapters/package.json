@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./daytona": {
+      "types": "./dist/daytona-coding-sandbox.d.ts",
+      "import": "./dist/daytona-coding-sandbox.js"
     }
   },
   "scripts": {
@@ -15,6 +19,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1138.0",
+    "@daytona/sdk": "0.217.0",
     "@lantern/company-model": "workspace:*",
     "@lantern/contracts": "workspace:*",
     "@lantern/observability": "workspace:*",

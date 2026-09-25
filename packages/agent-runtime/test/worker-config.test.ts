@@ -57,6 +57,9 @@ describe("loadWorkerConfig", () => {
       googlePlayExportTimeoutMs: 30_000,
       dittofeedTimeoutMs: 30_000,
       lifecycleMeasurementTimeoutMs: 30_000,
+      codingSandboxPollMs: 5_000,
+      codingSandboxLeaseMs: 300_000,
+      codingSandboxHeartbeatMs: 10_000,
       artifactS3Region: "us-east-1",
       artifactS3ForcePathStyle: false,
       maxObjectArtifactBytes: 64 * 1_024 * 1_024,
@@ -186,6 +189,33 @@ describe("loadWorkerConfig", () => {
       schedulerLeaseMs: 90_000,
       schedulerBatchSize: 40,
     });
+  });
+
+  it("parses Daytona settings without carrying the API key", () => {
+    const config = loadWorkerConfig({
+      ...baseEnvironment,
+      LANTERN_DAYTONA_API_KEY: "dtn_secretsecretsecretsecret",
+      LANTERN_DAYTONA_API_URL: "https://app.daytona.io/api",
+      LANTERN_DAYTONA_TARGET: "eu",
+      LANTERN_DAYTONA_SNAPSHOT: "lantern-coding",
+      LANTERN_CODING_SANDBOX_LEASE_MS: "600000",
+    });
+    expect(config).toMatchObject({
+      daytonaApiUrl: "https://app.daytona.io/api",
+      daytonaTarget: "eu",
+      daytonaSnapshot: "lantern-coding",
+      codingSandboxLeaseMs: 600_000,
+    });
+    expect(Object.values(config).map(String).join(" ")).not.toContain(
+      "dtn_secret",
+    );
+    // The lease must outlive the provider's delete wait.
+    expect(() =>
+      loadWorkerConfig({
+        ...baseEnvironment,
+        LANTERN_CODING_SANDBOX_LEASE_MS: "60000",
+      }),
+    ).toThrow();
   });
 
   it("rejects missing prices and unsafe numeric bounds", () => {

@@ -110,6 +110,8 @@ import {
   GoalCommitmentRequestConflictError,
   GoalCommitmentSupersessionError,
   GoalCommitmentLinkRequestConflictError,
+  CodingSandboxConflictError,
+  CodingSandboxNotFoundError,
   RepositoryBindingConflictError,
   RepositoryBindingNotFoundError,
 } from "@lantern/db";
@@ -131,6 +133,7 @@ import {
   CreativeVariantConflictError,
   CreativeVariantNotFoundError,
 } from "@lantern/publishing";
+import { CodingSandboxAdmissionError } from "./coding-sandbox-job-service.js";
 import { LifecycleDeliveryNotReadyError } from "./external-action-proposal-service.js";
 import {
   AttributionEvidenceInvalidError,
@@ -243,7 +246,8 @@ export function classifyHttpError(
     error instanceof GoalCommitmentBaselineNotFoundError ||
     error instanceof GoalCommitmentEvidenceNotFoundError ||
     error instanceof GoalCommitmentNotFoundError ||
-    error instanceof RepositoryBindingNotFoundError
+    error instanceof RepositoryBindingNotFoundError ||
+    error instanceof CodingSandboxNotFoundError
   ) {
     return knownError(
       error,
@@ -326,7 +330,8 @@ export function classifyHttpError(
     error instanceof GoalCommitmentBaselineNotPastError ||
     error instanceof GoalCommitmentRequestConflictError ||
     error instanceof GoalCommitmentLinkRequestConflictError ||
-    error instanceof RepositoryBindingConflictError
+    error instanceof RepositoryBindingConflictError ||
+    error instanceof CodingSandboxConflictError
   ) {
     return knownError(
       error,
@@ -334,6 +339,18 @@ export function classifyHttpError(
       "http.request.policy_rejected",
       "HTTP request was rejected by policy",
     );
+  }
+  if (error instanceof CodingSandboxAdmissionError) {
+    return {
+      status: 409,
+      eventType: "http.request.policy_rejected",
+      logMessage: "Coding job request was rejected by sandbox policy",
+      body: {
+        error: error.name,
+        message: error.message,
+        findings: error.findings,
+      },
+    };
   }
   if (error instanceof CapabilityReliabilityStaleConfigError) {
     return {

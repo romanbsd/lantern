@@ -20,6 +20,7 @@ import type { ProductGoalCommitmentService } from "./product-goal-commitment-ser
 import type { ProductRoadmapDecisionService } from "./product-roadmap-decision-service.js";
 import type { PosthogContractScheduleService } from "./posthog-contract-schedules.js";
 import type { ReleaseTrainCommandService } from "./release-train-command-service.js";
+import type { CodingSandboxJobService } from "./coding-sandbox-job-service.js";
 import type { RepositoryBindingCommandService } from "./repository-binding-command-service.js";
 import type { ScheduleCommandService } from "./schedule-command-service.js";
 import type { SocialExportCommandService } from "./social-export-command-service.js";
@@ -68,6 +69,7 @@ export type OperatorCommandServices = {
   >;
   supportHumanAssist?: SupportHumanAssistCommandService;
   repositoryBindings?: RepositoryBindingCommandService;
+  codingSandboxJobs?: CodingSandboxJobService;
   capabilityReliability?: Pick<
     CapabilityReliabilityService,
     "createConfig" | "recompute" | "recordDecision"
@@ -142,6 +144,11 @@ export function buildOperatorCommandHandlers(
     requireService(
       services.repositoryBindings,
       "Repository binding service is unavailable",
+    );
+  const codingSandboxJobs = () =>
+    requireService(
+      services.codingSandboxJobs,
+      "Coding sandbox job service is unavailable",
     );
 
   const reliability = () =>
@@ -483,6 +490,25 @@ export function buildOperatorCommandHandlers(
       collectionQueues().queueRepositoryCiCollection(
         command.applicationId,
         command.bindingId,
+        command.input,
+        actorId,
+      ),
+    "coding_sandbox.policy.create": (command, actorId) =>
+      codingSandboxJobs().createPolicy(
+        command.applicationId,
+        command.input,
+        actorId,
+      ),
+    "coding_sandbox.job.create": (command, actorId) =>
+      codingSandboxJobs().createJob(
+        command.applicationId,
+        command.input,
+        actorId,
+      ),
+    "coding_sandbox.job.cancel": (command, actorId) =>
+      codingSandboxJobs().cancelJob(
+        command.applicationId,
+        command.jobId,
         command.input,
         actorId,
       ),

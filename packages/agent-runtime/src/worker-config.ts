@@ -215,6 +215,41 @@ const EnvironmentSchema = z
       .min(1_000)
       .max(120_000)
       .default(30_000),
+    LANTERN_DAYTONA_API_URL: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.url().optional(),
+    ),
+    LANTERN_DAYTONA_TARGET: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().trim().min(1).optional(),
+    ),
+    LANTERN_DAYTONA_SNAPSHOT: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().trim().min(1).optional(),
+    ),
+    LANTERN_DAYTONA_IMAGE: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().trim().min(1).optional(),
+    ),
+    LANTERN_CODING_SANDBOX_POLL_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(300_000)
+      .default(5_000),
+    // Must exceed the provider delete wait (120s) so cleanup keeps its lease.
+    LANTERN_CODING_SANDBOX_LEASE_MS: z.coerce
+      .number()
+      .int()
+      .min(180_000)
+      .max(3_600_000)
+      .default(300_000),
+    LANTERN_CODING_SANDBOX_HEARTBEAT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(60_000)
+      .default(10_000),
     LANTERN_ARTIFACT_S3_URI: z.preprocess(
       (value) => (value === "" ? undefined : value),
       z.string().trim().startsWith("s3://").optional(),
@@ -356,6 +391,13 @@ export type WorkerConfig = {
   googlePlayExportTimeoutMs: number;
   dittofeedTimeoutMs: number;
   lifecycleMeasurementTimeoutMs: number;
+  daytonaApiUrl?: string;
+  daytonaTarget?: string;
+  daytonaSnapshot?: string;
+  daytonaImage?: string;
+  codingSandboxPollMs: number;
+  codingSandboxLeaseMs: number;
+  codingSandboxHeartbeatMs: number;
   artifactS3Uri?: string;
   artifactS3Endpoint?: string;
   artifactS3Region: string;
@@ -443,6 +485,21 @@ export function loadWorkerConfig(
     dittofeedTimeoutMs: value.LANTERN_DITTOFEED_TIMEOUT_MS,
     lifecycleMeasurementTimeoutMs:
       value.LANTERN_LIFECYCLE_MEASUREMENT_TIMEOUT_MS,
+    ...(value.LANTERN_DAYTONA_API_URL
+      ? { daytonaApiUrl: value.LANTERN_DAYTONA_API_URL }
+      : {}),
+    ...(value.LANTERN_DAYTONA_TARGET
+      ? { daytonaTarget: value.LANTERN_DAYTONA_TARGET }
+      : {}),
+    ...(value.LANTERN_DAYTONA_SNAPSHOT
+      ? { daytonaSnapshot: value.LANTERN_DAYTONA_SNAPSHOT }
+      : {}),
+    ...(value.LANTERN_DAYTONA_IMAGE
+      ? { daytonaImage: value.LANTERN_DAYTONA_IMAGE }
+      : {}),
+    codingSandboxPollMs: value.LANTERN_CODING_SANDBOX_POLL_MS,
+    codingSandboxLeaseMs: value.LANTERN_CODING_SANDBOX_LEASE_MS,
+    codingSandboxHeartbeatMs: value.LANTERN_CODING_SANDBOX_HEARTBEAT_MS,
     ...(value.LANTERN_ARTIFACT_S3_URI
       ? { artifactS3Uri: value.LANTERN_ARTIFACT_S3_URI }
       : {}),

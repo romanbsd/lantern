@@ -29,6 +29,7 @@
     "record:google-play": "node scripts/record-external-fixture.mjs google-play",
     "record:google-play-export": "node scripts/record-external-fixture.mjs google-play-export",
     "record:google-play-reviews": "node scripts/record-external-fixture.mjs google-play-reviews",
+    "record:daytona": "node scripts/record-external-fixture.mjs daytona",
     "record:pagespeed": "node scripts/record-external-fixture.mjs pagespeed",
     "record:search-console": "node scripts/record-external-fixture.mjs search-console",
     "smoke:customer-voice": "node scripts/customer-voice-smoke.mjs",

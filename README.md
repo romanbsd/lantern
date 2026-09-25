@@ -766,6 +766,16 @@ service-account material. A newly created property may return a valid empty
 report while Search Console processes its first data; Lantern records that as
 `no_data`, not as zero traffic or proof of health.
 
+## Record the Daytona sandbox fixture
+
+The committed Daytona replay is synthetic (see
+`packages/adapters/test/recordings/daytona-sandbox-lifecycle.provenance.json`).
+To replace it with a real recording, run
+`LANTERN_DAYTONA_API_KEY=... pnpm record:daytona`. The recording creates and
+deletes one small sandbox. Review the sanitized JSON before committing it.
+Operating coding jobs is covered in
+[docs/coding-sandbox-operations.md](docs/coding-sandbox-operations.md).
+
 ## Development checks
 
 After installing the pnpm workspace dependencies:

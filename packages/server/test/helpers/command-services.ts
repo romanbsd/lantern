@@ -113,6 +113,9 @@ export function testOperatorServices(
     ...(overrides.repositoryBindings
       ? { repositoryBindings: overrides.repositoryBindings }
       : {}),
+    ...(overrides.codingSandboxJobs
+      ? { codingSandboxJobs: overrides.codingSandboxJobs }
+      : {}),
   };
 }
 

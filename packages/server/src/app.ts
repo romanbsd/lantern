@@ -64,6 +64,7 @@ import {
   PostgresEvidenceStore,
   PostgresRunStore,
   PostgresSocialListeningStore,
+  PostgresCodingSandboxStore,
   PostgresRepositoryCiEvidenceStore,
   PostgresCapabilityAutonomyStore,
   PostgresCapabilityReliabilityStore,
@@ -164,7 +165,9 @@ import {
 } from "./experiment-decision-service.js";
 import { createIntegrationConnectionsRouter } from "./routes/integration-connections.js";
 import { createSocialListeningRouter } from "./routes/social-listening.js";
+import { createCodingSandboxRouter } from "./routes/coding-sandbox.js";
 import { createRepositoryCiEvidenceRouter } from "./routes/repository-ci-evidence.js";
+import { CodingSandboxJobService } from "./coding-sandbox-job-service.js";
 import { RepositoryBindingCommandService } from "./repository-binding-command-service.js";
 import { createPosthogContractCoverageRouter } from "./routes/posthog-contract-coverage.js";
 import { PosthogContractCoverageService } from "./posthog-contract-coverage-service.js";
@@ -515,6 +518,12 @@ export function createApp(options: {
     repositoryCiEvidenceStore,
     recordAudit,
   );
+  const codingSandboxJobs = new CodingSandboxJobService(
+    applicationStore,
+    repositoryCiEvidenceStore,
+    new PostgresCodingSandboxStore(options.database.sql),
+    recordAudit,
+  );
   const collectionQueues = options.runControl
     ? new CollectionQueueService(
         applicationStore,
@@ -662,6 +671,7 @@ export function createApp(options: {
     experimentDecisions,
     supportHumanAssist,
     repositoryBindings,
+    codingSandboxJobs,
     capabilityReliability,
     supportProductSignals,
   });
@@ -812,6 +822,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/repository-ci-evidence",
     createRepositoryCiEvidenceRouter(repositoryCiEvidenceStore),
+  );
+  app.use(
+    "/api/applications/:applicationId/coding-sandbox",
+    createCodingSandboxRouter(codingSandboxJobs),
   );
   app.use(
     "/api/applications/:applicationId/support-product-signals",
