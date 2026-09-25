@@ -9,6 +9,7 @@ const recordings = {
   "google-play-export": "packages/adapters/test/google-play-export.vcr.test.ts",
   "google-play-reviews":
     "packages/adapters/test/google-play-reviews.vcr.test.ts",
+  daytona: "packages/adapters/test/daytona-coding-sandbox.vcr.test.ts",
   pagespeed: "packages/adapters/test/pagespeed.vcr.test.ts",
   "search-console": "packages/adapters/test/search-console.vcr.test.ts",
 };

@@ -1,0 +1,348 @@
+[
+  {
+    "scope": "https://app.daytona.io",
+    "method": "POST",
+    "path": "/api/sandbox",
+    "body": {
+      "buildInfo": {
+        "dockerfileContent": "FROM node:22-bookworm\n"
+      },
+      "env": {},
+      "labels": {
+        "lantern.job": "vcr-job",
+        "lantern.application": "vcr-app",
+        "code-toolbox-language": "python"
+      },
+      "public": false,
+      "target": "us",
+      "cpu": 1,
+      "memory": 1,
+      "disk": 3,
+      "autoStopInterval": 15,
+      "autoDeleteInterval": 0,
+      "ttlMinutes": 30,
+      "volumes": [],
+      "networkBlockAll": false,
+      "domainAllowList": "github.com"
+    },
+    "status": 200,
+    "response": {
+      "id": "3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+      "organizationId": "org-synthetic",
+      "user": "daytona",
+      "env": {},
+      "labels": {
+        "lantern.job": "vcr-job",
+        "lantern.application": "vcr-app",
+        "code-toolbox-language": "python"
+      },
+      "public": false,
+      "networkBlockAll": false,
+      "domainAllowList": "github.com",
+      "target": "us",
+      "cpu": 1,
+      "gpu": 0,
+      "memory": 1,
+      "disk": 3,
+      "state": "started",
+      "desiredState": "started",
+      "toolboxProxyUrl": "https://app.daytona.io/toolbox",
+      "autoStopInterval": 15,
+      "autoDeleteInterval": 0,
+      "volumes": [],
+      "createdAt": "2026-09-24T09:00:00.000Z",
+      "updatedAt": "2026-09-24T09:00:05.000Z",
+      "autoDestroyAt": "2026-09-24T09:30:00.000Z"
+    },
+    "rawHeaders": {
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://app.daytona.io",
+    "method": "GET",
+    "path": "/api/sandbox/3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+    "body": "",
+    "status": 200,
+    "response": {
+      "id": "3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+      "organizationId": "org-synthetic",
+      "user": "daytona",
+      "env": {},
+      "labels": {
+        "lantern.job": "vcr-job",
+        "lantern.application": "vcr-app",
+        "code-toolbox-language": "python"
+      },
+      "public": false,
+      "networkBlockAll": false,
+      "domainAllowList": "github.com",
+      "target": "us",
+      "cpu": 1,
+      "gpu": 0,
+      "memory": 1,
+      "disk": 3,
+      "state": "started",
+      "desiredState": "started",
+      "toolboxProxyUrl": "https://app.daytona.io/toolbox",
+      "autoStopInterval": 15,
+      "autoDeleteInterval": 0,
+      "volumes": [],
+      "createdAt": "2026-09-24T09:00:00.000Z",
+      "updatedAt": "2026-09-24T09:00:05.000Z",
+      "autoDestroyAt": "2026-09-24T09:30:00.000Z"
+    },
+    "rawHeaders": {
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://app.daytona.io",
+    "method": "POST",
+    "path": "/toolbox/3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10/process/execute",
+    "body": {
+      "command": "echo lantern-vcr",
+      "timeout": 30,
+      "cwd": "/home/daytona",
+      "envs": {
+        "CI": "true"
+      }
+    },
+    "status": 200,
+    "response": {
+      "exitCode": 0,
+      "result": "lantern-vcr\n"
+    },
+    "rawHeaders": {
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://app.daytona.io",
+    "method": "GET",
+    "path": "/api/sandbox/3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+    "body": "",
+    "status": 200,
+    "response": {
+      "id": "3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+      "organizationId": "org-synthetic",
+      "user": "daytona",
+      "env": {},
+      "labels": {
+        "lantern.job": "vcr-job",
+        "lantern.application": "vcr-app",
+        "code-toolbox-language": "python"
+      },
+      "public": false,
+      "networkBlockAll": false,
+      "domainAllowList": "github.com",
+      "target": "us",
+      "cpu": 1,
+      "gpu": 0,
+      "memory": 1,
+      "disk": 3,
+      "state": "started",
+      "desiredState": "started",
+      "toolboxProxyUrl": "https://app.daytona.io/toolbox",
+      "autoStopInterval": 15,
+      "autoDeleteInterval": 0,
+      "volumes": [],
+      "createdAt": "2026-09-24T09:00:00.000Z",
+      "updatedAt": "2026-09-24T09:00:05.000Z",
+      "autoDestroyAt": "2026-09-24T09:30:00.000Z"
+    },
+    "rawHeaders": {
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://app.daytona.io",
+    "method": "POST",
+    "path": "/api/sandbox/3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10/network-settings",
+    "body": {
+      "networkBlockAll": true
+    },
+    "status": 200,
+    "response": {
+      "id": "3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+      "organizationId": "org-synthetic",
+      "user": "daytona",
+      "env": {},
+      "labels": {
+        "lantern.job": "vcr-job",
+        "lantern.application": "vcr-app",
+        "code-toolbox-language": "python"
+      },
+      "public": false,
+      "networkBlockAll": true,
+      "target": "us",
+      "cpu": 1,
+      "gpu": 0,
+      "memory": 1,
+      "disk": 3,
+      "state": "started",
+      "desiredState": "started",
+      "toolboxProxyUrl": "https://app.daytona.io/toolbox",
+      "autoStopInterval": 15,
+      "autoDeleteInterval": 0,
+      "volumes": [],
+      "createdAt": "2026-09-24T09:00:00.000Z",
+      "updatedAt": "2026-09-24T09:00:05.000Z",
+      "autoDestroyAt": "2026-09-24T09:30:00.000Z"
+    },
+    "rawHeaders": {
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://app.daytona.io",
+    "method": "GET",
+    "path": "/api/sandbox/3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+    "body": "",
+    "status": 200,
+    "response": {
+      "id": "3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+      "organizationId": "org-synthetic",
+      "user": "daytona",
+      "env": {},
+      "labels": {
+        "lantern.job": "vcr-job",
+        "lantern.application": "vcr-app",
+        "code-toolbox-language": "python"
+      },
+      "public": false,
+      "networkBlockAll": true,
+      "target": "us",
+      "cpu": 1,
+      "gpu": 0,
+      "memory": 1,
+      "disk": 3,
+      "state": "started",
+      "desiredState": "started",
+      "toolboxProxyUrl": "https://app.daytona.io/toolbox",
+      "autoStopInterval": 15,
+      "autoDeleteInterval": 0,
+      "volumes": [],
+      "createdAt": "2026-09-24T09:00:00.000Z",
+      "updatedAt": "2026-09-24T09:00:05.000Z",
+      "autoDestroyAt": "2026-09-24T09:30:00.000Z"
+    },
+    "rawHeaders": {
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://app.daytona.io",
+    "method": "GET",
+    "path": "/api/sandbox/3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+    "body": "",
+    "status": 200,
+    "response": {
+      "id": "3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+      "organizationId": "org-synthetic",
+      "user": "daytona",
+      "env": {},
+      "labels": {
+        "lantern.job": "vcr-job",
+        "lantern.application": "vcr-app",
+        "code-toolbox-language": "python"
+      },
+      "public": false,
+      "networkBlockAll": true,
+      "target": "us",
+      "cpu": 1,
+      "gpu": 0,
+      "memory": 1,
+      "disk": 3,
+      "state": "started",
+      "desiredState": "started",
+      "toolboxProxyUrl": "https://app.daytona.io/toolbox",
+      "autoStopInterval": 15,
+      "autoDeleteInterval": 0,
+      "volumes": [],
+      "createdAt": "2026-09-24T09:00:00.000Z",
+      "updatedAt": "2026-09-24T09:00:05.000Z",
+      "autoDestroyAt": "2026-09-24T09:30:00.000Z"
+    },
+    "rawHeaders": {
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://app.daytona.io",
+    "method": "DELETE",
+    "path": "/api/sandbox/3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+    "body": "",
+    "status": 200,
+    "response": {
+      "id": "3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+      "organizationId": "org-synthetic",
+      "user": "daytona",
+      "env": {},
+      "labels": {
+        "lantern.job": "vcr-job",
+        "lantern.application": "vcr-app",
+        "code-toolbox-language": "python"
+      },
+      "public": false,
+      "networkBlockAll": true,
+      "target": "us",
+      "cpu": 1,
+      "gpu": 0,
+      "memory": 1,
+      "disk": 3,
+      "state": "destroying",
+      "desiredState": "started",
+      "toolboxProxyUrl": "https://app.daytona.io/toolbox",
+      "autoStopInterval": 15,
+      "autoDeleteInterval": 0,
+      "volumes": [],
+      "createdAt": "2026-09-24T09:00:00.000Z",
+      "updatedAt": "2026-09-24T09:00:05.000Z",
+      "autoDestroyAt": "2026-09-24T09:30:00.000Z"
+    },
+    "rawHeaders": {
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://app.daytona.io",
+    "method": "GET",
+    "path": "/api/sandbox/3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+    "body": "",
+    "status": 404,
+    "response": {
+      "statusCode": 404,
+      "message": "Sandbox not found",
+      "code": "NOT_FOUND"
+    },
+    "rawHeaders": {
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  },
+  {
+    "scope": "https://app.daytona.io",
+    "method": "GET",
+    "path": "/api/sandbox/3f1c9a52-6d0e-4b8a-9c17-2f5e8d4a7b10",
+    "body": "",
+    "status": 404,
+    "response": {
+      "statusCode": 404,
+      "message": "Sandbox not found",
+      "code": "NOT_FOUND"
+    },
+    "rawHeaders": {
+      "content-type": "application/json"
+    },
+    "responseIsBinary": false
+  }
+]

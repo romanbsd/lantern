@@ -1,0 +1,6 @@
+{
+  "source": "synthetic",
+  "sdkVersion": "0.217.0",
+  "recordedAt": "2026-09-24T20:41:22.099Z",
+  "note": "Hand-authored: captured from @daytona/sdk 0.217.0 talking to a local fake Daytona server, host rewritten to app.daytona.io. Proves the adapter drives the pinned SDK's HTTP calls; it is NOT a recording of the real Daytona API. Run `pnpm record:daytona` with LANTERN_DAYTONA_API_KEY to replace it."
+}

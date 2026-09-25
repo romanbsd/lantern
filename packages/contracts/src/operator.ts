@@ -22,6 +22,12 @@ import {
   RepositoryCiCollectionQueueRequestSchema,
 } from "./repository-ci-evidence.js";
 import {
+  CodingSandboxJobCancelRequestSchema,
+  CodingSandboxJobIdSchema,
+  CodingSandboxJobRequestSchema,
+  CodingSandboxPolicyCreateRequestSchema,
+} from "./coding-sandbox.js";
+import {
   ExperimentDecisionMaterializationRequestSchema,
   ExperimentDecisionRequestSchema,
   ExperimentMeasurementBindingRequestSchema,
@@ -880,6 +886,28 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       applicationId: ApplicationIdSchema,
       bindingId: RepositoryBindingIdSchema,
       input: RepositoryCiCollectionQueueRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("coding_sandbox.policy.create"),
+      applicationId: ApplicationIdSchema,
+      input: CodingSandboxPolicyCreateRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("coding_sandbox.job.create"),
+      applicationId: ApplicationIdSchema,
+      input: CodingSandboxJobRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("coding_sandbox.job.cancel"),
+      applicationId: ApplicationIdSchema,
+      jobId: CodingSandboxJobIdSchema,
+      input: CodingSandboxJobCancelRequestSchema,
     })
     .strict(),
   z

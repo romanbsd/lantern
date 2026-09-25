@@ -127,6 +127,7 @@ and milestone status edits to one final integration pass.
 | [M11-S03a](parallel-slice-m11-s03a-social-listening-evidence.md)        | Read-only public mention/reply evidence           | `0050`             |
 | [M15-S01a](parallel-slice-m15-s01a-repository-ci-evidence.md)           | Read-only repository and CI evidence              | `0051`             |
 | [M15-S01b](parallel-slice-m15-s01b-operator-repository-bindings.md)     | Operator-managed repository bindings              | `0055`             |
+| [M15-S02a](parallel-slice-m15-s02a-daytona-coding-sandbox.md)           | Daytona-isolated coding jobs and patch artifacts  | `0058`             |
 
 ## Invariants and component boundaries
 
@@ -1819,6 +1820,13 @@ tightly scoped credentials. No second issue tracker.
 Exit: a roadmap item creates and tracks an issue without code-write authority.
 
 ### M15-S02 — Sandboxed coding agents
+
+Parallel foundation handoff: [M15-S02a Daytona coding sandbox](parallel-slice-m15-s02a-daytona-coding-sandbox.md)
+(migration `0058`). Status: **M15-S02a Daytona-isolated coding jobs producing
+reviewable patch artifacts (no push/PR) are implemented and unit/PostgreSQL
+tested with a fake provider and a synthetic `@daytona/sdk` 0.217.0 replay
+only. No real Daytona recording, credentialed canary, deployed worker run,
+Eve invocation, or planner/reviewer orchestration exists yet**.
 
 Build: Eve worktrees plus an existing isolate (E2B or Daytona) with explicit
 tools/network/repository policy; branch-only edits, diff/size/secret/time/model

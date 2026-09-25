@@ -2172,6 +2172,33 @@ kills its capability. Unattributable critical alerts raise a
 `capability_reliability.incident_unclassified` alert instead. Resolving an
 alert never re-enables a capability; re-enabling stays human-only.
 
+### Daytona-isolated coding jobs
+
+M15-S02a ([slice plan](parallel-slice-m15-s02a-daytona-coding-sandbox.md),
+[runbook](coding-sandbox-operations.md)) turns an admitted coding request into
+a reviewable patch artifact. It never pushes a branch, opens a PR, or alters
+the external repository.
+
+- **Entry point**: `CodingSandboxJobService`, reached only through the
+  `coding_sandbox.*` operator commands. Admission is deterministic and runs
+  again at execution time.
+- **Execution**: only the worker holds the Daytona key and the per-job
+  repository token.
+- **Sandbox**:
+  - private, with no env and no volumes, labelled with the job and
+    application IDs
+  - network is limited to `github.com` for the clone, then switched to the
+    policy network, which is verified before any requested command runs
+  - the clone has its origin removed, and its job branch is
+    `lantern/job/<jobId>`
+- **Persistence**: transcript, patch and manifest go to `ArtifactBlobStore`,
+  with digests in PostgreSQL.
+- **Unknown outcomes**: an ambiguous provider operation is reconciled by
+  label and never replayed. A failed cleanup raises a critical alert and
+  stays in `reconciling` until a verified delete.
+- **Status**: tested with unit and PostgreSQL tests against a fake provider
+  and a synthetic SDK replay only.
+
 ## Authentication and secrets
 
 Payload's built-in authentication protects the operator shell.
