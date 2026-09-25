@@ -68,30 +68,52 @@ const TasksResponseSchema = z.looseObject({
   items: z.array(TaskResponseSchema).nullable(),
 });
 
+const RunListItemSchema = z.looseObject({
+  id: z.string(),
+  taskName: z.string().optional(),
+  status: z.string().optional(),
+  exitCode: z.number().int().nullable().optional(),
+  startedAt: z.string().optional(),
+  endedAt: z.string().nullable().optional(),
+});
+
 const RunsListSchema = z.looseObject({
-  items: z
-    .array(
-      z.looseObject({
-        id: z.string(),
-        task: z.string().optional(),
-        status: z.string().optional(),
-        exitCode: z.number().int().nullable().optional(),
-        startAt: z.string().optional(),
-        endAt: z.string().nullable().optional(),
-      }),
-    )
-    .nullable()
-    .optional(),
+  items: z.array(RunListItemSchema).nullable().optional(),
 });
 
 export type RunWispRunSnapshot = {
   id: string;
-  task?: string;
+  taskName?: string;
   status?: string;
   exitCode?: number | null;
-  startAt?: string;
-  endAt?: string | null;
+  startedAt?: string;
+  endedAt?: string | null;
 };
+
+/**
+ * RunWisp 1.0 removed `GET /api/tasks/{taskName}/runs`; runs are listed through
+ * `GET /api/runs` filtered by `taskName`.
+ */
+function runsPath(
+  taskName: string,
+  params: Record<string, string> = {},
+): string {
+  const query = new URLSearchParams({ taskName, ...params });
+  return `/api/runs?${query.toString()}`;
+}
+
+function toRunSnapshot(
+  item: z.infer<typeof RunListItemSchema>,
+): RunWispRunSnapshot {
+  return {
+    id: item.id,
+    ...(item.taskName !== undefined ? { taskName: item.taskName } : {}),
+    ...(item.status !== undefined ? { status: item.status } : {}),
+    ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
+    ...(item.startedAt !== undefined ? { startedAt: item.startedAt } : {}),
+    ...(item.endedAt !== undefined ? { endedAt: item.endedAt } : {}),
+  };
+}
 
 export class RunWispClientError extends Error {
   override readonly name = "RunWispClientError";
@@ -111,8 +133,9 @@ export type RunWispClientOptions = {
 };
 
 /**
- * Typed wrapper around RunWisp 0.16 REST API over the local Unix control socket.
- * Socket requests are authenticated by SO_PEERCRED (same UID) — no password.
+ * Typed wrapper around the RunWisp 1.0 REST API over the local Unix control
+ * socket. Socket requests are authenticated by SO_PEERCRED (same UID) — no
+ * password.
  */
 export class RunWispUnixClient {
   private readonly dispatcher: Dispatcher;
@@ -170,19 +193,9 @@ export class RunWispUnixClient {
 
   async listRuns(taskName: string): Promise<readonly RunWispRunSnapshot[]> {
     const body = RunsListSchema.parse(
-      await this.requestJson(
-        "GET",
-        `/api/tasks/${encodeURIComponent(taskName)}/runs`,
-      ),
+      await this.requestJson("GET", runsPath(taskName)),
     );
-    return (body.items ?? []).map((item) => ({
-      id: item.id,
-      ...(item.task !== undefined ? { task: item.task } : {}),
-      ...(item.status !== undefined ? { status: item.status } : {}),
-      ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
-      ...(item.startAt !== undefined ? { startAt: item.startAt } : {}),
-      ...(item.endAt !== undefined ? { endAt: item.endAt } : {}),
-    }));
+    return (body.items ?? []).map(toRunSnapshot);
   }
 
   /** Most recent run for a task, using an explicit server-side sort. */
@@ -190,19 +203,15 @@ export class RunWispUnixClient {
     const body = RunsListSchema.parse(
       await this.requestJson(
         "GET",
-        `/api/tasks/${encodeURIComponent(taskName)}/runs?limit=1&sortField=createdAt&sortDirection=desc`,
+        runsPath(taskName, {
+          limit: "1",
+          sortField: "createdAt",
+          sortDirection: "desc",
+        }),
       ),
     );
     const item = body.items?.[0];
-    if (!item) return null;
-    return {
-      id: item.id,
-      ...(item.task !== undefined ? { task: item.task } : {}),
-      ...(item.status !== undefined ? { status: item.status } : {}),
-      ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
-      ...(item.startAt !== undefined ? { startAt: item.startAt } : {}),
-      ...(item.endAt !== undefined ? { endAt: item.endAt } : {}),
-    };
+    return item ? toRunSnapshot(item) : null;
   }
 
   async *streamRunLog(

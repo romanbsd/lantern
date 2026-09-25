@@ -39,7 +39,7 @@ lock release on the pinned Eve build; clean VPS cutover drill.
 | ----------------- | --------------------------------------------------------- |
 | Contracts         | `packages/contracts/src/eve-fleet.ts`                     |
 | Store + migration | `packages/db` (`0028_eve_fleet_agents.sql`)               |
-| RunWisp adapter   | `packages/runwisp` (pin `runwisp@0.16.3`)                 |
+| RunWisp adapter   | `packages/runwisp` (pin `runwisp@^1.0.1`)                 |
 | Service + routes  | `packages/server` (`eve-fleet-service`, `payload-agents`) |
 | Recovery CLI      | `packages/eve-fleet`                                      |
 | Payload UI        | `apps/cms` Agents views                                   |

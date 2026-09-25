@@ -87,6 +87,34 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
   `romanbsd/xmpp-agent-gateway` Eve bridge only when cross-host agent discovery
   and recovery are needed.
 
+## RunWisp
+
+- Source: `https://github.com/runwisp/runwisp`; GPL-3.0-or-later.
+- Published package reviewed on 2026-09-25: `runwisp@1.0.1` (Go daemon shipped
+  as a per-platform binary behind the npm wrapper). Lantern declares `^1.0.1`
+  in `packages/runwisp`; it runs the daemon from its own systemd unit and
+  container entrypoint, never through `runwisp service install`.
+- Integration decision: RunWisp supervises the Eve role processes; Lantern's
+  PostgreSQL `eve_fleet_agents` remains the desired-state source and the
+  generated `conf.d/eve-workers.toml` is a projection. The 1.0 migration audit
+  validated the checked-in root config and a rendered eight-service fleet
+  against the real 1.0.1 binary: zero errors, zero warnings. Lantern uses none
+  of the 1.0 config replacements (`failures` for
+  `treat_missed_as_failure`/`exit_codes`, `notify` for `notify_on_*`,
+  `[compose.*] services`, integer `catch_up`, `[daemon] timezone` for the
+  removed `[scheduler]` table), sets no `timeout`/`jitter`/`stop_signal`, defines
+  no `failures` policy for the 1.0.1 retry/restart narrowing to act on, and uses
+  no cron day-of-week step or `on_overlap`. Generated services keep
+  `restart_attempts`/`restart_delay`/`restart_backoff`/`graceful_stop`/
+  `healthy_after` on `[services.*]`, which 1.0 still accepts while rejecting
+  `restart`/`restart_attempts` on `[tasks.*]`.
+- REST surface: 1.0 removed `GET /api/tasks/{taskName}/runs`, so
+  `packages/runwisp/src/client.ts` reads history through
+  `GET /api/runs?taskName=<name>`; `packages/runwisp/openapi.json` is the
+  regenerated 1.0.1 spec. RunWisp's update check is disabled
+  (`[daemon] check_updates = false`) so the control plane does not poll
+  `concierge.runwisp.com`.
+
 ## Operator Google Play MCP
 
 The parallel Apple listing reader uses Apple's official App Store Connect API

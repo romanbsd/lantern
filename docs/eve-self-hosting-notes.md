@@ -2,13 +2,13 @@
 
 Pinned for the Lantern Eve fleet control plane:
 
-| Component       | Version / path                                          |
-| --------------- | ------------------------------------------------------- |
-| Eve             | `^0.66.1` / locked `0.66.3` (`apps/eve-marketing-team`) |
-| RunWisp         | `0.16.3` (`@lantern/runwisp` dependency)                |
-| RunWisp OpenAPI | checked in at `packages/runwisp/openapi.json`           |
-| Worker bind     | `127.0.0.1` + stable TCP ports `20200`–`20207`          |
-| RunWisp control | Unix socket `/run/lantern/runwisp.sock`, `User=lantern` |
+| Component       | Version / path                                           |
+| --------------- | -------------------------------------------------------- |
+| Eve             | `^0.66.1` / locked `0.66.3` (`apps/eve-marketing-team`)  |
+| RunWisp         | `^1.0.1` (locked `1.0.1`, `@lantern/runwisp` dependency) |
+| RunWisp OpenAPI | checked in at `packages/runwisp/openapi.json`            |
+| Worker bind     | `127.0.0.1` + stable TCP ports `20200`–`20207`           |
+| RunWisp control | Unix socket `/run/lantern/runwisp.sock`, `User=lantern`  |
 
 ## Unix sockets
 
@@ -31,6 +31,29 @@ Locked decisions that supersede earlier draft wording:
 | Unix socket for Eve HTTP                | **No** — Eve stays TCP loopback; Unix socket is RunWisp control only (`/run/lantern/runwisp.sock`) |
 | Per-role `lantern-eve-marketing@` units | **Removed** — only `lantern-runwisp.service`                                                       |
 | Hand-maintained `fleet.toml` as SoT     | **No** — generated TOML from DB; `eve-fleet` is recovery CLI only                                  |
+
+## RunWisp 1.0 supervisor semantics
+
+- **`runwisp reload` never starts a stopped service.** It reconciles definitions
+  only; 1.0 warns when an `autostart = true` service is left stopped and points
+  at `runwisp restart <service>`. Lantern's reconcile detects a stopped role
+  through its Eve HTTP health probe and records a failed reconcile rather than
+  reporting `applied`, so recovery is the operator `agent.restart` command
+  (Payload Agents view), which issues
+  `POST /api/tasks/<service>/restart`.
+- **Do not run `runwisp service install`.** That command's 1.0 behavior — a
+  stable Web UI password plus a `0600` drop-in carrying the invoking shell's
+  `RUNWISP_*` environment — applies only to systemd/launchd units it writes.
+  Lantern ships `deploy/systemd/lantern-runwisp.service` running `runwisp daemon`
+  directly, and runs its own container entrypoint, so `service install` would
+  add a second supervisor and bake an unreviewed environment into a drop-in.
+- **`[daemon] check_updates = false`** is set in the checked-in root config.
+  RunWisp 1.0 polls `concierge.runwisp.com` by default; Lantern pins and reviews
+  releases explicitly, so the production daemon stays offline.
+- **`GET /api/tasks/{taskName}/runs` was removed in 1.0.** Run history is read
+  through `GET /api/runs?taskName=<name>`. `packages/runwisp/src/client.ts`
+  uses the new path, and `packages/runwisp/openapi.json` is the 1.0.1 spec
+  (`runwisp openapi`) captured from the installed binary.
 
 ## Restart / Workflow caveats
 

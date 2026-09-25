@@ -100,10 +100,12 @@ describe("RunWispUnixClient", () => {
       socketPath: "/tmp/lantern-unused-runwisp.sock",
       fetchImpl: (async (input: RequestInfo) => {
         const url = String(input);
-        if (url.includes("/api/tasks/") && !url.includes("/runs")) {
+        if (url.includes("/api/tasks/")) {
           return new Response("missing", { status: 404 });
         }
-        expect(url).toContain("limit=1&sortField=createdAt&sortDirection=desc");
+        expect(url).toMatch(
+          /^http:\/\/runwisp\.local\/api\/runs\?taskName=eve-director&limit=1&sortField=createdAt&sortDirection=desc$/,
+        );
         return new Response(JSON.stringify({ items: [{ id: "run-b" }] }), {
           status: 200,
         });
@@ -113,6 +115,46 @@ describe("RunWispUnixClient", () => {
       expect.objectContaining({ id: "run-b" }),
     );
     expect(await client.getTask("missing")).toBeNull();
+  });
+
+  it("lists runs through GET /api/runs and maps the documented run fields", async () => {
+    const requests: string[] = [];
+    const client = new RunWispUnixClient({
+      socketPath: "/tmp/lantern-unused-runwisp.sock",
+      fetchImpl: (async (input: RequestInfo) => {
+        requests.push(String(input));
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "run-1",
+                taskName: "eve-director",
+                status: "failed",
+                exitCode: 3,
+                startedAt: "2026-09-25T10:00:00Z",
+                endedAt: "2026-09-25T10:00:09Z",
+              },
+            ],
+            total: 1,
+          }),
+          { status: 200 },
+        );
+      }) as never,
+    });
+
+    expect(await client.listRuns("eve-director")).toEqual([
+      {
+        id: "run-1",
+        taskName: "eve-director",
+        status: "failed",
+        exitCode: 3,
+        startedAt: "2026-09-25T10:00:00Z",
+        endedAt: "2026-09-25T10:00:09Z",
+      },
+    ]);
+    expect(requests[0]).toBe(
+      "http://runwisp.local/api/runs?taskName=eve-director",
+    );
   });
 
   it("covers control actions, empty runs, log stream, and error branches", async () => {

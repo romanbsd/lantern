@@ -66,6 +66,17 @@ Exit codes for `health`: `0` all healthy, `1` unhealthy worker, `2` tooling erro
 - **HTTP UI:** `127.0.0.1:9477` via SSH tunnel only — never public
 - Lantern server uses `LANTERN_RUNWISP_SOCKET`
 
+### RunWisp 1.0 supervisor behavior
+
+- `runwisp reload` reconciles definitions and **never starts a stopped
+  service**. Bring a role back with the operator `agent.restart` action, which
+  issues `POST /api/tasks/<service>/restart`. A stopped role fails the reconcile
+  health probe, so reconcile records `failed` instead of `applied`.
+- Do not run `runwisp service install`. Lantern's own
+  `lantern-runwisp.service` starts `runwisp daemon` directly, and `service
+install` would add a second unit plus an environment drop-in. See
+  [eve-self-hosting-notes.md](eve-self-hosting-notes.md).
+
 ## Generated artifacts (no secrets)
 
 - `/etc/runwisp/conf.d/eve-workers.toml`

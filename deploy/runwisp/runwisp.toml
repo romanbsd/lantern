@@ -4,6 +4,8 @@
 [daemon]
 include = ["/etc/runwisp/conf.d/*.toml"]
 shutdown_timeout = "40s"
+# Lantern pins and reviews RunWisp releases explicitly; keep the daemon offline.
+check_updates = false
 
 [defaults]
 log_max_size = "100mb"
