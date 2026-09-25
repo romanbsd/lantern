@@ -1,0 +1,354 @@
+# Operational pilot launch plan
+
+This runbook defines the shortest safe path from a fresh checkout to using
+Lantern for a supervised, evidence-driven application-growth loop. It starts
+locally with Docker Compose, uses Mycologist as the first pilot, and postpones
+autonomous external mutations until the read and decision paths are proven.
+
+Lantern is ready for a supervised operational pilot. It is not yet production
+proven as a fully autonomous company. Keep a human in the approval and
+publication loop throughout this plan.
+
+## Know what this pilot proves
+
+The pilot exercises this chain:
+
+```text
+market signal -> immutable evidence -> opportunity -> hypothesis
+              -> reviewed action -> observed outcome -> learning
+```
+
+The pilot proves that an operator can configure one application, run one
+bounded agent workflow, preserve its evidence and cost trail, and make the next
+decision from the recorded result. It does not prove every optional adapter,
+production recovery procedure, or autonomous write path.
+
+The following capabilities are already suitable for the pilot:
+
+- application-scoped configuration, budgets, controls, schedules, and runs;
+- immutable evidence and linked opportunity, hypothesis, experiment, outcome,
+  and learning records;
+- Payload operator views and authenticated command relay;
+- approval and external-action ledgers;
+- the pg-boss worker path and Eve role fleet;
+- public App Store market research through `app-market-mcp`;
+- optional read-side analytics, store, feedback, and support adapters.
+
+Keep these capabilities out of the initial critical path:
+
+- automated store publication or release promotion;
+- autonomous Chatwoot replies;
+- paid-media activation;
+- autonomous GrowthBook mutations;
+- OpenSoul or the XMPP bridge;
+- Daytona coding agents;
+- finance and engineering automation;
+- OIDC and public multi-user onboarding;
+- S3 storage when pilot artifacts remain within the PostgreSQL inline limit.
+
+## Start the local stack
+
+### Prepare the host
+
+Install these prerequisites:
+
+- Docker with Compose v2;
+- enough local capacity to build the Node, Python, Payload, and Eve images;
+- an OpenAI API key if the pilot will execute model-backed runs.
+
+Clone submodules and create the local environment file:
+
+```sh
+git submodule update --init --recursive
+cp .env.compose.example .env.compose
+```
+
+Do not commit `.env.compose`. Replace every placeholder secret with a unique
+local value. At minimum, review these settings before starting the stack:
+
+| Setting                           | Required action                                                |
+| --------------------------------- | -------------------------------------------------------------- |
+| `LANTERN_MIGRATOR_DB_PASSWORD`    | Set a unique URL-safe password.                                |
+| `LANTERN_API_DB_PASSWORD`         | Set a different URL-safe password.                             |
+| `LANTERN_WORKER_DB_PASSWORD`      | Set a different URL-safe password.                             |
+| `LANTERN_DASHBOARD_DB_PASSWORD`   | Set a different URL-safe password.                             |
+| `PAYLOAD_DB_PASSWORD`             | Set a different URL-safe password.                             |
+| `BETTER_AUTH_SECRET`              | Replace the development placeholder.                           |
+| `PAYLOAD_SECRET`                  | Replace the development placeholder.                           |
+| `LANTERN_CMS_COMMAND_SECRET`      | Replace the development placeholder.                           |
+| `LANTERN_OPENSOUL_SIGNING_SECRET` | Replace the placeholder even though OpenSoul remains disabled. |
+| `OPENAI_API_KEY`                  | Set the key only when model-backed runs will be exercised.     |
+
+The example environment deliberately contains nominal model prices. Replace
+all four values with reviewed prices before allowing model-backed actions:
+
+```text
+LANTERN_OPENAI_INPUT_MICROS_PER_MILLION_TOKENS
+LANTERN_OPENAI_OUTPUT_MICROS_PER_MILLION_TOKENS
+LANTERN_OPENAI_LARGE_INPUT_MICROS_PER_MILLION_TOKENS
+LANTERN_OPENAI_LARGE_OUTPUT_MICROS_PER_MILLION_TOKENS
+```
+
+Routine work defaults to `gpt-5-mini`; strategy and quality work defaults to
+`gpt-5.5`. Override the model variables only when the deployed provider offers
+the configured model and the price values match it.
+
+### Launch and inspect the services
+
+Start the complete local stack:
+
+```sh
+./scripts/docker-local.sh
+```
+
+The script validates Compose configuration, builds images, starts the
+databases and services, waits for their health checks, and exposes the operator
+shell at <http://localhost:8080/> by default.
+
+Inspect service state and logs with:
+
+```sh
+./scripts/docker-local.sh status
+./scripts/docker-local.sh logs
+```
+
+To follow one service, pass its Compose service name:
+
+```sh
+./scripts/docker-local.sh logs worker
+```
+
+Stop the stack without deleting its named database volumes:
+
+```sh
+./scripts/docker-local.sh down
+```
+
+If the launch fails before a container starts, first run:
+
+```sh
+docker version
+docker compose version
+./scripts/docker-local.sh config
+```
+
+An installed Docker CLI is not sufficient; the Docker daemon must also be
+running.
+
+### Create the first operator
+
+Open <http://localhost:8080/>. An unauthenticated request is redirected to the
+Payload login at `/admin`. On an empty Payload database, create the first
+operator account and store its password outside the repository.
+
+Confirm that the dashboard renders applications, agents, runs, approvals,
+evidence, opportunities, experiments, and learning views before configuring an
+integration.
+
+## Configure the first application
+
+Use **Mycologist** for the first pilot. It is a lower-sensitivity learning
+surface than a microdosing application and can produce useful public-market
+evidence without customer or health data.
+
+In the operator setup view:
+
+1. Open the Mycologist application.
+2. Confirm its name, purpose, public host, store identifiers, primary locale,
+   and supported locales.
+3. Set its state deliberately; do not activate a public host until the host is
+   correct and unique.
+4. Reduce its monthly ceiling to a pilot amount. A range of USD 5 to USD 20 is
+   enough for the first model-backed exercises.
+5. Keep external publishing, release promotion, paid media, and other
+   consequential mutations disabled.
+6. Enable model-backed actions only after the model prices in `.env.compose`
+   have been reviewed.
+
+Every configuration, budget, credential reference, run, evidence record, and
+external action must remain explicitly scoped to Mycologist. Do not create a
+portfolio-scoped shortcut for the pilot.
+
+## Verify the agent fleet
+
+The local stack runs one RunWisp supervisor for the Eve roles. Payload displays
+desired state and relays commands, but Lantern PostgreSQL remains the fleet
+source of truth and RunWisp owns process lifecycle.
+
+Verify that the expected roles are present and healthy:
+
+- director;
+- researcher;
+- growth analyst;
+- ASO release manager;
+- content strategist;
+- creative producer;
+- quality and compliance editor;
+- lifecycle manager.
+
+Do not proceed to a model-backed workflow if the responsible role is unhealthy,
+the worker cannot reach it, or its configured model pricing is unknown. Use the
+operator Agents view for normal inspection and the `eve-fleet` recovery CLI for
+diagnostics; see [Eve fleet operations](eve-fleet-operations.md).
+
+## Run the first useful workflow
+
+### Collect public market evidence
+
+Start with `app-market-mcp`. It uses public Apple market data, requires no
+store credential, and is a safer first integration than a write-capable store
+adapter.
+
+Run a bounded Mycologist market scan using terms such as:
+
+- `mushroom growing`;
+- `mushroom cultivation`;
+- `grow mushrooms`;
+- `oyster mushroom growing`;
+- `mushroom grow log`.
+
+Request a narrow result: identify competitors, search-position patterns,
+publisher concentration, and one falsifiable opportunity. Lantern should
+normalize the result as application-scoped evidence rather than treating the
+adapter's local files as authoritative history.
+
+### Turn evidence into a decision
+
+For the first result, require the operator to verify that:
+
+1. the evidence record has source, observation time, application scope, and a
+   retained raw artifact or digest;
+2. the opportunity cites the evidence instead of restating an unsupported
+   model claim;
+3. the hypothesis names a change, target audience, expected metric direction,
+   time window, assumptions, and failure condition;
+4. the proposed action remains inside the application budget and current
+   capability policy;
+5. any external mutation creates an exact preview and approval request rather
+   than executing immediately.
+
+For the first week, publication may remain manual. Record the reviewed intent
+and resulting external state in Lantern even when a human performs the final
+action outside Lantern.
+
+### Close the first learning loop
+
+Use this supervised sequence:
+
+1. collect one public market scan;
+2. record first-party or store feedback only through an established redaction
+   and evidence path;
+3. validate one repeated product or support signal;
+4. rank the resulting opportunities;
+5. select one falsifiable hypothesis;
+6. draft an experiment or content asset;
+7. review it for accuracy, policy, and application fit;
+8. publish manually if an external action is needed;
+9. collect an attributable metric observation;
+10. record an explicit stop, continue, revise, or scale decision.
+
+The first loop is successful when its records answer: what did we believe, why
+did we act, what happened, what did we learn, and did the next decision change?
+
+## Add integrations gradually
+
+Add one read-only integration at a time, prove its application binding and
+failure behavior, and only then schedule it. A practical order is:
+
+1. PostHog aggregate observations;
+2. Google Play reviews and reporting;
+3. Google Search Console;
+4. Google Analytics 4;
+5. Chatwoot passive support evidence;
+6. GrowthBook measurement reads;
+7. approval-gated store publishing.
+
+For each adapter, distinguish these maturity levels:
+
+```text
+designed -> implemented -> tested -> real-service tested
+         -> end-to-end exercised -> production proven
+```
+
+A passing fixture, recorded HTTP session, unit test, or provider health check
+does not by itself prove the scheduled end-to-end path.
+
+## Promote the pilot to a Linux VPS
+
+Do not expose the development Compose stack directly to the internet. Use the
+native Ubuntu 24.04 deployment in [VPS deployment](VPS_DEPLOYMENT.md) when the
+local workflow is repeatable.
+
+Before public exposure:
+
+- run the server, worker, CMS, and single RunWisp supervisor as unprivileged
+  systemd services;
+- use an external PostgreSQL instance with separate migrator, API, worker,
+  dashboard, and Payload roles;
+- terminate HTTPS through Nginx and keep internal ports on loopback;
+- store secrets in root-owned files or systemd credentials, never in the
+  repository or generated fleet configuration;
+- generate and review Payload migrations, set `PAYLOAD_DB_PUSH=false`, and set
+  `NODE_ENV=production`;
+- run checksum-protected Lantern migrations before restarting services;
+- configure backups and complete at least one restore drill;
+- send structured service logs to journald and configure actionable alerts;
+- expose provider credentials only to the worker that needs them;
+- perform one authenticated read and one read-only provider canary;
+- document the release rollback and database-restoration decision.
+
+The VPS launch does not require all optional integrations. It does require
+recoverable authoritative state, protected credentials, a healthy worker and
+agent fleet, and an operator-visible audit trail.
+
+## Use objective pilot exit criteria
+
+The pilot is ready to become a continuously operated internal service when all
+of these statements are true:
+
+- a fresh operator can start the stack by following this document;
+- the first operator can sign in and inspect all core read models;
+- Mycologist has a reviewed product profile, controls, and low spending cap;
+- all required Eve roles are healthy and one bounded run completes;
+- one market observation becomes immutable evidence;
+- one evidence-linked opportunity and hypothesis are recorded;
+- actual or estimated model cost settles against Mycologist's budget;
+- cancellation, failure, and retry state remain visible to the operator;
+- one outcome and learning record close the loop;
+- logs contain correlation identifiers without secrets or sensitive content;
+- backup, restart, and rollback procedures have been exercised before public
+  VPS exposure.
+
+Record every point of friction during the pilot. Fix failures that block the
+loop, compromise an invariant, or make recovery ambiguous before adding more
+autonomous behavior.
+
+## Maintain the launch path
+
+On a fresh checkout, install dependencies and build packages before treating a
+quality failure as a product defect:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+./scripts/quality.sh
+```
+
+Some package checks consume generated declaration files from dependent local
+packages. A stale or absent `dist` tree can therefore fail a check even when
+the source is valid. The operational-pilot follow-up should make the bootstrap
+and quality path deterministic on a clean checkout, then exercise this runbook
+against a running Docker daemon.
+
+The next implementation slice should stop adding broad capability and instead
+complete one real pilot:
+
+1. verify the fresh-checkout install, build, and quality sequence;
+2. start Compose and create the first operator;
+3. verify Eve fleet health and worker connectivity;
+4. configure Mycologist with a low ceiling and mutation controls disabled;
+5. execute one public market scan;
+6. materialize one evidence-backed opportunity and hypothesis;
+7. preserve the logs, costs, approvals, and operator friction as launch
+   evidence;
+8. fix only the blockers revealed by that exercise.
