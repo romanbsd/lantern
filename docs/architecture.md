@@ -271,10 +271,11 @@ The bridge translates schemas, progress, cancellation, human input,
 idempotency, persistence, and recovery; Eve agent code never receives a JID or
 XMPP stanza.
 
-The implemented Eve foundation pins `eve` `0.52.1` on Node 24+, which fits
-Lantern's Node 26 runtime. The npm artifact has no published `gitHead` and the
-upstream repository has no matching version tag, so Lantern records the exact
-package version and lockfile integrity rather than fabricating a source commit.
+The implemented Eve foundation pins `eve` `^0.66.1` (locked `0.66.3`) on Node
+24+, which fits Lantern's Node 26 runtime. The npm artifact has no published
+`gitHead` and the upstream repository has no matching version tag, so Lantern
+records the exact package version and lockfile integrity rather than
+fabricating a source commit.
 Eve is currently beta, so upgrades are adapter changes requiring fixture-agent
 evals and Lantern lifecycle tests.
 

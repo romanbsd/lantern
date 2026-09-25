@@ -39,9 +39,9 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 ## Eve
 
 - Source: `https://github.com/vercel/eve`
-- Published package reviewed on 2026-09-24: `eve@0.64.1`; Node `>=24`;
+- Published package reviewed on 2026-09-25: `eve@0.66.3`; Node `>=24`;
   Apache-2.0. Lantern declares the operator-requested compatible range
-  `^0.64.0`, while `pnpm-lock.yaml` retains the exact `0.64.1` artifact and
+  `^0.66.1`, while `pnpm-lock.yaml` retains the exact `0.66.3` artifact and
   integrity for reproducible deployments.
 - Runtime: filesystem-first TypeScript agent framework with instructions,
   skills, typed tools, MCP connections, channels, schedules, subagents, durable
@@ -59,6 +59,21 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
   `cohort` when Lantern adds those Eve-owned surfaces. Eve 0.61 removed the
   former `task_update` framework tool, so Lantern validates only current
   built-ins and keeps progress reporting in its durable run/message audit path.
+  The 0.65/0.66 migration audit removed the two role tool slots that had only
+  disabled a former default: `todo` was deleted upstream in 0.65, and
+  `ask_question` became an opt-in workflow tool with the same release, so both
+  `agent/tools/todo.ts` and `agent/tools/ask_question.ts` now fail the build
+  while disabling nothing. It found no use of the other 0.65/0.66 breaking
+  changes: no `ctx.getSkill()`/`SkillHandle`/`SkillFile` consumers, no
+  `ctx.ask()` callers (Lantern resolves human input through its own
+  `inputResponses` facade), no `ctx.getSandbox()`/`SandboxSession`/
+  `setNetworkPolicy` access, no `eveChannel`/`trustedForwarders` receivers, and
+  no reliance on the `*_INPUT_SCHEMA`/`*_OUTPUT_SCHEMA` constants or the
+  `eve/client` and `eve/self-modification` schema exports that became
+  JSON-Schema backed. The roles declare no MCP connections, so the JSON
+  Schema/Zod decoupling needs no adapter change here. Neither the
+  `eve/extensions/code` bundle nor `session.streamSubagent()` is adopted;
+  delegation stays with RunWisp-managed role services and Lantern child runs.
   Eve's nested `agentRouter`
   is intentionally not enabled: RunWisp-managed role services and Lantern child
   runs remain the authoritative fleet and delegation model.

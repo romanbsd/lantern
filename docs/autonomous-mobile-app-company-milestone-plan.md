@@ -966,9 +966,12 @@ Exit: one fixture agent completes, waits for input, cancels, resumes after host
 restart, and cannot call an ungranted tool or cross application scope. The same
 fixture passes Eve evals and Lantern run/ledger integration tests.
 
-Delivered: reviewed `eve@^0.64.0` range with exact `0.64.1` lockfile
+Delivered: reviewed `eve@^0.66.1` range with exact `0.66.3` lockfile
 artifact/integrity and completed the 0.63/0.64 background-tool, task-delivery,
-sandbox, and subagent-lifecycle migration audit;
+sandbox, and subagent-lifecycle migration audit plus the 0.65/0.66 audit that
+deleted the two tool slots which had only disabled a former default (`todo`,
+removed upstream in 0.65, and the now opt-in `ask_question`) and confirmed no
+use of the removed skill, sandbox, channel-forwarder, or schema APIs;
 a self-hostable Node Eve
 fixture with deterministic framework eval; a transport-neutral `EveHost` and
 public-client adapter; application-scoped durable run/session correlation;
