@@ -38,7 +38,7 @@ Public application routing comes from each active application's stored primary a
 
 ## Host prerequisites
 
-- Ubuntu 24.04, Node.js 26, pnpm 11.25.0, Python 3.12, PostgreSQL client tools, `age`, AWS CLI, and Nginx.
+- Ubuntu 24.04, Node.js 26, pnpm 12.6.0, Python 3.12, PostgreSQL client tools, `age`, AWS CLI, and Nginx.
 - PostgreSQL with pgvector installed and available to the migrator. The
   extracted Mnemon core initializes the `mnemon_lantern` schema (or the
   configured `LANTERN_MNEMON_SCHEMA`) during Lantern migration; runtime API

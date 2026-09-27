@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "eve": "^0.66.3"
+    "eve": "^0.67.0"
   },
   "devDependencies": {
     "typescript": "^6.0.3"

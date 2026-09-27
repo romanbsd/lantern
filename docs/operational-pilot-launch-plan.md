@@ -35,10 +35,8 @@ current Compose database image includes pgvector; a native VPS database must
 provide the extension separately. The [milestone plan](autonomous-mobile-app-company-milestone-plan.md)
 tracks the work and the [VPS guide](VPS_DEPLOYMENT.md) covers deployment.
 
-Use the repository's pinned pnpm 11.25.0 for release preparation. The current
-host command resolves to pnpm 12.6.0, while `package.json` requests 11.25.0;
-`pnpm` commands in this checkout did not complete during the September 27
-quality check. Direct TypeScript, lint, and Knip checks must not be presented
+Use the repository's pinned pnpm 12.6.0 for release preparation.
+Direct TypeScript, lint, and Knip checks must not be presented
 as a passing `./scripts/quality.sh` until the pinned manager and full wrapper
 run complete.
 
