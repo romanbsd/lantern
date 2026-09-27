@@ -34,7 +34,16 @@ Lantern worker.
 
 Public application routing comes from each active application's stored primary and additional hosts. Configure the profile and activate it in Payload; the CMS uses its read-only Lantern database pool and needs no source edit, restart, or environment host map. Activation rejects a hostname already owned by another active application.
 
-`PAYLOAD_DB_PUSH=true` is provided only as a convenient first-run/development bootstrap because this repository does not yet contain a reviewed Payload migration set. Before a VPS production launch, generate and review Payload migrations, set `PAYLOAD_DB_PUSH=false`, set `NODE_ENV=production`, use an HTTPS `LANTERN_PUBLIC_URL`, terminate TLS in a host reverse proxy, and pin base images by digest. Back up both named volumes/databases before upgrades.
+`PAYLOAD_DB_PUSH=true` appears in the local example, but the CMS Docker image
+runs with `NODE_ENV=production`; Payload's development-only push must not be
+relied on to initialize that image. The
+[L00-S01 schema/readiness slice](parallel-slice-l00-s01-payload-schema-readiness.md)
+adds reviewed migrations before the CMS starts and a database-backed readiness
+check. Until it passes on a fresh database, the Compose health result is not
+first-operator readiness. Before a VPS launch, run the reviewed migrations,
+set `PAYLOAD_DB_PUSH=false`, set `NODE_ENV=production`, use an HTTPS
+`LANTERN_PUBLIC_URL`, terminate TLS in a host reverse proxy, and pin base images
+by digest. Back up both databases before upgrades.
 
 ## Host prerequisites
 
