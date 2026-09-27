@@ -7,6 +7,7 @@ import {
 import type { LanternLogger } from "@lantern/observability";
 import { canonicalize } from "json-canonicalize";
 import { z } from "zod";
+import { credentialBaseUrlSchema } from "./credential-base-url.js";
 
 import {
   classifyLifecycleMeasurementResultsStatus,
@@ -24,17 +25,6 @@ import {
  */
 export const GROWTHBOOK_RESULTS_MAX_BODY_BYTES = 512 * 1_024;
 
-const CredentialUrlSchema = z.url().refine((value) => {
-  const url = new URL(value);
-  return (
-    url.protocol === "https:" &&
-    url.username === "" &&
-    url.password === "" &&
-    url.search === "" &&
-    url.hash === ""
-  );
-}, "baseUrl must be a credential-free HTTPS URL without query or fragment");
-
 const MetricMappingSchema = z
   .record(z.string().trim().min(2).max(200), z.string().trim().min(1).max(200))
   .refine((mapping) => Object.keys(mapping).length > 0, {
@@ -43,7 +33,7 @@ const MetricMappingSchema = z
 
 export const growthBookMeasurementCredentialSchema = z
   .object({
-    baseUrl: CredentialUrlSchema,
+    baseUrl: credentialBaseUrlSchema,
     apiKey: z.string().trim().min(8).max(500),
     holdoutVariationId: z.string().trim().min(1).max(200),
     treatmentVariationId: z.string().trim().min(1).max(200),

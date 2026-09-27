@@ -7,6 +7,7 @@ import {
   type Ga4Metric,
 } from "@lantern/contracts";
 import { z } from "zod";
+import { parseRetryAt } from "./http-retry-after.js";
 import {
   createGoogleServiceAccountTokenProvider,
   type GoogleAccessTokenProvider,
@@ -441,13 +442,6 @@ function statusError(response: Response): Ga4CollectorError {
     retryAt,
     status,
   );
-}
-
-function parseRetryAt(value: string | null): Date | null {
-  if (!value) return null;
-  if (/^\d+$/.test(value)) return new Date(Date.now() + Number(value) * 1_000);
-  const timestamp = Date.parse(value);
-  return Number.isNaN(timestamp) ? null : new Date(timestamp);
 }
 
 function metricUnit(metric: Ga4Metric): "count" | "ratio" | "seconds" {

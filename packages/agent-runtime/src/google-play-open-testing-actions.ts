@@ -12,8 +12,6 @@ import {
   type JsonValue,
 } from "@lantern/company-model";
 import {
-  ApplicationConfigurationSchema,
-  ApplicationControlsSchema,
   GooglePlayOpenTestingActionRequestSchema,
   GooglePlayOpenTestingEvidenceContentSchema,
   GooglePlayReleaseSubmissionActionRequestSchema,
@@ -42,6 +40,7 @@ import {
   type ReleaseArtifactStore,
 } from "@lantern/db";
 import { type LanternLogger } from "@lantern/observability";
+import { loadApplicationExecutionState } from "./application-execution-state.js";
 import { deterministicUuid } from "./deterministic-id.js";
 import {
   ExternalActionExecutionError,
@@ -274,45 +273,8 @@ export function registerGooglePlayOpenTestingActionAdapter(
         (await campaigns.snapshot(applicationId)).campaigns.find(
           (campaign) => campaign.id === campaignId,
         ) ?? null,
-      loadApplication: async (applicationId) => {
-        const rows = await database.sql<
-          Array<{
-            id: string;
-            company_id: string;
-            status: "draft" | "active" | "paused" | "retired";
-            controls: unknown;
-            configuration: unknown;
-          }>
-        >`
-          SELECT app.id::text,
-                 app.company_id::text,
-                 app.status,
-                 jsonb_build_object(
-                   'externalActionsEnabled', controls.external_actions_enabled,
-                   'modelActionsEnabled', controls.model_actions_enabled,
-                   'publishingEnabled', controls.publishing_enabled
-                 ) AS controls,
-                 configuration.configuration
-          FROM applications app
-          JOIN application_controls controls ON controls.application_id = app.id
-          JOIN application_configurations configuration
-            ON configuration.application_id = app.id
-          WHERE app.id = ${applicationId}
-          LIMIT 1
-        `;
-        const row = rows[0];
-        return row
-          ? {
-              companyId: row.company_id,
-              id: row.id,
-              status: row.status,
-              controls: ApplicationControlsSchema.parse(row.controls),
-              configuration: ApplicationConfigurationSchema.parse(
-                row.configuration,
-              ),
-            }
-          : null;
-      },
+      loadApplication: (applicationId) =>
+        loadApplicationExecutionState(database, applicationId),
       loadSecret: (reference) =>
         resolveSecret(environment, {
           name: reference,

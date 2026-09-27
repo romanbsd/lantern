@@ -11,8 +11,6 @@ import {
   type JsonValue,
 } from "@lantern/company-model";
 import {
-  ApplicationConfigurationSchema,
-  ApplicationControlsSchema,
   GooglePlayPublicationEvidenceContentSchema,
   GooglePlayPublicationActionRequestSchema,
   googlePlayEditCommitScope,
@@ -39,6 +37,7 @@ import {
   type StoreListingStore,
 } from "@lantern/db";
 import type { LanternLogger } from "@lantern/observability";
+import { loadApplicationExecutionState } from "./application-execution-state.js";
 import { deterministicUuid } from "./deterministic-id.js";
 import {
   ExternalActionExecutionError,
@@ -242,40 +241,8 @@ export function registerGooglePlayPublicationActionAdapter(
     createGooglePlayPublicationActionAdapter({
       connections,
       listings,
-      loadApplication: async (applicationId) => {
-        const rows = await database.sql<
-          Array<{
-            company_id: string;
-            status: string;
-            controls: unknown;
-            configuration: unknown;
-          }>
-        >`
-          SELECT app.company_id::text, app.status,
-            jsonb_build_object(
-              'externalActionsEnabled', controls.external_actions_enabled,
-              'modelActionsEnabled', controls.model_actions_enabled,
-              'publishingEnabled', controls.publishing_enabled
-            ) AS controls,
-            configuration.configuration
-          FROM applications app
-          JOIN application_controls controls ON controls.application_id = app.id
-          JOIN application_configurations configuration
-            ON configuration.application_id = app.id
-          WHERE app.id = ${applicationId}
-          LIMIT 1
-        `;
-        const row = rows[0];
-        if (!row) return null;
-        return {
-          companyId: row.company_id,
-          status: row.status,
-          controls: ApplicationControlsSchema.parse(row.controls),
-          configuration: ApplicationConfigurationSchema.parse(
-            row.configuration,
-          ),
-        };
-      },
+      loadApplication: (applicationId) =>
+        loadApplicationExecutionState(database, applicationId),
       loadSecret: (reference) =>
         resolveSecret(environment, {
           name: reference,
