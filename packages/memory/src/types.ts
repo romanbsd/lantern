@@ -4,7 +4,7 @@ import type {
   RecallHit,
   RecallIntent,
   RecallSignals,
-} from "@lantern/mnemon";
+} from "@romanbsd/mnemon-core";
 
 export type MemoryRecallIntent = RecallIntent;
 export type MemoryRecallBackend = "postgres" | "mnemon" | "postgres_fallback";

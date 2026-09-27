@@ -17,7 +17,12 @@ export type LanternDatabaseRolePasswords = Record<LanternDatabaseRole, string>;
 export async function provisionDatabaseRoles(
   sql: Sql,
   passwords: LanternDatabaseRolePasswords,
+  mnemonSchema = "mnemon_lantern",
 ): Promise<void> {
+  if (!/^[a-z_][a-z0-9_]*$/.test(mnemonSchema)) {
+    throw new Error("Invalid Mnemon schema name");
+  }
+  const mnemon = `"${mnemonSchema}"`;
   await sql.begin(async (transaction) => {
     for (const role of lanternDatabaseRoles) {
       const [{ statement }] = await transaction<[{ statement: string }]>`
@@ -76,6 +81,21 @@ export async function provisionDatabaseRoles(
     );
     await transaction.unsafe(
       "ALTER DEFAULT PRIVILEGES IN SCHEMA pgboss GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO lantern_api, lantern_worker",
+    );
+    await transaction.unsafe(
+      `GRANT USAGE ON SCHEMA ${mnemon} TO lantern_api, lantern_worker`,
+    );
+    await transaction.unsafe(
+      `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${mnemon} TO lantern_api, lantern_worker`,
+    );
+    await transaction.unsafe(
+      `GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${mnemon} TO lantern_api, lantern_worker`,
+    );
+    await transaction.unsafe(
+      `ALTER DEFAULT PRIVILEGES IN SCHEMA ${mnemon} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO lantern_api, lantern_worker`,
+    );
+    await transaction.unsafe(
+      `ALTER DEFAULT PRIVILEGES IN SCHEMA ${mnemon} GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO lantern_api, lantern_worker`,
     );
   });
 }

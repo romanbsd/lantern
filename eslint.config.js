@@ -53,13 +53,4 @@ export default tseslint.config(
       "@typescript-eslint/no-deprecated": "off",
     },
   },
-  {
-    files: ["packages/mnemon/**/*.ts"],
-    rules: {
-      "@typescript-eslint/restrict-template-expressions": [
-        "error",
-        { allowNumber: true },
-      ],
-    },
-  },
 );

@@ -636,10 +636,7 @@ type OperationalAlertRow = {
 };
 
 export class PostgresDashboardStore {
-  constructor(
-    private readonly sql: Sql,
-    private readonly mnemonSchema = "mnemon",
-  ) {}
+  constructor(private readonly sql: Sql) {}
 
   async pendingApprovals(): Promise<readonly DashboardPendingApproval[]> {
     const rows = await this.sql<PendingApprovalRow[]>`

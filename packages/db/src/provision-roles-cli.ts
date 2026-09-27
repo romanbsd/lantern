@@ -17,11 +17,15 @@ if (!databaseUrl || !apiPassword || !workerPassword || !dashboardPassword) {
 }
 const sql = postgres(databaseUrl, { max: 1, prepare: false });
 try {
-  await provisionDatabaseRoles(sql, {
-    lantern_api: apiPassword,
-    lantern_worker: workerPassword,
-    lantern_dashboard: dashboardPassword,
-  });
+  await provisionDatabaseRoles(
+    sql,
+    {
+      lantern_api: apiPassword,
+      lantern_worker: workerPassword,
+      lantern_dashboard: dashboardPassword,
+    },
+    process.env.LANTERN_MNEMON_SCHEMA ?? "mnemon_lantern",
+  );
   process.stdout.write("Lantern database roles provisioned\n");
 } finally {
   await sql.end({ timeout: 5 });

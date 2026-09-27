@@ -44,6 +44,7 @@ x-eve-fleet-volumes: &eve-fleet-volumes
 services:
   lantern-db:
     <<: *postgres
+    image: pgvector/pgvector:0.8.6-pg18-trixie
     environment:
       POSTGRES_DB: lantern
       POSTGRES_USER: lantern_migrator
@@ -76,6 +77,7 @@ services:
       target: server
     environment:
       DATABASE_URL: postgresql://lantern_migrator:${LANTERN_MIGRATOR_DB_PASSWORD}@lantern-db:5432/lantern
+      LANTERN_MNEMON_SCHEMA: ${LANTERN_MNEMON_SCHEMA:-mnemon_lantern}
     command: ["node", "packages/db/dist/migrate-cli.js"]
     depends_on:
       lantern-db:
@@ -90,6 +92,7 @@ services:
       target: server
     environment:
       DATABASE_URL: postgresql://lantern_migrator:${LANTERN_MIGRATOR_DB_PASSWORD}@lantern-db:5432/lantern
+      LANTERN_MNEMON_SCHEMA: ${LANTERN_MNEMON_SCHEMA:-mnemon_lantern}
       LANTERN_API_DB_PASSWORD: ${LANTERN_API_DB_PASSWORD:?Set LANTERN_API_DB_PASSWORD}
       LANTERN_WORKER_DB_PASSWORD: ${LANTERN_WORKER_DB_PASSWORD:?Set LANTERN_WORKER_DB_PASSWORD}
       LANTERN_DASHBOARD_DB_PASSWORD: ${LANTERN_DASHBOARD_DB_PASSWORD:?Set LANTERN_DASHBOARD_DB_PASSWORD}
@@ -165,6 +168,7 @@ services:
       <<: *eve-fleet-paths
       NODE_ENV: ${NODE_ENV:-development}
       DATABASE_URL: postgresql://lantern_api:${LANTERN_API_DB_PASSWORD}@lantern-db:5432/lantern
+      LANTERN_MNEMON_SCHEMA: ${LANTERN_MNEMON_SCHEMA:-mnemon_lantern}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
       LANTERN_CMS_COMMAND_SECRET: ${LANTERN_CMS_COMMAND_SECRET:?Set LANTERN_CMS_COMMAND_SECRET}
       LANTERN_CMS_COMMAND_PREVIOUS_SECRET: ${LANTERN_CMS_COMMAND_PREVIOUS_SECRET:-}
@@ -214,6 +218,7 @@ services:
       <<: *eve-fleet-paths
       NODE_ENV: ${NODE_ENV:-development}
       DATABASE_URL: postgresql://lantern_worker:${LANTERN_WORKER_DB_PASSWORD}@lantern-db:5432/lantern
+      LANTERN_MNEMON_SCHEMA: ${LANTERN_MNEMON_SCHEMA:-mnemon_lantern}
       LANTERN_PAGESPEED_API_KEY: ${LANTERN_PAGESPEED_API_KEY:-}
       LANTERN_PAGESPEED_TIMEOUT_MS: ${LANTERN_PAGESPEED_TIMEOUT_MS:-30000}
       LANTERN_GA4_SERVICE_ACCOUNT_JSON: ${LANTERN_GA4_SERVICE_ACCOUNT_JSON:-}

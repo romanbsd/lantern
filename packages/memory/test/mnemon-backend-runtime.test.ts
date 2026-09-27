@@ -1,5 +1,5 @@
 import type { MemoryRecord } from "@lantern/company-model";
-import { createMnemon } from "@lantern/mnemon";
+import { createMnemon } from "@romanbsd/mnemon-core";
 import { createLogger } from "@lantern/observability";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
   const poolQuery = vi.fn(async () => ({ rows: [{ ok: 1 }] }));
   const poolEnd = vi.fn(async () => undefined);
   const clients: Array<{
+    tenantId: string;
     namespace: string;
     embedding: boolean;
     initialize: ReturnType<typeof vi.fn>;
@@ -38,59 +39,70 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("@lantern/mnemon", () => ({
+vi.mock("@romanbsd/mnemon-core", () => ({
   MnemonEmbeddingError: mocks.EmbeddingError,
   MnemonNotFoundError: mocks.NotFoundError,
   HttpEmbeddingProvider: class {
     readonly model = "configured";
     readonly dimensions = 8;
   },
-  createMnemon: vi.fn(
-    (config: { namespace: string; embeddingProvider?: unknown }) => {
-      const embedding = config.embeddingProvider !== undefined;
-      const client = {
-        namespace: config.namespace,
-        embedding,
-        initialize: vi.fn(async () => undefined),
-        upsert: vi.fn(async (input: { id: string }) => {
-          if (embedding && mocks.failEmbedding) {
-            throw new mocks.EmbeddingError("embedding offline");
-          }
-          return { id: input.id };
-        }),
-        forget: vi.fn(async (id: string) => ({ id, forgotten: true })),
-        related: vi.fn(async (id: string) => {
-          if (mocks.notFoundId && id === mocks.notFoundId) {
-            throw new mocks.NotFoundError(`insight ${id} not found`);
-          }
-          return [
-            {
-              id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-              depth: 1,
-              viaEdgeType: "causal",
-            },
-            { id, depth: 0 },
-          ];
-        }),
-        recall: vi.fn(async () => {
-          if (embedding && mocks.failEmbedding) {
-            throw new mocks.EmbeddingError("embedding offline");
-          }
-          return {
-            results: config.namespace.includes(":application:")
-              ? [hit("99999999-9999-4999-8999-999999999999"), hit("shared")]
-              : [hit("shared"), hit("77777777-7777-4777-8777-777777777777")],
-          };
-        }),
-        link: vi.fn(async () => undefined),
-        list: vi.fn(async () => mocks.listedIds.map((id) => ({ id }))),
-        status: vi.fn(async () => ({ insights: 1 })),
-        close: vi.fn(async () => undefined),
-      };
-      mocks.clients.push(client);
-      return client;
-    },
-  ),
+  createMnemon: vi.fn((config: { embeddingProvider?: unknown }) => {
+    const embedding = config.embeddingProvider !== undefined;
+    return {
+      initialize: vi.fn(async () => undefined),
+      close: vi.fn(async () => undefined),
+      scope: ({
+        tenantId,
+        namespace,
+      }: {
+        tenantId: string;
+        namespace: string;
+      }) => {
+        const client = {
+          tenantId,
+          namespace,
+          embedding,
+          initialize: vi.fn(async () => undefined),
+          upsert: vi.fn(async (input: { id: string }) => {
+            if (embedding && mocks.failEmbedding) {
+              throw new mocks.EmbeddingError("embedding offline");
+            }
+            return { id: input.id };
+          }),
+          forget: vi.fn(async (id: string) => ({ id, forgotten: true })),
+          related: vi.fn(async (id: string) => {
+            if (mocks.notFoundId && id === mocks.notFoundId) {
+              throw new mocks.NotFoundError(`insight ${id} not found`);
+            }
+            return [
+              {
+                id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                depth: 1,
+                viaEdgeType: "causal",
+              },
+              { id, depth: 0 },
+            ];
+          }),
+          recall: vi.fn(async () => {
+            if (embedding && mocks.failEmbedding) {
+              throw new mocks.EmbeddingError("embedding offline");
+            }
+            return {
+              results: tenantId.includes(":application:")
+                ? [hit("99999999-9999-4999-8999-999999999999"), hit("shared")]
+                : [hit("shared"), hit("77777777-7777-4777-8777-777777777777")],
+            };
+          }),
+          link: vi.fn(async () => undefined),
+          list: vi.fn(async () => mocks.listedIds.map((id) => ({ id }))),
+          status: vi.fn(async () => ({ insights: 1 })),
+          close: vi.fn(async () => undefined),
+        };
+        mocks.clients.push(client);
+        return client;
+      },
+    };
+  }),
 }));
 
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -118,9 +130,10 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
 
     await expect(backend.index(record)).resolves.toBe(record.id);
     const applicationClient = mocks.clients[0];
-    expect(applicationClient?.namespace).toBe(
+    expect(applicationClient?.tenantId).toBe(
       `company:${companyId}:application:${applicationId}`,
     );
+    expect(applicationClient?.namespace).toBe("lantern-memory");
     expect(applicationClient?.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         id: record.id,
@@ -164,7 +177,7 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
       derivedHit("shared"),
       derivedHit("77777777-7777-4777-8777-777777777777"),
     ]);
-    expect(mocks.clients.map((client) => client.namespace)).toEqual([
+    expect(mocks.clients.map((client) => client.tenantId)).toEqual([
       `company:${companyId}:application:${applicationId}`,
       `company:${companyId}`,
     ]);
@@ -206,7 +219,7 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
         signals: { keyword: 0, entity: 0, similarity: 0, graph: 1 },
       },
     ]);
-    expect(mocks.clients[0]?.related).toHaveBeenCalledWith(fromId, {
+    expect(mocks.clients[1]?.related).toHaveBeenCalledWith(fromId, {
       maxDepth: 2,
       limit: 5,
       edgeType: "causal",
@@ -262,7 +275,7 @@ describe("MnemonDerivedMemoryBackend runtime boundary", () => {
       edgeType: "causal",
       weight: 0.8,
     });
-    expect(mocks.clients[0]?.namespace).toBe(
+    expect(mocks.clients[0]?.tenantId).toBe(
       `company:${companyId}:application:${applicationId}`,
     );
     expect(mocks.clients[0]?.link).toHaveBeenCalledWith({

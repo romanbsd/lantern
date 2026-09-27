@@ -568,7 +568,7 @@ Useful development entrypoints:
 node scripts/opensoul-task.mjs submit /path/to/task.json
 ./scripts/generate-company-model.sh check
 ./scripts/migrate.sh
-./scripts/mnemon.sh test-unit
+./node_modules/.bin/vitest run packages/memory/test/mnemon-backend-runtime.test.ts
 ./scripts/quality.sh
 ```
 
@@ -791,17 +791,20 @@ After installing the pnpm workspace dependencies:
 
 The test command enforces at least 85% line, function, and statement coverage plus 80% branch coverage for both service logic and the operator UI. Framework-generated Next/Payload entrypoints, declarative Drizzle schema definitions, and thin process bootstraps are outside the unit-coverage denominator. The real PostgreSQL integration suites run with `LANTERN_INTEGRATION_TESTS=1` and the normal `DATABASE_URL`. The database name must contain a standalone `test` segment; ORM-only `schema` parameters are ignored because every suite creates a random schema. When enabled, SQL-backed repositories are included in coverage. The Docker stack also exercises migrations and service health checks.
 
-Mnemon is owned in `packages/mnemon` and is an integral schema in Lantern's
-`DATABASE_URL`; it has no separate database or credentials. Each process passes
-its application-owned `pg` compatibility pool into all Mnemon clients. The
-worker continuously projects its durable outbox and uses Mnemon-ranked IDs only
-after authoritative PostgreSQL rehydration. The default llama.cpp-compatible embedding endpoint is
+Lantern uses the extracted `@romanbsd/mnemon-core` package from
+[`mnemon-eve`](https://github.com/romanbsd/mnemon-eve), pinned to a reviewed
+Git commit and package path in the workspace manifests. It shares Lantern's
+PostgreSQL database but uses the `mnemon_lantern` schema by default. The
+migration command initializes that schema; role provisioning grants the API
+and worker access. PostgreSQL must have pgvector installed before migration;
+the Docker stack uses a pgvector-enabled PostgreSQL 18 image. Every derived
+operation binds a canonical company or
+application scope to Mnemon's RLS tenant and uses the constant
+`lantern-memory` namespace. The worker projects the durable outbox, and
+Mnemon-ranked IDs are rehydrated from authoritative PostgreSQL records before
+use. The default llama.cpp-compatible embedding endpoint is
 `https://nomic-embed-text-ah1w.onrender.com`; override it with
-`LANTERN_MNEMON_EMBED_ENDPOINT`, or change the protocol/model/dimensions with
-the adjacent variables in `.env.example`. Embedding failures fall back to
-keyword ranking, and Mnemon failures fall back to PostgreSQL recall. Use
-`./scripts/mnemon.sh build`, `typecheck`, `test-unit`, or `test-integration` for
-focused work. Integration tests use the same guarded `DATABASE_URL` and require
-PostgreSQL with pgvector already installed. `origin-check SOURCE_PATH REVISION`
-verifies the recorded clean source revision and retained MIT license; it never
-updates or overwrites the in-house package.
+`LANTERN_MNEMON_EMBED_ENDPOINT` or the adjacent variables in `.env.example`.
+Embedding failures fall back to keyword ranking, and Mnemon failures fall
+back to PostgreSQL recall. Integration tests require PostgreSQL with pgvector
+and the guarded `DATABASE_URL` test database.

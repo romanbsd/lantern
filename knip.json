@@ -26,10 +26,6 @@
         "entry": ["test/**/*.test.ts"]
       }
     },
-    "packages/mnemon": {
-      "entry": ["src/index.ts", "test/fixtures/build-embeddings.ts"],
-      "ignoreBinaries": ["sqlite3"]
-    },
     "packages/runwisp": {
       "vitest": {
         "entry": ["test/**/*.test.ts"]

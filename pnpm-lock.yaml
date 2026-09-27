@@ -325,6 +325,9 @@ importers:
       '@lantern/observability':
         specifier: workspace:*
         version: link:../observability
+      '@romanbsd/mnemon-core':
+        specifier: github:romanbsd/mnemon-eve#c0c48defa6f63ef3975081cd1723d0283dacea66&path:/packages/core
+        version: https://codeload.github.com/romanbsd/mnemon-eve/tar.gz/c0c48defa6f63ef3975081cd1723d0283dacea66#path:/packages/core
       date-fns:
         specifier: 4.4.0
         version: 4.4.0
@@ -381,12 +384,12 @@ importers:
       '@lantern/company-model':
         specifier: workspace:*
         version: link:../company-model
-      '@lantern/mnemon':
-        specifier: workspace:*
-        version: link:../mnemon
       '@lantern/observability':
         specifier: workspace:*
         version: link:../observability
+      '@romanbsd/mnemon-core':
+        specifier: github:romanbsd/mnemon-eve#c0c48defa6f63ef3975081cd1723d0283dacea66&path:/packages/core
+        version: https://codeload.github.com/romanbsd/mnemon-eve/tar.gz/c0c48defa6f63ef3975081cd1723d0283dacea66#path:/packages/core
       pg:
         specifier: ^8.23.0
         version: 8.23.0
@@ -394,28 +397,6 @@ importers:
         specifier: ^3.4.9
         version: 3.4.9
     devDependencies:
-      '@types/pg':
-        specifier: 8.23.1
-        version: 8.23.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      vitest:
-        specifier: ^5.0.1
-        version: 5.0.1(@opentelemetry/api@1.9.1)(@types/node@26.6.2)(@vitest/coverage-v8@5.0.1)(jsdom@30.1.1(@noble/hashes@2.4.0))(vite@8.3.0(@types/node@26.6.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.77.4)(tsx@4.22.4)(yaml@2.9.1))
-
-  packages/mnemon:
-    dependencies:
-      pg:
-        specifier: ^8.23.0
-        version: 8.23.0
-      pgvector:
-        specifier: ^0.3.0
-        version: 0.3.0
-    devDependencies:
-      '@types/node':
-        specifier: ^26.6.2
-        version: 26.6.2
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
@@ -2537,6 +2518,11 @@ packages:
 
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
+
+  '@romanbsd/mnemon-core@https://codeload.github.com/romanbsd/mnemon-eve/tar.gz/c0c48defa6f63ef3975081cd1723d0283dacea66#path:/packages/core':
+    resolution: {gitHosted: true, integrity: sha512-3RlLSVL7WFRofgqK6BOH4LxT4Knc13AUjoDlEtZ4SC6uDk2yzIfmfJ0qk3HOwN0RvtxAESAxGlk9u4pSK0hMEg==, path: /packages/core, tarball: https://codeload.github.com/romanbsd/mnemon-eve/tar.gz/c0c48defa6f63ef3975081cd1723d0283dacea66}
+    version: 0.1.0
+    engines: {node: '>=24'}
 
   '@runwisp/darwin-arm64@1.0.1':
     resolution: {integrity: sha512-FOqGwPk5eBW2cfrHrf+OGzF8RkWp5cDmvcUr62LKa1gwtiMyI8wiacGvGaokpE+M37xAC+Hc55DkwWYdONfVVQ==}
@@ -7543,6 +7529,13 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.0.1': {}
+
+  '@romanbsd/mnemon-core@https://codeload.github.com/romanbsd/mnemon-eve/tar.gz/c0c48defa6f63ef3975081cd1723d0283dacea66#path:/packages/core':
+    dependencies:
+      pg: 8.23.0
+      pgvector: 0.3.0
+    transitivePeerDependencies:
+      - pg-native
 
   '@runwisp/darwin-arm64@1.0.1':
     optional: true
