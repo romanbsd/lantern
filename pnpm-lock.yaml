@@ -310,6 +310,9 @@ importers:
       '@lantern/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@lantern/core':
+        specifier: workspace:*
+        version: link:../core
       '@lantern/observability':
         specifier: workspace:*
         version: link:../observability

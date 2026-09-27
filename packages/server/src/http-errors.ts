@@ -1,3 +1,4 @@
+import { GrowthBookProposalError } from "./growthbook-experiment-proposal-service.js";
 import {
   BudgetExceededError,
   InvalidExperimentTransitionError,
@@ -86,6 +87,7 @@ import {
   ExperimentDecisionNotFoundError,
   ExperimentDecisionRequestConflictError,
   ExperimentDecisionSnapshotConflictError,
+  GrowthBookProposalConflictError,
   AttributionConfidenceRequestConflictError,
   AttributionConfidenceSupersessionError,
   LearningPromotionActiveConflictError,
@@ -427,6 +429,32 @@ export function classifyHttpError(
   }
   if (error instanceof ChatwootSupportActionError) {
     return classifyChatwootSupportActionError(error);
+  }
+  if (
+    error instanceof GrowthBookProposalError ||
+    error instanceof GrowthBookProposalConflictError
+  ) {
+    return {
+      status:
+        error instanceof GrowthBookProposalError &&
+        error.code === "decision_missing"
+          ? 404
+          : 409,
+      eventType:
+        error instanceof GrowthBookProposalError &&
+        error.code === "decision_missing"
+          ? "http.request.not_found"
+          : "http.request.policy_rejected",
+      logMessage: "GrowthBook experiment proposal was rejected",
+      body: {
+        error: error.name,
+        message: error.message,
+        code:
+          error instanceof GrowthBookProposalError
+            ? error.code
+            : "idempotency_conflict",
+      },
+    };
   }
   if (error instanceof SupportInvestigationMalformedSnapshotError) {
     return {

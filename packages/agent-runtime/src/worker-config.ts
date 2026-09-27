@@ -290,6 +290,13 @@ const EnvironmentSchema = z
       .max(120_000)
       .default(30_000),
     LANTERN_CHATWOOT_ALLOWED_HOSTS: AllowedHostListSchema,
+    LANTERN_GROWTHBOOK_WRITE_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(120_000)
+      .default(15_000),
+    LANTERN_GROWTHBOOK_WRITE_ALLOWED_HOSTS: AllowedHostListSchema,
     LANTERN_MASTODON_MENTIONS_TIMEOUT_MS: z.coerce
       .number()
       .int()
@@ -409,6 +416,8 @@ export type WorkerConfig = {
   customerVoiceFeedAllowedHosts: readonly string[];
   chatwootTimeoutMs: number;
   chatwootAllowedHosts: readonly string[];
+  growthBookWriteTimeoutMs: number;
+  growthBookWriteAllowedHosts: readonly string[];
   mastodonMentionsTimeoutMs: number;
   githubTimeoutMs: number;
   memoryProjectorPollMs: number;
@@ -524,6 +533,8 @@ export function loadWorkerConfig(
       value.LANTERN_CUSTOMER_VOICE_FEED_ALLOWED_HOSTS,
     chatwootTimeoutMs: value.LANTERN_CHATWOOT_TIMEOUT_MS,
     chatwootAllowedHosts: value.LANTERN_CHATWOOT_ALLOWED_HOSTS,
+    growthBookWriteTimeoutMs: value.LANTERN_GROWTHBOOK_WRITE_TIMEOUT_MS,
+    growthBookWriteAllowedHosts: value.LANTERN_GROWTHBOOK_WRITE_ALLOWED_HOSTS,
     mastodonMentionsTimeoutMs: value.LANTERN_MASTODON_MENTIONS_TIMEOUT_MS,
     githubTimeoutMs: value.LANTERN_GITHUB_TIMEOUT_MS,
     memoryProjectorPollMs: value.LANTERN_MEMORY_PROJECTOR_POLL_MS,

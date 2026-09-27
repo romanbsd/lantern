@@ -27,6 +27,7 @@ import type { SocialExportCommandService } from "./social-export-command-service
 import type { ExperimentDecisionService } from "./experiment-decision-service.js";
 import type { SupportHumanAssistCommandService } from "./support-human-assist-command-service.js";
 import type { SupportProductSignalService } from "./support-product-signal-service.js";
+import type { GrowthBookExperimentProposalService } from "./growthbook-experiment-proposal-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-types.js";
 
 export type { ExternalActionCommandStore } from "./operator-command-types.js";
@@ -71,6 +72,7 @@ export type OperatorCommandServices = {
     "createConfig" | "recompute" | "recordDecision"
   >;
   supportProductSignals?: SupportProductSignalService;
+  growthBookExperiments?: GrowthBookExperimentProposalService;
 };
 
 type CommandOf<T extends PayloadOperatorCommand["type"]> = Extract<
@@ -579,6 +581,11 @@ function buildOperatorCommandHandlers(
         command.input,
         actorId,
       ),
+    "growthbook_experiment.propose": (command, actorId) =>
+      requireService(
+        services.growthBookExperiments,
+        "GrowthBook experiment proposals are not configured",
+      ).propose(command.applicationId, command.input, actorId),
   };
 }
 

@@ -31,6 +31,7 @@ import {
   PostgresAssetReviewStore,
   PostgresExternalActionStore,
   PostgresExperimentDecisionStore,
+  PostgresGrowthBookExperimentStore,
   PostgresLifecycleStore,
   PostgresLifecycleDeliveryStore,
   PostgresLifecycleMeasurementStore,
@@ -100,7 +101,7 @@ import {
   PostgresCreativeVariantStore,
   type CreativeVariantStore,
 } from "@lantern/publishing";
-import { resolveSecret } from "@lantern/config";
+import { resolveSecret, SecretResolutionError } from "@lantern/config";
 import { SupportHumanAssistCommandService } from "./support-human-assist-command-service.js";
 import {
   defaultEveFleetReconcilePaths,
@@ -178,6 +179,16 @@ import {
   createSupportProductSignalsRouter,
 } from "./routes/support-product-signals.js";
 import { SupportProductSignalService } from "./support-product-signal-service.js";
+import {
+  GrowthBookExperimentProposalService,
+  GrowthBookProposalError,
+} from "./growthbook-experiment-proposal-service.js";
+import {
+  GrowthBookExperimentActionError,
+  GrowthBookExperimentActions,
+  parseGrowthBookWriteCredential,
+  readGrowthBookSnapshot,
+} from "@lantern/adapters";
 import { createOpenSoulTasksRouter } from "./routes/opensoul-tasks.js";
 import { OpenSoulTaskService } from "./opensoul-task-service.js";
 import { createSchedulesRouter } from "./routes/schedules.js";
@@ -223,6 +234,15 @@ function chatwootTimeoutMsFromEnv(value: string | undefined): number {
   if (!Number.isInteger(parsed) || parsed < 1_000 || parsed > 120_000)
     throw new Error(
       "LANTERN_CHATWOOT_TIMEOUT_MS must be an integer between 1000 and 120000",
+    );
+  return parsed;
+}
+
+function growthBookWriteTimeoutMsFromEnv(value: string | undefined): number {
+  const parsed = Number(value ?? "15000");
+  if (!Number.isInteger(parsed) || parsed < 1_000 || parsed > 120_000)
+    throw new Error(
+      "LANTERN_GROWTHBOOK_WRITE_TIMEOUT_MS must be an integer between 1000 and 120000",
     );
   return parsed;
 }
@@ -595,6 +615,142 @@ export function createApp(options: {
     new PostgresSupportProductSignalStore(options.database.sql),
     recordAudit,
   );
+  const growthBookExperiments = new GrowthBookExperimentProposalService({
+    audit: recordAudit,
+    evidence,
+    externalActions: externalActionStore,
+    loadApplication: async (applicationId) => {
+      const companyId = await applicationStore.companyId(
+        applicationId as never,
+      );
+      const rows = await options.database.sql<
+        Array<{ status: string; external_actions_enabled: boolean }>
+      >`
+        SELECT app.status, controls.external_actions_enabled
+          FROM applications app
+          JOIN application_controls controls ON controls.application_id = app.id
+         WHERE app.id = ${applicationId}
+         LIMIT 1
+      `;
+      const row = rows[0];
+      if (!row || !companyId) return null;
+      return {
+        companyId,
+        externalActionsEnabled: row.external_actions_enabled,
+        status: row.status,
+      };
+    },
+    loadConnection: async (applicationId, connectionId) => {
+      const connection = await integrationConnectionStore.get(
+        applicationId,
+        connectionId,
+      );
+      if (!connection?.applicationId) return null;
+      return {
+        accountIdentity: connection.accountIdentity,
+        applicationId: connection.applicationId,
+        capabilities: connection.capabilities,
+        companyId: connection.companyId,
+        enabled: connection.enabled,
+        healthStatus: connection.health.status,
+        id: connection.id,
+        provider: connection.provider,
+      };
+    },
+    loadDecision: async (applicationId, decisionId) => {
+      const decision = await experimentDecisionStore.getDecision(
+        applicationId,
+        decisionId,
+      );
+      if (!decision) return null;
+      return {
+        action: decision.action,
+        createdAt: decision.createdAt,
+        experimentId: decision.experimentId,
+        id: decision.id,
+        measurementEvidenceId: decision.measurementEvidenceId,
+        verdict: decision.verdict,
+      };
+    },
+    canonicalExperimentExists: async (applicationId, experimentId) => {
+      const rows = await options.database.sql<Array<{ exists: boolean }>>`
+        SELECT EXISTS (
+          SELECT 1 FROM experiments
+           WHERE application_id = ${applicationId} AND id = ${experimentId}
+        ) AS exists
+      `;
+      return rows[0]?.exists === true;
+    },
+    measurementPlanExists: async (applicationId, planId, primaryMetric) => {
+      const rows = await options.database.sql<Array<{ plan: unknown }>>`
+        SELECT plan FROM lifecycle_measurement_plans
+         WHERE application_id = ${applicationId} AND id = ${planId}
+         LIMIT 1
+      `;
+      const plan = rows[0]?.plan;
+      if (!plan || typeof plan !== "object") {
+        return { exists: false, primaryMetricMatches: false };
+      }
+      const primary = (plan as { primaryMetric?: unknown }).primaryMetric;
+      const metricKey = primaryMetricKey(primary);
+      return {
+        exists: true,
+        primaryMetricMatches: metricKey === primaryMetric,
+      };
+    },
+    proposals: new PostgresGrowthBookExperimentStore(options.database.sql),
+    readSnapshot: async (input) => {
+      const connection = await integrationConnectionStore.get(
+        input.applicationId,
+        input.connectionId,
+      );
+      if (!connection?.secretRef) {
+        throw new GrowthBookProposalError(
+          "GrowthBook write connection has no secret reference",
+          "connection_not_authorized",
+        );
+      }
+      let credential: ReturnType<typeof parseGrowthBookWriteCredential>;
+      try {
+        credential = parseGrowthBookWriteCredential(
+          resolveSecret(process.env, {
+            maxBytes: 8_192,
+            name: connection.secretRef,
+          }).reveal(),
+        );
+      } catch (error) {
+        if (
+          error instanceof SecretResolutionError ||
+          error instanceof GrowthBookExperimentActionError
+        ) {
+          throw new GrowthBookProposalError(
+            "GrowthBook write credential is unavailable",
+            "connection_not_authorized",
+            error,
+          );
+        }
+        throw error;
+      }
+      const hosts = (process.env.LANTERN_GROWTHBOOK_WRITE_ALLOWED_HOSTS ?? "")
+        .split(",")
+        .map((host) => host.trim().toLowerCase().replace(/\.$/, ""))
+        .filter(Boolean);
+      if (hosts.length === 0) {
+        throw new GrowthBookProposalError(
+          "GrowthBook write host allowlist is not configured",
+          "connection_not_authorized",
+        );
+      }
+      const client = new GrowthBookExperimentActions(
+        credential,
+        hosts,
+        growthBookWriteTimeoutMsFromEnv(
+          process.env.LANTERN_GROWTHBOOK_WRITE_TIMEOUT_MS,
+        ),
+      );
+      return readGrowthBookSnapshot(client, input);
+    },
+  });
   const productFeedbackCommands = new ProductFeedbackCommandService(
     applicationStore,
     recordAudit,
@@ -674,6 +830,7 @@ export function createApp(options: {
     codingSandboxJobs,
     capabilityReliability,
     supportProductSignals,
+    growthBookExperiments,
   });
   if (options.payloadCommandSecrets?.length) {
     app.use(
@@ -1002,4 +1159,13 @@ export function createApp(options: {
   };
   app.use(errorHandler);
   return app;
+}
+
+function primaryMetricKey(primary: unknown): string | null {
+  if (typeof primary === "string") return primary;
+  if (!primary || typeof primary !== "object" || Array.isArray(primary)) {
+    return null;
+  }
+  if (!("metricKey" in primary)) return null;
+  return typeof primary.metricKey === "string" ? primary.metricKey : null;
 }

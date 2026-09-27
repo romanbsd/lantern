@@ -32,6 +32,7 @@ import {
   ExperimentDecisionRequestSchema,
   ExperimentMeasurementBindingRequestSchema,
 } from "./experiment-decisions.js";
+import { GrowthBookProposeCommandInputSchema } from "./growthbook-experiment-actions.js";
 import { ApprovalSchema } from "./publishing.js";
 import {
   CreateReliabilityConfigInputSchema,
@@ -1049,6 +1050,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       applicationId: ApplicationIdSchema,
       clusterId: z.uuid(),
       input: SupportProductMaterializeInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("growthbook_experiment.propose"),
+      applicationId: ApplicationIdSchema,
+      input: GrowthBookProposeCommandInputSchema,
     })
     .strict(),
 ]);

@@ -781,6 +781,15 @@ deletes one small sandbox. Review the sanitized JSON before committing it.
 Operating coding jobs is covered in
 [docs/coding-sandbox-operations.md](docs/coding-sandbox-operations.md).
 
+## GrowthBook experiment writes
+
+Measurement collection and experiment writes use different secrets. The write
+credential is a connection secret reference whose JSON is only `baseUrl` and
+`apiKey`. `LANTERN_GROWTHBOOK_WRITE_ALLOWED_HOSTS` is a comma-separated host
+allowlist; an empty list refuses every call. Operators propose changes with
+`growthbook_experiment.propose`. Approval is required before any provider
+write. See `docs/growthbook-experiment-operations.md`.
+
 ## Development checks
 
 After installing the pnpm workspace dependencies:
