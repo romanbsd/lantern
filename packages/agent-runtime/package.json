@@ -29,14 +29,14 @@
     "@lantern/observability": "workspace:*",
     "@lantern/product-policies": "workspace:*",
     "@lantern/publishing": "workspace:*",
-    "eve": "^0.66.3",
+    "eve": "^0.67.0",
     "pg-boss": "^12.34.0",
     "postgres": "^3.4.9",
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@types/node": "^26.6.2",
+    "@types/node": "^26.6.3",
     "typescript": "^6.0.3",
-    "vitest": "^5.0.1"
+    "vitest": "^5.0.2"
   }
 }
