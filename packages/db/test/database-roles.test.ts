@@ -49,6 +49,8 @@ describe("database role provisioning", () => {
         "GRANT SELECT ON ALL TABLES IN SCHEMA public TO lantern_dashboard",
         "GRANT USAGE ON SCHEMA pgboss TO lantern_api, lantern_worker",
         "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA pgboss TO lantern_api, lantern_worker",
+        'GRANT USAGE ON SCHEMA "mnemon_lantern" TO lantern_api, lantern_worker',
+        'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "mnemon_lantern" TO lantern_api, lantern_worker',
       ]),
     );
     expect(statements.join("\n")).not.toContain("password-marker");

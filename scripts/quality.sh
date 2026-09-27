@@ -7,7 +7,7 @@ cd "$repository_root"
 ./node_modules/.bin/prettier --check .
 ./node_modules/.bin/eslint .
 ./scripts/typecheck.sh
-pnpm knip
+./node_modules/.bin/knip
 
 ./scripts/test.sh
 

@@ -9,8 +9,9 @@ import {
   type EmbeddingProvider,
   type ManagedInsightInput,
   type Mnemon,
+  type MnemonClient,
   type RelatedInsight,
-} from "@lantern/mnemon";
+} from "@romanbsd/mnemon-core";
 import { normalizeError, type LanternLogger } from "@lantern/observability";
 import type { Pool } from "pg";
 import type {
@@ -27,6 +28,8 @@ export type MnemonDerivedMemoryBackendOptions = {
   embeddingFailureMode?: "fail" | "keyword";
   connectionTimeoutMs?: number;
   queryTimeoutMs?: number;
+  /** Explicit RLS bypass for isolated tests with a privileged database role. */
+  allowRlsBypass?: boolean;
   logger: LanternLogger;
 };
 
@@ -34,9 +37,10 @@ export type MnemonEnvironment = Record<string, string | undefined>;
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const MNEMON_NAMESPACE = "lantern-memory";
 
-/** Namespace construction is deliberately closed over canonical domain UUIDs. */
-export function mnemonNamespace(scope: {
+/** Tenant IDs are derived only from canonical domain UUIDs. */
+export function mnemonTenantId(scope: {
   companyId: string;
   applicationId: string | null;
 }): string {
@@ -56,7 +60,7 @@ export function mnemonBackendOptionsFromEnv(
   );
   return {
     pool,
-    schema: env.LANTERN_MNEMON_SCHEMA ?? "mnemon",
+    schema: env.LANTERN_MNEMON_SCHEMA ?? "mnemon_lantern",
     ...(protocol
       ? {
           embeddingProvider: new HttpEmbeddingProvider({
@@ -94,13 +98,16 @@ export class MnemonDerivedMemoryBackend implements DerivedMemoryBackend {
   readonly name = "mnemon";
   private readonly pool: Pool;
   private readonly schema: string;
-  private readonly clients = new Map<string, Promise<Mnemon>>();
+  private readonly clients = new Map<string, Promise<MnemonClient>>();
   private initializationTail: Promise<void> = Promise.resolve();
   private degradedReason: string | undefined;
 
   constructor(private readonly options: MnemonDerivedMemoryBackendOptions) {
+    if (options.allowRlsBypass && process.env.NODE_ENV !== "test") {
+      throw new Error("Mnemon RLS bypass is permitted only in tests");
+    }
     this.pool = options.pool;
-    this.schema = options.schema ?? "mnemon";
+    this.schema = options.schema ?? "mnemon_lantern";
   }
 
   async index(record: MemoryRecord): Promise<string> {
@@ -280,26 +287,30 @@ export class MnemonDerivedMemoryBackend implements DerivedMemoryBackend {
     scope: { companyId: string; applicationId: string | null },
     useEmbedding: boolean,
   ): Promise<Mnemon> {
-    const namespace = mnemonNamespace(scope);
-    const cacheKey = `${namespace}:${useEmbedding ? "primary" : "keyword"}`;
-    const existing = this.clients.get(cacheKey);
-    if (existing) return existing;
-    const client = createMnemon({
-      namespace,
-      pool: this.pool,
-      schema: this.schema,
-      ...(useEmbedding && this.options.embeddingProvider
-        ? { embeddingProvider: this.options.embeddingProvider }
-        : {}),
-      defaults: { source: "lantern-memory" },
+    const tenantId = mnemonTenantId(scope);
+    const cacheKey = useEmbedding ? "primary" : "keyword";
+    let initialized = this.clients.get(cacheKey);
+    if (!initialized) {
+      const client = createMnemon({
+        pool: this.pool,
+        schema: this.schema,
+        ...(this.options.allowRlsBypass ? { allowRlsBypass: true } : {}),
+        ...(useEmbedding && this.options.embeddingProvider
+          ? { embeddingProvider: this.options.embeddingProvider }
+          : {}),
+        defaults: { source: "lantern-memory" },
+      });
+      initialized = this.queueInitialization(client);
+      this.clients.set(cacheKey, initialized);
+      initialized.catch(() => this.clients.delete(cacheKey));
+    }
+    return (await initialized).scope({
+      tenantId,
+      namespace: MNEMON_NAMESPACE,
     });
-    const initialized = this.queueInitialization(client);
-    this.clients.set(cacheKey, initialized);
-    initialized.catch(() => this.clients.delete(cacheKey));
-    return initialized;
   }
 
-  private queueInitialization(client: Mnemon): Promise<Mnemon> {
+  private queueInitialization(client: MnemonClient): Promise<MnemonClient> {
     const initialized = this.initializationTail.then(async () => {
       await client.initialize();
       return client;
@@ -332,7 +343,7 @@ export class MnemonDerivedMemoryBackend implements DerivedMemoryBackend {
         {
           err: normalizeError(error),
           eventType: "memory.mnemon_embedding_degraded",
-          namespace: mnemonNamespace(scope),
+          tenantId: mnemonTenantId(scope),
         },
         "Mnemon fell back to keyword retrieval",
       );

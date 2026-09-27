@@ -24,7 +24,6 @@
     "eve:marketing:start": "./scripts/eve-marketing-team.sh start",
     "smoke:google-play-export": "node scripts/google-play-export-smoke.mjs",
     "record:unifapi": "node scripts/record-unifapi-fixtures.mjs",
-    "record:embeddings": "node scripts/record-external-fixture.mjs embeddings",
     "record:ga4": "node scripts/record-external-fixture.mjs ga4",
     "record:google-play": "node scripts/record-external-fixture.mjs google-play",
     "record:google-play-export": "node scripts/record-external-fixture.mjs google-play-export",

@@ -1,24 +1,44 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createLogger } from "@lantern/observability";
-import { mnemonBackendOptionsFromEnv, mnemonNamespace } from "../src/index.js";
+import {
+  MnemonDerivedMemoryBackend,
+  mnemonBackendOptionsFromEnv,
+  mnemonTenantId,
+} from "../src/index.js";
 
 const companyId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const applicationId = "11111111-1111-4111-8111-111111111111";
 
 describe("Mnemon backend configuration", () => {
-  it("derives opaque namespaces only from canonical UUID scope", () => {
-    expect(mnemonNamespace({ companyId, applicationId })).toBe(
+  it("derives tenant IDs only from canonical UUID scope", () => {
+    expect(mnemonTenantId({ companyId, applicationId })).toBe(
       `company:${companyId}:application:${applicationId}`,
     );
-    expect(mnemonNamespace({ companyId, applicationId: null })).toBe(
+    expect(mnemonTenantId({ companyId, applicationId: null })).toBe(
       `company:${companyId}`,
     );
+    expect(() => mnemonTenantId({ companyId, applicationId: "Spore" })).toThrow(
+      /canonical lowercase UUID/,
+    );
     expect(() =>
-      mnemonNamespace({ companyId, applicationId: "Spore" }),
+      mnemonTenantId({ companyId: companyId.toUpperCase(), applicationId }),
     ).toThrow(/canonical lowercase UUID/);
-    expect(() =>
-      mnemonNamespace({ companyId: companyId.toUpperCase(), applicationId }),
-    ).toThrow(/canonical lowercase UUID/);
+  });
+
+  it("rejects the test-only RLS bypass outside tests", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      expect(
+        () =>
+          new MnemonDerivedMemoryBackend({
+            pool: {} as never,
+            logger: createLogger({ service: "test", level: "silent" }),
+            allowRlsBypass: true,
+          }),
+      ).toThrow(/RLS bypass is permitted only in tests/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("defaults to keyword retrieval and validates environment options", () => {
@@ -26,7 +46,7 @@ describe("Mnemon backend configuration", () => {
     const pool = {} as never;
     expect(mnemonBackendOptionsFromEnv({}, logger, pool)).toMatchObject({
       pool,
-      schema: "mnemon",
+      schema: "mnemon_lantern",
       embeddingFailureMode: "keyword",
     });
     expect(() =>

@@ -3,7 +3,6 @@ import { spawnSync } from "node:child_process";
 import { loadEnvFile } from "node:process";
 
 const recordings = {
-  embeddings: "packages/mnemon/test/http-embedding-provider.vcr.test.ts",
   ga4: "packages/adapters/test/ga4.vcr.test.ts",
   "google-play": "packages/adapters/test/google-play.vcr.test.ts",
   "google-play-export": "packages/adapters/test/google-play-export.vcr.test.ts",

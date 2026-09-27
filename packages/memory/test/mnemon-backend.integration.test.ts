@@ -2,7 +2,10 @@ import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import type { MemoryRecord } from "@lantern/company-model";
-import { MnemonEmbeddingError, type EmbeddingProvider } from "@lantern/mnemon";
+import {
+  MnemonEmbeddingError,
+  type EmbeddingProvider,
+} from "@romanbsd/mnemon-core";
 import { createLogger } from "@lantern/observability";
 import { Pool } from "pg";
 import postgres from "postgres";
@@ -12,7 +15,7 @@ import {
   MnemonDerivedMemoryBackend,
   PostgresCompanyMemory,
   PostgresMemoryOutboxStore,
-  mnemonNamespace,
+  mnemonTenantId,
 } from "../src/index.js";
 
 const testDatabaseUrl = databaseUrlForTests();
@@ -75,6 +78,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     backend = new MnemonDerivedMemoryBackend({
       pool,
       schema: mnemonSchema,
+      allowRlsBypass: true,
       logger: createLogger({ service: "test", level: "silent" }),
     });
     cleanupTasks.push(() => backend.close());
@@ -102,7 +106,8 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     await expect(activeRows(original.id)).resolves.toMatchObject([
       {
         id: original.id,
-        namespace: mnemonNamespace({ companyId, applicationId }),
+        tenant_id: mnemonTenantId({ companyId, applicationId }),
+        namespace: "lantern-memory",
         metadata: {
           memoryId: original.id,
           memoryClass: "semantic",
@@ -146,8 +151,8 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     const projected = await sql.unsafe<Array<{ id: string; active: boolean }>>(
       `SELECT id::text, deleted_at IS NULL AS active
          FROM ${quoteIdent(mnemonSchema)}.insights
-        WHERE namespace = $1 ORDER BY id`,
-      [mnemonNamespace({ companyId, applicationId })],
+        WHERE tenant_id = $1 AND namespace = 'lantern-memory' ORDER BY id`,
+      [mnemonTenantId({ companyId, applicationId })],
     );
     expect(projected).toHaveLength(3);
     expect(projected.filter((row) => row.active).map((row) => row.id)).toEqual([
@@ -163,6 +168,33 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     ).resolves.toEqual([expect.objectContaining({ id: current.id })]);
   });
 
+  it("isolates applications as separate tenants under one namespace", async () => {
+    const otherApplicationId = randomUUID();
+    const other = memoryRecord({
+      id: randomUUID(),
+      applicationId: otherApplicationId,
+      scopeId: otherApplicationId,
+      content: "A separate application has distinct onboarding evidence",
+    });
+    await backend.index(other);
+
+    const [originalScope, otherScope] = await Promise.all([
+      backend.inspect({ companyId, applicationId }),
+      backend.inspect({ companyId, applicationId: otherApplicationId }),
+    ]);
+    expect(originalScope.ids).not.toContain(other.id);
+    expect(otherScope.ids).toEqual([other.id]);
+    await expect(activeRows(other.id)).resolves.toMatchObject([
+      {
+        tenant_id: mnemonTenantId({
+          companyId,
+          applicationId: otherApplicationId,
+        }),
+        namespace: "lantern-memory",
+      },
+    ]);
+  });
+
   it("falls back to keyword indexing when an embedding provider is unavailable", async () => {
     const degradedSchema = `${mnemonSchema}_degraded`;
     const embeddingProvider: EmbeddingProvider = {
@@ -175,6 +207,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     const degraded = new MnemonDerivedMemoryBackend({
       pool,
       schema: degradedSchema,
+      allowRlsBypass: true,
       embeddingProvider,
       embeddingFailureMode: "keyword",
       logger: createLogger({ service: "test", level: "silent" }),
@@ -213,6 +246,7 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
     backend = new MnemonDerivedMemoryBackend({
       pool,
       schema: mnemonSchema,
+      allowRlsBypass: true,
       logger: createLogger({ service: "test", level: "silent" }),
     });
     projector = new MemoryOutboxProjector(
@@ -241,10 +275,11 @@ describe.skipIf(!testDatabaseUrl)("Mnemon derived memory projection", () => {
       Array<{
         id: string;
         namespace: string;
+        tenant_id: string;
         metadata: Record<string, unknown>;
       }>
     >(
-      `SELECT id::text, namespace, metadata
+      `SELECT id::text, tenant_id, namespace, metadata
          FROM ${quoteIdent(mnemonSchema)}.insights
         WHERE id = $1::uuid AND deleted_at IS NULL`,
       [id],
