@@ -19,26 +19,27 @@ workflow has completed. A direct `/admin` request returned HTTP 200, but the
 CMS log reported `relation "users" does not exist` while rendering the page;
 the Payload database had no application tables. First-operator creation is
 therefore unverified and currently blocked. The CMS root health check does not
-exercise its database-backed admin route. Investigate and run the correct
-Payload schema bootstrap, then verify the first-user page and a signed-in
-dashboard against the same database. Do not treat a 200 response alone as
-success. The local Compose environment is still
-`NODE_ENV=development` with `PAYLOAD_DB_PUSH=true`; its `OPENAI_API_KEY` is not
-configured, so model-backed Eve work cannot run from this stack yet. Model
-price variables have been changed from the example placeholders, but their
-accuracy still needs a human review against the chosen provider agreement.
+exercise its database-backed admin route. The next independent
+[Payload schema/readiness slice](parallel-slice-l00-s01-payload-schema-readiness.md)
+will supply a reviewed migration and a health check that catches this state.
+Verify the first-user page and a signed-in dashboard against the same database;
+do not treat a 200 response alone as success. At the September 27 check,
+`.env.compose` selected development mode and `PAYLOAD_DB_PUSH=true`, but the
+CMS image itself set `NODE_ENV=production`. The local model key was unset at
+that check. Recheck current secrets and reviewed model prices before
+model-backed Eve work.
 
-The in-progress Mnemon extraction changes database initialization and requires
-pgvector. Before updating a live database, finish quality and real-PostgreSQL
-migration, role, tenant-isolation, and rollback tests for that extraction. The
-current Compose database image includes pgvector; a native VPS database must
-provide the extension separately. The [milestone plan](autonomous-mobile-app-company-milestone-plan.md)
-tracks the work and the [VPS guide](VPS_DEPLOYMENT.md) covers deployment.
+The Mnemon core extraction merged in `7f169c4`. It changes database
+initialization and requires pgvector. Before updating a live database, verify
+the current checkout with real-PostgreSQL migration, role, tenant-isolation,
+and rollback tests. The Compose database image includes pgvector; a native VPS
+database must provide the extension separately. The
+[milestone plan](autonomous-mobile-app-company-milestone-plan.md) tracks the
+work and the [VPS guide](VPS_DEPLOYMENT.md) covers deployment.
 
-Use the repository's pinned pnpm 12.6.0 for release preparation.
-Direct TypeScript, lint, and Knip checks must not be presented
-as a passing `./scripts/quality.sh` until the pinned manager and full wrapper
-run complete.
+Use the repository's pinned pnpm 12.6.0 for release preparation. That version
+is available on the current host; rerun the full quality and production build
+on the latest merged checkout before deployment.
 
 The first private pilot can begin once Payload login is working, the model
 credential and pricing are reviewed, the current source is built, and one

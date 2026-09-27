@@ -1,6 +1,6 @@
 # Autonomous mobile-app company milestone plan
 
-Status: approved direction; implementation roadmap reconciled 2026-09-27
+Status: approved direction; implementation roadmap reconciled after `ee1bad2`
 
 Delivery: M01 through M07-S03 and the prerequisite M04-S05 are complete at the
 levels stated below. M08-S01a's provider-neutral read-side workspace is locally
@@ -18,27 +18,37 @@ Spore and Mycologist are the first production applications, but neither is
 special-cased in the target design.
 
 This roadmap supersedes the Hindsight runtime-memory choice in older plans.
-The current working tree is migrating to the extracted TypeScript
+Commit `7f169c4` adopted the extracted TypeScript
 [Mnemon core package](https://github.com/romanbsd/mnemon-eve/tree/main/packages/core)
-as its derived retrieval engine. The extraction replaces `packages/mnemon`,
+as its derived retrieval engine. The extraction replaced `packages/mnemon`,
 retains Lantern's PostgreSQL pool, and adds a tenant-scoped `mnemon_lantern`
-schema requiring pgvector. It remains an in-progress checkout change until
-the full quality gate and PostgreSQL migration/role tests pass. Earlier
-milestones below describe the original in-repo implementation and are retained
-as project history.
+schema requiring pgvector. This is merged code; its real-service and VPS
+behavior must still be verified before claiming production proof. Earlier
+milestones below describe the original in-repo implementation and remain as
+project history.
 Hindsight may still be used by development tools, but it is not a
 Lantern service, dependency, or source of product truth.
 
 The [operational pilot launch plan](operational-pilot-launch-plan.md) is the
 near-term use path. Its September 27 check found a running local stack whose
 Payload admin route fails on a missing `users` table even though the CMS health
-check passes. Restore Payload schema bootstrap and prove first-operator login
-before calling the stack usable. A supervised Mycologist market scan and
+check passes. [L00-S01](parallel-slice-l00-s01-payload-schema-readiness.md)
+owns the reviewed migration and database-backed readiness fix. Prove
+first-operator login before calling the stack usable. A supervised Mycologist
+market scan and
 evidence-backed opportunity can then begin before all provider integrations
 or future company agents are deployed. Public VPS operation still requires
 reviewed Payload migrations, secrets, backups, authenticated access, and a real
 restart/restore drill. G2's approved publish-and-compensate drill remains the
 live evidence gate before store mutation work.
+
+Recent merges sharpen two other boundaries. Commit `341298e` completed the
+application-profile contract and deterministic readiness checks within
+M03-S01; it did not prove a live third-app activation. Commit `ee1bad2`
+implemented approval-gated GrowthBook experiment mutations for M14-S03a;
+recorded provider replay and a disposable-project canary remain pending. The
+dependency updates in `77b18d8` and `725306a` do not change these capability
+claim levels.
 
 **Paperclip is the intended company control-plane product.** The
 `vendor/opensoul` pin is a dated Paperclip marketing-distribution snapshot and
@@ -2179,21 +2189,25 @@ production proven.
 
 ## Immediate order
 
-1. Complete **G2-S00** production-proofing: credentialed Eve turn, VPS/mid-turn
+1. Complete **[L00-S01 Payload schema bootstrap and readiness](parallel-slice-l00-s01-payload-schema-readiness.md)**
+   so a fresh production-shaped stack can create the first operator and its
+   database-backed health check detects a missing schema. Then complete the
+   supervised Mycologist first-use drill.
+2. Complete **G2-S00** production-proofing: credentialed Eve turn, VPS/mid-turn
    restart, live Payload publish/unpublish, and at least one live GA4 or GSC
    collector write. Do not close G2 while these remain fixture-only.
-2. Run `pnpm smoke:artifact-s3` for **M04-S05** against the selected Garage or
+3. Run `pnpm smoke:artifact-s3` for **M04-S05** against the selected Garage or
    hosted S3-compatible bucket; implementation, the smoke utility, and local
    PostgreSQL integration are complete, but credentialed evidence is pending.
-3. After G2, complete **M08-S01** official ASC + Play MCP snapshot ingestion and
+4. After G2, complete **M08-S01** official ASC + Play MCP snapshot ingestion and
    AppTweak `source_claim` intelligence, then begin M08-S02 approval-gated
    metadata writes. The provider-neutral M08-S01a workspace is already locally
    implemented; it does not unlock external writes.
-4. Run the M05-S02 Google Play/feed/Chatwoot/UnifAPI smoke against credentialed
+5. Run the M05-S02 Google Play/feed/Chatwoot/UnifAPI smoke against credentialed
    providers. The UnifAPI SERP adapter, per-application billed-tool path, and
    immutable evidence projection are implemented; live proof and broader
    public-data operations remain.
-5. Next major capability after G3 prerequisites: **M09** Dittofeed (or existing
+6. Next major capability after G3 prerequisites: **M09** Dittofeed (or existing
    ESP), then **M10** GrowthBook + PostHog adapters (no in-house stats engine),
    then **M11** official canary + Postiz, then **M12** adport + official Ads
    MCPs.
