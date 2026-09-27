@@ -13,6 +13,7 @@ import { normalizeError } from "@lantern/observability";
 import { parse } from "csv-parse/sync";
 import { importPKCS8, SignJWT } from "jose";
 import { z } from "zod";
+import { parseRetryAt } from "./http-retry-after.js";
 import {
   StoreReportCollectorError,
   type StoreReport,
@@ -718,13 +719,6 @@ function statusError(response: Response): AppleStoreCollectorError {
     retryAt,
     status,
   );
-}
-
-function parseRetryAt(value: string | null): Date | null {
-  if (!value) return null;
-  if (/^\d+$/.test(value)) return new Date(Date.now() + Number(value) * 1_000);
-  const timestamp = Date.parse(value);
-  return Number.isNaN(timestamp) ? null : new Date(timestamp);
 }
 
 function cardinality(subject: string): AppleStoreCollectorError {

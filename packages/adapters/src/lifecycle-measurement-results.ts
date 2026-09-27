@@ -4,6 +4,7 @@ import {
 } from "@lantern/contracts";
 import type { LanternLogger } from "@lantern/observability";
 import { z } from "zod";
+import { credentialBaseUrlSchema } from "./credential-base-url.js";
 
 /**
  * Pinned reader for one measurement period of a provider-side experiment.
@@ -36,16 +37,7 @@ export const LIFECYCLE_MEASUREMENT_RESULTS_MAX_BODY_BYTES = 12 * 1_024;
 
 export const lifecycleMeasurementResultsCredentialSchema = z
   .object({
-    baseUrl: z.url().refine((value) => {
-      const url = new URL(value);
-      return (
-        url.protocol === "https:" &&
-        url.username === "" &&
-        url.password === "" &&
-        url.search === "" &&
-        url.hash === ""
-      );
-    }, "baseUrl must be a credential-free HTTPS URL without query or fragment"),
+    baseUrl: credentialBaseUrlSchema,
     apiKey: z.string().trim().min(8).max(500),
   })
   .strict();

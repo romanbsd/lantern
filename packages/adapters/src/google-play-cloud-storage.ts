@@ -10,6 +10,7 @@ import { normalizeError } from "@lantern/observability";
 import { parse } from "csv-parse/sync";
 import { unzipSync } from "fflate";
 import { z } from "zod";
+import { parseRetryAt } from "./http-retry-after.js";
 import { createGoogleServiceAccountTokenProvider } from "./google-auth.js";
 import {
   StoreReportCollectorError,
@@ -918,14 +919,6 @@ function statusError(
     retryAt,
     status,
   );
-}
-
-function parseRetryAt(value: string | null): Date | null {
-  if (!value) return null;
-  if (/^[0-9]+$/.test(value))
-    return new Date(Date.now() + Number(value) * 1_000);
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
 function latestIso(left: string | null, right: string): string {
