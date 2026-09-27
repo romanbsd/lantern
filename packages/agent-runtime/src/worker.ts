@@ -94,6 +94,7 @@ import { registerLifecycleMeasurementCollectionCapability } from "./lifecycle-me
 import { registerGooglePlayReleaseLifecycleCapability } from "./google-play-release-lifecycle.js";
 import { registerSocialPublisherActionAdapter } from "./social-publisher-actions.js";
 import { registerChatwootSupportActionAdapter } from "./chatwoot-support-actions.js";
+import { registerGrowthBookExperimentActionAdapter } from "./growthbook-experiment-actions.js";
 import { registerMarketClaimCapability } from "./market-claim.js";
 import { registerLearningPromotionReevaluationCapability } from "./learning-promotion-reevaluation.js";
 import { AgentWorkerRuntime } from "./worker-runtime.js";
@@ -332,6 +333,16 @@ async function main(): Promise<void> {
       allowedHosts: config.chatwootAllowedHosts,
     },
     logger.child({ component: "chatwoot-human-assist" }),
+  );
+  registerGrowthBookExperimentActionAdapter(
+    actionRegistry,
+    database,
+    environment,
+    {
+      allowedHosts: config.growthBookWriteAllowedHosts,
+      timeoutMs: config.growthBookWriteTimeoutMs,
+    },
+    logger.child({ component: "growthbook-experiment-actions" }),
   );
   const actionRuntime = new ExternalActionRuntime(
     new PostgresExternalActionStore(database.sql),

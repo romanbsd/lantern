@@ -1436,9 +1436,10 @@ The native GrowthBook reader is a provider adapter behind the existing
 admission. It reads the official experiment-results endpoint, pins assignment
 configuration and the measurement window, and maps provider statistics into
 the shared result contract. See
-[M10-S01c](growthbook-measurement-adapter.md). GrowthBook flag writes and
-PostHog observation collection remain separate capabilities because they have
-different authority and provenance.
+[M10-S01c](growthbook-measurement-adapter.md). Approval-gated feature and
+experiment writes are a separate capability with a separate secret. See
+[M14-S03a](growthbook-experiment-operations.md). GrowthBook remains the
+runtime flag evaluator; Lantern does not evaluate flags for mobile users.
 
 ```mermaid
 sequenceDiagram

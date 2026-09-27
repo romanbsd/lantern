@@ -15,6 +15,7 @@ export * from "./eve.js";
 export * from "./eve-fleet.js";
 export * from "./experiments.js";
 export * from "./experiment-decisions.js";
+export * from "./growthbook-experiment-actions.js";
 export * from "./ga4.js";
 export * from "./identifiers.js";
 export * from "./integrations.js";

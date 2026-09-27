@@ -1807,6 +1807,13 @@ or person-level events never reach prompts/memory.
 
 ### M14-S03 — Feature flags and product experiments
 
+Parallel handoff: [M14-S03a GrowthBook experiment actions](parallel-slice-m14-s03a-growthbook-experiment-actions.md).
+
+Status: **approval-gated create, allocation, targeting, stop, and feature
+rollback are implemented and covered by local policy, adapter, and proposal
+tests. Recorded GrowthBook replay and a disposable-project canary were not
+run. This is not production-proven rollout safety.**
+
 Build: flag/variant/allocation/targeting/rollback contracts; GrowthBook as the
 preferred flag/experiment adapter (PostHog or existing provider only when
 already the app's runtime); exact create/change/stop actions; M10 outcome
