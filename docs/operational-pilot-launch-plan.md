@@ -9,6 +9,46 @@ Lantern is ready for a supervised operational pilot. It is not yet production
 proven as a fully autonomous company. Keep a human in the approval and
 publication loop throughout this plan.
 
+## Current readiness checkpoint (2026-09-27)
+
+The local Compose configuration validates, and the seven long-running
+services report healthy: two databases, server, worker, CMS, gateway, and
+RunWisp. This is a process-health result; it does not prove that the current
+uncommitted source changes are built into those containers or that a provider
+workflow has completed. A direct `/admin` request returned HTTP 200, but the
+CMS log reported `relation "users" does not exist` while rendering the page;
+the Payload database had no application tables. First-operator creation is
+therefore unverified and currently blocked. The CMS root health check does not
+exercise its database-backed admin route. Investigate and run the correct
+Payload schema bootstrap, then verify the first-user page and a signed-in
+dashboard against the same database. Do not treat a 200 response alone as
+success. The local Compose environment is still
+`NODE_ENV=development` with `PAYLOAD_DB_PUSH=true`; its `OPENAI_API_KEY` is not
+configured, so model-backed Eve work cannot run from this stack yet. Model
+price variables have been changed from the example placeholders, but their
+accuracy still needs a human review against the chosen provider agreement.
+
+The in-progress Mnemon extraction changes database initialization and requires
+pgvector. Before updating a live database, finish quality and real-PostgreSQL
+migration, role, tenant-isolation, and rollback tests for that extraction. The
+current Compose database image includes pgvector; a native VPS database must
+provide the extension separately. The [milestone plan](autonomous-mobile-app-company-milestone-plan.md)
+tracks the work and the [VPS guide](VPS_DEPLOYMENT.md) covers deployment.
+
+Use the repository's pinned pnpm 11.25.0 for release preparation. The current
+host command resolves to pnpm 12.6.0, while `package.json` requests 11.25.0;
+`pnpm` commands in this checkout did not complete during the September 27
+quality check. Direct TypeScript, lint, and Knip checks must not be presented
+as a passing `./scripts/quality.sh` until the pinned manager and full wrapper
+run complete.
+
+The first private pilot can begin once Payload login is working, the model
+credential and pricing are reviewed, the current source is built, and one
+market collection is verified.
+Public VPS operation adds reviewed Payload migrations, HTTPS, restricted
+credentials, backup/restore, alerts, and a deployment drill. Autonomous store
+or other high-impact external actions have separate evidence gates.
+
 ## Know what this pilot proves
 
 The pilot exercises this chain:
@@ -145,6 +185,11 @@ running.
 Open <http://localhost:8080/>. An unauthenticated request is redirected to the
 Payload login at `/admin`. On an empty Payload database, create the first
 operator account and store its password outside the repository.
+
+First verify that `/admin` renders without a server-side database error and
+that the Payload schema contains its user table. The September 27 local check
+failed this step despite healthy containers. Fix schema bootstrap before
+creating an operator or proceeding to a model-backed run.
 
 Confirm that the dashboard renders applications, agents, runs, approvals,
 evidence, opportunities, experiments, and learning views before configuring an
@@ -293,6 +338,12 @@ designed -> implemented -> tested -> real-service tested
 
 A passing fixture, recorded HTTP session, unit test, or provider health check
 does not by itself prove the scheduled end-to-end path.
+
+Jev is a later, optional semantic-judgment enhancement, starting with
+read-only citation review. Its [opportunity and fallback plan](typesafe-judgment-opportunities.md)
+keeps deterministic checks, bounded LLM or heuristic fallback, and human
+review available when the service fails or produces a suspect answer. Jev is
+not needed to start the supervised pilot.
 
 ## Promote the pilot to a Linux VPS
 

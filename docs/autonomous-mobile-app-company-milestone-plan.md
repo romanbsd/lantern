@@ -1,6 +1,6 @@
 # Autonomous mobile-app company milestone plan
 
-Status: approved direction; implementation roadmap reconciled 2026-09-24
+Status: approved direction; implementation roadmap reconciled 2026-09-27
 
 Delivery: M01 through M07-S03 and the prerequisite M04-S05 are complete at the
 levels stated below. M08-S01a's provider-neutral read-side workspace is locally
@@ -18,11 +18,27 @@ Spore and Mycologist are the first production applications, but neither is
 special-cased in the target design.
 
 This roadmap supersedes the Hindsight runtime-memory choice in older plans.
-Lantern will use its in-house TypeScript
-[Mnemon package](../packages/mnemon/ORIGIN.md) as its derived retrieval engine.
-The source was initially copied from Mnemon and is now owned and evolved here.
+The current working tree is migrating to the extracted TypeScript
+[Mnemon core package](https://github.com/romanbsd/mnemon-eve/tree/main/packages/core)
+as its derived retrieval engine. The extraction replaces `packages/mnemon`,
+retains Lantern's PostgreSQL pool, and adds a tenant-scoped `mnemon_lantern`
+schema requiring pgvector. It remains an in-progress checkout change until
+the full quality gate and PostgreSQL migration/role tests pass. Earlier
+milestones below describe the original in-repo implementation and are retained
+as project history.
 Hindsight may still be used by development tools, but it is not a
 Lantern service, dependency, or source of product truth.
+
+The [operational pilot launch plan](operational-pilot-launch-plan.md) is the
+near-term use path. Its September 27 check found a running local stack whose
+Payload admin route fails on a missing `users` table even though the CMS health
+check passes. Restore Payload schema bootstrap and prove first-operator login
+before calling the stack usable. A supervised Mycologist market scan and
+evidence-backed opportunity can then begin before all provider integrations
+or future company agents are deployed. Public VPS operation still requires
+reviewed Payload migrations, secrets, backups, authenticated access, and a real
+restart/restore drill. G2's approved publish-and-compensate drill remains the
+live evidence gate before store mutation work.
 
 **Paperclip is the intended company control-plane product.** The
 `vendor/opensoul` pin is a dated Paperclip marketing-distribution snapshot and
@@ -2000,6 +2016,56 @@ company-memory promotion.
 
 Exit: no agent edits its live instructions or privileges; improvement follows
 propose → evaluate → approve → canary → promote/rollback with provenance.
+
+## J01 — Optional Jev semantic judgments
+
+Goal: use TypeSafe's Jev model for narrow semantic judgments where literal
+rules are weak, while Lantern keeps domain state, policy, accounting, and
+external mutations deterministic. This is an enhancement to the existing
+marketing and product loops, not a prerequisite for the first supervised pilot
+or VPS launch. The ranked seams and evidence are in
+[TypeSafe judgment opportunities](typesafe-judgment-opportunities.md).
+
+### J01-S01 — Citation judgment in shadow mode
+
+Hydrate authorized evidence for a reviewed content claim. Ask Jev whether the
+passage contains a verifiable claim and whether each cited source supports,
+contradicts, or says nothing about it. Persist a versioned judgment with source
+IDs, state digest, model, probability distribution, latency, cost, and routing
+decision. Compare against labeled human reviews without changing the current
+verdict. Include source claims, inference, negation, missing evidence, and
+Spore-sensitive health claims in the evaluation set.
+
+Exit: a labeled report gives false-pass and false-rejection rates by
+application and claim type, and the operator can disable Jev immediately.
+
+### J01-S02 — Bounded canary and fallback
+
+Canary citation routing on one low-risk application only after thresholds are
+calibrated. Keep current deterministic checks active. On Jev timeout, service
+error, invalid answer, confidence outside the calibrated range, or a suspected
+conflict with canonical evidence, use the existing bounded LLM critique plus
+human review. If that path also fails, hold the asset for manual review. A
+fallback result cannot approve publication. Add timeout, budget, circuit
+breaker, kill switch, provider outcome, and fallback-reason telemetry; test
+outage, malformed, confidently wrong, and recovered responses.
+
+Exit: Jev failure does not stop low-risk drafting or manual review, and cannot
+remove an existing policy or safety block. Every routing decision remains
+reproducible from persisted inputs and provider outcomes.
+
+### J01-S03 — Other judgment seams
+
+After J01-S02 is measured, evaluate redacted support-signal proposals,
+opportunity impact/effort/fit estimates, and social-listening escalation in
+that order. Manual structured inputs remain available for support and
+opportunities. Keyword safety flags remain active for social listening and Jev
+may only add escalation. Market-claim verification and cross-project pattern
+abstraction follow only after those paths have production callers and labeled
+evaluation sets. Use a bounded LLM fallback where it improves reviewed
+quality; otherwise retain heuristics and human disposition. Never use Jev or
+an LLM as authorization, evidence provenance, budget accounting, or a mutation
+executor.
 
 ## Milestone release gates
 

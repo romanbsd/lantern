@@ -1,6 +1,7 @@
 # Native Ubuntu 24.04 deployment
 
-Lantern runs as three unprivileged loopback services (server, worker, and CMS)
+Lantern runs as four unprivileged loopback services (server, worker, CMS, and
+one RunWisp supervisor)
 behind an existing Nginx installation. PostgreSQL and object storage are
 external state. Docker is not required; the same environment variables, health
 checks, artifacts, and external-state boundaries are suitable for containers.
@@ -38,6 +39,10 @@ Public application routing comes from each active application's stored primary a
 ## Host prerequisites
 
 - Ubuntu 24.04, Node.js 26, pnpm 11.25.0, Python 3.12, PostgreSQL client tools, `age`, AWS CLI, and Nginx.
+- PostgreSQL with pgvector installed and available to the migrator. The
+  extracted Mnemon core initializes the `mnemon_lantern` schema (or the
+  configured `LANTERN_MNEMON_SCHEMA`) during Lantern migration; runtime API
+  and worker roles need grants on that schema.
 - A `lantern` system user with no login shell.
 - `/opt/lantern/releases`, `/opt/lantern/current`, `/etc/lantern`, `/var/lib/lantern`, and `/var/lib/lantern/backups`, owned as narrowly as their purpose permits.
 - Separate `lantern_migrator`, `lantern_api`, `lantern_worker`,
@@ -65,7 +70,9 @@ Public application routing comes from each active application's stored primary a
 > restore from a backup taken before that release). This does not affect a
 > fresh install.
 
-5. Atomically update `/opt/lantern/current`, restart `lantern-cms`, `lantern-worker`, and `lantern-server`, then verify server port 3210, worker port 3212, and one authenticated read.
+5. Atomically update `/opt/lantern/current`, restart `lantern-runwisp`,
+   `lantern-cms`, `lantern-worker`, and `lantern-server`, then verify server port
+   3210, worker port 3212, fleet health, and one authenticated read.
 6. Roll back by restoring the prior release link. Restore a database only when the migration release notes explicitly require it.
 
 ## Common commands
@@ -83,6 +90,13 @@ Payload uses its built-in authentication for the operator dashboard. Visit
 admin. Public signup is not enabled. Nginx exposes `/admin`, `/_next`, and the
 renamed `/payload-api` routes required by the dashboard; Lantern's own API keeps
 the `/api` prefix.
+
+The CMS root health check can pass before the Payload application tables are
+usable. After applying reviewed Payload migrations, render `/admin`, check CMS
+logs for database errors, create the first user, sign in, and load one
+database-backed dashboard view. The September 27 local Compose check returned
+HTTP 200 on `/admin` while the render logged a missing `users` table; a status
+code alone is insufficient for this acceptance step.
 
 Create a separate Payload service identity with an API key and place only that
 key in the Lantern worker's `PAYLOAD_API_KEY`. The worker uses it for approved
