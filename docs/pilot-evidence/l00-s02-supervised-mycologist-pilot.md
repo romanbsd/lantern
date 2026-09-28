@@ -1,0 +1,156 @@
+# L00-S02 supervised Mycologist pilot evidence
+
+Checkout `0ef7e767b9d1b142cfbe4e499fc95257242d4f60` on
+`feat/l00-s02-supervised-mycologist-pilot`. Compose project
+`lantern-l00-s02-pilot`, public origin `http://127.0.0.1:18082`. Databases are
+the project volumes for `lantern` (pgvector/pgvector:0.8.6-pg18-trixie, role
+`lantern_migrator`) and `lantern_payload` (postgres:18-alpine, role
+`lantern_payload`). This drill does not pass the slice. It does not record a
+measured outcome and does not close G2-S00.
+
+The clean-checkout gate on this commit, before the runtime fixes below, was
+`pnpm install --frozen-lockfile` exit 0, production build exit 0, and
+`./scripts/quality.sh` exit 0. A rerun on the uncommitted fixes failed at
+Prettier for this report and the launch-plan checkpoint. Those files were
+formatted, and `./scripts/quality.sh` then exited 0 (3180 passed, 69 skipped,
+statement coverage 86.84%). A later host production build of the uncommitted
+fixes exited 0. `ocr review` of that working tree completed for all 10
+selected source files (7 findings). Two medium findings were checked and left
+unchanged: creating an opportunity already refuses an observation that this
+application does not own, and refreshing Learning would not put that
+opportunity on the ranking list. The ranking list is the planning snapshot.
+
+## Images
+
+| Service | Image ID       |
+| ------- | -------------- |
+| cms     | `f793638e778d` |
+| server  | `88ab4ecfe363` |
+| worker  | `82a68acfa89c` |
+| runwisp | `76c63acb9358` |
+| gateway | `5ef9e5c486a6` |
+
+## Passed
+
+- Payload migration `20260927_210523_initial_schema` applied. CMS
+  `/internal/readyz` was healthy. The signed-in operator loaded Mycologist.
+- Mycologist (`22222222-2222-4222-8222-222222222222`) is `active` with a web
+  host, prelaunch stage, and the running marketing role-pack revision, which
+  activation required. Ceiling `5000000` micros ($5) is stored on the
+  application and in `budget_limits`. Model actions, external actions, and
+  publishing are false again after the turn. Spore remains at $100.
+- Public connection `52432305-5e89-4617-88d6-75ddd22807fe` is application
+  scoped, provider `app-market-mcp`, account `apple-public-market`,
+  `secret_ref` null, health `healthy`.
+- Health run `76999194-d223-4083-b6d1-4df583e5c5be` completed
+  (`integration.health.check`).
+- Market run `82fb37db-3b67-49d1-86b7-41902bf4e602` completed
+  (`aso.market.collect.app_market`) after an earlier dead letter. Evidence
+  `0f97f8f2-e964-4318-b381-60fac34f31f3` (`aso:app_market:app_store_market_map`,
+  sensitivity `public`, observed 2026-09-28 12:19:27Z). Observation
+  `3e764a1b-2ebc-4284-9003-5fc8f88afa1e` cites that evidence. The statement is
+  the source claim for a US market map of "mushroom growing", bounded to 200
+  results. No Apple app id was invented, and the run wrote no opportunity.
+- Learning recorded opportunity `5ab5518c-e86c-4546-b68e-0e3cd5ae306f` citing
+  that observation, then hypothesis `3d7a2813-923d-476d-8b2e-4a603f69597b`
+  citing the opportunity. Audience is US App Store searchers for mushroom
+  growing. The proposed change is to lead the listing with the legal culinary
+  cultivation journal. The statement sets the metric direction (Mycologist
+  appears in a later public US map), a 28-day window after the listing change
+  ships, and the assumptions. The failure condition is that the change never
+  ships, or that a later map still omits Mycologist 28 days after it does.
+  Confidence 0.35, risk low. This is a prediction, not an outcome.
+- `eve-fleet health` and `eve-fleet status` exited 0 inside the server
+  container. All eight roles were enabled, running, and healthy on ports
+  20200–20207. After the same-origin GET fix, `/agents` showed the same
+  snapshot (generated 2026-09-28T12:51:01.165Z).
+- Researcher run `d402a87b-f092-49d2-b55d-47e675a5456b`
+  (`marketing.research`) completed. The Eve binding settled 13457 input
+  tokens, 2577 output tokens, and 8520 micros ($0.00852) on the configured
+  default model `gpt-5-mini`. The schedule was disabled again and model
+  actions were turned off while the run was in progress. The result summary
+  says observation `3e764a1b-2ebc-4284-9003-5fc8f88afa1e` was not in the
+  evidence passed into the run, so it did not state a market finding.
+  `evidence_records` for Mycologist is still the one market-map row. No
+  measured outcome was claimed.
+- Spore's Setup page shows `$0 spent of $100 this month`, no connections, and
+  no app-market connection. Counts of connections, evidence, observations,
+  opportunities, hypotheses, and runs for Spore are zero.
+
+## Failed, then fixed on this branch
+
+- Drizzle's postgres.js identity serializers broke `sql.json()` binds and
+  timestamp reads on the shared client. Budget audit, connection mapping, and
+  health-run inserts failed until `packages/db/src/client.ts` restored JSON
+  encoding and timestamp dates. Regression:
+  `packages/db/test/client.test.ts`.
+- The first market run `095f4e5f-2c64-4e81-ad4e-083e4eee5459` went to
+  `dead_letter` because collection required an Apple app id before the public
+  map was stored. Collection now records the map without an app id and skips
+  derived opportunities. Regression:
+  `packages/agent-runtime/test/app-market-collection.test.ts`.
+- The dashboard had no command to record an opportunity or hypothesis.
+  `lifecycle.opportunity.record` and `lifecycle.hypothesis.record` call the
+  existing lifecycle store, and Learning has an Evidence decision form.
+  Regression: `packages/server/test/lifecycle-record-command-service.test.ts`.
+- `/agents` returned HTTP 403 because browsers omit `Origin` on same-origin
+  GET. The agents read now accepts a missing Origin only when
+  `Sec-Fetch-Site` is `same-origin` or `none`. Regression:
+  `apps/cms/test/agents-fleet.test.tsx`.
+- Researcher runs `78fd03ed-9027-409e-bd2e-6ec908623df7` and
+  `9aad086b-0e22-42b5-8a9d-0b3ab216d7b1` dead-lettered before any model call.
+  Eve session routes required Vercel OIDC, and the worker sends no bearer.
+  Loopback workers now set `EVE_DEV=1` in the fleet env so Eve's `localDev()`
+  auth applies. The first binding is still `creating` with no session.
+- Researcher run `747f77e8-5c72-40d3-9e5d-75eab8624ecb` reached Eve and spent
+  no tokens. The model provider rejected the company schema because metric
+  dimension `propertyNames` had no `type`. That keyword is now a string
+  schema. Regression: `packages/company-model/test/company-model.test.ts`.
+
+## Not attempted
+
+- A live billable refusal from an exhausted ceiling or deleted model prices.
+  Settled spend on the completed turn is 8520 micros. Model actions are off,
+  so the scheduler is not leasing further marketing work.
+- A live publication proposal. Listing has no snapshot or proposal to publish.
+  Publishing and external actions are false. The proposal service refuses that
+  state with `IntegrationConnectionStateError`.
+- A live Spore submit that cites the Mycologist observation. The unit test
+  refuses that observation and writes no audit. Spore's stored rows remain
+  empty. The form submit itself was not completed.
+- A signed-in click-through of the Learning form after the review fixes. The
+  operator session had expired, and the login approval did not attach. The
+  rebuilt CMS image contains that form source.
+
+## Defects still open
+
+- The budget-ceiling update returned success and persisted $5, and
+  `audit_events` has no `application.budget_limit.update` row. Later commands
+  have audit rows. The missing budget audit is a real gap, not a redaction.
+- Command errors said `unauthorized` when the browser host was `127.0.0.1`
+  and `PAYLOAD_SERVER_URL` was `localhost`. The pilot env now uses
+  `http://127.0.0.1:18082` for both. The message is still misleading.
+- Setup `<details>` panels overlap and intercept coordinate clicks.
+- Ranking on Learning still says "No ranked opportunities" after the
+  opportunity was stored. The record is in `opportunities` and the success
+  status. The ranking list is a separate planning snapshot.
+- The running server image predates the later jsonb and timestamptz serializer
+  narrowing. The rebuilt worker image includes it. Pilot writes that completed
+  before that rebuild used the earlier server image.
+
+## Audits
+
+All twelve `audit_events` rows are scoped to Mycologist and actor
+`payload-user:1` except the integration-monitor and growth-analyst run
+events. Types: `integration.connection.created`, `integration.health.queued`,
+`run.started`, `run.completed`, `aso.app_market.collection.queued`,
+`run.failed` (the dead letter), a second queue and completed run, then
+`opportunity.recorded` and `hypothesis.recorded`. A metadata text scan matched
+one row on the word secret; container logs had no `sk-` or `Bearer` lines.
+Values were not copied into this report.
+
+## Still required for G2-S00
+
+Mid-turn and clean-VPS RunWisp recovery, an approved Payload publish and
+compensating unpublish with a public URL, and a live GA4 or Search Console
+ledger write.

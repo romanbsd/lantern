@@ -402,6 +402,57 @@ d2("createLanternAgentsEndpoints", () => {
     e2(endpoints.every((e) => e.method === "get")).toBe(true);
   });
 
+  i2("accepts a same-origin GET that omits Origin", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({ agents: [] }),
+    );
+    const endpoints = createLanternAgentsEndpoints({
+      lanternUrl: "http://127.0.0.1:3210",
+      secret,
+      serviceId,
+      payloadOrigin,
+      fetchImpl,
+    });
+    const listEndpoint = endpoints.find((e) => e.path === "/lantern/agents")!;
+    const request = new Request(`${payloadOrigin}/payload-api/lantern/agents`, {
+      method: "GET",
+      headers: { "sec-fetch-site": "same-origin" },
+    });
+    const response = await (listEndpoint.handler as PayloadHandler)(
+      Object.assign(request, {
+        routeParams: {},
+        user: { id: 7, email: "operator@example.com" },
+        payload: { logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } },
+      }) as unknown as Parameters<PayloadHandler>[0],
+    );
+    e2(response.status).toBe(200);
+    e2(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  i2("rejects a cross-site GET that omits Origin", async () => {
+    const endpoints = createLanternAgentsEndpoints({
+      lanternUrl: "http://127.0.0.1:3210",
+      secret,
+      serviceId,
+      payloadOrigin,
+      fetchImpl: vi.fn<typeof fetch>(),
+    });
+    const listEndpoint = endpoints.find((e) => e.path === "/lantern/agents")!;
+    const request = new Request(`${payloadOrigin}/payload-api/lantern/agents`, {
+      method: "GET",
+      headers: { "sec-fetch-site": "cross-site" },
+    });
+    const response = await (listEndpoint.handler as PayloadHandler)(
+      Object.assign(request, {
+        routeParams: {},
+        user: { id: 7, email: "operator@example.com" },
+        payload: { logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } },
+      }) as unknown as Parameters<PayloadHandler>[0],
+    );
+    e2(response.status).toBe(403);
+    e2(await response.json()).toEqual({ error: "untrusted_origin" });
+  });
+
   i2("rejects unauthenticated requests with 401", async () => {
     const endpoints = createLanternAgentsEndpoints({
       lanternUrl: "http://127.0.0.1:3210",

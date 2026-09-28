@@ -20,7 +20,18 @@ export function createLanternAgentsEndpoints(options: {
       return Response.json({ error: "unauthorized" }, { status: 401 });
     }
     const origin = request.headers.get("origin");
-    if (origin !== options.payloadOrigin) {
+    const site = request.headers.get("sec-fetch-site");
+    // Browsers omit Origin on same-origin GET. Sec-Fetch-Site still marks
+    // those reads. A present Origin must match; a missing one is trusted
+    // only for same-origin or user-initiated fetches.
+    const trusted =
+      origin === options.payloadOrigin ||
+      (origin === null && (site === "same-origin" || site === "none"));
+    if (!trusted) {
+      request.payload.logger.warn(
+        { eventType: "payload.agents.untrusted_origin", origin, site },
+        "Rejected Payload agent read from untrusted origin",
+      );
       return Response.json({ error: "untrusted_origin" }, { status: 403 });
     }
     return null;

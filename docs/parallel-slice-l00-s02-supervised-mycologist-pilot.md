@@ -1,7 +1,11 @@
 # L00-S02 — Supervised Mycologist first-use pilot
 
-Status: next slice after L00-S01 merged as `1e24039`. This is an operational
-integration slice, not a claim that G2 production proofing is complete.
+Status: drill in progress on `0ef7e76`. Payload sign-in, the Mycologist
+ceiling, the public US market map, the evidence-linked opportunity and
+hypothesis, and one settled researcher turn were completed. The turn did not
+produce a market finding from that observation. This is not a passed pilot and
+not a claim that G2 production proofing is complete. Evidence:
+[l00-s02-supervised-mycologist-pilot](pilot-evidence/l00-s02-supervised-mycologist-pilot.md).
 
 ## Outcome
 

@@ -79,6 +79,25 @@ export const HypothesisSchema = z
   .strict();
 export type Hypothesis = z.infer<typeof HypothesisSchema>;
 
+export const OpportunityRecordInputSchema = OpportunitySchema.omit({
+  id: true,
+  applicationId: true,
+  derivation: true,
+  observedAt: true,
+}).extend({
+  observedAt: IsoDateTimeSchema.optional(),
+});
+export type OpportunityRecordInput = z.infer<
+  typeof OpportunityRecordInputSchema
+>;
+
+export const HypothesisRecordInputSchema = HypothesisSchema.omit({
+  id: true,
+  applicationId: true,
+  createdAt: true,
+});
+export type HypothesisRecordInput = z.infer<typeof HypothesisRecordInputSchema>;
+
 export const ExperimentStatusSchema = z.enum([
   "draft",
   "approved",

@@ -12,11 +12,13 @@ import {
   type EvidenceId,
   type ExperimentDecisionAction,
   type ExperimentId,
+  type ObservationId,
   type OpportunityDispositionStatus,
   type OpportunityId,
   type OpportunityPlanningSnapshot,
   type OpportunityRankingWeights,
   type PayloadOperatorCommand,
+  type RiskLevel,
   type ProductFeedback,
   type ProductFeedbackCategory,
   type ProductFeedbackPlatform,
@@ -71,6 +73,7 @@ export function OperatorLearning({
       <ExperimentDecisionControls learning={learning} />
       <ExperimentDecisionsSection learning={learning} />
       <MemoryQualitySection learning={learning} />
+      <EvidenceDecisionControls applicationId={learning.id} />
       <OpportunityPlanningControls learning={learning} />
       <ProductFeedbackSection
         applicationId={learning.id}
@@ -1196,6 +1199,349 @@ function StatusMessage({ status }: { status: FormStatus }) {
   );
 }
 
+function EvidenceDecisionControls({
+  applicationId,
+}: {
+  applicationId: string;
+}) {
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
+  const [observationId, setObservationId] = useState("");
+  const [audience, setAudience] = useState("");
+  const [topic, setTopic] = useState("");
+  const [whyNow, setWhyNow] = useState("");
+  const [productConnection, setProductConnection] = useState("");
+  const [suggestedHypothesis, setSuggestedHypothesis] = useState("");
+  const [halfLifeDays, setHalfLifeDays] = useState("28");
+  const [confidence, setConfidence] = useState("0.35");
+  const [risk, setRisk] = useState<RiskLevel>("low");
+  const [statement, setStatement] = useState("");
+  const [falsificationCondition, setFalsificationCondition] = useState("");
+  const [recordedOpportunityId, setRecordedOpportunityId] = useState<
+    string | null
+  >(null);
+
+  async function record(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (status.kind === "loading") return;
+    const observation = observationId.trim();
+    const audienceValue = audience.trim();
+    const topicValue = topic.trim();
+    const whyNowValue = whyNow.trim();
+    const productConnectionValue = productConnection.trim();
+    const suggestedHypothesisValue = suggestedHypothesis.trim();
+    const statementValue = statement.trim();
+    const falsificationValue = falsificationCondition.trim();
+    if (
+      !observation ||
+      !audienceValue ||
+      !topicValue ||
+      !whyNowValue ||
+      !productConnectionValue ||
+      !suggestedHypothesisValue ||
+      !statementValue ||
+      !falsificationValue
+    ) {
+      setStatus({
+        kind: "error",
+        message: "Fill every evidence decision field.",
+      });
+      return;
+    }
+    const confidenceValue = Number(confidence);
+    const halfLife = Number(halfLifeDays);
+    if (
+      !Number.isFinite(confidenceValue) ||
+      confidenceValue < 0 ||
+      confidenceValue > 1
+    ) {
+      setStatus({
+        kind: "error",
+        message: "Confidence must be a number between 0 and 1.",
+      });
+      return;
+    }
+    if (!Number.isInteger(halfLife) || halfLife <= 0) {
+      setStatus({
+        kind: "error",
+        message: "Half-life must be a positive whole number of days.",
+      });
+      return;
+    }
+    setStatus({ kind: "loading" });
+    let opportunityId = recordedOpportunityId;
+    if (!opportunityId) {
+      const created = await submitRecord(
+        {
+          type: "lifecycle.opportunity.record",
+          applicationId: asApplicationId(applicationId),
+          input: {
+            observationIds: [asObservationId(observation)],
+            audience: audienceValue,
+            topic: topicValue,
+            whyNow: whyNowValue,
+            productConnection: productConnectionValue,
+            suggestedHypothesis: suggestedHypothesisValue,
+            estimatedHalfLifeDays: halfLife,
+            confidence: confidenceValue,
+            risk,
+          },
+        },
+        setStatus,
+      );
+      if (!created) return;
+      opportunityId = created;
+      setRecordedOpportunityId(created);
+    }
+    const hypothesisId = await submitRecord(
+      {
+        type: "lifecycle.hypothesis.record",
+        applicationId: asApplicationId(applicationId),
+        input: {
+          opportunityIds: [asOpportunityId(opportunityId)],
+          statement: statementValue,
+          falsificationCondition: falsificationValue,
+          audience: audienceValue,
+          confidence: confidenceValue,
+        },
+      },
+      setStatus,
+    );
+    if (!hypothesisId) return;
+    setRecordedOpportunityId(null);
+    setObservationId("");
+    setAudience("");
+    setTopic("");
+    setWhyNow("");
+    setProductConnection("");
+    setSuggestedHypothesis("");
+    setHalfLifeDays("28");
+    setConfidence("0.35");
+    setRisk("low");
+    setStatement("");
+    setFalsificationCondition("");
+    setStatus({
+      kind: "success",
+      message: `Recorded opportunity ${opportunityId} and hypothesis ${hypothesisId}.`,
+    });
+  }
+
+  const opportunityLocked = recordedOpportunityId !== null;
+
+  return (
+    <section className="space-y-4" aria-label="Evidence decision">
+      <h2 className="text-xl font-semibold tracking-tight">
+        Evidence decision
+      </h2>
+      <Card>
+        <form onSubmit={record} className="space-y-4">
+          {formLabel("Observation", `decision-observation-${applicationId}`)}
+          <input
+            id={`decision-observation-${applicationId}`}
+            value={observationId}
+            maxLength={36}
+            onChange={(event) => setObservationId(event.target.value)}
+            disabled={opportunityLocked || status.kind === "loading"}
+            required
+            className={fieldClass}
+          />
+          {formLabel("Audience", `decision-audience-${applicationId}`)}
+          <input
+            id={`decision-audience-${applicationId}`}
+            value={audience}
+            maxLength={500}
+            onChange={(event) => setAudience(event.target.value)}
+            disabled={opportunityLocked || status.kind === "loading"}
+            required
+            className={fieldClass}
+          />
+          {formLabel("Topic", `decision-topic-${applicationId}`)}
+          <input
+            id={`decision-topic-${applicationId}`}
+            value={topic}
+            maxLength={500}
+            onChange={(event) => setTopic(event.target.value)}
+            disabled={opportunityLocked || status.kind === "loading"}
+            required
+            className={fieldClass}
+          />
+          {formLabel("Why now", `decision-why-${applicationId}`)}
+          <textarea
+            id={`decision-why-${applicationId}`}
+            value={whyNow}
+            maxLength={2000}
+            onChange={(event) => setWhyNow(event.target.value)}
+            disabled={opportunityLocked || status.kind === "loading"}
+            required
+            rows={3}
+            className={fieldClass}
+          />
+          {formLabel(
+            "Product connection",
+            `decision-connection-${applicationId}`,
+          )}
+          <textarea
+            id={`decision-connection-${applicationId}`}
+            value={productConnection}
+            maxLength={2000}
+            onChange={(event) => setProductConnection(event.target.value)}
+            disabled={opportunityLocked || status.kind === "loading"}
+            required
+            rows={3}
+            className={fieldClass}
+          />
+          {formLabel(
+            "Suggested hypothesis",
+            `decision-suggested-${applicationId}`,
+          )}
+          <textarea
+            id={`decision-suggested-${applicationId}`}
+            value={suggestedHypothesis}
+            maxLength={2000}
+            onChange={(event) => setSuggestedHypothesis(event.target.value)}
+            disabled={opportunityLocked || status.kind === "loading"}
+            required
+            rows={3}
+            className={fieldClass}
+          />
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              {formLabel(
+                "Half-life days",
+                `decision-half-life-${applicationId}`,
+              )}
+              <input
+                id={`decision-half-life-${applicationId}`}
+                type="number"
+                min="1"
+                value={halfLifeDays}
+                onChange={(event) => setHalfLifeDays(event.target.value)}
+                disabled={opportunityLocked || status.kind === "loading"}
+                required
+                className={fieldClass}
+              />
+            </div>
+            <div>
+              {formLabel("Confidence", `decision-confidence-${applicationId}`)}
+              <input
+                id={`decision-confidence-${applicationId}`}
+                type="number"
+                min="0"
+                max="1"
+                step="0.01"
+                value={confidence}
+                onChange={(event) => setConfidence(event.target.value)}
+                disabled={opportunityLocked || status.kind === "loading"}
+                required
+                className={fieldClass}
+              />
+            </div>
+            <div>
+              {formLabel("Risk", `decision-risk-${applicationId}`)}
+              <select
+                id={`decision-risk-${applicationId}`}
+                value={risk}
+                onChange={(event) => setRisk(event.target.value as RiskLevel)}
+                disabled={opportunityLocked || status.kind === "loading"}
+                className={fieldClass}
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="prohibited">Prohibited</option>
+              </select>
+            </div>
+          </div>
+          {formLabel("Hypothesis", `decision-statement-${applicationId}`)}
+          <textarea
+            id={`decision-statement-${applicationId}`}
+            value={statement}
+            maxLength={2000}
+            onChange={(event) => setStatement(event.target.value)}
+            disabled={status.kind === "loading"}
+            required
+            rows={5}
+            className={fieldClass}
+          />
+          {formLabel(
+            "Failure condition",
+            `decision-falsification-${applicationId}`,
+          )}
+          <textarea
+            id={`decision-falsification-${applicationId}`}
+            value={falsificationCondition}
+            maxLength={2000}
+            onChange={(event) => setFalsificationCondition(event.target.value)}
+            disabled={status.kind === "loading"}
+            required
+            rows={4}
+            className={fieldClass}
+          />
+          {recordedOpportunityId ? (
+            <p className="text-sm text-lantern-ink/65">
+              Opportunity {recordedOpportunityId} is recorded. Submitting again
+              records the hypothesis only.
+            </p>
+          ) : null}
+          <button
+            type="submit"
+            className={primaryButtonClass}
+            disabled={status.kind === "loading"}
+          >
+            {opportunityLocked
+              ? "Record hypothesis"
+              : "Record opportunity and hypothesis"}
+          </button>
+          <StatusMessage status={status} />
+        </form>
+      </Card>
+    </section>
+  );
+}
+
+async function submitRecord(
+  command: PayloadOperatorCommand,
+  setStatus: (status: FormStatus) => void,
+): Promise<string | null> {
+  let response: Response;
+  try {
+    response = await submitLanternCommand(command);
+  } catch (error) {
+    setStatus({
+      kind: "error",
+      message:
+        error instanceof Error
+          ? error.message
+          : "Failed to submit command. Try again.",
+    });
+    return null;
+  }
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  if (!response.ok) {
+    setStatus({
+      kind: "error",
+      message: messageFromResponseBody(response.status, body),
+    });
+    return null;
+  }
+  const result =
+    typeof body === "object" && body !== null
+      ? (body as { result?: { id?: unknown } }).result
+      : undefined;
+  if (!result || typeof result.id !== "string") {
+    setStatus({
+      kind: "error",
+      message: "Command completed without a record id.",
+    });
+    return null;
+  }
+  return result.id;
+}
+
 function formLabel(label: string, controlName: string) {
   return (
     <label
@@ -1221,6 +1567,10 @@ function asEvidenceId(value: string): EvidenceId {
 
 function asOpportunityId(value: string): OpportunityId {
   return value as OpportunityId;
+}
+
+function asObservationId(value: string): ObservationId {
+  return value as ObservationId;
 }
 
 async function executeCommand(

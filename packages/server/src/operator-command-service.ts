@@ -14,6 +14,7 @@ import type { CampaignCommandService } from "./campaign-command-service.js";
 import type { GooglePlayReleaseLifecycleCommandService } from "./google-play-release-lifecycle-command-service.js";
 import type { IntegrationConnectionCommandService } from "./integration-connection-command-service.js";
 import type { LifecycleOpsCommandService } from "./lifecycle-ops-command-service.js";
+import type { LifecycleRecordCommandService } from "./lifecycle-record-command-service.js";
 import type { OpportunityPlanningCommandService } from "./opportunity-planning-command-service.js";
 import type { ProductFeedbackCommandService } from "./product-feedback-command-service.js";
 import type { ProductGoalCommitmentService } from "./product-goal-commitment-service.js";
@@ -41,6 +42,7 @@ export type OperatorCommandServices = {
   googlePlayReleaseLifecycle: GooglePlayReleaseLifecycleCommandService;
   integrationConnections: IntegrationConnectionCommandService;
   lifecycleOps: LifecycleOpsCommandService;
+  lifecycleRecords?: LifecycleRecordCommandService;
   opportunityPlanning: OpportunityPlanningCommandService;
   productFeedback: ProductFeedbackCommandService;
   releaseTrains: ReleaseTrainCommandService;
@@ -586,6 +588,16 @@ function buildOperatorCommandHandlers(
         services.growthBookExperiments,
         "GrowthBook experiment proposals are not configured",
       ).propose(command.applicationId, command.input, actorId),
+    "lifecycle.opportunity.record": (command, actorId) =>
+      requireService(
+        services.lifecycleRecords,
+        "Lifecycle recording is not configured",
+      ).recordOpportunity(command.applicationId, command.input, actorId),
+    "lifecycle.hypothesis.record": (command, actorId) =>
+      requireService(
+        services.lifecycleRecords,
+        "Lifecycle recording is not configured",
+      ).recordHypothesis(command.applicationId, command.input, actorId),
   };
 }
 

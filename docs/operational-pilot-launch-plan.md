@@ -9,21 +9,28 @@ Lantern is ready for a supervised operational pilot. It is not yet production
 proven as a fully autonomous company. Keep a human in the approval and
 publication loop throughout this plan.
 
-## Current readiness checkpoint (2026-09-27)
+## Current readiness checkpoint (2026-09-28)
 
-The September 27 local Compose check reported seven healthy long-running
-services, and `/admin` returned HTTP 200, but the CMS log reported
-`relation "users" does not exist` while rendering the page. The CMS image ran
-with `NODE_ENV=production` while `.env.compose` set `PAYLOAD_DB_PUSH=true`.
-That process-health result is not first-operator readiness.
+[L00-S01](parallel-slice-l00-s01-payload-schema-readiness.md) is merged. The
+CMS applies the reviewed Payload migration before start, with
+`PAYLOAD_DB_PUSH=false`, and readiness is `GET /internal/readyz` inside the CMS
+container. A public gateway request to that path is an nginx 404.
 
-[L00-S01](parallel-slice-l00-s01-payload-schema-readiness.md) now applies a
-reviewed Payload migration before the CMS starts, with `PAYLOAD_DB_PUSH=false`,
-and the CMS health check is `GET /internal/readyz`. Accept the first operator
-only after that check returns 200, `/admin` renders the first-user page without
-a database error, and a signed-in session loads the portfolio command center.
-Do not treat an `/admin` status code alone as success. Recheck current secrets
-and reviewed model prices before model-backed Eve work.
+The [L00-S02](pilot-evidence/l00-s02-supervised-mycologist-pilot.md) drill on
+checkout `0ef7e76` used Compose project `lantern-l00-s02-pilot` and public port 18082. An operator signed in, set Mycologist's ceiling to $5, left model,
+external, and publishing controls off, collected one public US App Store market
+map for "mushroom growing", and recorded an opportunity and a falsifiable
+hypothesis from that observation. The Eve fleet was healthy. One researcher
+turn then settled at 8520 micros ($0.00852) and reported that the named
+observation was not in the evidence passed into the run, so it wrote no market
+finding. The budget-ceiling write persisted, and its audit row did not. Do not
+treat this drill as a passed pilot or as a measured outcome.
+
+Accept a first operator only after CMS `/internal/readyz` returns 200, a
+signed-in session loads the portfolio, and the browser origin matches
+`PAYLOAD_SERVER_URL`. Recheck current secrets and reviewed model prices before
+any model-backed Eve work. The September 27 `relation "users" does not exist`
+failure is superseded by the L00-S01 migration.
 
 The Mnemon core extraction merged in `7f169c4`. It changes database
 initialization and requires pgvector. Before updating a live database, verify

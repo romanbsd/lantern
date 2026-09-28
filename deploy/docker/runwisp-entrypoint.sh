@@ -25,6 +25,9 @@ mkdir -p "$secrets_dir" "$conf_d" "$fleet_var" "$socket_dir" "$data_dir" "$workf
 : "${OPENAI_API_KEY:?Set OPENAI_API_KEY for Eve role secrets}"
 
 umask 077
+# EVE_DEV=1 selects Eve's loopback localDev() auth. These workers bind
+# 127.0.0.1 and are not Vercel deployments, so session routes would
+# otherwise require Vercel OIDC and reject the worker client with 401.
 cat >"$fleet_env" <<EOF
 LANTERN_ROOT=$lantern_root
 LANTERN_OPENAI_MODEL=${LANTERN_OPENAI_MODEL:-gpt-5-mini}
@@ -34,6 +37,7 @@ LANTERN_EVE_MODEL_CONTEXT_WINDOW_TOKENS=${LANTERN_EVE_MODEL_CONTEXT_WINDOW_TOKEN
 LANTERN_EVE_MAX_INPUT_TOKENS=${LANTERN_EVE_MAX_INPUT_TOKENS:-100000}
 LANTERN_EVE_SESSION_TIMEOUT_MS=${LANTERN_EVE_SESSION_TIMEOUT_MS:-900000}
 LANTERN_EVE_MAX_TOKEN_COST_USD=${LANTERN_EVE_MAX_TOKEN_COST_USD:-2}
+EVE_DEV=1
 EOF
 
 while IFS= read -r role || [ -n "$role" ]; do
