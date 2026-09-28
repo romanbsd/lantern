@@ -126,24 +126,27 @@ export function registerMarketingCapabilities(
             capability === "marketing.quality"
               ? AssetQualityReviewTaskSchema.parse(run.input)
               : null;
-          const listedEvidence = (
-            qualityTask
-              ? await evidenceStore.getManyForModel(
+          const [listedEvidence, citedObservations] = await Promise.all([
+            (qualityTask
+              ? evidenceStore.getManyForModel(
                   run.applicationId,
                   qualityTask.evidenceIds,
                 )
-              : await evidenceStore.listForModel(run.applicationId, 50)
-          ).filter(
-            (evidence) =>
-              evidence.sensitivity === "public" ||
-              evidence.sensitivity === "internal",
-          );
-          const citedObservations = qualityTask
-            ? []
-            : await lifecycle.observationsByIds(
-                run.applicationId,
-                citedIds(run.input),
-              );
+              : evidenceStore.listForModel(run.applicationId, 50)
+            ).then((rows) =>
+              rows.filter(
+                (evidence) =>
+                  evidence.sensitivity === "public" ||
+                  evidence.sensitivity === "internal",
+              ),
+            ),
+            qualityTask
+              ? Promise.resolve([])
+              : lifecycle.observationsByIds(
+                  run.applicationId,
+                  citedIds(run.input),
+                ),
+          ]);
           const presentEvidenceIds = new Set(
             listedEvidence.map((evidence) => evidence.id),
           );

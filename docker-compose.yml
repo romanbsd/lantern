@@ -122,6 +122,7 @@ services:
       LANTERN_EVE_MAX_INPUT_TOKENS: ${LANTERN_EVE_MAX_INPUT_TOKENS:-100000}
       LANTERN_EVE_SESSION_TIMEOUT_MS: ${LANTERN_EVE_SESSION_TIMEOUT_MS:-900000}
       LANTERN_EVE_MAX_TOKEN_COST_USD: ${LANTERN_EVE_MAX_TOKEN_COST_USD:-2}
+      EVE_DEV: ${EVE_DEV:-1}
     volumes:
       - runwisp-runtime:/run/lantern
       - runwisp-data:/var/lib/runwisp
