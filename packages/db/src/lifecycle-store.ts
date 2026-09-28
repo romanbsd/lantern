@@ -108,7 +108,7 @@ export class PostgresLifecycleStore implements LifecycleStore {
     ids: readonly string[],
   ): Promise<readonly Observation[]> {
     if (ids.length === 0) return [];
-    const uniqueIds = [...new Set(ids)].slice(0, 20);
+    const uniqueIds = [...new Set(ids)];
     const rows = await this.sql<SpecificationRow[]>`
       SELECT specification FROM observations
        WHERE application_id = ${applicationId}
