@@ -24,6 +24,7 @@ import { marketingRolePacks } from "./marketing-role-packs.js";
 import { RoleDelegationService } from "./role-delegation.js";
 import { type EveAgentRegistration, type EveHost } from "./eve-host.js";
 import { ContentReviewCritiqueProcessor } from "./content-review-critique.js";
+import { citedIds, projectPromptContent } from "./marketing-prompt.js";
 
 const readOnlyActionCapabilities = new Set(["analytics.read"]);
 
@@ -102,6 +103,7 @@ export function registerMarketingCapabilities(
   memory: CompanyMemory = new PostgresCompanyMemory(database.sql),
 ): void {
   const evidenceStore = new PostgresEvidenceStore(database.sql);
+  const lifecycle = new PostgresLifecycleStore(database.sql);
   const resultProcessor = new AgentResultProcessor(
     new PostgresExternalActionStore(database.sql),
     evidenceStore,
@@ -124,20 +126,47 @@ export function registerMarketingCapabilities(
             capability === "marketing.quality"
               ? AssetQualityReviewTaskSchema.parse(run.input)
               : null;
-          const recentEvidence = (
+          const listedEvidence = (
             qualityTask
               ? await evidenceStore.getManyForModel(
                   run.applicationId,
                   qualityTask.evidenceIds,
                 )
               : await evidenceStore.listForModel(run.applicationId, 50)
-          )
-            .filter(
-              (evidence) =>
-                evidence.sensitivity === "public" ||
-                evidence.sensitivity === "internal",
-            )
-            .slice(0, 10);
+          ).filter(
+            (evidence) =>
+              evidence.sensitivity === "public" ||
+              evidence.sensitivity === "internal",
+          );
+          const citedObservations = qualityTask
+            ? []
+            : await lifecycle.observationsByIds(
+                run.applicationId,
+                citedIds(run.input),
+              );
+          const presentEvidenceIds = new Set(
+            listedEvidence.map((evidence) => evidence.id),
+          );
+          const missingCitedEvidenceIds = [
+            ...new Set(
+              citedObservations.flatMap((observation) =>
+                observation.evidenceIds.filter(
+                  (evidenceId) => !presentEvidenceIds.has(evidenceId),
+                ),
+              ),
+            ),
+          ];
+          const citedEvidence =
+            missingCitedEvidenceIds.length === 0
+              ? []
+              : await evidenceStore.getManyForModel(
+                  run.applicationId,
+                  missingCitedEvidenceIds,
+                );
+          const recentEvidence = [...citedEvidence, ...listedEvidence].slice(
+            0,
+            10,
+          );
           await progress({
             stage: "model_started",
             capability,
@@ -147,18 +176,23 @@ export function registerMarketingCapabilities(
           });
           const promptInput = JSON.stringify({
             task: run.input,
+            citedObservations: citedObservations.map((observation) => ({
+              id: observation.id,
+              statement: observation.statement,
+              evidenceIds: observation.evidenceIds,
+              confidence: observation.confidence,
+            })),
             recentEvidence: recentEvidence.map((evidence) => ({
               id: evidence.id,
               source: evidence.source,
               observedAt: evidence.observedAt,
               confidence: evidence.confidence,
               contentSha256: evidence.contentSha256,
-              content:
-                JSON.stringify(evidence.content).length <= 4_000
-                  ? evidence.source.startsWith("customer_voice:")
-                    ? customerVoicePromptProjection(evidence.content)
-                    : evidence.content
-                  : { omitted: true, reason: "content_exceeds_prompt_limit" },
+              content: projectPromptContent(
+                evidence.source.startsWith("customer_voice:")
+                  ? customerVoicePromptProjection(evidence.content)
+                  : evidence.content,
+              ),
             })),
           });
           const execution = await host.invoke({

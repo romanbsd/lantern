@@ -26,7 +26,7 @@ opportunity on the ranking list. The ranking list is the planning snapshot.
 | ------- | -------------- |
 | cms     | `f793638e778d` |
 | server  | `88ab4ecfe363` |
-| worker  | `82a68acfa89c` |
+| worker  | `6527d5a17510` |
 | runwisp | `76c63acb9358` |
 | gateway | `5ef9e5c486a6` |
 
@@ -64,15 +64,15 @@ opportunity on the ranking list. The ranking list is the planning snapshot.
   container. All eight roles were enabled, running, and healthy on ports
   20200–20207. After the same-origin GET fix, `/agents` showed the same
   snapshot (generated 2026-09-28T12:51:01.165Z).
-- Researcher run `d402a87b-f092-49d2-b55d-47e675a5456b`
-  (`marketing.research`) completed. The Eve binding settled 13457 input
-  tokens, 2577 output tokens, and 8520 micros ($0.00852) on the configured
-  default model `gpt-5-mini`. The schedule was disabled again and model
-  actions were turned off while the run was in progress. The result summary
-  says observation `3e764a1b-2ebc-4284-9003-5fc8f88afa1e` was not in the
-  evidence passed into the run, so it did not state a market finding.
-  `evidence_records` for Mycologist is still the one market-map row. No
-  measured outcome was claimed.
+- Researcher run `d92cfdcf-845a-4e5a-ad7b-743de809955f`
+  (`marketing.research`) completed. The Eve binding settled 9618 input tokens,
+  2946 output tokens, and 8298 micros ($0.00830) on the configured default
+  model `gpt-5-mini`. The summary cites observation
+  `3e764a1b-2ebc-4284-9003-5fc8f88afa1e`: the US map for "mushroom growing" is
+  coverage-limited at 200, the snapshot returned 180 results, and 100 apps
+  were analyzed. The schedule was disabled again and model actions were turned
+  off while the run was in progress. No measured outcome was claimed. Combined
+  settled model spend for the two completed turns is 16818 micros.
 - Spore's Setup page shows `$0 spent of $100 this month`, no connections, and
   no app-market connection. Counts of connections, evidence, observations,
   opportunities, hypotheses, and runs for Spore are zero.
@@ -106,11 +106,18 @@ opportunity on the ranking list. The ranking list is the planning snapshot.
   no tokens. The model provider rejected the company schema because metric
   dimension `propertyNames` had no `type`. That keyword is now a string
   schema. Regression: `packages/company-model/test/company-model.test.ts`.
+- Researcher run `d402a87b-f092-49d2-b55d-47e675a5456b` completed at 8520
+  micros and refused a finding. The market map is 4634 characters, so the
+  prompt replaced the whole document with an omission, and the task's
+  observation id was not attached. Cited observations are now loaded for the
+  application, and a prompt projection drops the long arrays before dropping
+  the document. Regression:
+  `packages/agent-runtime/test/marketing-prompt.test.ts`.
 
 ## Not attempted
 
 - A live billable refusal from an exhausted ceiling or deleted model prices.
-  Settled spend on the completed turn is 8520 micros. Model actions are off,
+  Settled spend on the two completed turns is 16818 micros. Model actions are off,
   so the scheduler is not leasing further marketing work.
 - A live publication proposal. Listing has no snapshot or proposal to publish.
   Publishing and external actions are false. The proposal service refuses that

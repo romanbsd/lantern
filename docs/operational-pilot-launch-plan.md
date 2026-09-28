@@ -21,9 +21,10 @@ checkout `0ef7e76` used Compose project `lantern-l00-s02-pilot` and public port 
 external, and publishing controls off, collected one public US App Store market
 map for "mushroom growing", and recorded an opportunity and a falsifiable
 hypothesis from that observation. The Eve fleet was healthy. One researcher
-turn then settled at 8520 micros ($0.00852) and reported that the named
-observation was not in the evidence passed into the run, so it wrote no market
-finding. The budget-ceiling write persisted, and its audit row did not. Do not
+turn then settled at 8298 micros ($0.00830) and cited that observation: the
+US map for "mushroom growing" is coverage-limited at 200. An earlier turn
+settled at 8520 micros without a finding because the prompt omitted the map.
+The budget-ceiling write persisted, and its audit row did not. Do not
 treat this drill as a passed pilot or as a measured outcome.
 
 Accept a first operator only after CMS `/internal/readyz` returns 200, a

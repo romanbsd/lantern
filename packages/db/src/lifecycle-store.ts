@@ -103,6 +103,22 @@ type SpecificationRow = { specification: unknown };
 export class PostgresLifecycleStore implements LifecycleStore {
   constructor(private readonly sql: Sql) {}
 
+  async observationsByIds(
+    applicationId: string,
+    ids: readonly string[],
+  ): Promise<readonly Observation[]> {
+    if (ids.length === 0) return [];
+    const uniqueIds = [...new Set(ids)].slice(0, 20);
+    const rows = await this.sql<SpecificationRow[]>`
+      SELECT specification FROM observations
+       WHERE application_id = ${applicationId}
+         AND id = ANY(${uniqueIds}::uuid[])
+    `;
+    return rows
+      .map((row) => ObservationSchema.parse(row.specification))
+      .filter((observation) => observation.applicationId === applicationId);
+  }
+
   async snapshot(applicationId: string): Promise<LifecycleSnapshot> {
     const [observations, opportunities, hypotheses, experiments] =
       await Promise.all([
