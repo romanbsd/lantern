@@ -1,7 +1,7 @@
 const UUID_PATTERN =
   /[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi;
 
-export const PROMPT_CONTENT_LIMIT = 4_000;
+const PROMPT_CONTENT_LIMIT = 4_000;
 
 export function citedIds(input: unknown): readonly string[] {
   const matches = JSON.stringify(input).match(UUID_PATTERN) ?? [];
