@@ -16,4 +16,36 @@ describe("database client resources", () => {
       /must use postgres/,
     );
   });
+
+  it("encodes jsonb binds after Drizzle installs identity serializers", async () => {
+    const database = createDatabaseClient(
+      "postgresql://fixture:fixture@127.0.0.1:1/fixture",
+    );
+    const serialize = database.sql.options.serializers[3802];
+    expect(serialize?.({ monthlyLimitMicros: "5000000" })).toBe(
+      '{"monthlyLimitMicros":"5000000"}',
+    );
+    expect(serialize?.(["aso.market.collect.app_market"])).toBe(
+      '["aso.market.collect.app_market"]',
+    );
+    expect(serialize?.("plain text")).toBe('"plain text"');
+    expect(serialize?.('{"already":"encoded"}')).toBe(
+      '"{\\"already\\":\\"encoded\\"}"',
+    );
+    expect(valueOf(database.sql.json({ ok: true }))).toEqual({ ok: true });
+
+    const serializeTimestamp = database.sql.options.serializers[1184];
+    const parseTimestamp = database.sql.options.parsers[1184];
+    const instant = "2026-09-28T11:00:00.000Z";
+    expect(serializeTimestamp?.(new Date(instant))).toBe(instant);
+    expect(serializeTimestamp?.(instant)).toBe(instant);
+    const parsed = parseTimestamp?.(instant);
+    expect(parsed).toBeInstanceOf(Date);
+    expect((parsed as Date).toISOString()).toBe(instant);
+    await database.close();
+  });
 });
+
+function valueOf(parameter: unknown): unknown {
+  return (parameter as { value: unknown }).value;
+}

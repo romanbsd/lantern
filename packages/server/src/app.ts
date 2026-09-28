@@ -128,6 +128,7 @@ import { createEvidenceRouter } from "./routes/evidence.js";
 import { createExternalActionsRouter } from "./routes/external-actions.js";
 import { requestLogging, templatedPath } from "./request-logging.js";
 import { classifyHttpError } from "./http-errors.js";
+import { LifecycleRecordCommandService } from "./lifecycle-record-command-service.js";
 import { OperatorCommandService } from "./operator-command-service.js";
 import { ApplicationCommandService } from "./application-command-service.js";
 import { ApprovalCommandService } from "./approval-command-service.js";
@@ -831,6 +832,10 @@ export function createApp(options: {
     capabilityReliability,
     supportProductSignals,
     growthBookExperiments,
+    lifecycleRecords: new LifecycleRecordCommandService(
+      lifecycleStore,
+      recordAudit,
+    ),
   });
   if (options.payloadCommandSecrets?.length) {
     app.use(

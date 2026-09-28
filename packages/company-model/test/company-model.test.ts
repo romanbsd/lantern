@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import companySchema from "../schemas/company.schema.json" with { type: "json" };
 import {
   CompanyModelValidationError,
   parseCompanyDefinition,
@@ -172,4 +173,25 @@ describe("company model", () => {
       }),
     ).toThrow(/identityCoverage/);
   });
+
+  it("declares metric dimension names as a string schema", () => {
+    const names = metricDimensionPropertyNames(companySchema);
+    expect(names).toMatchObject({
+      type: "string",
+      pattern: "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+      maxLength: 80,
+    });
+  });
 });
+
+function metricDimensionPropertyNames(schema: {
+  readonly $defs?: Record<string, unknown>;
+}): unknown {
+  const series = schema.$defs?.MetricSeries;
+  const encoded = JSON.stringify(series);
+  const match = /"propertyNames":(\{[^}]+\})/.exec(encoded);
+  if (!match?.[1]) {
+    throw new Error("MetricSeries dimension propertyNames missing");
+  }
+  return JSON.parse(match[1]);
+}

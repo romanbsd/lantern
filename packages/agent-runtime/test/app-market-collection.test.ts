@@ -279,13 +279,14 @@ describe("app-market collection capability", () => {
     expect(state.record).not.toHaveBeenCalled();
   });
 
-  it("refuses market analysis without an authoritative Apple app ID", async () => {
+  it("records a public market map without inventing an Apple app id or opportunity", async () => {
     const state = harness({}, { productSummary: "An unconfigured app." });
-    await expect(execute(state.handler)).rejects.toSatisfy(
-      isNonRetryableAgentError,
-    );
-    expect(state.collect).not.toHaveBeenCalled();
-    expect(state.record).not.toHaveBeenCalled();
+    const { output } = await execute(state.handler);
+    expect(state.collect).toHaveBeenCalledOnce();
+    expect(state.evidence).toHaveLength(1);
+    expect(state.observations).toHaveLength(1);
+    expect(state.opportunities).toHaveLength(0);
+    expect(output).toMatchObject({ opportunityIds: [] });
   });
 
   it("does not invent an opportunity when the subject is already visible", () => {

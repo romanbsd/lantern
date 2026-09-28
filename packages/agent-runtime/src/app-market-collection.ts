@@ -92,12 +92,7 @@ export function createAppMarketCollectionHandler(dependencies: {
       );
     }
     const configuration = parsedConfiguration.data;
-    const appleAppId = configuration.stores.appleAppId;
-    if (!appleAppId) {
-      throw new NonRetryableAgentError(
-        "Application Apple App Store ID is required for scoped market analysis",
-      );
-    }
+    const appleAppId = configuration.stores.appleAppId ?? undefined;
 
     await progress({
       stage: "app_market_collection_started",
@@ -179,7 +174,7 @@ export function createAppMarketCollectionHandler(dependencies: {
       applicationId: run.applicationId,
       runId: run.id,
       createdAt: createdAt.toISOString(),
-      subjectAppleAppId: appleAppId,
+      ...(appleAppId ? { subjectAppleAppId: appleAppId } : {}),
     });
     await dependencies.rankHistory.record(rankCheckpoints);
 
@@ -206,16 +201,18 @@ export function createAppMarketCollectionHandler(dependencies: {
       );
     }
     if (!existing) await dependencies.lifecycle.createObservation(observation);
-    const opportunityResults = await Promise.all(
-      deriveAppMarketOpportunities({
-        result,
-        observation,
-        rankCheckpoints,
-        subjectAppleAppId: appleAppId,
-      }).map((opportunity) =>
-        dependencies.lifecycle.ensureOpportunityCandidate(opportunity),
-      ),
-    );
+    const opportunityResults = appleAppId
+      ? await Promise.all(
+          deriveAppMarketOpportunities({
+            result,
+            observation,
+            rankCheckpoints,
+            subjectAppleAppId: appleAppId,
+          }).map((opportunity) =>
+            dependencies.lifecycle.ensureOpportunityCandidate(opportunity),
+          ),
+        )
+      : [];
     const opportunityIds = opportunityResults.map(
       ({ opportunity }) => opportunity.id,
     );

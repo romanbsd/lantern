@@ -26,6 +26,32 @@ export function createDatabaseClient(databaseUrl: string): DatabaseClient {
     prepare: false,
   });
   let pool: Pool | undefined;
+  const db = drizzle(sql, { schema });
+  // Drizzle replaces json/jsonb serializers with an identity function.
+  // Its own writes already JSON.stringify and bind the result as untyped
+  // text, so they never reach these OIDs. postgres.js sql.json(), including
+  // the copy on a transaction, tags OID 3802 and expects JSON.stringify,
+  // including for JSON string scalars.
+  const serializeJson = (value: unknown): string => {
+    const encoded = JSON.stringify(value);
+    if (typeof encoded !== "string") {
+      throw new TypeError("JSON values must be encodable");
+    }
+    return encoded;
+  };
+  for (const oid of [114, 3802]) {
+    sql.options.serializers[oid] = serializeJson;
+  }
+  // Drizzle replaces timestamptz parsers with identity, so raw stores receive
+  // strings where they expect Date. OID 1184 values include an offset.
+  // Date and timestamp-without-time-zone stay on Drizzle's identity parser:
+  // this schema has no such columns, and new Date() would apply the process
+  // timezone. Drizzle already calls toISOString() before its own writes.
+  const parseTimestamp = (value: string) => new Date(value);
+  const serializeTimestamp = (value: Date | string) =>
+    (value instanceof Date ? value : new Date(value)).toISOString();
+  sql.options.parsers[1184] = parseTimestamp;
+  sql.options.serializers[1184] = serializeTimestamp;
 
   return {
     sql,
@@ -41,7 +67,7 @@ export function createDatabaseClient(databaseUrl: string): DatabaseClient {
         query_timeout: 15_000,
       }));
     },
-    db: drizzle(sql, { schema }),
+    db,
     close: async () => {
       await Promise.all([
         sql.end({ timeout: 5 }),

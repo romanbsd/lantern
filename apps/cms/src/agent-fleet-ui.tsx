@@ -35,10 +35,6 @@ export async function fetchLanternAgentsJson<T>(
   const response = await fetch(url, {
     credentials: "same-origin",
     ...init,
-    headers: {
-      origin: window.location.origin,
-      ...init?.headers,
-    },
   });
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);
