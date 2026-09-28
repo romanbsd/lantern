@@ -1204,6 +1204,7 @@ function EvidenceDecisionControls({
 }: {
   applicationId: string;
 }) {
+  const router = useRouter();
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
   const [observationId, setObservationId] = useState("");
   const [audience, setAudience] = useState("");
@@ -1323,6 +1324,7 @@ function EvidenceDecisionControls({
       kind: "success",
       message: `Recorded opportunity ${opportunityId} and hypothesis ${hypothesisId}.`,
     });
+    router.refresh();
   }
 
   const opportunityLocked = recordedOpportunityId !== null;
