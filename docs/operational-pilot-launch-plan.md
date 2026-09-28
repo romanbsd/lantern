@@ -417,8 +417,9 @@ the source is valid. The operational-pilot follow-up should make the bootstrap
 and quality path deterministic on a clean checkout, then exercise this runbook
 against a running Docker daemon.
 
-The next implementation slice should stop adding broad capability and instead
-complete one real pilot:
+The next implementation slice is
+[L00-S02 supervised Mycologist first-use pilot](parallel-slice-l00-s02-supervised-mycologist-pilot.md).
+It should stop adding broad capability and instead complete one real pilot:
 
 1. verify the fresh-checkout install, build, and quality sequence;
 2. start Compose and create the first operator;

@@ -2189,11 +2189,12 @@ production proven.
 
 ## Immediate order
 
-1. Complete **[L00-S01 Payload schema bootstrap and readiness](parallel-slice-l00-s01-payload-schema-readiness.md)**
-   so a fresh production-shaped stack can create the first operator and its
-   database-backed health check detects a missing schema. Then complete the
-   supervised Mycologist first-use drill.
-2. Complete **G2-S00** production-proofing: credentialed Eve turn, VPS/mid-turn
+1. **L00-S01 Payload schema bootstrap and readiness** is implemented in
+   `1e24039`, including the reviewed migration and database-backed readiness.
+   Complete **[L00-S02 supervised Mycologist first-use pilot](parallel-slice-l00-s02-supervised-mycologist-pilot.md)**
+   on the merged checkout; record actual operator, cost, evidence, and
+   evidence-linked decision results rather than accepting container health.
+2. Complete the remaining **G2-S00** production-proofing: VPS/mid-turn
    restart, live Payload publish/unpublish, and at least one live GA4 or GSC
    collector write. Do not close G2 while these remain fixture-only.
 3. Run `pnpm smoke:artifact-s3` for **M04-S05** against the selected Garage or
