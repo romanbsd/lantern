@@ -34,16 +34,15 @@ Lantern worker.
 
 Public application routing comes from each active application's stored primary and additional hosts. Configure the profile and activate it in Payload; the CMS uses its read-only Lantern database pool and needs no source edit, restart, or environment host map. Activation rejects a hostname already owned by another active application.
 
-`PAYLOAD_DB_PUSH=true` appears in the local example, but the CMS Docker image
-runs with `NODE_ENV=production`; Payload's development-only push must not be
-relied on to initialize that image. The
-[L00-S01 schema/readiness slice](parallel-slice-l00-s01-payload-schema-readiness.md)
-adds reviewed migrations before the CMS starts and a database-backed readiness
-check. Until it passes on a fresh database, the Compose health result is not
-first-operator readiness. Before a VPS launch, run the reviewed migrations,
-set `PAYLOAD_DB_PUSH=false`, set `NODE_ENV=production`, use an HTTPS
-`LANTERN_PUBLIC_URL`, terminate TLS in a host reverse proxy, and pin base images
-by digest. Back up both databases before upgrades.
+Compose runs `payload-migrate` after `payload-db` is healthy and starts `cms`
+only after that job exits 0. Both services set `PAYLOAD_DB_PUSH=false`. The CMS
+image uses `NODE_ENV=production` and does not bootstrap its schema with
+development push. Its health check is `GET /internal/readyz` on the container
+loopback; that route is not in the public Nginx locations. Before a VPS launch,
+use an HTTPS `LANTERN_PUBLIC_URL`, terminate TLS in a host reverse proxy, and
+pin base images by digest. Back up both databases before upgrades. `next dev`
+may set `PAYLOAD_DB_PUSH=true` only against a disposable database that has
+never been migrated. Do not mix push and migrations on one persistent database.
 
 ## Host prerequisites
 
@@ -62,13 +61,17 @@ by digest. Back up both databases before upgrades.
 
 1. Verify the signed release artifact and unpack it into a new immutable `/opt/lantern/releases/<version>` directory.
 2. Install production Node dependencies from the frozen lockfile and create the Python 3.12 virtual environment from `requirements/analytics.txt`.
-3. Build all TypeScript packages and the Payload operator dashboard during release preparation, not in the service startup path. The Payload build runs `scripts/package-cms.sh`, which copies Next's static and public assets into the standalone tree expected by `lantern-cms.service`.
+3. Build all TypeScript packages and the Payload operator dashboard during release preparation, not in the service startup path. The Payload build runs `scripts/package-cms.sh`, which copies Next's static and public assets and the reviewed Payload migrations into the standalone tree expected by `lantern-cms.service`. Schema changes are applied by `./scripts/migrate-payload.sh` from the release root before that service starts.
 4. Back up both databases. Run `./scripts/migrate.sh` with the migrator URL,
    initialize pg-boss once with
    `node packages/agent-runtime/dist/queue-init.js` and that same URL, then run
    `./scripts/provision-database-roles.sh` with the migrator URL and the API,
-   worker, and dashboard password variables. Run reviewed Payload migrations
-   against `PAYLOAD_DATABASE_URL`.
+   worker, and dashboard password variables. Then run
+   `./scripts/migrate-payload.sh` with `PAYLOAD_DATABASE_URL` or
+   `PAYLOAD_DATABASE_URL_FILE`, `PAYLOAD_DB_PUSH=false`, and the CMS secrets.
+   A nonzero exit stops the release. Do not start `lantern-cms.service` until
+   the script reports `payload.migration_complete pending=0`. Do not run
+   `payload migrate:fresh`, `migrate:refresh`, or `migrate:reset`.
 
 > **Schema migrations are immutable and applied once by filename.** Earlier
 > releases created `projects`/`project_controls`/`project_configurations` and
@@ -90,6 +93,7 @@ by digest. Back up both databases before upgrades.
 - `./scripts/test.sh` runs the service/domain suite and the separate jsdom UI suite.
 - `PAYLOAD_DATABASE_URL=... LANTERN_DATABASE_URL=... PAYLOAD_SECRET=... LANTERN_CMS_COMMAND_SECRET=... ./scripts/build.sh` creates all production artifacts, including the runnable Payload dashboard/CMS standalone tree. Build URLs are validated but not connected; runtime dashboard rendering requires the read-only URL in `cms.env`.
 - `DATABASE_URL=... ./scripts/migrate.sh` compiles and runs the checksum-protected Lantern migrations.
+- `PAYLOAD_DATABASE_URL=... PAYLOAD_SECRET=... LANTERN_CMS_COMMAND_SECRET=... LANTERN_DATABASE_URL=... ./scripts/migrate-payload.sh` applies reviewed Payload migrations. It accepts `PAYLOAD_DATABASE_URL_FILE` instead of the URL and does not print the connection string.
 - `DATABASE_URL=... LANTERN_API_DB_PASSWORD=... LANTERN_WORKER_DB_PASSWORD=... LANTERN_DASHBOARD_DB_PASSWORD=... ./scripts/provision-database-roles.sh` creates or rotates runtime roles and reapplies grants.
 
 ## First operator and service identity
@@ -100,12 +104,14 @@ admin. Public signup is not enabled. Nginx exposes `/admin`, `/_next`, and the
 renamed `/payload-api` routes required by the dashboard; Lantern's own API keeps
 the `/api` prefix.
 
-The CMS root health check can pass before the Payload application tables are
-usable. After applying reviewed Payload migrations, render `/admin`, check CMS
-logs for database errors, create the first user, sign in, and load one
-database-backed dashboard view. The September 27 local Compose check returned
-HTTP 200 on `/admin` while the render logged a missing `users` table; a status
-code alone is insufficient for this acceptance step.
+CMS readiness is `GET http://127.0.0.1:3211/internal/readyz`. It returns 200
+only after a bounded read of the operator columns on `users`, and 503 without
+the database error text when that schema is missing. Nginx does not proxy
+`/internal`. A response from `/admin` alone is not readiness: the September 27
+local Compose check returned HTTP 200 on `/admin` while the render logged a
+missing `users` table. After `./scripts/migrate-payload.sh` succeeds, render
+`/admin`, create the first user, sign in, and load one database-backed
+dashboard view.
 
 Create a separate Payload service identity with an API key and place only that
 key in the Lantern worker's `PAYLOAD_API_KEY`. The worker uses it for approved

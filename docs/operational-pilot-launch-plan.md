@@ -11,23 +11,19 @@ publication loop throughout this plan.
 
 ## Current readiness checkpoint (2026-09-27)
 
-The local Compose configuration validates, and the seven long-running
-services report healthy: two databases, server, worker, CMS, gateway, and
-RunWisp. This is a process-health result; it does not prove that the current
-uncommitted source changes are built into those containers or that a provider
-workflow has completed. A direct `/admin` request returned HTTP 200, but the
-CMS log reported `relation "users" does not exist` while rendering the page;
-the Payload database had no application tables. First-operator creation is
-therefore unverified and currently blocked. The CMS root health check does not
-exercise its database-backed admin route. The next independent
-[Payload schema/readiness slice](parallel-slice-l00-s01-payload-schema-readiness.md)
-will supply a reviewed migration and a health check that catches this state.
-Verify the first-user page and a signed-in dashboard against the same database;
-do not treat a 200 response alone as success. At the September 27 check,
-`.env.compose` selected development mode and `PAYLOAD_DB_PUSH=true`, but the
-CMS image itself set `NODE_ENV=production`. The local model key was unset at
-that check. Recheck current secrets and reviewed model prices before
-model-backed Eve work.
+The September 27 local Compose check reported seven healthy long-running
+services, and `/admin` returned HTTP 200, but the CMS log reported
+`relation "users" does not exist` while rendering the page. The CMS image ran
+with `NODE_ENV=production` while `.env.compose` set `PAYLOAD_DB_PUSH=true`.
+That process-health result is not first-operator readiness.
+
+[L00-S01](parallel-slice-l00-s01-payload-schema-readiness.md) now applies a
+reviewed Payload migration before the CMS starts, with `PAYLOAD_DB_PUSH=false`,
+and the CMS health check is `GET /internal/readyz`. Accept the first operator
+only after that check returns 200, `/admin` renders the first-user page without
+a database error, and a signed-in session loads the portfolio command center.
+Do not treat an `/admin` status code alone as success. Recheck current secrets
+and reviewed model prices before model-backed Eve work.
 
 The Mnemon core extraction merged in `7f169c4`. It changes database
 initialization and requires pgvector. Before updating a live database, verify
@@ -181,14 +177,15 @@ running.
 
 ### Create the first operator
 
+Wait until Compose reports the CMS healthy. That health check calls
+`/internal/readyz` inside the CMS container and fails while the Payload
+`users` table is missing. The public gateway does not route `/internal/readyz`.
+
 Open <http://localhost:8080/>. An unauthenticated request is redirected to the
 Payload login at `/admin`. On an empty Payload database, create the first
-operator account and store its password outside the repository.
-
-First verify that `/admin` renders without a server-side database error and
-that the Payload schema contains its user table. The September 27 local check
-failed this step despite healthy containers. Fix schema bootstrap before
-creating an operator or proceeding to a model-backed run.
+operator account and store its password outside the repository. Confirm
+`/admin` rendered without a server-side database error before creating the
+account.
 
 Confirm that the dashboard renders applications, agents, runs, approvals,
 evidence, opportunities, experiments, and learning views before configuring an
@@ -359,7 +356,8 @@ Before public exposure:
 - terminate HTTPS through Nginx and keep internal ports on loopback;
 - store secrets in root-owned files or systemd credentials, never in the
   repository or generated fleet configuration;
-- generate and review Payload migrations, set `PAYLOAD_DB_PUSH=false`, and set
+- run `./scripts/migrate-payload.sh` after the database backup and before
+  starting `lantern-cms.service`; keep `PAYLOAD_DB_PUSH=false` and
   `NODE_ENV=production`;
 - run checksum-protected Lantern migrations before restarting services;
 - configure backups and complete at least one restore drill;

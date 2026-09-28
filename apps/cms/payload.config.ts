@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { postgresAdapter } from "@payloadcms/db-postgres";
@@ -7,6 +8,7 @@ import { createLanternCommandEndpoint } from "./src/lantern-command-endpoint";
 import { createLanternAgentsEndpoints } from "./src/lantern-agents-endpoints";
 import { materializeSecretEnvironment } from "@lantern/config";
 import { createPayloadCollections } from "./src/collections";
+import { migrations } from "./src/migrations";
 
 const environment = materializeSecretEnvironment(process.env, [
   { name: "PAYLOAD_DATABASE_URL" },
@@ -34,6 +36,40 @@ if (!commandSecret || commandSecret.length < 32)
   throw new Error(
     "LANTERN_CMS_COMMAND_SECRET must contain at least 32 characters",
   );
+const migrationDir = resolve(directory, "src/migrations");
+// The production Next server bundles this config and does not ship
+// src/migrations next to the chunk. A missing directory there is expected.
+// When the source tree is present, every registered migration must be on disk.
+let migrationFiles: Set<string> | undefined;
+try {
+  migrationFiles = new Set(
+    readdirSync(migrationDir)
+      .filter(
+        (file) =>
+          /^\d{8}_\d{6}_.+\.(ts|js)$/.test(file) && !file.endsWith(".d.ts"),
+      )
+      .map((file) => file.replace(/\.(ts|js)$/, "")),
+  );
+} catch (error) {
+  const code =
+    error && typeof error === "object" && "code" in error ? error.code : "";
+  if (code !== "ENOENT")
+    throw new Error(
+      `Payload schema migrations are unreadable (${String(code)})`,
+      { cause: error },
+    );
+}
+const registeredMigrations = new Set(
+  migrations.map((migration) => migration.name),
+);
+if (
+  migrations.length === 0 ||
+  (migrationFiles !== undefined &&
+    (migrations.some((migration) => !migrationFiles.has(migration.name)) ||
+      [...migrationFiles].some((name) => !registeredMigrations.has(name))))
+) {
+  throw new Error("Payload schema migrations are missing");
+}
 
 export default buildConfig({
   logger,
@@ -77,7 +113,12 @@ export default buildConfig({
   ],
   db: postgresAdapter({
     pool: { connectionString: databaseUrl },
+    // Development push is opt-in for a disposable database. Production and
+    // scripts/migrate-payload.sh apply src/migrations instead. Do not set
+    // prodMigrations: Payload 3.90 runs that list during production connect(),
+    // which would hide a skipped migration job from the readiness check.
     push: process.env.PAYLOAD_DB_PUSH === "true",
+    migrationDir,
   }),
   secret,
   routes: {
