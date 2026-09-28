@@ -16,9 +16,14 @@ WORKDIR /workspace
 # Match packageManager in package.json. Installing an unpinned global pnpm can
 # silently cross a CLI major and make the committed lockfile/build commands
 # unusable (pnpm 12 removed `fetch --frozen-lockfile`).
-RUN npm install -g pnpm@12.6.0
+# npm 11 refuses dependency install scripts unless they are named. Without
+# pnpm's postinstall, the global binary is a stub and `pnpm fetch` rejects
+# the lockfile flag this image relies on.
+RUN npm install -g --allow-scripts=pnpm pnpm@12.6.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm fetch --frozen-lockfile
+# pnpm 12.6.0 accepts --frozen-lockfile on install, not on fetch. The install
+# below still refuses a lockfile drift.
+RUN pnpm fetch
 
 COPY . .
 RUN pnpm install --offline --frozen-lockfile
@@ -151,10 +156,22 @@ ENV NODE_ENV=production \
     PORT=3211
 WORKDIR /app
 COPY --from=build --chown=node:node /workspace/apps/cms/.next/standalone/ ./
+# Payload migrates from the source config and TypeScript migration files.
+# Keep that tree beside the standalone server so the traced server modules
+# stay intact. The one-shot job runs scripts/migrate-payload.sh before CMS.
+COPY --from=build --chown=node:node /workspace/package.json /workspace/pnpm-workspace.yaml /workspace/tsconfig.base.json /opt/lantern/cms-src/
+COPY --from=build --chown=node:node /workspace/node_modules /opt/lantern/cms-src/node_modules
+COPY --from=build --chown=node:node /workspace/packages /opt/lantern/cms-src/packages
+COPY --from=build --chown=node:node /workspace/apps/cms/package.json /opt/lantern/cms-src/apps/cms/package.json
+COPY --from=build --chown=node:node /workspace/apps/cms/payload.config.ts /opt/lantern/cms-src/apps/cms/payload.config.ts
+COPY --from=build --chown=node:node /workspace/apps/cms/tsconfig.json /opt/lantern/cms-src/apps/cms/tsconfig.json
+COPY --from=build --chown=node:node /workspace/apps/cms/src /opt/lantern/cms-src/apps/cms/src
+COPY --from=build --chown=node:node /workspace/apps/cms/node_modules /opt/lantern/cms-src/apps/cms/node_modules
+COPY --from=build --chown=node:node --chmod=755 /workspace/scripts/migrate-payload.sh /opt/lantern/cms-src/scripts/migrate-payload.sh
 USER node
 EXPOSE 3211
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=5 \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:3211/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3211/internal/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
 CMD ["node", "apps/cms/server.js"]
 
 FROM nginx:stable-alpine AS gateway
