@@ -18,7 +18,7 @@ describe("marketing prompt projection", () => {
       keyword: "mushroom growing",
       stats: { resultCount: 200, genre: "Education" },
       topApps: Array.from({ length: 80 }, (_, index) => ({
-        name: `app-${index}`,
+        name: `app-${String(index)}`,
         blurb: "x".repeat(40),
       })),
     };
