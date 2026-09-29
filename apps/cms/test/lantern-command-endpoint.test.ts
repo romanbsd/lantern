@@ -73,6 +73,34 @@ describe("Payload Lantern command endpoint", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("identifies a mismatched dashboard host even when the session cookie is unavailable", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const handler = createLanternCommandHandler({
+      lanternUrl: "http://127.0.0.1:3210",
+      secret,
+      serviceId,
+      payloadOrigin,
+      fetchImpl,
+    });
+
+    const response = await handler(
+      payloadRequest(
+        {},
+        {
+          authenticated: false,
+          origin: "https://other-dashboard.example",
+        },
+      ),
+    );
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      error: "untrusted_origin",
+      message: expect.stringContaining("different dashboard host"),
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("relays a validated command with service auth and namespaced user attribution", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()

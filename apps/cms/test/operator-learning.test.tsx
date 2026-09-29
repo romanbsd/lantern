@@ -369,11 +369,23 @@ describe("OperatorLearning", () => {
       <OperatorLearning learning={emptyLearning} />,
     );
 
-    expect(html).toContain("No ranked opportunities.");
+    expect(html).toContain("No opportunities recorded for this application.");
     expect(html).toContain("No product feedback has been recorded.");
     expect(html).toContain("Record experiment decisions");
     expect(html).toContain(
       "Need an unbound experiment and at least one measurement plan",
+    );
+  });
+
+  it("shows a recorded but unevaluated opportunity from the planning read model", () => {
+    const html = renderToStaticMarkup(
+      <OperatorLearning learning={{ ...emptyLearning, opportunityPlanning }} />,
+    );
+
+    expect(html).toContain("First-week guidance");
+    expect(html).toContain("Not evaluated yet.");
+    expect(html).not.toContain(
+      "No opportunities recorded for this application.",
     );
   });
 
@@ -494,7 +506,9 @@ describe("OperatorLearning", () => {
     expect(html).toContain("Effect: running");
     expect(html).toContain("won");
     expect(html).toContain("50%");
-    expect(html).not.toContain("No ranked opportunities.");
+    expect(html).not.toContain(
+      "No opportunities recorded for this application.",
+    );
   });
 
   it("shows a command error without refreshing on non-conflict failures", async () => {
@@ -643,7 +657,7 @@ describe("OperatorLearning", () => {
       `/applications/${applicationId}/learning`,
     );
     expect(applicationLearning).toHaveBeenCalledWith(applicationId);
-    expect(html).toContain("No ranked opportunities.");
+    expect(html).toContain("No opportunities recorded for this application.");
   });
 
   it("returns a scoped 404 when the application does not exist", async () => {
