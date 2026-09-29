@@ -425,16 +425,12 @@ the source is valid. The operational-pilot follow-up should make the bootstrap
 and quality path deterministic on a clean checkout, then exercise this runbook
 against a running Docker daemon.
 
-The next implementation slice is
-[L00-S02 supervised Mycologist first-use pilot](parallel-slice-l00-s02-supervised-mycologist-pilot.md).
-It should stop adding broad capability and instead complete one real pilot:
-
-1. verify the fresh-checkout install, build, and quality sequence;
-2. start Compose and create the first operator;
-3. verify Eve fleet health and worker connectivity;
-4. configure Mycologist with a low ceiling and mutation controls disabled;
-5. execute one public market scan;
-6. materialize one evidence-backed opportunity and hypothesis;
-7. preserve the logs, costs, approvals, and operator friction as launch
-   evidence;
-8. fix only the blockers revealed by that exercise.
+The first-use drill has now completed the core Payload, market-evidence,
+planning, and credentialed Eve path. It has **not** passed every acceptance
+check. The next implementation slice is
+[L00-S02b pilot closeout](parallel-slice-l00-s02b-pilot-closeout.md): reconcile
+the budget audit discrepancy, fix operator-facing Setup and Learning friction,
+rebuild all services from one commit, and complete the remaining refusal and
+isolation checks. The [pilot evidence](pilot-evidence/l00-s02-supervised-mycologist-pilot.md)
+remains the source for what was actually exercised. Do not promote this local
+drill to G2 or VPS proof.

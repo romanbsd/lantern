@@ -134,6 +134,15 @@ opportunity on the ranking list. The ranking list is the planning snapshot.
 - The budget-ceiling update returned success and persisted $5, and
   `audit_events` has no `application.budget_limit.update` row. Later commands
   have audit rows. The missing budget audit is a real gap, not a redaction.
+
+  Reconciliation note (2026-09-29): current source emits
+  `application.budget_limit.updated` (past tense), while the query described
+  above names `application.budget_limit.update`. The complete event-type list
+  below also does not contain `updated`, so this remains unresolved until the
+  same-commit, database-backed replay in
+  [L00-S02b](../parallel-slice-l00-s02b-pilot-closeout.md). Neither spelling
+  alone establishes whether the event was persisted.
+
 - Command errors said `unauthorized` when the browser host was `127.0.0.1`
   and `PAYLOAD_SERVER_URL` was `localhost`. The pilot env now uses
   `http://127.0.0.1:18082` for both. The message is still misleading.

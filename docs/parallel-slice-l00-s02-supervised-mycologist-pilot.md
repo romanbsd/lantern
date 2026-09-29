@@ -1,11 +1,12 @@
 # L00-S02 — Supervised Mycologist first-use pilot
 
-Status: drill in progress on `0ef7e76`. Payload sign-in, the Mycologist
+Status: drill exercised through `5dac72e`, with closeout required. Payload sign-in, the Mycologist
 ceiling, the public US market map, the evidence-linked opportunity and
 hypothesis, and a researcher turn that cites the market observation were
 completed. This is not a passed pilot and
 not a claim that G2 production proofing is complete. Evidence:
 [l00-s02-supervised-mycologist-pilot](pilot-evidence/l00-s02-supervised-mycologist-pilot.md).
+The remaining work is scoped in [L00-S02b pilot closeout](parallel-slice-l00-s02b-pilot-closeout.md).
 
 ## Outcome
 

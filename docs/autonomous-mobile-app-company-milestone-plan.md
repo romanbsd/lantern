@@ -2189,11 +2189,13 @@ production proven.
 
 ## Immediate order
 
-1. **L00-S01 Payload schema bootstrap and readiness** is implemented in
-   `1e24039`, including the reviewed migration and database-backed readiness.
-   Complete **[L00-S02 supervised Mycologist first-use pilot](parallel-slice-l00-s02-supervised-mycologist-pilot.md)**
-   on the merged checkout; record actual operator, cost, evidence, and
-   evidence-linked decision results rather than accepting container health.
+1. **L00-S01** is implemented in `1e24039`. **L00-S02** exercised Payload
+   sign-in, a bounded Mycologist market observation, evidence-linked planning,
+   and credentialed Eve turns on the local stack, but its
+   [pilot evidence](pilot-evidence/l00-s02-supervised-mycologist-pilot.md)
+   still records open defects and unattempted acceptance checks. Complete
+   **[L00-S02b pilot closeout](parallel-slice-l00-s02b-pilot-closeout.md)**
+   before calling the first-use pilot passed.
 2. Complete the remaining **G2-S00** production-proofing: VPS/mid-turn
    restart, live Payload publish/unpublish, and at least one live GA4 or GSC
    collector write. Do not close G2 while these remain fixture-only.
