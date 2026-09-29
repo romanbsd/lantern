@@ -247,3 +247,109 @@ L00-S02 remains **in progress**. Do not close G2-S00 or call the local pilot
 fully accepted until the signed-in operator checks above complete. The
 disposable closeout project may be resumed at `http://127.0.0.1:18083/`;
 its first-user account has not yet been created.
+
+### Signed-in continuation — 2026-09-29
+
+The preceding pending list describes the state before this continuation. A
+disposable first Payload user was created in Chrome. The signed-in portfolio
+showed Mycologist at `$0 / $5` and Spore at `$0 / $100`. Mycologist's Setup
+showed all three kill switches off. The operator clicked **Update budget**
+with the existing `$5` value; the UI reported success and `audit_events`
+gained `application.budget_limit.updated` for application
+`22222222-2222-4222-8222-222222222222`, actor kind `human`, actor ID
+`payload-user:1`. The earlier internal replay remains a separate event.
+
+At the desktop viewport, the Setup Money & controls disclosure opened with a
+pointer click and closed with Return; Profile and Connections also opened. The
+earlier overlap was not reproduced on this image. This is a bounded UI check,
+not proof that every Setup control or viewport is free of overlap. Learning on
+the fresh database correctly said **No opportunities recorded for this
+application**. No opportunity existed in this fresh database yet, so the
+populated Learning view was not re-proven here.
+
+The operator added an application-scoped, secret-free `app-market-mcp`
+connection and attempted a public US `mushroom growing` market-map job. The
+first form submit required explicitly selecting the sole connection after it
+was added. The second submit incorrectly displayed **Market map collection
+queued**, but independent PostgreSQL checks found no agent run, observation,
+evidence, or `aso.app_market.collection.queued` audit event. This was a false
+success message, not a completed collection.
+
+The three Setup forms for AppTweak collection, public market collection, and
+market scan-plan installation did not inspect the HTTP response status. They
+now report a non-2xx response as an error and keep their stable retry key.
+Their connection selectors also adopt a newly added first connection. The
+focused Setup suite passed (22 tests), and an initial `./scripts/quality.sh`
+passed. A production build with build-only validated secrets completed, and
+the disposable CMS image was rebuilt and restarted healthy before the final
+review adjustments; that image does not yet contain the stale-selection and
+shared-error-path refinements. An initial build
+attempt using an invalid short placeholder secret failed validation; that was
+corrected without changing production configuration.
+
+Chrome extension UI reopened during the rebuilt-CMS login, interrupting the
+post-fix browser retry. The actual collector rejection and any subsequent
+observation, opportunity, and hypothesis therefore remain unverified in this
+fresh stack. Do not treat the pre-fix success message as queue evidence.
+
+L00-S02 remains **in progress**. G2-S00 remains open. The next operator drill
+should dismiss the extension UI, sign in at the disposable URL, retry the
+market-map form, record its actual HTTP result and database run/audit state,
+then complete the evidence-linked Learning form only if an observation exists.
+
+### Rebuilt-CMS completion — 2026-09-29
+
+The extension UI was dismissed and the signed-in operator retried the same
+form. It displayed the actual refusal, **Connection cannot collect
+application-scoped public app-market evidence**. PostgreSQL showed the
+connection was enabled but its health was `unchecked`; there was still no
+market run or queue audit. This confirms the prior success message was false,
+and the fail-closed health precondition worked.
+
+The final CMS added a **Health: unchecked/healthy** readout and **Check health**
+button to the existing integration connection card. The button uses the
+authoritative `integration_connection.check` command, not a direct CMS write.
+The signed-in click queued run `7cc0a5ac-f156-437c-8867-ac3b26fb6cf2`,
+which completed, and PostgreSQL recorded `healthy|provider_healthy` plus an
+`integration.health.queued` audit event. After refresh, Setup displayed
+**Health: healthy**. No action switch was enabled.
+
+The next signed-in market-map submit displayed **Market map collection
+queued** and this time had independent persisted evidence: run
+`60e962c1-5ff4-43ac-a97c-b332b040089f` completed, with
+`aso.app_market.collection.queued` audit, public evidence
+`34d1a012-cde9-48da-8358-c268ba4a58d6`, and observation
+`81938992-8058-459e-92b8-45c034948623`. This is a public source claim,
+not a measured Mycologist outcome.
+
+The operator entered that observation in Learning and recorded opportunity
+`aae866d1-3504-4e55-b287-a10d058cdaf7` and hypothesis
+`29e809c4-f577-4ccf-8c5c-270ea34dc5fc`. PostgreSQL join tables link
+observation → opportunity → hypothesis. The hypothesis predicts a later
+comparable US market-map appearance within 28 days **if** a reviewed listing
+change ships; it does not claim one shipped. The operator explicitly deferred
+the opportunity pending activation, baseline metrics, and a reviewed release
+plan. The Learning view showed **Not evaluated yet** and **Current decision:
+deferred**; `opportunity_dispositions` records `deferred` by
+`payload-user:1`. Mycologist and Spore ceilings remain `5000000` and
+`100000000` micros respectively. No model call or publication was made in
+this continuation.
+
+The final CMS image for this continuation is
+`sha256:dc552b3077f7b7016b4b9bf4b532bd0d1c4f37dfadfd2539a66c1b4b37b3e513`.
+The focused Setup suite passed 23 tests; the final `./scripts/quality.sh` and
+placeholder-configured production `pnpm build` passed. Configured OCR review
+session `0fc98288-e077-4bbf-9759-2678cc706e73` returned zero findings
+after earlier low-severity selector/error-path duplication findings were
+addressed. A count-only scan of the latest closeout service logs found no
+credential-shaped matches; the server scan ran over the complete bounded log
+stream rather than relying on truncated output.
+
+L00-S02b is complete as a bounded **local** pilot closeout. The signed-in Setup
+and Learning path is exercised, including one safe fail-closed health refusal.
+The earlier Setup overlap was not reproduced, not declared universally fixed.
+No live exhausted-ceiling model call, cross-application browser citation, or
+publication attempt was made solely for this drill; the focused negative tests
+in the earlier section cover their service seams. This evidence does not close
+G2-S00 or establish native-VPS recovery, live GA4/Search Console writes, or a
+live approved publication/compensation.
