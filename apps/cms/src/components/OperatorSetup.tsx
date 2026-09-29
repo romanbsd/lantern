@@ -676,6 +676,10 @@ function PosthogContractScheduleControls({
       connection.enabled,
   );
   const [connectionId, setConnectionId] = useState(connections[0]?.id ?? "");
+  const selectedConnectionId = resolveSelectedConnectionId(
+    connections,
+    connectionId,
+  );
   const [lookbackDays, setLookbackDays] = useState("28");
   const [freshnessHours, setFreshnessHours] = useState("48");
   const [consentCaveat, setConsentCaveat] = useState("");
@@ -697,7 +701,7 @@ function PosthogContractScheduleControls({
 
   function options() {
     return {
-      connectionId,
+      connectionId: selectedConnectionId,
       lookbackDays: Number(lookbackDays),
       freshnessHours: Number(freshnessHours),
       consentCaveat: consentCaveat.trim(),
@@ -707,7 +711,7 @@ function PosthogContractScheduleControls({
 
   async function requestPreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!connections.some((connection) => connection.id === connectionId)) {
+    if (!selectedConnectionId) {
       setStatus({ kind: "error", message: "Select a PostHog connection." });
       return;
     }
@@ -819,7 +823,7 @@ function PosthogContractScheduleControls({
           {formLabel("Connection", `posthog-plan-connection-${setup.id}`)}
           <select
             id={`posthog-plan-connection-${setup.id}`}
-            value={connectionId}
+            value={selectedConnectionId}
             onChange={(event) => {
               setConnectionId(event.target.value);
               invalidatePreview();
@@ -997,6 +1001,20 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
     if (ok) router.refresh();
   }
 
+  async function checkHealth(connectionId: string) {
+    const ok = await executeCommand(
+      {
+        type: "integration_connection.check",
+        applicationId: asApplicationId(setup.id),
+        input: { connectionId: asIntegrationConnectionId(connectionId) },
+      },
+      setStatus,
+    );
+    if (!ok) return;
+    setStatus({ kind: "success", message: "Health check queued." });
+    router.refresh();
+  }
+
   return (
     <section
       className="space-y-4"
@@ -1016,16 +1034,29 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
             <p className="text-xs text-lantern-ink/50">
               Secret source: {connection.secretRef ?? "none"}
             </p>
-            <button
-              type="button"
-              className={secondaryButtonClass}
-              disabled={status.kind === "loading"}
-              onClick={() =>
-                void setEnabled(connection.id, !connection.enabled)
-              }
-            >
-              {connection.enabled ? "Disable" : "Enable"}
-            </button>
+            <p className="text-xs text-lantern-ink/70">
+              Health: {connection.healthStatus}
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className={secondaryButtonClass}
+                disabled={status.kind === "loading"}
+                onClick={() =>
+                  void setEnabled(connection.id, !connection.enabled)
+                }
+              >
+                {connection.enabled ? "Disable" : "Enable"}
+              </button>
+              <button
+                type="button"
+                className={secondaryButtonClass}
+                disabled={status.kind === "loading" || !connection.enabled}
+                onClick={() => void checkHealth(connection.id)}
+              >
+                Check health
+              </button>
+            </div>
           </article>
         ))
       )}
@@ -1287,6 +1318,10 @@ function AppTweakKeywordMetricsControls({
     (connection) => connection.provider === appTweakProvider,
   );
   const [connectionId, setConnectionId] = useState(connections[0]?.id ?? "");
+  const selectedConnectionId = resolveSelectedConnectionId(
+    connections,
+    connectionId,
+  );
   const [keywords, setKeywords] = useState("");
   const [country, setCountry] = useState("us");
   const [language, setLanguage] = useState("en");
@@ -1299,7 +1334,9 @@ function AppTweakKeywordMetricsControls({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const connection = connections.find((item) => item.id === connectionId);
+    const connection = connections.find(
+      (item) => item.id === selectedConnectionId,
+    );
     if (!connection) {
       setStatus({ kind: "error", message: "Select an AppTweak connection." });
       return;
@@ -1308,7 +1345,7 @@ function AppTweakKeywordMetricsControls({
     retryIdempotencyKey.current = idempotencyKey;
     setStatus({ kind: "loading" });
     try {
-      await submitLanternCommand({
+      await submitCheckedCommand({
         type: "apptweak_keyword_metrics_collection.queue",
         applicationId: asApplicationId(setup.id),
         input: {
@@ -1364,7 +1401,7 @@ function AppTweakKeywordMetricsControls({
           {formLabel("Connection", `apptweak-connection-${setup.id}`)}
           <select
             id={`apptweak-connection-${setup.id}`}
-            value={connectionId}
+            value={selectedConnectionId}
             onChange={(event) => setConnectionId(event.target.value)}
             disabled={status.kind === "loading"}
             className={fieldClass}
@@ -1454,6 +1491,10 @@ function AppMarketControls({ setup }: { setup: ApplicationSetup }) {
     (connection) => connection.provider === appMarketProvider,
   );
   const [connectionId, setConnectionId] = useState(connections[0]?.id ?? "");
+  const selectedConnectionId = resolveSelectedConnectionId(
+    connections,
+    connectionId,
+  );
   const [keyword, setKeyword] = useState("");
   const [country, setCountry] = useState("US");
   const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
@@ -1461,7 +1502,9 @@ function AppMarketControls({ setup }: { setup: ApplicationSetup }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const connection = connections.find((item) => item.id === connectionId);
+    const connection = connections.find(
+      (item) => item.id === selectedConnectionId,
+    );
     if (!connection) {
       setStatus({ kind: "error", message: "Select an app-market connection." });
       return;
@@ -1470,7 +1513,7 @@ function AppMarketControls({ setup }: { setup: ApplicationSetup }) {
     retryIdempotencyKey.current = idempotencyKey;
     setStatus({ kind: "loading" });
     try {
-      await submitLanternCommand({
+      await submitCheckedCommand({
         type: "app_market_collection.queue",
         applicationId: asApplicationId(setup.id),
         input: {
@@ -1519,7 +1562,7 @@ function AppMarketControls({ setup }: { setup: ApplicationSetup }) {
           {formLabel("Connection", `app-market-connection-${setup.id}`)}
           <select
             id={`app-market-connection-${setup.id}`}
-            value={connectionId}
+            value={selectedConnectionId}
             onChange={(event) => setConnectionId(event.target.value)}
             disabled={status.kind === "loading"}
             className={fieldClass}
@@ -1575,6 +1618,10 @@ function AppMarketScanPlanControls({ setup }: { setup: ApplicationSetup }) {
     (connection) => connection.provider === appMarketProvider,
   );
   const [connectionId, setConnectionId] = useState(connections[0]?.id ?? "");
+  const selectedConnectionId = resolveSelectedConnectionId(
+    connections,
+    connectionId,
+  );
   const [marketKeyword, setMarketKeyword] = useState("");
   const [keywords, setKeywords] = useState("");
   const [appIds, setAppIds] = useState(
@@ -1587,7 +1634,9 @@ function AppMarketScanPlanControls({ setup }: { setup: ApplicationSetup }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!connections.some((connection) => connection.id === connectionId)) {
+    if (
+      !connections.some((connection) => connection.id === selectedConnectionId)
+    ) {
       setStatus({ kind: "error", message: "Select an app-market connection." });
       return;
     }
@@ -1595,12 +1644,12 @@ function AppMarketScanPlanControls({ setup }: { setup: ApplicationSetup }) {
     requestId.current = stableRequestId;
     setStatus({ kind: "loading" });
     try {
-      await submitLanternCommand({
+      await submitCheckedCommand({
         type: "app_market_scan_plan.install",
         applicationId: asApplicationId(setup.id),
         input: {
           requestId: stableRequestId,
-          connectionId: asIntegrationConnectionId(connectionId),
+          connectionId: asIntegrationConnectionId(selectedConnectionId),
           country,
           marketKeyword,
           keywords: commaSeparated(keywords),
@@ -1650,7 +1699,7 @@ function AppMarketScanPlanControls({ setup }: { setup: ApplicationSetup }) {
           {formLabel("Connection", `app-market-plan-connection-${setup.id}`)}
           <select
             id={`app-market-plan-connection-${setup.id}`}
-            value={connectionId}
+            value={selectedConnectionId}
             onChange={(event) => setConnectionId(event.target.value)}
             disabled={status.kind === "loading"}
             className={fieldClass}
@@ -2405,6 +2454,15 @@ function asMoneyMicros(value: string): MoneyMicros {
   return value as MoneyMicros;
 }
 
+function resolveSelectedConnectionId(
+  connections: readonly { id: string }[],
+  connectionId: string,
+): string {
+  return connections.some((item) => item.id === connectionId)
+    ? connectionId
+    : (connections[0]?.id ?? "");
+}
+
 function asApplicationId(value: string): ApplicationId {
   return value as ApplicationId;
 }
@@ -2426,9 +2484,8 @@ async function executeCommand(
   setStatus: (status: FormStatus) => void,
 ): Promise<boolean> {
   setStatus({ kind: "loading" });
-  let response: Response;
   try {
-    response = await submitLanternCommand(command);
+    await submitCheckedCommand(command);
   } catch (error) {
     setStatus({
       kind: "error",
@@ -2439,22 +2496,22 @@ async function executeCommand(
     });
     return false;
   }
-
-  if (!response.ok) {
-    let body: unknown = null;
-    try {
-      body = await response.json();
-    } catch {
-      body = null;
-    }
-    setStatus({
-      kind: "error",
-      message: messageFromResponseBody(response.status, body),
-    });
-    return false;
-  }
   setStatus({ kind: "success", message: "Command submitted successfully." });
   return true;
+}
+
+async function submitCheckedCommand(
+  command: PayloadOperatorCommand,
+): Promise<void> {
+  const response = await submitLanternCommand(command);
+  if (response.ok) return;
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    // Preserve the HTTP status when the upstream error body is malformed.
+  }
+  throw new Error(messageFromResponseBody(response.status, body));
 }
 
 function messageFromResponseBody(status: number, body: unknown): string {

@@ -121,6 +121,42 @@ describe("OperatorSetup", () => {
     expect(apply.disabled).toBe(false);
   });
 
+  it("shows unchecked connection health and queues a scoped health check", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const connectionId = "e2222222-2222-4222-8222-222222222222";
+    const { container } = renderSetup({
+      ...setup,
+      integrationConnections: [
+        {
+          id: connectionId,
+          scope: "application",
+          provider: "app-market-mcp",
+          displayName: "Public Apple market",
+          accountIdentity: "apple-public-market",
+          secretRef: null,
+          enabled: true,
+          healthStatus: "unchecked",
+          lastCheckedAt: null,
+        },
+      ],
+    });
+    expect(container.textContent).toContain("Health: unchecked");
+    const check = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Check health",
+    )!;
+    check.click();
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Health check queued."),
+    );
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      type: "integration_connection.check",
+      applicationId,
+      input: { connectionId },
+    });
+  });
+
   it("opens only the requested setup section", () => {
     const closed = renderToStaticMarkup(<OperatorSetup setup={setup} />);
     expect(closed).not.toContain('open=""');
@@ -318,6 +354,47 @@ describe("OperatorSetup", () => {
     });
   });
 
+  it("does not claim an AppTweak collection was queued after an HTTP rejection", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: "Connection is not healthy" }), {
+        status: 409,
+      }),
+    );
+    const { container } = renderSetup({
+      ...setup,
+      integrationConnections: [
+        {
+          id: "e1111111-1111-4111-8111-111111111111",
+          scope: "application",
+          provider: "apptweak",
+          displayName: "Lantern AppTweak",
+          accountIdentity: "accounts/lantern",
+          secretRef: "LANTERN_APPTWEAK_API_KEY",
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-08T10:00:00.000Z",
+        },
+      ],
+    });
+    changeInput(
+      container.querySelector<HTMLInputElement>(
+        `#apptweak-keywords-${applicationId}`,
+      )!,
+      "mushroom growing",
+    );
+    container
+      .querySelector<HTMLFormElement>(
+        `form[data-section="apptweak-keywords-${applicationId}"]`,
+      )!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Connection is not healthy"),
+    );
+    expect(container.textContent).not.toContain(
+      "ASO keyword collection queued.",
+    );
+  });
+
   it("queues a public market map and retains its idempotency key on retry", async () => {
     vi.mocked(submitLanternCommand)
       .mockRejectedValueOnce(new Error("connection closed"))
@@ -378,6 +455,142 @@ describe("OperatorSetup", () => {
         idempotencyKey: (calls[0]?.[0] as { input: { idempotencyKey: string } })
           .input.idempotencyKey,
       },
+    });
+  });
+
+  it("shows a market queue rejection instead of false success", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "ApplicationNotActive" }), {
+        status: 409,
+      }),
+    );
+    const { container } = renderSetup({
+      ...setup,
+      integrationConnections: [
+        {
+          id: "e2222222-2222-4222-8222-222222222222",
+          scope: "application",
+          provider: "app-market-mcp",
+          displayName: "Public Apple market",
+          accountIdentity: "apple-public-market",
+          secretRef: null,
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-08T10:00:00.000Z",
+        },
+      ],
+    });
+    changeInput(
+      container.querySelector<HTMLInputElement>(
+        `#app-market-keyword-${applicationId}`,
+      )!,
+      "mushroom growing",
+    );
+    container
+      .querySelector<HTMLFormElement>(
+        `form[data-section="app-market-${applicationId}"]`,
+      )!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("ApplicationNotActive"),
+    );
+    expect(container.textContent).not.toContain(
+      "Market map collection queued.",
+    );
+  });
+
+  it("selects a newly added public market connection without another operator click", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const { container, root } = renderSetup();
+    flushSync(() => {
+      root.render(
+        <OperatorSetup
+          setup={{
+            ...setup,
+            integrationConnections: [
+              {
+                id: "e2222222-2222-4222-8222-222222222222",
+                scope: "application",
+                provider: "app-market-mcp",
+                displayName: "Public Apple market",
+                accountIdentity: "apple-public-market",
+                secretRef: null,
+                enabled: true,
+                healthStatus: "healthy",
+                lastCheckedAt: "2026-09-08T10:00:00.000Z",
+              },
+            ],
+          }}
+        />,
+      );
+    });
+    changeInput(
+      container.querySelector<HTMLInputElement>(
+        `#app-market-keyword-${applicationId}`,
+      )!,
+      "mushroom growing",
+    );
+    container
+      .querySelector<HTMLFormElement>(
+        `form[data-section="app-market-${applicationId}"]`,
+      )!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Market map collection queued."),
+    );
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      input: { connectionId: "e2222222-2222-4222-8222-222222222222" },
+    });
+  });
+
+  it("falls back when the selected public market connection disappears on refresh", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const connection = {
+      id: "e2222222-2222-4222-8222-222222222222",
+      scope: "application" as const,
+      provider: "app-market-mcp",
+      displayName: "Public Apple market",
+      accountIdentity: "apple-public-market",
+      secretRef: null,
+      enabled: true,
+      healthStatus: "healthy" as const,
+      lastCheckedAt: "2026-09-08T10:00:00.000Z",
+    };
+    const { container, root } = renderSetup({
+      ...setup,
+      integrationConnections: [connection],
+    });
+    const replacementId = "e3333333-3333-4333-8333-333333333333";
+    flushSync(() => {
+      root.render(
+        <OperatorSetup
+          setup={{
+            ...setup,
+            integrationConnections: [{ ...connection, id: replacementId }],
+          }}
+        />,
+      );
+    });
+    changeInput(
+      container.querySelector<HTMLInputElement>(
+        `#app-market-keyword-${applicationId}`,
+      )!,
+      "mushroom growing",
+    );
+    container
+      .querySelector<HTMLFormElement>(
+        `form[data-section="app-market-${applicationId}"]`,
+      )!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("Market map collection queued."),
+    );
+    expect(vi.mocked(submitLanternCommand).mock.calls[0]?.[0]).toMatchObject({
+      input: { connectionId: replacementId },
     });
   });
 
@@ -457,6 +670,45 @@ describe("OperatorSetup", () => {
           .requestId,
       },
     });
+  });
+
+  it("does not claim a market scan plan was installed after an HTTP rejection", async () => {
+    vi.mocked(submitLanternCommand).mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "ApplicationNotActive" }), {
+        status: 409,
+      }),
+    );
+    const { container } = renderSetup({
+      ...setup,
+      integrationConnections: [
+        {
+          id: "e2222222-2222-4222-8222-222222222222",
+          scope: "application",
+          provider: "app-market-mcp",
+          displayName: "Public Apple market",
+          accountIdentity: "apple-public-market",
+          secretRef: null,
+          enabled: true,
+          healthStatus: "healthy",
+          lastCheckedAt: "2026-09-08T10:00:00.000Z",
+        },
+      ],
+    });
+    changeInput(
+      container.querySelector(`#app-market-plan-market-${applicationId}`)!,
+      "mushroom growing",
+    );
+    container
+      .querySelector<HTMLFormElement>(
+        `form[data-section="app-market-scan-plan-${applicationId}"]`,
+      )!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("ApplicationNotActive"),
+    );
+    expect(container.textContent).not.toContain(
+      "Seven market scan templates installed.",
+    );
   });
 
   it("omits Archive for a retired application", () => {
