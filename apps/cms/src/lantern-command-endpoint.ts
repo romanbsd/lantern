@@ -30,16 +30,30 @@ export function createLanternCommandHandler(options: {
   const target = new URL("/internal/payload/commands", options.lanternUrl);
 
   return async (request) => {
-    if (!request.user) {
-      return Response.json({ error: "unauthorized" }, { status: 401 });
-    }
     const origin = request.headers.get("origin");
     if (origin !== options.payloadOrigin) {
       request.payload.logger.warn(
         { eventType: "payload.command.untrusted_origin", origin },
         "Rejected Payload command from untrusted origin",
       );
-      return Response.json({ error: "untrusted_origin" }, { status: 403 });
+      return Response.json(
+        {
+          error: "untrusted_origin",
+          message:
+            "This request came from a different dashboard host. Reopen the configured dashboard URL and sign in there.",
+        },
+        { status: 403 },
+      );
+    }
+    if (!request.user) {
+      return Response.json(
+        {
+          error: "unauthorized",
+          message:
+            "Your dashboard session is unavailable. Sign in again using the configured dashboard host.",
+        },
+        { status: 401 },
+      );
     }
 
     if (!request.json) {

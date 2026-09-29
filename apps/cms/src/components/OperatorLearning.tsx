@@ -699,7 +699,10 @@ function OpportunityPlanningControls({
         </form>
       </Card>
       {learning.opportunityPlanning.rankings.length === 0 ? (
-        <EmptyState>No ranked opportunities.</EmptyState>
+        <EmptyState>
+          No opportunities recorded for this application. Record one from
+          evidence above; evaluated opportunities will show a score here.
+        </EmptyState>
       ) : (
         learning.opportunityPlanning.rankings.map((ranking) => (
           <OpportunityCard

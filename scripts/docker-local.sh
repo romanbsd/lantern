@@ -31,7 +31,7 @@ case "$command" in
   up)
     compose config --quiet
     compose up --build -d --wait
-    http_port=$(sed -n 's/^LANTERN_HTTP_PORT=//p' "$environment_file" | tail -n 1)
+    http_port=${LANTERN_HTTP_PORT:-$(sed -n 's/^LANTERN_HTTP_PORT=//p' "$environment_file" | tail -n 1)}
     echo "Lantern is ready at http://localhost:${http_port:-8080}"
     ;;
   down)
