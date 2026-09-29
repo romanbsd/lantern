@@ -170,3 +170,80 @@ Values were not copied into this report.
 Mid-turn and clean-VPS RunWisp recovery, an approved Payload publish and
 compensating unpublish with a public URL, and a live GA4 or Search Console
 ledger write.
+
+## L00-S02b closeout progress — 2026-09-29
+
+Implementation commit: `1239e80`. The older results above remain a record of
+the first drill; the checks below use a new disposable Compose project,
+`lantern-l00-s02b-closeout`, with fresh project-owned PostgreSQL volumes and
+gateway port `18083`. The pre-existing `lantern-l00-s02-pilot` volumes were not
+reset or removed. The application images were built from the working tree that
+became `1239e80`; the local-runner port-message edit was committed afterward,
+so this is production-shaped local evidence, not an immutable-release-image
+attestation.
+
+### Passed
+
+- All seven long-running closeout services reported healthy. The Payload
+  database recorded migration `20260927_210523_initial_schema`, and CMS
+  readiness was backed by its database check. Immutable image IDs:
+
+  | Service | Image ID                                                                  |
+  | ------- | ------------------------------------------------------------------------- |
+  | CMS     | `sha256:534e482bd375fe9595d9156596e15d026822a03cc1e0afdd6f77f0e894e16734` |
+  | Gateway | `sha256:fe251ef805b76ef742b8803322441f3cd9c9bded99acb3a4f69f669b662bd2bd` |
+  | Worker  | `sha256:50b6389b9ecc1f79c79a05fb92b6eefa3692b41dd4faaeb8f6c43acd3f441dc4` |
+  | Server  | `sha256:f0abe67b0c94a4bfb91f8b4b3e31969094b3bb8ef567fd26b84528a459c3251b` |
+  | RunWisp | `sha256:7879ae5dc76f149897ae153e9479557d7aa8cb36a1e830ee6d23d086c230f204` |
+
+- The old pilot database still has no budget-change audit event. Its server
+  container was created before the later L00-S02 commits. On the fresh
+  closeout stack, an internal Payload-command-service replay of Mycologist's
+  $5 ceiling returned HTTP 200 and persisted `5000000` micros in both
+  `applications` and `budget_limits`. `audit_events` contains
+  `application.budget_limit.updated` for Mycologist with actor kind `human`
+  and actor ID `payload-user:closeout-test`. Spore remained at `100000000`
+  micros. This verifies the current service path, **not** the signed-in browser
+  relay. The old missing row is consistent with a stale runtime but its exact
+  cause is not proven.
+- A real-PostgreSQL regression test now checks persisted ceiling, scoped audit,
+  repeated update, and noninterference with another application. The
+  budget-store and dashboard PostgreSQL suites passed on a separate
+  disposable `lantern_test` database: 19 tests in three files. Focused CMS,
+  cross-application citation, worker-pricing, and disabled-publisher suites
+  passed: 121 tests in seven files. The full `./scripts/quality.sh` and
+  placeholder-configured `pnpm build` passed after rebuilding local package
+  declarations.
+- The Payload command endpoint now returns a distinct, non-secret
+  `untrusted_origin` message before checking the session, rather than showing
+  `unauthorized` for a host mismatch. A focused test covers a missing session
+  cookie plus mismatched origin. Learning's empty copy now says no
+  opportunities were recorded; the existing planning read model already
+  includes unevaluated opportunities and their cards say `Not evaluated yet`.
+  OCR identified and removed an unnecessary duplicate opportunities query.
+  The second configured OCR review returned zero findings.
+- A bounded pattern scan of closeout server, worker, CMS, and RunWisp logs
+  found no `sk-`, bearer-token, or PostgreSQL URL-with-password matches. No
+  credentials or raw provider payloads were copied into this report.
+
+### Still pending
+
+- Chrome reached the disposable `/admin/create-first-user` page, but an
+  unrelated extension popup blocked browser control before a test operator
+  could be created. No signed-in Setup or Learning pointer/keyboard
+  click-through was completed. The reported Setup `<details>` overlap is
+  therefore **unreproduced**, not fixed or dismissed.
+- The new authenticated Payload-to-Lantern command relay has not been
+  exercised in the browser; only its endpoint test and the internal service
+  replay passed. The original opportunity display discrepancy cannot be
+  attributed conclusively until the rebuilt signed-in Learning view is read.
+- A live exhausted-ceiling or missing-price model refusal, cross-application
+  browser submit, and disabled-publication browser submit were not performed.
+  Focused negative tests cover their service seams without spending money or
+  triggering an external mutation. No new model call, publication, or
+  measured outcome occurred in this closeout drill.
+
+L00-S02 remains **in progress**. Do not close G2-S00 or call the local pilot
+fully accepted until the signed-in operator checks above complete. The
+disposable closeout project may be resumed at `http://127.0.0.1:18083/`;
+its first-user account has not yet been created.

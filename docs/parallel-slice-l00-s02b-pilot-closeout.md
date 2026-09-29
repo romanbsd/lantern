@@ -1,6 +1,7 @@
 # L00-S02b — Close the supervised Mycologist pilot
 
-Status: proposed next slice after `5dac72e`. This closes the acceptance gaps
+Status: implementation and database replay in progress on `1239e80`; the
+signed-in browser drill remains pending. This closes the acceptance gaps
 recorded in [the L00-S02 pilot evidence](pilot-evidence/l00-s02-supervised-mycologist-pilot.md),
 not G2-S00. It should be a small correction-and-verification slice, not a new
 agent or marketing capability.
