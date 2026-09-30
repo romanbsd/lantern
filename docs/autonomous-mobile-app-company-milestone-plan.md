@@ -2195,7 +2195,8 @@ production proven.
    is a local-stack result, not VPS proof.
 2. Complete the remaining **G2-S00** production-proofing: VPS/mid-turn
    restart, live Payload publish/unpublish, and at least one live GA4 or GSC
-   collector write. Do not close G2 while these remain fixture-only.
+   collector write. The read-only native VPS preflight is available via
+   `pnpm preflight:g2`; it does not close G2 while these remain fixture-only.
 3. Run `pnpm smoke:artifact-s3` for **M04-S05** against the selected Garage or
    hosted S3-compatible bucket; implementation, the smoke utility, and local
    PostgreSQL integration are complete, but credentialed evidence is pending.

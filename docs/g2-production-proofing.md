@@ -6,6 +6,28 @@ This drill is the release gate between the locally implemented owned-content
 loop and store mutation work. It requires one application's real records from
 one bounded drill window. A green test database is not evidence for this gate.
 
+## Native VPS preflight (read-only)
+
+After deploying the native systemd units, run this **on the Linux VPS** from
+`/opt/lantern/current`:
+
+```bash
+pnpm preflight:g2
+```
+
+The JSON report checks that the four Lantern units are active and enabled;
+the server, worker, and schema-backed CMS readiness endpoints respond on
+loopback; the generated Eve endpoint map contains the first eight marketing
+roles with credential-free loopback URLs; every Eve health endpoint responds;
+and all expected TCP listeners are bound only to loopback. Set
+`LANTERN_EVE_ENDPOINTS_JSON` only if the generated endpoint map is installed
+outside its default path. The script only reads systemd, `ss`, the generated
+map, and private HTTP endpoints. It does not load or print credentials, change
+service state, or call external providers. Exit `0` means preflight passed;
+exit `2` returns a failed report. A failed report must be repaired before the
+live drill, but even a passing report is **not** G2 evidence: retain it beside
+the separate VPS/process, provider, public-URL, and database-lineage records.
+
 ## What the verifier proves
 
 `pnpm proof:g2` reads Lantern's authoritative PostgreSQL database and checks:

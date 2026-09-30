@@ -425,12 +425,8 @@ the source is valid. The operational-pilot follow-up should make the bootstrap
 and quality path deterministic on a clean checkout, then exercise this runbook
 against a running Docker daemon.
 
-The first-use drill has now completed the core Payload, market-evidence,
-planning, and credentialed Eve path. It has **not** passed every acceptance
-check. The next implementation slice is
-[L00-S02b pilot closeout](parallel-slice-l00-s02b-pilot-closeout.md): reconcile
-the budget audit discrepancy, fix operator-facing Setup and Learning friction,
-rebuild all services from one commit, and complete the remaining refusal and
-isolation checks. The [pilot evidence](pilot-evidence/l00-s02-supervised-mycologist-pilot.md)
-remains the source for what was actually exercised. Do not promote this local
-drill to G2 or VPS proof.
+The signed-in first-use drill closed its local pilot acceptance in `4fede2e`.
+The [pilot evidence](pilot-evidence/l00-s02-supervised-mycologist-pilot.md)
+remains the source for what was actually exercised. Do not promote that local
+drill to G2 or VPS proof. The next operational gate is the native host
+[G2 preflight and live drill](g2-production-proofing.md).

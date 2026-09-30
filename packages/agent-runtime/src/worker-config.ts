@@ -83,7 +83,7 @@ const EnvironmentSchema = z
       .min(1)
       .max(3650)
       .default(180),
-    LANTERN_WORKER_HEALTH_HOST: z.string().trim().min(1).default("0.0.0.0"),
+    LANTERN_WORKER_HEALTH_HOST: z.string().trim().min(1).default("127.0.0.1"),
     LANTERN_WORKER_HEALTH_PORT: z.coerce
       .number()
       .int()
