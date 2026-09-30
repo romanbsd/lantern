@@ -11,7 +11,7 @@
   "dependencies": {
     "@ai-sdk/openai": "^4.0.78",
     "@lantern/agent-runtime": "workspace:*",
-    "eve": "^0.67.0"
+    "eve": "^0.67.1"
   },
   "devDependencies": {
     "typescript": "^6.0.3"
