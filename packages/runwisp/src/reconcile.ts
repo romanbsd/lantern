@@ -1,6 +1,7 @@
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
+import { tmpdir } from "node:os";
 import {
   eveFleetServiceName,
   type EveFleetAgent,
@@ -221,40 +222,48 @@ async function runRunwispValidate(
   configPath: string,
   binary: string,
 ): Promise<{ ok: boolean; detail: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(
-      binary,
-      ["validate", "--config", configPath, "--json"],
-      {
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    });
-    child.on("error", (error) => {
-      resolve({ ok: false, detail: error.message });
-    });
-    child.on("close", (code) => {
-      if (code === 0) {
-        resolve({ ok: true, detail: stdout.trim() || "valid" });
-        return;
-      }
-      resolve({
-        ok: false,
-        detail: (
-          stdout ||
-          stderr ||
-          `runwisp validate exited ${String(code)}`
-        ).slice(0, 4_000),
+  // RunWisp creates .runwisp while validating. Isolate that state from both
+  // the read-only release tree and other concurrent validations.
+  const scratch = await mkdtemp(join(tmpdir(), "lantern-runwisp-validate-"));
+  try {
+    return await new Promise((resolve) => {
+      const child = spawn(
+        binary,
+        ["validate", "--config", configPath, "--json"],
+        {
+          cwd: scratch,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+      child.on("error", (error) => {
+        resolve({ ok: false, detail: error.message });
+      });
+      child.on("close", (code) => {
+        if (code === 0) {
+          resolve({ ok: true, detail: stdout.trim() || "valid" });
+          return;
+        }
+        resolve({
+          ok: false,
+          detail: (
+            stdout ||
+            stderr ||
+            `runwisp validate exited ${String(code)}`
+          ).slice(0, 4_000),
+        });
       });
     });
-  });
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 }
 
 export async function checkEveHttpHealth(

@@ -1,5 +1,27 @@
 # G2 production-proofing drill
 
+## Disposable Ubuntu native-host rehearsal
+
+Before using a real VPS, run `bash scripts/vps-e2e.sh`. The harness pulls the
+current official `ubuntu:latest` image, builds Lantern for Linux, starts one
+privileged Ubuntu container with systemd and PostgreSQL on that same host,
+provisions roles and schemas, and starts the same four native
+systemd units used by the VPS deployment. It checks the migrated local
+database, private health, the Eve fleet endpoint map, rendered CMS admin HTML,
+disposable first-user registration/login and persisted user record, and recovery
+after PostgreSQL and RunWisp restarts followed by a 30-second stability check. Test
+passwords are generated per run; no live provider key is needed or used.
+
+Docker with enough free space for the release build is required. `--skip-build`
+reuses locally tagged images during debugging; `--keep` retains only that
+uniquely named Compose project for diagnosis. Without `--keep`, the harness
+removes its disposable container and database. This is an end-to-end
+native-process **rehearsal**, not proof of a real VPS, public proxy/TLS,
+backups, live integrations, or the G2 operator drill below.
+Run only one rehearsal at a time: each one starts eight Eve roles, and parallel
+full fleets can exhaust a small Docker VM's memory. If using `--keep`, stop and
+remove that disposable project before starting another.
+
 Status: verifier implemented; no live drill has passed yet.
 
 This drill is the release gate between the locally implemented owned-content

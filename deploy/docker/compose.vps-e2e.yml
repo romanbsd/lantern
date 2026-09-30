@@ -1,0 +1,26 @@
+# Disposable native-host rehearsal. This is deliberately separate from the
+# application Compose deployment: one Ubuntu systemd container hosts PostgreSQL
+# and all four native Lantern units, just like a single-host VPS.
+services:
+  vps:
+    image: lantern-vps-e2e-host:local
+    privileged: true
+    cgroup: host
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    tmpfs:
+      - /run
+      - /run/lock
+    environment:
+      PAYLOAD_SERVER_URL: http://127.0.0.1:3211
+      LANTERN_E2E_CONTROL_PASSWORD: ${LANTERN_E2E_CONTROL_PASSWORD:?required}
+      LANTERN_E2E_PAYLOAD_PASSWORD: ${LANTERN_E2E_PAYLOAD_PASSWORD:?required}
+      LANTERN_E2E_API_PASSWORD: ${LANTERN_E2E_API_PASSWORD:?required}
+      LANTERN_E2E_WORKER_PASSWORD: ${LANTERN_E2E_WORKER_PASSWORD:?required}
+      LANTERN_E2E_DASHBOARD_PASSWORD: ${LANTERN_E2E_DASHBOARD_PASSWORD:?required}
+      LANTERN_E2E_PAYLOAD_SECRET: ${LANTERN_E2E_PAYLOAD_SECRET:?required}
+      LANTERN_E2E_COMMAND_SECRET: ${LANTERN_E2E_COMMAND_SECRET:?required}
+      LANTERN_E2E_AUTH_SECRET: ${LANTERN_E2E_AUTH_SECRET:?required}
+      LANTERN_E2E_OPENSOUL_SECRET: ${LANTERN_E2E_OPENSOUL_SECRET:?required}
+      LANTERN_E2E_OPERATOR_PASSWORD: ${LANTERN_E2E_OPERATOR_PASSWORD:?required}
+      LANTERN_E2E_OPENAI_API_KEY: ${LANTERN_E2E_OPENAI_API_KEY:-test-only-no-provider-call}

@@ -16,7 +16,7 @@ Environment=RUNWISP_HOST=127.0.0.1
 Environment=RUNWISP_PORT=9477
 # Prefer a fixed password via LoadCredential in production; leave unset for ephemeral.
 # EnvironmentFile=-/etc/lantern/runwisp.env
-ExecStart=/opt/lantern/current/node_modules/.bin/runwisp daemon --config /etc/runwisp/runwisp.toml --data /var/lib/runwisp --socket /run/lantern/runwisp.sock --host 127.0.0.1 --port 9477
+ExecStart=/opt/lantern/current/packages/runwisp/node_modules/.bin/runwisp daemon --config /etc/runwisp/runwisp.toml --data /var/lib/runwisp --socket /run/lantern/runwisp.sock --host 127.0.0.1 --port 9477
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=45s
@@ -24,7 +24,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/runwisp /etc/runwisp/conf.d /opt/lantern/current/var/eve-fleet
+ReadWritePaths=/var/lib/runwisp /var/lib/lantern/eve-workflow /etc/runwisp/conf.d /opt/lantern/current/var/eve-fleet
 UMask=0077
 
 [Install]

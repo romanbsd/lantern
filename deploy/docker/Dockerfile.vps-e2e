@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1
+# A disposable systemd host, not the Lantern production image. Build the
+# repository's normal Linux release first, then install it into current Ubuntu.
+ARG UBUNTU_IMAGE=ubuntu:latest
+ARG RELEASE_IMAGE=lantern-vps-e2e-release:local
+
+FROM node:26-trixie-slim AS node-runtime
+FROM ${RELEASE_IMAGE} AS release
+FROM ${UBUNTU_IMAGE}
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+      ca-certificates curl dbus iproute2 libatomic1 postgresql-18 \
+      postgresql-18-pgvector python3 \
+      systemd systemd-sysv util-linux \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -sf /usr/local/bin/node /usr/bin/node
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=release /workspace /opt/lantern/releases/e2e
+RUN groupadd --system lantern \
+    && useradd --system --gid lantern --home-dir /var/lib/lantern --shell /usr/sbin/nologin lantern \
+    && mkdir -p /etc/lantern/eve-workers /etc/runwisp/conf.d \
+      /var/lib/lantern/eve-workflow /var/lib/lantern/backups /var/lib/runwisp \
+      /run/lantern /opt/lantern/releases/e2e/var/eve-fleet \
+    && ln -s /opt/lantern/releases/e2e /opt/lantern/current \
+    && ln -s /opt/lantern/current/packages/runwisp/node_modules/.bin/runwisp /usr/local/bin/runwisp \
+    && chown -R lantern:lantern /var/lib/lantern /var/lib/runwisp \
+      /etc/runwisp/conf.d /run/lantern \
+      /opt/lantern/releases/e2e/var/eve-fleet \
+    && chown root:lantern /etc/lantern /etc/lantern/eve-workers \
+    && chmod 750 /etc/lantern /etc/lantern/eve-workers
+COPY deploy/systemd/lantern-server.service deploy/systemd/lantern-worker.service \
+     deploy/systemd/lantern-cms.service deploy/systemd/lantern-runwisp.service \
+     /etc/systemd/system/
+COPY deploy/runwisp/runwisp.toml /etc/runwisp/runwisp.toml
+COPY --chmod=755 deploy/docker/vps-e2e-setup.sh /usr/local/bin/lantern-vps-e2e-setup
+COPY --chmod=755 scripts/vps-e2e-operator.mjs /usr/local/bin/lantern-vps-e2e-operator
+RUN for role_dir in /opt/lantern/current/apps/eve-marketing-team/agents/*; do \
+      role="$(basename "$role_dir")"; \
+      mkdir -p "/var/lib/lantern/eve-workflow/$role"; \
+      rm -rf "$role_dir/.eve"; \
+      ln -s "/var/lib/lantern/eve-workflow/$role" "$role_dir/.eve"; \
+    done \
+    && chown -R lantern:lantern /var/lib/lantern/eve-workflow
+
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
