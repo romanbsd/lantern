@@ -58,6 +58,9 @@ live-drill instructions are in
 verifier does not mean the live gate has passed. On a native Linux deployment,
 run `pnpm preflight:g2` before the live drill to check local systemd, readiness,
 fleet endpoints, and loopback listeners; this is preparation, not G2 proof.
+For a disposable single-host Ubuntu rehearsal (PostgreSQL, pgvector, systemd,
+and all Lantern units on one host), run `bash scripts/vps-e2e.sh`; see the
+[G2 drill guide](docs/g2-production-proofing.md) for its limits.
 
 Payload also provides an in-house product-feedback intake and triage workflow.
 Submissions are application-scoped and deliberately accept no customer identity

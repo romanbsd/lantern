@@ -16,6 +16,7 @@ vendor/*
 **/target
 **/.next
 **/.eve
+**/.runwisp
 **/.output
 coverage
 .env

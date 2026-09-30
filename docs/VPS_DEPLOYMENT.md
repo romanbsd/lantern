@@ -52,7 +52,7 @@ never been migrated. Do not mix push and migrations on one persistent database.
   configured `LANTERN_MNEMON_SCHEMA`) during Lantern migration; runtime API
   and worker roles need grants on that schema.
 - A `lantern` system user with no login shell.
-- `/opt/lantern/releases`, `/opt/lantern/current`, `/etc/lantern`, `/var/lib/lantern`, and `/var/lib/lantern/backups`, owned as narrowly as their purpose permits.
+- `/opt/lantern/releases`, `/opt/lantern/current`, `/etc/lantern`, `/var/lib/lantern`, and `/var/lib/lantern/backups`, owned as narrowly as their purpose permits. Give the `lantern` service account a writable home at `/var/lib/lantern`; Eve workflow state belongs under `/var/lib/lantern/eve-workflow`, while RunWisp validation uses an isolated temporary directory rather than the read-only release tree.
 - Separate `lantern_migrator`, `lantern_api`, `lantern_worker`,
   `lantern_dashboard`, and `lantern_payload` PostgreSQL roles. Service
   environment files must be owned by `root:lantern` and mode `0640`.
@@ -164,6 +164,9 @@ reflects the deployed model.
 Build the role workspace with `pnpm eve:marketing:build`, install
 `deploy/systemd/lantern-runwisp.service`, and seed desired state via migration
 `0028_eve_fleet_agents.sql` (eight marketing roles on ports `20200`–`20207`).
+Expose the workspace binary for fleet reconciliation with
+`ln -sfn /opt/lantern/current/packages/runwisp/node_modules/.bin/runwisp /usr/local/bin/runwisp`;
+the systemd unit itself uses that same package-local binary directly.
 Create one private environment file per role under `/etc/lantern/eve-workers/`.
 Each file sets `OPENAI_API_KEY` and the model / Eve limit variables. RunWisp
 owns process lifecycle; enable `lantern-runwisp.service` (the worker unit wants
