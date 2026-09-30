@@ -1,17 +1,12 @@
 import type { Sql } from "postgres";
+import {
+  eveFleetServiceName,
+  MARKETING_EVE_FLEET_ROLES,
+} from "@lantern/contracts";
 
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const marketingRoles = new Set([
-  "director",
-  "researcher",
-  "growth-analyst",
-  "aso-release-manager",
-  "content-strategist",
-  "creative-producer",
-  "quality-compliance-editor",
-  "lifecycle-manager",
-]);
+const marketingRoles = new Set<string>(MARKETING_EVE_FLEET_ROLES);
 
 export type G2ProductionProofReferences = {
   applicationId: string;
@@ -73,6 +68,8 @@ type PublicationRow = {
   compensation_operation: string;
   compensation_result_status: string;
   compensation_target_id: string | null;
+  same_draft: boolean;
+  same_provider_document: boolean;
   publish_evidence_present: boolean;
   compensation_evidence_present: boolean;
   publish_occurred_at: Date;
@@ -138,6 +135,10 @@ export class PostgresG2ProductionProofStore {
              audit.occurred_at, run.started_at, run.completed_at, binding.updated_at AS binding_updated_at
         FROM agent_runs run JOIN eve_run_bindings binding ON binding.application_id = run.application_id AND binding.run_id = run.id
         JOIN audit_events audit ON audit.id = ${input.restartAuditEventId} AND audit.event_type = 'agent.runtime.restarted'
+          AND (audit.company_id IS NULL OR audit.company_id = run.company_id)
+          AND (audit.application_id IS NULL OR audit.application_id = run.application_id)
+          AND (audit.run_id IS NULL OR audit.run_id = run.id)
+          AND audit.metadata->>'serviceName' = ${eveFleetServiceName(input.restartAgentKey)}
        WHERE run.application_id = ${input.applicationId} AND run.id = ${input.restartRunId} AND run.created_at >= ${input.startedAt} LIMIT 1`;
   }
   private publicationProof(
@@ -150,6 +151,8 @@ export class PostgresG2ProductionProofStore {
              publish_event.operation AS publish_operation, publish_event.status AS publish_result_status,
              compensation_event.operation AS compensation_operation, compensation_event.status AS compensation_result_status,
              compensation_event.compensates_action_id::text AS compensation_target_id,
+             publish_event.draft_id = compensation_event.draft_id AS same_draft,
+             publish_event.provider_document_id = compensation_event.provider_document_id AS same_provider_document,
              publish_evidence.id IS NOT NULL AS publish_evidence_present, compensation_evidence.id IS NOT NULL AS compensation_evidence_present,
              publish_event.occurred_at AS publish_occurred_at, compensation_event.occurred_at AS compensation_occurred_at
         FROM external_actions publish_action
@@ -262,6 +265,8 @@ function assessPublication(
     row.compensation_operation === "unpublish" &&
     row.compensation_result_status === "draft" &&
     row.compensation_target_id === input.publishActionId &&
+    row.same_draft &&
+    row.same_provider_document &&
     row.publish_evidence_present &&
     row.compensation_evidence_present &&
     row.publish_occurred_at.getTime() >= startedAt.getTime() &&

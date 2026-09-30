@@ -63,6 +63,8 @@ function passingSql(queries: string[]): Sql {
           compensation_operation: "unpublish",
           compensation_result_status: "draft",
           compensation_target_id: refs.publishActionId,
+          same_draft: true,
+          same_provider_document: true,
           publish_evidence_present: true,
           compensation_evidence_present: true,
           publish_occurred_at: new Date("2026-09-07T10:07:00.000Z"),
@@ -149,4 +151,28 @@ describe("PostgresG2ProductionProofStore", () => {
       store.verify({ ...refs, restartAgentKey: "unknown" }),
     ).rejects.toThrow("known Eve marketing role");
   });
+
+  it.each(["same_draft", "same_provider_document"] as const)(
+    "rejects publication compensation for another document when %s differs",
+    async (field) => {
+      const base = passingSql([]);
+      const sql = (async (
+        strings: TemplateStringsArray,
+        ...values: unknown[]
+      ) => {
+        const rows = await (
+          base as unknown as (
+            strings: TemplateStringsArray,
+            ...values: unknown[]
+          ) => Promise<Record<string, unknown>[]>
+        )(strings, ...values);
+        return strings.join("").includes("FROM external_actions publish_action")
+          ? [{ ...rows[0], [field]: false }]
+          : rows;
+      }) as unknown as Sql;
+      const report = await new PostgresG2ProductionProofStore(sql).verify(refs);
+      expect(report.checks[2]).toMatchObject({ passed: false });
+      expect(report.passed).toBe(false);
+    },
+  );
 });

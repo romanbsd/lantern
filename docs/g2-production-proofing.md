@@ -15,13 +15,17 @@ one bounded drill window. A green test database is not evidence for this gate.
 2. A RunWisp `agent.runtime.restarted` audit event occurred after a run started
    and before the same Eve run completed; its binding changed after restart.
 3. Exact-digest approved Payload publish and compensating unpublish actions
-   both succeeded in order, with publication events and evidence.
+   both succeeded in order, with publication events and evidence. Both events
+   must refer to the same draft and provider document.
 4. A completed GA4 or Search Console run wrote a run-linked raw artifact and a
    healthy cursor. Zero observations is accepted as `no_data`; absence of the
    artifact or cursor fails.
 
 Every lookup is constrained to `applicationId` and records created after
 `startedAt`. A missing or mismatched reference fails the report.
+Fleet restart audits may be global (unscoped), but an audit explicitly scoped
+to another company, application, or run is rejected. Its recorded RunWisp
+service name must match the Eve role binding.
 
 The verifier cannot prove which environment owns the database, independent
 public URL reachability, or the VPS process event by itself. Retain sanitized
