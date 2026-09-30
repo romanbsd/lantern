@@ -273,8 +273,8 @@ importers:
   apps/eve-host-fixture:
     dependencies:
       eve:
-        specifier: ^0.67.0
-        version: 0.67.0(@opentelemetry/api@1.9.1)(ai@7.0.116(zod@4.6.5))
+        specifier: ^0.67.1
+        version: 0.67.1(@opentelemetry/api@1.9.1)(ai@7.0.116(zod@4.6.5))
     devDependencies:
       typescript:
         specifier: ^6.0.3
@@ -289,8 +289,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/agent-runtime
       eve:
-        specifier: ^0.67.0
-        version: 0.67.0(@opentelemetry/api@1.9.1)(ai@7.0.116(zod@4.6.5))
+        specifier: ^0.67.1
+        version: 0.67.1(@opentelemetry/api@1.9.1)(ai@7.0.116(zod@4.6.5))
     devDependencies:
       typescript:
         specifier: ^6.0.3
@@ -384,8 +384,8 @@ importers:
         specifier: workspace:*
         version: link:../publishing
       eve:
-        specifier: ^0.67.0
-        version: 0.67.0(@opentelemetry/api@1.9.1)(ai@7.0.116(zod@4.6.5))
+        specifier: ^0.67.1
+        version: 0.67.1(@opentelemetry/api@1.9.1)(ai@7.0.116(zod@4.6.5))
       pg-boss:
         specifier: ^12.34.0
         version: 12.34.0
@@ -3907,8 +3907,8 @@ packages:
     resolution: {integrity: sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==}
     engines: {node: '>= 0.6'}
 
-  eve@0.67.0:
-    resolution: {integrity: sha512-eMN9wSmGEeCcEffoB238DOx/iqisNmvc+VCLasJ2MssCB5pdmIbm4GX/KUVJARxP3twCxB7VOvy5N9w4BHOb4w==}
+  eve@0.67.1:
+    resolution: {integrity: sha512-dNnUBejwW8AZfi0LCj0kpXpj+9JdKViZ4EzxUOs4tttL6yThDyKvPLmN6fRiNfh9rT4NMlwbXhY2u4R+4Kb0dg==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
@@ -8789,7 +8789,7 @@ snapshots:
 
   etag@1.8.1: {}
 
-  eve@0.67.0(@opentelemetry/api@1.9.1)(ai@7.0.116(zod@4.6.5)):
+  eve@0.67.1(@opentelemetry/api@1.9.1)(ai@7.0.116(zod@4.6.5)):
     dependencies:
       ai: 7.0.116(zod@4.6.5)
       nitro: 3.0.260903-beta
