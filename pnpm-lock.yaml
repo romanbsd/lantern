@@ -387,8 +387,8 @@ importers:
         specifier: ^0.67.1
         version: 0.67.1(@opentelemetry/api@1.9.1)(ai@7.0.116(zod@4.6.5))
       pg-boss:
-        specifier: ^12.34.0
-        version: 12.34.0
+        specifier: ^12.35.0
+        version: 12.35.0
       postgres:
         specifier: ^3.4.9
         version: 3.4.9
@@ -4920,8 +4920,8 @@ packages:
     peerDependencies:
       graphql: ^16.8.1
 
-  pg-boss@12.34.0:
-    resolution: {integrity: sha512-03boJOWLiiHEQPgXCPgrMv6My5Qv6ieD85AOrm/adi475oo74kn//gHOheYqWiU/2guCJMRpKQpD6F7Oln1aWQ==}
+  pg-boss@12.35.0:
+    resolution: {integrity: sha512-4dHoJcbeTVdUHZiCkJDMSAgoCuxbXRCeG+Ik98IqXwXNIMNnEu7MbzgwuEj9IfbYCAeovE4EOdpFRv9K6RLM8g==}
     engines: {node: '>=22.12.0'}
     hasBin: true
 
@@ -9792,7 +9792,7 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  pg-boss@12.34.0:
+  pg-boss@12.35.0:
     dependencies:
       cron-parser: 5.10.1
       pg: 8.23.0
