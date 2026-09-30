@@ -84,7 +84,10 @@ never been migrated. Do not mix push and migrations on one persistent database.
 
 5. Atomically update `/opt/lantern/current`, restart `lantern-runwisp`,
    `lantern-cms`, `lantern-worker`, and `lantern-server`, then verify server port
-   3210, worker port 3212, fleet health, and one authenticated read.
+   3210, worker port 3212, fleet health, and one authenticated read. Run
+   `pnpm preflight:g2` on the host to check native unit state, private
+   readiness, generated fleet endpoints, and loopback-only listeners. A green
+   preflight does not replace the live [G2 drill](g2-production-proofing.md).
 6. Roll back by restoring the prior release link. Restore a database only when the migration release notes explicitly require it.
 
 ## Common commands

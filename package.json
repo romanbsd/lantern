@@ -34,6 +34,7 @@
     "smoke:customer-voice": "node scripts/customer-voice-smoke.mjs",
     "smoke:artifact-s3": "node scripts/artifact-s3-smoke.mjs",
     "proof:g2": "node scripts/g2-production-proof.mjs",
+    "preflight:g2": "node scripts/g2-vps-preflight.mjs",
     "check": "./scripts/quality.sh",
     "knip": "knip"
   },

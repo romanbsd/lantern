@@ -36,7 +36,7 @@ describe("loadWorkerConfig", () => {
       metricsPort: 9465,
       telemetryDisabled: false,
       auditRetentionDays: 180,
-      healthHost: "0.0.0.0",
+      healthHost: "127.0.0.1",
       healthPort: 3212,
       externalActionPollMs: 2_000,
       externalActionLeaseMs: 60_000,

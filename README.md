@@ -55,7 +55,9 @@ write to Apple or Google storefronts, and no store mutation is enabled before
 the G2 production-proofing gate. Its read-only database lineage verifier and
 live-drill instructions are in
 [`docs/g2-production-proofing.md`](docs/g2-production-proofing.md); having the
-verifier does not mean the live gate has passed.
+verifier does not mean the live gate has passed. On a native Linux deployment,
+run `pnpm preflight:g2` before the live drill to check local systemd, readiness,
+fleet endpoints, and loopback listeners; this is preparation, not G2 proof.
 
 Payload also provides an in-house product-feedback intake and triage workflow.
 Submissions are application-scoped and deliberately accept no customer identity
