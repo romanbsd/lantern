@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+read -r _old new ref
+[[ "$ref" == refs/heads/master && "$new" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || exit 1
+# Git's post-receive cannot reject an accepted ref. Failed deployment is
+# recorded by publish and can be retried with `lantern-publish <sha>`.
+exec /usr/local/lib/lantern-deploy/publish "$new"

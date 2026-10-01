@@ -14,6 +14,12 @@ cd "$repository_root"
 for script in scripts/*.sh; do
   sh -n "$script"
 done
+for script in deploy/git-push/*; do
+  case "$(head -n 1 "$script")" in
+    '#!/usr/bin/env bash') bash -n "$script" ;;
+    '#!/bin/sh') sh -n "$script" ;;
+  esac
+done
 
 if git rev-parse --verify HEAD >/dev/null 2>&1; then
   git diff HEAD --check

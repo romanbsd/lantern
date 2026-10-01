@@ -1,10 +1,10 @@
-# Native Ubuntu 24.04 deployment
+# Native Ubuntu deployment
 
 Lantern runs as four unprivileged loopback services (server, worker, CMS, and
-one RunWisp supervisor)
-behind an existing Nginx installation. PostgreSQL and object storage are
-external state. Docker is not required; the same environment variables, health
-checks, artifacts, and external-state boundaries are suitable for containers.
+one RunWisp supervisor) behind Nginx. On the first single-host VPS,
+PostgreSQL and pgvector run on that same host; object storage may be off-host.
+Docker is not required. See the [Git-push deployment guide](git-push-deployment.md)
+for the native receiver and release promotion procedure.
 
 ## Docker Compose option
 
@@ -46,12 +46,14 @@ never been migrated. Do not mix push and migrations on one persistent database.
 
 ## Host prerequisites
 
-- Ubuntu 24.04, Node.js 26, pnpm 12.6.0, Python 3.12, PostgreSQL client tools, `age`, AWS CLI, and Nginx.
+- Ubuntu with Node.js 26 at `/usr/bin/node`, pnpm 12.6.0, Python 3 with `venv`, PostgreSQL client tools, `age`, AWS CLI when using off-host backups, and Nginx.
 - PostgreSQL with pgvector installed and available to the migrator. The
   extracted Mnemon core initializes the `mnemon_lantern` schema (or the
   configured `LANTERN_MNEMON_SCHEMA`) during Lantern migration; runtime API
   and worker roles need grants on that schema.
-- A `lantern` system user with no login shell.
+- A `lantern` system user. Without Git-push deployment it may have no login
+  shell. The SSH receiver requires a command-capable shell, a locked password,
+  and only a restricted forced-command deploy key; see the Git-push guide.
 - `/opt/lantern/releases`, `/opt/lantern/current`, `/etc/lantern`, `/var/lib/lantern`, and `/var/lib/lantern/backups`, owned as narrowly as their purpose permits. Give the `lantern` service account a writable home at `/var/lib/lantern`; Eve workflow state belongs under `/var/lib/lantern/eve-workflow`, while RunWisp validation uses an isolated temporary directory rather than the read-only release tree.
 - Separate `lantern_migrator`, `lantern_api`, `lantern_worker`,
   `lantern_dashboard`, and `lantern_payload` PostgreSQL roles. Service
@@ -60,7 +62,7 @@ never been migrated. Do not mix push and migrations on one persistent database.
 ## Release procedure
 
 1. Verify the signed release artifact and unpack it into a new immutable `/opt/lantern/releases/<version>` directory.
-2. Install production Node dependencies from the frozen lockfile and create the Python 3.12 virtual environment from `requirements/analytics.txt`.
+2. Install Node build dependencies from the frozen lockfile and create the host-Python virtual environment from `requirements/analytics.txt` at the release's final path.
 3. Build all TypeScript packages and the Payload operator dashboard during release preparation, not in the service startup path. The Payload build runs `scripts/package-cms.sh`, which copies Next's static and public assets and the reviewed Payload migrations into the standalone tree expected by `lantern-cms.service`. Schema changes are applied by `./scripts/migrate-payload.sh` from the release root before that service starts.
 4. Back up both databases. Run `./scripts/migrate.sh` with the migrator URL,
    initialize pg-boss once with

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "${1:-}" in
+  fleet)
+    systemctl enable --now lantern-runwisp.service
+    systemctl restart lantern-runwisp.service
+    ;;
+  app)
+    systemctl enable --now lantern-cms.service lantern-worker.service lantern-server.service
+    systemctl restart lantern-cms.service lantern-worker.service lantern-server.service
+    ;;
+  *) echo 'usage: lantern-deploy-restart fleet|app' >&2; exit 2 ;;
+esac

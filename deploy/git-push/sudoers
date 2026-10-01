@@ -1,0 +1,2 @@
+Defaults:lantern !requiretty
+lantern ALL=(root) NOPASSWD: /usr/local/sbin/lantern-deploy-restart fleet, /usr/local/sbin/lantern-deploy-restart app
