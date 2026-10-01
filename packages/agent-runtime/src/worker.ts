@@ -75,6 +75,7 @@ import { createMarketingConnectionGrantResolver } from "./marketing-connection-g
 import { registerEvidenceCollectionCapabilities } from "./evidence-collection.js";
 import { registerGa4CollectionCapability } from "./ga4-collection.js";
 import { registerPosthogCollectionCapability } from "./posthog-collection.js";
+import { registerPaidMediaReconciliationCapability } from "./paid-media-reconciliation.js";
 import { registerSearchConsoleCollectionCapability } from "./search-console-collection.js";
 import { registerStoreReportCollectionCapability } from "./store-report-collection.js";
 import { registerCustomerVoiceCollectionCapability } from "./customer-voice-collection.js";
@@ -478,6 +479,13 @@ async function main(): Promise<void> {
     logger.child({ component: "posthog-collection" }),
     artifactBlobStore,
     config.maxObjectArtifactBytes,
+  );
+  registerPaidMediaReconciliationCapability(
+    runtime,
+    database,
+    environment,
+    config.adportTimeoutMs,
+    logger.child({ component: "paid-media-reconciliation" }),
   );
   registerSearchConsoleCollectionCapability(
     runtime,
