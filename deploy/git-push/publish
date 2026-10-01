@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 027
+
+bare=/var/lib/lantern-git/lantern.git
+releases=/opt/lantern/releases
+current=/opt/lantern/current
+state_dir=/var/lib/lantern
+config=/etc/lantern/deploy.env
+branch=refs/heads/master
+sha="${1:-}"
+
+# Git exports its repository-local variables to hooks. They must not leak into
+# clone/submodule commands or make those commands act on the bare receiver.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH
+
+log() { printf 'Lantern deploy: %s\n' "$*"; }
+fail() { log "FAILED: $*" >&2; exit 1; }
+[[ "$sha" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || fail 'pass a full commit SHA'
+[[ "$(id -un)" == lantern ]] || fail 'run as the lantern user'
+[[ -f "$config" && ! -L "$config" ]] || fail 'missing or symlinked deploy.env'
+[[ "$(stat -c '%U:%G %a' "$config")" == 'root:lantern 640' ]] || fail 'deploy.env must be root:lantern 0640'
+[[ -d "$bare" && -d "$releases" && -d "$state_dir" ]] || fail 'receiver is not installed'
+for command in git flock pnpm python3 sudo node; do
+  command -v "$command" >/dev/null || fail "missing prerequisite: $command"
+done
+
+exec 9>"$state_dir/deploy.lock"
+flock -w 120 9 || fail 'another deployment holds the lock; retry later'
+[[ "$(git --git-dir="$bare" rev-parse "$branch")" == "$sha" ]] || fail 'SHA is not the deployment branch tip'
+
+# The operator-owned file is read only after verifying its owner and mode.
+set -a
+# shellcheck disable=SC1090
+source "$config"
+set +a
+for key in DATABASE_URL PAYLOAD_DATABASE_URL LANTERN_DATABASE_URL PAYLOAD_SECRET \
+  LANTERN_CMS_COMMAND_SECRET LANTERN_API_DB_PASSWORD LANTERN_WORKER_DB_PASSWORD \
+  LANTERN_DASHBOARD_DB_PASSWORD LANTERN_BACKUP_AGE_RECIPIENT; do
+  [[ -n "${!key:-}" && "${!key}" != CHANGE_ME && "${!key}" != *CHANGE_ME* ]] || fail "missing or placeholder $key"
+done
+node --input-type=module -e '
+  for (const key of ["DATABASE_URL", "PAYLOAD_DATABASE_URL", "LANTERN_DATABASE_URL"]) {
+    let url;
+    try { url = new URL(process.env[key]); } catch { process.stderr.write(`Invalid ${key}\n`); process.exit(1); }
+    if (!["postgres:", "postgresql:"].includes(url.protocol) ||
+        !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+      process.stderr.write(`${key} must target local PostgreSQL\n`);
+      process.exit(1);
+    }
+  }
+' || fail 'database topology check failed'
+export NODE_ENV=production PAYLOAD_DB_PUSH=false
+
+destination="$releases/$sha"
+previous=''
+[[ ! -e "$current" || -L "$current" ]] || fail 'current exists but is not a release symlink'
+[[ ! -L "$current" ]] || previous="$(readlink -f "$current")"
+if [[ -n "$previous" && ( "$previous" != "$releases/"* || ! -d "$previous" ) ]]; then
+  fail 'current release link is outside the releases directory'
+fi
+status_file="$state_dir/deploy-status"
+write_status() {
+  local outcome="$1" phase="$2" tmp
+  tmp="$(mktemp "$state_dir/.deploy-status.XXXXXX")"
+  printf 'sha=%s\noutcome=%s\nphase=%s\nat=%s\n' \
+    "$sha" "$outcome" "$phase" "$(date -u +%FT%TZ)" >"$tmp"
+  mv -f "$tmp" "$status_file"
+}
+switch_to() {
+  local target="$1" next="$current.next.$$"
+  ln -s "$target" "$next"
+  mv -Tf "$next" "$current"
+}
+wait_socket() {
+  local attempt
+  for attempt in {1..90}; do
+    if [[ -S /run/lantern/runwisp.sock ]] && node -e '
+      const net = require("node:net");
+      const socket = net.connect({ path: "/run/lantern/runwisp.sock" });
+      socket.once("connect", () => { socket.end(); process.exit(0); });
+      socket.once("error", () => process.exit(1));
+      setTimeout(() => process.exit(1), 1000);
+    ' >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+activate() {
+  sudo -n /usr/local/sbin/lantern-deploy-restart fleet || return 1
+  wait_socket || return 1
+  LANTERN_DATABASE_URL="$DATABASE_URL" node "$current/packages/eve-fleet/dist/cli.js" sync || return 1
+  sudo -n /usr/local/sbin/lantern-deploy-restart app || return 1
+  node "$current/scripts/g2-vps-preflight.mjs" || return 1
+}
+stage=''
+cleanup() {
+  if [[ -n "$stage" && -d "$stage" ]]; then
+    rm -rf -- "$stage"
+  fi
+}
+trap cleanup EXIT
+if [[ "$previous" == "$destination" ]]; then
+  if [[ -f "$status_file" ]] &&
+    grep -Fxq "sha=$sha" "$status_file" &&
+    grep -Fxq 'outcome=succeeded' "$status_file" &&
+    grep -Fxq 'phase=healthy' "$status_file"; then
+    log "already healthy: $sha"
+    exit 0
+  fi
+  log "retrying activation of $sha"
+  write_status running activate
+  if activate; then
+    write_status succeeded healthy
+    log "healthy release: $sha"
+    exit 0
+  fi
+  write_status failed first_activation
+  fail 'activation retry failed; inspect services (database remains migrated)'
+fi
+write_status running prepare
+
+if [[ ! -d "$destination" ]]; then
+  stage="$(mktemp -d "$releases/.stage.XXXXXXXX")"
+  log "checking out $sha"
+  if ! git clone --quiet --no-checkout "$bare" "$stage" ||
+    ! git -C "$stage" checkout --quiet --detach "$sha" ||
+    ! GIT_TERMINAL_PROMPT=0 git -C "$stage" submodule update --init --recursive --checkout; then
+    write_status failed checkout
+    fail 'checkout or pinned submodule fetch failed; live release unchanged'
+  fi
+  log 'installing pinned dependencies and building'
+  if ! (cd "$stage" &&
+    pnpm install --frozen-lockfile --prod=false &&
+    ./scripts/build.sh); then
+    write_status failed build
+    fail 'build failed; live release unchanged'
+  fi
+  mv "$stage" "$destination"
+  stage=''
+  # A venv contains absolute entry-point shebangs. Create it only after the
+  # release reaches its final path, never inside the movable staging tree.
+  if ! python3 -m venv "$destination/.venv" ||
+    ! "$destination/.venv/bin/pip" install --requirement "$destination/requirements/analytics.txt"; then
+    rm -rf -- "$destination"
+    write_status failed python_dependencies
+    fail 'Python dependency install failed; live release unchanged'
+  fi
+fi
+
+log 'backing up both databases before migrations'
+if ! "$destination/scripts/backup.sh"; then
+  write_status failed backup
+  fail 'backup failed; live release unchanged'
+fi
+write_status running migrate
+log 'applying control, queue, role, and Payload migrations'
+if ! (cd "$destination" &&
+  ./scripts/migrate.sh &&
+  node packages/agent-runtime/dist/queue-init.js &&
+  ./scripts/provision-database-roles.sh &&
+  ./scripts/migrate-payload.sh); then
+  write_status failed migration
+  fail 'migration failed; live release unchanged (database may be forward-migrated)'
+fi
+
+write_status running activate
+switch_to "$destination"
+if ! activate; then
+  log 'health or activation failed; restoring prior code release' >&2
+  if [[ -n "$previous" ]]; then
+    switch_to "$previous"
+    if ! activate; then
+      write_status failed rollback_unhealthy
+      fail 'prior code restored but its health check failed; operator intervention required'
+    fi
+    write_status failed rolled_back
+    fail 'new release failed health; prior code restored (database remains migrated)'
+  fi
+  write_status failed first_activation
+  fail 'first activation failed; inspect services and retry (database remains migrated)'
+fi
+if [[ -n "$previous" ]]; then
+  switch_previous="$state_dir/previous-release.next.$$"
+  ln -s "$previous" "$switch_previous"
+  mv -Tf "$switch_previous" "$state_dir/previous-release"
+fi
+write_status succeeded healthy
+log "healthy release: $sha"

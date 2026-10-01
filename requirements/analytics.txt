@@ -1,3 +1,3 @@
-# Growth OS is installed into Lantern's dedicated Python 3.12 virtual environment.
+# Growth OS is installed into Lantern's dedicated host-Python virtual environment.
 # The exact revision was reviewed in docs/upstream-assessment.md.
 growth-os @ git+https://github.com/nocodework/growth-os.git@f059920ec11687d19002cf1893d3fcbc0a0fbb51
