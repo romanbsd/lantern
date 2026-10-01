@@ -17,7 +17,7 @@ const companySchemaHash = schemaHash(companySchemaDocument());
 
 export type QueueCapabilityRunFromConnectionOptions = {
   runControl: RunControl;
-  connections: IntegrationConnectionStore;
+  connections: Pick<IntegrationConnectionStore, "get">;
   audit: AuditRecorder;
   applicationId: string;
   connectionId: string;

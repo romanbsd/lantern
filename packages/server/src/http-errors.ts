@@ -116,7 +116,13 @@ import {
   CodingSandboxNotFoundError,
   RepositoryBindingConflictError,
   RepositoryBindingNotFoundError,
+  PaidMediaBindingConflictError,
 } from "@lantern/db";
+import {
+  PaidMediaBindingRejectedError,
+  PaidMediaCollectionRejectedError,
+  PaidMediaNotFoundError,
+} from "./paid-media-reconciliation-service.js";
 import {
   ChatwootSupportActionError,
   SupportProviderError,
@@ -147,7 +153,7 @@ import {
 } from "./learning-promotion-service.js";
 
 export type HttpErrorClassification = {
-  status: 400 | 404 | 409 | 413 | 429 | 502 | 503;
+  status: 400 | 404 | 409 | 413 | 422 | 429 | 502 | 503;
   eventType:
     | "http.request.invalid"
     | "http.request.conflict"
@@ -169,12 +175,21 @@ export function classifyHttpError(
       body: { error: "invalid_request", issues: error.issues },
     };
   }
+  if (error instanceof PaidMediaBindingRejectedError) {
+    return {
+      status: 422,
+      eventType: "http.request.policy_rejected",
+      logMessage: "Paid-media binding rejected",
+      body: { error: error.name, message: error.message },
+    };
+  }
   if (
     error instanceof ApplicationConflictError ||
     error instanceof ApplicationHostConflictError ||
     error instanceof IntegrationConnectionConflictError ||
     error instanceof SupportEventEndpointConflictError ||
-    error instanceof OpenSoulBindingConflictError
+    error instanceof OpenSoulBindingConflictError ||
+    error instanceof PaidMediaBindingConflictError
   ) {
     return knownError(
       error,
@@ -249,7 +264,8 @@ export function classifyHttpError(
     error instanceof GoalCommitmentEvidenceNotFoundError ||
     error instanceof GoalCommitmentNotFoundError ||
     error instanceof RepositoryBindingNotFoundError ||
-    error instanceof CodingSandboxNotFoundError
+    error instanceof CodingSandboxNotFoundError ||
+    error instanceof PaidMediaNotFoundError
   ) {
     return knownError(
       error,
@@ -270,6 +286,7 @@ export function classifyHttpError(
     error instanceof InvalidExperimentTransitionError ||
     error instanceof InvalidApplicationLifecycleTransitionError ||
     error instanceof IntegrationConnectionStateError ||
+    error instanceof PaidMediaCollectionRejectedError ||
     error instanceof SupportEventEndpointStateError ||
     error instanceof SupportInvestigationEndpointStateError ||
     error instanceof OpenSoulApplicationNotActiveError ||

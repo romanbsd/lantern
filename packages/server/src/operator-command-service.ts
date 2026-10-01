@@ -29,6 +29,7 @@ import type { ExperimentDecisionService } from "./experiment-decision-service.js
 import type { SupportHumanAssistCommandService } from "./support-human-assist-command-service.js";
 import type { SupportProductSignalService } from "./support-product-signal-service.js";
 import type { GrowthBookExperimentProposalService } from "./growthbook-experiment-proposal-service.js";
+import type { PaidMediaReconciliationService } from "./paid-media-reconciliation-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-types.js";
 
 export type { ExternalActionCommandStore } from "./operator-command-types.js";
@@ -75,6 +76,10 @@ export type OperatorCommandServices = {
   >;
   supportProductSignals?: SupportProductSignalService;
   growthBookExperiments?: GrowthBookExperimentProposalService;
+  paidMedia?: Pick<
+    PaidMediaReconciliationService,
+    "createBinding" | "queueCollection"
+  >;
 };
 
 type CommandOf<T extends PayloadOperatorCommand["type"]> = Extract<
@@ -102,6 +107,8 @@ function buildOperatorCommandHandlers(
       services.collectionQueues,
       "Collection queue service is unavailable",
     );
+  const paidMedia = () =>
+    requireService(services.paidMedia, "Paid-media operations are unavailable");
   const proposals = () =>
     requireService(
       services.externalActionProposals,
@@ -179,6 +186,14 @@ function buildOperatorCommandHandlers(
   };
 
   return {
+    "paid_media.binding.create": (command, actorId) =>
+      paidMedia().createBinding(command.applicationId, command.input, actorId),
+    "paid_media.collection.queue": (command, actorId) =>
+      paidMedia().queueCollection(
+        command.applicationId,
+        command.input,
+        actorId,
+      ),
     "posthog_contract_schedules.preview": (command) =>
       posthog().preview(command.applicationId, command.input),
     "posthog_contract_schedules.apply": (command, actorId) =>

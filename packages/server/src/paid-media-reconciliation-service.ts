@@ -2,8 +2,12 @@ import {
   adportProvider,
   paidMediaAccountIdentity,
   PaidMediaBindingInputSchema,
+  PaidMediaCollectionQueueRequestSchema,
   PaidMediaReportQuerySchema,
   type PaidMediaBindingInput,
+  type PaidMediaCollectionQueueRequest,
+  paidMediaCollectionCapability,
+  isPaidMediaConnectionEligible,
 } from "@lantern/contracts";
 import type {
   ApplicationStore,
@@ -11,6 +15,8 @@ import type {
   PostgresPaidMediaReconciliationStore,
 } from "@lantern/db";
 import type { AuditRecorder } from "@lantern/observability";
+import { queueCapabilityRunFromConnection } from "./capability-run-queue.js";
+import type { RunControl } from "./routes/runs.js";
 
 export class PaidMediaNotFoundError extends Error {
   override readonly name = "PaidMediaNotFoundError";
@@ -18,6 +24,10 @@ export class PaidMediaNotFoundError extends Error {
 
 export class PaidMediaBindingRejectedError extends Error {
   override readonly name = "PaidMediaBindingRejectedError";
+}
+
+export class PaidMediaCollectionRejectedError extends Error {
+  override readonly name = "PaidMediaCollectionRejectedError";
 }
 
 export type PaidMediaStore = Pick<
@@ -35,10 +45,11 @@ export type PaidMediaStore = Pick<
  */
 export class PaidMediaReconciliationService {
   constructor(
-    private readonly applications: Pick<ApplicationStore, "companyId">,
+    private readonly applications: Pick<ApplicationStore, "companyId" | "list">,
     private readonly connections: Pick<IntegrationConnectionStore, "get">,
     private readonly store: PaidMediaStore,
     private readonly audit: AuditRecorder,
+    private readonly runControl?: RunControl,
   ) {}
 
   async createBinding(
@@ -100,6 +111,68 @@ export class PaidMediaReconciliationService {
   async listBindings(applicationId: string) {
     await this.requireApplication(applicationId);
     return this.store.listBindings(applicationId);
+  }
+
+  async queueCollection(
+    applicationId: string,
+    raw: PaidMediaCollectionQueueRequest,
+    actorId: string,
+  ) {
+    const input = PaidMediaCollectionQueueRequestSchema.parse(raw);
+    const application = (await this.applications.list()).find(
+      (candidate) => candidate.id === applicationId,
+    );
+    if (!application)
+      throw new PaidMediaNotFoundError("Application was not found");
+    if (application.status !== "active")
+      throw new PaidMediaCollectionRejectedError("Application is not active");
+    const binding = await this.getBinding(applicationId, input.bindingId);
+    if (!binding.enabled)
+      throw new PaidMediaCollectionRejectedError(
+        "Paid-media binding is disabled",
+      );
+    if (!this.runControl)
+      throw new PaidMediaCollectionRejectedError(
+        "Collection worker is unavailable",
+      );
+    const { run } = await queueCapabilityRunFromConnection({
+      runControl: this.runControl,
+      connections: this.connections,
+      audit: this.audit,
+      applicationId,
+      connectionId: binding.connectionId,
+      actorId,
+      assertConnection: (connection) =>
+        !isPaidMediaConnectionEligible(
+          connection,
+          applicationId,
+          binding.accountIdentity,
+        )
+          ? "Connection cannot collect for this paid-media binding"
+          : null,
+      role: "paid-media-reconciler",
+      capability: paidMediaCollectionCapability,
+      input: {
+        provider: adportProvider,
+        bindingId: binding.id,
+        expectedAccountIdentity: binding.accountIdentity,
+        expectedCurrency: binding.currency,
+        expectedReportingTimezone: binding.reportingTimezone,
+        lookbackDays: input.lookbackDays,
+        includePartialDay: input.includePartialDay,
+        rowLimit: input.rowLimit,
+        freshnessHours: input.freshnessHours,
+      },
+      idempotencyKey: `paid-media:${binding.id}:${input.requestId}`,
+      auditEventType: "paid_media.collection_queued",
+      auditMessage: "Read-only paid-media reconciliation queued",
+      auditMetadata: () => ({
+        bindingId: binding.id,
+        connectionId: binding.connectionId,
+        lookbackDays: input.lookbackDays,
+      }),
+    });
+    return run;
   }
 
   async getBinding(applicationId: string, bindingId: string) {

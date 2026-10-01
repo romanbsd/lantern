@@ -3,6 +3,7 @@ import {
   PostgresDashboardStore,
   PostgresPaidMediaDraftStore,
   PostgresPaidMediaReconciliationStore,
+  PostgresIntegrationConnectionStore,
   type DatabaseClient,
 } from "@lantern/db";
 import { resolveSecret } from "@lantern/config";
@@ -25,6 +26,7 @@ export function getLanternPaidMediaStores() {
   return {
     drafts: new PostgresPaidMediaDraftStore(database.sql),
     reconciliation: new PostgresPaidMediaReconciliationStore(database.sql),
+    connections: new PostgresIntegrationConnectionStore(database.sql),
   };
 }
 

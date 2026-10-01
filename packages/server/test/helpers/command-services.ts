@@ -94,6 +94,7 @@ export function testOperatorServices(
     ...(overrides.collectionQueues
       ? { collectionQueues: overrides.collectionQueues }
       : {}),
+    ...(overrides.paidMedia ? { paidMedia: overrides.paidMedia } : {}),
     ...(overrides.externalActionProposals
       ? { externalActionProposals: overrides.externalActionProposals }
       : {}),

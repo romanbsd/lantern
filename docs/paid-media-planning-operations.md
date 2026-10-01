@@ -6,7 +6,9 @@ create ads, reserve money, activate delivery, or change a provider account.
 Open **Applications → your application → Paid media** for a read-only view of
 bindings, each account's latest provider report, reconciliation findings, and
 current local draft revisions. Missing reports are unknown, not zero. Use the
-authenticated application API for mutations; the dashboard has no write path.
+authenticated dashboard to create bindings and queue read-only collection.
+Draft changes still require the application API; the dashboard cannot activate
+delivery or reserve spend.
 
 ## Prepare the worker
 
@@ -25,6 +27,18 @@ the secret's environment-variable name. The secret's JSON shape is defined by
 the selected adport provider; do not put it in the API request or audit log.
 
 ## Bind and collect an account
+
+For interactive use, open **Setup → Connections**, choose `adport`, and enter
+the exact `adport://<provider>/accounts/<account-id>` identity and a secret
+environment reference. Then open **Paid media**, choose that connection, enter
+the reporting fields, allowed campaign IDs, and monthly warning ceiling in
+currency units, and create the binding. Queue read-only reconciliation from the
+same page with a 1–14-day lookback. Refresh later to inspect the latest report
+and findings; a queued run is not a successful collection. The dashboard
+retains a request UUID for ambiguous retries, and the server derives the
+worker's account identity, currency, and timezone from the saved binding.
+
+For scripted use, the application API remains available:
 
 All requests require a logged-in operator session and a trusted `Origin` for
 writes. The base path is

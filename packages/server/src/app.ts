@@ -563,6 +563,13 @@ export function createApp(options: {
         repositoryCiEvidenceStore,
       )
     : undefined;
+  const paidMedia = new PaidMediaReconciliationService(
+    applicationStore,
+    integrationConnectionStore,
+    paidMediaReconciliationStore,
+    recordAudit,
+    options.runControl,
+  );
   const externalActionProposals = new ExternalActionProposalService(
     applicationStore,
     externalActionStore,
@@ -826,6 +833,7 @@ export function createApp(options: {
     socialExports: socialExportCommands,
     audit: recordAudit,
     ...(collectionQueues ? { collectionQueues } : {}),
+    paidMedia,
     externalActionProposals,
     ...(options.memoryProjectionCommands
       ? { memoryProjections: options.memoryProjectionCommands }
@@ -1102,14 +1110,7 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/paid-media",
-    createPaidMediaReconciliationRouter(
-      new PaidMediaReconciliationService(
-        applicationStore,
-        integrationConnectionStore,
-        paidMediaReconciliationStore,
-        recordAudit,
-      ),
-    ),
+    createPaidMediaReconciliationRouter(paidMedia),
   );
   app.use(
     "/api/applications/:applicationId/campaigns/:campaignId/social-exports",
