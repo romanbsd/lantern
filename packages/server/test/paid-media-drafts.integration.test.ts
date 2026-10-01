@@ -365,6 +365,35 @@ if (!databaseUrl) {
     expect(await count("external_actions")).toBe(0);
   });
 
+  it("projects only each application's latest draft without audience details", async () => {
+    const created = await service.create(
+      applicationA,
+      { requestId: randomUUID(), spec: spec() },
+      "operator-1",
+    );
+    const revised = await service.append(
+      applicationA,
+      created.revision.draftId,
+      {
+        requestId: randomUUID(),
+        expectedCurrentRevision: 1,
+        spec: spec({ dailyBudgetMicros: "5000000" }),
+      },
+      "operator-1",
+    );
+    const summaries = await drafts.listSummaries(applicationA, 10);
+    expect(summaries).toEqual([
+      expect.objectContaining({
+        draftId: created.revision.draftId,
+        revisionId: revised.revision.revisionId,
+        revision: 2,
+        state: "current",
+      }),
+    ]);
+    expect(JSON.stringify(summaries)).not.toContain("audience");
+    expect(await drafts.listSummaries(applicationB, 10)).toEqual([]);
+  });
+
   it("creates, replays, revises, rejects stale and reused requests", async () => {
     const createRequestId = randomUUID();
     const created = await service.create(

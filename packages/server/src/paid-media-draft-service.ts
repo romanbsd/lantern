@@ -63,6 +63,7 @@ export type PaidMediaDraftDependencies = {
     | "withdraw"
     | "history"
     | "withdrawal"
+    | "listSummaries"
   >;
   bindings: Pick<
     PostgresPaidMediaReconciliationStore,
@@ -107,6 +108,11 @@ export class PaidMediaDraftService {
   constructor(private readonly deps: PaidMediaDraftDependencies) {
     this.policy = { ...defaultPaidMediaDraftPolicy, ...deps.policy };
     this.now = deps.now ?? (() => new Date());
+  }
+
+  async list(applicationId: string, limit: number) {
+    const rows = await this.deps.drafts.listSummaries(applicationId, limit + 1);
+    return { drafts: rows.slice(0, limit), hasMore: rows.length > limit };
   }
 
   /** Evaluates without persisting anything. */

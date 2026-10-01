@@ -3,7 +3,10 @@
 Lantern can now bind an application to an ad account, collect read-only daily
 reports, and preview or save a local spend-limited draft. This does **not**
 create ads, reserve money, activate delivery, or change a provider account.
-There is no paid-media dashboard yet; use the authenticated application API.
+Open **Applications → your application → Paid media** for a read-only view of
+bindings, each account's latest provider report, reconciliation findings, and
+current local draft revisions. Missing reports are unknown, not zero. Use the
+authenticated application API for mutations; the dashboard has no write path.
 
 ## Prepare the worker
 
@@ -95,6 +98,7 @@ The draft endpoint is
 
 | Operation                   | Request                                          | Result                                      |
 | --------------------------- | ------------------------------------------------ | ------------------------------------------- |
+| `GET /?limit=50`            | None                                             | Latest local draft summaries, up to 100     |
 | `POST /preview`             | `{ "spec": ... }`                                | Simulation and readiness reasons; no write  |
 | `POST /`                    | `{ "requestId": UUID, "spec": ... }`             | Persisted local revision; idempotent replay |
 | `POST /{draftId}/revisions` | `requestId`, `expectedCurrentRevision`, `spec`   | New local revision                          |
@@ -115,6 +119,6 @@ Even a saved draft is **local only** and cannot deliver ads.
 Binding mismatches return `422`; conflicting bindings or stale draft revisions
 return `409`; missing application-scoped records return `404`. The worker
 records collection failure and does not advance the cursor on provider or
-reconciliation ambiguity. The next feature slice is a dashboard for bindings,
-reports, findings, and local drafts, followed separately by preview-only remote
-drafting and then approval-gated activation with spend reservation.
+reconciliation ambiguity. The dashboard is for inspection only. Next are
+operator actions through Lantern's existing command boundary, preview-only
+remote drafting, and then approval-gated activation with spend reservation.
