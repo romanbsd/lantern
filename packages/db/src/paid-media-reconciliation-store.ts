@@ -420,6 +420,20 @@ export class PostgresPaidMediaReconciliationStore {
     return rows.map(mapRevision);
   }
 
+  /** One latest report per binding for the operator workspace, without fan-out. */
+  async latestApplicationReports(
+    applicationId: string,
+  ): Promise<readonly PaidMediaReportRevision[]> {
+    const rows = await this.sql<RevisionRow[]>`
+      SELECT DISTINCT ON (binding_id) ${revisionSelect(this.sql)}
+        FROM paid_media_report_revisions
+       WHERE application_id = ${applicationId}
+       ORDER BY binding_id, report_date DESC,
+                (report_state = 'closed') DESC, collected_at DESC, id DESC
+    `;
+    return rows.map(mapRevision);
+  }
+
   async revisionHistory(
     applicationId: string,
     bindingId: string,

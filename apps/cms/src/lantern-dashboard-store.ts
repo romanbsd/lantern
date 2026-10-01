@@ -1,6 +1,8 @@
 import {
   createDatabaseClient,
   PostgresDashboardStore,
+  PostgresPaidMediaDraftStore,
+  PostgresPaidMediaReconciliationStore,
   type DatabaseClient,
 } from "@lantern/db";
 import { resolveSecret } from "@lantern/config";
@@ -15,8 +17,20 @@ const dashboardGlobal = globalThis as typeof globalThis & {
 };
 
 export function getLanternDashboardStore(): PostgresDashboardStore {
+  return getDashboardResources().store;
+}
+
+export function getLanternPaidMediaStores() {
+  const { database } = getDashboardResources();
+  return {
+    drafts: new PostgresPaidMediaDraftStore(database.sql),
+    reconciliation: new PostgresPaidMediaReconciliationStore(database.sql),
+  };
+}
+
+function getDashboardResources(): DashboardResources {
   if (dashboardGlobal.lanternDashboardResources)
-    return dashboardGlobal.lanternDashboardResources.store;
+    return dashboardGlobal.lanternDashboardResources;
 
   const databaseUrl = resolveSecret(process.env, {
     name: "LANTERN_DATABASE_URL",
@@ -24,5 +38,5 @@ export function getLanternDashboardStore(): PostgresDashboardStore {
   const database = createDatabaseClient(databaseUrl);
   const store = new PostgresDashboardStore(database.sql);
   dashboardGlobal.lanternDashboardResources = { database, store };
-  return store;
+  return dashboardGlobal.lanternDashboardResources;
 }

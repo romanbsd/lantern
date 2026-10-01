@@ -61,6 +61,24 @@ export type PaidMediaDraftRevision = {
   createdAt: string;
 };
 
+/** Bounded operator projection; intentionally omits the full audience/spec. */
+export type PaidMediaDraftSummary = {
+  applicationId: string;
+  draftId: string;
+  revisionId: string;
+  revision: number;
+  state: PaidMediaDraftState;
+  bindingId: string;
+  campaignId: string;
+  currency: string;
+  startsAt: string;
+  endsAt: string;
+  maxAuthorizedSpendMicros: string;
+  effectiveWorstCaseSpendMicros: string;
+  scheduledDays: number;
+  createdAt: string;
+};
+
 export type PaidMediaDraftWithdrawal = {
   applicationId: string;
   draftId: string;
@@ -239,6 +257,70 @@ function lock(tx: TransactionSql, key: string) {
 
 export class PostgresPaidMediaDraftStore {
   constructor(private readonly sql: Sql) {}
+
+  async listSummaries(
+    applicationId: string,
+    limit: number,
+  ): Promise<readonly PaidMediaDraftSummary[]> {
+    const rows = await this.sql<
+      Array<{
+        application_id: string;
+        draft_id: string;
+        revision_id: string;
+        revision: number;
+        withdrawn: boolean;
+        binding_id: string;
+        campaign_id: string;
+        currency: string;
+        starts_at: Date;
+        ends_at: Date;
+        max_authorized_spend_micros: string;
+        effective_worst_case_spend_micros: string;
+        scheduled_days: number;
+        created_at: Date;
+      }>
+    >`
+      SELECT r.application_id::text, r.draft_id::text,
+             r.id::text AS revision_id, r.revision,
+             EXISTS (
+               SELECT 1 FROM paid_media_draft_events e
+                WHERE e.application_id = r.application_id
+                  AND e.revision_id = r.id AND e.kind = 'withdrawn'
+             ) AS withdrawn,
+             r.binding_id::text, r.campaign_id::text, r.currency,
+             r.starts_at, r.ends_at,
+             r.max_authorized_spend_micros::text,
+             s.effective_worst_case_spend_micros::text,
+             s.scheduled_days, r.created_at
+        FROM paid_media_draft_revisions r
+        JOIN paid_media_draft_simulations s
+          ON s.application_id = r.application_id AND s.revision_id = r.id
+       WHERE r.application_id = ${applicationId}
+         AND NOT EXISTS (
+           SELECT 1 FROM paid_media_draft_revisions successor
+            WHERE successor.application_id = r.application_id
+              AND successor.supersedes_revision_id = r.id
+         )
+       ORDER BY r.created_at DESC, r.id DESC
+       LIMIT ${limit}
+    `;
+    return rows.map((row) => ({
+      applicationId: row.application_id,
+      draftId: row.draft_id,
+      revisionId: row.revision_id,
+      revision: row.revision,
+      state: row.withdrawn ? "withdrawn" : "current",
+      bindingId: row.binding_id,
+      campaignId: row.campaign_id,
+      currency: row.currency,
+      startsAt: row.starts_at.toISOString(),
+      endsAt: row.ends_at.toISOString(),
+      maxAuthorizedSpendMicros: row.max_authorized_spend_micros,
+      effectiveWorstCaseSpendMicros: row.effective_worst_case_spend_micros,
+      scheduledDays: row.scheduled_days,
+      createdAt: row.created_at.toISOString(),
+    }));
+  }
 
   async hydrate(
     applicationId: string,

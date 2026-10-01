@@ -335,6 +335,31 @@ function memoryDrafts() {
       return { withdrawal, replayed: false };
     }),
     history: vi.fn(async (app: string, draftId: string) => chain(app, draftId)),
+    listSummaries: vi.fn(async (app: string, limit: number) =>
+      revisions
+        .filter(
+          (revision) =>
+            revision.applicationId === app && revision.state !== "superseded",
+        )
+        .slice(0, limit)
+        .map((revision) => ({
+          applicationId: revision.applicationId,
+          draftId: revision.draftId,
+          revisionId: revision.revisionId,
+          revision: revision.revision,
+          state: revision.state,
+          bindingId: revision.bindingId,
+          campaignId: revision.campaignId,
+          currency: revision.currency,
+          startsAt: revision.spec.startsAt,
+          endsAt: revision.spec.endsAt,
+          maxAuthorizedSpendMicros: revision.spec.maxAuthorizedSpendMicros,
+          effectiveWorstCaseSpendMicros:
+            revision.simulation.effectiveWorstCaseSpendMicros,
+          scheduledDays: revision.simulation.scheduledDays,
+          createdAt: revision.createdAt,
+        })),
+    ),
     withdrawal: vi.fn(
       async (app: string, draftId: string) =>
         withdrawals.find(
@@ -885,6 +910,31 @@ describe("paid-media draft routes", () => {
         reason: "x",
       });
     expect(withdrawn.status).toBe(201);
+  });
+
+  it("lists only application-scoped current local draft summaries", async () => {
+    const { app } = fixture();
+    const created = await request(app)
+      .post(base(applicationA))
+      .send({ requestId: randomUUID(), spec: spec() });
+    expect(created.status).toBe(201);
+    const listed = await request(app).get(`${base(applicationA)}?limit=1`);
+    expect(listed.status).toBe(200);
+    expect(listed.body.hasMore).toBe(false);
+    expect(listed.body.drafts).toMatchObject([
+      {
+        draftId: created.body.revision.draftId,
+        revision: 1,
+        state: "current",
+      },
+    ]);
+    expect(listed.text).not.toContain("audience");
+    expect((await request(app).get(base(applicationB))).body.drafts).toEqual(
+      [],
+    );
+    expect(
+      (await request(app).get(`${base(applicationA)}?limit=0`)).status,
+    ).toBe(400);
   });
 
   it("scopes reads to the application and rejects invalid input with 400", async () => {

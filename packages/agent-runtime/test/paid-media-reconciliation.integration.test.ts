@@ -298,6 +298,9 @@ if (!databaseUrl) {
     ]);
     expect(latest[3]?.noData).toBe(true);
     expect(latest[0]?.unboundCampaignIds).toEqual(["999"]);
+    expect(await store.latestApplicationReports(applicationA)).toEqual([
+      latest[3],
+    ]);
 
     const findings = await store.listFindings(applicationA, binding.id, 100);
     const unbound = findings.find((item) => item.kind === "unbound_campaign");
@@ -350,6 +353,7 @@ if (!databaseUrl) {
   it("isolates project B from project A bindings, reports, cursors and findings", async () => {
     expect(await store.getBinding(applicationB, binding.id)).toBeNull();
     expect(await store.listBindings(applicationB)).toEqual([]);
+    expect(await store.latestApplicationReports(applicationB)).toEqual([]);
     expect(
       await store.latestRevisions(
         applicationB,

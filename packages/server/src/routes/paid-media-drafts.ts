@@ -13,6 +13,9 @@ import {
 } from "../paid-media-draft-service.js";
 
 const DraftIdSchema = z.uuid();
+const ListQuerySchema = z
+  .object({ limit: z.coerce.number().int().min(1).max(100).default(50) })
+  .strict();
 
 // Local mapping keeps this slice out of the shared http-errors classifier.
 async function respond(response: Response, work: () => Promise<void>) {
@@ -54,6 +57,16 @@ export function createPaidMediaDraftRouter(
   service: PaidMediaDraftService,
 ): Router {
   const router = Router({ mergeParams: true });
+
+  router.get<{ applicationId: string }>("/", async (request, response) => {
+    const applicationId = ApplicationIdSchema.parse(
+      request.params.applicationId,
+    );
+    const { limit } = ListQuerySchema.parse(request.query);
+    await respond(response, async () => {
+      response.json(await service.list(applicationId, limit));
+    });
+  });
 
   router.post<{ applicationId: string }>(
     "/preview",
