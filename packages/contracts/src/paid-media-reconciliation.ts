@@ -61,6 +61,45 @@ const PAID_MEDIA_ACCOUNT_IDENTITY_PATTERN =
 export const PaidMediaAccountIdentitySchema = z
   .string()
   .regex(PAID_MEDIA_ACCOUNT_IDENTITY_PATTERN);
+export function parsePaidMediaAccountIdentity(value: string): {
+  provider: PaidMediaUpstreamProvider;
+  accountId: string;
+} | null {
+  const match = PAID_MEDIA_ACCOUNT_IDENTITY_PATTERN.exec(value);
+  return match
+    ? {
+        provider: PaidMediaUpstreamProviderSchema.parse(match[1]),
+        accountId: PaidMediaAccountIdSchema.parse(match[2]),
+      }
+    : null;
+}
+
+/** Shared dashboard/service preflight; the worker repeats checks at execution time. */
+export function isPaidMediaConnectionEligible(
+  connection: {
+    scope: string;
+    applicationId: string | null;
+    provider: string;
+    enabled: boolean;
+    capabilities: readonly string[];
+    grantedScopes: readonly string[];
+    accountIdentity: string;
+  },
+  applicationId: string,
+  expectedAccountIdentity?: string,
+): boolean {
+  return (
+    connection.scope === "application" &&
+    connection.applicationId === applicationId &&
+    connection.provider === adportProvider &&
+    connection.enabled &&
+    connection.capabilities.includes(paidMediaCollectionCapability) &&
+    connection.grantedScopes.includes(paidMediaReadScope) &&
+    parsePaidMediaAccountIdentity(connection.accountIdentity) !== null &&
+    (expectedAccountIdentity === undefined ||
+      connection.accountIdentity === expectedAccountIdentity)
+  );
+}
 
 export function paidMediaAccountIdentity(
   provider: PaidMediaUpstreamProvider,
@@ -70,6 +109,25 @@ export function paidMediaAccountIdentity(
 }
 
 export const PaidMediaBindingIdSchema = z.uuid();
+
+const PaidMediaCollectionBoundsShape = {
+  lookbackDays: z.number().int().min(1).max(14).default(3),
+  includePartialDay: z.boolean().default(true),
+  rowLimit: z.number().int().min(1).max(1_000).default(500),
+  freshnessHours: z.number().int().min(1).max(168).default(36),
+};
+
+/** Operator intent only; trusted account details are copied from the binding. */
+export const PaidMediaCollectionQueueRequestSchema = z
+  .object({
+    requestId: z.uuid(),
+    bindingId: PaidMediaBindingIdSchema,
+    ...PaidMediaCollectionBoundsShape,
+  })
+  .strict();
+export type PaidMediaCollectionQueueRequest = z.input<
+  typeof PaidMediaCollectionQueueRequestSchema
+>;
 
 export const PaidMediaBindingInputSchema = z
   .object({
@@ -105,10 +163,7 @@ export const PaidMediaCollectionInputSchema = z
     expectedAccountIdentity: PaidMediaAccountIdentitySchema,
     expectedCurrency: CurrencyCodeSchema,
     expectedReportingTimezone: ReportingTimezoneSchema,
-    lookbackDays: z.number().int().min(1).max(14).default(3),
-    includePartialDay: z.boolean().default(true),
-    rowLimit: z.number().int().min(1).max(1_000).default(500),
-    freshnessHours: z.number().int().min(1).max(168).default(36),
+    ...PaidMediaCollectionBoundsShape,
   })
   .strict();
 export type PaidMediaCollectionInput = z.infer<

@@ -4,6 +4,7 @@ import {
 } from "../../../../../components/OperatorPaidMedia";
 import { requireOperatorUser } from "../../../../../operator-auth";
 import { getLanternPaidMediaStores } from "../../../../../lantern-dashboard-store";
+import { isPaidMediaConnectionEligible } from "@lantern/contracts";
 
 export default async function PaidMediaPage({
   params,
@@ -12,19 +13,31 @@ export default async function PaidMediaPage({
 }) {
   const { applicationId } = await params;
   await requireOperatorUser(`/applications/${applicationId}/paid-media`);
-  const { drafts, reconciliation } = getLanternPaidMediaStores();
-  const [bindings, reports, findings, summaries] = await Promise.all([
-    reconciliation.listBindings(applicationId),
-    reconciliation.latestApplicationReports(applicationId),
-    reconciliation.listFindings(
-      applicationId,
-      undefined,
-      PAID_MEDIA_PAGE_SIZE + 1,
-    ),
-    drafts.listSummaries(applicationId, PAID_MEDIA_PAGE_SIZE + 1),
-  ]);
+  const { drafts, reconciliation, connections } = getLanternPaidMediaStores();
+  const [bindings, reports, findings, summaries, applicationConnections] =
+    await Promise.all([
+      reconciliation.listBindings(applicationId),
+      reconciliation.latestApplicationReports(applicationId),
+      reconciliation.listFindings(
+        applicationId,
+        undefined,
+        PAID_MEDIA_PAGE_SIZE + 1,
+      ),
+      drafts.listSummaries(applicationId, PAID_MEDIA_PAGE_SIZE + 1),
+      connections.list(applicationId),
+    ]);
   return (
     <OperatorPaidMedia
+      applicationId={applicationId}
+      connections={applicationConnections
+        .filter((connection) =>
+          isPaidMediaConnectionEligible(connection, applicationId),
+        )
+        .map(({ id, displayName, accountIdentity }) => ({
+          id,
+          displayName,
+          accountIdentity,
+        }))}
       bindings={bindings}
       reports={reports}
       findings={findings.slice(0, PAID_MEDIA_PAGE_SIZE)}

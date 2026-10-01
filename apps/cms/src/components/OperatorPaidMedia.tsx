@@ -5,6 +5,10 @@ import type {
   StoredPaidMediaFinding,
 } from "@lantern/db";
 import { Card } from "../operator-ui/card";
+import {
+  OperatorPaidMediaControls,
+  type ConnectionOption,
+} from "./OperatorPaidMediaControls";
 import { EmptyState } from "../operator-ui/empty-state";
 import { formatCurrencyMicros } from "../operator-ui/money";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
@@ -18,6 +22,8 @@ const severityTone: Record<StoredPaidMediaFinding["severity"], StatusTone> = {
 };
 
 export function OperatorPaidMedia({
+  applicationId,
+  connections,
   bindings,
   reports,
   findings,
@@ -25,6 +31,8 @@ export function OperatorPaidMedia({
   drafts,
   draftsHasMore,
 }: {
+  applicationId: string;
+  connections: readonly ConnectionOption[];
   bindings: readonly PaidMediaBinding[];
   reports: readonly PaidMediaReportRevision[];
   findings: readonly StoredPaidMediaFinding[];
@@ -50,6 +58,12 @@ export function OperatorPaidMedia({
         </p>
       </section>
 
+      <OperatorPaidMediaControls
+        applicationId={applicationId}
+        connections={connections}
+        bindings={bindings}
+      />
+
       <section
         className="space-y-4"
         aria-labelledby="paid-media-bindings-heading"
@@ -60,8 +74,7 @@ export function OperatorPaidMedia({
         {bindings.length === 0 ? (
           <EmptyState>
             No paid-media account is bound to this application. Configure an
-            adport connection and binding through the authenticated application
-            API.
+            adport connection in Setup, then create a binding above.
           </EmptyState>
         ) : (
           <ul className="space-y-3">

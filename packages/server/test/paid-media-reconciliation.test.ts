@@ -2,6 +2,7 @@ import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import type { IntegrationConnection } from "@lantern/company-model";
+import { testOperatorCommands } from "./helpers/command-services.js";
 import {
   PaidMediaBindingConflictError,
   type PaidMediaBinding,
@@ -10,6 +11,7 @@ import { classifyHttpError } from "../src/http-errors.js";
 import { createPaidMediaReconciliationRouter } from "../src/routes/paid-media-reconciliation.js";
 import {
   PaidMediaReconciliationService,
+  PaidMediaCollectionRejectedError,
   type PaidMediaStore,
 } from "../src/paid-media-reconciliation-service.js";
 
@@ -22,10 +24,14 @@ const identity = "adport://google/accounts/1234567890";
 
 const connection = {
   id: connectionId,
+  companyId,
   applicationId: applicationA,
   scope: "application",
   provider: "adport",
   accountIdentity: identity,
+  enabled: true,
+  capabilities: ["measurement.collect.paid_media"],
+  grantedScopes: ["paid_media:read"],
 } as IntegrationConnection;
 
 const bindingInput = {
@@ -43,6 +49,16 @@ const bindingInput = {
 function fixture(overrides: { connection?: IntegrationConnection } = {}) {
   const bindings: PaidMediaBinding[] = [];
   const audit = vi.fn(async () => undefined);
+  const runControl = {
+    create: vi.fn(async (request: unknown) => {
+      expect(request).toBeDefined();
+      return { id: "99999999-9999-4999-8999-999999999999", companyId } as never;
+    }),
+    get: vi.fn(async () => null),
+    cancel: vi.fn(async () => {
+      throw new Error("not configured");
+    }),
+  };
   const store: PaidMediaStore = {
     createBinding: vi.fn(async (input) => {
       const existing = bindings.find(
@@ -72,6 +88,11 @@ function fixture(overrides: { connection?: IntegrationConnection } = {}) {
   };
   const service = new PaidMediaReconciliationService(
     {
+      list: async () =>
+        [
+          { id: applicationA, status: "active" },
+          { id: applicationB, status: "active" },
+        ] as never,
       companyId: async (id) =>
         [applicationA, applicationB].includes(id as string)
           ? (companyId as never)
@@ -85,6 +106,7 @@ function fixture(overrides: { connection?: IntegrationConnection } = {}) {
     },
     store,
     audit,
+    runControl,
   );
   const app = express();
   app.use(express.json());
@@ -108,13 +130,121 @@ function fixture(overrides: { connection?: IntegrationConnection } = {}) {
       .json(known?.body ?? { error: "internal" });
   };
   app.use(errors);
-  return { app, store, audit, bindings };
+  return { app, store, audit, bindings, service, runControl };
 }
 
 const base = (applicationId: string) =>
   `/api/applications/${applicationId}/paid-media`;
 
 describe("paid-media reconciliation routes and service", () => {
+  it("dispatches binding and read-only collection via operator commands with saved account identity", async () => {
+    const { service, runControl, audit } = fixture();
+    const commands = testOperatorCommands({ paidMedia: service });
+    await commands.execute(
+      {
+        type: "paid_media.binding.create",
+        applicationId: applicationA as never,
+        input: { ...bindingInput, connectionId: connectionId as never },
+      },
+      "operator-1",
+    );
+    const queue = {
+      type: "paid_media.collection.queue" as const,
+      applicationId: applicationA as never,
+      input: {
+        requestId: "33333333-3333-4333-8333-333333333333",
+        bindingId,
+        lookbackDays: 5,
+        includePartialDay: true,
+        rowLimit: 500,
+        freshnessHours: 36,
+      },
+    };
+    await commands.execute(queue, "operator-1");
+    expect(runControl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationId: applicationA,
+        companyId,
+        role: "paid-media-reconciler",
+        capability: "measurement.collect.paid_media",
+        idempotencyKey: `paid-media:${bindingId}:${queue.input.requestId}`,
+        requestedBy: { kind: "human", id: "operator-1" },
+        input: expect.objectContaining({
+          bindingId,
+          expectedAccountIdentity: identity,
+          expectedCurrency: "USD",
+          expectedReportingTimezone: "America/New_York",
+          lookbackDays: 5,
+        }),
+      }),
+    );
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "paid_media.collection_queued",
+        applicationId: applicationA,
+      }),
+    );
+    await commands.execute(queue, "operator-1");
+    expect(runControl.create).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        idempotencyKey: `paid-media:${bindingId}:${queue.input.requestId}`,
+      }),
+    );
+  });
+
+  it("refuses cross-application, disabled and drifted collection before enqueue", async () => {
+    const { service, runControl } = fixture();
+    await service.createBinding(
+      applicationA,
+      bindingInput as never,
+      "operator-1",
+    );
+    const input = {
+      requestId: "33333333-3333-4333-8333-333333333333",
+      bindingId,
+    };
+    await expect(
+      service.queueCollection(applicationB, input, "operator-1"),
+    ).rejects.toThrow("not found");
+    await expect(
+      testOperatorCommands({ paidMedia: service }).execute(
+        {
+          type: "paid_media.collection.queue",
+          applicationId: applicationA as never,
+          input: { ...input, expectedAccountIdentity: identity } as never,
+        },
+        "operator-1",
+      ),
+    ).rejects.toThrow();
+    const disabled = fixture({ connection: { ...connection, enabled: false } });
+    await disabled.service.createBinding(
+      applicationA,
+      bindingInput as never,
+      "operator-1",
+    );
+    await expect(
+      disabled.service.queueCollection(applicationA, input, "operator-1"),
+    ).rejects.toThrow("cannot collect");
+    expect(
+      classifyHttpError(new PaidMediaCollectionRejectedError("disabled"))
+        ?.status,
+    ).toBe(409);
+    const driftedConnection = { ...connection };
+    const drifted = fixture({ connection: driftedConnection });
+    // Existing binding predates connection drift.
+    await drifted.service.createBinding(
+      applicationA,
+      bindingInput as never,
+      "operator-1",
+    );
+    driftedConnection.accountIdentity = "adport://google/accounts/other";
+    await expect(
+      drifted.service.queueCollection(applicationA, input, "operator-1"),
+    ).rejects.toThrow("cannot collect");
+    expect(runControl.create).not.toHaveBeenCalled();
+    expect(drifted.runControl.create).not.toHaveBeenCalled();
+  });
   it("creates an audited binding with the derived identity and replays idempotently", async () => {
     const { app, audit, bindings } = fixture();
     const created = await request(app)

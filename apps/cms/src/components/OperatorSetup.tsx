@@ -16,6 +16,10 @@ import {
   appMarketAdapterRevision,
   appMarketCollectionCapability,
   appMarketReadScope,
+  adportAdapterRevision,
+  adportProvider,
+  paidMediaCollectionCapability,
+  paidMediaReadScope,
   asoConnectAccountIdentity,
   asoConnectAdapterRevision,
   asoConnectCapability,
@@ -1090,6 +1094,7 @@ function IntegrationConnectionControls({ setup }: { setup: ApplicationSetup }) {
           <option value={googlePlayConsoleProvider} />
           <option value={googlePlayCloudStorageProvider} />
           <option value={customerVoiceFeedProvider} />
+          <option value={adportProvider} />
         </datalist>
         {formLabel("Display name", `integration-name-${setup.id}`)}
         <input
@@ -1155,6 +1160,16 @@ function integrationProviderDefaults(
   applicationOnly: boolean;
   manifestRevision?: string;
 } {
+  if (provider === adportProvider)
+    return {
+      displayName: "Paid-media reports (adport)",
+      accountIdentity: "adport://google/accounts/",
+      secretRef: "LANTERN_ADPORT_CREDENTIALS_JSON",
+      capabilities: [paidMediaCollectionCapability],
+      grantedScopes: [paidMediaReadScope],
+      applicationOnly: true,
+      manifestRevision: adportAdapterRevision,
+    };
   if (provider === ga4Provider)
     return {
       displayName: "Google Analytics 4",

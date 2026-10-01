@@ -8,7 +8,10 @@ import type {
   StoredPaidMediaFinding,
 } from "@lantern/db";
 import { OperatorPaidMedia } from "../src/components/OperatorPaidMedia.js";
+import { amountToMicros } from "../src/components/OperatorPaidMediaControls.js";
 import PaidMediaPage from "../src/app/(operator)/applications/[applicationId]/paid-media/page.js";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 const {
   requireOperatorUser,
@@ -16,18 +19,21 @@ const {
   latestApplicationReports,
   listFindings,
   listSummaries,
+  listConnections,
 } = vi.hoisted(() => ({
   requireOperatorUser: vi.fn(async () => undefined),
   listBindings: vi.fn(async () => []),
   latestApplicationReports: vi.fn(async () => []),
   listFindings: vi.fn(async () => []),
   listSummaries: vi.fn(async () => []),
+  listConnections: vi.fn(async (): Promise<unknown[]> => []),
 }));
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
   getLanternPaidMediaStores: () => ({
     reconciliation: { listBindings, latestApplicationReports, listFindings },
     drafts: { listSummaries },
+    connections: { list: listConnections },
   }),
 }));
 
@@ -35,6 +41,57 @@ const applicationId = "11111111-1111-4111-8111-111111111111";
 const bindingId = "22222222-2222-4222-8222-222222222222";
 
 describe("paid-media operator workspace", () => {
+  it("offers only enabled, correctly scoped adport read connections", async () => {
+    const eligible = {
+      id: "33333333-3333-4333-8333-333333333333",
+      applicationId,
+      provider: "adport",
+      scope: "application",
+      enabled: true,
+      capabilities: ["measurement.collect.paid_media"],
+      grantedScopes: ["paid_media:read"],
+      accountIdentity: "adport://google/accounts/123",
+      displayName: "usable",
+    };
+    listConnections.mockResolvedValueOnce([
+      eligible,
+      { ...eligible, id: "bad-provider", provider: "other" },
+      { ...eligible, id: "disabled", enabled: false },
+      { ...eligible, id: "portfolio", scope: "portfolio" },
+      {
+        ...eligible,
+        id: "wrong-app",
+        applicationId: "99999999-9999-4999-8999-999999999999",
+      },
+      { ...eligible, id: "wrong-capability", capabilities: [] },
+      { ...eligible, id: "wrong-scope", grantedScopes: [] },
+      {
+        ...eligible,
+        id: "malformed-identity",
+        accountIdentity: "adport://google/accounts/",
+      },
+    ]);
+    const page = await PaidMediaPage({
+      params: Promise.resolve({ applicationId }),
+    });
+    expect(page.props.connections).toEqual([
+      {
+        id: eligible.id,
+        displayName: "usable",
+        accountIdentity: eligible.accountIdentity,
+      },
+    ]);
+  });
+
+  it("converts exact positive ceilings to micros without rounding or overflow", () => {
+    expect(amountToMicros("100.25")).toBe(100_250_000);
+    expect(amountToMicros("0.000001")).toBe(1);
+    expect(amountToMicros("0")).toBeNull();
+    expect(amountToMicros("1.0000001")).toBeNull();
+    expect(amountToMicros("10000000000")).toBeNull();
+    expect(amountToMicros("-1")).toBeNull();
+  });
+
   it("reads all projections in the selected application and requires an operator", async () => {
     const page = await PaidMediaPage({
       params: Promise.resolve({ applicationId }),
@@ -47,6 +104,7 @@ describe("paid-media operator workspace", () => {
     expect(latestApplicationReports).toHaveBeenCalledWith(applicationId);
     expect(listFindings).toHaveBeenCalledWith(applicationId, undefined, 51);
     expect(listSummaries).toHaveBeenCalledWith(applicationId, 51);
+    expect(listConnections).toHaveBeenCalledWith(applicationId);
   });
 
   it("shows unknown reporting instead of zero and never renders raw finding details or audience", () => {
@@ -121,6 +179,8 @@ describe("paid-media operator workspace", () => {
     } satisfies PaidMediaDraftSummary;
     const html = renderToStaticMarkup(
       <OperatorPaidMedia
+        applicationId={applicationId}
+        connections={[]}
         bindings={[binding]}
         reports={[report]}
         findings={[finding]}

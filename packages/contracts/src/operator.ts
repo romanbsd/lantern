@@ -37,6 +37,10 @@ import {
   OpportunityRecordInputSchema,
 } from "./experiments.js";
 import { GrowthBookProposeCommandInputSchema } from "./growthbook-experiment-actions.js";
+import {
+  PaidMediaBindingInputSchema,
+  PaidMediaCollectionQueueRequestSchema,
+} from "./paid-media-reconciliation.js";
 import { ApprovalSchema } from "./publishing.js";
 import {
   CreateReliabilityConfigInputSchema,
@@ -525,6 +529,20 @@ export const ApprovalResolutionSchema = z
   .strict();
 
 export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("paid_media.binding.create"),
+      applicationId: ApplicationIdSchema,
+      input: PaidMediaBindingInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("paid_media.collection.queue"),
+      applicationId: ApplicationIdSchema,
+      input: PaidMediaCollectionQueueRequestSchema,
+    })
+    .strict(),
   z
     .object({
       type: z.literal("posthog_contract_schedules.preview"),
