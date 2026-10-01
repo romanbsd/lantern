@@ -56,6 +56,8 @@ import {
   PostgresSocialPublisherReservationStore,
   PostgresAttributionConfidenceStore,
   PostgresLearningPromotionStore,
+  PostgresPaidMediaDraftStore,
+  PostgresPaidMediaReconciliationStore,
   PostgresMemoryRecallQualityStore,
   type AttributionConfidenceStore,
   type LearningPromotionStore,
@@ -216,6 +218,10 @@ import { MemoryRecallQualityService } from "./memory-recall-quality-service.js";
 import { createMemoryRouter } from "./routes/memory.js";
 import { createBilledToolsRouter } from "./routes/billed-tools.js";
 import { createUnifapiRouter } from "./routes/unifapi.js";
+import { createPaidMediaDraftRouter } from "./routes/paid-media-drafts.js";
+import { createPaidMediaReconciliationRouter } from "./routes/paid-media-reconciliation.js";
+import { PaidMediaDraftService } from "./paid-media-draft-service.js";
+import { PaidMediaReconciliationService } from "./paid-media-reconciliation-service.js";
 import {
   PostgresCompanyMemory,
   type CompanyMemory,
@@ -351,6 +357,9 @@ export function createApp(options: {
   const integrationConnectionStore =
     options.integrationConnectionStore ??
     new PostgresIntegrationConnectionStore(options.database.sql);
+  const paidMediaReconciliationStore = new PostgresPaidMediaReconciliationStore(
+    options.database.sql,
+  );
   const supportEventStore =
     options.supportEventStore ??
     new PostgresSupportEventStore(options.database.sql);
@@ -1078,6 +1087,29 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/campaigns",
     createCampaignsRouter(campaignStore, campaignCommands),
+  );
+  app.use(
+    "/api/applications/:applicationId/paid-media/drafts",
+    createPaidMediaDraftRouter(
+      new PaidMediaDraftService({
+        drafts: new PostgresPaidMediaDraftStore(options.database.sql),
+        bindings: paidMediaReconciliationStore,
+        budgets: new PostgresBudgetStore(options.database.sql),
+        audit: recordAudit,
+        logger: logger.child({ component: "paid-media-drafts" }),
+      }),
+    ),
+  );
+  app.use(
+    "/api/applications/:applicationId/paid-media",
+    createPaidMediaReconciliationRouter(
+      new PaidMediaReconciliationService(
+        applicationStore,
+        integrationConnectionStore,
+        paidMediaReconciliationStore,
+        recordAudit,
+      ),
+    ),
   );
   app.use(
     "/api/applications/:applicationId/campaigns/:campaignId/social-exports",

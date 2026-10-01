@@ -6,6 +6,7 @@ import {
   OperatorApplicationSchema,
   type CreateApplicationRequest,
 } from "@lantern/contracts";
+import { knownCapabilities } from "@lantern/agent-runtime";
 import type {
   DatabaseClient,
   ApplicationStore,
@@ -152,6 +153,47 @@ describe("createApp", () => {
     session: { id: "session-1", userId: "user-1" },
     user: { id: "user-1", email: "operator@example.com", name: "Operator" },
   } satisfies AuthSession;
+
+  it("exposes paid-media planning only to authenticated operators", async () => {
+    const database = buildDatabase({
+      applicationRows: [],
+      controlsByApplicationId: new Map(),
+      budgetsByApplicationId: new Map(),
+      shouldFailApplicationsQuery: false,
+    });
+    const base = `/api/applications/${applicationId}/paid-media`;
+    const unauthenticated = createApp({
+      database,
+      sessionResolver: async () => null,
+      trustedOrigins: [trustedOrigin],
+    });
+    expect(
+      (await request(unauthenticated).get(`${base}/bindings`)).status,
+    ).toBe(401);
+    expect(
+      (
+        await request(unauthenticated)
+          .post(`${base}/drafts/preview`)
+          .set("Origin", trustedOrigin)
+          .send({})
+      ).status,
+    ).toBe(401);
+
+    const authenticated = createApp({
+      database,
+      sessionResolver: async () => operator,
+      trustedOrigins: [trustedOrigin],
+    });
+    const bindings = await request(authenticated).get(`${base}/bindings`);
+    expect(bindings.status).toBe(404);
+    expect(bindings.body).toEqual({ error: "PaidMediaNotFound" });
+    const draft = await request(authenticated).get(
+      `${base}/drafts/77777777-7777-4777-8777-777777777777`,
+    );
+    expect(draft.status).toBe(404);
+    expect(draft.body).toEqual({ error: "PaidMediaDraftNotFound" });
+    expect(knownCapabilities).toContain("measurement.collect.paid_media");
+  });
 
   it("fails startup without an authentication provider", () => {
     const database = buildDatabase({

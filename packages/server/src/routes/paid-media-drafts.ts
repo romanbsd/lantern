@@ -49,10 +49,7 @@ async function respond(response: Response, work: () => Promise<void>) {
   }
 }
 
-/**
- * Unmounted: the integration agent mounts this under
- * `/api/applications/:applicationId/paid-media/drafts`.
- */
+/** Application-scoped local drafts; no provider mutation occurs here. */
 export function createPaidMediaDraftRouter(
   service: PaidMediaDraftService,
 ): Router {
