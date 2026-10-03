@@ -45,6 +45,7 @@ import {
   PaidMediaDraftAppendRequestSchema,
   PaidMediaDraftCreateRequestSchema,
   PaidMediaDraftPreviewRequestSchema,
+  PaidMediaProviderPreviewRequestSchema,
   PaidMediaDraftWithdrawRequestSchema,
 } from "./paid-media-drafts.js";
 import { ApprovalSchema } from "./publishing.js";
@@ -540,6 +541,14 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("paid_media.draft.preview"),
       applicationId: ApplicationIdSchema,
       input: PaidMediaDraftPreviewRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("paid_media.draft.provider_preview"),
+      applicationId: ApplicationIdSchema,
+      draftId: z.uuid(),
+      input: PaidMediaProviderPreviewRequestSchema,
     })
     .strict(),
   z

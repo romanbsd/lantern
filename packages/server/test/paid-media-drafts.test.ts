@@ -15,8 +15,10 @@ import {
   type PaidMediaReportRevision,
 } from "@lantern/db";
 import { classifyHttpError } from "../src/http-errors.js";
+import { AdportError } from "@lantern/adapters";
 import {
   PaidMediaDraftService,
+  PaidMediaProviderPreviewUnavailableError,
   type PaidMediaDraftDependencies,
 } from "../src/paid-media-draft-service.js";
 import { createPaidMediaDraftRouter } from "../src/routes/paid-media-drafts.js";
@@ -495,6 +497,63 @@ afterEach(() => {
 });
 
 describe("paid-media draft service", () => {
+  it("routes the operator's saved-shell preview through the same scoped service", async () => {
+    const { service, providerPreview, audit } = fixture();
+    const commands = testOperatorCommands({ paidMediaDrafts: service });
+    const created = await service.create(
+      applicationA,
+      {
+        requestId: randomUUID(),
+        spec: spec({
+          objective: "web_conversion",
+          audience: { ...spec().audience, platforms: ["web"] },
+        }),
+      },
+      "operator-1",
+    );
+    const result = (await commands.execute(
+      {
+        type: "paid_media.draft.provider_preview",
+        applicationId: applicationA as never,
+        draftId: created.revision.draftId,
+        input: { expectedRevisionId: created.revision.revisionId },
+      },
+      "payload-user:1",
+    )) as Awaited<ReturnType<typeof service.providerPreview>>;
+    expect(result).toMatchObject({
+      draftId: created.revision.draftId,
+      revisionId: created.revision.revisionId,
+      applied: false,
+      completeDraftRepresentable: false,
+    });
+    expect(providerPreview).toHaveBeenCalledOnce();
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "paid_media.provider_shell_previewed",
+        actor: { kind: "human", id: "payload-user:1" },
+      }),
+    );
+    expect(
+      classifyHttpError(
+        new PaidMediaProviderPreviewUnavailableError("under-scoped"),
+      ),
+    ).toMatchObject({ status: 422, body: { reason: "under-scoped" } });
+    expect(
+      classifyHttpError(
+        new AdportError("sensitive provider text", "authentication"),
+      ),
+    ).toMatchObject({
+      status: 502,
+      body: { error: "AdportPreviewFailed", kind: "authentication" },
+    });
+    expect(
+      JSON.stringify(
+        classifyHttpError(
+          new AdportError("sensitive provider text", "authentication"),
+        )?.body,
+      ),
+    ).not.toContain("sensitive provider text");
+  });
   it("classifies command-path draft refusals without turning them into HTTP 500s", async () => {
     const { service } = fixture();
     const commands = testOperatorCommands({ paidMediaDrafts: service });

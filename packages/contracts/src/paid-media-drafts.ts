@@ -182,6 +182,11 @@ export const PaidMediaDraftPreviewRequestSchema = z
   .object({ spec: PaidMediaDraftSpecSchema })
   .strict();
 
+/** Preview adport's validation-only first step for a saved current revision. */
+export const PaidMediaProviderPreviewRequestSchema = z
+  .object({ expectedRevisionId: z.uuid() })
+  .strict();
+
 export const PaidMediaDraftCreateRequestSchema = z
   .object({ requestId: z.uuid(), spec: PaidMediaDraftSpecSchema })
   .strict();

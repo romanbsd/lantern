@@ -41,8 +41,24 @@ type Preview = {
   };
 };
 
+type ProviderShellPreview = {
+  draftId: string;
+  revisionId: string;
+  previewSha256: string;
+  applied: false;
+  completeDraftRepresentable: false;
+  providerPreview: {
+    summary: string;
+    changes: string[];
+    coercions: string[];
+    serverValidated: boolean;
+  };
+  unmappedFields: string[];
+};
+
 const buttonClass =
   "rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white disabled:opacity-60";
+const providerPreviewCommand = "paid_media.draft.provider_preview" as const;
 
 /** JSON is deliberate here: the versioned spec has nested targeting and measurement fields. */
 export function OperatorPaidMediaDraftEditor({
@@ -64,6 +80,8 @@ export function OperatorPaidMediaDraftEditor({
     rawSpec: string;
     value: Preview;
   } | null>(null);
+  const [providerShellPreview, setProviderShellPreview] =
+    useState<ProviderShellPreview | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const retryIds = useRef(new Map<string, string>());
@@ -72,6 +90,12 @@ export function OperatorPaidMediaDraftEditor({
   );
   const selectedDraftUnavailable = targetDraftId !== "" && !target;
   const currentPreview = preview?.rawSpec === rawSpec ? preview.value : null;
+  const currentProviderShellPreview =
+    target &&
+    providerShellPreview?.draftId === target.draftId &&
+    providerShellPreview.revisionId === target.revisionId
+      ? providerShellPreview
+      : null;
 
   function requestIdFor(retryKey: string): string {
     const requestId = retryIds.current.get(retryKey) ?? crypto.randomUUID();
@@ -88,6 +112,8 @@ export function OperatorPaidMediaDraftEditor({
         result?: unknown;
         error?: string;
         message?: string;
+        reason?: string;
+        kind?: string;
         reasonCodes?: string[];
         issues?: { message: string }[];
       } | null;
@@ -98,6 +124,8 @@ export function OperatorPaidMediaDraftEditor({
           body?.reasonCodes?.join(", ") ??
             body?.issues?.map((issue) => issue.message).join("; ") ??
             body?.message ??
+            body?.reason ??
+            body?.kind ??
             body?.error ??
             `Command failed (${response.status})`,
         );
@@ -112,11 +140,17 @@ export function OperatorPaidMediaDraftEditor({
       if (retryKey) retryIds.current.delete(retryKey);
       return body.result;
     } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? `${error.message} — result uncertain; retry the same operation.`
-          : "Result uncertain; retry the same operation.",
-      );
+      if (command.type === providerPreviewCommand) {
+        setMessage(
+          "Provider preview did not return a result. No campaign was created; you may retry.",
+        );
+      } else {
+        setMessage(
+          error instanceof Error
+            ? `${error.message} — result uncertain; retry the same operation.`
+            : "Result uncertain; retry the same operation.",
+        );
+      }
       return null;
     } finally {
       setBusy(false);
@@ -200,6 +234,7 @@ export function OperatorPaidMediaDraftEditor({
         };
     if (await submit(command, retryKey)) {
       setPreview(null);
+      setProviderShellPreview(null);
       setMessage("Local draft saved. It cannot deliver ads or reserve spend.");
       router.refresh();
     }
@@ -227,9 +262,32 @@ export function OperatorPaidMediaDraftEditor({
       setTargetDraftId("");
       setWithdrawReason("");
       setPreview(null);
+      setProviderShellPreview(null);
       setMessage("Local draft withdrawn; the history remains available.");
       router.refresh();
     }
+  }
+
+  async function previewSavedShell() {
+    if (!target) return;
+    setProviderShellPreview(null);
+    const result = await submit({
+      type: providerPreviewCommand,
+      applicationId: applicationId as ApplicationId,
+      draftId: target.draftId,
+      input: { expectedRevisionId: target.revisionId },
+    });
+    if (!result) return;
+    if (!isProviderShellPreview(result, target)) {
+      setMessage(
+        "Provider preview response was incomplete; no campaign was created.",
+      );
+      return;
+    }
+    setProviderShellPreview(result);
+    setMessage(
+      "Saved revision validated as a paused shell only. No campaign was created.",
+    );
   }
 
   return (
@@ -258,6 +316,7 @@ export function OperatorPaidMediaDraftEditor({
             onChange={(event) => {
               setTargetDraftId(event.target.value);
               setPreview(null);
+              setProviderShellPreview(null);
             }}
           >
             <option value="">Create a new local draft</option>
@@ -386,6 +445,64 @@ export function OperatorPaidMediaDraftEditor({
         ) : null}
         {target ? (
           <div className="border-t border-lantern-ink/10 pt-3">
+            <p className="text-sm font-medium">
+              Validate saved revision with adport
+            </p>
+            <p className="mt-1 text-sm text-lantern-ink/70">
+              This asks adport to validate a paused campaign-shell preview of
+              revision {target.revision}. Adport may validate with the provider
+              server or return a client-side preview; the result says which.
+              Unsaved JSON above is ignored. It does not create an ad or
+              authorize delivery.
+            </p>
+            <button
+              className={`${buttonClass} mt-2`}
+              type="button"
+              onClick={() => void previewSavedShell()}
+              disabled={busy}
+            >
+              Preview saved shell with adport
+            </button>
+            {currentProviderShellPreview ? (
+              <div
+                className="mt-3 rounded-xl border border-lantern-ink/10 p-3 text-sm"
+                role="status"
+              >
+                <p className="font-medium">
+                  {currentProviderShellPreview.providerPreview.serverValidated
+                    ? "Provider-server validated"
+                    : "Client-side preview only — not provider-validated"}
+                  {" · "}preview{" "}
+                  {currentProviderShellPreview.previewSha256.slice(0, 12)}
+                </p>
+                <p>{currentProviderShellPreview.providerPreview.summary}</p>
+                <ul className="mt-2 list-inside list-disc">
+                  {currentProviderShellPreview.providerPreview.changes.map(
+                    (change, index) => (
+                      <li key={`${index}:${change}`}>{change}</li>
+                    ),
+                  )}
+                </ul>
+                {currentProviderShellPreview.providerPreview.coercions.length >
+                0 ? (
+                  <p>
+                    Provider coercions:{" "}
+                    {currentProviderShellPreview.providerPreview.coercions.join(
+                      ", ",
+                    )}
+                  </p>
+                ) : null}
+                {currentProviderShellPreview.unmappedFields.length > 0 ? (
+                  <p className="mt-2">
+                    Not represented in this shell:{" "}
+                    {currentProviderShellPreview.unmappedFields.join(", ")}
+                  </p>
+                ) : null}
+                <p className="font-medium">
+                  Full remote draft handoff remains blocked.
+                </p>
+              </div>
+            ) : null}
             <label className="block text-sm">
               Withdrawal reason
               <input
@@ -412,6 +529,34 @@ export function OperatorPaidMediaDraftEditor({
         ) : null}
       </div>
     </Card>
+  );
+}
+
+function isProviderShellPreview(
+  value: unknown,
+  target: PaidMediaDraftSummary,
+): value is ProviderShellPreview {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Partial<ProviderShellPreview>;
+  return (
+    candidate.draftId === target.draftId &&
+    candidate.revisionId === target.revisionId &&
+    candidate.applied === false &&
+    candidate.completeDraftRepresentable === false &&
+    typeof candidate.previewSha256 === "string" &&
+    /^[a-f0-9]{64}$/.test(candidate.previewSha256) &&
+    typeof candidate.providerPreview?.summary === "string" &&
+    typeof candidate.providerPreview.serverValidated === "boolean" &&
+    Array.isArray(candidate.providerPreview.changes) &&
+    candidate.providerPreview.changes.every(
+      (item) => typeof item === "string",
+    ) &&
+    Array.isArray(candidate.providerPreview.coercions) &&
+    candidate.providerPreview.coercions.every(
+      (item) => typeof item === "string",
+    ) &&
+    Array.isArray(candidate.unmappedFields) &&
+    candidate.unmappedFields.every((item) => typeof item === "string")
   );
 }
 

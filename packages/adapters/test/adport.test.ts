@@ -181,6 +181,23 @@ describe("adport read-only adapter", () => {
     );
     expect(error.kind).toBe("malformed_response");
   });
+  it("redacts credential material from every operator-visible preview field", async () => {
+    const fake =
+      await fakeAdport(`write({ status: "pending_validation", applied: false,
+      pending_operation_id: "ephemeral", preview: { summary: ${JSON.stringify(SECRET)},
+      changes: [${JSON.stringify(`change ${SECRET}`)}], coercions: [${JSON.stringify(`coerce ${SECRET}`)}],
+      budgetDeltas: [{ target: ${JSON.stringify(SECRET)}, currency: ${JSON.stringify(SECRET)}, toMicros: 1000000 }],
+      serverValidated: true } });`);
+    const result = await client(fake.executable).previewPausedCampaignShell({
+      account_id: "123",
+      name: "Launch",
+      daily_budget_micros: 1000000,
+      channel_type: "SEARCH",
+      status: "PAUSED",
+    });
+    expect(JSON.stringify(result)).not.toContain(SECRET);
+    expect(result.summary).toBe("[REDACTED]");
+  });
   it("reads one day with exact micros, scoped credentials and a minimal environment", async () => {
     const fake = await fakeAdport(reportBody([row("111", 12.345678)]));
     const report = await client(fake.executable).reportDay({

@@ -83,7 +83,7 @@ export type OperatorCommandServices = {
   >;
   paidMediaDrafts?: Pick<
     PaidMediaDraftService,
-    "preview" | "create" | "append" | "withdraw"
+    "preview" | "providerPreview" | "create" | "append" | "withdraw"
   >;
 };
 
@@ -198,6 +198,13 @@ function buildOperatorCommandHandlers(
   return {
     "paid_media.draft.preview": (command) =>
       paidMediaDrafts().preview(command.applicationId, command.input),
+    "paid_media.draft.provider_preview": (command, actorId) =>
+      paidMediaDrafts().providerPreview(
+        command.applicationId,
+        command.draftId,
+        command.input.expectedRevisionId,
+        actorId,
+      ),
     "paid_media.draft.create": (command, actorId) =>
       paidMediaDrafts().create(command.applicationId, command.input, actorId),
     "paid_media.draft.revise": (command, actorId) =>
