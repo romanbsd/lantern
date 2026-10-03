@@ -1350,6 +1350,7 @@ export const eveRunBindings = pgTable(
     toolGrants: jsonb("tool_grants").notNull().default([]),
     connectionGrants: jsonb("connection_grants").notNull().default([]),
     streamIndex: integer("stream_index").notNull().default(0),
+    pendingInputRequests: jsonb("pending_input_requests").notNull().default([]),
     inputTokens: bigint("input_tokens", { mode: "number" })
       .notNull()
       .default(0),

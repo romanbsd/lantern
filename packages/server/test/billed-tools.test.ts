@@ -165,6 +165,7 @@ function binding(overrides: Partial<EveRunBinding> = {}): EveRunBinding {
     toolGrants: [toolId],
     connectionGrants: [connectionId],
     streamIndex: 1,
+    pendingInputRequests: [],
     usage: {
       inputTokens: 0,
       outputTokens: 0,

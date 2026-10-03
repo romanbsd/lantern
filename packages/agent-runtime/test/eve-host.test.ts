@@ -34,6 +34,7 @@ class MemoryBindings implements EveRunBindingStore {
       turnId: null,
       status: "creating",
       streamIndex: 0,
+      pendingInputRequests: [],
       usage: emptyUsage(),
       output: null,
       error: null,
@@ -65,6 +66,7 @@ class MemoryBindings implements EveRunBindingStore {
       turnId?: string;
       status?: "active" | "waiting" | "completed" | "failed" | "cancelled";
       usage?: EveUsage;
+      pendingInputRequests?: readonly unknown[];
       output?: unknown;
       error?: unknown;
     },
@@ -75,6 +77,9 @@ class MemoryBindings implements EveRunBindingStore {
       ...(update.turnId ? { turnId: update.turnId } : {}),
       ...(update.status ? { status: update.status } : {}),
       ...(update.usage ? { usage: { ...update.usage } } : {}),
+      ...(update.pendingInputRequests === undefined
+        ? {}
+        : { pendingInputRequests: [...update.pendingInputRequests] }),
       ...(update.output === undefined ? {} : { output: update.output }),
       ...(update.error === undefined ? {} : { error: update.error }),
     });
@@ -100,6 +105,7 @@ class FakeEveClient implements EveClientPort {
   starts = 0;
   resumes = 0;
   continues = 0;
+  readonly continueIndexes: number[] = [];
   readonly cancellations: Array<{
     agentId: string;
     sessionId: string;
@@ -130,6 +136,7 @@ class FakeEveClient implements EveClientPort {
 
   continue(input: Parameters<EveClientPort["continue"]>[0]) {
     this.continues += 1;
+    this.continueIndexes.push(input.streamIndex);
     expect(input.agentId).toBe("lantern-fixture");
     expect(input.sessionId).toBe("session-1");
     return this.stream(this.continueEvents);
@@ -343,6 +350,52 @@ describe("EveHost", () => {
     expect(bindings.binding).toMatchObject({
       status: "waiting",
       streamIndex: 4,
+    });
+  });
+
+  it("recovers a checkpointed input request before its wait event", async () => {
+    const bindings = new MemoryBindings();
+    const interrupted = new FakeEveClient();
+    const request = { requestId: "question-1", prompt: "Approve?" };
+    interrupted.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "input.requested",
+        data: { turnId: "turn-1", requests: [request] },
+      },
+      { type: "turn.waiting", data: { turnId: "turn-1", on: "input" } },
+    ];
+    interrupted.startFailureAfter = 2;
+    await expect(
+      host(interrupted, bindings).invoke(invocation()),
+    ).rejects.toThrow("stream disconnected");
+    expect(bindings.binding).toMatchObject({
+      status: "active",
+      streamIndex: 2,
+      pendingInputRequests: [request],
+    });
+
+    const restarted = new FakeEveClient();
+    restarted.continueEvents = [
+      { type: "turn.waiting", data: { turnId: "turn-1", on: "input" } },
+    ];
+    const result = await host(restarted, bindings).invoke(invocation());
+    expect(result).toMatchObject({
+      status: "waiting",
+      inputRequests: [request],
+    });
+    expect(restarted.continueIndexes).toEqual([2]);
+    expect(restarted.cancellations).toEqual([]);
+    expect(bindings.binding).toMatchObject({
+      status: "waiting",
+      streamIndex: 3,
+      pendingInputRequests: [request],
+    });
+
+    const replay = await host(restarted, bindings).invoke(invocation());
+    expect(replay).toMatchObject({
+      status: "waiting",
+      inputRequests: [request],
     });
   });
 

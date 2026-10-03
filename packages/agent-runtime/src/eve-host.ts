@@ -95,6 +95,7 @@ export interface EveRunBindingStore {
       turnId?: string;
       status?: "active" | "waiting" | "completed" | "failed" | "cancelled";
       usage?: EveUsage;
+      pendingInputRequests?: readonly unknown[];
       output?: unknown;
       error?: unknown;
     },
@@ -253,6 +254,7 @@ export class EveHost {
             input.deadline,
             abort,
             reservation.binding.usage,
+            reservation.binding.pendingInputRequests,
           ),
         );
       }
@@ -349,6 +351,7 @@ export class EveHost {
         input.deadline,
         abort,
         binding.usage,
+        binding.pendingInputRequests,
       ),
     );
   }
@@ -408,6 +411,7 @@ export class EveHost {
     deadline?: Date,
     existingAbort?: AbortController,
     initialUsage?: EveUsage,
+    initialPendingInputRequests: readonly unknown[] = [],
   ): Promise<EveInvocationResult> {
     const abort = existingAbort ?? cancellationSignal();
     let stopped = false;
@@ -419,7 +423,12 @@ export class EveHost {
     let authorizationRequired = false;
     let reachedBoundary = false;
     let index = initialIndex;
-    const inputRequests = new Map<string, unknown>();
+    const inputRequests = new Map(
+      initialPendingInputRequests.map((request) => [
+        requireRequestId(request, "checkpointed input"),
+        request,
+      ]),
+    );
     const usage: EveUsage = initialUsage ? { ...initialUsage } : emptyUsage();
     const monitor = this.monitorCancellation(
       agent.agentId,
@@ -492,6 +501,7 @@ export class EveHost {
           ...(turnId ? { turnId } : {}),
           status: "active",
           usage,
+          pendingInputRequests: [...inputRequests.values()],
         });
         const inputWait =
           event.type === "turn.waiting" && event.data?.on === "input";
@@ -528,6 +538,7 @@ export class EveHost {
           ...(turnId ? { turnId } : {}),
           status: "failed",
           usage,
+          pendingInputRequests: [...inputRequests.values()],
           error: { code: "eve_policy_violation", message: caught.message },
         });
       }
@@ -550,6 +561,7 @@ export class EveHost {
         ...(turnId ? { turnId } : {}),
         status: "failed",
         usage,
+        pendingInputRequests: [...inputRequests.values()],
         error,
       });
       throw new Error(`Eve session failed for run ${run.id}`);
@@ -563,6 +575,7 @@ export class EveHost {
       ...(turnId ? { turnId } : {}),
       status,
       usage,
+      pendingInputRequests: [...inputRequests.values()],
       output: result,
     });
     return {
@@ -917,7 +930,8 @@ function bindingResult(binding: EveRunBinding): EveInvocationResult {
     sessionId: binding.sessionId,
     turnId: binding.turnId,
     output: binding.output,
-    inputRequests: [],
+    inputRequests:
+      binding.status === "waiting" ? binding.pendingInputRequests : [],
     usage: binding.usage,
   };
 }

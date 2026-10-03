@@ -296,6 +296,7 @@ function binding(overrides: Partial<EveRunBinding> = {}): EveRunBinding {
     toolGrants: ["memory_recall"],
     connectionGrants: [],
     streamIndex: 1,
+    pendingInputRequests: [],
     usage: {
       inputTokens: 0,
       outputTokens: 0,
