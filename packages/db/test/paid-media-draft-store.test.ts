@@ -229,6 +229,47 @@ function input(
 }
 
 describe("PostgresPaidMediaDraftStore", () => {
+  it("bounds the application catalog and tolerates malformed configuration", async () => {
+    const statements: Array<{ text: string; values: unknown[] }> = [];
+    const rows = Array.from({ length: 201 }, (_, index) => ({
+      id: `record-${String(index)}`,
+      name: `Campaign ${String(index)}`,
+      status: "draft",
+      title: `Creative ${String(index)}`,
+      content_sha256: "a".repeat(64),
+      metric: `metric_${String(index)}`,
+      unit: "ratio",
+      fresh_until: null,
+    }));
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      const text = strings.join("?");
+      statements.push({ text, values });
+      if (text.includes("FROM campaigns")) return Promise.resolve(rows);
+      if (text.includes("FROM assets a")) return Promise.resolve(rows);
+      if (text.includes("FROM metric_series m")) return Promise.resolve(rows);
+      if (text.includes("FROM application_configurations"))
+        return Promise.resolve([{ configuration: { malformed: true } }]);
+      throw new Error(`Unexpected catalog query: ${text}`);
+    }) as unknown as Sql;
+    const result = await new PostgresPaidMediaDraftStore(sql).catalog(
+      applicationId,
+    );
+    expect(result.campaigns).toHaveLength(200);
+    expect(result.creatives).toHaveLength(200);
+    expect(result.metrics).toHaveLength(200);
+    expect(result.truncated).toEqual({
+      campaigns: true,
+      creatives: true,
+      metrics: true,
+    });
+    expect(result.destinationHosts).toEqual([]);
+    expect(result.conversionEvents).toEqual([]);
+    expect(statements).toHaveLength(4);
+    for (const statement of statements) {
+      expect(statement.values).toContain(applicationId);
+    }
+  });
+
   it("creates revision 1 with its creatives, metrics, and simulation, and replays it", async () => {
     const { store, revisions, children } = harness();
     const created = await store.create(input());

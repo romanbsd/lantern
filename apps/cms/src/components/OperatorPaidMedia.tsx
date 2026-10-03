@@ -1,5 +1,6 @@
 import type {
   PaidMediaBinding,
+  PaidMediaDraftCatalog,
   PaidMediaDraftSummary,
   PaidMediaReportRevision,
   StoredPaidMediaFinding,
@@ -31,6 +32,7 @@ export function OperatorPaidMedia({
   findingsHasMore,
   drafts,
   draftsHasMore,
+  catalog,
 }: {
   applicationId: string;
   connections: readonly ConnectionOption[];
@@ -40,6 +42,7 @@ export function OperatorPaidMedia({
   findingsHasMore: boolean;
   drafts: readonly PaidMediaDraftSummary[];
   draftsHasMore: boolean;
+  catalog: PaidMediaDraftCatalog;
 }) {
   const reportsByBinding = new Map(
     reports.map((report) => [report.bindingId, report]),
@@ -201,6 +204,8 @@ export function OperatorPaidMedia({
         <OperatorPaidMediaDraftEditor
           applicationId={applicationId}
           drafts={drafts}
+          bindings={bindings}
+          catalog={catalog}
         />
         {drafts.length === 0 ? (
           <EmptyState>

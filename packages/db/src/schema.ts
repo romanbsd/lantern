@@ -1117,6 +1117,12 @@ export const approvals = pgTable(
       columns: [table.applicationId, table.assetId],
       foreignColumns: [assets.applicationId, assets.id],
     }).onDelete("cascade"),
+    index("approvals_asset_latest_idx").on(
+      table.applicationId,
+      table.assetId,
+      table.requestedAt.desc(),
+      table.id.desc(),
+    ),
     index("approvals_pending_idx").on(
       table.applicationId,
       table.status,

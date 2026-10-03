@@ -107,7 +107,18 @@ unbound, stale, or mismatched reports must not be treated as healthy zero.
 
 ## Preview and save a local draft
 
-In **Paid media → Local drafts**, paste a complete JSON spec matching the
+In **Paid media → Local drafts**, expand **Build from application records**.
+Choose the bound account, Lantern campaign, approved creative, primary metric,
+conversion event, and allowed destination host. Enter aggregate targeting,
+local start/end times, exact daily and maximum spend in currency units,
+tracking slugs, and a falsifiable assumption. **Fill editable draft spec**
+generates JSON but does not preview, save, or contact adport. The browser
+converts the entered local times to UTC; check the resulting JSON before
+continuing. The catalog is limited to the first 200 campaigns, creatives, and
+metrics per application; if truncated, use the JSON editor for records not shown.
+The service still revalidates every reference at preview and save.
+
+Alternatively, paste a complete JSON spec matching the
 [draft contract](../packages/contracts/src/paid-media-drafts.ts). Select
 **Create a new local draft**, or select an existing draft to revise it while
 keeping its binding and campaign. Choose **Preview locally** first. The result

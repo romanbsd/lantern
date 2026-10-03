@@ -19,6 +19,7 @@ const {
   latestApplicationReports,
   listFindings,
   listSummaries,
+  catalog,
   listConnections,
 } = vi.hoisted(() => ({
   requireOperatorUser: vi.fn(async () => undefined),
@@ -26,13 +27,22 @@ const {
   latestApplicationReports: vi.fn(async () => []),
   listFindings: vi.fn(async () => []),
   listSummaries: vi.fn(async () => []),
+  catalog: vi.fn(async () => ({
+    campaigns: [],
+    creatives: [],
+    metrics: [],
+    destinationHosts: [],
+    conversionEvents: [],
+    spendSemantics: [],
+    truncated: { campaigns: false, creatives: false, metrics: false },
+  })),
   listConnections: vi.fn(async (): Promise<unknown[]> => []),
 }));
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
   getLanternPaidMediaStores: () => ({
     reconciliation: { listBindings, latestApplicationReports, listFindings },
-    drafts: { listSummaries },
+    drafts: { listSummaries, catalog },
     connections: { list: listConnections },
   }),
 }));
@@ -104,6 +114,7 @@ describe("paid-media operator workspace", () => {
     expect(latestApplicationReports).toHaveBeenCalledWith(applicationId);
     expect(listFindings).toHaveBeenCalledWith(applicationId, undefined, 51);
     expect(listSummaries).toHaveBeenCalledWith(applicationId, 51);
+    expect(catalog).toHaveBeenCalledWith(applicationId);
     expect(listConnections).toHaveBeenCalledWith(applicationId);
   });
 
@@ -187,6 +198,15 @@ describe("paid-media operator workspace", () => {
         findingsHasMore={false}
         drafts={[draft]}
         draftsHasMore={false}
+        catalog={{
+          campaigns: [],
+          creatives: [],
+          metrics: [],
+          destinationHosts: [],
+          conversionEvents: [],
+          spendSemantics: [],
+          truncated: { campaigns: false, creatives: false, metrics: false },
+        }}
       />,
     );
     expect(html).toContain("Provider returned no data; spend is unknown.");
@@ -194,6 +214,6 @@ describe("paid-media operator workspace", () => {
     expect(html).toContain("USD 45.5");
     expect(html).toContain("local only");
     expect(html).not.toContain("SECRET_NOT_FOR_DASHBOARD");
-    expect(html).not.toContain("audience");
+    expect(html).not.toContain('"audience":{"countries"');
   });
 });

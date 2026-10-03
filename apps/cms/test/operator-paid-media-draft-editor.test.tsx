@@ -86,6 +86,16 @@ async function render(drafts: PaidMediaDraftSummary[] = []) {
       <OperatorPaidMediaDraftEditor
         applicationId={applicationId}
         drafts={drafts}
+        bindings={[]}
+        catalog={{
+          campaigns: [],
+          creatives: [],
+          metrics: [],
+          destinationHosts: [],
+          conversionEvents: [],
+          spendSemantics: [],
+          truncated: { campaigns: false, creatives: false, metrics: false },
+        }}
       />,
     ),
   );
@@ -249,7 +259,12 @@ describe("paid-media local draft editor", () => {
 
   it("rejects a cross-binding revision locally and withdraws through an idempotent command", async () => {
     await render([draft]);
-    await setValue(container.querySelector("select")!, draftId);
+    await setValue(
+      [...container.querySelectorAll("select")].find((item) =>
+        item.closest("label")?.textContent?.includes("Operation"),
+      )!,
+      draftId,
+    );
     await setValue(
       container.querySelector("textarea")!,
       JSON.stringify({
@@ -262,7 +277,12 @@ describe("paid-media local draft editor", () => {
       "retain the draft's binding and campaign",
     );
     expect(submitLanternCommand).not.toHaveBeenCalled();
-    await setValue(container.querySelector("input")!, "Stop this plan");
+    await setValue(
+      [...container.querySelectorAll("input")].find((item) =>
+        item.closest("label")?.textContent?.includes("Withdrawal reason"),
+      )!,
+      "Stop this plan",
+    );
     submitLanternCommand.mockResolvedValueOnce(
       response({ withdrawal: { draftId } }),
     );
@@ -283,7 +303,12 @@ describe("paid-media local draft editor", () => {
 
   it("does not convert a selected draft into a new create when it is withdrawn elsewhere", async () => {
     await render([draft]);
-    await setValue(container.querySelector("select")!, draftId);
+    await setValue(
+      [...container.querySelectorAll("select")].find((item) =>
+        item.closest("label")?.textContent?.includes("Operation"),
+      )!,
+      draftId,
+    );
     await setValue(container.querySelector("textarea")!, JSON.stringify(spec));
     await render([{ ...draft, state: "withdrawn" }]);
     expect(container.textContent).toContain(
