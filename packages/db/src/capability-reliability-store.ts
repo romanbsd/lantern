@@ -3,6 +3,7 @@ import {
   CapabilityReliabilityDecisionSchema,
   CapabilityReliabilitySafetyReceiptSchema,
   CapabilityReliabilityScorecardSchema,
+  ReliabilityEvaluationSchema,
   type CapabilityAutonomyActor,
   type CapabilityReliabilityConfigBody,
   type CapabilityReliabilityConfigRevision,
@@ -11,6 +12,7 @@ import {
   type CapabilityReliabilityScorecard,
   type ReliabilityActionFact,
   type ReliabilityIncidentFact,
+  type ReliabilityEvaluation,
   type ReliabilitySourceFacts,
 } from "@lantern/contracts";
 import {
@@ -135,6 +137,20 @@ const mapConfig = (row: ConfigRow): CapabilityReliabilityConfigRevision =>
     createdAt: row.created_at.toISOString(),
     supersededAt: row.superseded_at?.toISOString() ?? null,
   });
+
+export type CapabilityReliabilityOverviewItem = {
+  config: CapabilityReliabilityConfigRevision;
+  latestScorecard: {
+    id: string;
+    windowEnd: string;
+    evaluation: ReliabilityEvaluation;
+  } | null;
+  capabilityKill: {
+    killed: boolean;
+    reason: string;
+    updatedAt: string;
+  } | null;
+};
 
 type ScorecardRow = {
   application_id: string;
@@ -323,6 +339,72 @@ export class PostgresCapabilityReliabilityStore {
         AND status = 'active'
     `;
     return row ? mapConfig(row) : null;
+  }
+
+  /** One application-scoped snapshot: active tuples, latest result, and kill state. */
+  async listActiveOverview(
+    applicationId: string,
+    limit: number,
+  ): Promise<CapabilityReliabilityOverviewItem[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 201)
+      throw new RangeError("Reliability overview limit must be 1–201");
+    const rows = await this.sql<
+      Array<
+        ConfigRow & {
+          latest_scorecard_id: string | null;
+          latest_window_end: Date | null;
+          latest_evaluation: unknown;
+          kill_state: boolean | null;
+          kill_reason: string | null;
+          kill_updated_at: Date | null;
+        }
+      >
+    >`
+      SELECT c.*, s.id AS latest_scorecard_id,
+             s.window_end AS latest_window_end,
+             s.evaluation AS latest_evaluation,
+             k.killed AS kill_state, k.reason AS kill_reason,
+             k.updated_at AS kill_updated_at
+        FROM capability_reliability_configs c
+        LEFT JOIN LATERAL (
+          SELECT id, window_end, evaluation
+            FROM capability_reliability_scorecards
+           WHERE application_id = c.application_id
+             AND capability = c.capability
+             AND action_type = c.action_type
+             AND config_id = c.id
+           ORDER BY window_end DESC, version DESC
+           LIMIT 1
+        ) s ON true
+        LEFT JOIN capability_autonomy_kill_controls k
+          ON k.application_id = c.application_id
+         AND k.capability = c.capability
+       WHERE c.application_id = ${applicationId}
+         AND c.status = 'active'
+       ORDER BY c.capability, c.action_type
+       LIMIT ${limit}
+    `;
+    return rows.map((row) => ({
+      config: mapConfig(row),
+      latestScorecard:
+        row.latest_scorecard_id && row.latest_window_end
+          ? {
+              id: row.latest_scorecard_id,
+              windowEnd: row.latest_window_end.toISOString(),
+              evaluation: ReliabilityEvaluationSchema.parse(
+                row.latest_evaluation,
+              ),
+            }
+          : null,
+      capabilityKill:
+        row.kill_state !== null && row.kill_updated_at && row.kill_reason
+          ? {
+              killed: row.kill_state,
+              reason: row.kill_reason,
+              updatedAt: row.kill_updated_at.toISOString(),
+            }
+          : null,
+    }));
   }
 
   async activeActionTypes(applicationId: string, capability: string) {

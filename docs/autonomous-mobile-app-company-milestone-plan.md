@@ -1783,8 +1783,11 @@ emergency stop blocks new effects.
 
 Parallel foundation handoff: [M13-S02a implementation plan](parallel-slice-m13-s02a-capability-reliability-scorecards.md)
 — deterministic scorecards, recommendation-only promotion, and automatic
-capability kill on attributed critical incidents (PostgreSQL-tested; cost
-linkage, non-Chatwoot evidence links, and UI remain open).
+capability kill on attributed critical incidents (PostgreSQL-tested). M13-S02b
+adds an application-scoped, read-only Payload reliability overview of active
+configs, latest scorecards, coverage, and capability kill state. Cost linkage,
+non-Chatwoot evidence links, and dispatch-time autonomy enforcement remain
+open. See [operator guidance](capability-reliability-operations.md).
 
 Build: score schema/evidence/reviewer edits/action success/reconciliation/
 incidents/outcome confidence/cost predictability; minimum sample/window;
