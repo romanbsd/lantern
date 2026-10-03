@@ -62,6 +62,14 @@ describe("Payload Lantern command endpoint", () => {
     expect(timeout).toHaveBeenLastCalledWith(125_000);
     await handler(
       payloadRequest({
+        type: "paid_media.draft.provider_preview_history",
+        applicationId: "a1111111-1111-4111-8111-111111111111",
+        draftId: "b1111111-1111-4111-8111-111111111111",
+      }),
+    );
+    expect(timeout).toHaveBeenLastCalledWith(10_000);
+    await handler(
+      payloadRequest({
         type: "application.budget_limit.update",
         applicationId: "a1111111-1111-4111-8111-111111111111",
         input: { monthlyLimitMicros: "2500000" },

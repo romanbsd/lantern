@@ -1710,8 +1710,8 @@ Goal: introduce spend only after non-paid measurement and reconciliation work.
 
 Status: **M12-S01 read-only reconciliation, M12-S02a local draft simulation,
 M12-S02b0 provider handoff assessment, M12-S02b1 guarded provider shell
-preview, M12-S02b2 operator preview handoff, and M12-S02b3 durable preview
-evidence are implemented and locally
+preview, M12-S02b2 operator preview handoff, M12-S02b3 durable preview
+evidence, and M12-S02b4 Payload preview-history inspection are implemented and locally
 tested.** Payload operators can bind
 accounts, queue collection, inspect reports/findings, and preview, create,
 revise, or withdraw local drafts through Lantern's command service. A guided
@@ -1724,7 +1724,8 @@ first step for a current saved paused shell without returning its apply token.
 The UI shows whether validation reached the provider server and never offers
 an apply action. Successful provider previews are now retained as immutable,
 application-scoped evidence tied to their exact saved revision, with a bounded
-read API for operator history. This is not a complete
+read API and Payload history view for operators. Earlier revisions remain
+historical; neither the view nor a preview authorizes any mutation. This is not a complete
 remote draft; provider-backed canaries, approval-gated full draft creation,
 spend reservation, and activation remain open. No paid campaign can deliver
 from Lantern yet.

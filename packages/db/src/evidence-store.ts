@@ -1,10 +1,8 @@
 import { createHash } from "node:crypto";
 import type { Evidence } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
-import {
-  isReleaseObjectEvidenceSource,
-  PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE,
-} from "@lantern/core";
+import { PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE } from "@lantern/contracts";
+import { isReleaseObjectEvidenceSource } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
 import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";

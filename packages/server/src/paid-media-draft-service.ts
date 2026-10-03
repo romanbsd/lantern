@@ -8,12 +8,12 @@ import {
   PaidMediaDraftCreateRequestSchema,
   PaidMediaDraftPreviewRequestSchema,
   PaidMediaDraftWithdrawRequestSchema,
+  PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE,
   type PaidMediaDraftSpec,
 } from "@lantern/contracts";
 import type { AdportCampaignPreview } from "@lantern/adapters";
 import {
   canonicalSha256,
-  PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE,
   localDate,
   PAID_MEDIA_SPEND_SEMANTICS,
   assessPaidMediaProviderDraft,
@@ -149,11 +149,17 @@ export class PaidMediaDraftService {
   }
 
   async providerPreviewHistory(applicationId: string, draftId: string) {
-    await this.current(applicationId, draftId);
-    return this.deps.evidence.listPaidMediaProviderPreviews(
+    const evidence = await this.deps.evidence.listPaidMediaProviderPreviews(
       applicationId,
       draftId,
     );
+    const { revision, withdrawal } = await this.current(applicationId, draftId);
+    if (!revision) throw new PaidMediaDraftNotFoundError();
+    return {
+      currentRevisionId: revision.revisionId,
+      withdrawn: withdrawal !== null,
+      evidence,
+    };
   }
 
   /** Evaluates without persisting anything. */

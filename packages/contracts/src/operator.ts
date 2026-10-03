@@ -553,6 +553,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
     .strict(),
   z
     .object({
+      type: z.literal("paid_media.draft.provider_preview_history"),
+      applicationId: ApplicationIdSchema,
+      draftId: z.uuid(),
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal("paid_media.draft.create"),
       applicationId: ApplicationIdSchema,
       input: PaidMediaDraftCreateRequestSchema,

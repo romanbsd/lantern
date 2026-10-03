@@ -81,6 +81,24 @@ describe("paid-media draft contracts", () => {
       }).success,
     ).toBe(false);
   });
+  it("accepts only an application-scoped read of saved provider preview history", () => {
+    const command = {
+      type: "paid_media.draft.provider_preview_history",
+      applicationId: "11111111-1111-4111-8111-111111111111",
+      draftId: "22222222-2222-4222-8222-222222222222",
+    };
+    expect(PayloadOperatorCommandSchema.parse(command)).toEqual(command);
+    expect(
+      PayloadOperatorCommandSchema.safeParse({
+        ...command,
+        pending_operation_id: "apply",
+      }).success,
+    ).toBe(false);
+    expect(
+      PayloadOperatorCommandSchema.safeParse({ ...command, draftId: undefined })
+        .success,
+    ).toBe(false);
+  });
   it("accepts a valid spec and defaults optional fields to null", () => {
     const parsed = PaidMediaDraftSpecSchema.parse(spec());
     expect(parsed).toMatchObject({
