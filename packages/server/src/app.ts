@@ -819,6 +819,13 @@ export function createApp(options: {
     ),
     recordAudit,
   );
+  const paidMediaDrafts = new PaidMediaDraftService({
+    drafts: new PostgresPaidMediaDraftStore(options.database.sql),
+    bindings: paidMediaReconciliationStore,
+    budgets: new PostgresBudgetStore(options.database.sql),
+    audit: recordAudit,
+    logger: logger.child({ component: "paid-media-drafts" }),
+  });
   const commands = new OperatorCommandService({
     applications: applicationCommands,
     approvals: approvalCommands,
@@ -834,6 +841,7 @@ export function createApp(options: {
     audit: recordAudit,
     ...(collectionQueues ? { collectionQueues } : {}),
     paidMedia,
+    paidMediaDrafts,
     externalActionProposals,
     ...(options.memoryProjectionCommands
       ? { memoryProjections: options.memoryProjectionCommands }
@@ -1098,15 +1106,7 @@ export function createApp(options: {
   );
   app.use(
     "/api/applications/:applicationId/paid-media/drafts",
-    createPaidMediaDraftRouter(
-      new PaidMediaDraftService({
-        drafts: new PostgresPaidMediaDraftStore(options.database.sql),
-        bindings: paidMediaReconciliationStore,
-        budgets: new PostgresBudgetStore(options.database.sql),
-        audit: recordAudit,
-        logger: logger.child({ component: "paid-media-drafts" }),
-      }),
-    ),
+    createPaidMediaDraftRouter(paidMediaDrafts),
   );
   app.use(
     "/api/applications/:applicationId/paid-media",

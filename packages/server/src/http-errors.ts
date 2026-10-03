@@ -117,12 +117,16 @@ import {
   RepositoryBindingConflictError,
   RepositoryBindingNotFoundError,
   PaidMediaBindingConflictError,
+  PaidMediaDraftConflictError,
+  PaidMediaDraftNotFoundError,
+  PaidMediaDraftStaleRevisionError,
 } from "@lantern/db";
 import {
   PaidMediaBindingRejectedError,
   PaidMediaCollectionRejectedError,
   PaidMediaNotFoundError,
 } from "./paid-media-reconciliation-service.js";
+import { PaidMediaDraftRejectedError } from "./paid-media-draft-service.js";
 import {
   ChatwootSupportActionError,
   SupportProviderError,
@@ -183,13 +187,27 @@ export function classifyHttpError(
       body: { error: error.name, message: error.message },
     };
   }
+  if (error instanceof PaidMediaDraftRejectedError) {
+    return {
+      status: 422,
+      eventType: "http.request.policy_rejected",
+      logMessage: "Paid-media draft rejected",
+      body: {
+        error: error.name,
+        reasonCodes: error.simulation.reasonCodes,
+        simulation: error.simulation,
+      },
+    };
+  }
   if (
     error instanceof ApplicationConflictError ||
     error instanceof ApplicationHostConflictError ||
     error instanceof IntegrationConnectionConflictError ||
     error instanceof SupportEventEndpointConflictError ||
     error instanceof OpenSoulBindingConflictError ||
-    error instanceof PaidMediaBindingConflictError
+    error instanceof PaidMediaBindingConflictError ||
+    error instanceof PaidMediaDraftConflictError ||
+    error instanceof PaidMediaDraftStaleRevisionError
   ) {
     return knownError(
       error,
@@ -265,7 +283,8 @@ export function classifyHttpError(
     error instanceof GoalCommitmentNotFoundError ||
     error instanceof RepositoryBindingNotFoundError ||
     error instanceof CodingSandboxNotFoundError ||
-    error instanceof PaidMediaNotFoundError
+    error instanceof PaidMediaNotFoundError ||
+    error instanceof PaidMediaDraftNotFoundError
   ) {
     return knownError(
       error,

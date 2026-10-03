@@ -41,6 +41,12 @@ import {
   PaidMediaBindingInputSchema,
   PaidMediaCollectionQueueRequestSchema,
 } from "./paid-media-reconciliation.js";
+import {
+  PaidMediaDraftAppendRequestSchema,
+  PaidMediaDraftCreateRequestSchema,
+  PaidMediaDraftPreviewRequestSchema,
+  PaidMediaDraftWithdrawRequestSchema,
+} from "./paid-media-drafts.js";
 import { ApprovalSchema } from "./publishing.js";
 import {
   CreateReliabilityConfigInputSchema,
@@ -529,6 +535,36 @@ export const ApprovalResolutionSchema = z
   .strict();
 
 export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("paid_media.draft.preview"),
+      applicationId: ApplicationIdSchema,
+      input: PaidMediaDraftPreviewRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("paid_media.draft.create"),
+      applicationId: ApplicationIdSchema,
+      input: PaidMediaDraftCreateRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("paid_media.draft.revise"),
+      applicationId: ApplicationIdSchema,
+      draftId: z.uuid(),
+      input: PaidMediaDraftAppendRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("paid_media.draft.withdraw"),
+      applicationId: ApplicationIdSchema,
+      draftId: z.uuid(),
+      input: PaidMediaDraftWithdrawRequestSchema,
+    })
+    .strict(),
   z
     .object({
       type: z.literal("paid_media.binding.create"),

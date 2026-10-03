@@ -1,0 +1,354 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  PaidMediaDraftSpecSchema,
+  type ApplicationId,
+  type PaidMediaDraftSpec,
+  type PayloadOperatorCommand,
+} from "@lantern/contracts";
+import type { PaidMediaDraftSummary } from "@lantern/db";
+import { submitLanternCommand } from "../lantern-command-endpoint";
+import { Card } from "../operator-ui/card";
+import { formatCurrencyMicros } from "../operator-ui/money";
+
+type Preview = {
+  spec: PaidMediaDraftSpec;
+  previewSha256: string;
+  simulation: {
+    decision: "eligible" | "rejected";
+    reasonCodes: string[];
+    effectiveWorstCaseSpendMicros: string | null;
+  };
+};
+
+const buttonClass =
+  "rounded-md bg-lantern-moss px-3.5 py-2 text-sm font-semibold text-white disabled:opacity-60";
+
+/** JSON is deliberate here: the versioned spec has nested targeting and measurement fields. */
+export function OperatorPaidMediaDraftEditor({
+  applicationId,
+  drafts,
+}: {
+  applicationId: string;
+  drafts: readonly PaidMediaDraftSummary[];
+}) {
+  const router = useRouter();
+  const [rawSpec, setRawSpec] = useState("");
+  const [targetDraftId, setTargetDraftId] = useState("");
+  const [withdrawReason, setWithdrawReason] = useState("");
+  const [preview, setPreview] = useState<{
+    rawSpec: string;
+    value: Preview;
+  } | null>(null);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const retryIds = useRef(new Map<string, string>());
+  const target = drafts.find(
+    (draft) => draft.draftId === targetDraftId && draft.state !== "withdrawn",
+  );
+  const selectedDraftUnavailable = targetDraftId !== "" && !target;
+  const currentPreview = preview?.rawSpec === rawSpec ? preview.value : null;
+
+  function requestIdFor(retryKey: string): string {
+    const requestId = retryIds.current.get(retryKey) ?? crypto.randomUUID();
+    retryIds.current.set(retryKey, requestId);
+    return requestId;
+  }
+
+  async function submit(command: PayloadOperatorCommand, retryKey?: string) {
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await submitLanternCommand(command);
+      const body = (await response.json().catch(() => null)) as {
+        result?: unknown;
+        error?: string;
+        message?: string;
+        reasonCodes?: string[];
+        issues?: { message: string }[];
+      } | null;
+      if (!response.ok) {
+        if (retryKey && response.status < 500)
+          retryIds.current.delete(retryKey);
+        setMessage(
+          body?.reasonCodes?.join(", ") ??
+            body?.issues?.map((issue) => issue.message).join("; ") ??
+            body?.message ??
+            body?.error ??
+            `Command failed (${response.status})`,
+        );
+        return null;
+      }
+      if (body?.result === null || body?.result === undefined) {
+        setMessage(
+          "Command returned no result; outcome uncertain. Retry the same operation.",
+        );
+        return null;
+      }
+      if (retryKey) retryIds.current.delete(retryKey);
+      return body.result;
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? `${error.message} — result uncertain; retry the same operation.`
+          : "Result uncertain; retry the same operation.",
+      );
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function parseSpec(): PaidMediaDraftSpec | null {
+    if (selectedDraftUnavailable) {
+      setMessage(
+        "The selected draft is no longer current. Choose an operation again.",
+      );
+      return null;
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(rawSpec) as unknown;
+    } catch {
+      setMessage("Enter a valid JSON draft specification.");
+      return null;
+    }
+    const parsed = PaidMediaDraftSpecSchema.safeParse(raw);
+    if (!parsed.success) {
+      setMessage(
+        parsed.error.issues
+          .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+          .join("; "),
+      );
+      return null;
+    }
+    if (
+      target &&
+      (parsed.data.bindingId !== target.bindingId ||
+        parsed.data.campaignId !== target.campaignId)
+    ) {
+      setMessage("A revision must retain the draft's binding and campaign.");
+      return null;
+    }
+    return parsed.data;
+  }
+
+  async function previewDraft() {
+    const spec = parseSpec();
+    if (!spec) return;
+    setPreview(null);
+    const result = (await submit({
+      type: "paid_media.draft.preview",
+      applicationId: applicationId as ApplicationId,
+      input: { spec },
+    })) as Preview | null;
+    if (!result) return;
+    if (!isPreview(result)) {
+      setMessage("Preview response was incomplete; do not save this draft.");
+      return;
+    }
+    setPreview({ rawSpec, value: result });
+    setMessage(
+      result.simulation.decision === "eligible"
+        ? "Eligible local preview. Saving still rechecks current authority and spend."
+        : `Rejected: ${result.simulation.reasonCodes.join(", ")}`,
+    );
+  }
+
+  async function saveDraft() {
+    if (!currentPreview || currentPreview.simulation.decision !== "eligible")
+      return;
+    const spec = parseSpec();
+    if (!spec) return;
+    const retryKey = `${target?.draftId ?? "new"}:${target?.revision ?? 0}:${JSON.stringify(spec)}`;
+    const requestId = requestIdFor(retryKey);
+    const command: PayloadOperatorCommand = target
+      ? {
+          type: "paid_media.draft.revise",
+          applicationId: applicationId as ApplicationId,
+          draftId: target.draftId,
+          input: { requestId, expectedCurrentRevision: target.revision, spec },
+        }
+      : {
+          type: "paid_media.draft.create",
+          applicationId: applicationId as ApplicationId,
+          input: { requestId, spec },
+        };
+    if (await submit(command, retryKey)) {
+      setPreview(null);
+      setMessage("Local draft saved. It cannot deliver ads or reserve spend.");
+      router.refresh();
+    }
+  }
+
+  async function withdrawDraft() {
+    if (!target || !withdrawReason.trim()) return;
+    const retryKey = `withdraw:${target.draftId}:${target.revision}:${withdrawReason.trim()}`;
+    const requestId = requestIdFor(retryKey);
+    if (
+      await submit(
+        {
+          type: "paid_media.draft.withdraw",
+          applicationId: applicationId as ApplicationId,
+          draftId: target.draftId,
+          input: {
+            requestId,
+            expectedCurrentRevision: target.revision,
+            reason: withdrawReason.trim(),
+          },
+        },
+        retryKey,
+      )
+    ) {
+      setTargetDraftId("");
+      setWithdrawReason("");
+      setPreview(null);
+      setMessage("Local draft withdrawn; the history remains available.");
+      router.refresh();
+    }
+  }
+
+  return (
+    <Card>
+      <div className="space-y-3">
+        <p className="text-sm text-lantern-ink/70">
+          Paste a complete, versioned draft spec as JSON. Only aggregate
+          targeting criteria are allowed. Preview checks approved creative,
+          tracking, measurement, reconciliation, and worst-case spend. Nothing
+          here contacts an ad provider.
+        </p>
+        <label className="block text-sm">
+          Operation
+          <select
+            className="mt-1 w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2"
+            value={targetDraftId}
+            onChange={(event) => {
+              setTargetDraftId(event.target.value);
+              setPreview(null);
+            }}
+          >
+            <option value="">Create a new local draft</option>
+            {drafts
+              .filter((draft) => draft.state !== "withdrawn")
+              .map((draft) => (
+                <option key={draft.draftId} value={draft.draftId}>
+                  Revise campaign {draft.campaignId} · revision {draft.revision}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label className="block text-sm">
+          Draft specification (JSON)
+          <textarea
+            className="mt-1 min-h-56 w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 font-mono text-xs"
+            value={rawSpec}
+            onChange={(event) => {
+              setRawSpec(event.target.value);
+              setPreview(null);
+            }}
+            spellCheck={false}
+            placeholder='{"bindingId":"…","campaignId":"…","objective":"app_install",…}'
+          />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button
+            className={buttonClass}
+            type="button"
+            onClick={() => void previewDraft()}
+            disabled={busy || !rawSpec.trim() || selectedDraftUnavailable}
+          >
+            Preview locally
+          </button>
+          <button
+            className={buttonClass}
+            type="button"
+            onClick={() => void saveDraft()}
+            disabled={
+              busy ||
+              selectedDraftUnavailable ||
+              currentPreview?.simulation.decision !== "eligible"
+            }
+          >
+            Save eligible draft
+          </button>
+        </div>
+        {selectedDraftUnavailable ? (
+          <p className="text-sm text-orange-800" role="status">
+            The selected draft is no longer current. Choose an operation again.
+          </p>
+        ) : null}
+        {currentPreview ? (
+          <div
+            className="rounded-xl border border-lantern-ink/10 p-3 text-sm"
+            role="status"
+          >
+            <p className="font-medium">
+              {currentPreview.simulation.decision === "eligible"
+                ? "Eligible"
+                : "Rejected"}{" "}
+              · preview {currentPreview.previewSha256.slice(0, 12)}
+            </p>
+            <p>
+              Worst-case spend:{" "}
+              {currentPreview.simulation.effectiveWorstCaseSpendMicros === null
+                ? "unknown"
+                : formatCurrencyMicros(
+                    currentPreview.simulation.effectiveWorstCaseSpendMicros,
+                    currentPreview.spec.currency,
+                  )}
+            </p>
+            {currentPreview.simulation.reasonCodes.length > 0 ? (
+              <p>Reasons: {currentPreview.simulation.reasonCodes.join(", ")}</p>
+            ) : null}
+          </div>
+        ) : null}
+        {target ? (
+          <div className="border-t border-lantern-ink/10 pt-3">
+            <label className="block text-sm">
+              Withdrawal reason
+              <input
+                className="mt-1 w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2"
+                value={withdrawReason}
+                onChange={(event) => setWithdrawReason(event.target.value)}
+                maxLength={1000}
+              />
+            </label>
+            <button
+              className="mt-2 rounded-md border border-lantern-ink/20 px-3.5 py-2 text-sm disabled:opacity-60"
+              type="button"
+              onClick={() => void withdrawDraft()}
+              disabled={busy || !withdrawReason.trim()}
+            >
+              Withdraw selected local draft
+            </button>
+          </div>
+        ) : null}
+        {message ? (
+          <p className="text-sm" role="status">
+            {message}
+          </p>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+function isPreview(value: unknown): value is Preview {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Partial<Preview>;
+  return (
+    PaidMediaDraftSpecSchema.safeParse(candidate.spec).success &&
+    typeof candidate.previewSha256 === "string" &&
+    /^[a-f0-9]{64}$/.test(candidate.previewSha256) &&
+    (candidate.simulation?.decision === "eligible" ||
+      candidate.simulation?.decision === "rejected") &&
+    Array.isArray(candidate.simulation.reasonCodes) &&
+    candidate.simulation.reasonCodes.every(
+      (code) => typeof code === "string",
+    ) &&
+    (candidate.simulation.effectiveWorstCaseSpendMicros === null ||
+      typeof candidate.simulation.effectiveWorstCaseSpendMicros === "string")
+  );
+}

@@ -30,6 +30,7 @@ import type { SupportHumanAssistCommandService } from "./support-human-assist-co
 import type { SupportProductSignalService } from "./support-product-signal-service.js";
 import type { GrowthBookExperimentProposalService } from "./growthbook-experiment-proposal-service.js";
 import type { PaidMediaReconciliationService } from "./paid-media-reconciliation-service.js";
+import type { PaidMediaDraftService } from "./paid-media-draft-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-types.js";
 
 export type { ExternalActionCommandStore } from "./operator-command-types.js";
@@ -80,6 +81,10 @@ export type OperatorCommandServices = {
     PaidMediaReconciliationService,
     "createBinding" | "queueCollection"
   >;
+  paidMediaDrafts?: Pick<
+    PaidMediaDraftService,
+    "preview" | "create" | "append" | "withdraw"
+  >;
 };
 
 type CommandOf<T extends PayloadOperatorCommand["type"]> = Extract<
@@ -109,6 +114,11 @@ function buildOperatorCommandHandlers(
     );
   const paidMedia = () =>
     requireService(services.paidMedia, "Paid-media operations are unavailable");
+  const paidMediaDrafts = () =>
+    requireService(
+      services.paidMediaDrafts,
+      "Paid-media drafts are unavailable",
+    );
   const proposals = () =>
     requireService(
       services.externalActionProposals,
@@ -186,6 +196,24 @@ function buildOperatorCommandHandlers(
   };
 
   return {
+    "paid_media.draft.preview": (command) =>
+      paidMediaDrafts().preview(command.applicationId, command.input),
+    "paid_media.draft.create": (command, actorId) =>
+      paidMediaDrafts().create(command.applicationId, command.input, actorId),
+    "paid_media.draft.revise": (command, actorId) =>
+      paidMediaDrafts().append(
+        command.applicationId,
+        command.draftId,
+        command.input,
+        actorId,
+      ),
+    "paid_media.draft.withdraw": (command, actorId) =>
+      paidMediaDrafts().withdraw(
+        command.applicationId,
+        command.draftId,
+        command.input,
+        actorId,
+      ),
     "paid_media.binding.create": (command, actorId) =>
       paidMedia().createBinding(command.applicationId, command.input, actorId),
     "paid_media.collection.queue": (command, actorId) =>

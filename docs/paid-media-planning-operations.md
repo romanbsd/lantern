@@ -3,12 +3,12 @@
 Lantern can now bind an application to an ad account, collect read-only daily
 reports, and preview or save a local spend-limited draft. This does **not**
 create ads, reserve money, activate delivery, or change a provider account.
-Open **Applications → your application → Paid media** for a read-only view of
+Open **Applications → your application → Paid media** for an operator view of
 bindings, each account's latest provider report, reconciliation findings, and
 current local draft revisions. Missing reports are unknown, not zero. Use the
 authenticated dashboard to create bindings and queue read-only collection.
-Draft changes still require the application API; the dashboard cannot activate
-delivery or reserve spend.
+The dashboard can preview, create, revise, and withdraw local drafts. It cannot
+activate delivery or reserve spend.
 
 ## Prepare the worker
 
@@ -107,6 +107,31 @@ unbound, stale, or mismatched reports must not be treated as healthy zero.
 
 ## Preview and save a local draft
 
+In **Paid media → Local drafts**, paste a complete JSON spec matching the
+[draft contract](../packages/contracts/src/paid-media-drafts.ts). Select
+**Create a new local draft**, or select an existing draft to revise it while
+keeping its binding and campaign. Choose **Preview locally** first. The result
+shows deterministic eligibility reasons and worst-case spend; **Save eligible
+draft** is enabled only for that unchanged, eligible JSON. Saving rechecks
+current authority, reconciliation, and budget independently of the preview.
+Use **Withdraw selected local draft** with a reason to close a revision chain
+without deleting its history. If the network fails after a save or withdrawal,
+retry in the same page; it retains the operation's request ID. Refreshing the
+page before resolving an uncertain result may lose that retry key, so inspect
+the draft list/history first.
+
+The JSON editor is an advanced operator surface, not an audience importer:
+targeting contains aggregate countries, languages, platforms, ages, and
+estimated sizes only. It rejects recipient identifiers and customer lists.
+Use a campaign UUID, approved creative asset UUID and content SHA-256,
+configured conversion event and metric-series UUID, and the selected binding
+UUID. Money fields are canonical integer-micros **strings** (for example,
+`"1000000"` is one currency unit); `spendSemanticsRevision` must match the
+binding's provider. The [M12-S02a contract](parallel-slice-m12-s02a-paid-media-draft-simulation.md)
+explains the conservative worst-case formula and rejection reasons.
+
+For automation, the application API remains available:
+
 The draft endpoint is
 `/api/applications/{applicationId}/paid-media/drafts`:
 
@@ -133,6 +158,6 @@ Even a saved draft is **local only** and cannot deliver ads.
 Binding mismatches return `422`; conflicting bindings or stale draft revisions
 return `409`; missing application-scoped records return `404`. The worker
 records collection failure and does not advance the cursor on provider or
-reconciliation ambiguity. The dashboard is for inspection only. Next are
-operator actions through Lantern's existing command boundary, preview-only
-remote drafting, and then approval-gated activation with spend reservation.
+reconciliation ambiguity. Local draft commands are available in the dashboard.
+Next are preview-only remote drafting, then approval-gated activation with
+spend reservation.
