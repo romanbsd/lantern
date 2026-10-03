@@ -1057,7 +1057,8 @@ through Payload; failed validate leaves live config untouched; worker reads
 generated hosts JSON; recovery CLI works when Payload is down.
 
 Delivered: contracts + migration seed for the eight marketing roles
-(`20200`–`20207`); `@lantern/runwisp` pin `^1.0.1`; server reconcile path;
+(`20200`–`20207`); `@lantern/runwisp` was initially pinned to `^1.0.1`
+(current dependency `^1.3.1`); server reconcile path;
 Payload Agents views; deploy unit + ops docs. Mid-turn Workflow lock release
 after restart is **not** production-proven — see
 [eve-self-hosting-notes.md](eve-self-hosting-notes.md).
@@ -1707,14 +1708,18 @@ conversation evidence.
 
 Goal: introduce spend only after non-paid measurement and reconciliation work.
 
-Status: **M12-S01 read-only reconciliation and M12-S02a local draft simulation
-are implemented and locally/PostgreSQL tested.** Payload operators can bind
+Status: **M12-S01 read-only reconciliation, M12-S02a local draft simulation,
+and M12-S02b0 provider handoff assessment are implemented and locally/PostgreSQL
+tested.** Payload operators can bind
 accounts, queue collection, inspect reports/findings, and preview, create,
 revise, or withdraw local drafts through Lantern's command service. A guided
 composer now uses application-scoped campaign, approved-creative, metric,
 conversion, and destination options; the resulting spec remains editable.
-Provider draft creation, credentialed reconciliation canaries, spend reservation, and
-activation remain open; no paid campaign can deliver from Lantern yet.
+The preview now exposes exactly which fields pinned adport create tools can
+represent, while blocking all incomplete remote drafts. Provider-backed
+preview, draft creation, credentialed reconciliation canaries, spend
+reservation, and activation remain open; no paid campaign can deliver from
+Lantern yet.
 
 ### M12-S01 — Read-only ad reconciliation
 

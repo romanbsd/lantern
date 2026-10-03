@@ -5,7 +5,7 @@ Pinned for the Lantern Eve fleet control plane:
 | Component       | Version / path                                           |
 | --------------- | -------------------------------------------------------- |
 | Eve             | `^0.66.1` / locked `0.66.3` (`apps/eve-marketing-team`)  |
-| RunWisp         | `^1.0.1` (locked `1.0.1`, `@lantern/runwisp` dependency) |
+| RunWisp         | `^1.3.1` (locked `1.3.1`, `@lantern/runwisp` dependency) |
 | RunWisp OpenAPI | checked in at `packages/runwisp/openapi.json`            |
 | Worker bind     | `127.0.0.1` + stable TCP ports `20200`–`20207`           |
 | RunWisp control | Unix socket `/run/lantern/runwisp.sock`, `User=lantern`  |

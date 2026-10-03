@@ -164,11 +164,37 @@ returns `422 PaidMediaDraftRejected` with reason codes and the simulation.
 Resolve those reasons before saving; do not bypass them with a provider tool.
 Even a saved draft is **local only** and cannot deliver ads.
 
+## Interpret the provider handoff assessment
+
+The local preview also reports `providerDraftReadiness`. This is a deterministic
+comparison with the pinned adport `0.6.1` campaign-create tools, not a provider
+call or a second approval. `completeDraftRepresentable` is currently always
+`false`: none of those single create tools can atomically carry Lantern's
+approved creative, audience, destination, tracking, conversion, dates, and
+bidding contract. Do not manually apply a campaign-shell preview as though it
+were the complete draft.
+
+| Provider  | Paused shell tool           | Safe shell fields                                        | Additional restriction                                                                                                             |
+| --------- | --------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Google    | `google_create_campaign`    | account, name, daily budget, Search channel              | Web-conversion/web-platform drafts only; budget must fit a safe integer number of micros.                                          |
+| Apple     | `apple_create_campaign`     | account, name, app ID, countries, daily budget, currency | App-install/iOS drafts only; configured numeric App Store ID and whole-currency-unit budget required.                              |
+| Microsoft | `microsoft_create_campaign` | None emitted yet                                         | The tool expects a Bing timezone name; Lantern has only an IANA reporting timezone, so no unverified timezone default is accepted. |
+
+The preview lists mapped and missing fields. A shell mapping is informational
+and always paused; Lantern never invokes these write tools in this slice.
+Missing or unrepresentable shell fields yield no shell at all. The full local
+draft can still be saved when its independent readiness and spend simulation
+are eligible. Remote creation requires a later exact provider preview/diff,
+explicit approval, `ExternalAction`, additive remote ID binding, and ambiguous
+result reconciliation. The pinned tool descriptions are in the
+[adport repository](https://github.com/ynnickw/adport); the adapter keeps its
+own exact version pin.
+
 ## Failure boundaries and next work
 
 Binding mismatches return `422`; conflicting bindings or stale draft revisions
 return `409`; missing application-scoped records return `404`. The worker
 records collection failure and does not advance the cursor on provider or
 reconciliation ambiguity. Local draft commands are available in the dashboard.
-Next are preview-only remote drafting, then approval-gated activation with
-spend reservation.
+Next are provider-backed preview and approval-gated remote draft creation,
+then activation with spend reservation.
