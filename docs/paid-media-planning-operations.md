@@ -216,7 +216,13 @@ The disposable adport home and pending operation are removed after the call.
 
 Each successful preview response includes `evidenceId`. Lantern records the
 sanitized validation result as immutable, application-scoped evidence before
-returning success. To inspect the latest 20 observations for that draft, use
+returning success. The response also includes `draftStateAtResponse` with
+`currentRevisionId`, `withdrawn`, and `revisionStillCurrent`. A concurrent
+revision or withdrawal during adport validation does not discard the observed
+response, but `revisionStillCurrent: false` makes it historical only. Payload
+hides that result from the current-preview panel and asks the operator to
+refresh. This state is a response-time snapshot, not a lock on future changes.
+To inspect the latest 20 observations for that draft, use
 `GET /api/applications/{applicationId}/paid-media/drafts/{draftId}/provider-previews`.
 In Payload, select a current local draft and choose **Load saved preview history**.
 This reads the same application-scoped evidence through Lantern's authenticated

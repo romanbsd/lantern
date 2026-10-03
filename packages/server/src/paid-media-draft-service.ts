@@ -297,7 +297,22 @@ export class PaidMediaDraftService {
         serverValidated: providerPreview.serverValidated,
       },
     });
-    return { ...preview, previewSha256, evidenceId: stored.id };
+    // The provider may have taken long enough for an operator to revise or
+    // withdraw the draft. Keep the observation, but never present it as a
+    // validation of the now-current revision.
+    const latest = await this.current(applicationId, draftId);
+    return {
+      ...preview,
+      previewSha256,
+      evidenceId: stored.id,
+      draftStateAtResponse: {
+        currentRevisionId: latest.revision?.revisionId ?? null,
+        withdrawn: latest.withdrawal !== null,
+        revisionStillCurrent:
+          latest.withdrawal === null &&
+          latest.revision?.revisionId === revision.revisionId,
+      },
+    };
   }
 
   async create(applicationId: string, raw: unknown, actorId: string) {

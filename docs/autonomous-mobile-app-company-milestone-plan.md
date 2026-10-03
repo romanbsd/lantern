@@ -1711,7 +1711,8 @@ Goal: introduce spend only after non-paid measurement and reconciliation work.
 Status: **M12-S01 read-only reconciliation, M12-S02a local draft simulation,
 M12-S02b0 provider handoff assessment, M12-S02b1 guarded provider shell
 preview, M12-S02b2 operator preview handoff, M12-S02b3 durable preview
-evidence, and M12-S02b4 Payload preview-history inspection are implemented and locally
+evidence, M12-S02b4 Payload preview-history inspection, and M12-S02b5
+in-flight preview freshness are implemented and locally
 tested.** Payload operators can bind
 accounts, queue collection, inspect reports/findings, and preview, create,
 revise, or withdraw local drafts through Lantern's command service. A guided
