@@ -53,10 +53,8 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
   sandbox definitions, or consumers of Eve subagent lifecycle statuses. Builds
   therefore pass `--skip-sandbox-prewarm` instead of installing an unused
   provider runtime. The three role tools remain bounded `defineTool`
-  request/response calls; future
-  durable/background work must use `defineWorkflowTool`. Interactive Eve
-  channels should use `auto` task delivery and scheduled fan-out should use
-  `cohort` when Lantern adds those Eve-owned surfaces. Eve 0.61 removed the
+  request/response calls; Lantern does not author Eve workflow tools or
+  background task delivery. Eve 0.61 removed the
   former `task_update` framework tool, so Lantern validates only current
   built-ins and keeps progress reporting in its durable run/message audit path.
   The 0.65/0.66 migration audit removed the two role tool slots that had only
@@ -86,6 +84,25 @@ MCP is the preferred public-API tool provider. XMPP remains a later bridge.
 - Later transport: expose versioned transport-neutral operations through the
   `romanbsd/xmpp-agent-gateway` Eve bridge only when cross-host agent discovery
   and recovery are needed.
+
+### Eve 0.70.0 upgrade review (2026-10-03)
+
+Lantern now pins `eve@0.70.0` in the host fixture, marketing role app, and
+agent runtime. The compatibility review covered the [0.68.0](https://github.com/vercel/eve/releases/tag/eve@0.68.0),
+[0.69.0](https://github.com/vercel/eve/releases/tag/eve@0.69.0), and
+[0.70.0](https://github.com/vercel/eve/releases/tag/eve@0.70.0) release notes.
+The 0.68 computer-use split needs no mount because Lantern does not mount
+`eve/extensions/code`. The 0.69 subagent/task and Chat SDK API changes do not
+affect Lantern's agent definitions or HTTP `eve/client` facade. Eve 0.69 also
+removes the `task_cancel` built-in, so the compiled-tool verifier no longer
+expects it. The 0.69/0.70
+waiting protocol does affect that facade: it now parks on `turn.waiting` with
+`on: "input"`, reads through `on: "tasks"`, and refuses an authorization wait
+it cannot resume. It uses Eve's cumulative usage at boundaries for accurate
+token and cost accounting when Eve delegates. Lantern still owns approvals;
+Eve connection sign-in is not configured for these roles. The 0.69 handoff
+boundary requires draining old sessions before replacing the role bundles;
+see [Eve self-hosting notes](eve-self-hosting-notes.md).
 
 ## RunWisp
 

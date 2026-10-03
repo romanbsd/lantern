@@ -84,6 +84,29 @@ if (!databaseUrl) {
     await expect(
       store.attachSession(applicationId, runId, "session-2"),
     ).rejects.toBeInstanceOf(EveBindingConflictError);
+    const request = { requestId: "question-1", prompt: "Approve?" };
+    await store.checkpoint(applicationId, runId, {
+      streamIndex: 4,
+      status: "active",
+      pendingInputRequests: [request],
+    });
+    const restarted = new PostgresEveRunBindingStore(sql);
+    await expect(restarted.get(applicationId, runId)).resolves.toMatchObject({
+      streamIndex: 4,
+      pendingInputRequests: [request],
+    });
+    await restarted.checkpoint(applicationId, runId, {
+      streamIndex: 5,
+      pendingInputRequests: [],
+    });
+    await store.checkpoint(applicationId, runId, {
+      streamIndex: 4,
+      pendingInputRequests: [request],
+    });
+    await expect(restarted.get(applicationId, runId)).resolves.toMatchObject({
+      streamIndex: 5,
+      pendingInputRequests: [],
+    });
     await expect(
       store.checkpoint(applicationId, runId, {
         streamIndex: 7,

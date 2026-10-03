@@ -35,6 +35,7 @@ export const EveRunBindingSchema = z
     toolGrants: z.array(z.string().min(1)),
     connectionGrants: z.array(z.string().min(1)),
     streamIndex: z.number().int().nonnegative(),
+    pendingInputRequests: z.array(z.unknown()),
     usage: EveUsageSchema,
     output: z.unknown().nullable(),
     error: z.unknown().nullable(),
