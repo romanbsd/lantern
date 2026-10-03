@@ -1,0 +1,304 @@
+// @vitest-environment jsdom
+/// <reference lib="dom" />
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PaidMediaDraftSummary } from "@lantern/db";
+import { OperatorPaidMediaDraftEditor } from "../src/components/OperatorPaidMediaDraftEditor.js";
+
+const { submitLanternCommand, refresh } = vi.hoisted(() => ({
+  submitLanternCommand: vi.fn(),
+  refresh: vi.fn(),
+}));
+vi.mock("../src/lantern-command-endpoint.js", () => ({ submitLanternCommand }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+
+const applicationId = "11111111-1111-4111-8111-111111111111";
+const bindingId = "22222222-2222-4222-8222-222222222222";
+const campaignId = "33333333-3333-4333-8333-333333333333";
+const draftId = "44444444-4444-4444-8444-444444444444";
+const requestId = "55555555-5555-4555-8555-555555555555";
+const spec = {
+  bindingId,
+  campaignId,
+  experimentId: null,
+  objective: "app_install",
+  audience: {
+    countries: ["US"],
+    languages: ["en"],
+    platforms: ["ios"],
+    ageMin: 18,
+    ageMax: null,
+    estimatedSizeMin: 1000,
+    estimatedSizeMax: 50000,
+  },
+  creatives: [
+    {
+      assetId: "66666666-6666-4666-8666-666666666666",
+      contentSha256: "a".repeat(64),
+    },
+  ],
+  landingUrl: "https://example.com/start",
+  tracking: {
+    utmSource: "google",
+    utmMedium: "cpc",
+    utmCampaign: "launch",
+    utmContent: null,
+    utmTerm: null,
+  },
+  conversionEvent: "signup_completed",
+  primaryMetricSeriesId: "77777777-7777-4777-8777-777777777777",
+  guardrailMetricSeriesIds: [],
+  startsAt: "2026-10-05T00:00:00.000Z",
+  endsAt: "2026-10-08T00:00:00.000Z",
+  currency: "USD",
+  dailyBudgetMicros: "1000000",
+  lifetimeBudgetMicros: null,
+  maxAuthorizedSpendMicros: "6000000",
+  bidStrategy: "maximize_conversions",
+  bidCeilingMicros: null,
+  spendSemanticsRevision: "google@2026-09-conservative",
+  assumptions: ["Baseline holds"],
+  killConditions: ["Stop on tracking loss"],
+};
+const draft = {
+  applicationId,
+  draftId,
+  revisionId: "88888888-8888-4888-8888-888888888888",
+  revision: 1,
+  state: "current",
+  bindingId,
+  campaignId,
+  currency: "USD",
+  startsAt: spec.startsAt,
+  endsAt: spec.endsAt,
+  maxAuthorizedSpendMicros: "6000000",
+  effectiveWorstCaseSpendMicros: "6000000",
+  scheduledDays: 3,
+  createdAt: "2026-10-03T00:00:00.000Z",
+} satisfies PaidMediaDraftSummary;
+
+let root: Root;
+let container: HTMLDivElement;
+async function render(drafts: PaidMediaDraftSummary[] = []) {
+  await act(async () =>
+    root.render(
+      <OperatorPaidMediaDraftEditor
+        applicationId={applicationId}
+        drafts={drafts}
+      />,
+    ),
+  );
+}
+async function setValue(
+  element: HTMLTextAreaElement | HTMLInputElement | HTMLSelectElement,
+  value: string,
+) {
+  await act(async () => {
+    const prototype =
+      element instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : element instanceof HTMLSelectElement
+          ? HTMLSelectElement.prototype
+          : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(
+      element,
+      value,
+    );
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function click(label: string) {
+  const button = [...container.querySelectorAll("button")].find((item) =>
+    item.textContent?.includes(label),
+  );
+  if (!button) throw new Error(`Button not found: ${label}`);
+  await act(async () => button.click());
+}
+function response(result: unknown) {
+  return new Response(JSON.stringify({ result }), { status: 200 });
+}
+function eligible() {
+  return {
+    spec,
+    previewSha256: "b".repeat(64),
+    simulation: {
+      decision: "eligible",
+      reasonCodes: [],
+      effectiveWorstCaseSpendMicros: "6000000",
+    },
+  };
+}
+
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  submitLanternCommand.mockReset();
+  refresh.mockReset();
+  vi.stubGlobal("crypto", { randomUUID: () => requestId });
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+describe("paid-media local draft editor", () => {
+  it("keeps actionable preview refusals instead of replacing them with a generic error", async () => {
+    await render();
+    await setValue(container.querySelector("textarea")!, JSON.stringify(spec));
+    submitLanternCommand.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: "PaidMediaDraftRejectedError",
+          reasonCodes: ["reconciliation_stale"],
+        }),
+        { status: 422 },
+      ),
+    );
+    await click("Preview locally");
+    expect(container.textContent).toContain("reconciliation_stale");
+    expect(container.textContent).not.toContain(
+      "Preview response was incomplete",
+    );
+  });
+
+  it("requires a valid eligible preview and invalidates it when the spec changes", async () => {
+    await render();
+    await setValue(container.querySelector("textarea")!, "{}");
+    await click("Preview locally");
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("bindingId");
+    await setValue(container.querySelector("textarea")!, JSON.stringify(spec));
+    submitLanternCommand.mockResolvedValueOnce(response(eligible()));
+    await click("Preview locally");
+    expect(submitLanternCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "paid_media.draft.preview",
+        applicationId,
+      }),
+    );
+    expect(container.textContent).toContain("Worst-case spend");
+    expect(
+      [...container.querySelectorAll("button")].find((item) =>
+        item.textContent?.includes("Save eligible"),
+      )?.disabled,
+    ).toBe(false);
+    await setValue(
+      container.querySelector("textarea")!,
+      JSON.stringify({ ...spec, dailyBudgetMicros: "2000000" }),
+    );
+    expect(
+      [...container.querySelectorAll("button")].find((item) =>
+        item.textContent?.includes("Save eligible"),
+      )?.disabled,
+    ).toBe(true);
+  });
+
+  it("saves only a previewed local draft and keeps its request id after an ambiguous failure", async () => {
+    await render();
+    await setValue(container.querySelector("textarea")!, JSON.stringify(spec));
+    submitLanternCommand
+      .mockResolvedValueOnce(response(eligible()))
+      .mockRejectedValueOnce(new Error("network lost"))
+      .mockResolvedValueOnce(response({ revision: { draftId } }));
+    await click("Preview locally");
+    await click("Save eligible draft");
+    expect(container.textContent).toContain("result uncertain");
+    await click("Save eligible draft");
+    const first = submitLanternCommand.mock.calls[1]![0];
+    const retry = submitLanternCommand.mock.calls[2]![0];
+    expect(first).toEqual(retry);
+    expect(first).toMatchObject({
+      type: "paid_media.draft.create",
+      input: { requestId },
+    });
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the same request id after re-previewing unchanged content", async () => {
+    const randomUUID = vi
+      .fn()
+      .mockReturnValueOnce(requestId)
+      .mockReturnValueOnce("99999999-9999-4999-8999-999999999999");
+    vi.stubGlobal("crypto", { randomUUID });
+    await render();
+    await setValue(container.querySelector("textarea")!, JSON.stringify(spec));
+    submitLanternCommand
+      .mockResolvedValueOnce(response(eligible()))
+      .mockRejectedValueOnce(new Error("network lost"))
+      .mockResolvedValueOnce(
+        response({ ...eligible(), previewSha256: "c".repeat(64) }),
+      )
+      .mockResolvedValueOnce(response({ revision: { draftId } }));
+    await click("Preview locally");
+    await click("Save eligible draft");
+    await click("Preview locally");
+    await click("Save eligible draft");
+    expect(submitLanternCommand.mock.calls[1]![0].input.requestId).toBe(
+      requestId,
+    );
+    expect(submitLanternCommand.mock.calls[3]![0].input.requestId).toBe(
+      requestId,
+    );
+    expect(randomUUID).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a cross-binding revision locally and withdraws through an idempotent command", async () => {
+    await render([draft]);
+    await setValue(container.querySelector("select")!, draftId);
+    await setValue(
+      container.querySelector("textarea")!,
+      JSON.stringify({
+        ...spec,
+        bindingId: "99999999-9999-4999-8999-999999999999",
+      }),
+    );
+    await click("Preview locally");
+    expect(container.textContent).toContain(
+      "retain the draft's binding and campaign",
+    );
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+    await setValue(container.querySelector("input")!, "Stop this plan");
+    submitLanternCommand.mockResolvedValueOnce(
+      response({ withdrawal: { draftId } }),
+    );
+    await click("Withdraw selected");
+    expect(submitLanternCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "paid_media.draft.withdraw",
+        draftId,
+        input: {
+          requestId,
+          expectedCurrentRevision: 1,
+          reason: "Stop this plan",
+        },
+      }),
+    );
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("does not convert a selected draft into a new create when it is withdrawn elsewhere", async () => {
+    await render([draft]);
+    await setValue(container.querySelector("select")!, draftId);
+    await setValue(container.querySelector("textarea")!, JSON.stringify(spec));
+    await render([{ ...draft, state: "withdrawn" }]);
+    expect(container.textContent).toContain(
+      "selected draft is no longer current",
+    );
+    expect(
+      [...container.querySelectorAll("button")].find((item) =>
+        item.textContent?.includes("Preview locally"),
+      )?.disabled,
+    ).toBe(true);
+    expect(
+      [...container.querySelectorAll("button")].find((item) =>
+        item.textContent?.includes("Save eligible draft"),
+      )?.disabled,
+    ).toBe(true);
+    expect(submitLanternCommand).not.toHaveBeenCalled();
+  });
+});

@@ -9,6 +9,7 @@ import {
   OperatorPaidMediaControls,
   type ConnectionOption,
 } from "./OperatorPaidMediaControls";
+import { OperatorPaidMediaDraftEditor } from "./OperatorPaidMediaDraftEditor";
 import { EmptyState } from "../operator-ui/empty-state";
 import { formatCurrencyMicros } from "../operator-ui/money";
 import { StatusPill, type StatusTone } from "../operator-ui/status-pill";
@@ -197,11 +198,14 @@ export function OperatorPaidMedia({
         <h3 id="paid-media-drafts-heading" className="text-lg font-semibold">
           Local drafts
         </h3>
+        <OperatorPaidMediaDraftEditor
+          applicationId={applicationId}
+          drafts={drafts}
+        />
         {drafts.length === 0 ? (
           <EmptyState>
-            No local paid-media drafts have been saved. Preview and create one
-            through the authenticated application API after reconciliation is
-            complete.
+            No local paid-media drafts have been saved. Preview one above after
+            reconciliation is complete.
           </EmptyState>
         ) : (
           <ul className="space-y-3">

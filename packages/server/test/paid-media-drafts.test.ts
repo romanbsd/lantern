@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PaidMediaDraftSpecInput } from "@lantern/contracts";
 import {
   PaidMediaDraftConflictError,
+  PaidMediaDraftNotFoundError,
   PaidMediaDraftStaleRevisionError,
   type BudgetQuote,
   type PaidMediaBinding,
@@ -19,6 +20,7 @@ import {
   type PaidMediaDraftDependencies,
 } from "../src/paid-media-draft-service.js";
 import { createPaidMediaDraftRouter } from "../src/routes/paid-media-drafts.js";
+import { testOperatorCommands } from "./helpers/command-services.js";
 
 const applicationA = "11111111-1111-4111-8111-111111111111";
 const applicationB = "66666666-6666-4666-8666-666666666666";
@@ -448,6 +450,100 @@ afterEach(() => {
 });
 
 describe("paid-media draft service", () => {
+  it("classifies command-path draft refusals without turning them into HTTP 500s", async () => {
+    const { service } = fixture();
+    const commands = testOperatorCommands({ paidMediaDrafts: service });
+    let rejected: unknown;
+    try {
+      await commands.execute(
+        {
+          type: "paid_media.draft.create",
+          applicationId: applicationA as never,
+          input: {
+            requestId: randomUUID(),
+            spec: spec({ maxAuthorizedSpendMicros: "1" }),
+          },
+        },
+        "operator-1",
+      );
+    } catch (error) {
+      rejected = error;
+    }
+    expect(classifyHttpError(rejected)).toMatchObject({
+      status: 422,
+      body: { reasonCodes: ["max_authorized_below_worst_case"] },
+    });
+    expect(
+      classifyHttpError(new PaidMediaDraftStaleRevisionError(2, 1)),
+    ).toMatchObject({ status: 409 });
+    expect(
+      classifyHttpError(new PaidMediaDraftConflictError("changed request")),
+    ).toMatchObject({ status: 409 });
+    expect(
+      classifyHttpError(new PaidMediaDraftNotFoundError("missing")),
+    ).toMatchObject({ status: 404 });
+  });
+  it("routes operator preview and local revision commands through the same service", async () => {
+    const { service, audit } = fixture();
+    const commands = testOperatorCommands({ paidMediaDrafts: service });
+    const input = spec();
+    const preview = (await commands.execute(
+      {
+        type: "paid_media.draft.preview",
+        applicationId: applicationA as never,
+        input: { spec: input },
+      },
+      "operator-1",
+    )) as Awaited<ReturnType<typeof service.preview>>;
+    expect(preview.simulation.decision).toBe("eligible");
+    expect(audit).not.toHaveBeenCalled();
+    const requestId = randomUUID();
+    const createCommand = {
+      type: "paid_media.draft.create" as const,
+      applicationId: applicationA as never,
+      input: { requestId, spec: input },
+    };
+    const created = (await commands.execute(
+      createCommand,
+      "operator-1",
+    )) as Awaited<ReturnType<typeof service.create>>;
+    const replay = (await commands.execute(
+      createCommand,
+      "operator-1",
+    )) as Awaited<ReturnType<typeof service.create>>;
+    expect(replay.replayed).toBe(true);
+    const draftId = created.revision.draftId;
+    await commands.execute(
+      {
+        type: "paid_media.draft.revise",
+        applicationId: applicationA as never,
+        draftId,
+        input: {
+          requestId: randomUUID(),
+          expectedCurrentRevision: 1,
+          spec: spec({ dailyBudgetMicros: "5000000" }),
+        },
+      },
+      "operator-1",
+    );
+    await commands.execute(
+      {
+        type: "paid_media.draft.withdraw",
+        applicationId: applicationA as never,
+        draftId,
+        input: {
+          requestId: randomUUID(),
+          expectedCurrentRevision: 2,
+          reason: "Stop this local plan",
+        },
+      },
+      "operator-1",
+    );
+    expect(
+      (await service.current(applicationA, draftId)).withdrawal?.reason,
+    ).toBe("Stop this local plan");
+    expect(audit).toHaveBeenCalledTimes(3);
+  });
   it("creates, appends, and preserves a full immutable history with authority copied from the binding", async () => {
     const { service, audit, revisions } = fixture();
     const created = await service.create(
