@@ -18,6 +18,8 @@ export default async function ReliabilityPage({
   );
   return (
     <OperatorReliability
+      applicationId={applicationId}
+      serverNow={new Date().toISOString()}
       items={items.slice(0, RELIABILITY_PAGE_SIZE)}
       hasMore={items.length > RELIABILITY_PAGE_SIZE}
     />

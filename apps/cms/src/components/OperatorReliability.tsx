@@ -2,13 +2,18 @@ import type { CapabilityReliabilityOverviewItem } from "@lantern/db";
 import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
 import { StatusPill } from "../operator-ui/status-pill";
+import { OperatorReliabilityControls } from "./OperatorReliabilityControls";
 
 export const RELIABILITY_PAGE_SIZE = 50;
 
 export function OperatorReliability({
+  applicationId,
+  serverNow,
   items,
   hasMore,
 }: {
+  applicationId: string;
+  serverNow: string;
   items: readonly CapabilityReliabilityOverviewItem[];
   hasMore: boolean;
 }) {
@@ -22,6 +27,11 @@ export function OperatorReliability({
           scorecards and insufficient coverage are not successful measurements.
         </p>
       </section>
+      <OperatorReliabilityControls
+        applicationId={applicationId}
+        items={items}
+        serverNow={serverNow}
+      />
       {items.length === 0 ? (
         <EmptyState>
           No active reliability configurations for this application. This is

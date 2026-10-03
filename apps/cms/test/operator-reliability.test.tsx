@@ -12,6 +12,7 @@ const { requireOperatorUser, listActiveOverview } = vi.hoisted(() => ({
   ),
 }));
 vi.mock("../src/operator-auth.js", () => ({ requireOperatorUser }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("../src/lantern-dashboard-store.js", () => ({
   getLanternCapabilityReliabilityStore: () => ({ listActiveOverview }),
 }));
@@ -68,6 +69,8 @@ describe("capability reliability operator overview", () => {
   it("distinguishes no scorecard, insufficient data, and an active kill without granting authority", () => {
     const html = renderToStaticMarkup(
       <OperatorReliability
+        applicationId={applicationId}
+        serverNow="2026-10-03T12:00:00.000Z"
         items={[
           item,
           {
