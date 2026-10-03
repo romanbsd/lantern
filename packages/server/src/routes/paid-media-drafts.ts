@@ -119,6 +119,24 @@ export function createPaidMediaDraftRouter(
     },
   );
 
+  router.get<{ applicationId: string; draftId: string }>(
+    "/:draftId/provider-previews",
+    async (request, response) => {
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      );
+      const draftId = DraftIdSchema.parse(request.params.draftId);
+      await respond(response, async () => {
+        response.json({
+          evidence: await service.providerPreviewHistory(
+            applicationId,
+            draftId,
+          ),
+        });
+      });
+    },
+  );
+
   router.post<{ applicationId: string; draftId: string }>(
     "/:draftId/revisions",
     async (request, response) => {

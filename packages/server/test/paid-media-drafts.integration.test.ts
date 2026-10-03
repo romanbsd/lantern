@@ -1,5 +1,7 @@
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { randomBytes, randomUUID } from "node:crypto";
+import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
+import { canonicalSha256 } from "@lantern/core";
 import { readFileSync, readdirSync } from "node:fs";
 import type { AdportCampaignDay, AdportDayReport } from "@lantern/adapters";
 import { createPaidMediaReconciliationHandler } from "@lantern/agent-runtime";
@@ -15,6 +17,7 @@ import {
   PaidMediaDraftNotFoundError,
   PaidMediaDraftStaleRevisionError,
   PostgresBudgetStore,
+  PostgresEvidenceStore,
   PostgresIntegrationConnectionStore,
   PostgresPaidMediaDraftStore,
   PostgresPaidMediaReconciliationStore,
@@ -329,6 +332,7 @@ if (!databaseUrl) {
 
     drafts = new PostgresPaidMediaDraftStore(sql);
     service = new PaidMediaDraftService({
+      evidence: new PostgresEvidenceStore(sql),
       drafts,
       bindings: reconciliation,
       budgets: new PostgresBudgetStore(sql),
@@ -376,6 +380,78 @@ if (!databaseUrl) {
     expect(missing.creatives).toEqual([]);
     expect(missing.metrics).toEqual([]);
     expect(JSON.stringify(a)).not.toContain("Grow faster");
+  });
+
+  it("persists revision-bound provider preview evidence and scopes history to its draft and application", async () => {
+    const store = new PostgresEvidenceStore(sql);
+    const draftId = randomUUID();
+    const revisionId = randomUUID();
+    const observedAt = NOW.toISOString();
+    const content = {
+      draftId,
+      revisionId,
+      previewSha256: "b".repeat(64),
+      campaignShellSha256: "c".repeat(64),
+      providerPreview: {
+        summary: "Validated paused shell",
+        serverValidated: true,
+      },
+      applied: false,
+    };
+    const contentSha256 = canonicalSha256(content);
+    const item = parseCompanyDefinition<Evidence>("Evidence", {
+      id: randomUUID(),
+      type: "evidence",
+      schemaVersion: "1.0.0",
+      companyId,
+      applicationId: applicationA,
+      createdAt: observedAt,
+      createdBy: { kind: "human", id: "operator-1" },
+      traceId: randomUUID(),
+      causationId: null,
+      correlationId: null,
+      provenance: [
+        {
+          kind: "upstream",
+          source: "integration:adport:test",
+          observedAt,
+          contentSha256,
+          revision: "adport@0.6.1+lantern.1",
+        },
+      ],
+      source: "paid_media:provider_shell_preview",
+      observedAt,
+      content,
+      contentSha256,
+      confidence: 1,
+      sensitivity: "internal",
+      artifactId: null,
+      expiresAt: null,
+    });
+    await store.record(item);
+    expect(
+      (await store.listPaidMediaProviderPreviews(applicationA, draftId)).map(
+        (row) => row.id,
+      ),
+    ).toEqual([item.id]);
+    expect(
+      await store.listPaidMediaProviderPreviews(applicationB, draftId),
+    ).toEqual([]);
+    expect(
+      await store.listPaidMediaProviderPreviews(applicationA, randomUUID()),
+    ).toEqual([]);
+    await store.record(
+      parseCompanyDefinition<Evidence>("Evidence", {
+        ...item,
+        id: randomUUID(),
+        expiresAt: "2026-09-04T16:00:00.000Z",
+      }),
+    );
+    expect(
+      (await store.listPaidMediaProviderPreviews(applicationA, draftId)).map(
+        (row) => row.id,
+      ),
+    ).toEqual([item.id]);
   });
   it("keeps the catalog available when an application configuration is malformed", async () => {
     await sql`UPDATE application_configurations

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { parseCompanyDefinition, type Evidence } from "@lantern/company-model";
 import {
   adportAdapterRevision,
   isPaidMediaConnectionEligible,
@@ -11,6 +13,7 @@ import {
 import type { AdportCampaignPreview } from "@lantern/adapters";
 import {
   canonicalSha256,
+  PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE,
   localDate,
   PAID_MEDIA_SPEND_SEMANTICS,
   assessPaidMediaProviderDraft,
@@ -32,6 +35,7 @@ import {
   type PostgresPaidMediaDraftStore,
   type PostgresPaidMediaReconciliationStore,
   type IntegrationConnectionStore,
+  type PostgresEvidenceStore,
 } from "@lantern/db";
 import type { AuditRecorder, LanternLogger } from "@lantern/observability";
 
@@ -84,6 +88,10 @@ export type PaidMediaDraftDependencies = {
   >;
   budgets: Pick<PostgresBudgetStore, "quote">;
   audit: AuditRecorder;
+  evidence: Pick<
+    PostgresEvidenceStore,
+    "record" | "listPaidMediaProviderPreviews"
+  >;
   logger: LanternLogger;
   connections?: Pick<IntegrationConnectionStore, "get">;
   previewClientFor?: (
@@ -138,6 +146,14 @@ export class PaidMediaDraftService {
   async list(applicationId: string, limit: number) {
     const rows = await this.deps.drafts.listSummaries(applicationId, limit + 1);
     return { drafts: rows.slice(0, limit), hasMore: rows.length > limit };
+  }
+
+  async providerPreviewHistory(applicationId: string, draftId: string) {
+    await this.current(applicationId, draftId);
+    return this.deps.evidence.listPaidMediaProviderPreviews(
+      applicationId,
+      draftId,
+    );
   }
 
   /** Evaluates without persisting anything. */
@@ -227,6 +243,39 @@ export class PaidMediaDraftService {
       evaluatedAt: evaluation.evaluatedAt,
     };
     const previewSha256 = canonicalSha256(preview);
+    const observedAt = this.now().toISOString();
+    const content = { ...preview, previewSha256 };
+    const contentSha256 = canonicalSha256(content);
+    const evidence = parseCompanyDefinition<Evidence>("Evidence", {
+      id: randomUUID(),
+      type: "evidence",
+      schemaVersion: "1.0.0",
+      companyId: evaluation.companyId,
+      applicationId,
+      createdAt: observedAt,
+      createdBy: { kind: "human", id: actorId },
+      traceId: randomUUID(),
+      causationId: null,
+      correlationId: null,
+      provenance: [
+        {
+          kind: "upstream",
+          source: `integration:${connection.provider}:${connection.id}`,
+          observedAt,
+          contentSha256: canonicalSha256(providerPreview),
+          revision: connection.manifestRevision,
+        },
+      ],
+      source: PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE,
+      observedAt,
+      content,
+      contentSha256,
+      confidence: providerPreview.serverValidated ? 1 : 0.5,
+      sensitivity: "internal",
+      artifactId: null,
+      expiresAt: null,
+    });
+    const stored = await this.deps.evidence.record(evidence);
     await this.deps.audit({
       eventType: "paid_media.provider_shell_previewed",
       message:
@@ -238,10 +287,11 @@ export class PaidMediaDraftService {
         draftId,
         revisionId: revision.revisionId,
         previewSha256,
+        evidenceId: stored.id,
         serverValidated: providerPreview.serverValidated,
       },
     });
-    return { ...preview, previewSha256 };
+    return { ...preview, previewSha256, evidenceId: stored.id };
   }
 
   async create(applicationId: string, raw: unknown, actorId: string) {
