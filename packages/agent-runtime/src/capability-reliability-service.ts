@@ -1,5 +1,6 @@
 import {
   CapabilityAutonomyActorSchema,
+  CapabilityReliabilityAuthorityChange,
   CapabilityActionTypeSchema,
   CapabilityNameSchema,
   CreateReliabilityConfigInputSchema,
@@ -206,8 +207,8 @@ export class CapabilityReliabilityService {
       decision,
       scorecard,
       authorityChange: kill
-        ? ("capability_killed" as const)
-        : ("none" as const),
+        ? CapabilityReliabilityAuthorityChange.capabilityKilled
+        : CapabilityReliabilityAuthorityChange.none,
       killControl: kill?.control ?? null,
       replayed: stored.replayed,
     };

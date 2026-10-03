@@ -1787,7 +1787,9 @@ capability kill on attributed critical incidents (PostgreSQL-tested). M13-S02b
 adds an application-scoped, read-only Payload reliability overview of active
 configs, latest scorecards, coverage, and capability kill state. M13-S02c adds
 audited Payload configuration and recompute controls, without granting
-authority or recording recommendation decisions. Cost linkage,
+authority. M13-S02d adds human scorecard-decision review and an explicit accepted-downgrade
+capability-kill option in Payload; decisions remain append-only and promotion
+never raises autonomy. Cost linkage,
 non-Chatwoot evidence links, and dispatch-time autonomy enforcement remain
 open. See [operator guidance](capability-reliability-operations.md).
 

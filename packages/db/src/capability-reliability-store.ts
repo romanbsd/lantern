@@ -145,6 +145,13 @@ export type CapabilityReliabilityOverviewItem = {
     windowEnd: string;
     evaluation: ReliabilityEvaluation;
   } | null;
+  latestDecision: {
+    id: string;
+    decision: "accept" | "decline";
+    applyKill: boolean;
+    reason: string;
+    decidedAt: string;
+  } | null;
   capabilityKill: {
     killed: boolean;
     reason: string;
@@ -354,6 +361,11 @@ export class PostgresCapabilityReliabilityStore {
           latest_scorecard_id: string | null;
           latest_window_end: Date | null;
           latest_evaluation: unknown;
+          latest_decision_id: string | null;
+          latest_decision: "accept" | "decline" | null;
+          latest_decision_apply_kill: boolean | null;
+          latest_decision_reason: string | null;
+          latest_decided_at: Date | null;
           kill_state: boolean | null;
           kill_reason: string | null;
           kill_updated_at: Date | null;
@@ -363,6 +375,11 @@ export class PostgresCapabilityReliabilityStore {
       SELECT c.*, s.id AS latest_scorecard_id,
              s.window_end AS latest_window_end,
              s.evaluation AS latest_evaluation,
+             d.id AS latest_decision_id,
+             d.decision AS latest_decision,
+             d.apply_kill AS latest_decision_apply_kill,
+             d.reason AS latest_decision_reason,
+             d.decided_at AS latest_decided_at,
              k.killed AS kill_state, k.reason AS kill_reason,
              k.updated_at AS kill_updated_at
         FROM capability_reliability_configs c
@@ -376,6 +393,14 @@ export class PostgresCapabilityReliabilityStore {
            ORDER BY window_end DESC, version DESC
            LIMIT 1
         ) s ON true
+        LEFT JOIN LATERAL (
+          SELECT id, decision, apply_kill, reason, decided_at
+            FROM capability_reliability_decisions
+           WHERE application_id = c.application_id
+             AND scorecard_id = s.id
+           ORDER BY decided_at DESC, id DESC
+           LIMIT 1
+        ) d ON true
         LEFT JOIN capability_autonomy_kill_controls k
           ON k.application_id = c.application_id
          AND k.capability = c.capability
@@ -394,6 +419,20 @@ export class PostgresCapabilityReliabilityStore {
               evaluation: ReliabilityEvaluationSchema.parse(
                 row.latest_evaluation,
               ),
+            }
+          : null,
+      latestDecision:
+        row.latest_decision_id &&
+        row.latest_decision &&
+        row.latest_decision_apply_kill !== null &&
+        row.latest_decision_reason &&
+        row.latest_decided_at
+          ? {
+              id: row.latest_decision_id,
+              decision: row.latest_decision,
+              applyKill: row.latest_decision_apply_kill,
+              reason: row.latest_decision_reason,
+              decidedAt: row.latest_decided_at.toISOString(),
             }
           : null,
       capabilityKill:

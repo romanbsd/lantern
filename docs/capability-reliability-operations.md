@@ -20,6 +20,24 @@ dispatch external actions. A capability kill is displayed separately from a
 scorecard recommendation; an absent kill record does not prove that global or
 application controls allow execution.
 
+## Record a human decision
+
+For a computed scorecard, the page shows the latest recorded human decision,
+if any. Select **Accept recommendation** or **Decline recommendation**, enter
+an audit reason, review the exact scorecard and effect, then confirm. Decisions
+are append-only: recording another decision does not erase the earlier one.
+Accepting `promote` or `hold` records judgment but never raises autonomy or
+approves an external action.
+
+For an accepted `downgrade`, the separate **Also kill this capability** checkbox
+is available and starts unchecked. Confirming with it checked applies the
+capability kill through the autonomy safety service; resolving an incident or
+recording another decision does not automatically re-enable it. A failed or
+unconfirmed command may have recorded the decision before the kill completed.
+Use **Retry identical decision** to converge on the same request ID, or inspect
+the refreshed decision and kill state before dismissing the retry. A definite
+validation refusal has no retry prompt.
+
 ## Configure and recompute
 
 The **Operator controls** card can create a configuration for a new exact
@@ -43,9 +61,8 @@ first 50 tuples, so use the API for a tuple not shown here.
 
 ## What remains outside this view
 
-Configuration and recompute writes use Lantern's audited operator commands;
-critical-alert kills use the worker safety projector. Recording a human
-recommendation decision remains outside this view. Dispatch-time autonomy
+Configuration, recompute, and decision writes use Lantern's audited operator
+commands; critical-alert kills use the worker safety projector. Dispatch-time autonomy
 enforcement, rolling spend ceilings, and automatic promotion are not part of
 this slice. Do not treat a favorable scorecard as permission to skip existing
 approvals, budgets, or kill switches.

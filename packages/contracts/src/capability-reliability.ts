@@ -487,3 +487,13 @@ export const RecordReliabilityDecisionInputSchema = z
 export type RecordReliabilityDecisionInput = z.infer<
   typeof RecordReliabilityDecisionInputSchema
 >;
+
+/** Exhaustive authority outcomes returned by a human reliability decision. */
+export const CapabilityReliabilityAuthorityChange = {
+  none: "none",
+  capabilityKilled: "capability_killed",
+} as const;
+export const CapabilityReliabilityAuthorityChangeSchema = z.enum([
+  CapabilityReliabilityAuthorityChange.none,
+  CapabilityReliabilityAuthorityChange.capabilityKilled,
+]);
