@@ -302,6 +302,238 @@ describe("EveHost", () => {
     expect(restartedClient.resumes).toBe(1);
   });
 
+  it("parks on Eve 0.70 input waits and uses authoritative cumulative usage", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      stepCompleted("turn-1"),
+      {
+        type: "input.requested",
+        data: { turnId: "turn-1", requests: [{ requestId: "question-1" }] },
+      },
+      {
+        type: "turn.waiting",
+        data: {
+          turnId: "turn-1",
+          on: "input",
+          usage: {
+            inputTokens: 14,
+            outputTokens: 7,
+            cacheReadTokens: 3,
+            cacheWriteTokens: 1,
+            costUsd: 0.002,
+          },
+        },
+      },
+    ];
+    const result = await host(client, bindings).invoke(invocation());
+    expect(result).toMatchObject({
+      status: "waiting",
+      turnId: "turn-1",
+      inputRequests: [{ requestId: "question-1" }],
+      usage: {
+        inputTokens: 14,
+        outputTokens: 7,
+        cacheReadTokens: 3,
+        cacheWriteTokens: 1,
+        costMicros: 2000,
+      },
+    });
+    expect(bindings.binding).toMatchObject({
+      status: "waiting",
+      streamIndex: 4,
+    });
+  });
+
+  it("settles the budget from Eve's cumulative session usage", async () => {
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      stepCompleted("turn-1"),
+      resultCompleted("turn-1", "done"),
+      {
+        type: "session.waiting",
+        data: {
+          usage: {
+            inputTokens: 20,
+            outputTokens: 8,
+            cacheReadTokens: 4,
+            cacheWriteTokens: 0,
+            costUsd: 0.003,
+          },
+        },
+      },
+    ];
+    const budget = new FakeBudget();
+    const result = await host(client, new MemoryBindings(), budget).invoke(
+      invocation(),
+    );
+    expect(result.usage).toMatchObject({
+      inputTokens: 20,
+      outputTokens: 8,
+      costMicros: 3000,
+    });
+    expect(budget.settlements).toEqual([
+      {
+        application: applicationId,
+        reservationId: "budget-1",
+        actualCostMicros: "3000",
+      },
+    ]);
+  });
+
+  it("reads past task waits and refuses unsupported authorization waits", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "input.requested",
+        data: { requests: [{ requestId: "question-1" }] },
+      },
+      {
+        type: "input.resolved",
+        data: { resolutions: [{ requestId: "question-1" }] },
+      },
+      { type: "turn.waiting", data: { turnId: "turn-1", on: "tasks" } },
+      resultCompleted("turn-1", "after task"),
+      { type: "session.waiting", data: {} },
+    ];
+    await expect(
+      host(client, bindings).invoke(invocation()),
+    ).resolves.toMatchObject({
+      status: "completed",
+      output: { answer: "after task" },
+    });
+
+    const refusedBindings = new MemoryBindings();
+    const refusedClient = new FakeEveClient();
+    refusedClient.startEvents = [
+      turnStarted("turn-1"),
+      { type: "authorization.required", data: { name: "external" } },
+      { type: "turn.waiting", data: { turnId: "turn-1", on: "input" } },
+    ];
+    await expect(
+      host(refusedClient, refusedBindings).invoke(invocation()),
+    ).rejects.toThrow(/cannot resume/);
+    expect(refusedBindings.binding?.status).toBe("failed");
+    expect(refusedClient.cancellations).toEqual([
+      { agentId: "lantern-fixture", sessionId: "session-1", turnId: "turn-1" },
+    ]);
+  });
+
+  it("does not complete a stream that ends after a task wait", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    const budget = new FakeBudget();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      { type: "turn.waiting", data: { turnId: "turn-1", on: "tasks" } },
+    ];
+    await expect(
+      host(client, bindings, budget).invoke(invocation()),
+    ).rejects.toBeInstanceOf(AmbiguousEveSessionError);
+    expect(bindings.binding).toMatchObject({
+      status: "active",
+      streamIndex: 2,
+    });
+    expect(budget.settlements).toEqual([]);
+    expect(client.cancellations).toEqual([]);
+  });
+
+  it("fails closed on an unknown Eve wait reason", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      { type: "turn.waiting", data: { turnId: "turn-1", on: "future" } },
+    ];
+    await expect(host(client, bindings).invoke(invocation())).rejects.toThrow(
+      /unsupported turn.waiting reason/,
+    );
+    expect(bindings.binding?.status).toBe("failed");
+    expect(client.cancellations).toEqual([
+      { agentId: "lantern-fixture", sessionId: "session-1", turnId: "turn-1" },
+    ]);
+  });
+
+  it("fails closed on a malformed Eve input request", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      { type: "input.requested", data: { requests: [{}] } },
+      { type: "turn.waiting", data: { turnId: "turn-1", on: "input" } },
+    ];
+    await expect(host(client, bindings).invoke(invocation())).rejects.toThrow(
+      /input.requested has no requestId/,
+    );
+    expect(bindings.binding?.status).toBe("failed");
+    expect(client.cancellations).toEqual([
+      { agentId: "lantern-fixture", sessionId: "session-1", turnId: "turn-1" },
+    ]);
+
+    const malformedResolution = new FakeEveClient();
+    const resolutionBindings = new MemoryBindings();
+    malformedResolution.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "input.requested",
+        data: { requests: [{ requestId: "question-1" }] },
+      },
+      { type: "input.resolved", data: { resolutions: [{}] } },
+    ];
+    await expect(
+      host(malformedResolution, resolutionBindings).invoke(invocation()),
+    ).rejects.toThrow(/input.resolved has no requestId/);
+    expect(resolutionBindings.binding?.status).toBe("failed");
+    expect(malformedResolution.cancellations).toEqual([
+      { agentId: "lantern-fixture", sessionId: "session-1", turnId: "turn-1" },
+    ]);
+  });
+
+  it("does not carry unresolved input into a later Eve turn", async () => {
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "input.requested",
+        data: { requests: [{ requestId: "question-1" }] },
+      },
+      turnStarted("turn-2"),
+      resultCompleted("turn-2", "done"),
+      { type: "session.waiting", data: {} },
+    ];
+    await expect(
+      host(client, new MemoryBindings()).invoke(invocation()),
+    ).resolves.toMatchObject({ status: "completed", inputRequests: [] });
+  });
+
+  it("refuses an input wait whose question was already resolved", async () => {
+    const bindings = new MemoryBindings();
+    const client = new FakeEveClient();
+    client.startEvents = [
+      turnStarted("turn-1"),
+      {
+        type: "input.requested",
+        data: { requests: [{ requestId: "question-1" }] },
+      },
+      {
+        type: "input.resolved",
+        data: { resolutions: [{ requestId: "question-1" }] },
+      },
+      { type: "turn.waiting", data: { turnId: "turn-1", on: "input" } },
+    ];
+    await expect(host(client, bindings).invoke(invocation())).rejects.toThrow(
+      /input wait without a resumable request/,
+    );
+    expect(bindings.binding?.status).toBe("failed");
+    expect(client.cancellations).toEqual([
+      { agentId: "lantern-fixture", sessionId: "session-1", turnId: "turn-1" },
+    ]);
+  });
+
   it("resumes a waiting session with typed input responses", async () => {
     const bindings = new MemoryBindings();
     const client = new FakeEveClient();
@@ -441,7 +673,7 @@ describe("EveHost", () => {
     });
   });
 
-  it("uses assistant text when no structured result exists and ignores malformed telemetry", async () => {
+  it("uses assistant text when no structured result exists and ignores malformed usage telemetry", async () => {
     const bindings = new MemoryBindings();
     const client = new FakeEveClient();
     client.startEvents = [
@@ -454,7 +686,6 @@ describe("EveHost", () => {
         data: { usage: { inputTokens: -1, costUsd: "bad" } },
       },
       { type: "message.completed", data: { message: "plain reply" } },
-      { type: "input.requested", data: { requests: "invalid" } },
       { type: "session.completed", data: {} },
     ];
     await expect(

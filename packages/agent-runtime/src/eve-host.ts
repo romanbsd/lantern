@@ -416,8 +416,10 @@ export class EveHost {
     let message: string | undefined;
     let error: unknown = null;
     let sawCancellation = false;
+    let authorizationRequired = false;
+    let reachedBoundary = false;
     let index = initialIndex;
-    let inputRequests: readonly unknown[] = [];
+    const inputRequests = new Map<string, unknown>();
     const usage: EveUsage = initialUsage ? { ...initialUsage } : emptyUsage();
     const monitor = this.monitorCancellation(
       agent.agentId,
@@ -436,9 +438,16 @@ export class EveHost {
         index += 1;
         const eventTurnId = stringField(event.data, "turnId");
         if (eventTurnId) turnId = eventTurnId;
+        if (event.type === "turn.started") {
+          inputRequests.clear();
+          authorizationRequired = false;
+        }
         enforceActionGrants(event, agent.toolGrants);
         if (event.type === "step.completed") {
           addUsage(usage, event.data?.usage, agent);
+        }
+        if (event.type === "turn.waiting" || isSessionBoundary(event.type)) {
+          applyCumulativeUsage(usage, event.data?.usage);
         }
         if (event.type === "result.completed")
           output = event.data?.result ?? null;
@@ -447,10 +456,34 @@ export class EveHost {
           if (completedMessage) message = completedMessage;
         }
         if (event.type === "input.requested") {
-          inputRequests = Array.isArray(event.data?.requests)
-            ? event.data.requests
-            : [];
+          if (!Array.isArray(event.data?.requests)) {
+            throw new EveInvocationPolicyError(
+              "Eve input.requested has no requests array",
+            );
+          }
+          for (const request of event.data.requests) {
+            inputRequests.set(
+              requireRequestId(request, "input.requested"),
+              request,
+            );
+          }
         }
+        if (event.type === "input.resolved") {
+          if (!Array.isArray(event.data?.resolutions)) {
+            throw new EveInvocationPolicyError(
+              "Eve input.resolved has no resolutions array",
+            );
+          }
+          for (const resolution of event.data.resolutions) {
+            inputRequests.delete(
+              requireRequestId(resolution, "input.resolved"),
+            );
+          }
+        }
+        if (event.type === "authorization.required")
+          authorizationRequired = true;
+        if (event.type === "authorization.completed")
+          authorizationRequired = false;
         if (event.type === "turn.cancelled") sawCancellation = true;
         if (event.type === "session.failed")
           error = event.data ?? { message: "Eve session failed" };
@@ -460,7 +493,28 @@ export class EveHost {
           status: "active",
           usage,
         });
-        if (isSessionBoundary(event.type)) break;
+        const inputWait =
+          event.type === "turn.waiting" && event.data?.on === "input";
+        if (
+          event.type === "turn.waiting" &&
+          event.data?.on !== "input" &&
+          event.data?.on !== "tasks"
+        ) {
+          throw new EveInvocationPolicyError(
+            "Eve reported an unsupported turn.waiting reason",
+          );
+        }
+        if (inputWait && inputRequests.size === 0) {
+          throw new EveInvocationPolicyError(
+            authorizationRequired
+              ? "Eve requested authorization that Lantern cannot resume"
+              : "Eve reported an input wait without a resumable request",
+          );
+        }
+        if (isSessionBoundary(event.type) || inputWait) {
+          reachedBoundary = true;
+          break;
+        }
       }
     } catch (caught) {
       if (caught instanceof EveInvocationPolicyError) {
@@ -484,6 +538,12 @@ export class EveHost {
       await monitor;
     }
 
+    if (!reachedBoundary) {
+      throw new AmbiguousEveSessionError(
+        `Eve stream ended before a session or input boundary for run ${run.id}`,
+      );
+    }
+
     if (error) {
       await this.bindings.checkpoint(run.applicationId, run.id, {
         streamIndex: index,
@@ -494,11 +554,9 @@ export class EveHost {
       });
       throw new Error(`Eve session failed for run ${run.id}`);
     }
-    const status = sawCancellation
-      ? "cancelled"
-      : inputRequests.length > 0
-        ? "waiting"
-        : "completed";
+    let status: EveInvocationResult["status"] = "completed";
+    if (sawCancellation) status = "cancelled";
+    else if (inputRequests.size > 0) status = "waiting";
     const result = output ?? message ?? null;
     await this.bindings.checkpoint(run.applicationId, run.id, {
       streamIndex: index,
@@ -512,7 +570,7 @@ export class EveHost {
       sessionId: stream.sessionId,
       turnId,
       output: result,
-      inputRequests,
+      inputRequests: [...inputRequests.values()],
       usage,
     };
   }
@@ -745,6 +803,33 @@ function addUsage(
       : Math.round(providerCostUsd * 1_000_000);
 }
 
+function applyCumulativeUsage(total: EveUsage, value: unknown): void {
+  if (!value || typeof value !== "object") return;
+  const usage = value as Record<string, unknown>;
+  // Eve's TokenUsage requires all four counters. Keep step usage if a boundary
+  // snapshot is malformed or an older Eve version does not provide one.
+  const inputTokens = finiteNonnegativeNumber(usage.inputTokens);
+  const outputTokens = finiteNonnegativeNumber(usage.outputTokens);
+  const cacheReadTokens = finiteNonnegativeNumber(usage.cacheReadTokens);
+  const cacheWriteTokens = finiteNonnegativeNumber(usage.cacheWriteTokens);
+  if (
+    inputTokens === null ||
+    outputTokens === null ||
+    cacheReadTokens === null ||
+    cacheWriteTokens === null
+  )
+    return;
+  total.inputTokens = inputTokens;
+  total.outputTokens = outputTokens;
+  total.cacheReadTokens = cacheReadTokens;
+  total.cacheWriteTokens = cacheWriteTokens;
+  const costUsd = finiteNonnegativeNumber(usage.costUsd);
+  // If Eve omits cost, retain per-step provider cost or the price fallback.
+  // A child agent may use different pricing, so the parent rate is not a sound
+  // way to price the cumulative token counts.
+  if (costUsd !== null) total.costMicros = Math.round(costUsd * 1_000_000);
+}
+
 function emptyUsage(): EveUsage {
   return {
     inputTokens: 0,
@@ -773,6 +858,17 @@ function stringField(
 ): string | null {
   const field = value?.[key];
   return typeof field === "string" && field.length > 0 ? field : null;
+}
+
+function requireRequestId(value: unknown, eventType: string): string {
+  const requestId =
+    value && typeof value === "object"
+      ? stringField(value as Record<string, unknown>, "requestId")
+      : null;
+  if (!requestId) {
+    throw new EveInvocationPolicyError(`Eve ${eventType} has no requestId`);
+  }
+  return requestId;
 }
 
 function isSessionBoundary(type: string): boolean {
