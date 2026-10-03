@@ -26,6 +26,7 @@ describe("PostgresEveRunBindingStore", () => {
         cacheWriteTokens: 0,
         costMicros: 0,
       },
+      pendingInputRequests: [],
     });
     await expect(
       store.get(applicationId, "71717171-7171-4717-8717-717171717171"),
@@ -57,6 +58,7 @@ describe("PostgresEveRunBindingStore", () => {
             cache_read_tokens: "2",
             cache_write_tokens: "1",
             cost_micros: "500",
+            pending_input_requests: [{ requestId: "question-1" }],
           }),
         ],
       ]),
@@ -81,6 +83,7 @@ describe("PostgresEveRunBindingStore", () => {
         cacheWriteTokens: 1,
         costMicros: 500,
       },
+      pendingInputRequests: [{ requestId: "question-1" }],
     });
   });
 });
@@ -112,6 +115,7 @@ function bindingRow(overrides: Record<string, unknown> = {}) {
     tool_grants: ["evidence.read"],
     connection_grants: [],
     stream_index: 0,
+    pending_input_requests: [],
     input_tokens: 0,
     output_tokens: 0,
     cache_read_tokens: 0,

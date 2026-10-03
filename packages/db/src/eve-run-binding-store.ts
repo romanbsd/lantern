@@ -20,6 +20,7 @@ type BindingRow = {
   tool_grants: unknown;
   connection_grants: unknown;
   stream_index: number;
+  pending_input_requests: unknown;
   input_tokens: number | string;
   output_tokens: number | string;
   cache_read_tokens: number | string;
@@ -121,6 +122,7 @@ export class PostgresEveRunBindingStore {
       turnId?: string;
       status?: Exclude<EveBindingStatus, "creating">;
       usage?: EveUsage;
+      pendingInputRequests?: readonly unknown[];
       output?: unknown;
       error?: unknown;
     },
@@ -135,6 +137,7 @@ export class PostgresEveRunBindingStore {
              cache_read_tokens = COALESCE(${update.usage?.cacheReadTokens ?? null}, cache_read_tokens),
              cache_write_tokens = COALESCE(${update.usage?.cacheWriteTokens ?? null}, cache_write_tokens),
              cost_micros = COALESCE(${update.usage?.costMicros ?? null}, cost_micros),
+             pending_input_requests = COALESCE(${update.pendingInputRequests === undefined ? null : this.sql.json(update.pendingInputRequests as never)}, pending_input_requests),
              output = COALESCE(${update.output === undefined ? null : this.sql.json(update.output as never)}, output),
              error = COALESCE(${update.error === undefined ? null : this.sql.json(update.error as never)}, error),
              updated_at = now()
@@ -173,6 +176,7 @@ function mapBinding(row: BindingRow): EveRunBinding {
     toolGrants: row.tool_grants,
     connectionGrants: row.connection_grants,
     streamIndex: row.stream_index,
+    pendingInputRequests: row.pending_input_requests,
     usage: {
       inputTokens: Number(row.input_tokens),
       outputTokens: Number(row.output_tokens),

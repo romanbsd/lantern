@@ -80,15 +80,18 @@ and the 0.66.3 upgrade did the same to the 0.64.1 fixture log
 `step//eve@0.66.3//createSessionStep`). Local development workflow state under
 `.eve/.workflow-data` is disposable and can be cleared; there is nothing to
 preserve there.
-Before an Eve version rollout, stop leasing new Eve-backed work, drain or
-explicitly cancel active turns, deploy all role bundles together, then let
-Lantern reconcile unfinished authoritative runs into fresh Eve sessions. Never
-delete or rewrite authoritative Lantern run, evidence, budget, or audit data to
-make an old Eve workflow replay.
+Before the 0.67.2 → 0.70.0 rollout, stop leasing new Eve-backed work and
+drain or explicitly cancel active turns before replacing the role bundles.
+Eve 0.69.0 rejects session handoff across this upgrade boundary. An active
+Lantern Eve binding resumes its existing session ID, so replacing its only
+owning deployment mid-turn can strand it. Deploy all eight role bundles
+together after the drain, then verify `eve-fleet health` and a fresh scoped
+fixture turn. Never delete or rewrite authoritative Lantern run, evidence,
+budget, or audit data to make an old Eve workflow replay.
 
 ## Host assumptions
 
-- Ubuntu/Debian VPS, Node compatible with Eve `0.66.3`, `pnpm` workspace.
+- Ubuntu/Debian VPS, Node compatible with the pinned Eve `0.70.0`, `pnpm` workspace.
 - Secrets in root-owned env files under `/etc/lantern/eve-workers/`.
 - One shared Workflow database if/when enabled (`WORKFLOW_QUEUE_NAMESPACE=eve`
   unless the pinned Eve docs remove it).
