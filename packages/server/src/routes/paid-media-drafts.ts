@@ -9,8 +9,10 @@ import { z } from "zod";
 import { operatorFrom } from "../http.js";
 import {
   PaidMediaDraftRejectedError,
+  PaidMediaProviderPreviewUnavailableError,
   type PaidMediaDraftService,
 } from "../paid-media-draft-service.js";
+import { AdportError } from "@lantern/adapters";
 
 const DraftIdSchema = z.uuid();
 const ListQuerySchema = z
@@ -46,6 +48,19 @@ async function respond(response: Response, work: () => Promise<void>) {
         reasonCodes: error.simulation.reasonCodes,
         simulation: error.simulation,
       });
+      return;
+    }
+    if (error instanceof PaidMediaProviderPreviewUnavailableError) {
+      response.status(422).json({
+        error: "PaidMediaProviderPreviewUnavailable",
+        reason: error.reason,
+      });
+      return;
+    }
+    if (error instanceof AdportError) {
+      response
+        .status(error.kind === "invalid_request" ? 422 : 502)
+        .json({ error: "AdportPreviewFailed", kind: error.kind });
       return;
     }
     throw error;
@@ -93,6 +108,30 @@ export function createPaidMediaDraftRouter(
       response.status(result.replayed ? 200 : 201).json(result);
     });
   });
+
+  router.post<{ applicationId: string; draftId: string }>(
+    "/:draftId/provider-preview",
+    async (request, response) => {
+      const applicationId = ApplicationIdSchema.parse(
+        request.params.applicationId,
+      );
+      const draftId = DraftIdSchema.parse(request.params.draftId);
+      const { expectedRevisionId } = z
+        .object({ expectedRevisionId: z.uuid() })
+        .strict()
+        .parse(request.body);
+      await respond(response, async () => {
+        response.json(
+          await service.providerPreview(
+            applicationId,
+            draftId,
+            expectedRevisionId,
+            operatorFrom(response).id,
+          ),
+        );
+      });
+    },
+  );
 
   router.post<{ applicationId: string; draftId: string }>(
     "/:draftId/revisions",

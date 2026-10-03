@@ -10,18 +10,19 @@ authenticated dashboard to create bindings and queue read-only collection.
 The dashboard can preview, create, revise, and withdraw local drafts. It cannot
 activate delivery or reserve spend.
 
-## Prepare the worker
+## Prepare the worker and preview server
 
-Install the reviewed adport CLI version `0.6.1` at one of
+Install the reviewed adport CLI version `0.6.1` on the worker and, to use
+provider shell previews, on the HTTP server at one of
 `/opt/lantern/adport/node_modules/.bin/adport`, `/usr/local/bin/adport`, or
-`/usr/bin/adport`. The worker rejects any other executable path and adapter
+`/usr/bin/adport`. Both processes reject any other executable path and adapter
 version. Set `LANTERN_ADPORT_EXECUTABLE` to that absolute path and optionally
 `LANTERN_ADPORT_TIMEOUT_MS` (default `30000`). The current Docker worker image
 does not bundle adport; collection in Docker requires a separate image/install
 step. Without the CLI, bindings and local drafts remain available but a
-collection run fails closed.
+collection run or provider preview fails closed.
 
-Give the worker an application-specific credential secret through its
+Give the worker and preview server an application-specific credential secret through their
 environment or the corresponding `_FILE` variable. The connection stores only
 the secret's environment-variable name. The secret's JSON shape is defined by
 the selected adport provider; do not put it in the API request or audit log.
@@ -190,11 +191,34 @@ result reconciliation. The pinned tool descriptions are in the
 [adport repository](https://github.com/ynnickw/adport); the adapter keeps its
 own exact version pin.
 
+### Validate a saved shell with the provider
+
+An authenticated operator can `POST
+/api/applications/{applicationId}/paid-media/drafts/{draftId}/provider-preview`
+with `{ "expectedRevisionId": "<current revision UUID>" }`. Use the revision
+ID from `GET /{draftId}` or the current draft summary. The server rechecks the
+saved revision, application, binding, creative, measurement, reconciliation,
+budget quote, pinned connection, and exact account identity before invoking
+adport's **first validation step only**. Revised, withdrawn, locally rejected,
+or under-scoped drafts are refused before provider contact. The response
+includes the paused-shell diff, `serverValidated`, unmapped fields, and a
+digest; it never includes adport's apply token. Google validates through its
+provider's validate-only request. Other providers may return a client-side
+preview (`serverValidated: false`); do not treat that as remote acceptance.
+The disposable adport home and pending operation are removed after the call.
+
+This is not an approval or a complete remote draft: there is no API or UI path
+to apply the shell, no spend reservation, and no delivery. The Payload editor
+still presents local mapping only; use the application API for this optional
+credentialed preview. Provider preview failures return `502` with a bounded
+error kind; inspect server logs using the application/draft identifiers.
+
 ## Failure boundaries and next work
 
 Binding mismatches return `422`; conflicting bindings or stale draft revisions
 return `409`; missing application-scoped records return `404`. The worker
 records collection failure and does not advance the cursor on provider or
 reconciliation ambiguity. Local draft commands are available in the dashboard.
-Next are provider-backed preview and approval-gated remote draft creation,
-then activation with spend reservation.
+Next are approval-gated complete remote draft creation (once the missing
+creative/targeting/tracking fields can be mapped safely), then activation with
+spend reservation.

@@ -383,6 +383,11 @@ function fixture(
     hydration?: PaidMediaDraftHydration;
     binding?: Partial<PaidMediaBinding>;
     reports?: PaidMediaReportRevision[];
+    previewConnection?: {
+      enabled?: boolean;
+      grantedScopes?: string[];
+      accountIdentity?: string;
+    };
   } = {},
 ) {
   const memory = memoryDrafts();
@@ -398,10 +403,40 @@ function fixture(
     ),
     latestRevisions: vi.fn(async () => options.reports ?? reconciliation()),
   };
+  const providerPreview = vi.fn(async () => ({
+    summary: "Create paused shell",
+    changes: ["+ campaign PAUSED"],
+    coercions: [],
+    budgetDeltas: [{ target: "daily", toMicros: 10_000_000 }],
+    serverValidated: true,
+  }));
+  const connections = {
+    get: vi.fn(async (app: string, id: string) =>
+      app === applicationA && id === binding.connectionId
+        ? {
+            scope: "application",
+            applicationId: applicationA,
+            provider: "adport",
+            enabled: options.previewConnection?.enabled ?? true,
+            capabilities: ["measurement.collect.paid_media"],
+            grantedScopes: options.previewConnection?.grantedScopes ?? [
+              "paid_media:read",
+            ],
+            accountIdentity:
+              options.previewConnection?.accountIdentity ??
+              binding.accountIdentity,
+            secretRef: "TEST_ADPORT_CREDENTIAL",
+            manifestRevision: "adport@0.6.1+lantern.1",
+          }
+        : null,
+    ),
+  };
   const service = new PaidMediaDraftService({
     drafts: memory.drafts,
     bindings,
     budgets,
+    connections: connections as never,
+    previewClientFor: () => ({ previewPausedCampaignShell: providerPreview }),
     audit,
     logger: logger as never,
     now: () => NOW,
@@ -428,7 +463,17 @@ function fixture(
       .json(known?.body ?? { error: "internal" });
   };
   app.use(errors);
-  return { app, service, audit, logger, budgets, bindings, ...memory };
+  return {
+    app,
+    service,
+    audit,
+    logger,
+    budgets,
+    bindings,
+    connections,
+    providerPreview,
+    ...memory,
+  };
 }
 
 const base = (applicationId: string) =>
@@ -932,6 +977,102 @@ describe("paid-media draft service", () => {
 });
 
 describe("paid-media draft routes", () => {
+  it("previews a saved eligible paused shell without exposing an apply token", async () => {
+    const { app, providerPreview, audit } = fixture();
+    const created = await request(app)
+      .post(base(applicationA))
+      .send({
+        requestId: randomUUID(),
+        spec: spec({
+          objective: "web_conversion",
+          audience: { ...spec().audience, platforms: ["web"] },
+        }),
+      });
+    expect(created.status).toBe(201);
+    const { draftId, revisionId } = created.body.revision as {
+      draftId: string;
+      revisionId: string;
+    };
+    const result = await request(app)
+      .post(`${base(applicationA)}/${draftId}/provider-preview`)
+      .send({ expectedRevisionId: revisionId });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      draftId,
+      revisionId,
+      applied: false,
+      completeDraftRepresentable: false,
+      providerPreview: { serverValidated: true },
+    });
+    expect(result.body.unmappedFields).toContain("creatives");
+    expect(result.body.previewSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(providerPreview).toHaveBeenCalledWith(
+      expect.objectContaining({ account_id: "1234567890", status: "PAUSED" }),
+    );
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "paid_media.provider_shell_previewed",
+      }),
+    );
+    expect(JSON.stringify(result.body)).not.toContain("pending_operation_id");
+  });
+
+  it("refuses stale, withdrawn, under-scoped, and cross-application provider previews before dispatch", async () => {
+    const { app, providerPreview } = fixture({
+      previewConnection: { grantedScopes: [] },
+    });
+    const created = await request(app)
+      .post(base(applicationA))
+      .send({
+        requestId: randomUUID(),
+        spec: spec({
+          objective: "web_conversion",
+          audience: { ...spec().audience, platforms: ["web"] },
+        }),
+      });
+    const { draftId, revisionId } = created.body.revision as {
+      draftId: string;
+      revisionId: string;
+    };
+    expect(
+      (
+        await request(app)
+          .post(`${base(applicationA)}/${draftId}/provider-preview`)
+          .send({ expectedRevisionId: randomUUID() })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await request(app)
+          .post(`${base(applicationB)}/${draftId}/provider-preview`)
+          .send({ expectedRevisionId: revisionId })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await request(app)
+          .post(`${base(applicationA)}/${draftId}/provider-preview`)
+          .send({ expectedRevisionId: revisionId })
+      ).status,
+    ).toBe(422);
+    expect(providerPreview).not.toHaveBeenCalled();
+    const withdrawn = await request(app)
+      .post(`${base(applicationA)}/${draftId}/withdraw`)
+      .send({
+        requestId: randomUUID(),
+        expectedCurrentRevision: 1,
+        reason: "Stop",
+      });
+    expect(withdrawn.status).toBe(201);
+    expect(
+      (
+        await request(app)
+          .post(`${base(applicationA)}/${draftId}/provider-preview`)
+          .send({ expectedRevisionId: revisionId })
+      ).status,
+    ).toBe(409);
+  });
+
   it("previews without side effects and never calls a provider", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const { app, drafts, audit } = fixture();
