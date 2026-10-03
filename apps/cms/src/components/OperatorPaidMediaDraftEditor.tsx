@@ -110,16 +110,20 @@ export function OperatorPaidMediaDraftEditor({
   const [providerPreviewHistory, setProviderPreviewHistory] = useState<{
     draftId: string;
     pageRevisionId: string;
+    pageWithdrawn: boolean;
     result: ProviderPreviewHistoryResponse;
   } | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const retryIds = useRef(new Map<string, string>());
-  const target = drafts.find(
-    (draft) => draft.draftId === targetDraftId && draft.state !== "withdrawn",
-  );
+  const selectedDraft = drafts.find((draft) => draft.draftId === targetDraftId);
+  const target =
+    selectedDraft?.state === "withdrawn" ? undefined : selectedDraft;
   const selectedDraftUnavailable = targetDraftId !== "" && !target;
-  const currentPreview = preview?.rawSpec === rawSpec ? preview.value : null;
+  const currentPreview =
+    !selectedDraftUnavailable && preview?.rawSpec === rawSpec
+      ? preview.value
+      : null;
   const currentProviderShellPreview =
     target &&
     providerShellPreview?.draftId === target.draftId &&
@@ -130,9 +134,11 @@ export function OperatorPaidMediaDraftEditor({
       ? providerShellPreview
       : null;
   const currentProviderPreviewHistory =
-    target &&
-    providerPreviewHistory?.draftId === target.draftId &&
-    providerPreviewHistory.pageRevisionId === target.revisionId
+    selectedDraft &&
+    providerPreviewHistory?.draftId === selectedDraft.draftId &&
+    providerPreviewHistory.pageRevisionId === selectedDraft.revisionId &&
+    providerPreviewHistory.pageWithdrawn ===
+      (selectedDraft.state === "withdrawn")
       ? providerPreviewHistory.result
       : null;
 
@@ -335,26 +341,32 @@ export function OperatorPaidMediaDraftEditor({
   }
 
   async function loadProviderPreviewHistory() {
-    if (!target) return;
+    if (!selectedDraft) return;
     setProviderPreviewHistory(null);
     const result = await submit({
       type: "paid_media.draft.provider_preview_history",
       applicationId: applicationId as ApplicationId,
-      draftId: target.draftId,
+      draftId: selectedDraft.draftId,
     });
     if (result === null) return;
-    if (!isProviderPreviewHistory(result, applicationId, target.draftId)) {
+    if (
+      !isProviderPreviewHistory(result, applicationId, selectedDraft.draftId)
+    ) {
       setMessage(
         "Saved preview history was incomplete; nothing was displayed.",
       );
       return;
     }
     setProviderPreviewHistory({
-      draftId: target.draftId,
-      pageRevisionId: target.revisionId,
+      draftId: selectedDraft.draftId,
+      pageRevisionId: selectedDraft.revisionId,
+      pageWithdrawn: selectedDraft.state === "withdrawn",
       result,
     });
-    if (result.currentRevisionId !== target.revisionId || result.withdrawn) {
+    if (
+      result.currentRevisionId !== selectedDraft.revisionId ||
+      result.withdrawn !== (selectedDraft.state === "withdrawn")
+    ) {
       setMessage(
         "Draft authority changed since this page loaded. Refresh before another preview; saved evidence remains historical.",
       );
@@ -372,15 +384,19 @@ export function OperatorPaidMediaDraftEditor({
   return (
     <Card>
       <div className="space-y-3">
-        <OperatorPaidMediaDraftStarter
-          bindings={bindings}
-          catalog={catalog}
-          onSpec={(spec) => {
-            setRawSpec(JSON.stringify(spec, null, 2));
-            setPreview(null);
-            setMessage("Draft specification prepared. Preview before saving.");
-          }}
-        />
+        {!selectedDraftUnavailable ? (
+          <OperatorPaidMediaDraftStarter
+            bindings={bindings}
+            catalog={catalog}
+            onSpec={(spec) => {
+              setRawSpec(JSON.stringify(spec, null, 2));
+              setPreview(null);
+              setMessage(
+                "Draft specification prepared. Preview before saving.",
+              );
+            }}
+          />
+        ) : null}
         <p className="text-sm text-lantern-ink/70">
           Paste a complete, versioned draft spec as JSON. Only aggregate
           targeting criteria are allowed. Preview checks approved creative,
@@ -400,13 +416,12 @@ export function OperatorPaidMediaDraftEditor({
             }}
           >
             <option value="">Create a new local draft</option>
-            {drafts
-              .filter((draft) => draft.state !== "withdrawn")
-              .map((draft) => (
-                <option key={draft.draftId} value={draft.draftId}>
-                  Revise campaign {draft.campaignId} · revision {draft.revision}
-                </option>
-              ))}
+            {drafts.map((draft) => (
+              <option key={draft.draftId} value={draft.draftId}>
+                {draft.state === "withdrawn" ? "Inspect withdrawn" : "Revise"}{" "}
+                campaign {draft.campaignId} · revision {draft.revision}
+              </option>
+            ))}
           </select>
         </label>
         <label className="block text-sm">
@@ -414,6 +429,7 @@ export function OperatorPaidMediaDraftEditor({
           <textarea
             className="mt-1 min-h-56 w-full rounded-xl border border-lantern-ink/15 bg-white px-3 py-2 font-mono text-xs"
             value={rawSpec}
+            disabled={selectedDraftUnavailable}
             onChange={(event) => {
               setRawSpec(event.target.value);
               setPreview(null);
@@ -446,7 +462,9 @@ export function OperatorPaidMediaDraftEditor({
         </div>
         {selectedDraftUnavailable ? (
           <p className="text-sm text-orange-800" role="status">
-            The selected draft is no longer current. Choose an operation again.
+            {selectedDraft?.state === "withdrawn"
+              ? "This draft is withdrawn. Editing and validation are disabled; saved preview history remains available."
+              : "The selected draft is no longer current. Choose an operation again."}
           </p>
         ) : null}
         {currentPreview ? (
@@ -562,22 +580,6 @@ export function OperatorPaidMediaDraftEditor({
                 </p>
               </div>
             ) : null}
-            <div className="mt-4 border-t border-lantern-ink/10 pt-3">
-              <button
-                className="rounded-md border border-lantern-ink/20 px-3.5 py-2 text-sm disabled:opacity-60"
-                type="button"
-                onClick={() => void loadProviderPreviewHistory()}
-                disabled={busy}
-              >
-                Load saved preview history
-              </button>
-              {currentProviderPreviewHistory !== null ? (
-                <ProviderPreviewHistoryList
-                  result={currentProviderPreviewHistory}
-                  pageRevisionId={target.revisionId}
-                />
-              ) : null}
-            </div>
             <label className="block text-sm">
               Withdrawal reason
               <input
@@ -595,6 +597,25 @@ export function OperatorPaidMediaDraftEditor({
             >
               Withdraw selected local draft
             </button>
+          </div>
+        ) : null}
+        {selectedDraft ? (
+          <div className="border-t border-lantern-ink/10 pt-3">
+            <button
+              className="rounded-md border border-lantern-ink/20 px-3.5 py-2 text-sm disabled:opacity-60"
+              type="button"
+              onClick={() => void loadProviderPreviewHistory()}
+              disabled={busy}
+            >
+              Load saved preview history
+            </button>
+            {currentProviderPreviewHistory !== null ? (
+              <ProviderPreviewHistoryList
+                result={currentProviderPreviewHistory}
+                pageRevisionId={selectedDraft.revisionId}
+                pageWithdrawn={selectedDraft.state === "withdrawn"}
+              />
+            ) : null}
           </div>
         ) : null}
         {message ? (
@@ -636,9 +657,11 @@ function ProviderPreviewChanges({
 function ProviderPreviewHistoryList({
   result,
   pageRevisionId,
+  pageWithdrawn,
 }: {
   result: ProviderPreviewHistoryResponse;
   pageRevisionId: string;
+  pageWithdrawn: boolean;
 }) {
   if (result.evidence.length === 0) {
     return (
@@ -653,7 +676,8 @@ function ProviderPreviewHistoryList({
         Past validation observations are not a current readiness verdict or
         permission to apply a remote change.
       </p>
-      {result.withdrawn || result.currentRevisionId !== pageRevisionId ? (
+      {result.withdrawn !== pageWithdrawn ||
+      result.currentRevisionId !== pageRevisionId ? (
         <p className="mt-2 text-sm text-orange-800">
           This draft changed since the page loaded or was withdrawn. Refresh
           before another preview.
@@ -666,10 +690,13 @@ function ProviderPreviewHistoryList({
             className="rounded-xl border border-lantern-ink/10 p-3 text-sm"
           >
             <p className="font-medium">
-              {!result.withdrawn &&
-              record.content.revisionId === result.currentRevisionId
-                ? "Current saved revision"
-                : "Earlier revision — historical only"}
+              {result.withdrawn
+                ? "Withdrawn draft — historical only"
+                : pageWithdrawn
+                  ? "Draft state changed — historical only"
+                  : record.content.revisionId === result.currentRevisionId
+                    ? "Current saved revision"
+                    : "Earlier revision — historical only"}
               {" · "}
               {record.content.providerPreview.serverValidated
                 ? "provider-server validated"

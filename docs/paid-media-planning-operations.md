@@ -224,13 +224,14 @@ hides that result from the current-preview panel and asks the operator to
 refresh. This state is a response-time snapshot, not a lock on future changes.
 To inspect the latest 20 observations for that draft, use
 `GET /api/applications/{applicationId}/paid-media/drafts/{draftId}/provider-previews`.
-In Payload, select a current local draft and choose **Load saved preview history**.
+In Payload, select a current local draft or **Inspect withdrawn** campaign and
+choose **Load saved preview history**. A withdrawn draft is read-only: local
+preview, save, provider validation, and withdrawal controls are unavailable.
 This reads the same application-scoped evidence through Lantern's authenticated
 command relay, labels provider-server versus client-side validation, and marks
 previews of superseded revisions as historical only. An empty list means
 validation is unknown, not successful. Even a preview of the current saved
 revision is a past observation, not a current readiness verdict or approval.
-For a withdrawn draft, use the application API to inspect its retained history.
 The history response includes `currentRevisionId` and `withdrawn` from a fresh
 Lantern draft read alongside `evidence`. Payload warns if its open page shows
 an older revision; refresh before another provider preview.
