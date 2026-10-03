@@ -1,4 +1,6 @@
 import {
+  adportAdapterRevision,
+  isPaidMediaConnectionEligible,
   ApplicationConfigurationSchema,
   PaidMediaDraftAppendRequestSchema,
   PaidMediaDraftCreateRequestSchema,
@@ -6,6 +8,7 @@ import {
   PaidMediaDraftWithdrawRequestSchema,
   type PaidMediaDraftSpec,
 } from "@lantern/contracts";
+import type { AdportCampaignPreview } from "@lantern/adapters";
 import {
   canonicalSha256,
   localDate,
@@ -28,6 +31,7 @@ import {
   type PostgresBudgetStore,
   type PostgresPaidMediaDraftStore,
   type PostgresPaidMediaReconciliationStore,
+  type IntegrationConnectionStore,
 } from "@lantern/db";
 import type { AuditRecorder, LanternLogger } from "@lantern/observability";
 
@@ -36,6 +40,13 @@ export class PaidMediaDraftRejectedError extends Error {
   override readonly name = "PaidMediaDraftRejectedError";
   constructor(readonly simulation: PaidMediaSimulation) {
     super(`Paid-media draft rejected: ${simulation.reasonCodes.join(", ")}`);
+  }
+}
+
+export class PaidMediaProviderPreviewUnavailableError extends Error {
+  override readonly name = "PaidMediaProviderPreviewUnavailableError";
+  constructor(readonly reason: string) {
+    super(`Paid-media provider preview unavailable: ${reason}`);
   }
 }
 
@@ -74,6 +85,17 @@ export type PaidMediaDraftDependencies = {
   budgets: Pick<PostgresBudgetStore, "quote">;
   audit: AuditRecorder;
   logger: LanternLogger;
+  connections?: Pick<IntegrationConnectionStore, "get">;
+  previewClientFor?: (
+    connection: NonNullable<
+      Awaited<ReturnType<IntegrationConnectionStore["get"]>>
+    >,
+    provider: PaidMediaBinding["upstreamProvider"],
+  ) => {
+    previewPausedCampaignShell(
+      input: Record<string, unknown>,
+    ): Promise<AdportCampaignPreview>;
+  };
   policy?: Partial<PaidMediaDraftPolicy>;
   now?: () => Date;
 };
@@ -131,6 +153,95 @@ export class PaidMediaDraftService {
       evaluatedAt: evaluation.evaluatedAt,
     };
     return { ...preview, previewSha256: canonicalSha256(preview) };
+  }
+
+  /** Preview the current saved revision only. This never returns adport's apply token. */
+  async providerPreview(
+    applicationId: string,
+    draftId: string,
+    expectedRevisionId: string,
+    actorId: string,
+  ) {
+    const current = await this.current(applicationId, draftId);
+    const revision = current.revision;
+    if (
+      !revision ||
+      current.withdrawal ||
+      revision.revisionId !== expectedRevisionId
+    )
+      throw new PaidMediaDraftConflictError(
+        "Draft was withdrawn or revised; refresh before provider preview",
+      );
+    const evaluation = await this.evaluateEligible(
+      applicationId,
+      revision.spec,
+      actorId,
+    );
+    const shell = evaluation.providerDraftReadiness.campaignShell;
+    if (!shell)
+      throw new PaidMediaProviderPreviewUnavailableError(
+        "No safe paused campaign shell maps from this revision",
+      );
+    if (
+      evaluation.binding.id !== revision.bindingId ||
+      evaluation.binding.accountIdentity !== revision.accountIdentity ||
+      evaluation.binding.upstreamProvider !== revision.upstreamProvider
+    )
+      throw new PaidMediaProviderPreviewUnavailableError(
+        "Binding authority changed",
+      );
+    if (!this.deps.connections || !this.deps.previewClientFor)
+      throw new PaidMediaProviderPreviewUnavailableError(
+        "Provider preview is not configured",
+      );
+    const connection = await this.deps.connections.get(
+      applicationId,
+      evaluation.binding.connectionId,
+    );
+    if (
+      !connection ||
+      !isPaidMediaConnectionEligible(
+        connection,
+        applicationId,
+        evaluation.binding.accountIdentity,
+      ) ||
+      !connection.secretRef ||
+      connection.manifestRevision !== adportAdapterRevision
+    )
+      throw new PaidMediaProviderPreviewUnavailableError(
+        "Bound adport connection is unavailable or under-scoped",
+      );
+    const providerPreview = await this.deps
+      .previewClientFor(connection, evaluation.binding.upstreamProvider)
+      .previewPausedCampaignShell(shell.input);
+    const preview = {
+      draftId,
+      revisionId: revision.revisionId,
+      localSimulationSha256: evaluation.simulation.digest,
+      campaignShellSha256: shell.sha256,
+      provider: evaluation.binding.upstreamProvider,
+      providerPreview,
+      completeDraftRepresentable: false as const,
+      unmappedFields: evaluation.providerDraftReadiness.unmappedFields,
+      applied: false as const,
+      evaluatedAt: evaluation.evaluatedAt,
+    };
+    const previewSha256 = canonicalSha256(preview);
+    await this.deps.audit({
+      eventType: "paid_media.provider_shell_previewed",
+      message:
+        "Paused paid-media campaign shell previewed; no remote draft was created",
+      applicationId,
+      companyId: evaluation.companyId,
+      actor: { kind: "human", id: actorId },
+      metadata: {
+        draftId,
+        revisionId: revision.revisionId,
+        previewSha256,
+        serverValidated: providerPreview.serverValidated,
+      },
+    });
+    return { ...preview, previewSha256 };
   }
 
   async create(applicationId: string, raw: unknown, actorId: string) {

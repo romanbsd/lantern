@@ -13,6 +13,42 @@ import type { LanternLogger } from "@lantern/observability";
 // update/activate/budget/pause/archive tools; none are reachable from here,
 // and there is deliberately no generic passthrough.
 const READ_ONLY_TOOLS = new Set(["accounts_list", "report"]);
+const CAMPAIGN_PREVIEW_TOOLS = {
+  google: "google_create_campaign",
+  apple: "apple_create_campaign",
+  microsoft: "microsoft_create_campaign",
+} as const;
+const CampaignShellSchemas = {
+  google: z
+    .object({
+      account_id: z.string().min(1),
+      name: z.string().min(1),
+      daily_budget_micros: z.number().int().positive(),
+      channel_type: z.literal("SEARCH"),
+      status: z.literal("PAUSED"),
+    })
+    .strict(),
+  apple: z
+    .object({
+      account_id: z.string().min(1),
+      name: z.string().min(1),
+      adam_id: z.number().int().positive(),
+      countries_or_regions: z.array(z.string().min(2)).min(1),
+      daily_budget: z.number().int().positive(),
+      currency: z.string().length(3),
+      status: z.literal("PAUSED"),
+    })
+    .strict(),
+  microsoft: z
+    .object({
+      account_id: z.string().min(1),
+      name: z.string().min(1),
+      daily_budget: z.number().int().positive(),
+      time_zone: z.string().min(1),
+      status: z.literal("Paused"),
+    })
+    .strict(),
+};
 const REPORT_METRICS = [
   "spend",
   "impressions",
@@ -136,6 +172,39 @@ export type AdportDayReport = {
   raw: AdportReportOutput;
 };
 
+const CampaignPreviewOutputSchema = z.object({
+  status: z.literal("pending_validation"),
+  applied: z.literal(false),
+  pending_operation_id: z.string().min(1),
+  preview: z.object({
+    summary: z.string(),
+    changes: z.array(z.string()),
+    coercions: z.array(z.string()),
+    budgetDeltas: z.array(
+      z.object({
+        target: z.string(),
+        currency: z.string().optional(),
+        fromMicros: z.number().optional(),
+        toMicros: z.number(),
+      }),
+    ),
+    serverValidated: z.boolean(),
+  }),
+});
+
+export type AdportCampaignPreview = {
+  summary: string;
+  changes: readonly string[];
+  coercions: readonly string[];
+  budgetDeltas: readonly {
+    target: string;
+    currency?: string;
+    fromMicros?: number;
+    toMicros: number;
+  }[];
+  serverValidated: boolean;
+};
+
 export type AdportClientOptions = {
   executable: string;
   allowedExecutables: readonly string[];
@@ -187,6 +256,58 @@ export class AdportClient {
     }));
   }
 
+  /**
+   * adport 0.6.1's first guarded-write step validates only. Its pending ID
+   * remains inside the disposable home and is never returned to callers.
+   * The second/apply step is intentionally unreachable from this adapter.
+   */
+  async previewPausedCampaignShell(
+    input: Record<string, unknown>,
+  ): Promise<AdportCampaignPreview> {
+    const tool = CAMPAIGN_PREVIEW_TOOLS[this.options.provider];
+    if (!CampaignShellSchemas[this.options.provider].safeParse(input).success)
+      throw new AdportError(
+        "Unsafe adport campaign preview input",
+        "invalid_request",
+      );
+    // A caller cannot smuggle pending_operation_id into the command.
+    const parsed = CampaignPreviewOutputSchema.safeParse(
+      await this.callTool(tool, input, "preview"),
+    );
+    if (!parsed.success)
+      throw new AdportError(
+        "adport campaign preview was not validation-only",
+        "malformed_response",
+      );
+    const preview = parsed.data.preview;
+    if (
+      preview.budgetDeltas.some(
+        (delta) =>
+          !Number.isSafeInteger(delta.toMicros) ||
+          (delta.fromMicros !== undefined &&
+            !Number.isSafeInteger(delta.fromMicros)),
+      )
+    )
+      throw new AdportError(
+        "adport preview budget was not an exact integer",
+        "malformed_response",
+      );
+    return {
+      summary: inertText(preview.summary, 2000),
+      changes: preview.changes.map((item) => inertText(item, 2000)),
+      coercions: preview.coercions.map((item) => inertText(item, 2000)),
+      budgetDeltas: preview.budgetDeltas.map((delta) => ({
+        target: inertText(delta.target),
+        ...(delta.currency ? { currency: inertText(delta.currency) } : {}),
+        ...(delta.fromMicros === undefined
+          ? {}
+          : { fromMicros: delta.fromMicros }),
+        toMicros: delta.toMicros,
+      })),
+      serverValidated: preview.serverValidated,
+    };
+  }
+
   /** One calendar day, interpreted by the provider in the account timezone. */
   async reportDay(request: {
     accountId: string;
@@ -232,8 +353,14 @@ export class AdportClient {
     return { provider: item.provider, message: this.redact(item.message) };
   }
 
-  private async callTool(tool: string, input: object): Promise<unknown> {
-    assertReadOnlyAdportTool(tool);
+  private async callTool(
+    tool: string,
+    input: object,
+    mode: "read" | "preview" = "read",
+  ): Promise<unknown> {
+    if (mode === "read") assertReadOnlyAdportTool(tool);
+    else if (tool !== CAMPAIGN_PREVIEW_TOOLS[this.options.provider])
+      throw new AdportError("Unexpected adport preview tool", "write_blocked");
     const home = await mkdtemp(join(tmpdir(), "lantern-adport-"));
     try {
       await writeFile(
@@ -254,6 +381,7 @@ export class AdportClient {
         home,
         ["tools", "run", tool, "--input", JSON.stringify(input)],
         tool,
+        mode,
       );
       try {
         return JSON.parse(stdout) as unknown;
@@ -269,7 +397,12 @@ export class AdportClient {
     }
   }
 
-  private run(home: string, args: string[], tool: string): Promise<string> {
+  private run(
+    home: string,
+    args: string[],
+    tool: string,
+    mode: "read" | "preview" = "read",
+  ): Promise<string> {
     const logger = this.options.logger;
     const timeoutMs = this.options.timeoutMs ?? 60_000;
     const maxOutputBytes = this.options.maxOutputBytes ?? 4_000_000;
@@ -278,9 +411,10 @@ export class AdportClient {
       {
         eventType: "adapter.adport.started",
         tool,
+        mode,
         provider: this.options.provider,
       },
-      "adport read started",
+      `adport ${mode} started`,
     );
     return new Promise((resolve, reject) => {
       // Minimal environment: no inherited provider env vars (the google
@@ -309,10 +443,11 @@ export class AdportClient {
             {
               eventType: "adapter.adport.completed",
               tool,
+              mode,
               provider: this.options.provider,
               durationMs: Date.now() - startedAt,
             },
-            "adport read completed",
+            `adport ${mode} completed`,
           );
           resolve(output);
           return;
@@ -322,12 +457,13 @@ export class AdportClient {
           {
             eventType: "adapter.adport.failed",
             tool,
+            mode,
             provider: this.options.provider,
             kind: error.kind,
             message: error.message,
             durationMs: Date.now() - startedAt,
           },
-          "adport read failed",
+          `adport ${mode} failed`,
         );
         reject(error);
       };

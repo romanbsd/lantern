@@ -1,7 +1,7 @@
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AdportClient,
   AdportError,
@@ -112,6 +112,75 @@ async function failure(promise: Promise<unknown>): Promise<AdportError> {
 }
 
 describe("adport read-only adapter", () => {
+  it("runs only the first guarded-write step and drops the apply token with its disposable home", async () => {
+    const fake =
+      await fakeAdport(`write({ status: "pending_validation", applied: false,
+      pending_operation_id: "secret-apply-token", expires_at: "2026-10-03T12:00:00Z",
+      next_step: "apply this", preview: { summary: "Paused shell", changes: ["+ paused campaign"],
+        coercions: [], budgetDeltas: [{ target: "daily", toMicros: 1000000 }], serverValidated: true } });`);
+    const input = {
+      account_id: "1234567890",
+      name: "Launch",
+      daily_budget_micros: 1000000,
+      channel_type: "SEARCH",
+      status: "PAUSED",
+    };
+    const logger = { info: vi.fn(), error: vi.fn() };
+    const result = await client(fake.executable, {
+      logger: logger as never,
+    }).previewPausedCampaignShell(input);
+    expect(result).toEqual({
+      summary: "Paused shell",
+      changes: ["+ paused campaign"],
+      coercions: [],
+      budgetDeltas: [{ target: "daily", toMicros: 1000000 }],
+      serverValidated: true,
+    });
+    expect(JSON.stringify(result)).not.toContain("secret-apply-token");
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tool: "google_create_campaign",
+        mode: "preview",
+      }),
+      "adport preview completed",
+    );
+    const calls = await fake.calls();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.argv).toEqual([
+      "tools",
+      "run",
+      "google_create_campaign",
+      "--input",
+      JSON.stringify(input),
+    ]);
+    await expect(
+      readFile(join(String(calls[1]?.home), "credentials.json")),
+    ).rejects.toThrow();
+    const rejected = await failure(
+      client(fake.executable).previewPausedCampaignShell({
+        ...input,
+        pending_operation_id: "attacker",
+      }),
+    );
+    expect(rejected.kind).toBe("invalid_request");
+    expect(await fake.calls()).toHaveLength(2);
+  });
+
+  it("rejects an applied response and never treats it as a preview", async () => {
+    const fake = await fakeAdport(
+      `write({ status: "applied", applied: true, preview: { summary: "bad", changes: [], coercions: [], budgetDeltas: [], serverValidated: false } });`,
+    );
+    const error = await failure(
+      client(fake.executable).previewPausedCampaignShell({
+        account_id: "123",
+        name: "Launch",
+        daily_budget_micros: 1000000,
+        channel_type: "SEARCH",
+        status: "PAUSED",
+      }),
+    );
+    expect(error.kind).toBe("malformed_response");
+  });
   it("reads one day with exact micros, scoped credentials and a minimal environment", async () => {
     const fake = await fakeAdport(reportBody([row("111", 12.345678)]));
     const report = await client(fake.executable).reportDay({

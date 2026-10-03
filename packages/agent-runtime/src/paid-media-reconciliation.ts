@@ -15,6 +15,7 @@ import {
   PaidMediaCollectionInputSchema,
   PROVIDER_ATTRIBUTION_CAVEAT,
   type PaidMediaCollectionInput,
+  type PaidMediaUpstreamProvider,
 } from "@lantern/contracts";
 import {
   parseCompanyDefinition,
@@ -52,6 +53,51 @@ export const ADPORT_ALLOWED_EXECUTABLES = [
   "/usr/local/bin/adport",
   "/usr/bin/adport",
 ] as const;
+
+/** Shared server/worker credential and pinned-CLI boundary for paid media. */
+export function createPaidMediaAdportClient(input: {
+  connection: Pick<IntegrationConnection, "secretRef">;
+  provider: PaidMediaUpstreamProvider;
+  environment: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  logger: LanternLogger;
+}): AdportClient {
+  if (!input.connection.secretRef)
+    throw new AdportError(
+      "Paid-media connection has no credential secret reference",
+      "configuration",
+    );
+  let credentialsJson: string;
+  try {
+    credentialsJson = resolveSecret(input.environment, {
+      name: input.connection.secretRef,
+    }).reveal();
+  } catch (error) {
+    if (error instanceof SecretResolutionError)
+      throw new AdportError(
+        "Paid-media credential secret cannot be resolved",
+        "configuration",
+        { cause: error },
+      );
+    throw error;
+  }
+  const timeoutMs =
+    input.timeoutMs ??
+    Number(input.environment.LANTERN_ADPORT_TIMEOUT_MS ?? 30_000);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 120_000)
+    throw new AdportError(
+      "Paid-media adport timeout is invalid",
+      "configuration",
+    );
+  return new AdportClient({
+    executable: input.environment.LANTERN_ADPORT_EXECUTABLE ?? "",
+    allowedExecutables: ADPORT_ALLOWED_EXECUTABLES,
+    provider: input.provider,
+    credentialsJson,
+    timeoutMs,
+    logger: input.logger,
+  });
+}
 const MAX_BACKFILL_DAYS = 14;
 const normalizationRevision = `${adportAdapterRevision}:paid-media-normalizer.1`;
 
@@ -314,35 +360,14 @@ export function registerPaidMediaReconciliationCapability(
       connections: new PostgresIntegrationConnectionStore(database.sql),
       store: new PostgresPaidMediaReconciliationStore(database.sql),
       logger,
-      clientFor: (connection, binding) => {
-        if (!connection.secretRef)
-          throw new AdportError(
-            "Paid-media connection has no credential secret reference",
-            "configuration",
-          );
-        let credentialsJson: string;
-        try {
-          credentialsJson = resolveSecret(environment, {
-            name: connection.secretRef,
-          }).reveal();
-        } catch (error) {
-          if (error instanceof SecretResolutionError)
-            throw new AdportError(
-              "Paid-media credential secret cannot be resolved",
-              "configuration",
-              { cause: error },
-            );
-          throw error;
-        }
-        return new AdportClient({
-          executable: environment.LANTERN_ADPORT_EXECUTABLE ?? "",
-          allowedExecutables: ADPORT_ALLOWED_EXECUTABLES,
+      clientFor: (connection, binding) =>
+        createPaidMediaAdportClient({
+          connection,
           provider: binding.upstreamProvider,
-          credentialsJson,
+          environment,
           timeoutMs,
           logger: logger.child({ component: "adport" }),
-        });
-      },
+        }),
     }),
   );
 }

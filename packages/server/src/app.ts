@@ -9,6 +9,7 @@ import {
   CapabilityReliabilityService,
   type BilledToolPolicy,
   UnifapiSerpEvidenceProjector,
+  createPaidMediaAdportClient,
 } from "@lantern/agent-runtime";
 import {
   unifapiProvider,
@@ -823,6 +824,14 @@ export function createApp(options: {
     drafts: new PostgresPaidMediaDraftStore(options.database.sql),
     bindings: paidMediaReconciliationStore,
     budgets: new PostgresBudgetStore(options.database.sql),
+    connections: integrationConnectionStore,
+    previewClientFor: (connection, provider) =>
+      createPaidMediaAdportClient({
+        connection,
+        provider,
+        environment: process.env,
+        logger: logger.child({ component: "adport-preview" }),
+      }),
     audit: recordAudit,
     logger: logger.child({ component: "paid-media-drafts" }),
   });

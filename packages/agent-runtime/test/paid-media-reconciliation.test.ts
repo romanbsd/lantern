@@ -20,6 +20,7 @@ import type {
   PaidMediaReportRevision,
 } from "@lantern/db";
 import {
+  createPaidMediaAdportClient,
   createPaidMediaReconciliationHandler,
   zonedDayStart,
   type PaidMediaReconciliationStore,
@@ -80,6 +81,60 @@ const connection: IntegrationConnection = {
   lastCheckedAt: "2026-09-02T00:00:00Z",
   updatedAt: "2026-09-02T00:00:00Z",
 };
+
+describe("paid-media adport client factory", () => {
+  const environment = {
+    LANTERN_ADPORT_EXECUTABLE: "/usr/bin/adport",
+    SPORE_ADPORT_CREDENTIALS_JSON: JSON.stringify({
+      version: 1,
+      credentials: { google: { refresh_token: "test-only-secret" } },
+    }),
+  };
+  const logger = {
+    info: () => undefined,
+    warn: () => undefined,
+    error: () => undefined,
+  } as never;
+  it("uses the same pinned executable and scoped secret boundary for server and worker", () => {
+    expect(
+      createPaidMediaAdportClient({
+        connection,
+        provider: "google",
+        environment,
+        logger,
+      }),
+    ).toBeDefined();
+    expect(() =>
+      createPaidMediaAdportClient({
+        connection,
+        provider: "google",
+        environment: {
+          ...environment,
+          LANTERN_ADPORT_EXECUTABLE: "/tmp/unreviewed-adport",
+        },
+        logger,
+      }),
+    ).toThrow(expect.objectContaining({ kind: "configuration" }));
+  });
+  it("fails closed on missing credentials or invalid timeout", () => {
+    expect(() =>
+      createPaidMediaAdportClient({
+        connection,
+        provider: "google",
+        environment: { LANTERN_ADPORT_EXECUTABLE: "/usr/bin/adport" },
+        logger,
+      }),
+    ).toThrow(expect.objectContaining({ kind: "configuration" }));
+    expect(() =>
+      createPaidMediaAdportClient({
+        connection,
+        provider: "google",
+        environment: { ...environment, LANTERN_ADPORT_TIMEOUT_MS: "0" },
+        logger,
+      }),
+    ).toThrow(expect.objectContaining({ kind: "configuration" }));
+  });
+});
 
 function runWith(
   input: Record<string, unknown> = {},

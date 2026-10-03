@@ -1709,17 +1709,19 @@ conversation evidence.
 Goal: introduce spend only after non-paid measurement and reconciliation work.
 
 Status: **M12-S01 read-only reconciliation, M12-S02a local draft simulation,
-and M12-S02b0 provider handoff assessment are implemented and locally/PostgreSQL
-tested.** Payload operators can bind
+M12-S02b0 provider handoff assessment, and M12-S02b1 guarded provider shell
+preview are implemented and locally/PostgreSQL tested.** Payload operators can bind
 accounts, queue collection, inspect reports/findings, and preview, create,
 revise, or withdraw local drafts through Lantern's command service. A guided
 composer now uses application-scoped campaign, approved-creative, metric,
 conversion, and destination options; the resulting spec remains editable.
 The preview now exposes exactly which fields pinned adport create tools can
-represent, while blocking all incomplete remote drafts. Provider-backed
-preview, draft creation, credentialed reconciliation canaries, spend
-reservation, and activation remain open; no paid campaign can deliver from
-Lantern yet.
+represent, while blocking all incomplete remote drafts. The optional
+application API can invoke adport's validation-only first step for a current
+saved paused shell without returning its apply token. This is not a complete
+remote draft; provider-backed canaries, approval-gated full draft creation,
+spend reservation, and activation remain open. No paid campaign can deliver
+from Lantern yet.
 
 ### M12-S01 — Read-only ad reconciliation
 
