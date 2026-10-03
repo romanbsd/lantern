@@ -214,6 +214,17 @@ provider's validate-only request. Other providers may return a client-side
 preview (`serverValidated: false`); do not treat that as remote acceptance.
 The disposable adport home and pending operation are removed after the call.
 
+Each successful preview response includes `evidenceId`. Lantern records the
+sanitized validation result as immutable, application-scoped evidence before
+returning success. To inspect the latest 20 observations for that draft, use
+`GET /api/applications/{applicationId}/paid-media/drafts/{draftId}/provider-previews`.
+Each record preserves the exact `revisionId`, local simulation and campaign
+shell digests, provider validation status, timestamp, and preview digest. An
+older observation remains historical evidence, not approval for a newer draft
+revision. The endpoint returns 404 for a draft outside the application. If
+evidence persistence fails, the preview request fails instead of reporting an
+unrecorded success; a retry may contact the provider again for validation.
+
 This is not an approval or a complete remote draft: there is no API or UI path
 to apply the shell, no spend reservation, and no delivery. Preview failures
 return `409` for a revised or withdrawn draft, `422` for local or connection

@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import type { Evidence } from "@lantern/company-model";
 import { parseCompanyDefinition } from "@lantern/company-model";
-import { isReleaseObjectEvidenceSource } from "@lantern/core";
+import {
+  isReleaseObjectEvidenceSource,
+  PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE,
+} from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
 import { canonicalJson, canonicalSha256 } from "./canonical-json.js";
 import { insertCompanyEvent } from "./company-event-store.js";
@@ -83,6 +86,28 @@ export class PostgresEvidenceStore {
     return this.sql.begin(async (rawTransaction) => {
       return recordEvidenceInTransaction(rawTransaction, raw);
     });
+  }
+
+  /** Newest validation-only observations for one application-owned draft. */
+  async listPaidMediaProviderPreviews(
+    applicationId: string,
+    draftId: string,
+    limit = 20,
+  ): Promise<readonly Evidence[]> {
+    const rows = await this.sql<EvidenceRow[]>`
+      SELECT id, company_id, application_id, source, observed_at, content,
+             content_sha256, confidence, sensitivity, artifact_id, expires_at,
+             provenance, trace_id, causation_id, correlation_id,
+             created_by_kind, created_by_id, created_at
+      FROM evidence_records
+      WHERE application_id = ${applicationId}
+        AND source = ${PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE}
+        AND content ->> 'draftId' = ${draftId}
+        AND (expires_at IS NULL OR expires_at > clock_timestamp())
+      ORDER BY created_at DESC, id DESC
+      LIMIT ${Math.min(Math.max(limit, 1), 100)}
+    `;
+    return rows.map(mapEvidence);
   }
 
   async list(applicationId: string, limit = 100): Promise<readonly Evidence[]> {

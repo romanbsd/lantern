@@ -821,6 +821,7 @@ export function createApp(options: {
     recordAudit,
   );
   const paidMediaDrafts = new PaidMediaDraftService({
+    evidence,
     drafts: new PostgresPaidMediaDraftStore(options.database.sql),
     bindings: paidMediaReconciliationStore,
     budgets: new PostgresBudgetStore(options.database.sql),

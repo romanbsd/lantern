@@ -22,6 +22,10 @@ export const RELEASE_OBJECT_EVIDENCE_SOURCES: readonly string[] = [
   RELEASE_TRAIN_GUARDRAIL_SAMPLE_SOURCE,
 ];
 
+/** Validation-only adport response for one exact saved paid-media draft revision. */
+export const PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE =
+  "paid_media:provider_shell_preview";
+
 /**
  * Sources whose records are written by a deterministic evaluator or a pinned
  * provider adapter. Consumers treat these sources as authorization-bearing, so
@@ -37,6 +41,7 @@ export const RELEASE_OBJECT_EVIDENCE_SOURCES: readonly string[] = [
  * generic write rather than what makes them unreadable.
  */
 export const RESERVED_EVIDENCE_SOURCES: readonly string[] = [
+  PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE,
   DELIVERY_GATE_EVIDENCE_SOURCE,
   LIFECYCLE_MEASUREMENT_EVIDENCE_SOURCE,
   LIFECYCLE_MEASUREMENT_PROVIDER_EXPORT_SOURCE,

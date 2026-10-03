@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import express, { type ErrorRequestHandler } from "express";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Evidence } from "@lantern/company-model";
 import type { PaidMediaDraftSpecInput } from "@lantern/contracts";
 import {
   PaidMediaDraftConflictError,
@@ -412,6 +413,21 @@ function fixture(
     budgetDeltas: [{ target: "daily", toMicros: 10_000_000 }],
     serverValidated: true,
   }));
+  const previewEvidence = new Map<string, Evidence[]>();
+  const evidence = {
+    record: vi.fn(async (item: Evidence) => {
+      const items = previewEvidence.get(item.applicationId) ?? [];
+      items.push(item);
+      previewEvidence.set(item.applicationId, items);
+      return item;
+    }),
+    listPaidMediaProviderPreviews: vi.fn(
+      async (applicationId: string, draftId: string) =>
+        (previewEvidence.get(applicationId) ?? [])
+          .filter((item) => item.content.draftId === draftId)
+          .reverse(),
+    ),
+  };
   const connections = {
     get: vi.fn(async (app: string, id: string) =>
       app === applicationA && id === binding.connectionId
@@ -434,6 +450,7 @@ function fixture(
     ),
   };
   const service = new PaidMediaDraftService({
+    evidence,
     drafts: memory.drafts,
     bindings,
     budgets,
@@ -474,6 +491,7 @@ function fixture(
     bindings,
     connections,
     providerPreview,
+    evidence,
     ...memory,
   };
 }
@@ -1037,7 +1055,7 @@ describe("paid-media draft service", () => {
 
 describe("paid-media draft routes", () => {
   it("previews a saved eligible paused shell without exposing an apply token", async () => {
-    const { app, providerPreview, audit } = fixture();
+    const { app, providerPreview, audit, evidence } = fixture();
     const created = await request(app)
       .post(base(applicationA))
       .send({
@@ -1065,6 +1083,30 @@ describe("paid-media draft routes", () => {
     });
     expect(result.body.unmappedFields).toContain("creatives");
     expect(result.body.previewSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(result.body.evidenceId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(evidence.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: result.body.evidenceId,
+        applicationId: applicationA,
+        source: "paid_media:provider_shell_preview",
+        content: expect.objectContaining({
+          draftId,
+          revisionId,
+          previewSha256: result.body.previewSha256,
+          applied: false,
+        }),
+      }),
+    );
+    const history = await request(app).get(
+      `${base(applicationA)}/${draftId}/provider-previews`,
+    );
+    expect(history.status).toBe(200);
+    expect(history.body.evidence).toHaveLength(1);
+    expect(history.body.evidence[0].id).toBe(result.body.evidenceId);
+    const crossApp = await request(app).get(
+      `${base(applicationB)}/${draftId}/provider-previews`,
+    );
+    expect(crossApp.status).toBe(404);
     expect(providerPreview).toHaveBeenCalledWith(
       expect.objectContaining({ account_id: "1234567890", status: "PAUSED" }),
     );
@@ -1074,6 +1116,35 @@ describe("paid-media draft routes", () => {
       }),
     );
     expect(JSON.stringify(result.body)).not.toContain("pending_operation_id");
+  });
+
+  it("does not report success or write the preview audit when evidence persistence fails", async () => {
+    const { service, evidence, audit } = fixture();
+    const created = await service.create(
+      applicationA,
+      {
+        requestId: randomUUID(),
+        spec: spec({
+          objective: "web_conversion",
+          audience: { ...spec().audience, platforms: ["web"] },
+        }),
+      },
+      "operator-1",
+    );
+    evidence.record.mockRejectedValueOnce(new Error("evidence unavailable"));
+    await expect(
+      service.providerPreview(
+        applicationA,
+        created.revision.draftId,
+        created.revision.revisionId,
+        "operator-1",
+      ),
+    ).rejects.toThrow("evidence unavailable");
+    expect(audit).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "paid_media.provider_shell_previewed",
+      }),
+    );
   });
 
   it("refuses stale, withdrawn, under-scoped, and cross-application provider previews before dispatch", async () => {
