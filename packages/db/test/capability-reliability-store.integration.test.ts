@@ -502,6 +502,14 @@ if (!databaseUrl) {
     });
 
     it("lists active reliability tuples with latest scorecard and scoped kill in one snapshot", async () => {
+      const [decisionIndex] = await sql<{ indexdef: string }[]>`
+        SELECT indexdef FROM pg_indexes
+         WHERE schemaname = ${schema}
+           AND indexname = 'capability_reliability_decisions_scorecard_latest_idx'
+      `;
+      expect(decisionIndex?.indexdef).toContain(
+        "application_id, scorecard_id, decided_at DESC, id DESC",
+      );
       const overviewCapability = "growth.reliability_overview";
       const configBody = body({
         capability: overviewCapability,
@@ -516,6 +524,7 @@ if (!databaseUrl) {
         unmeasured.find((item) => item.config.id === own.config.id),
       ).toMatchObject({
         latestScorecard: null,
+        latestDecision: null,
         capabilityKill: null,
       });
       const scored = await store.recompute({
@@ -541,6 +550,17 @@ if (!databaseUrl) {
         reason: "Safety pause",
         now,
       });
+      const recorded = await store.recordDecision({
+        applicationId,
+        requestId: randomUUID(),
+        requestSha256: canonicalSha256({ scorecardId: scored.scorecard.id }),
+        scorecardId: scored.scorecard.id,
+        decision: "decline",
+        applyKill: false,
+        reason: "Need more evidence",
+        actor: human,
+        now,
+      });
       const ownItem = (await store.listActiveOverview(applicationId, 201)).find(
         (item) => item.config.id === own.config.id,
       );
@@ -549,6 +569,12 @@ if (!databaseUrl) {
         latestScorecard: {
           id: scored.scorecard.id,
           evaluation: { recommendation: "hold" },
+        },
+        latestDecision: {
+          id: recorded.decision.id,
+          decision: "decline",
+          applyKill: false,
+          reason: "Need more evidence",
         },
         capabilityKill: { killed: true, reason: "Safety pause" },
       });
@@ -560,6 +586,7 @@ if (!databaseUrl) {
         otherItems.find((item) => item.config.id === other.config.id),
       ).toMatchObject({
         latestScorecard: null,
+        latestDecision: null,
         capabilityKill: null,
       });
       expect(otherItems.some((item) => item.config.id === own.config.id)).toBe(
