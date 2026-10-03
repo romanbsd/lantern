@@ -1111,6 +1111,11 @@ describe("paid-media draft routes", () => {
       applied: false,
       completeDraftRepresentable: false,
       providerPreview: { serverValidated: true },
+      draftStateAtResponse: {
+        currentRevisionId: revisionId,
+        withdrawn: false,
+        revisionStillCurrent: true,
+      },
     });
     expect(result.body.unmappedFields).toContain("creatives");
     expect(result.body.previewSha256).toMatch(/^[a-f0-9]{64}$/);
@@ -1181,6 +1186,97 @@ describe("paid-media draft routes", () => {
       }),
     );
   });
+
+  it.each(["revise", "withdraw"])(
+    "retains a provider observation but marks it historical when the draft is %s during dispatch",
+    async (change) => {
+      const { service, providerPreview, evidence } = fixture();
+      const created = await service.create(
+        applicationA,
+        {
+          requestId: randomUUID(),
+          spec: spec({
+            objective: "web_conversion",
+            audience: { ...spec().audience, platforms: ["web"] },
+          }),
+        },
+        "operator-1",
+      );
+      const original = created.revision;
+      let signalStarted!: () => void;
+      let release!: () => void;
+      const started = new Promise<void>((resolve) => {
+        signalStarted = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      providerPreview.mockImplementationOnce(async () => {
+        signalStarted();
+        await gate;
+        return {
+          summary: "Paused shell",
+          changes: ["+ campaign PAUSED"],
+          coercions: [],
+          budgetDeltas: [],
+          serverValidated: true,
+        };
+      });
+      const pending = service.providerPreview(
+        applicationA,
+        original.draftId,
+        original.revisionId,
+        "operator-1",
+      );
+      await started;
+      let currentRevisionId = original.revisionId;
+      if (change === "revise") {
+        const revised = await service.append(
+          applicationA,
+          original.draftId,
+          {
+            requestId: randomUUID(),
+            expectedCurrentRevision: 1,
+            spec: spec({
+              objective: "web_conversion",
+              audience: { ...spec().audience, platforms: ["web"] },
+              dailyBudgetMicros: "9000000",
+            }),
+          },
+          "operator-1",
+        );
+        currentRevisionId = revised.revision.revisionId;
+      } else {
+        await service.withdraw(
+          applicationA,
+          original.draftId,
+          {
+            requestId: randomUUID(),
+            expectedCurrentRevision: 1,
+            reason: "No longer needed",
+          },
+          "operator-1",
+        );
+      }
+      release();
+      const result = await pending;
+      expect(result.draftStateAtResponse).toEqual({
+        currentRevisionId,
+        withdrawn: change === "withdraw",
+        revisionStillCurrent: false,
+      });
+      expect(evidence.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: result.evidenceId,
+          content: expect.objectContaining({
+            draftId: original.draftId,
+            revisionId: original.revisionId,
+          }),
+        }),
+      );
+      expect(result.applied).toBe(false);
+    },
+  );
 
   it("refuses stale, withdrawn, under-scoped, and cross-application provider previews before dispatch", async () => {
     const { app, providerPreview } = fixture({

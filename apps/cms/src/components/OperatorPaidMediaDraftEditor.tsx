@@ -58,6 +58,15 @@ type ProviderShellPreview = {
   unmappedFields: string[];
 };
 
+type ProviderShellPreviewResponse = ProviderShellPreview & {
+  evidenceId: string;
+  draftStateAtResponse: {
+    currentRevisionId: string | null;
+    withdrawn: boolean;
+    revisionStillCurrent: boolean;
+  };
+};
+
 type ProviderPreviewEvidence = {
   id: string;
   applicationId: string;
@@ -97,7 +106,7 @@ export function OperatorPaidMediaDraftEditor({
     value: Preview;
   } | null>(null);
   const [providerShellPreview, setProviderShellPreview] =
-    useState<ProviderShellPreview | null>(null);
+    useState<ProviderShellPreviewResponse | null>(null);
   const [providerPreviewHistory, setProviderPreviewHistory] = useState<{
     draftId: string;
     pageRevisionId: string;
@@ -115,6 +124,7 @@ export function OperatorPaidMediaDraftEditor({
     target &&
     providerShellPreview?.draftId === target.draftId &&
     providerShellPreview.revisionId === target.revisionId &&
+    providerShellPreview.draftStateAtResponse.revisionStillCurrent &&
     (providerPreviewHistory?.result.currentRevisionId ?? target.revisionId) ===
       target.revisionId
       ? providerShellPreview
@@ -318,7 +328,9 @@ export function OperatorPaidMediaDraftEditor({
     setProviderShellPreview(result);
     setProviderPreviewHistory(null);
     setMessage(
-      "Paused-shell preview recorded. Check whether validation reached the provider below; no campaign was created. Reload history to inspect the evidence.",
+      result.draftStateAtResponse.revisionStillCurrent
+        ? "Paused-shell preview recorded. Check whether validation reached the provider below; no campaign was created. Reload history to inspect the evidence."
+        : "Paused-shell preview recorded, but the draft changed or was withdrawn during validation. This result is historical only. Refresh before another preview; no campaign was created.",
     );
   }
 
@@ -694,12 +706,23 @@ function ProviderPreviewHistoryList({
 function isProviderShellPreview(
   value: unknown,
   target: PaidMediaDraftSummary,
-): value is ProviderShellPreview {
+): value is ProviderShellPreviewResponse {
   if (!isPreviewForDraft(value, target.draftId)) return false;
+  const state = (value as Partial<ProviderShellPreviewResponse>)
+    .draftStateAtResponse;
   return (
     value.revisionId === target.revisionId &&
     typeof value.evidenceId === "string" &&
-    isUuid(value.evidenceId)
+    isUuid(value.evidenceId) &&
+    typeof state === "object" &&
+    state !== null &&
+    (state.currentRevisionId === null ||
+      (typeof state.currentRevisionId === "string" &&
+        isUuid(state.currentRevisionId))) &&
+    typeof state.withdrawn === "boolean" &&
+    typeof state.revisionStillCurrent === "boolean" &&
+    state.revisionStillCurrent ===
+      (!state.withdrawn && state.currentRevisionId === target.revisionId)
   );
 }
 

@@ -194,6 +194,11 @@ describe("paid-media local draft editor", () => {
     submitLanternCommand.mockResolvedValueOnce(
       response({
         evidenceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        draftStateAtResponse: {
+          currentRevisionId: draft.revisionId,
+          withdrawn: false,
+          revisionStillCurrent: true,
+        },
         draftId,
         revisionId: draft.revisionId,
         previewSha256: "a".repeat(64),
@@ -231,6 +236,42 @@ describe("paid-media local draft editor", () => {
       },
     ]);
     expect(container.textContent).not.toContain("Paused shell");
+  });
+
+  it("shows a saved provider result as historical when revision changed in flight", async () => {
+    await render([draft]);
+    await setValue(
+      [...container.querySelectorAll("select")].find((item) =>
+        item.closest("label")?.textContent?.includes("Operation"),
+      )!,
+      draftId,
+    );
+    submitLanternCommand.mockResolvedValueOnce(
+      response({
+        evidenceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        draftId,
+        revisionId: draft.revisionId,
+        previewSha256: "a".repeat(64),
+        applied: false,
+        completeDraftRepresentable: false,
+        providerPreview: {
+          summary: "Old paused shell",
+          changes: [],
+          coercions: [],
+          serverValidated: true,
+        },
+        unmappedFields: ["creatives"],
+        draftStateAtResponse: {
+          currentRevisionId: "99999999-9999-4999-8999-999999999999",
+          withdrawn: false,
+          revisionStillCurrent: false,
+        },
+      }),
+    );
+    await click("Preview saved shell with adport");
+    expect(container.textContent).toContain("historical only");
+    expect(container.textContent).not.toContain("Old paused shell");
+    expect(container.textContent).not.toContain("Provider-server validated");
   });
 
   it("loads saved preview evidence and labels older revisions as historical only", async () => {
