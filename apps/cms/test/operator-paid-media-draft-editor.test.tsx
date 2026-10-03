@@ -169,6 +169,80 @@ afterEach(async () => {
 });
 
 describe("paid-media local draft editor", () => {
+  it("previews only the selected saved revision and labels client-side validation honestly", async () => {
+    await render([draft]);
+    await setValue(
+      [...container.querySelectorAll("select")].find((item) =>
+        item.closest("label")?.textContent?.includes("Operation"),
+      )!,
+      draftId,
+    );
+    await setValue(
+      container.querySelector("textarea")!,
+      JSON.stringify({ ...spec, dailyBudgetMicros: "9999999" }),
+    );
+    submitLanternCommand.mockResolvedValueOnce(
+      response({
+        draftId,
+        revisionId: draft.revisionId,
+        previewSha256: "a".repeat(64),
+        applied: false,
+        completeDraftRepresentable: false,
+        providerPreview: {
+          summary: "Paused shell",
+          changes: ["+ campaign PAUSED"],
+          coercions: [],
+          serverValidated: false,
+        },
+        unmappedFields: ["creatives", "landingUrl"],
+      }),
+    );
+    await click("Preview saved shell with adport");
+    expect(submitLanternCommand).toHaveBeenCalledWith({
+      type: "paid_media.draft.provider_preview",
+      applicationId,
+      draftId,
+      input: { expectedRevisionId: draft.revisionId },
+    });
+    expect(container.textContent).toContain(
+      "Client-side preview only — not provider-validated",
+    );
+    expect(container.textContent).toContain(
+      "Full remote draft handoff remains blocked",
+    );
+    expect(container.textContent).toContain("Unsaved JSON above is ignored");
+    expect(container.textContent).not.toContain("pending_operation_id");
+    await render([
+      {
+        ...draft,
+        revisionId: "99999999-9999-4999-8999-999999999999",
+        revision: 2,
+      },
+    ]);
+    expect(container.textContent).not.toContain("Paused shell");
+  });
+
+  it("keeps provider refusal visible and does not render an incomplete preview", async () => {
+    await render([draft]);
+    await setValue(
+      [...container.querySelectorAll("select")].find((item) =>
+        item.closest("label")?.textContent?.includes("Operation"),
+      )!,
+      draftId,
+    );
+    submitLanternCommand.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: "PaidMediaProviderPreviewUnavailableError",
+          reason: "Bound adport connection is unavailable or under-scoped",
+        }),
+        { status: 422 },
+      ),
+    );
+    await click("Preview saved shell with adport");
+    expect(container.textContent).toContain("under-scoped");
+    expect(container.textContent).not.toContain("Provider-server validated");
+  });
   it("keeps actionable preview refusals instead of replacing them with a generic error", async () => {
     await render();
     await setValue(container.querySelector("textarea")!, JSON.stringify(spec));

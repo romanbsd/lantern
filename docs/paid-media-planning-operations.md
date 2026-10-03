@@ -181,8 +181,8 @@ were the complete draft.
 | Apple     | `apple_create_campaign`     | account, name, app ID, countries, daily budget, currency | App-install/iOS drafts only; configured numeric App Store ID and whole-currency-unit budget required.                              |
 | Microsoft | `microsoft_create_campaign` | None emitted yet                                         | The tool expects a Bing timezone name; Lantern has only an IANA reporting timezone, so no unverified timezone default is accepted. |
 
-The preview lists mapped and missing fields. A shell mapping is informational
-and always paused; Lantern never invokes these write tools in this slice.
+The local preview lists mapped and missing fields. A shell mapping is
+informational and always paused; local preview never invokes adport.
 Missing or unrepresentable shell fields yield no shell at all. The full local
 draft can still be saved when its independent readiness and spend simulation
 are eligible. Remote creation requires a later exact provider preview/diff,
@@ -193,7 +193,14 @@ own exact version pin.
 
 ### Validate a saved shell with the provider
 
-An authenticated operator can `POST
+In **Applications → your application → Paid media → Local drafts**, select a
+saved current draft and choose **Preview saved shell with adport**. This uses
+the saved revision even if the JSON editor contains unsaved changes. The
+dashboard labels provider-server validation separately from a client-side
+preview and keeps the missing full-draft fields visible. There is no apply
+button.
+
+For scripted use, an authenticated operator can `POST
 /api/applications/{applicationId}/paid-media/drafts/{draftId}/provider-preview`
 with `{ "expectedRevisionId": "<current revision UUID>" }`. Use the revision
 ID from `GET /{draftId}` or the current draft summary. The server rechecks the
@@ -208,10 +215,13 @@ preview (`serverValidated: false`); do not treat that as remote acceptance.
 The disposable adport home and pending operation are removed after the call.
 
 This is not an approval or a complete remote draft: there is no API or UI path
-to apply the shell, no spend reservation, and no delivery. The Payload editor
-still presents local mapping only; use the application API for this optional
-credentialed preview. Provider preview failures return `502` with a bounded
-error kind; inspect server logs using the application/draft identifiers.
+to apply the shell, no spend reservation, and no delivery. Preview failures
+return `409` for a revised or withdrawn draft, `422` for local or connection
+refusal, or `502` with a bounded adport
+error kind for upstream failure. No credential or provider error text is
+returned. The Payload relay allows up to 125 seconds for this command while
+ordinary commands retain their 10-second timeout; ensure the front proxy
+allows the same duration if configured to time out sooner.
 
 ## Failure boundaries and next work
 

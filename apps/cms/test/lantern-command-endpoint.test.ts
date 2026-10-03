@@ -37,6 +37,39 @@ function payloadRequest(
 }
 
 describe("Payload Lantern command endpoint", () => {
+  it("allows the bounded adport validation call to finish without extending ordinary commands", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () =>
+        Response.json({ result: { applied: false } }),
+      );
+    const handler = createLanternCommandHandler({
+      lanternUrl: "http://server:3210",
+      secret,
+      serviceId,
+      payloadOrigin,
+      fetchImpl,
+    });
+    await handler(
+      payloadRequest({
+        type: "paid_media.draft.provider_preview",
+        applicationId: "a1111111-1111-4111-8111-111111111111",
+        draftId: "b1111111-1111-4111-8111-111111111111",
+        input: { expectedRevisionId: "c1111111-1111-4111-8111-111111111111" },
+      }),
+    );
+    expect(timeout).toHaveBeenLastCalledWith(125_000);
+    await handler(
+      payloadRequest({
+        type: "application.budget_limit.update",
+        applicationId: "a1111111-1111-4111-8111-111111111111",
+        input: { monthlyLimitMicros: "2500000" },
+      }),
+    );
+    expect(timeout).toHaveBeenLastCalledWith(10_000);
+    timeout.mockRestore();
+  });
   it("requires a Payload-authenticated user", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const handler = createLanternCommandHandler({

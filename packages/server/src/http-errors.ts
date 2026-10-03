@@ -126,8 +126,12 @@ import {
   PaidMediaCollectionRejectedError,
   PaidMediaNotFoundError,
 } from "./paid-media-reconciliation-service.js";
-import { PaidMediaDraftRejectedError } from "./paid-media-draft-service.js";
 import {
+  PaidMediaDraftRejectedError,
+  PaidMediaProviderPreviewUnavailableError,
+} from "./paid-media-draft-service.js";
+import {
+  AdportError,
   ChatwootSupportActionError,
   SupportProviderError,
 } from "@lantern/adapters";
@@ -197,6 +201,22 @@ export function classifyHttpError(
         reasonCodes: error.simulation.reasonCodes,
         simulation: error.simulation,
       },
+    };
+  }
+  if (error instanceof PaidMediaProviderPreviewUnavailableError) {
+    return {
+      status: 422,
+      eventType: "http.request.policy_rejected",
+      logMessage: "Paid-media provider preview unavailable",
+      body: { error: error.name, reason: error.reason },
+    };
+  }
+  if (error instanceof AdportError) {
+    return {
+      status: error.kind === "invalid_request" ? 422 : 502,
+      eventType: "http.request.upstream_error",
+      logMessage: "Adport preview failed",
+      body: { error: "AdportPreviewFailed", kind: error.kind },
     };
   }
   if (

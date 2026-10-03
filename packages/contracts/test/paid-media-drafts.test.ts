@@ -6,6 +6,8 @@ import {
   PaidMediaDraftWithdrawRequestSchema,
   PaidMediaLandingUrlSchema,
   PaidMediaMicrosSchema,
+  PaidMediaProviderPreviewRequestSchema,
+  PayloadOperatorCommandSchema,
 } from "../src/index.js";
 
 const primary = "33333333-3333-4333-8333-333333333333";
@@ -55,6 +57,30 @@ const rejects = (overrides: Record<string, unknown>) =>
   );
 
 describe("paid-media draft contracts", () => {
+  it("binds provider validation previews to an exact saved revision", () => {
+    const command = {
+      type: "paid_media.draft.provider_preview",
+      applicationId: "11111111-1111-4111-8111-111111111111",
+      draftId: "22222222-2222-4222-8222-222222222222",
+      input: { expectedRevisionId: "33333333-3333-4333-8333-333333333333" },
+    };
+    expect(PayloadOperatorCommandSchema.parse(command)).toEqual(command);
+    expect(PaidMediaProviderPreviewRequestSchema.safeParse({}).success).toBe(
+      false,
+    );
+    expect(
+      PayloadOperatorCommandSchema.safeParse({
+        ...command,
+        pending_operation_id: "apply",
+      }).success,
+    ).toBe(false);
+    expect(
+      PayloadOperatorCommandSchema.safeParse({
+        ...command,
+        input: { ...command.input, pending_operation_id: "apply" },
+      }).success,
+    ).toBe(false);
+  });
   it("accepts a valid spec and defaults optional fields to null", () => {
     const parsed = PaidMediaDraftSpecSchema.parse(spec());
     expect(parsed).toMatchObject({

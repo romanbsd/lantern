@@ -293,12 +293,14 @@ export class AdportClient {
         "malformed_response",
       );
     return {
-      summary: inertText(preview.summary, 2000),
-      changes: preview.changes.map((item) => inertText(item, 2000)),
-      coercions: preview.coercions.map((item) => inertText(item, 2000)),
+      summary: this.redact(preview.summary),
+      changes: preview.changes.map((item) => this.redact(item)),
+      coercions: preview.coercions.map((item) => this.redact(item)),
       budgetDeltas: preview.budgetDeltas.map((delta) => ({
-        target: inertText(delta.target),
-        ...(delta.currency ? { currency: inertText(delta.currency) } : {}),
+        target: this.redact(delta.target, 256),
+        ...(delta.currency
+          ? { currency: this.redact(delta.currency, 256) }
+          : {}),
         ...(delta.fromMicros === undefined
           ? {}
           : { fromMicros: delta.fromMicros }),
@@ -513,11 +515,11 @@ export class AdportClient {
     });
   }
 
-  private redact(text: string): string {
+  private redact(text: string, maxLength = 2_000): string {
     let redacted = text;
     for (const secret of this.secrets)
       redacted = redacted.replaceAll(secret, "[REDACTED]");
-    return inertText(redacted, 2_000);
+    return inertText(redacted, maxLength);
   }
 }
 

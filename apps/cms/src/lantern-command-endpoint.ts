@@ -82,7 +82,11 @@ export function createLanternCommandHandler(options: {
           : {}),
       },
       body: JSON.stringify({ actor: { id: actorId }, command }),
-      signal: AbortSignal.timeout(10_000),
+      // adport validation can take up to 120s server-side. Keep the relay
+      // alive long enough to return its actual result or classified failure.
+      signal: AbortSignal.timeout(
+        command.type === "paid_media.draft.provider_preview" ? 125_000 : 10_000,
+      ),
     });
     const body = await parseUpstreamBody(upstream);
     if (!upstream.ok) {
