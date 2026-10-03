@@ -129,6 +129,16 @@ async function click(label: string) {
 function response(result: unknown) {
   return new Response(JSON.stringify({ result }), { status: 200 });
 }
+function historyResponse(
+  evidence: unknown[],
+  overrides: { currentRevisionId?: string; withdrawn?: boolean } = {},
+) {
+  return response({
+    currentRevisionId: overrides.currentRevisionId ?? draft.revisionId,
+    withdrawn: overrides.withdrawn ?? false,
+    evidence,
+  });
+}
 function eligible() {
   return {
     spec,
@@ -183,6 +193,7 @@ describe("paid-media local draft editor", () => {
     );
     submitLanternCommand.mockResolvedValueOnce(
       response({
+        evidenceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         draftId,
         revisionId: draft.revisionId,
         previewSha256: "a".repeat(64),
@@ -220,6 +231,211 @@ describe("paid-media local draft editor", () => {
       },
     ]);
     expect(container.textContent).not.toContain("Paused shell");
+  });
+
+  it("loads saved preview evidence and labels older revisions as historical only", async () => {
+    await render([draft]);
+    await setValue(
+      [...container.querySelectorAll("select")].find((item) =>
+        item.closest("label")?.textContent?.includes("Operation"),
+      )!,
+      draftId,
+    );
+    const priorRevisionId = "99999999-9999-4999-8999-999999999999";
+    const record = (
+      revisionId: string,
+      id: string,
+      serverValidated: boolean,
+    ) => ({
+      id,
+      applicationId,
+      source: "paid_media:provider_shell_preview",
+      createdAt: "2026-10-03T12:00:00.000Z",
+      content: {
+        draftId,
+        revisionId,
+        previewSha256: "b".repeat(64),
+        applied: false,
+        completeDraftRepresentable: false,
+        providerPreview: {
+          summary: serverValidated
+            ? "Current paused shell"
+            : "Old client-side shell",
+          changes: ["+ campaign PAUSED"],
+          coercions: [],
+          serverValidated,
+        },
+        unmappedFields: ["creatives"],
+      },
+    });
+    submitLanternCommand.mockResolvedValueOnce(
+      historyResponse([
+        record(draft.revisionId, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", true),
+        record(priorRevisionId, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", false),
+      ]),
+    );
+    await click("Load saved preview history");
+    expect(submitLanternCommand).toHaveBeenCalledWith({
+      type: "paid_media.draft.provider_preview_history",
+      applicationId,
+      draftId,
+    });
+    expect(container.textContent).toContain("Current saved revision");
+    expect(container.textContent).toContain(
+      "Earlier revision — historical only",
+    );
+    expect(container.textContent).toContain("client-side preview only");
+    expect(container.textContent).toContain(
+      "No approval, remote draft creation, or delivery.",
+    );
+    expect(container.textContent).toContain("not a current readiness verdict");
+    expect(container.textContent).not.toContain("pending_operation_id");
+    await render([
+      {
+        ...draft,
+        revisionId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        revision: 2,
+      },
+    ]);
+    expect(container.textContent).not.toContain("Current saved revision");
+    expect(container.textContent).not.toContain("Old client-side shell");
+    submitLanternCommand.mockResolvedValueOnce(
+      historyResponse(
+        [
+          record(
+            draft.revisionId,
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            true,
+          ),
+          record(
+            priorRevisionId,
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            false,
+          ),
+        ],
+        { currentRevisionId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc" },
+      ),
+    );
+    await click("Load saved preview history");
+    expect(
+      container.textContent?.match(/Earlier revision — historical only/g),
+    ).toHaveLength(2);
+  });
+
+  it("does not present empty or cross-application history as successful validation", async () => {
+    await render([draft]);
+    await setValue(
+      [...container.querySelectorAll("select")].find((item) =>
+        item.closest("label")?.textContent?.includes("Operation"),
+      )!,
+      draftId,
+    );
+    submitLanternCommand.mockResolvedValueOnce(historyResponse([]));
+    await click("Load saved preview history");
+    expect(container.textContent).toContain("Validation is unknown");
+    submitLanternCommand.mockResolvedValueOnce(
+      historyResponse([
+        {
+          id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          applicationId: "99999999-9999-4999-8999-999999999999",
+          source: "paid_media:provider_shell_preview",
+          createdAt: "2026-10-03T12:00:00.000Z",
+          content: {},
+        },
+      ]),
+    );
+    await click("Load saved preview history");
+    expect(container.textContent).toContain("history was incomplete");
+    expect(container.textContent).not.toContain("Current saved revision");
+  });
+
+  it("warns when the server reports a newer saved revision than the open page", async () => {
+    await render([draft]);
+    await setValue(
+      [...container.querySelectorAll("select")].find((item) =>
+        item.closest("label")?.textContent?.includes("Operation"),
+      )!,
+      draftId,
+    );
+    submitLanternCommand.mockResolvedValueOnce(
+      historyResponse([], {
+        currentRevisionId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      }),
+    );
+    await click("Load saved preview history");
+    expect(container.textContent).toContain("Draft authority changed");
+    expect(container.textContent).not.toContain("Current saved revision");
+  });
+
+  it("refuses an apparent provider success without a persisted evidence ID", async () => {
+    await render([draft]);
+    await setValue(
+      [...container.querySelectorAll("select")].find((item) =>
+        item.closest("label")?.textContent?.includes("Operation"),
+      )!,
+      draftId,
+    );
+    submitLanternCommand.mockResolvedValueOnce(
+      response({
+        draftId,
+        revisionId: draft.revisionId,
+        previewSha256: "a".repeat(64),
+        applied: false,
+        completeDraftRepresentable: false,
+        providerPreview: {
+          summary: "Unrecorded paused shell",
+          changes: [],
+          coercions: [],
+          serverValidated: true,
+        },
+        unmappedFields: ["creatives"],
+      }),
+    );
+    await click("Preview saved shell with adport");
+    expect(container.textContent).toContain("response was incomplete");
+    expect(container.textContent).not.toContain("Unrecorded paused shell");
+  });
+
+  it("rejects forged or malformed preview history fields", async () => {
+    await render([draft]);
+    await setValue(
+      [...container.querySelectorAll("select")].find((item) =>
+        item.closest("label")?.textContent?.includes("Operation"),
+      )!,
+      draftId,
+    );
+    const valid = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      applicationId,
+      source: "paid_media:provider_shell_preview",
+      createdAt: "2026-10-03T12:00:00.000Z",
+      content: {
+        draftId,
+        revisionId: draft.revisionId,
+        previewSha256: "b".repeat(64),
+        applied: false,
+        completeDraftRepresentable: false,
+        providerPreview: {
+          summary: "Should stay hidden",
+          changes: [],
+          coercions: [],
+          serverValidated: true,
+        },
+        unmappedFields: ["creatives"],
+      },
+    };
+    for (const invalid of [
+      { ...valid, id: "not-a-uuid" },
+      { ...valid, source: "operator:unverified" },
+      { ...valid, createdAt: "not-a-date" },
+      { ...valid, content: { ...valid.content, applied: true } },
+      { ...valid, content: { ...valid.content, draftId: requestId } },
+    ]) {
+      submitLanternCommand.mockResolvedValueOnce(historyResponse([invalid]));
+      await click("Load saved preview history");
+      expect(container.textContent).toContain("history was incomplete");
+      expect(container.textContent).not.toContain("Should stay hidden");
+    }
   });
 
   it("keeps provider refusal visible and does not render an incomplete preview", async () => {

@@ -545,6 +545,30 @@ describe("paid-media draft service", () => {
       completeDraftRepresentable: false,
     });
     expect(providerPreview).toHaveBeenCalledOnce();
+    const history = (await commands.execute(
+      {
+        type: "paid_media.draft.provider_preview_history",
+        applicationId: applicationA as never,
+        draftId: created.revision.draftId,
+      },
+      "payload-user:1",
+    )) as Awaited<ReturnType<typeof service.providerPreviewHistory>>;
+    expect(history).toMatchObject({
+      currentRevisionId: created.revision.revisionId,
+      withdrawn: false,
+    });
+    expect(history.evidence).toHaveLength(1);
+    expect(history.evidence[0]?.id).toBe(result.evidenceId);
+    await expect(
+      commands.execute(
+        {
+          type: "paid_media.draft.provider_preview_history",
+          applicationId: applicationB as never,
+          draftId: created.revision.draftId,
+        },
+        "payload-user:1",
+      ),
+    ).rejects.toBeInstanceOf(PaidMediaDraftNotFoundError);
     expect(audit).toHaveBeenCalledWith(
       expect.objectContaining({
         eventType: "paid_media.provider_shell_previewed",
@@ -1032,6 +1056,13 @@ describe("paid-media draft service", () => {
     expect(replay.replayed).toBe(true);
     const history = await service.history(applicationA, draftId);
     expect(history.revisions).toHaveLength(1);
+    expect(
+      await service.providerPreviewHistory(applicationA, draftId),
+    ).toMatchObject({
+      currentRevisionId: created.revision.revisionId,
+      withdrawn: true,
+      evidence: [],
+    });
     expect(history.revisions[0]?.state).toBe("withdrawn");
     expect(history.withdrawal?.reason).toBe("Paused");
     expect(audit).toHaveBeenCalledWith(
@@ -1101,6 +1132,10 @@ describe("paid-media draft routes", () => {
       `${base(applicationA)}/${draftId}/provider-previews`,
     );
     expect(history.status).toBe(200);
+    expect(history.body).toMatchObject({
+      currentRevisionId: revisionId,
+      withdrawn: false,
+    });
     expect(history.body.evidence).toHaveLength(1);
     expect(history.body.evidence[0].id).toBe(result.body.evidenceId);
     const crossApp = await request(app).get(

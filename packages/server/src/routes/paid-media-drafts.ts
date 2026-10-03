@@ -127,12 +127,9 @@ export function createPaidMediaDraftRouter(
       );
       const draftId = DraftIdSchema.parse(request.params.draftId);
       await respond(response, async () => {
-        response.json({
-          evidence: await service.providerPreviewHistory(
-            applicationId,
-            draftId,
-          ),
-        });
+        response.json(
+          await service.providerPreviewHistory(applicationId, draftId),
+        );
       });
     },
   );

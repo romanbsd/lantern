@@ -187,6 +187,10 @@ export const PaidMediaProviderPreviewRequestSchema = z
   .object({ expectedRevisionId: z.uuid() })
   .strict();
 
+/** Reserved evidence source for validation-only previews of saved drafts. */
+export const PAID_MEDIA_PROVIDER_PREVIEW_EVIDENCE_SOURCE =
+  "paid_media:provider_shell_preview" as const;
+
 export const PaidMediaDraftCreateRequestSchema = z
   .object({ requestId: z.uuid(), spec: PaidMediaDraftSpecSchema })
   .strict();
