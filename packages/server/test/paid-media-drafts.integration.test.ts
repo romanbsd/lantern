@@ -660,6 +660,13 @@ if (!databaseUrl) {
     const current = await service.current(applicationA, revision.draftId);
     expect(current.revision?.state).toBe("withdrawn");
     expect(current.withdrawal?.revisionId).toBe(revision.revisionId);
+    expect(await drafts.listSummaries(applicationA, 10)).toContainEqual(
+      expect.objectContaining({
+        draftId: revision.draftId,
+        revisionId: revision.revisionId,
+        state: "withdrawn",
+      }),
+    );
     await expect(
       service.append(
         applicationA,

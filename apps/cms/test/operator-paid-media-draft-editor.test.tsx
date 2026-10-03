@@ -646,6 +646,118 @@ describe("paid-media local draft editor", () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
+  it("inspects withdrawn draft evidence without enabling any draft or provider action", async () => {
+    await render([{ ...draft, state: "withdrawn" }]);
+    await setValue(
+      [...container.querySelectorAll("select")].find((item) =>
+        item.closest("label")?.textContent?.includes("Operation"),
+      )!,
+      draftId,
+    );
+    expect(container.textContent).toContain("Inspect withdrawn campaign");
+    expect(container.textContent).toContain(
+      "saved preview history remains available",
+    );
+    expect(container.querySelector("textarea")?.disabled).toBe(true);
+    expect(container.textContent).not.toContain(
+      "Preview saved shell with adport",
+    );
+    expect(container.textContent).not.toContain(
+      "Withdraw selected local draft",
+    );
+    expect(
+      [...container.querySelectorAll("button")].find((item) =>
+        item.textContent?.includes("Preview locally"),
+      )?.disabled,
+    ).toBe(true);
+    expect(
+      [...container.querySelectorAll("button")].find((item) =>
+        item.textContent?.includes("Save eligible draft"),
+      )?.disabled,
+    ).toBe(true);
+    submitLanternCommand.mockResolvedValueOnce(
+      historyResponse(
+        [
+          {
+            id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            applicationId,
+            source: "paid_media:provider_shell_preview",
+            createdAt: "2026-10-03T12:00:00.000Z",
+            content: {
+              draftId,
+              revisionId: draft.revisionId,
+              previewSha256: "b".repeat(64),
+              applied: false,
+              completeDraftRepresentable: false,
+              providerPreview: {
+                summary: "Retained paused shell",
+                changes: ["+ campaign PAUSED"],
+                coercions: [],
+                serverValidated: true,
+              },
+              unmappedFields: ["creatives"],
+            },
+          },
+        ],
+        { withdrawn: true },
+      ),
+    );
+    await click("Load saved preview history");
+    expect(submitLanternCommand).toHaveBeenCalledExactlyOnceWith({
+      type: "paid_media.draft.provider_preview_history",
+      applicationId,
+      draftId,
+    });
+    expect(container.textContent).toContain("Retained paused shell");
+    expect(container.textContent).toContain(
+      "Withdrawn draft — historical only",
+    );
+    expect(container.textContent).not.toContain("Current saved revision");
+    expect(container.textContent).not.toContain("Draft authority changed");
+    await render([draft]);
+    expect(container.textContent).not.toContain("Retained paused shell");
+  });
+
+  it("treats conflicting withdrawn page and server state as historical", async () => {
+    await render([{ ...draft, state: "withdrawn" }]);
+    await setValue(
+      [...container.querySelectorAll("select")].find((item) =>
+        item.closest("label")?.textContent?.includes("Operation"),
+      )!,
+      draftId,
+    );
+    submitLanternCommand.mockResolvedValueOnce(
+      historyResponse([
+        {
+          id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          applicationId,
+          source: "paid_media:provider_shell_preview",
+          createdAt: "2026-10-03T12:00:00.000Z",
+          content: {
+            draftId,
+            revisionId: draft.revisionId,
+            previewSha256: "b".repeat(64),
+            applied: false,
+            completeDraftRepresentable: false,
+            providerPreview: {
+              summary: "Conflicting state",
+              changes: [],
+              coercions: [],
+              serverValidated: true,
+            },
+            unmappedFields: [],
+          },
+        },
+      ]),
+    );
+    await click("Load saved preview history");
+    expect(container.textContent).toContain("Draft authority changed");
+    expect(container.textContent).toContain(
+      "Draft state changed — historical only",
+    );
+    expect(container.textContent).not.toContain("Current saved revision");
+  });
+
   it("does not convert a selected draft into a new create when it is withdrawn elsewhere", async () => {
     await render([draft]);
     await setValue(
@@ -656,9 +768,7 @@ describe("paid-media local draft editor", () => {
     );
     await setValue(container.querySelector("textarea")!, JSON.stringify(spec));
     await render([{ ...draft, state: "withdrawn" }]);
-    expect(container.textContent).toContain(
-      "selected draft is no longer current",
-    );
+    expect(container.textContent).toContain("This draft is withdrawn");
     expect(
       [...container.querySelectorAll("button")].find((item) =>
         item.textContent?.includes("Preview locally"),

@@ -1156,6 +1156,23 @@ describe("paid-media draft routes", () => {
       }),
     );
     expect(JSON.stringify(result.body)).not.toContain("pending_operation_id");
+    const withdrawn = await request(app)
+      .post(`${base(applicationA)}/${draftId}/withdraw`)
+      .send({
+        requestId: randomUUID(),
+        expectedCurrentRevision: 1,
+        reason: "End this plan",
+      });
+    expect(withdrawn.status).toBe(201);
+    const retained = await request(app).get(
+      `${base(applicationA)}/${draftId}/provider-previews`,
+    );
+    expect(retained.status).toBe(200);
+    expect(retained.body).toMatchObject({
+      currentRevisionId: revisionId,
+      withdrawn: true,
+      evidence: [{ id: result.body.evidenceId }],
+    });
   });
 
   it("does not report success or write the preview audit when evidence persistence fails", async () => {
