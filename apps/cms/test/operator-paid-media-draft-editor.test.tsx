@@ -138,6 +138,18 @@ function eligible() {
       reasonCodes: [],
       effectiveWorstCaseSpendMicros: "6000000",
     },
+    providerDraftReadiness: {
+      provider: "google",
+      adapterVersion: "adport@0.6.1+lantern.1",
+      completeDraftRepresentable: false,
+      campaignShell: null,
+      mappedFields: [],
+      unmappedFields: ["creatives", "landingUrl"],
+      blockers: [
+        "full_draft_mapping_incomplete",
+        "campaign_shell_objective_unsupported",
+      ],
+    },
   };
 }
 
@@ -192,6 +204,8 @@ describe("paid-media local draft editor", () => {
       }),
     );
     expect(container.textContent).toContain("Worst-case spend");
+    expect(container.textContent).toContain("Remote draft handoff: blocked");
+    expect(container.textContent).toContain("creatives, landingUrl");
     expect(
       [...container.querySelectorAll("button")].find((item) =>
         item.textContent?.includes("Save eligible"),

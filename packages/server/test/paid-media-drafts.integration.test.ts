@@ -404,6 +404,15 @@ if (!databaseUrl) {
     expect(preview.simulation.operands).toMatchObject({
       monthToDateSpendMicros: "3000000",
     });
+    expect(preview.providerDraftReadiness).toMatchObject({
+      provider: "google",
+      completeDraftRepresentable: false,
+      campaignShell: null,
+      blockers: expect.arrayContaining([
+        "full_draft_mapping_incomplete",
+        "campaign_shell_objective_unsupported",
+      ]),
+    });
     expect(preview.budgetQuote?.limits).toEqual([
       expect.objectContaining({ scope: "application", enabled: true }),
     ]);

@@ -106,7 +106,7 @@ function hydration(
         },
       },
     },
-    campaign: { status: "draft" },
+    campaign: { name: "Launch", status: "draft" },
     experimentInCampaign: false,
     creatives: [
       {
@@ -744,7 +744,9 @@ describe("paid-media draft service", () => {
     ]);
     expect(
       await reasonsFor({
-        hydration: hydration({ campaign: { status: "cancelled" } }),
+        hydration: hydration({
+          campaign: { name: "Launch", status: "cancelled" },
+        }),
       }),
     ).toEqual(["campaign_terminal"]);
     expect(await reasonsFor({}, { currency: "EUR" })).toEqual([
@@ -939,6 +941,11 @@ describe("paid-media draft routes", () => {
     expect(response.status).toBe(200);
     expect(response.body.simulation.decision).toBe("eligible");
     expect(response.body.previewSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(response.body.providerDraftReadiness).toMatchObject({
+      provider: "google",
+      completeDraftRepresentable: false,
+      blockers: expect.arrayContaining(["full_draft_mapping_incomplete"]),
+    });
     expect(drafts.create).not.toHaveBeenCalled();
     expect(drafts.append).not.toHaveBeenCalled();
     expect(drafts.withdraw).not.toHaveBeenCalled();

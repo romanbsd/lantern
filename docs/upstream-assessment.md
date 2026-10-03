@@ -108,8 +108,9 @@ see [Eve self-hosting notes](eve-self-hosting-notes.md).
 
 - Source: `https://github.com/runwisp/runwisp`; GPL-3.0-or-later.
 - Published package reviewed on 2026-09-25: `runwisp@1.0.1` (Go daemon shipped
-  as a per-platform binary behind the npm wrapper). Lantern declares `^1.0.1`
-  in `packages/runwisp`; it runs the daemon from its own systemd unit and
+  as a per-platform binary behind the npm wrapper). Lantern now declares
+  `^1.3.1` in `packages/runwisp`; the 1.0.1 binary validation below does not
+  establish 1.3.1 compatibility. Lantern runs the daemon from its own systemd unit and
   container entrypoint, never through `runwisp service install`.
 - Integration decision: RunWisp supervises the Eve role processes; Lantern's
   PostgreSQL `eve_fleet_agents` remains the desired-state source and the

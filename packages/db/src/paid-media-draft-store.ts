@@ -147,7 +147,7 @@ export type PaidMediaDraftHydration = {
     status: string;
     configuration: unknown;
   } | null;
-  campaign: { status: string } | null;
+  campaign: { name: string; status: string } | null;
   experimentInCampaign: boolean;
   creatives: ReadonlyArray<{
     assetId: string;
@@ -444,8 +444,8 @@ export class PostgresPaidMediaDraftStore {
         JOIN application_configurations c ON c.application_id = a.id
        WHERE a.id = ${applicationId}
     `;
-    const [campaign] = await this.sql<Array<{ status: string }>>`
-      SELECT status::text FROM campaigns
+    const [campaign] = await this.sql<Array<{ name: string; status: string }>>`
+      SELECT name, status::text FROM campaigns
        WHERE application_id = ${applicationId} AND id = ${references.campaignId}
     `;
     const experiment = references.experimentId
@@ -497,7 +497,9 @@ export class PostgresPaidMediaDraftStore {
             configuration: application.configuration,
           }
         : null,
-      campaign: campaign ? { status: campaign.status } : null,
+      campaign: campaign
+        ? { name: campaign.name, status: campaign.status }
+        : null,
       experimentInCampaign: experiment.length > 0,
       creatives: creatives.map((row) => ({
         assetId: row.id,

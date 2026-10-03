@@ -10,12 +10,14 @@ import {
   canonicalSha256,
   localDate,
   PAID_MEDIA_SPEND_SEMANTICS,
+  assessPaidMediaProviderDraft,
   paidMediaBudgetAgentId,
   paidMediaBudgetToolId,
   simulatePaidMediaSpend,
   type PaidMediaDraftReasonCode,
   type PaidMediaReconciliationFacts,
   type PaidMediaSimulation,
+  type PaidMediaProviderDraftReadiness,
 } from "@lantern/core";
 import {
   PaidMediaDraftConflictError,
@@ -82,6 +84,7 @@ type Evaluation = {
   binding: PaidMediaBinding;
   budgetQuote: BudgetQuote | null;
   simulation: PaidMediaSimulation;
+  providerDraftReadiness: PaidMediaProviderDraftReadiness;
   evaluatedAt: string;
 };
 
@@ -124,6 +127,7 @@ export class PaidMediaDraftService {
       authority: authority(evaluation.binding),
       budgetQuote: evaluation.budgetQuote,
       simulation: evaluation.simulation,
+      providerDraftReadiness: evaluation.providerDraftReadiness,
       evaluatedAt: evaluation.evaluatedAt,
     };
     return { ...preview, previewSha256: canonicalSha256(preview) };
@@ -467,12 +471,23 @@ export class PaidMediaDraftService {
       assumptions: spec.assumptions,
       killConditions: spec.killConditions,
     });
+    const providerDraftReadiness = assessPaidMediaProviderDraft({
+      provider: binding.upstreamProvider,
+      accountId: binding.providerAccountId,
+      campaignName: hydration.campaign.name,
+      appleAppId: configuration.success
+        ? configuration.data.stores.appleAppId
+        : null,
+      localDraftEligible: simulation.decision === "eligible",
+      spec,
+    });
     return {
       spec,
       companyId: hydration.application.companyId,
       binding,
       budgetQuote,
       simulation,
+      providerDraftReadiness,
       evaluatedAt: now.toISOString(),
     };
   }

@@ -26,6 +26,19 @@ type Preview = {
     reasonCodes: string[];
     effectiveWorstCaseSpendMicros: string | null;
   };
+  providerDraftReadiness: {
+    provider: string;
+    adapterVersion: string;
+    completeDraftRepresentable: false;
+    campaignShell: {
+      tool: string;
+      input: Record<string, string | number | string[]>;
+      sha256: string;
+    } | null;
+    mappedFields: string[];
+    unmappedFields: string[];
+    blockers: string[];
+  };
 };
 
 const buttonClass =
@@ -320,6 +333,55 @@ export function OperatorPaidMediaDraftEditor({
             {currentPreview.simulation.reasonCodes.length > 0 ? (
               <p>Reasons: {currentPreview.simulation.reasonCodes.join(", ")}</p>
             ) : null}
+            <div className="mt-3 border-t border-lantern-ink/10 pt-3">
+              <p className="font-medium">Remote draft handoff: blocked</p>
+              <p>
+                {currentPreview.providerDraftReadiness.adapterVersion} can only
+                describe a partial campaign shell. Nothing was sent to the ad
+                provider.
+              </p>
+              {currentPreview.providerDraftReadiness.campaignShell ? (
+                <details className="mt-2">
+                  <summary className="cursor-pointer">
+                    Inspect partial campaign-shell mapping
+                  </summary>
+                  <p>
+                    Tool:{" "}
+                    {currentPreview.providerDraftReadiness.campaignShell.tool}
+                    {" · "}mapping{" "}
+                    {currentPreview.providerDraftReadiness.campaignShell.sha256.slice(
+                      0,
+                      12,
+                    )}
+                  </p>
+                  <p>
+                    Mapped:{" "}
+                    {currentPreview.providerDraftReadiness.mappedFields.join(
+                      ", ",
+                    )}
+                  </p>
+                  <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs">
+                    {JSON.stringify(
+                      currentPreview.providerDraftReadiness.campaignShell.input,
+                      null,
+                      2,
+                    )}
+                  </pre>
+                </details>
+              ) : (
+                <p>No safe campaign-shell mapping for this specification.</p>
+              )}
+              <p>
+                Missing from provider create:{" "}
+                {currentPreview.providerDraftReadiness.unmappedFields.join(
+                  ", ",
+                )}
+              </p>
+              <p>
+                Blockers:{" "}
+                {currentPreview.providerDraftReadiness.blockers.join(", ")}
+              </p>
+            </div>
           </div>
         ) : null}
         {target ? (
@@ -367,6 +429,19 @@ function isPreview(value: unknown): value is Preview {
       (code) => typeof code === "string",
     ) &&
     (candidate.simulation.effectiveWorstCaseSpendMicros === null ||
-      typeof candidate.simulation.effectiveWorstCaseSpendMicros === "string")
+      typeof candidate.simulation.effectiveWorstCaseSpendMicros === "string") &&
+    candidate.providerDraftReadiness?.completeDraftRepresentable === false &&
+    typeof candidate.providerDraftReadiness.provider === "string" &&
+    typeof candidate.providerDraftReadiness.adapterVersion === "string" &&
+    (candidate.providerDraftReadiness.campaignShell === null ||
+      (typeof candidate.providerDraftReadiness.campaignShell?.tool ===
+        "string" &&
+        typeof candidate.providerDraftReadiness.campaignShell.sha256 ===
+          "string" &&
+        typeof candidate.providerDraftReadiness.campaignShell.input ===
+          "object")) &&
+    Array.isArray(candidate.providerDraftReadiness.mappedFields) &&
+    Array.isArray(candidate.providerDraftReadiness.unmappedFields) &&
+    Array.isArray(candidate.providerDraftReadiness.blockers)
   );
 }
