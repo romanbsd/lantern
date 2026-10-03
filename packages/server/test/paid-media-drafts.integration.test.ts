@@ -344,6 +344,54 @@ if (!databaseUrl) {
     await admin.end({ timeout: 5 });
   });
 
+  it("lists only application-owned draft options without creative content or audience records", async () => {
+    const [a, b, missing] = await Promise.all([
+      drafts.catalog(applicationA),
+      drafts.catalog(applicationB),
+      drafts.catalog(randomUUID()),
+    ]);
+    expect(a).toMatchObject({
+      campaigns: [{ id: campaignA, name: "Launch", status: "draft" }],
+      creatives: [{ id: assetA, title: "Ad copy", contentSha256: assetDigest }],
+      destinationHosts: ["example.com"],
+      conversionEvents: ["signup_completed"],
+    });
+    expect(a.metrics).toContainEqual(
+      expect.objectContaining({
+        id: seriesA,
+        metric: "signup_rate",
+        unit: "ratio",
+      }),
+    );
+    expect(a.spendSemantics).toContainEqual({
+      provider: "google",
+      revision: "google@2026-09-conservative",
+    });
+    expect(b.campaigns.map((item) => item.id)).toEqual([campaignB]);
+    expect(b.creatives.map((item) => item.id)).toEqual([assetB]);
+    expect(b.metrics.map((item) => item.id)).toContain(seriesB);
+    expect(a.metrics.map((item) => item.id)).not.toContain(seriesB);
+    expect(b.metrics.map((item) => item.id)).not.toContain(seriesA);
+    expect(missing.campaigns).toEqual([]);
+    expect(missing.creatives).toEqual([]);
+    expect(missing.metrics).toEqual([]);
+    expect(JSON.stringify(a)).not.toContain("Grow faster");
+  });
+  it("keeps the catalog available when an application configuration is malformed", async () => {
+    await sql`UPDATE application_configurations
+                 SET configuration = ${sql.json({ malformed: true })}
+               WHERE application_id = ${applicationA}`;
+    try {
+      const catalog = await drafts.catalog(applicationA);
+      expect(catalog.campaigns.map((item) => item.id)).toContain(campaignA);
+      expect(catalog.destinationHosts).toEqual([]);
+      expect(catalog.conversionEvents).toEqual([]);
+    } finally {
+      await sql`UPDATE application_configurations
+                   SET configuration = ${sql.json(configuration)}
+                 WHERE application_id = ${applicationA}`;
+    }
+  });
   it("previews against real reconciliation and budgets without persisting or reserving", async () => {
     const preview = await service.preview(applicationA, { spec: spec() });
     expect(preview.simulation).toMatchObject({

@@ -1710,8 +1710,10 @@ Goal: introduce spend only after non-paid measurement and reconciliation work.
 Status: **M12-S01 read-only reconciliation and M12-S02a local draft simulation
 are implemented and locally/PostgreSQL tested.** Payload operators can bind
 accounts, queue collection, inspect reports/findings, and preview, create,
-revise, or withdraw local drafts through Lantern's command service. Provider
-draft creation, credentialed reconciliation canaries, spend reservation, and
+revise, or withdraw local drafts through Lantern's command service. A guided
+composer now uses application-scoped campaign, approved-creative, metric,
+conversion, and destination options; the resulting spec remains editable.
+Provider draft creation, credentialed reconciliation canaries, spend reservation, and
 activation remain open; no paid campaign can deliver from Lantern yet.
 
 ### M12-S01 — Read-only ad reconciliation

@@ -4,6 +4,8 @@ import type {
   PaidMediaDraftState,
   PaidMediaUpstreamProvider,
 } from "@lantern/contracts";
+import { ApplicationConfigurationSchema } from "@lantern/contracts";
+import { PAID_MEDIA_SPEND_SEMANTICS } from "@lantern/core";
 import type { PaidMediaSimulation } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
 import type { BudgetQuote } from "./budget-store.js";
@@ -77,6 +79,25 @@ export type PaidMediaDraftSummary = {
   effectiveWorstCaseSpendMicros: string;
   scheduledDays: number;
   createdAt: string;
+};
+
+/** Bounded, application-owned references for composing a local draft. */
+export type PaidMediaDraftCatalog = {
+  campaigns: readonly { id: string; name: string; status: string }[];
+  creatives: readonly { id: string; title: string; contentSha256: string }[];
+  metrics: readonly {
+    id: string;
+    metric: string;
+    unit: string;
+    freshUntil: string | null;
+  }[];
+  destinationHosts: readonly string[];
+  conversionEvents: readonly string[];
+  spendSemantics: readonly {
+    provider: PaidMediaUpstreamProvider;
+    revision: string;
+  }[];
+  truncated: { campaigns: boolean; creatives: boolean; metrics: boolean };
 };
 
 export type PaidMediaDraftWithdrawal = {
@@ -257,6 +278,90 @@ function lock(tx: TransactionSql, key: string) {
 
 export class PostgresPaidMediaDraftStore {
   constructor(private readonly sql: Sql) {}
+
+  async catalog(applicationId: string): Promise<PaidMediaDraftCatalog> {
+    const pageSize = 200;
+    const fetchLimit = pageSize + 1;
+    const [campaigns, creatives, metrics, configurations] = await Promise.all([
+      this.sql<Array<{ id: string; name: string; status: string }>>`
+        SELECT id::text, name, status::text FROM campaigns
+         WHERE application_id = ${applicationId}
+           AND status NOT IN ('completed', 'cancelled')
+         ORDER BY name, id LIMIT ${fetchLimit}`,
+      this.sql<Array<{ id: string; title: string; content_sha256: string }>>`
+        SELECT a.id::text, a.title, a.content_sha256 FROM assets a
+         JOIN LATERAL (
+           SELECT p.status FROM approvals p
+            WHERE p.application_id = a.application_id AND p.asset_id = a.id
+            ORDER BY p.requested_at DESC, p.id DESC LIMIT 1
+         ) latest_approval ON latest_approval.status = 'approved'
+         WHERE a.application_id = ${applicationId}
+           AND a.status IN ('approved', 'published')
+         ORDER BY a.title, a.id LIMIT ${fetchLimit}`,
+      this.sql<
+        Array<{
+          id: string;
+          metric: string;
+          unit: string;
+          fresh_until: Date | null;
+        }>
+      >`
+        SELECT m.id::text, m.metric, m.unit, o.fresh_until
+          FROM metric_series m
+          LEFT JOIN LATERAL (
+            SELECT fresh_until FROM metric_observations
+             WHERE application_id = m.application_id AND series_id = m.id
+             ORDER BY window_end DESC, normalized_at DESC, id DESC LIMIT 1
+          ) o ON true
+         WHERE m.application_id = ${applicationId}
+         ORDER BY m.metric, m.id LIMIT ${fetchLimit}`,
+      this.sql<Array<{ configuration: unknown }>>`
+        SELECT configuration FROM application_configurations
+         WHERE application_id = ${applicationId}`,
+    ]);
+    const parsedConfiguration = configurations[0]
+      ? ApplicationConfigurationSchema.safeParse(
+          configurations[0].configuration,
+        )
+      : null;
+    const configuration = parsedConfiguration?.success
+      ? parsedConfiguration.data
+      : null;
+    return {
+      campaigns: campaigns.slice(0, pageSize),
+      creatives: creatives.slice(0, pageSize).map((row) => ({
+        id: row.id,
+        title: row.title,
+        contentSha256: row.content_sha256,
+      })),
+      metrics: metrics.slice(0, pageSize).map((row) => ({
+        id: row.id,
+        metric: row.metric,
+        unit: row.unit,
+        freshUntil: row.fresh_until?.toISOString() ?? null,
+      })),
+      destinationHosts: configuration
+        ? [
+            ...new Set(
+              [
+                configuration.hosts.primary ?? configuration.publicHost ?? null,
+                ...configuration.hosts.additional,
+              ].filter((host): host is string => host !== null),
+            ),
+          ]
+        : [],
+      conversionEvents:
+        configuration?.analytics.posthogEventSchema?.events ?? [],
+      spendSemantics: Object.values(PAID_MEDIA_SPEND_SEMANTICS).map(
+        ({ provider, revision }) => ({ provider, revision }),
+      ),
+      truncated: {
+        campaigns: campaigns.length > pageSize,
+        creatives: creatives.length > pageSize,
+        metrics: metrics.length > pageSize,
+      },
+    };
+  }
 
   async listSummaries(
     applicationId: string,

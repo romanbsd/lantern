@@ -8,10 +8,15 @@ import {
   type PaidMediaDraftSpec,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
-import type { PaidMediaDraftSummary } from "@lantern/db";
+import type {
+  PaidMediaBinding,
+  PaidMediaDraftCatalog,
+  PaidMediaDraftSummary,
+} from "@lantern/db";
 import { submitLanternCommand } from "../lantern-command-endpoint";
 import { Card } from "../operator-ui/card";
 import { formatCurrencyMicros } from "../operator-ui/money";
+import { OperatorPaidMediaDraftStarter } from "./OperatorPaidMediaDraftStarter";
 
 type Preview = {
   spec: PaidMediaDraftSpec;
@@ -30,9 +35,13 @@ const buttonClass =
 export function OperatorPaidMediaDraftEditor({
   applicationId,
   drafts,
+  bindings,
+  catalog,
 }: {
   applicationId: string;
   drafts: readonly PaidMediaDraftSummary[];
+  bindings: readonly PaidMediaBinding[];
+  catalog: PaidMediaDraftCatalog;
 }) {
   const router = useRouter();
   const [rawSpec, setRawSpec] = useState("");
@@ -213,6 +222,15 @@ export function OperatorPaidMediaDraftEditor({
   return (
     <Card>
       <div className="space-y-3">
+        <OperatorPaidMediaDraftStarter
+          bindings={bindings}
+          catalog={catalog}
+          onSpec={(spec) => {
+            setRawSpec(JSON.stringify(spec, null, 2));
+            setPreview(null);
+            setMessage("Draft specification prepared. Preview before saving.");
+          }}
+        />
         <p className="text-sm text-lantern-ink/70">
           Paste a complete, versioned draft spec as JSON. Only aggregate
           targeting criteria are allowed. Preview checks approved creative,
