@@ -15,6 +15,7 @@ import {
   CapabilityReliabilityRequestConflictError,
   CapabilityReliabilityStaleConfigError,
   PostgresCapabilityReliabilityStore,
+  PostgresCapabilityAutonomyStore,
 } from "../src/index.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -498,6 +499,75 @@ if (!databaseUrl) {
       await expect(
         sql`UPDATE capability_reliability_decisions SET reason = 'rewritten' WHERE id = ${kill.decision.id}`,
       ).rejects.toThrow();
+    });
+
+    it("lists active reliability tuples with latest scorecard and scoped kill in one snapshot", async () => {
+      const overviewCapability = "growth.reliability_overview";
+      const configBody = body({
+        capability: overviewCapability,
+        actionType: "audit",
+      });
+      const own = await createConfig(configBody);
+      const other = await createConfig(configBody, {
+        application: otherApplicationId,
+      });
+      const unmeasured = await store.listActiveOverview(applicationId, 201);
+      expect(
+        unmeasured.find((item) => item.config.id === own.config.id),
+      ).toMatchObject({
+        latestScorecard: null,
+        capabilityKill: null,
+      });
+      const scored = await store.recompute({
+        applicationId,
+        capability: overviewCapability,
+        actionType: "audit",
+        cutoff: "2026-05-31T00:00:00.000Z",
+        trigger: "operator",
+        actor: human,
+        now,
+      });
+      await new PostgresCapabilityAutonomyStore(sql).setKill({
+        applicationId,
+        requestId: randomUUID(),
+        requestSha256: canonicalSha256({
+          applicationId,
+          overviewCapability,
+          killed: true,
+        }),
+        capability: overviewCapability,
+        killed: true,
+        actor: human,
+        reason: "Safety pause",
+        now,
+      });
+      const ownItem = (await store.listActiveOverview(applicationId, 201)).find(
+        (item) => item.config.id === own.config.id,
+      );
+      expect(ownItem).toMatchObject({
+        config: { applicationId, status: "active" },
+        latestScorecard: {
+          id: scored.scorecard.id,
+          evaluation: { recommendation: "hold" },
+        },
+        capabilityKill: { killed: true, reason: "Safety pause" },
+      });
+      const otherItems = await store.listActiveOverview(
+        otherApplicationId,
+        201,
+      );
+      expect(
+        otherItems.find((item) => item.config.id === other.config.id),
+      ).toMatchObject({
+        latestScorecard: null,
+        capabilityKill: null,
+      });
+      expect(otherItems.some((item) => item.config.id === own.config.id)).toBe(
+        false,
+      );
+      await expect(
+        store.listActiveOverview(applicationId, 0),
+      ).rejects.toBeInstanceOf(RangeError);
     });
 
     it("detects each attributed critical occurrence once and leases receipts", async () => {
