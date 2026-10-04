@@ -22,6 +22,7 @@ import {
   type ReliabilityEvaluation,
   type ReliabilityReasonCode,
   type ReliabilitySourceFacts,
+  type ReleaseArtifact,
   recommendationOf,
 } from "@lantern/contracts";
 import { canonicalSha256 } from "./canonical-json.js";
@@ -61,6 +62,16 @@ const singleAction = <T>(
   },
 });
 
+const verifiedArtifactEvidence = (
+  artifact: ReleaseArtifact,
+): readonly string[] =>
+  artifact.verification
+    ? [
+        artifact.verification.artifactEvidenceId,
+        ...artifact.verification.testEvidenceIds,
+      ]
+    : [];
+
 const CLASSIFIERS: Readonly<Record<string, ReliabilityClassifier>> = {
   [chatwootHumanAssistCapability]: {
     actionTypes: SupportHumanAssistOperationSchema.options,
@@ -83,10 +94,12 @@ const CLASSIFIERS: Readonly<Record<string, ReliabilityClassifier>> = {
   [googlePlayReleaseSubmissionCapability]: singleAction(
     "submit",
     GooglePlayReleaseSubmissionActionRequestSchema,
+    (request) => verifiedArtifactEvidence(request.artifact),
   ),
   [googlePlayOpenTestingPromotionCapability]: singleAction(
     "promote",
     GooglePlayOpenTestingActionRequestSchema,
+    (request) => verifiedArtifactEvidence(request.artifact),
   ),
   [mastodonPublicationCapability]: singleAction(
     "publish",

@@ -271,9 +271,10 @@ application returns 404.
 
 1. Link billed-tool settlements to external actions, so cost predictability
    can be measured.
-2. Add evidence links to remaining non-Chatwoot request contracts. Listing
-   publication and Mastodon requests already carry them and are now mapped;
-   release submission and open-testing requests still need explicit links.
+2. Add evidence links to remaining non-Chatwoot request contracts. Listing,
+   Mastodon, release submission, and open-testing requests now expose pinned
+   evidence to the scorecard classifier; future capabilities still need an
+   explicit, strictly parsed source rather than inferred loose JSON.
 3. Add a Payload/OpenSoul read view and command relay.
 4. Wire a platform emergency-stop source, which is currently fail-closed
    `true` in both the server and the worker.

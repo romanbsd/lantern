@@ -1791,9 +1791,11 @@ authority. M13-S02d adds human scorecard-decision review and an explicit accepte
 capability-kill option in Payload; decisions remain append-only and promotion
 never raises autonomy. M13-S02e measures app-scoped evidence sufficiency for
 Apple/Google listing and Mastodon publication requests using their pinned
-evidence IDs. Billed-tool-to-action cost linkage, release-request evidence
-links, and dispatch-time autonomy enforcement remain
-open. See [operator guidance](capability-reliability-operations.md).
+evidence IDs. M13-S02f extends that measurement to Google Play draft submission
+and open-testing promotion through the verified artifact's pinned attestation
+and test-result evidence. Billed-tool-to-action cost linkage and dispatch-time
+autonomy enforcement remain open. See
+[operator guidance](capability-reliability-operations.md).
 
 Build: score schema/evidence/reviewer edits/action success/reconciliation/
 incidents/outcome confidence/cost predictability; minimum sample/window;
