@@ -42,16 +42,23 @@ type ReliabilityClassifier = {
   ) => { actionType: string; evidenceIds: readonly string[] | null } | null;
 };
 
-const singleAction = (
+const singleAction = <T>(
   actionType: string,
-  schema: { safeParse: (value: unknown) => { success: boolean } },
+  schema: {
+    safeParse: (
+      value: unknown,
+    ) => { success: true; data: T } | { success: false };
+  },
+  evidenceIds?: (request: T) => readonly string[],
 ): ReliabilityClassifier => ({
   actionTypes: [actionType],
-  evidence: false,
-  classify: (request) =>
-    schema.safeParse(request).success
-      ? { actionType, evidenceIds: null }
-      : null,
+  evidence: evidenceIds !== undefined,
+  classify: (request) => {
+    const parsed = schema.safeParse(request);
+    return parsed.success
+      ? { actionType, evidenceIds: evidenceIds?.(parsed.data) ?? null }
+      : null;
+  },
 });
 
 const CLASSIFIERS: Readonly<Record<string, ReliabilityClassifier>> = {
@@ -71,6 +78,7 @@ const CLASSIFIERS: Readonly<Record<string, ReliabilityClassifier>> = {
   [googlePlayListingPublicationCapability]: singleAction(
     "publish",
     GooglePlayPublicationActionRequestSchema,
+    (request) => request.proposal.evidenceIds,
   ),
   [googlePlayReleaseSubmissionCapability]: singleAction(
     "submit",
@@ -83,10 +91,12 @@ const CLASSIFIERS: Readonly<Record<string, ReliabilityClassifier>> = {
   [mastodonPublicationCapability]: singleAction(
     "publish",
     SocialPublicationActionRequestSchema,
+    (request) => request.revision.sourceEvidenceIds,
   ),
   [asoConnectPublicationCapability]: singleAction(
     "publish",
     AsoConnectPublicationActionRequestSchema,
+    (request) => request.proposal.evidenceIds,
   ),
 };
 

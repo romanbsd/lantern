@@ -2,6 +2,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   CapabilityReliabilityConfigBodySchema,
+  SocialPublicationActionRequestSchema,
+  mastodonPublicationCapability,
   type CapabilityAutonomyActor,
   type CapabilityReliabilityConfigBody,
 } from "@lantern/contracts";
@@ -136,13 +138,14 @@ if (!databaseUrl) {
     status: string,
     createdAt: string,
     completedAt: string | null,
+    actionCapability = capability,
   ) => sql`
     INSERT INTO external_actions (
       application_id, id, company_id, action_type, risk_class, request,
       idempotency_key, request_sha256, status, trace_id, created_at,
       completed_at
     ) VALUES (
-      ${application}, ${randomUUID()}, ${companyId}, ${capability}, 2,
+      ${application}, ${randomUUID()}, ${companyId}, ${actionCapability}, 2,
       ${sql.json(request as never)}, ${randomUUID()}, ${"c".repeat(64)},
       ${status}, ${randomUUID()}, ${createdAt}, ${completedAt}
     )
@@ -392,6 +395,114 @@ if (!databaseUrl) {
       expect(
         await store.history(otherApplicationId, capability, "private_note", 10),
       ).toEqual([]);
+    });
+
+    it("resolves publication evidence only in the application and before cutoff", async () => {
+      const ownEvidence = randomUUID();
+      const foreignEvidence = randomUUID();
+      const futureEvidence = randomUUID();
+      for (const [application, id, observedAt] of [
+        [applicationId, ownEvidence, "2026-05-01T00:00:00Z"],
+        [otherApplicationId, foreignEvidence, "2026-05-01T00:00:00Z"],
+        [applicationId, futureEvidence, "2026-06-02T00:00:00Z"],
+      ]) {
+        await sql`
+          INSERT INTO evidence_records (
+            application_id, id, company_id, source, observed_at, content,
+            content_sha256, confidence, sensitivity, trace_id,
+            created_by_kind, created_by_id
+          ) VALUES (
+            ${application}, ${id}, ${companyId}, 'reliability-publication-test',
+            ${observedAt}, ${sql.json({ observation: id })},
+            ${canonicalSha256({ observation: id })}, 0.9, 'internal',
+            ${randomUUID()}, 'agent', 'analyst'
+          )
+        `;
+      }
+      const socialRequest = (evidenceId: string) => {
+        const revision = {
+          packageId: randomUUID(),
+          applicationId,
+          revision: 1,
+          sha256: "a".repeat(64),
+          campaignId: randomUUID(),
+          campaignRevision: 1,
+          deliverableId: randomUUID(),
+          deliverableRevision: 1,
+          constraintPack: {
+            key: "x_post",
+            revision: 1,
+            platform: "mastodon",
+            placement: "status",
+          },
+          accountRef: "spore-mastodon-main",
+          locale: "en-US",
+          copy: "A quiet growing journal.",
+          thread: [],
+          media: [],
+          destination: null,
+          scheduledAt: null,
+          checklist: [],
+          sourceEvidenceIds: [evidenceId],
+          createdBy: "operator",
+          createdAt: "2026-05-01T00:00:00.000Z",
+        };
+        return SocialPublicationActionRequestSchema.parse({
+          connectionId: randomUUID(),
+          accountIdentity: "mastodon://mastodon.social/accounts/1",
+          packageId: revision.packageId,
+          revision,
+          revisionSha256: revision.sha256,
+          scheduledAt: null,
+        });
+      };
+      await createConfig(
+        body({
+          capability: mastodonPublicationCapability,
+          actionType: "publish",
+          minCompletedActions: 1,
+          minEvidenceCoverageBps: 10000,
+        }),
+      );
+      for (const [index, id] of [
+        ownEvidence,
+        foreignEvidence,
+        futureEvidence,
+      ].entries())
+        await insertAction(
+          applicationId,
+          socialRequest(id),
+          "succeeded",
+          `2026-05-${String(index + 10).padStart(2, "0")}T00:00:00Z`,
+          `2026-05-${String(index + 10).padStart(2, "0")}T01:00:00Z`,
+          mastodonPublicationCapability,
+        );
+      const scored = await store.recompute({
+        applicationId,
+        capability: mastodonPublicationCapability,
+        actionType: "publish",
+        cutoff: "2026-06-01T00:00:00.000Z",
+        trigger: "operator",
+        actor: human,
+        now,
+      });
+      expect(scored.scorecard.sourceFacts.mapping).toMatchObject({
+        evidence: true,
+        cost: false,
+      });
+      expect(
+        scored.scorecard.evaluation.dimensions.find(
+          (dimension) => dimension.dimension === "evidence_sufficiency",
+        ),
+      ).toMatchObject({
+        coverage: "measured",
+        numerator: 1,
+        denominator: 3,
+        passed: false,
+      });
+      expect(scored.scorecard.evaluation.reasons).toContain(
+        "evidence_coverage_below_minimum",
+      );
     });
 
     it("keeps missing data distinct and downgrades on attributed incidents", async () => {
