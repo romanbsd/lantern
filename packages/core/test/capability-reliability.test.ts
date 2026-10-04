@@ -1,10 +1,16 @@
 import {
+  AsoConnectPublicationActionRequestSchema,
   CapabilityReliabilityConfigBodySchema,
   CreateReliabilityConfigInputSchema,
+  GooglePlayPublicationActionRequestSchema,
   ReliabilityDimensionResultSchema,
   ReliabilityDimensions,
   ReliabilityEvaluationSchema,
   ReliabilitySourceFactsSchema,
+  SocialPublicationActionRequestSchema,
+  asoConnectPublicationCapability,
+  googlePlayListingPublicationCapability,
+  mastodonPublicationCapability,
   type CapabilityReliabilityConfigBody,
   type ReliabilityActionFact,
   type ReliabilityIncidentFact,
@@ -465,6 +471,125 @@ describe("evaluateCapabilityReliability", () => {
 });
 
 describe("reliability classifier registry", () => {
+  const publicationEvidenceId = uuid(901);
+  const publicationApplicationId = uuid(902);
+  const publicationConnectionId = uuid(903);
+  const content = {
+    defaultLocale: "en-US",
+    localizations: [
+      {
+        locale: "en-US",
+        name: "Spore",
+        subtitle: "Mindful journal",
+        shortDescription: "A private journal",
+        fullDescription: "Reflect privately.",
+        promotionalText: null,
+        keywords: ["journal"],
+        releaseNotes: null,
+      },
+    ],
+    screenshots: [],
+    rating: null,
+    reviews: [],
+  };
+  const listingProposal = (platform: "google_play" | "apple_app_store") => ({
+    id: uuid(904),
+    applicationId: publicationApplicationId,
+    platform,
+    externalAppId:
+      platform === "google_play" ? "com.example.spore" : "123456789",
+    baseSnapshotId: uuid(905),
+    baseRevisionSha256: "a".repeat(64),
+    targetContent: content,
+    targetContentSha256: "b".repeat(64),
+    diff: [
+      {
+        type: "CHANGE",
+        path: ["localizations", 0, "name"],
+        oldValue: "Old name",
+        value: "Spore",
+      },
+    ],
+    evidenceIds: [publicationEvidenceId],
+    opportunityIds: [],
+    status: "current",
+    createdBy: "operator",
+    createdAt: "2026-09-09T12:00:00Z",
+  });
+
+  it("hydrates evidence links only from strict publication request contracts", () => {
+    const googleProposal = listingProposal("google_play");
+    const googleRequest = GooglePlayPublicationActionRequestSchema.parse({
+      connectionId: publicationConnectionId,
+      packageName: "com.example.spore",
+      proposal: googleProposal,
+      previewDiff: googleProposal.diff,
+    });
+    const appleProposal = listingProposal("apple_app_store");
+    const appleRequest = AsoConnectPublicationActionRequestSchema.parse({
+      connectionId: publicationConnectionId,
+      bundleId: "com.example.spore",
+      proposal: appleProposal,
+      previewDiff: appleProposal.diff,
+    });
+    const socialRevision = {
+      packageId: uuid(906),
+      applicationId: publicationApplicationId,
+      revision: 1,
+      sha256: "c".repeat(64),
+      campaignId: uuid(907),
+      campaignRevision: 1,
+      deliverableId: uuid(908),
+      deliverableRevision: 1,
+      constraintPack: {
+        key: "x_post",
+        revision: 1,
+        platform: "mastodon",
+        placement: "status",
+      },
+      accountRef: "spore-mastodon-main",
+      locale: "en-US",
+      copy: "Spore makes the first grow calm.",
+      thread: [],
+      media: [],
+      destination: null,
+      scheduledAt: null,
+      checklist: [],
+      sourceEvidenceIds: [publicationEvidenceId],
+      createdBy: "operator",
+      createdAt: "2026-09-09T12:00:00.000Z",
+    };
+    const socialRequest = SocialPublicationActionRequestSchema.parse({
+      connectionId: publicationConnectionId,
+      accountIdentity: "mastodon://mastodon.social/accounts/1",
+      packageId: socialRevision.packageId,
+      revision: socialRevision,
+      revisionSha256: socialRevision.sha256,
+      scheduledAt: null,
+    });
+    for (const [capabilityName, request] of [
+      [googlePlayListingPublicationCapability, googleRequest],
+      [asoConnectPublicationCapability, appleRequest],
+      [mastodonPublicationCapability, socialRequest],
+    ] as const) {
+      expect(reliabilityMapping(capabilityName, "publish")).toMatchObject({
+        actionType: "supported",
+        evidence: true,
+      });
+      expect(
+        classifyReliabilityAction(capabilityName, "publish", request),
+      ).toEqual({
+        kind: "matched",
+        evidenceIds: [publicationEvidenceId],
+      });
+      expect(
+        classifyReliabilityAction(capabilityName, "publish", {
+          ...request,
+          looseEvidenceIds: [publicationEvidenceId],
+        }),
+      ).toEqual({ kind: "invalid" });
+    }
+  });
   it("maps only registered exact tuples", () => {
     expect(reliabilityMapping(capability, "private_note")).toEqual({
       actionType: "supported",

@@ -1789,8 +1789,10 @@ configs, latest scorecards, coverage, and capability kill state. M13-S02c adds
 audited Payload configuration and recompute controls, without granting
 authority. M13-S02d adds human scorecard-decision review and an explicit accepted-downgrade
 capability-kill option in Payload; decisions remain append-only and promotion
-never raises autonomy. Cost linkage,
-non-Chatwoot evidence links, and dispatch-time autonomy enforcement remain
+never raises autonomy. M13-S02e measures app-scoped evidence sufficiency for
+Apple/Google listing and Mastodon publication requests using their pinned
+evidence IDs. Billed-tool-to-action cost linkage, release-request evidence
+links, and dispatch-time autonomy enforcement remain
 open. See [operator guidance](capability-reliability-operations.md).
 
 Build: score schema/evidence/reviewer edits/action success/reconciliation/
