@@ -2,7 +2,9 @@ import {
   AsoConnectPublicationActionRequestSchema,
   CapabilityReliabilityConfigBodySchema,
   CreateReliabilityConfigInputSchema,
+  GooglePlayOpenTestingActionRequestSchema,
   GooglePlayPublicationActionRequestSchema,
+  GooglePlayReleaseSubmissionActionRequestSchema,
   ReliabilityDimensionResultSchema,
   ReliabilityDimensions,
   ReliabilityEvaluationSchema,
@@ -10,6 +12,8 @@ import {
   SocialPublicationActionRequestSchema,
   asoConnectPublicationCapability,
   googlePlayListingPublicationCapability,
+  googlePlayOpenTestingPromotionCapability,
+  googlePlayReleaseSubmissionCapability,
   mastodonPublicationCapability,
   type CapabilityReliabilityConfigBody,
   type ReliabilityActionFact,
@@ -17,6 +21,7 @@ import {
   type ReliabilitySourceFacts,
 } from "@lantern/contracts";
 import { describe, expect, it } from "vitest";
+import { canonicalSha256 } from "../src/canonical-json.js";
 import {
   classifyReliabilityAction,
   evaluateCapabilityReliability,
@@ -517,6 +522,183 @@ describe("reliability classifier registry", () => {
     createdAt: "2026-09-09T12:00:00Z",
   });
 
+  const releaseCampaignId = uuid(909);
+  const releaseArtifactId = uuid(910);
+  const artifactEvidenceId = uuid(911);
+  const testEvidenceId = uuid(912);
+  const releaseArtifact = {
+    id: releaseArtifactId,
+    applicationId: publicationApplicationId,
+    campaignId: releaseCampaignId,
+    platform: "google_play",
+    kind: "aab",
+    version: "1.0.0",
+    build: "100",
+    downloadUrl: "https://ci.example.com/app.aab",
+    sha256: "d".repeat(64),
+    byteSize: 1024,
+    ci: {
+      provider: "github-actions",
+      repository: "example/spore",
+      workflow: "release",
+      runId: "100",
+      runUrl: "https://github.com/example/spore/actions/runs/100",
+      commitSha: "abcdef1234567890abcdef1234567890abcdef12",
+      ref: "refs/tags/v1.0.0",
+    },
+    status: "verified",
+    revision: 2,
+    verification: {
+      artifactEvidenceId,
+      testEvidenceIds: [testEvidenceId],
+      observedSha256: "d".repeat(64),
+      observedByteSize: 1024,
+      verifiedAt: "2026-09-09T12:00:00.000Z",
+      verifiedBy: "operator",
+    },
+    createdBy: "operator",
+    createdAt: "2026-09-09T11:00:00.000Z",
+    updatedAt: "2026-09-09T12:00:00.000Z",
+  };
+  const releaseCampaign = {
+    id: releaseCampaignId,
+    applicationId: publicationApplicationId,
+    name: "Spore release",
+    status: "active",
+    version: 1,
+    brief: {
+      objective: "Ship a verified release",
+      audience: "Spore users",
+      message: "A more reliable app",
+      offer: null,
+      constraints: [],
+    },
+    opportunityIds: [uuid(913)],
+    hypothesisIds: [uuid(914)],
+    experimentIds: [],
+    startsAt: null,
+    endsAt: null,
+    deliverables: [
+      {
+        id: uuid(915),
+        applicationId: publicationApplicationId,
+        campaignId: releaseCampaignId,
+        name: "Store release",
+        channel: "store",
+        format: "release",
+        brief: "Approved store release",
+        risk: "high",
+        distribution: {
+          destination: "google-play:internal",
+          locale: "en-US",
+          scheduledAt: null,
+          notes: "",
+        },
+        targetMetric: {
+          metricKey: "activation",
+          direction: "increase",
+          baseline: 0.2,
+          target: 0.23,
+          unit: "ratio",
+        },
+        dueAt: null,
+        assetId: uuid(916),
+        assetRevisionId: uuid(917),
+        runId: null,
+        externalActionId: null,
+        version: 1,
+        readiness: {
+          state: "approved",
+          issues: [],
+          assetStatus: "approved",
+          currentContentSha256: "e".repeat(64),
+          linkedContentSha256: "e".repeat(64),
+          approvalStatus: "approved",
+          externalActionStatus: null,
+        },
+        createdAt: "2026-09-09T11:00:00.000Z",
+        updatedAt: "2026-09-09T12:00:00.000Z",
+      },
+    ],
+    templateSource: null,
+    createdBy: "operator",
+    createdAt: "2026-09-09T11:00:00.000Z",
+    updatedAt: "2026-09-09T12:00:00.000Z",
+  };
+  const releaseReadiness = {
+    applicationId: publicationApplicationId,
+    campaignId: releaseCampaignId,
+    artifactId: releaseArtifactId,
+    artifactRevision: 2,
+    artifactSha256: releaseArtifact.sha256,
+    platform: "google_play",
+    target: {
+      externalAppId: "com.example.spore",
+      packageIdentifier: "com.example.spore",
+    },
+    submission: { ready: true, issues: [] },
+    promotion: { ready: true, issues: [] },
+    channels: [],
+  };
+
+  it("counts only pinned artifact verification evidence for release actions", () => {
+    const submission = GooglePlayReleaseSubmissionActionRequestSchema.parse({
+      connectionId: publicationConnectionId,
+      packageName: "com.example.spore",
+      campaign: releaseCampaign,
+      campaignSha256: canonicalSha256(releaseCampaign),
+      artifact: releaseArtifact,
+      artifactSha256: canonicalSha256(releaseArtifact),
+      readiness: releaseReadiness,
+      readinessSha256: canonicalSha256(releaseReadiness),
+      track: "internal",
+      releaseName: "1.0.0 (100)",
+      releaseStatus: "draft",
+    });
+    const promotion = GooglePlayOpenTestingActionRequestSchema.parse({
+      ...submission,
+      sourceSubmission: {
+        actionId: uuid(918),
+        requestSha256: "f".repeat(64),
+        providerReference: "com.example.spore:internal:100",
+        track: "internal",
+        versionCode: 100,
+      },
+      track: "beta",
+      releaseStatus: "completed",
+      releaseNotes: [{ language: "en-US", text: "A more reliable app." }],
+      changesInReviewBehavior: "ERROR_IF_IN_REVIEW",
+    });
+    for (const [capabilityName, action, request] of [
+      [googlePlayReleaseSubmissionCapability, "submit", submission],
+      [googlePlayOpenTestingPromotionCapability, "promote", promotion],
+    ] as const) {
+      expect(reliabilityMapping(capabilityName, action)).toMatchObject({
+        actionType: "supported",
+        evidence: true,
+        cost: false,
+      });
+      expect(
+        classifyReliabilityAction(capabilityName, action, request),
+      ).toEqual({
+        kind: "matched",
+        evidenceIds: [artifactEvidenceId, testEvidenceId],
+      });
+      expect(
+        classifyReliabilityAction(capabilityName, action, {
+          ...request,
+          evidenceIds: [uuid(919)],
+        }),
+      ).toEqual({ kind: "invalid" });
+      expect(
+        classifyReliabilityAction(capabilityName, action, {
+          ...request,
+          artifact: { ...releaseArtifact, verification: null },
+        }),
+      ).toEqual({ kind: "matched", evidenceIds: [] });
+    }
+  });
+
   it("hydrates evidence links only from strict publication request contracts", () => {
     const googleProposal = listingProposal("google_play");
     const googleRequest = GooglePlayPublicationActionRequestSchema.parse({
@@ -601,7 +783,7 @@ describe("reliability classifier registry", () => {
     );
     expect(reliabilityMapping("release.submit.google_play", "submit")).toEqual({
       actionType: "supported",
-      evidence: false,
+      evidence: true,
       cost: false,
     });
     expect(

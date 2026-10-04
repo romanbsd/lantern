@@ -21,13 +21,16 @@ scorecard recommendation; an absent kill record does not prove that global or
 application controls allow execution.
 
 Evidence sufficiency is measurable for Chatwoot human-assist actions, Apple
-and Google Play listing publications, and Mastodon publications. The latter
-three use the evidence IDs already pinned in their proposal or package
-revision. Only evidence in the same application and observed before the
-scorecard cutoff counts as resolved. An empty, foreign, future, or missing
-link does not pass coverage. Release-submission and open-testing requests do
-not yet carry equivalent evidence links, and cost predictability remains
-unmeasured; treat those dimensions as incomplete, not healthy.
+and Google Play listing publications, Mastodon publications, Google Play draft
+release submissions, and Google Play open-testing promotions. Listing and
+social actions use evidence IDs pinned in their proposal or package revision;
+release actions use the artifact attestation and test-result evidence IDs pinned
+in the exact artifact verification. This measures whether the release's
+verification evidence resolves, not whether its market hypothesis is sound.
+Only evidence in the same application and observed before the scorecard cutoff
+counts as resolved. An empty, foreign, future, or missing link does not pass
+coverage. Cost predictability remains unmeasured; treat it as incomplete, not
+healthy.
 
 ## Record a human decision
 
