@@ -1796,9 +1796,12 @@ and open-testing promotion through the verified artifact's pinned attestation
 and test-result evidence. M13-S02g makes the PostgreSQL external-action claim
 honor a committed application-scoped capability kill: previously approved work
 stays queued until human re-enable, while the separately registered
-shutdown-safe pause path remains claimable. Billed-tool-to-action cost linkage,
-platform emergency-stop wiring, and full autonomy-policy checks at dispatch
-remain open. See
+shutdown-safe pause path remains claimable. Billed-tool-to-action cost linkage
+and full autonomy-policy checks at dispatch remain open. M13-S01b adds a durable
+global emergency-stop state, audited
+idempotent operator CLI, fail-closed preview source, and PostgreSQL claim gate;
+the capability-autonomy HTTP router and full per-action policy dispatch remain
+open. See
 [operator guidance](capability-reliability-operations.md).
 
 Build: score schema/evidence/reviewer edits/action success/reconciliation/

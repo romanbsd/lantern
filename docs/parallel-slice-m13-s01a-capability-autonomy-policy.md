@@ -130,6 +130,7 @@ them an authenticated actor.
    action; route `require_approval` into existing approvals and keep budget
    reservation, kill switches, and reconciliation authoritative.
 2. Enforce `rollingSpendCeiling` against settled plus reserved spend.
-3. Supply the platform emergency-stop source and mount the router in `app.ts`.
+3. Mount the router in `app.ts`; the platform emergency-stop source is now
+   PostgreSQL-backed, but the router is not yet a live operator API.
 4. Add a Payload/OpenSoul read view and operator command relay.
 5. Derive proposal evidence and autonomy promotions from M13-S02 scorecards.

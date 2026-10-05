@@ -19,7 +19,11 @@
       "entry": ["src/worker.ts", "src/queue-init.ts"]
     },
     "packages/db": {
-      "entry": ["src/migrate-cli.ts", "src/provision-roles-cli.ts"]
+      "entry": [
+        "src/migrate-cli.ts",
+        "src/provision-roles-cli.ts",
+        "src/platform-stop-cli.ts"
+      ]
     },
     "packages/eve-fleet": {
       "vitest": {

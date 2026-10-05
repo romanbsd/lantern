@@ -72,6 +72,7 @@ import {
   PostgresRepositoryCiEvidenceStore,
   PostgresCapabilityAutonomyStore,
   PostgresCapabilityReliabilityStore,
+  PostgresPlatformEmergencyStopStore,
   type DatabaseClient,
   type ApplicationStore,
   type AssetApprovalStore,
@@ -809,14 +810,15 @@ export function createApp(options: {
         resolveSecret(process.env, { name: secretRef }).reveal(),
     },
   );
+  const platformEmergencyStop = new PostgresPlatformEmergencyStopStore(
+    options.database.sql,
+  );
   const capabilityReliability = new CapabilityReliabilityService(
     new PostgresCapabilityReliabilityStore(options.database.sql),
     new CapabilityAutonomyService(
       new PostgresCapabilityAutonomyStore(options.database.sql),
       recordAudit,
-      // ponytail: no platform emergency-stop source yet; fail closed. Only
-      // setKill/current are reachable here, and neither consults it.
-      () => Promise.resolve(true),
+      () => platformEmergencyStop.isStopped(),
     ),
     recordAudit,
   );

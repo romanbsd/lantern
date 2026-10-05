@@ -303,6 +303,15 @@ export class PostgresExternalActionStore {
              (app.status = 'active' AND controls.external_actions_enabled)
              OR ea.action_type = ANY(${this.sql.array([...shutdownSafeCapabilities])}::text[])
            )
+           -- Missing singleton state fails closed. Only registered shutdown
+           -- actions may still stop remote delivery during a platform stop.
+           AND (
+             ea.action_type = ANY(${this.sql.array([...shutdownSafeCapabilities])}::text[])
+             OR EXISTS (
+               SELECT 1 FROM platform_emergency_stop stop
+                WHERE stop.singleton AND NOT stop.stopped
+             )
+           )
            -- A committed kill holds even previously approved work. Registered
            -- shutdown-safe actions can still stop external delivery.
            AND (

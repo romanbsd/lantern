@@ -36,6 +36,7 @@ export * from "./product-feedback-store.js";
 export * from "./product-roadmap-decision-store.js";
 export * from "./product-goal-commitment-store.js";
 export * from "./posthog-contract-coverage-store.js";
+export * from "./platform-emergency-stop-store.js";
 export * from "./release-artifact-store.js";
 export * from "./release-object-locks.js";
 export * from "./release-train-store.js";
