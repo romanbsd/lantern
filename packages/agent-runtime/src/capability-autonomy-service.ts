@@ -5,6 +5,8 @@ import {
   CapabilityActionProposalSchema,
   CapabilityAutonomyActorSchema,
   CreatePolicyDraftInputSchema,
+  DraftPolicySimulationInputSchema,
+  DraftPolicySimulationResultSchema,
   RetirePolicyRevisionInputSchema,
   SetCapabilityKillInputSchema,
   type ActivatePolicyRevisionInput,
@@ -12,15 +14,26 @@ import {
   type CapabilityActionPreview,
   type CapabilityAutonomyActor,
   type CreatePolicyDraftInput,
+  type DraftPolicySimulationInput,
   type RetirePolicyRevisionInput,
   type SetCapabilityKillInput,
 } from "@lantern/contracts";
-import { canonicalSha256, evaluateCapabilityAutonomy } from "@lantern/core";
+import {
+  canonicalSha256,
+  evaluateCapabilityAutonomy,
+  capabilityAutonomyAuthorityIncreases,
+} from "@lantern/core";
 import {
   CapabilityAutonomyNotFoundError,
+  CapabilityAutonomyRequestConflictError,
+  CapabilityAutonomyTransitionError,
   type PostgresCapabilityAutonomyStore,
 } from "@lantern/db";
-import type { AuditRecorder } from "@lantern/observability";
+import {
+  createLogger,
+  type AuditRecorder,
+  type LanternLogger,
+} from "@lantern/observability";
 import { z } from "zod";
 
 export const HistoryLimitSchema = z.number().int().min(1).max(200);
@@ -49,6 +62,9 @@ export class CapabilityAutonomyService {
     /** Owned by the broader control plane; must fail closed on error. */
     private readonly platformEmergencyStop: () => Promise<boolean>,
     private readonly now: () => Date = () => new Date(),
+    private readonly logger: LanternLogger = createLogger({
+      service: "capability-autonomy",
+    }),
   ) {}
 
   async createDraft(
@@ -268,6 +284,107 @@ export class CapabilityAutonomyService {
       },
       platformEmergencyStop: await this.platformEmergencyStop(),
     });
+  }
+
+  /** Compare one immutable draft against current rules. No state or money changes. */
+  async simulateDraft(
+    applicationId: string,
+    revisionId: string,
+    raw: DraftPolicySimulationInput,
+    rawActor: CapabilityAutonomyActor,
+  ) {
+    const input = DraftPolicySimulationInputSchema.parse(raw);
+    const actor = CapabilityAutonomyActorSchema.parse(rawActor);
+    const draft = await this.getRevision(applicationId, revisionId);
+    if (
+      draft.policy.capability !== input.proposal.capability ||
+      draft.policy.actionType !== input.proposal.actionType
+    )
+      throw new CapabilityAutonomyNotFoundError(
+        "Draft does not match the exact capability and action type",
+      );
+    if (draft.status !== "draft")
+      throw new CapabilityAutonomyTransitionError("revision_not_draft");
+    if (draft.policySha256 !== input.expectedPolicySha256)
+      throw new CapabilityAutonomyRequestConflictError(
+        "Draft policy digest does not match the reviewed policy",
+      );
+    const proposal = CapabilityActionProposalSchema.parse({
+      ...input.proposal,
+      requestedAt: this.now().toISOString(),
+    });
+    const context = await this.store.evaluationContext(
+      applicationId,
+      proposal.capability,
+      proposal.actionType,
+    );
+    if (!context)
+      throw new CapabilityAutonomyNotFoundError("Application was not found");
+    if (context.activeRevisions.length > 1)
+      throw new CapabilityAutonomyRequestConflictError(
+        "Current active policy is ambiguous",
+      );
+    const common = {
+      applicationId,
+      proposal,
+      capabilityKilled: context.capabilityKilled,
+      applicationControls: {
+        externalActionsEnabled: context.externalActionsEnabled,
+      },
+      platformEmergencyStop: await this.platformEmergencyStop(),
+    };
+    const currentEvaluation = evaluateCapabilityAutonomy({
+      ...common,
+      activeRevisions: context.activeRevisions,
+    });
+    // Local counterfactual only. Keep the persisted draft and the production
+    // evaluator's active-status check unchanged; this result cannot dispatch.
+    const draftEvaluation = evaluateCapabilityAutonomy({
+      ...common,
+      activeRevisions: [{ ...draft, status: "active" }],
+    });
+    const result = DraftPolicySimulationResultSchema.parse({
+      mode: "draft_policy_simulation",
+      advisoryOnly: true,
+      requestId: input.requestId,
+      applicationId,
+      proposal,
+      draftRevision: draft,
+      currentEvaluation,
+      draftEvaluation,
+      authorityIncreases: capabilityAutonomyAuthorityIncreases(
+        context.activeRevisions[0]?.policy ?? null,
+        draft.policy,
+      ),
+      controls: {
+        externalActionsEnabled: context.externalActionsEnabled,
+        capabilityKilled: context.capabilityKilled,
+        capabilityKillRequestId: context.killControl?.requestId ?? null,
+        platformEmergencyStop: common.platformEmergencyStop,
+      },
+      limitations: {
+        evidenceSource: "caller_supplied",
+        rollingSpendChecked: false,
+        dispatchPermissionGranted: false,
+      },
+    });
+    this.logger.info(
+      {
+        eventType: "capability_autonomy.draft_simulated",
+        applicationId,
+        actor,
+        requestId: input.requestId,
+        revisionId,
+        capability: proposal.capability,
+        actionType: proposal.actionType,
+        currentRevisionId: currentEvaluation.policyRevisionId,
+        evaluatedAt: proposal.requestedAt,
+        currentDisposition: currentEvaluation.disposition,
+        draftDisposition: draftEvaluation.disposition,
+      },
+      "Draft policy simulated without changing authority",
+    );
+    return result;
   }
 
   async current(applicationId: string, capability: string, actionType: string) {

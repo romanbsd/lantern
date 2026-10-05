@@ -14,6 +14,7 @@ import { submitLanternCommand } from "../lantern-command-endpoint";
 import { formatMicrosAsUsd } from "../operator-ui/money";
 import { OperatorAutonomyAuthoring } from "./OperatorAutonomyAuthoring";
 import { OperatorAutonomyRevisions } from "./OperatorAutonomyRevisions";
+import { OperatorAutonomySimulation } from "./OperatorAutonomySimulation";
 import type { AutonomyActivationReview } from "../autonomy-activation-reviews";
 
 type KillCommand = Extract<
@@ -309,6 +310,15 @@ export function OperatorAutonomy({
             actionType={actionType}
             activeRevision={activeRevision}
             activationReviews={activationReviews}
+          />
+          <OperatorAutonomySimulation
+            applicationId={applicationId}
+            capability={capability}
+            actionType={actionType}
+            activeRevision={activeRevision}
+            drafts={revisions}
+            externalActionsEnabled={externalActionsEnabled}
+            killControl={killControl}
           />
           <div className="rounded-xl border bg-white p-4 space-y-3 text-sm">
             <h3 className="font-semibold">Policy history</h3>

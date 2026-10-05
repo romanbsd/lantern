@@ -5,7 +5,7 @@ and pause controls** on a Reliability card. Select an exact capability and
 action type. The workspace shows application external-action controls, the
 capability pause, the active policy, and the latest 50 policy revisions.
 
-Policy evaluation currently supports previews. Full policy enforcement at
+Policy evaluation supports current-policy previews and saved-draft simulation. Full policy enforcement at
 external-action dispatch and rolling spend accounting remain follow-ons.
 Activating a policy does not bypass existing approvals, budgets, application
 controls, capability pauses, or the [platform emergency stop](platform-emergency-stop-operations.md).
@@ -90,9 +90,12 @@ identity supplied by the server. It does not write policy tables directly.
 | `POST /revisions/:revisionId/activate`              | Activate with `expectedActiveRevisionId` and human authority checks |
 | `POST /revisions/:revisionId/retire`                | Retire a revision                                                   |
 | `POST /preview`                                     | Evaluate at the server clock; no dispatch or budget reservation     |
+| `POST /revisions/:revisionId/simulate`              | Compare a pinned saved draft with current policy; advisory only     |
 | `PUT /capabilities/:capability/kill`                | Pause or resume a capability                                        |
 
-All writes require an audit reason and stable UUID `requestId`. Resume also
+State-changing writes require an audit reason and stable UUID `requestId`. Read-only
+POST previews/simulations still require the trusted origin and authenticated
+operator. Resume also
 requires `expectedKillRequestId`, copied from the current pause record, or
 explicit `null` when no record exists. A resume request body looks like:
 
@@ -161,6 +164,45 @@ These controls change stored policy only, not dispatch permission, budgets,
 approvals or kill switches. Local interaction and PostgreSQL tests are not live
 deployment proof.
 
-Next: draft-specific simulation, followed by persisted
+## Compare a saved draft with current policy
+
+M13-S01f adds **Simulate a saved draft**. Select a draft for the exact application,
+capability and action type, choose a hypothetical impact/risk/audience, and enter
+integer USD micros. Blank spend or audience size means undeclared, not zero.
+Evidence defaults to `[]`; optional references use `id` and `observedAt` (UTC ISO
+timestamp). References are hypothetical caller input, not hydrated or verified
+Lantern evidence. Duplicate IDs are deduplicated; future-dated evidence cannot
+inform the action. Insufficient or stale evidence produces a policy refusal.
+
+Choose **Compare draft with current policy**. The result displays the same
+server-clock action against current rules and **as if the draft were active**,
+with reason codes, revision/digest identities, authority increases and compared
+constraints. `authorize_without_approval` is only a counterfactual policy fit:
+the result explicitly grants no dispatch permission. Rolling spend is not checked.
+Existing budgets, approvals and stop controls remain authoritative. No draft is
+activated, no approval/action is created, and no money or audit command is recorded.
+Successful simulations emit scoped operational logs, not mutation audit records.
+
+Changing inputs clears the result. Changes to the displayed active/draft identity
+mark the result stale. A comparison is a snapshot at its displayed timestamp,
+not an activation preview or a continuing grant; review activation separately.
+The draft body is immutable, while the active-policy/application/capability
+controls come from one PostgreSQL read snapshot. The global stop is separately
+read once and fails closed if unavailable. Concurrent changes after those reads
+must be checked by the separate activation/dispatch paths.
+
+For `POST /revisions/:revisionId/simulate`, the input contains `requestId`,
+`expectedPolicySha256`, and `proposal` (the existing preview body). The saved
+draft determines the policy: arbitrary policy bodies and caller `requestedAt`
+are rejected. The API returns `{ "result": … }`; the signed Payload command is
+`capability_autonomy.draft.simulate`. The correlation UUID is not a mutation
+ledger entry: rerunning simulation may read newer state and a newer server clock.
+Expect `404` for missing/foreign/tuple-mismatched drafts, `409` for a digest
+mismatch, `422` for an already active/retired revision, and `400` for invalid
+input. Expired/not-yet-effective drafts may be simulated but cannot pass the
+corresponding time constraints. Local tests prove state preservation, not live
+production readiness.
+
+Next: persisted
 policy evaluations at dispatch and authoritative rolling spend checks. The
 global emergency stop remains operated through the trusted-host CLI.
