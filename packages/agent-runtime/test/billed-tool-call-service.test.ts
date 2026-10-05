@@ -169,6 +169,15 @@ class FakeBudget implements BilledToolBudgetPort {
   settlements: Array<{ reservationId: string; actualCostMicros: string }> = [];
   releases: string[] = [];
   failNextSettlement = false;
+  attributionMissing = false;
+  attributionCapability: string | null = null;
+
+  async getBilledToolAttribution() {
+    const last = this.reservations.at(-1)?.billedToolAttribution;
+    return this.attributionMissing || !last
+      ? null
+      : { ...last, capability: this.attributionCapability ?? last.capability };
+  }
 
   async reserve(
     request: Parameters<BilledToolBudgetPort["reserve"]>[0],
@@ -286,6 +295,42 @@ function request(
 }
 
 describe("BilledToolCallService", () => {
+  it.each(["missing", "foreign_capability"])(
+    "refuses %s accounting before returning provider authority or dispatching",
+    async (kind) => {
+      const { budget, service, calls } = fixture();
+      await service.authorize(session(), request());
+      if (kind === "missing") budget.attributionMissing = true;
+      else budget.attributionCapability = "unrelated.capability";
+      await expect(
+        service.authorize(session(), request()),
+      ).rejects.toBeInstanceOf(BilledToolPolicyError);
+      await expect(
+        service.dispatch(session(), "call-1"),
+      ).rejects.toBeInstanceOf(BilledToolPolicyError);
+      expect(calls.call?.state).toBe("authorized");
+      expect(budget.reservations).toHaveLength(1);
+      expect(budget.settlements).toHaveLength(0);
+      expect(budget.releases).toHaveLength(0);
+    },
+  );
+
+  it("rejects model-supplied cost attribution before preparing or reserving", async () => {
+    const { service, calls, budget } = fixture();
+    await expect(
+      service.authorize(session(), {
+        ...request(),
+        billedToolAttribution: {
+          billedToolCallId: randomUUID(),
+          capability: "pretend.zero_cost",
+          actionType: "billed_tool_call",
+        },
+      }),
+    ).rejects.toThrow();
+    expect(calls.call).toBeNull();
+    expect(budget.reservations).toHaveLength(0);
+  });
+
   it("reserves before dispatch and settles the provider-reported cost", async () => {
     const { budget, service } = fixture();
     const activeSession = session();
@@ -301,6 +346,11 @@ describe("BilledToolCallService", () => {
         agentId: "researcher",
         toolId,
         estimatedCostMicros: "600",
+        billedToolAttribution: {
+          billedToolCallId: authorization.call.id,
+          capability: "market.research.public_data",
+          actionType: "billed_tool_call",
+        },
       }),
     ]);
 

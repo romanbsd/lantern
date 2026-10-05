@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MoneyMicrosSchema } from "./budgets.js";
-import { IsoDateTimeSchema } from "./common.js";
+import { CapabilityNameSchema, IsoDateTimeSchema } from "./common.js";
+export { CapabilityNameSchema } from "./common.js";
 import { ApplicationIdSchema } from "./identifiers.js";
 
 /**
@@ -51,16 +52,7 @@ export type PolicyRevisionStatus = z.infer<typeof PolicyRevisionStatusSchema>;
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
 
-// Exact dotted identifiers only: "*" and other glob characters cannot parse,
-// so no revision can grant authority by wildcard.
-const ExactIdentifierSchema = z
-  .string()
-  .min(1)
-  .max(200)
-  // Same identifier grammar as schedule and billed-tool capabilities.
-  .regex(/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/);
-export const CapabilityNameSchema = ExactIdentifierSchema;
-export const CapabilityActionTypeSchema = ExactIdentifierSchema;
+export const CapabilityActionTypeSchema = CapabilityNameSchema;
 
 const LocalStartTimeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 // "24:00" closes a window at midnight; it can never start one.

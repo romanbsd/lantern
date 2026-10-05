@@ -44,6 +44,10 @@ services do not yet supply those snapshots. Human approval cannot turn that
 evaluation into an authorization; activating a policy does not create accounting.
 See [the rolling-spend slice](slice-m13-s01g-rolling-spend-evaluation.md) for
 snapshot validation and the remaining ledger/dispatch work.
+M13-S01h now records canonical billed-tool cost identities before dispatch, but
+does not yet supply rolling snapshots. Unattributed historical calls cannot gain
+fresh execution authority; they are not automatically remapped using today's
+policy. See [cost attribution and migration behavior](slice-m13-s01h-billed-tool-cost-attribution.md).
 
 Choose **Review draft** to compare the proposed body against the currently
 displayed active policy, then **Confirm draft**. Edits require a new review.
