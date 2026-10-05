@@ -13,6 +13,8 @@ import {
 import { submitLanternCommand } from "../lantern-command-endpoint";
 import { formatMicrosAsUsd } from "../operator-ui/money";
 import { OperatorAutonomyAuthoring } from "./OperatorAutonomyAuthoring";
+import { OperatorAutonomyRevisions } from "./OperatorAutonomyRevisions";
+import type { AutonomyActivationReview } from "../autonomy-activation-reviews";
 
 type KillCommand = Extract<
   PayloadOperatorCommand,
@@ -61,6 +63,7 @@ export function OperatorAutonomy({
   revisions,
   hasMore,
   queryError,
+  activationReviews = [],
 }: {
   applicationId: string;
   capability: string;
@@ -71,6 +74,7 @@ export function OperatorAutonomy({
   revisions: readonly CapabilityAutonomyPolicyRevision[];
   hasMore: boolean;
   queryError: string | null;
+  activationReviews?: readonly AutonomyActivationReview[];
 }) {
   const router = useRouter();
   const [reason, setReason] = useState("");
@@ -298,6 +302,13 @@ export function OperatorAutonomy({
             capability={capability}
             actionType={actionType}
             activeRevision={activeRevision}
+          />
+          <OperatorAutonomyRevisions
+            applicationId={applicationId}
+            capability={capability}
+            actionType={actionType}
+            activeRevision={activeRevision}
+            activationReviews={activationReviews}
           />
           <div className="rounded-xl border bg-white p-4 space-y-3 text-sm">
             <h3 className="font-semibold">Policy history</h3>

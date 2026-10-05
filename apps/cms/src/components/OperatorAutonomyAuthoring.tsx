@@ -14,7 +14,7 @@ import {
   type CapabilityAutonomyPolicyRevision,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
-import { submitLanternCommand } from "../lantern-command-endpoint";
+import { sendLanternCommand as send } from "../operator-ui/command-response";
 
 type DraftCommand = Extract<
   PayloadOperatorCommand,
@@ -25,12 +25,6 @@ const DraftResponse = z.object({
 });
 const PreviewResponse = z.object({ result: AutonomyEvaluationSchema });
 const UNKNOWN = "Outcome unknown. Retry the saved draft request.";
-
-async function send(command: PayloadOperatorCommand) {
-  const response = await submitLanternCommand(command);
-  const body: unknown = await response.json().catch(() => null);
-  return { ok: response.ok, status: response.status, body };
-}
 
 export function OperatorAutonomyAuthoring({
   applicationId,

@@ -13,6 +13,7 @@
   "dependencies": {
     "@lantern/config": "workspace:*",
     "@lantern/contracts": "workspace:*",
+    "@lantern/core": "workspace:*",
     "@lantern/db": "workspace:*",
     "@lantern/observability": "workspace:*",
     "@payloadcms/db-postgres": "^3.90.2",

@@ -268,6 +268,18 @@ export const PolicyRetirementResultSchema = z
     previousStatus: PolicyRevisionStatusSchema,
   })
   .strict();
+
+// Transport correlation is separate from immutable, historically stored receipts.
+export const PolicyActivationReceiptSchema =
+  PolicyActivationResultSchema.extend({
+    requestId: z.uuid(),
+    replayed: z.boolean(),
+  });
+export const PolicyRetirementReceiptSchema =
+  PolicyRetirementResultSchema.extend({
+    requestId: z.uuid(),
+    replayed: z.boolean(),
+  });
 export const CapabilityKillResultSchema = z
   .object({ control: CapabilityKillControlSchema })
   .strict();
