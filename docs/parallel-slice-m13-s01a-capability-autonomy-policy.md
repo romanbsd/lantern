@@ -35,7 +35,8 @@ Levels, in increasing authority: `observe`, `propose`, `draft`,
 risk class (0–4), reversible-only flag, permitted audience classes, optional
 maximum audience size, optional local-time windows (IANA zone, no overnight
 wrap), per-action spend ceiling in integer micros, optional rolling ceiling
-(recorded, not yet enforced — needs spend history), evidence minimum count and
+(evaluated fail-closed by M13-S01g; production spend-history sourcing remains
+unfinished), evidence minimum count and
 maximum age, and a mandatory `[effectiveFrom, expiresAt)` range.
 
 Contract validation rejects wildcards (capability and action type are dotted
@@ -129,7 +130,11 @@ them an authenticated actor.
    call, persisting the evaluation (revision ID, digest, reasons) with the
    action; route `require_approval` into existing approvals and keep budget
    reservation, kill switches, and reconciliation authoritative.
-2. Enforce `rollingSpendCeiling` against settled plus reserved spend.
+2. Source `rollingSpendCeiling` accounting from canonical ledger/action links
+   and recheck it atomically at dispatch. M13-S01g implements deterministic
+   snapshot validation and settled + reserved + proposed comparison, with a
+   missing-data denial in production previews; it does not yet supply the
+   authoritative snapshots or claim dispatch enforcement.
 3. Delivered in M13-S01c: mount the router in `app.ts` with the PostgreSQL-backed
    emergency-stop source and a shared service for API and Payload commands.
 4. Delivered in M13-S01c: Payload current-policy/history view and reviewed

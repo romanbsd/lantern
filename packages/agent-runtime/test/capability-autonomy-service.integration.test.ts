@@ -352,5 +352,75 @@ if (!databaseUrl) {
         service.getRevision(applicationId, randomUUID()),
       ).rejects.toBeInstanceOf(CapabilityAutonomyNotFoundError);
     });
+    it("keeps persisted bounded-spend policies denied without authoritative rolling accounting", async () => {
+      const capability = "rolling.spend.test";
+      const actionType = "spending_action";
+      const saved = await service.createDraft(
+        applicationId,
+        {
+          requestId: randomUUID(),
+          policy: body({
+            capability,
+            actionType,
+            autonomyLevel: "bounded_spend",
+            maxSpendPerActionMicros: "10",
+            rollingSpendCeiling: { ceilingMicros: "100", periodDays: 30 },
+          }),
+          reason: "Verify fail-closed rolling accounting",
+        },
+        human,
+      );
+      const proposed = proposal({
+        capability,
+        actionType,
+        proposedSpendMicros: "1",
+      });
+      const before =
+        await sql`SELECT count(*)::int AS count FROM budget_reservations WHERE application_id = ${applicationId}`;
+      const simulation = await service.simulateDraft(
+        applicationId,
+        saved.revision.id,
+        {
+          requestId: randomUUID(),
+          expectedPolicySha256: saved.revision.policySha256,
+          proposal: proposed,
+        },
+        human,
+      );
+      expect(simulation.draftEvaluation).toMatchObject({
+        disposition: "deny",
+        reasons: ["rolling_spend_unavailable"],
+      });
+      await service.activate(
+        applicationId,
+        saved.revision.id,
+        {
+          requestId: randomUUID(),
+          expectedActiveRevisionId: null,
+          reason: "Test policy activation, not dispatch",
+        },
+        human,
+      );
+      const auditCount = audits.length;
+      const result = await service.preview(applicationId, proposed);
+      expect(result).toMatchObject({
+        disposition: "deny",
+        reasons: ["rolling_spend_unavailable"],
+        policyRevisionId: saved.revision.id,
+        policySha256: saved.revision.policySha256,
+      });
+      expect(result.constraints).toMatchObject({
+        spendMicros: {
+          rollingSpend: { status: "unavailable", snapshot: null },
+        },
+      });
+      expect(audits).toHaveLength(auditCount);
+      expect(
+        await sql`SELECT count(*)::int AS count FROM budget_reservations WHERE application_id = ${applicationId}`,
+      ).toEqual(before);
+      expect(
+        (await service.getRevision(applicationId, saved.revision.id)).status,
+      ).toBe("active");
+    });
   });
 }

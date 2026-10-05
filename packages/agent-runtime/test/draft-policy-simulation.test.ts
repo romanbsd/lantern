@@ -201,6 +201,59 @@ describe("saved draft counterfactual simulation", () => {
       service.simulateDraft(applicationId, draft.id, input, actor),
     ).rejects.toThrow("Stop unavailable");
   });
+  it("does not authorize a spending draft when rolling accounting is unavailable", async () => {
+    vi.mocked(store.getRevision).mockResolvedValueOnce({
+      ...draft,
+      policy: {
+        ...draft.policy,
+        autonomyLevel: "bounded_spend",
+        maxSpendPerActionMicros: "10",
+        rollingSpendCeiling: { ceilingMicros: "100", periodDays: 30 },
+      },
+    });
+    const result = await service.simulateDraft(
+      applicationId,
+      draft.id,
+      input,
+      actor,
+    );
+    expect(result.currentEvaluation.disposition).toBe("require_approval");
+    expect(result.draftEvaluation.disposition).toBe("deny");
+    expect(result.draftEvaluation.reasons).toEqual([
+      "rolling_spend_unavailable",
+    ]);
+    expect(result.draftEvaluation.constraints).toMatchObject({
+      spendMicros: { rollingSpend: { status: "unavailable", snapshot: null } },
+    });
+    expect(result.limitations).toMatchObject({
+      rollingSpendChecked: false,
+      dispatchPermissionGranted: false,
+    });
+    expect(audit).not.toHaveBeenCalled();
+    expect(store.activate).not.toHaveBeenCalled();
+  });
+
+  it("does not let proposal inputs supply trusted accounting", async () => {
+    await expect(
+      service.preview(applicationId, {
+        ...input.proposal,
+        rollingSpendSnapshot: { source: "budget_ledger" },
+      } as never),
+    ).rejects.toThrow();
+    await expect(
+      service.simulateDraft(
+        applicationId,
+        draft.id,
+        {
+          ...input,
+          rollingSpendSnapshot: { source: "budget_ledger" },
+        } as never,
+        actor,
+      ),
+    ).rejects.toThrow();
+    expect(store.evaluationContext).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
+  });
   it("returns missing-current denial while separately simulating the draft", async () => {
     context.activeRevisions = [];
     const result = await service.simulateDraft(

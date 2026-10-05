@@ -3,6 +3,8 @@ import {
   AutonomyLevels,
   autonomyLevelExecutes,
   AutonomyReasonCodes,
+  AutonomyRollingSpendSnapshotSchema,
+  type AutonomyRollingSpendSnapshot,
   type ApplicationControls,
   type AutonomyEvaluation,
   type AutonomyLevel,
@@ -23,6 +25,8 @@ export type CapabilityAutonomyEvaluationInput = {
   applicationControls: Pick<ApplicationControls, "externalActionsEnabled">;
   /** Owned by the broader control plane; never stored by this module. */
   platformEmergencyStop: boolean;
+  /** Trusted accounting reader only; transport proposal schemas exclude this. */
+  rollingSpendSnapshot?: AutonomyRollingSpendSnapshot;
 };
 
 // Every catalog code must be classified here. Only within_policy on its own
@@ -48,6 +52,9 @@ const DISPOSITION_OF: Record<
   spend_undeclared: "require_approval",
   spend_not_permitted: "require_approval",
   spend_exceeds_per_action_limit: "require_approval",
+  rolling_spend_unavailable: "deny",
+  rolling_spend_snapshot_invalid: "deny",
+  rolling_spend_ceiling_exceeded: "deny",
   audience_class_not_permitted: "require_approval",
   audience_size_undeclared: "require_approval",
   audience_size_exceeds_limit: "require_approval",
@@ -138,6 +145,8 @@ export function evaluateCapabilityAutonomy(
   else if (spend > BigInt(policy.maxSpendPerActionMicros))
     reasons.add("spend_exceeds_per_action_limit");
 
+  const rollingSpend = evaluateRollingSpend(input, revision, spend, reasons);
+
   if (!policy.permittedAudienceClasses.includes(proposal.audienceClass))
     reasons.add("audience_class_not_permitted");
   if (policy.maxAudienceSize !== null) {
@@ -194,8 +203,8 @@ export function evaluateCapabilityAutonomy(
     spendMicros: {
       requested: proposal.proposedSpendMicros ?? null,
       maxPerAction: policy.maxSpendPerActionMicros,
-      // Metadata only: the budget ledger enforces rolling spend.
       rollingCeiling: policy.rollingSpendCeiling,
+      rollingSpend,
     },
     audience: {
       class: proposal.audienceClass,
@@ -219,6 +228,57 @@ export function evaluateCapabilityAutonomy(
       requestedAt: proposal.requestedAt,
     },
   });
+}
+
+function evaluateRollingSpend(
+  input: CapabilityAutonomyEvaluationInput,
+  revision: CapabilityAutonomyPolicyRevision,
+  proposedSpend: bigint | undefined,
+  reasons: Set<AutonomyReasonCode>,
+) {
+  const ceiling = revision.policy.rollingSpendCeiling;
+  if (!ceiling)
+    return { status: "not_configured", snapshot: null, projectedMicros: null };
+  if (!input.rollingSpendSnapshot) {
+    reasons.add("rolling_spend_unavailable");
+    return { status: "unavailable", snapshot: null, projectedMicros: null };
+  }
+  const parsed = AutonomyRollingSpendSnapshotSchema.safeParse(
+    input.rollingSpendSnapshot,
+  );
+  if (
+    !parsed.success ||
+    parsed.data.applicationId !== input.applicationId ||
+    parsed.data.capability !== input.proposal.capability ||
+    parsed.data.actionType !== input.proposal.actionType ||
+    parsed.data.policyRevisionId !== revision.id ||
+    parsed.data.policySha256 !== revision.policySha256 ||
+    parsed.data.periodDays !== ceiling.periodDays ||
+    Date.parse(parsed.data.asOf) !== Date.parse(input.proposal.requestedAt)
+  ) {
+    reasons.add("rolling_spend_snapshot_invalid");
+    // Never echo malformed or foreign accounting records into the result.
+    return { status: "invalid", snapshot: null, projectedMicros: null };
+  }
+  if (proposedSpend === undefined) {
+    reasons.add("rolling_spend_unavailable");
+    return {
+      status: "proposal_spend_undeclared",
+      snapshot: parsed.data,
+      projectedMicros: null,
+    };
+  }
+  const projected =
+    BigInt(parsed.data.settledSpendMicros) +
+    BigInt(parsed.data.outstandingReservedMicros) +
+    proposedSpend;
+  if (projected > BigInt(ceiling.ceilingMicros))
+    reasons.add("rolling_spend_ceiling_exceeded");
+  return {
+    status: "checked",
+    snapshot: parsed.data,
+    projectedMicros: projected.toString(),
+  };
 }
 
 function finish(

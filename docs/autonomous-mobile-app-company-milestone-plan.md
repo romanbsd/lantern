@@ -1809,7 +1809,14 @@ before/after review, human-authority increase disclosure, stale-state checks and
 correlated stable-request recovery. M13-S01f adds read-only saved-draft/current-policy
 comparison through the canonical service, authenticated API and Payload relay,
 with pinned digests, one server clock, unchanged stop gates and explicit
-hypothetical-evidence/rolling-spend limitations. Full per-action policy
+hypothetical-evidence/rolling-spend limitations. M13-S01g adds fail-closed
+rolling-ceiling evaluation: scope-, policy- and clock-bound accounting inputs,
+integer-micro settled/reserved/proposed totals, and hard denials for missing,
+invalid or over-ceiling accounting. Production previews/simulations currently
+exercise the missing-data denial; authoritative ledger-to-action sourcing and
+atomic dispatch integration remain open. See the
+[slice boundary and next steps](slice-m13-s01g-rolling-spend-evaluation.md).
+Full per-action policy
 dispatch remain open. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 

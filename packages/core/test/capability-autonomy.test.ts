@@ -1,6 +1,7 @@
 import {
   AutonomyReasonCodes,
   CapabilityAutonomyPolicyBodySchema,
+  AutonomyRollingSpendSnapshotSchema,
   type CapabilityActionProposal,
   type CapabilityAutonomyPolicyBody,
   type CapabilityAutonomyPolicyRevision,
@@ -306,10 +307,26 @@ describe("evaluateCapabilityAutonomy", () => {
       maxSpendPerActionMicros: "5000000",
       rollingSpendCeiling: { ceilingMicros: "50000000", periodDays: 30 },
     });
+    const snapshot = () =>
+      AutonomyRollingSpendSnapshotSchema.parse({
+        snapshotId: "55555555-5555-4555-8555-555555555555",
+        source: "budget_ledger",
+        applicationId,
+        capability: spending.policy.capability,
+        actionType: spending.policy.actionType,
+        policyRevisionId: spending.id,
+        policySha256: spending.policySha256,
+        periodDays: 30,
+        windowStart: "2026-05-02T12:00:00.000Z",
+        asOf: requestedAt,
+        settledSpendMicros: "0",
+        outstandingReservedMicros: "0",
+      });
     const spend = (proposedSpendMicros: string | undefined) =>
       evaluate({
         activeRevisions: [spending],
         proposal: proposal({ proposedSpendMicros }),
+        rollingSpendSnapshot: snapshot(),
       });
 
     it("authorizes below and exactly at the per-action limit", () => {
@@ -322,7 +339,11 @@ describe("evaluateCapabilityAutonomy", () => {
       expect(spend("5000001").reasons).toEqual([
         "spend_exceeds_per_action_limit",
       ]);
-      expect(spend(undefined).reasons).toEqual(["spend_undeclared"]);
+      expect(spend(undefined).reasons).toEqual([
+        "spend_undeclared",
+        "rolling_spend_unavailable",
+      ]);
+      expect(spend(undefined).disposition).toBe("deny");
     });
 
     it("compares beyond double precision without rounding", () => {
@@ -343,15 +364,156 @@ describe("evaluateCapabilityAutonomy", () => {
         evaluate({
           activeRevisions: [spending],
           proposal: proposal({ reversible: false, riskClass: 3 }),
+          rollingSpendSnapshot: snapshot(),
         }).reasons,
       ).toEqual(["risk_class_exceeds_policy", "irreversible_action"]);
     });
 
-    it("reports the rolling ceiling as metadata without enforcing it", () => {
+    it("records checked rolling accounting alongside the ceiling", () => {
       expect(spend("1").constraints).toMatchObject({
         spendMicros: {
           rollingCeiling: { ceilingMicros: "50000000", periodDays: 30 },
+          rollingSpend: {
+            status: "checked",
+            projectedMicros: "1",
+            snapshot: { snapshotId: snapshot().snapshotId },
+          },
         },
+      });
+    });
+
+    it("denies a configured ceiling without a trusted accounting snapshot, even for zero spend", () => {
+      const result = evaluate({ activeRevisions: [spending] });
+      expect(result.disposition).toBe("deny");
+      expect(result.reasons).toEqual(["rolling_spend_unavailable"]);
+      expect(result.constraints).toMatchObject({
+        spendMicros: {
+          rollingSpend: { status: "unavailable", snapshot: null },
+        },
+      });
+    });
+
+    it.each([
+      ["39999999", "authorize_without_approval"],
+      ["40000000", "authorize_without_approval"],
+      ["40000001", "deny"],
+    ] as const)(
+      "counts settled %s plus reservations and proposal without rounding",
+      (settledSpendMicros, disposition) => {
+        const result = evaluate({
+          activeRevisions: [spending],
+          proposal: proposal({ proposedSpendMicros: "5000000" }),
+          rollingSpendSnapshot: {
+            ...snapshot(),
+            settledSpendMicros,
+            outstandingReservedMicros: "5000000",
+          },
+        });
+        expect(result.disposition).toBe(disposition);
+        expect(result.reasons).toEqual(
+          disposition === "deny"
+            ? ["rolling_spend_ceiling_exceeded"]
+            : ["within_policy"],
+        );
+        expect(result.constraints).toMatchObject({
+          spendMicros: {
+            rollingSpend: {
+              projectedMicros: (
+                BigInt(settledSpendMicros) + 10000000n
+              ).toString(),
+            },
+          },
+        });
+      },
+    );
+
+    it.each([
+      { applicationId: otherApplicationId },
+      { capability: "foreign.capability" },
+      { actionType: "foreign_action" },
+      { policyRevisionId: otherApplicationId },
+      { policySha256: "f".repeat(64) },
+      { periodDays: 29 },
+      {
+        asOf: "2026-06-01T12:00:00.001Z",
+        windowStart: "2026-05-02T12:00:00.001Z",
+      },
+      {
+        asOf: "2026-06-01T11:59:59.999Z",
+        windowStart: "2026-05-02T11:59:59.999Z",
+      },
+      { windowStart: "2026-05-02T12:00:00.001Z" },
+      { settledSpendMicros: "-1" },
+      { outstandingReservedMicros: "-1" },
+      { settledSpendMicros: "1.5" },
+      { source: "model_claim" },
+      { unexpected: "field" },
+    ])(
+      "denies malformed or mismatched accounting without echoing it: %j",
+      (corruption) => {
+        const result = evaluate({
+          activeRevisions: [spending],
+          rollingSpendSnapshot: { ...snapshot(), ...corruption } as never,
+        });
+        expect(result.disposition).toBe("deny");
+        expect(result.reasons).toEqual(["rolling_spend_snapshot_invalid"]);
+        expect(result.constraints).toMatchObject({
+          spendMicros: {
+            rollingSpend: {
+              status: "invalid",
+              snapshot: null,
+              projectedMicros: null,
+            },
+          },
+        });
+      },
+    );
+
+    it("preserves stop gates even with valid accounting below the ceiling", () => {
+      expect(
+        evaluate({
+          activeRevisions: [spending],
+          rollingSpendSnapshot: snapshot(),
+          platformEmergencyStop: true,
+          capabilityKilled: true,
+          applicationControls: { externalActionsEnabled: false },
+        }).reasons,
+      ).toEqual([
+        "platform_emergency_stop",
+        "application_external_actions_disabled",
+        "capability_killed",
+      ]);
+    });
+
+    it("adds integer-micro amounts beyond double precision exactly", () => {
+      const large = revision({
+        autonomyLevel: "bounded_spend",
+        maxSpendPerActionMicros: "9007199254740994",
+        rollingSpendCeiling: {
+          ceilingMicros: "9007199254740998",
+          periodDays: 30,
+        },
+      });
+      const account = {
+        ...snapshot(),
+        settledSpendMicros: "9007199254740993",
+        outstandingReservedMicros: "1",
+      };
+      expect(
+        evaluate({
+          activeRevisions: [large],
+          rollingSpendSnapshot: account,
+          proposal: proposal({ proposedSpendMicros: "4" }),
+        }).disposition,
+      ).toBe("authorize_without_approval");
+      const refused = evaluate({
+        activeRevisions: [large],
+        rollingSpendSnapshot: account,
+        proposal: proposal({ proposedSpendMicros: "5" }),
+      });
+      expect(refused.reasons).toEqual(["rolling_spend_ceiling_exceeded"]);
+      expect(refused.constraints).toMatchObject({
+        spendMicros: { rollingSpend: { projectedMicros: "9007199254740999" } },
       });
     });
   });

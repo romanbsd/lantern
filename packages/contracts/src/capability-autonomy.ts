@@ -125,6 +125,33 @@ export const RollingSpendCeilingSchema = z
   })
   .strict();
 
+/** Internal accounting input, never accepted from an operator/model proposal. */
+export const AutonomyRollingSpendSnapshotSchema = z
+  .object({
+    snapshotId: z.uuid(),
+    source: z.literal("budget_ledger"),
+    applicationId: ApplicationIdSchema,
+    capability: CapabilityNameSchema,
+    actionType: CapabilityActionTypeSchema,
+    policyRevisionId: z.uuid(),
+    policySha256: Sha256Schema,
+    periodDays: RollingSpendCeilingSchema.shape.periodDays,
+    windowStart: IsoDateTimeSchema,
+    asOf: IsoDateTimeSchema,
+    settledSpendMicros: MoneyMicrosSchema,
+    outstandingReservedMicros: MoneyMicrosSchema,
+  })
+  .strict()
+  .refine(
+    (snapshot) =>
+      Date.parse(snapshot.asOf) - Date.parse(snapshot.windowStart) ===
+      snapshot.periodDays * 86_400_000,
+    { message: "Rolling spend snapshot must cover the exact UTC period" },
+  );
+export type AutonomyRollingSpendSnapshot = z.infer<
+  typeof AutonomyRollingSpendSnapshotSchema
+>;
+
 /** The authority-bearing policy body; its canonical digest is policySha256. */
 export const CapabilityAutonomyPolicyBodySchema = z
   .object({
@@ -377,6 +404,12 @@ export type AutonomyDisposition = z.infer<typeof AutonomyDispositionSchema>;
  * Stable machine-readable reason codes, in the fixed order the evaluator
  * reports them. Never renumber or rename: callers persist these.
  */
+export const AutonomyRollingSpendReasonCodes = [
+  "rolling_spend_unavailable",
+  "rolling_spend_snapshot_invalid",
+  "rolling_spend_ceiling_exceeded",
+] as const;
+
 export const AutonomyReasonCodes = [
   "platform_emergency_stop",
   "application_external_actions_disabled",
@@ -395,6 +428,7 @@ export const AutonomyReasonCodes = [
   "spend_undeclared",
   "spend_not_permitted",
   "spend_exceeds_per_action_limit",
+  ...AutonomyRollingSpendReasonCodes,
   "audience_class_not_permitted",
   "audience_size_undeclared",
   "audience_size_exceeds_limit",
@@ -420,7 +454,11 @@ export const AutonomyEvaluationSchema = z
     ({ disposition, reasons }) =>
       (disposition === "authorize_without_approval") ===
         (reasons.length === 1 && reasons[0] === "within_policy") &&
-      (reasons.length === 1 || !reasons.includes("within_policy")),
+      (reasons.length === 1 || !reasons.includes("within_policy")) &&
+      (disposition === "deny" ||
+        !reasons.some((reason) =>
+          AutonomyRollingSpendReasonCodes.some((blocked) => blocked === reason),
+        )),
     { message: "disposition does not match reasons" },
   );
 export type AutonomyEvaluation = z.infer<typeof AutonomyEvaluationSchema>;

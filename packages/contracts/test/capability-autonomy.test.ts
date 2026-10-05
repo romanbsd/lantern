@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  AutonomyRollingSpendReasonCodes,
   AutonomyEvaluationSchema,
   CapabilityAutonomyPolicyBodySchema,
   CapabilityNameSchema,
@@ -199,4 +200,31 @@ describe("capability autonomy policy contract", () => {
       valid("require_approval", ["within_policy", "risk_class_exceeds_policy"]),
     ).toBe(false);
   });
+  it.each(AutonomyRollingSpendReasonCodes)(
+    "cannot downgrade %s to an approval request",
+    (reason) => {
+      for (const disposition of [
+        "authorize_without_approval",
+        "require_approval",
+      ])
+        expect(
+          AutonomyEvaluationSchema.safeParse({
+            disposition,
+            reasons: [reason],
+            policyRevisionId: null,
+            policySha256: null,
+            constraints: {},
+          }).success,
+        ).toBe(false);
+      expect(
+        AutonomyEvaluationSchema.safeParse({
+          disposition: "deny",
+          reasons: [reason],
+          policyRevisionId: null,
+          policySha256: null,
+          constraints: {},
+        }).success,
+      ).toBe(true);
+    },
+  );
 });
