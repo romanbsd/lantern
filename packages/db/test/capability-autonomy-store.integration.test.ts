@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
+import type { ExternalAction } from "@lantern/company-model";
 import {
   CapabilityAutonomyPolicyBodySchema,
   type CapabilityAutonomyActor,
@@ -16,6 +17,7 @@ import {
   CapabilityAutonomyStaleRevisionError,
   CapabilityAutonomyTransitionError,
   PostgresCapabilityAutonomyStore,
+  PostgresExternalActionStore,
 } from "../src/index.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -578,6 +580,85 @@ if (!databaseUrl) {
         (await store.evaluationContext(applicationId, capability, "send"))
           ?.killControl,
       ).toEqual(enabled.result.control);
+    });
+
+    it("holds approved actions while killed without blocking other applications or shutdown-safe work", async () => {
+      const actions = new PostgresExternalActionStore(sql);
+      const capability = "reliability.dispatch_test";
+      const pauseCapability = "reliability.pause_test";
+      const propose = (application: string, actionCapability: string) => {
+        const request = { operation: actionCapability };
+        const action: ExternalAction = {
+          id: randomUUID(),
+          type: "external_action",
+          schemaVersion: "1.0.0",
+          companyId,
+          applicationId: application,
+          createdAt: now,
+          createdBy: human,
+          traceId: randomUUID(),
+          causationId: null,
+          correlationId: null,
+          provenance: [],
+          runId: null,
+          capability: actionCapability,
+          riskClass: 0,
+          status: "approved",
+          request,
+          requestSha256: canonicalSha256(request),
+          idempotencyKey: randomUUID(),
+          approvalId: null,
+          providerReference: null,
+        };
+        return actions.propose(action);
+      };
+      const setKill = (
+        application: string,
+        actionCapability: string,
+        killed: boolean,
+      ) =>
+        store.setKill({
+          applicationId: application,
+          capability: actionCapability,
+          killed,
+          requestId: randomUUID(),
+          requestSha256: canonicalSha256({
+            application,
+            actionCapability,
+            killed,
+          }),
+          actor: human,
+          reason: "dispatch safety test",
+          now,
+        });
+
+      const held = await propose(applicationId, capability);
+      const other = await propose(otherApplicationId, capability);
+      await setKill(applicationId, capability, true);
+      const foreignClaim = await actions.claimNextApproved([capability]);
+      expect(foreignClaim?.action.id).toBe(other.id);
+      expect(await actions.claimNextApproved([capability])).toBeNull();
+      expect(
+        (await actions.list(applicationId)).find(
+          (action) => action.id === held.id,
+        ),
+      ).toMatchObject({ status: "approved" });
+
+      await setKill(applicationId, capability, false);
+      const resumedClaim = await actions.claimNextApproved([capability]);
+      expect(resumedClaim?.action.id).toBe(held.id);
+      expect(resumedClaim?.attempt).toBe(1);
+
+      const pause = await propose(applicationId, pauseCapability);
+      await setKill(applicationId, pauseCapability, true);
+      expect(await actions.claimNextApproved([pauseCapability])).toBeNull();
+      expect(
+        (
+          await actions.claimNextApproved([pauseCapability], 60_000, [
+            pauseCapability,
+          ])
+        )?.action.id,
+      ).toBe(pause.id);
     });
 
     it("reads application controls into the evaluation context", async () => {
