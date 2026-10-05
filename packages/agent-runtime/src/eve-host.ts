@@ -139,7 +139,7 @@ export function createPostgresEveBudgetPort(sql: Sql): EveBudgetPort {
       );
       logger.info(
         {
-          eventType: "budget.model_reservation_resolved",
+          eventType: "budget.model_reserved",
           actor: { kind: "service", id: "eve-budget-port" },
           applicationId: input.applicationId,
           runId: input.agentRunId,
@@ -148,7 +148,7 @@ export function createPostgresEveBudgetPort(sql: Sql): EveBudgetPort {
           costKind: "model",
           executor: "eve",
         },
-        "Canonical model budget reservation resolved",
+        "Model budget reserve completed",
       );
       return { reservationId: reservation.reservationId };
     },
