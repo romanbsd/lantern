@@ -1,0 +1,307 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  CapabilityAutonomyPolicyRevisionSchema,
+  DraftPolicySimulationResultSchema,
+  type DraftPolicySimulationInput,
+} from "@lantern/contracts";
+import { createLogger } from "@lantern/observability";
+import { evaluateCapabilityAutonomy } from "@lantern/core";
+import {
+  CapabilityAutonomyNotFoundError,
+  CapabilityAutonomyRequestConflictError,
+  CapabilityAutonomyTransitionError,
+} from "@lantern/db";
+import {
+  CapabilityAutonomyService,
+  type CapabilityAutonomyStore,
+} from "../src/capability-autonomy-service.js";
+
+const applicationId = "11111111-1111-4111-8111-111111111111";
+const now = "2026-06-01T12:00:00.000Z";
+const draft = CapabilityAutonomyPolicyRevisionSchema.parse({
+  id: "22222222-2222-4222-8222-222222222222",
+  applicationId,
+  version: 2,
+  status: "draft",
+  policy: {
+    capability: "social.publish",
+    actionType: "mastodon_post",
+    autonomyLevel: "low_risk_execute",
+    maxRiskClass: 1,
+    reversibleOnly: true,
+    permittedAudienceClasses: ["existing_users"],
+    maxAudienceSize: 10,
+    timeWindows: null,
+    maxSpendPerActionMicros: "0",
+    rollingSpendCeiling: null,
+    evidence: { minimumCount: 1, maxAgeSeconds: 3600 },
+    effectiveFrom: "2026-01-01T00:00:00.000Z",
+    expiresAt: "2027-01-01T00:00:00.000Z",
+  },
+  policySha256: "a".repeat(64),
+  requestId: "33333333-3333-4333-8333-333333333333",
+  requestSha256: "b".repeat(64),
+  supersedesRevisionId: null,
+  createdBy: { kind: "human", id: "operator" },
+  creationReason: "Pilot",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  activatedBy: null,
+  activationReason: null,
+  activatedAt: null,
+  retiredBy: null,
+  retirementReason: null,
+  retiredAt: null,
+});
+const active = {
+  ...draft,
+  id: "44444444-4444-4444-8444-444444444444",
+  version: 1,
+  status: "active" as const,
+  policySha256: "c".repeat(64),
+  policy: { ...draft.policy, autonomyLevel: "propose" as const },
+};
+const input: DraftPolicySimulationInput = {
+  requestId: "55555555-5555-4555-8555-555555555555",
+  expectedPolicySha256: draft.policySha256,
+  proposal: {
+    capability: "social.publish",
+    actionType: "mastodon_post",
+    impactClass: "external_mutation",
+    riskClass: 1,
+    reversible: true,
+    proposedSpendMicros: "0",
+    audienceClass: "existing_users",
+    audienceSize: 10,
+    evidence: [{ id: "evidence-1", observedAt: "2026-06-01T11:30:00.000Z" }],
+  },
+};
+const actor = { kind: "human", id: "operator" } as const;
+
+describe("saved draft counterfactual simulation", () => {
+  let context: {
+    activeRevisions: (typeof active)[];
+    capabilityKilled: boolean;
+    externalActionsEnabled: boolean;
+    killControl: null;
+  };
+  let store: CapabilityAutonomyStore;
+  const audit = vi.fn();
+  const stop = vi.fn(async () => false);
+  const clock = vi.fn(() => new Date(now));
+  let service: CapabilityAutonomyService;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    stop.mockResolvedValue(false);
+    context = {
+      activeRevisions: [active],
+      capabilityKilled: false,
+      externalActionsEnabled: true,
+      killControl: null,
+    };
+    store = {
+      createDraft: vi.fn<CapabilityAutonomyStore["createDraft"]>(),
+      activate: vi.fn<CapabilityAutonomyStore["activate"]>(),
+      retire: vi.fn<CapabilityAutonomyStore["retire"]>(),
+      setKill: vi.fn<CapabilityAutonomyStore["setKill"]>(),
+      getRevision: vi.fn(async () => structuredClone(draft)),
+      evaluationContext: vi.fn(async () => context),
+      listRevisions: vi.fn(async () => []),
+      applicationExists: vi.fn(async () => true),
+    };
+    service = new CapabilityAutonomyService(
+      store,
+      audit,
+      stop,
+      clock,
+      createLogger({ service: "test", level: "silent" }),
+    );
+  });
+  it("compares the same action and clock without mutating any draft, ledger or authority", async () => {
+    const before = structuredClone({ draft, active, context });
+    const result = await service.simulateDraft(
+      applicationId,
+      draft.id,
+      input,
+      actor,
+    );
+    expect(result.currentEvaluation.disposition).toBe("require_approval");
+    expect(result.draftEvaluation.reasons).toEqual(["within_policy"]);
+    expect(result).toMatchObject({
+      mode: "draft_policy_simulation",
+      advisoryOnly: true,
+      requestId: input.requestId,
+      draftRevision: { status: "draft" },
+      limitations: {
+        dispatchPermissionGranted: false,
+        rollingSpendChecked: false,
+        evidenceSource: "caller_supplied",
+      },
+    });
+    expect(result.currentEvaluation.constraints.effective).toMatchObject({
+      requestedAt: now,
+    });
+    expect(result.draftEvaluation.constraints.effective).toMatchObject({
+      requestedAt: now,
+    });
+    expect(clock).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+    expect({ draft, active, context }).toEqual(before);
+    for (const mutation of [
+      store.createDraft,
+      store.activate,
+      store.retire,
+      store.setKill,
+      audit,
+    ])
+      expect(mutation).not.toHaveBeenCalled();
+    // Actual evaluation of an inactive draft remains a denial outside simulation.
+    expect(
+      evaluateCapabilityAutonomy({
+        applicationId,
+        proposal: result.proposal,
+        activeRevisions: [draft],
+        capabilityKilled: false,
+        applicationControls: { externalActionsEnabled: true },
+        platformEmergencyStop: false,
+      }).reasons,
+    ).toContain("policy_not_active");
+  });
+  it.each(["platform", "application", "capability"])(
+    "preserves the %s stop in both evaluations",
+    async (gate) => {
+      if (gate === "platform") stop.mockResolvedValue(true);
+      if (gate === "application") context.externalActionsEnabled = false;
+      if (gate === "capability") context.capabilityKilled = true;
+      const result = await service.simulateDraft(
+        applicationId,
+        draft.id,
+        input,
+        actor,
+      );
+      expect(result.currentEvaluation.disposition).toBe("deny");
+      expect(result.draftEvaluation.disposition).toBe("deny");
+    },
+  );
+  it("fails closed when the global stop cannot be read", async () => {
+    stop.mockRejectedValueOnce(new Error("Stop unavailable"));
+    await expect(
+      service.simulateDraft(applicationId, draft.id, input, actor),
+    ).rejects.toThrow("Stop unavailable");
+  });
+  it("returns missing-current denial while separately simulating the draft", async () => {
+    context.activeRevisions = [];
+    const result = await service.simulateDraft(
+      applicationId,
+      draft.id,
+      input,
+      actor,
+    );
+    expect(result.currentEvaluation.reasons).toEqual(["policy_missing"]);
+    expect(result.draftEvaluation.reasons).toEqual(["within_policy"]);
+    expect(result.authorityIncreases).toEqual(["no_active_revision"]);
+  });
+  it("refuses an ambiguous active baseline rather than describing it as no active policy", async () => {
+    context.activeRevisions.push({
+      ...active,
+      id: "66666666-6666-4666-8666-666666666666",
+    });
+    await expect(
+      service.simulateDraft(applicationId, draft.id, input, actor),
+    ).rejects.toBeInstanceOf(CapabilityAutonomyRequestConflictError);
+    expect(audit).not.toHaveBeenCalled();
+    expect(store.activate).not.toHaveBeenCalled();
+  });
+  it.each(["scope", "digest", "active", "retired", "missing_application"])(
+    "refuses invalid %s state",
+    async (failure) => {
+      const request = structuredClone(input);
+      if (failure === "scope") request.proposal.actionType = "foreign_action";
+      if (failure === "digest") request.expectedPolicySha256 = "f".repeat(64);
+      if (failure === "active" || failure === "retired")
+        vi.mocked(store.getRevision).mockResolvedValueOnce({
+          ...draft,
+          status: failure,
+        });
+      if (failure === "missing_application")
+        vi.mocked(store.evaluationContext).mockResolvedValueOnce(null);
+      const expected =
+        failure === "scope" || failure === "missing_application"
+          ? CapabilityAutonomyNotFoundError
+          : failure === "digest"
+            ? CapabilityAutonomyRequestConflictError
+            : CapabilityAutonomyTransitionError;
+      await expect(
+        service.simulateDraft(applicationId, draft.id, request, actor),
+      ).rejects.toBeInstanceOf(expected);
+      expect(audit).not.toHaveBeenCalled();
+      expect(store.activate).not.toHaveBeenCalled();
+    },
+  );
+  it("reports expired/future evidence conservatively using server time", async () => {
+    vi.mocked(store.getRevision).mockResolvedValueOnce({
+      ...draft,
+      policy: { ...draft.policy, expiresAt: now },
+    });
+    const result = await service.simulateDraft(
+      applicationId,
+      draft.id,
+      {
+        ...input,
+        proposal: {
+          ...input.proposal,
+          evidence: [{ id: "future", observedAt: "2026-06-01T12:01:00.000Z" }],
+        },
+      },
+      actor,
+    );
+    expect(result.draftEvaluation.reasons).toEqual([
+      "policy_expired",
+      "evidence_insufficient",
+    ]);
+  });
+  it("rejects caller clocks and policy bodies instead of accepting arbitrary counterfactual authority", async () => {
+    await expect(
+      service.simulateDraft(
+        applicationId,
+        draft.id,
+        {
+          ...input,
+          proposal: { ...input.proposal, requestedAt: now },
+        } as DraftPolicySimulationInput,
+        actor,
+      ),
+    ).rejects.toThrow();
+    expect(store.getRevision).not.toHaveBeenCalled();
+  });
+  it("rejects result envelopes that misstate scope, stop controls, time or authority", async () => {
+    const result = await service.simulateDraft(
+      applicationId,
+      draft.id,
+      input,
+      actor,
+    );
+    for (const corrupted of [
+      { ...result, advisoryOnly: false },
+      { ...result, applicationId: "66666666-6666-4666-8666-666666666666" },
+      {
+        ...result,
+        controls: { ...result.controls, externalActionsEnabled: false },
+      },
+      {
+        ...result,
+        proposal: {
+          ...result.proposal,
+          requestedAt: "2026-06-01T12:01:00.000Z",
+        },
+      },
+      {
+        ...result,
+        limitations: { ...result.limitations, dispatchPermissionGranted: true },
+      },
+      { ...result, unexpected: true },
+    ])
+      expect(
+        DraftPolicySimulationResultSchema.safeParse(corrupted).success,
+      ).toBe(false);
+  });
+});

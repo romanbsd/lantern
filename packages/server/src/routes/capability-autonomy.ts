@@ -5,6 +5,7 @@ import {
   CapabilityActionTypeSchema,
   CapabilityNameSchema,
   CreatePolicyDraftInputSchema,
+  DraftPolicySimulationInputSchema,
   RetirePolicyRevisionInputSchema,
   SetCapabilityKillInputSchema,
 } from "@lantern/contracts";
@@ -118,6 +119,25 @@ export function createCapabilityAutonomyRouter(
             human(response),
           ),
         );
+      });
+    },
+  );
+
+  router.post<{ applicationId: string; revisionId: string }>(
+    "/revisions/:revisionId/simulate",
+    async (request, response) => {
+      const applicationId = applicationOf(request.params);
+      const revisionId = z.uuid().parse(request.params.revisionId);
+      const input = DraftPolicySimulationInputSchema.parse(request.body);
+      await respond(response, applicationId, async () => {
+        response.json({
+          result: await service.simulateDraft(
+            applicationId,
+            revisionId,
+            input,
+            human(response),
+          ),
+        });
       });
     },
   );

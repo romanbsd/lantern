@@ -1806,7 +1806,10 @@ M13-S01d adds guided draft authoring with reviewed idempotent recording and
 read-only current-active-policy previews through the canonical command relay.
 M13-S01e adds reviewed draft activation and active-policy retirement, immutable
 before/after review, human-authority increase disclosure, stale-state checks and
-correlated stable-request recovery. Draft-specific simulation and full per-action policy
+correlated stable-request recovery. M13-S01f adds read-only saved-draft/current-policy
+comparison through the canonical service, authenticated API and Payload relay,
+with pinned digests, one server clock, unchanged stop gates and explicit
+hypothetical-evidence/rolling-spend limitations. Full per-action policy
 dispatch remain open. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 

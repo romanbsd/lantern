@@ -424,3 +424,93 @@ export const AutonomyEvaluationSchema = z
     { message: "disposition does not match reasons" },
   );
 export type AutonomyEvaluation = z.infer<typeof AutonomyEvaluationSchema>;
+
+/** Counterfactual input only; never an activation or dispatch command. */
+export const DraftPolicySimulationInputSchema = z
+  .object({
+    requestId: z.uuid(),
+    expectedPolicySha256: Sha256Schema,
+    proposal: CapabilityActionPreviewSchema,
+  })
+  .strict();
+export type DraftPolicySimulationInput = z.infer<
+  typeof DraftPolicySimulationInputSchema
+>;
+
+export const DraftPolicySimulationResultSchema = z
+  .object({
+    mode: z.literal("draft_policy_simulation"),
+    advisoryOnly: z.literal(true),
+    requestId: z.uuid(),
+    applicationId: ApplicationIdSchema,
+    proposal: CapabilityActionProposalSchema,
+    draftRevision: CapabilityAutonomyPolicyRevisionSchema,
+    currentEvaluation: AutonomyEvaluationSchema,
+    draftEvaluation: AutonomyEvaluationSchema,
+    authorityIncreases: z.array(z.string()),
+    controls: z
+      .object({
+        externalActionsEnabled: z.boolean(),
+        capabilityKilled: z.boolean(),
+        capabilityKillRequestId: z.uuid().nullable(),
+        platformEmergencyStop: z.boolean(),
+      })
+      .strict(),
+    limitations: z
+      .object({
+        evidenceSource: z.literal("caller_supplied"),
+        rollingSpendChecked: z.literal(false),
+        dispatchPermissionGranted: z.literal(false),
+      })
+      .strict(),
+  })
+  .strict()
+  .superRefine((result, context) => {
+    const draft = result.draftRevision;
+    if (
+      draft.status !== "draft" ||
+      draft.applicationId !== result.applicationId ||
+      draft.policy.capability !== result.proposal.capability ||
+      draft.policy.actionType !== result.proposal.actionType ||
+      result.draftEvaluation.policyRevisionId !== draft.id ||
+      result.draftEvaluation.policySha256 !== draft.policySha256
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Simulation draft identity or scope does not match",
+      });
+    }
+    for (const evaluation of [
+      result.currentEvaluation,
+      result.draftEvaluation,
+    ]) {
+      const clock = z
+        .looseObject({ requestedAt: IsoDateTimeSchema })
+        .safeParse(evaluation.constraints.effective ?? evaluation.constraints);
+      if (
+        !clock.success ||
+        clock.data.requestedAt !== result.proposal.requestedAt
+      )
+        context.addIssue({
+          code: "custom",
+          message: "Simulation evaluations must share the server clock",
+        });
+      for (const [enabled, reason] of [
+        [result.controls.platformEmergencyStop, "platform_emergency_stop"],
+        [
+          !result.controls.externalActionsEnabled,
+          "application_external_actions_disabled",
+        ],
+        [result.controls.capabilityKilled, "capability_killed"],
+      ] as const) {
+        if (evaluation.reasons.includes(reason) !== enabled)
+          context.addIssue({
+            code: "custom",
+            message: "Simulation control snapshot does not match evaluation",
+          });
+      }
+    }
+  });
+export type DraftPolicySimulationResult = z.infer<
+  typeof DraftPolicySimulationResultSchema
+>;

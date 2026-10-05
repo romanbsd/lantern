@@ -10,7 +10,10 @@ import {
   type DatabaseClient,
 } from "@lantern/db";
 import { createLogger } from "@lantern/observability";
-import { CapabilityAutonomyPolicyRevisionSchema } from "@lantern/contracts";
+import {
+  CapabilityAutonomyPolicyRevisionSchema,
+  DraftPolicySimulationResultSchema,
+} from "@lantern/contracts";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
 import { createApp } from "../src/app.js";
 
@@ -400,6 +403,193 @@ if (!databaseUrl) {
         { id: firstId, status: "retired" },
         { id: secondId, status: "active" },
       ]);
+    });
+
+    it("compares a pinned draft through API and relay without changing operational state", async () => {
+      const tuple = {
+        capability: "social.publish",
+        actionType: "simulation_test",
+      };
+      const policy = {
+        ...tuple,
+        autonomyLevel: "propose",
+        maxRiskClass: 1,
+        reversibleOnly: true,
+        permittedAudienceClasses: ["internal"],
+        maxAudienceSize: null,
+        timeWindows: null,
+        maxSpendPerActionMicros: "0",
+        rollingSpendCeiling: null,
+        evidence: { minimumCount: 0, maxAgeSeconds: 3600 },
+        effectiveFrom: "2026-01-01T00:00:00.000Z",
+        expiresAt: "2099-01-01T00:00:00.000Z",
+      };
+      const create = async (autonomyLevel: string) =>
+        relay({
+          type: "capability_autonomy.draft.create",
+          applicationId,
+          input: {
+            requestId: randomUUID(),
+            reason: "Simulation fixture",
+            policy: { ...policy, autonomyLevel },
+          },
+        });
+      const first = await create("propose");
+      const firstId = String(first.body.result.revision.id);
+      expect(
+        (
+          await relay({
+            type: "capability_autonomy.revision.activate",
+            applicationId,
+            revisionId: firstId,
+            input: {
+              requestId: randomUUID(),
+              reason: "Reviewed baseline",
+              expectedActiveRevisionId: null,
+            },
+          })
+        ).status,
+      ).toBe(200);
+      const created = await create("low_risk_execute");
+      const draft = CapabilityAutonomyPolicyRevisionSchema.parse(
+        created.body.result.revision,
+      );
+      const input = {
+        requestId: randomUUID(),
+        expectedPolicySha256: draft.policySha256,
+        proposal: {
+          ...tuple,
+          impactClass: "external_mutation",
+          riskClass: 1,
+          reversible: true,
+          proposedSpendMicros: "0",
+          audienceClass: "internal",
+          audienceSize: 0,
+          evidence: [],
+        },
+      };
+      const path = `${base}/revisions/${draft.id}/simulate`;
+      const state = async () => {
+        const [counts] = await database.sql`
+          SELECT
+            (SELECT count(*) FROM capability_autonomy_commands WHERE application_id = ${applicationId}) AS commands,
+            (SELECT count(*) FROM audit_events WHERE application_id = ${applicationId}) AS audits,
+            (SELECT count(*) FROM external_actions WHERE application_id = ${applicationId}) AS actions,
+            (SELECT count(*) FROM approvals WHERE application_id = ${applicationId}) AS approvals,
+            (SELECT count(*) FROM budget_reservations WHERE application_id = ${applicationId}) AS reservations`;
+        const revisions =
+          await database.sql`SELECT id, status, policy_sha256 FROM capability_autonomy_policy_revisions
+          WHERE application_id = ${applicationId} AND action_type = ${tuple.actionType} ORDER BY version`;
+        return { counts, revisions };
+      };
+      const before = await state();
+      expect(
+        (await request(app).post(path).set("origin", origin).send(input))
+          .status,
+      ).toBe(401);
+      expect(
+        (
+          await request(app)
+            .post(path)
+            .set("authorization", headers.authorization)
+            .send(input)
+        ).status,
+      ).toBe(403);
+      const api = await request(app).post(path).set(headers).send(input);
+      expect(api.status).toBe(200);
+      const result = DraftPolicySimulationResultSchema.parse(api.body.result);
+      expect(result.currentEvaluation).toMatchObject({
+        policyRevisionId: firstId,
+        disposition: "require_approval",
+      });
+      expect(result.draftEvaluation).toMatchObject({
+        policyRevisionId: draft.id,
+        reasons: ["within_policy"],
+      });
+      expect(result.proposal.requestedAt).not.toBe(policy.effectiveFrom);
+      expect(result.draftEvaluation.constraints.effective).toMatchObject({
+        requestedAt: result.proposal.requestedAt,
+      });
+      const command = {
+        type: "capability_autonomy.draft.simulate",
+        applicationId,
+        revisionId: draft.id,
+        input,
+      };
+      const signed = await relay(command);
+      expect(signed.status).toBe(200);
+      expect(
+        DraftPolicySimulationResultSchema.parse(signed.body.result),
+      ).toMatchObject({
+        requestId: input.requestId,
+        advisoryOnly: true,
+        draftRevision: { status: "draft" },
+        limitations: {
+          dispatchPermissionGranted: false,
+          rollingSpendChecked: false,
+        },
+      });
+      expect(
+        (await relay({ ...command, applicationId: otherApplicationId })).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .post(path)
+            .set(headers)
+            .send({ ...input, expectedPolicySha256: "f".repeat(64) })
+        ).status,
+      ).toBe(409);
+      expect(
+        (
+          await request(app)
+            .post(path)
+            .set(headers)
+            .send({
+              ...input,
+              proposal: {
+                ...input.proposal,
+                requestedAt: policy.effectiveFrom,
+              },
+            })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await request(app)
+            .post(`${base}/revisions/${firstId}/simulate`)
+            .set(headers)
+            .send(input)
+        ).status,
+      ).toBe(422);
+      expect(await state()).toEqual(before);
+      expect(before.revisions).toEqual([
+        {
+          id: firstId,
+          status: "active",
+          policy_sha256: first.body.result.revision.policySha256,
+        },
+        { id: draft.id, status: "draft", policy_sha256: draft.policySha256 },
+      ]);
+      await relay({
+        type: "capability_autonomy.kill.set",
+        applicationId,
+        capability: tuple.capability,
+        input: {
+          requestId: randomUUID(),
+          killed: true,
+          reason: "Simulation stop test",
+        },
+      });
+      const paused = await state();
+      const denied = await request(app).post(path).set(headers).send(input);
+      expect(denied.body.result.currentEvaluation.reasons).toContain(
+        "capability_killed",
+      );
+      expect(denied.body.result.draftEvaluation.reasons).toContain(
+        "capability_killed",
+      );
+      expect(await state()).toEqual(paused);
     });
 
     it("refuses a stale resume and preserves a newer incident when an old command replays", async () => {

@@ -818,6 +818,8 @@ export function createApp(options: {
     new PostgresCapabilityAutonomyStore(options.database.sql),
     recordAudit,
     () => platformEmergencyStop.isStopped(),
+    undefined,
+    logger,
   );
   const capabilityReliability = new CapabilityReliabilityService(
     new PostgresCapabilityReliabilityStore(options.database.sql),

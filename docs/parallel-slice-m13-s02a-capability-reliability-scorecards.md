@@ -279,8 +279,9 @@ application returns 404.
 4. Delivered in M13-S01c: mounted capability-autonomy HTTP router and Payload
    command relay/current-policy/history/pause workspace. Guided policy authoring
    UI now supports guided draft recording and current-policy previews (M13-S01d).
-   M13-S01e adds reviewed activation and active-policy retirement. Draft-specific
-   simulation remains a follow-on.
+   M13-S01e adds reviewed activation and active-policy retirement. M13-S01f adds
+   read-only saved-draft simulation against current rules; neither scorecards nor
+   simulations raise authority or bypass dispatch gates.
    The emergency-stop source is PostgreSQL-backed.
 5. Consult the full autonomy policy and reliability at ExternalAction dispatch
    (M13-S01a follow-on 1). The PostgreSQL claim query now respects committed
