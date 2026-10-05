@@ -22,7 +22,7 @@ Owned files:
 - `packages/agent-runtime/src/capability-autonomy-service.ts` — the single
   mutation and preview seam (moved from `packages/server` in M13-S02a so the
   worker's safety projector shares it; the server path re-exports it).
-- `packages/server/src/routes/capability-autonomy.ts` — unmounted factory for
+- `packages/server/src/routes/capability-autonomy.ts` — mounted in M13-S01c for
   `/api/applications/:applicationId/capability-autonomy`.
 
 Out of scope and untouched: `external-action-runtime.ts`, worker claim and
@@ -101,7 +101,7 @@ time is refused rather than ignored. Evidence references remain caller-supplied 
 them from authoritative records. Previews are not persisted.
 
 The HTTP route always acts as the authenticated operator (human). Domain
-rejections it maps locally (404/409/422/403) log
+rejections use the shared HTTP classifier (404/409/422/403) and log
 `capability_autonomy.request_rejected` at `warn`; anything else propagates to
 the app error handler. Agents and
 services reach the same service seam only after a later integration gives
@@ -130,7 +130,10 @@ them an authenticated actor.
    action; route `require_approval` into existing approvals and keep budget
    reservation, kill switches, and reconciliation authoritative.
 2. Enforce `rollingSpendCeiling` against settled plus reserved spend.
-3. Mount the router in `app.ts`; the platform emergency-stop source is now
-   PostgreSQL-backed, but the router is not yet a live operator API.
-4. Add a Payload/OpenSoul read view and operator command relay.
+3. Delivered in M13-S01c: mount the router in `app.ts` with the PostgreSQL-backed
+   emergency-stop source and a shared service for API and Payload commands.
+4. Delivered in M13-S01c: Payload current-policy/history view and reviewed
+   pause/resume relay. Resume compare-and-set prevents clearing a newer incident
+   pause. Guided policy authoring/preview UI and OpenSoul remain follow-ons. See
+   [operator guidance](capability-autonomy-operations.md).
 5. Derive proposal evidence and autonomy promotions from M13-S02 scorecards.

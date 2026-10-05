@@ -1,4 +1,5 @@
 import type { CapabilityReliabilityOverviewItem } from "@lantern/db";
+import Link from "next/link";
 import { Card } from "../operator-ui/card";
 import { EmptyState } from "../operator-ui/empty-state";
 import { StatusPill } from "../operator-ui/status-pill";
@@ -66,6 +67,12 @@ export function OperatorReliability({
                           {config.config.capability} ·{" "}
                           {config.config.actionType}
                         </h3>
+                        <Link
+                          className="text-sm text-lantern-moss underline"
+                          href={`/applications/${applicationId}/autonomy?${new URLSearchParams({ capability: config.config.capability, actionType: config.config.actionType })}`}
+                        >
+                          Review autonomy and pause controls
+                        </Link>
                         <p className="text-xs text-lantern-ink/60">
                           Config v{config.version} · {config.config.windowDays}
                           -day window · config {config.id}

@@ -2,6 +2,7 @@ import {
   createDatabaseClient,
   PostgresDashboardStore,
   PostgresCapabilityReliabilityStore,
+  PostgresCapabilityAutonomyStore,
   PostgresPaidMediaDraftStore,
   PostgresPaidMediaReconciliationStore,
   PostgresIntegrationConnectionStore,
@@ -33,6 +34,12 @@ export function getLanternPaidMediaStores() {
 
 export function getLanternCapabilityReliabilityStore() {
   return new PostgresCapabilityReliabilityStore(
+    getDashboardResources().database.sql,
+  );
+}
+
+export function getLanternCapabilityAutonomyStore() {
+  return new PostgresCapabilityAutonomyStore(
     getDashboardResources().database.sql,
   );
 }

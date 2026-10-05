@@ -8,13 +8,6 @@ import {
   RetirePolicyRevisionInputSchema,
   SetCapabilityKillInputSchema,
 } from "@lantern/contracts";
-import {
-  CapabilityAutonomyAuthorityError,
-  CapabilityAutonomyNotFoundError,
-  CapabilityAutonomyRequestConflictError,
-  CapabilityAutonomyStaleRevisionError,
-  CapabilityAutonomyTransitionError,
-} from "@lantern/db";
 import { normalizeError, type LanternLogger } from "@lantern/observability";
 import { Router, type Response } from "express";
 import { z } from "zod";
@@ -23,6 +16,7 @@ import {
   type CapabilityAutonomyService,
 } from "../capability-autonomy-service.js";
 import { operatorFrom } from "../http.js";
+import { classifyHttpError } from "../http-errors.js";
 
 const TupleQuerySchema = z
   .object({
@@ -35,35 +29,8 @@ const HistoryQuerySchema = TupleQuerySchema.extend({
   limit: z.coerce.number().pipe(HistoryLimitSchema).default(50),
 }).strict();
 
-// Local mapping keeps this slice out of the shared http-errors classifier.
-function rejection(error: unknown): { status: number; body: object } | null {
-  if (error instanceof CapabilityAutonomyNotFoundError)
-    return { status: 404, body: { error: "CapabilityAutonomyNotFound" } };
-  if (error instanceof CapabilityAutonomyRequestConflictError)
-    return { status: 409, body: { error: "IdempotencyConflict" } };
-  if (error instanceof CapabilityAutonomyStaleRevisionError)
-    return {
-      status: 409,
-      body: {
-        error: "StaleActiveRevision",
-        currentActiveRevisionId: error.currentActiveRevisionId,
-      },
-    };
-  if (error instanceof CapabilityAutonomyTransitionError)
-    return {
-      status: 422,
-      body: { error: "TransitionRefused", reason: error.reason },
-    };
-  if (error instanceof CapabilityAutonomyAuthorityError)
-    return {
-      status: 403,
-      body: { error: "AuthorityIncreaseForbidden", increases: error.increases },
-    };
-  return null;
-}
-
 /**
- * Unmounted factory for /api/applications/:applicationId/capability-autonomy.
+ * Application-scoped policy API mounted behind the operator authentication gate.
  * Every caller here is an authenticated operator, so the actor is human.
  */
 export function createCapabilityAutonomyRouter(
@@ -81,7 +48,7 @@ export function createCapabilityAutonomyRouter(
     try {
       await work();
     } catch (error) {
-      const mapped = rejection(error);
+      const mapped = classifyHttpError(error);
       if (!mapped) throw error;
       logger.warn(
         {

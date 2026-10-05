@@ -304,8 +304,22 @@ export type RetirePolicyRevisionInput = z.infer<
 >;
 
 export const SetCapabilityKillInputSchema = z
-  .object({ requestId: z.uuid(), killed: z.boolean(), reason: ReasonSchema })
-  .strict();
+  .object({
+    requestId: z.uuid(),
+    killed: z.boolean(),
+    reason: ReasonSchema,
+    expectedKillRequestId: z.uuid().nullable().optional(),
+  })
+  .strict()
+  .superRefine((input, context) => {
+    if (!input.killed && input.expectedKillRequestId === undefined)
+      context.addIssue({
+        code: "custom",
+        path: ["expectedKillRequestId"],
+        message:
+          "Resuming requires the reviewed kill-control request ID (null if none)",
+      });
+  });
 export type SetCapabilityKillInput = z.infer<
   typeof SetCapabilityKillInputSchema
 >;

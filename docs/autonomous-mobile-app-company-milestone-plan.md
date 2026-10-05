@@ -1800,8 +1800,10 @@ shutdown-safe pause path remains claimable. Billed-tool-to-action cost linkage
 and full autonomy-policy checks at dispatch remain open. M13-S01b adds a durable
 global emergency-stop state, audited
 idempotent operator CLI, fail-closed preview source, and PostgreSQL claim gate;
-the capability-autonomy HTTP router and full per-action policy dispatch remain
-open. See
+M13-S01c mounts the policy API and adds the Payload policy/history and reviewed
+pause/resume workspace, including stale-incident compare-and-set on resume.
+Guided policy authoring/preview UI and full per-action policy dispatch remain
+open. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 
 Build: score schema/evidence/reviewer edits/action success/reconciliation/

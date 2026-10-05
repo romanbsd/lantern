@@ -276,9 +276,9 @@ application returns 404.
    evidence to the scorecard classifier; future capabilities still need an
    explicit, strictly parsed source rather than inferred loose JSON.
 3. Add a Payload/OpenSoul read view and command relay.
-4. Mount the capability-autonomy HTTP router and add a Payload command relay.
-   The platform emergency-stop source is now PostgreSQL-backed and the claim
-   gate uses it, but the policy router is not yet a live operator API.
+4. Delivered in M13-S01c: mounted capability-autonomy HTTP router and Payload
+   command relay/current-policy/history/pause workspace. Guided policy authoring
+   and preview UI remain follow-ons. The emergency-stop source is PostgreSQL-backed.
 5. Consult the full autonomy policy and reliability at ExternalAction dispatch
    (M13-S01a follow-on 1). The PostgreSQL claim query now respects committed
    application-scoped capability kills, except separately registered

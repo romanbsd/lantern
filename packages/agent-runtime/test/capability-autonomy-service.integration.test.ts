@@ -243,7 +243,7 @@ if (!databaseUrl) {
       );
       emergencyStop = async () => false;
 
-      await service.setKill(
+      const killed = await service.setKill(
         applicationId,
         "social.publish",
         { requestId: randomUUID(), killed: true, reason: "complaints" },
@@ -262,7 +262,12 @@ if (!databaseUrl) {
       await service.setKill(
         applicationId,
         "social.publish",
-        { requestId: randomUUID(), killed: false, reason: "resolved" },
+        {
+          requestId: randomUUID(),
+          killed: false,
+          reason: "resolved",
+          expectedKillRequestId: killed.control.requestId,
+        },
         human,
       );
       expect(

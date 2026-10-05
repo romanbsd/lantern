@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  ActivatePolicyRevisionInputSchema,
+  CreatePolicyDraftInputSchema,
+  RetirePolicyRevisionInputSchema,
+  SetCapabilityKillInputSchema,
+  CapabilityNameSchema,
+} from "./capability-autonomy.js";
 import { ContentReviewPolicySchema } from "./content-review.js";
 import { MoneyMicrosSchema } from "./budgets.js";
 import {
@@ -992,6 +999,37 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("capability_reliability.config.create"),
       applicationId: ApplicationIdSchema,
       input: CreateReliabilityConfigInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("capability_autonomy.draft.create"),
+      applicationId: ApplicationIdSchema,
+      input: CreatePolicyDraftInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("capability_autonomy.revision.activate"),
+      applicationId: ApplicationIdSchema,
+      revisionId: z.uuid(),
+      input: ActivatePolicyRevisionInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("capability_autonomy.revision.retire"),
+      applicationId: ApplicationIdSchema,
+      revisionId: z.uuid(),
+      input: RetirePolicyRevisionInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("capability_autonomy.kill.set"),
+      applicationId: ApplicationIdSchema,
+      capability: CapabilityNameSchema,
+      input: SetCapabilityKillInputSchema,
     })
     .strict(),
   z

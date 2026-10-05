@@ -65,7 +65,7 @@ which can differ if another operator changed the stop after the command.
 
 This is a global claim gate and an autonomy-preview source, not full
 dispatch-time autonomy-policy evaluation. The capability-autonomy HTTP router
-is not yet mounted, so preview wiring is not a claim of a live operator API.
+is now mounted; see [policy and pause operations](capability-autonomy-operations.md).
 The stop is checked when a worker claims an action; it cannot atomically recall
 an action already in flight. The database role must be restricted to trusted
 Lantern services/operators, because direct database writes are outside CLI

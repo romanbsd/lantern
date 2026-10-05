@@ -213,6 +213,7 @@ import {
 import { createSocialPublisherRouter } from "./routes/social-publisher.js";
 import { createAttributionConfidenceRouter } from "./routes/attribution-confidence.js";
 import { createCapabilityReliabilityRouter } from "./routes/capability-reliability.js";
+import { createCapabilityAutonomyRouter } from "./routes/capability-autonomy.js";
 import { AttributionConfidenceService } from "./attribution-confidence-service.js";
 import { createLearningPromotionsRouter } from "./routes/learning-promotions.js";
 import { LearningPromotionService } from "./learning-promotion-service.js";
@@ -813,13 +814,14 @@ export function createApp(options: {
   const platformEmergencyStop = new PostgresPlatformEmergencyStopStore(
     options.database.sql,
   );
+  const capabilityAutonomy = new CapabilityAutonomyService(
+    new PostgresCapabilityAutonomyStore(options.database.sql),
+    recordAudit,
+    () => platformEmergencyStop.isStopped(),
+  );
   const capabilityReliability = new CapabilityReliabilityService(
     new PostgresCapabilityReliabilityStore(options.database.sql),
-    new CapabilityAutonomyService(
-      new PostgresCapabilityAutonomyStore(options.database.sql),
-      recordAudit,
-      () => platformEmergencyStop.isStopped(),
-    ),
+    capabilityAutonomy,
     recordAudit,
   );
   const paidMediaDrafts = new PaidMediaDraftService({
@@ -867,6 +869,7 @@ export function createApp(options: {
     repositoryBindings,
     codingSandboxJobs,
     capabilityReliability,
+    capabilityAutonomy,
     supportProductSignals,
     growthBookExperiments,
     lifecycleRecords: new LifecycleRecordCommandService(
@@ -1072,6 +1075,10 @@ export function createApp(options: {
   app.use(
     "/api/applications/:applicationId/capability-reliability",
     createCapabilityReliabilityRouter(capabilityReliability),
+  );
+  app.use(
+    "/api/applications/:applicationId/capability-autonomy",
+    createCapabilityAutonomyRouter(capabilityAutonomy, logger),
   );
   app.use(
     "/api/applications/:applicationId/learning-promotions",
