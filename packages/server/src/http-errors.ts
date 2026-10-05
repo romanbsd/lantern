@@ -199,48 +199,53 @@ export function classifyHttpError(
       body: { error: error.name, message: error.message },
     };
   }
-  if (
-    error instanceof CapabilityAutonomyNotFoundError ||
-    error instanceof CapabilityAutonomyRequestConflictError ||
-    error instanceof CapabilityAutonomyStaleRevisionError ||
-    error instanceof CapabilityAutonomyStaleKillControlError ||
-    error instanceof CapabilityAutonomyTransitionError ||
-    error instanceof CapabilityAutonomyAuthorityError
-  ) {
-    const status =
-      error instanceof CapabilityAutonomyNotFoundError
-        ? 404
-        : error instanceof CapabilityAutonomyAuthorityError
-          ? 403
-          : error instanceof CapabilityAutonomyTransitionError
-            ? 422
-            : 409;
-    const body =
-      error instanceof CapabilityAutonomyNotFoundError
-        ? { error: "CapabilityAutonomyNotFound" }
-        : error instanceof CapabilityAutonomyRequestConflictError
-          ? { error: "IdempotencyConflict" }
-          : error instanceof CapabilityAutonomyStaleRevisionError
-            ? {
-                error: "StaleActiveRevision",
-                currentActiveRevisionId: error.currentActiveRevisionId,
-              }
-            : error instanceof CapabilityAutonomyStaleKillControlError
-              ? {
-                  error: "StaleKillControl",
-                  currentKillRequestId: error.currentKillRequestId,
-                }
-              : error instanceof CapabilityAutonomyTransitionError
-                ? { error: "TransitionRefused", reason: error.reason }
-                : {
-                    error: "AuthorityIncreaseForbidden",
-                    increases: error.increases,
-                  };
+  if (error instanceof CapabilityAutonomyNotFoundError)
     return {
-      status,
+      status: 404,
+      eventType: "http.request.not_found",
+      logMessage: "Capability autonomy record not found",
+      body: { error: "CapabilityAutonomyNotFound" },
+    };
+  if (error instanceof CapabilityAutonomyRequestConflictError)
+    return {
+      status: 409,
+      eventType: "http.request.conflict",
+      logMessage: "Capability autonomy request ID conflicted",
+      body: { error: "IdempotencyConflict" },
+    };
+  if (error instanceof CapabilityAutonomyStaleRevisionError)
+    return {
+      status: 409,
+      eventType: "http.request.conflict",
+      logMessage: "Capability autonomy revision changed",
+      body: {
+        error: "StaleActiveRevision",
+        currentActiveRevisionId: error.currentActiveRevisionId,
+      },
+    };
+  if (error instanceof CapabilityAutonomyStaleKillControlError)
+    return {
+      status: 409,
+      eventType: "http.request.conflict",
+      logMessage: "Capability autonomy pause changed",
+      body: {
+        error: "StaleKillControl",
+        currentKillRequestId: error.currentKillRequestId,
+      },
+    };
+  if (error instanceof CapabilityAutonomyTransitionError)
+    return {
+      status: 422,
       eventType: "http.request.policy_rejected",
-      logMessage: "Capability autonomy request rejected",
-      body,
+      logMessage: "Capability autonomy transition refused",
+      body: { error: "TransitionRefused", reason: error.reason },
+    };
+  if (error instanceof CapabilityAutonomyAuthorityError) {
+    return {
+      status: 403,
+      eventType: "http.request.policy_rejected",
+      logMessage: "Capability autonomy authority increase refused",
+      body: { error: "AuthorityIncreaseForbidden", increases: error.increases },
     };
   }
   if (error instanceof PaidMediaDraftRejectedError) {
