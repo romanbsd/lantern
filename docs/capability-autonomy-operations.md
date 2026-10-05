@@ -52,7 +52,8 @@ The saved request is held in this page session, not persisted across reloads.
 
 ## Preview the current active policy
 
-Enter a proposed risk, reversibility, spend and audience, then choose
+Enter a proposed impact class (read-only, draft or external mutation), risk,
+reversibility, spend and audience, then choose
 **Evaluate current policy**. This uses the current active policy and server
 clock, application controls, capability pause and global emergency stop.
 It is not a simulation of the unsaved or recorded draft. The result includes
@@ -63,6 +64,11 @@ refuse the proposal. It creates no approval, reservation, action, policy revisio
 or command-ledger row. Even `authorize_without_approval` is advisory preview
 output, never execution permission. Full dispatch policy/evidence hydration and
 rolling spend enforcement remain separate work.
+
+During an unresolved draft save, editing stays locked to prevent duplicate
+recording. Read-only current-policy previews remain available and do not change
+the saved draft request or UUID. The page explicitly warns that the draft may
+already exist; inspect history before considering another recording.
 
 ## Use the policy API
 
