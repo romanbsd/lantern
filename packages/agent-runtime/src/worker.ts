@@ -9,6 +9,7 @@ import {
   PostgresAuditStore,
   PostgresCapabilityAutonomyStore,
   PostgresCapabilityReliabilityStore,
+  PostgresPlatformEmergencyStopStore,
   PostgresRunStore,
   PostgresExternalActionStore,
   PostgresOperationalAlertStore,
@@ -376,12 +377,13 @@ async function main(): Promise<void> {
       batchSize: config.schedulerBatchSize,
     },
   );
-  // ponytail: no platform emergency-stop source exists yet, so any autonomy
-  // evaluation here fails closed; the projector only kills.
+  const platformEmergencyStop = new PostgresPlatformEmergencyStopStore(
+    database.sql,
+  );
   const capabilityAutonomy = new CapabilityAutonomyService(
     new PostgresCapabilityAutonomyStore(database.sql),
     recordAudit,
-    () => Promise.resolve(true),
+    () => platformEmergencyStop.isStopped(),
   );
   const reliabilityStore = new PostgresCapabilityReliabilityStore(database.sql);
   const safetyProjector = new CapabilityReliabilitySafetyProjector(

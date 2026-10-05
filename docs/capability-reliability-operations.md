@@ -83,7 +83,8 @@ first 50 tuples, so use the API for a tuple not shown here.
 
 Configuration, recompute, and decision writes use Lantern's audited operator
 commands; critical-alert kills use the worker safety projector. Dispatch-time autonomy
-policy enforcement beyond the capability-kill claim guard, platform emergency
-stop, rolling spend ceilings, and automatic promotion are not part of this
+policy enforcement beyond the capability-kill and
+[platform emergency-stop](platform-emergency-stop-operations.md) claim guards,
+rolling spend ceilings, and automatic promotion are not part of this
 slice. Do not treat a favorable scorecard as permission to skip existing
 approvals, budgets, or kill switches.

@@ -56,5 +56,6 @@ export * from "./repository-ci-evidence.js";
 export * from "./paid-media-reconciliation.js";
 export * from "./capability-autonomy.js";
 export * from "./capability-reliability.js";
+export * from "./platform-emergency-stop.js";
 export * from "./paid-media-drafts.js";
 export * from "./coding-sandbox.js";
