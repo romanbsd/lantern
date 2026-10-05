@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   AutonomyLevels,
   AudienceClassSchema,
+  CapabilityAutonomyImpactClassSchema,
   AutonomyEvaluationSchema,
   PayloadOperatorCommandSchema,
   PolicyDraftResultSchema,
@@ -24,6 +25,12 @@ const DraftResponse = z.object({
 });
 const PreviewResponse = z.object({ result: AutonomyEvaluationSchema });
 const UNKNOWN = "Outcome unknown. Retry the saved draft request.";
+
+async function send(command: PayloadOperatorCommand) {
+  const response = await submitLanternCommand(command);
+  const body: unknown = await response.json().catch(() => null);
+  return { ok: response.ok, status: response.status, body };
+}
 
 export function OperatorAutonomyAuthoring({
   applicationId,
@@ -106,8 +113,7 @@ export function OperatorAutonomyAuthoring({
     inFlight.current = true;
     setBusy(true);
     try {
-      const response = await submitLanternCommand(draft);
-      const body: unknown = await response.json().catch(() => null);
+      const response = await send(draft);
       if (!response.ok) {
         if (response.status >= 500) throw new Error(UNKNOWN);
         setDraft(null);
@@ -118,10 +124,12 @@ export function OperatorAutonomyAuthoring({
         router.refresh();
         return;
       }
-      const parsed = DraftResponse.safeParse(body);
+      const parsed = DraftResponse.safeParse(response.body);
       if (!parsed.success) throw new Error(UNKNOWN);
       const revision = parsed.data.result.revision;
       // Historical replay may already be active/retired. Confirm identity, not current status.
+      // Both policy bodies are parsed by the same strict Zod shape, which
+      // reconstructs their key order (including JSONB responses) before comparison.
       if (
         revision.applicationId !== applicationId ||
         revision.requestId !== draft.input.requestId ||
@@ -149,7 +157,7 @@ export function OperatorAutonomyAuthoring({
 
   async function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || locked) return;
+    if (inFlight.current || busy || (draft !== null && !pending)) return;
     const values = new FormData(event.currentTarget);
     setEvaluation(null);
     try {
@@ -159,7 +167,7 @@ export function OperatorAutonomyAuthoring({
         input: {
           capability,
           actionType,
-          impactClass: "external_mutation",
+          impactClass: String(values.get("previewImpact")),
           riskClass: Number(values.get("previewRisk")),
           reversible: values.has("previewReversible"),
           proposedSpendMicros: String(values.get("previewSpend")),
@@ -171,9 +179,8 @@ export function OperatorAutonomyAuthoring({
       inFlight.current = true;
       setBusy(true);
       setMessage("");
-      const response = await submitLanternCommand(command);
-      const body: unknown = await response.json().catch(() => null);
-      const parsed = PreviewResponse.safeParse(body);
+      const response = await send(command);
+      const parsed = PreviewResponse.safeParse(response.body);
       if (!response.ok || !parsed.success) {
         setMessage("Preview failed. No permission or action was created.");
         return;
@@ -321,6 +328,13 @@ export function OperatorAutonomyAuthoring({
               Edit draft
             </button>
           ) : null}
+          {pending ? (
+            <p>
+              The draft may already exist. Keep this request ID for recovery;
+              editing it could record a duplicate. You can still inspect history
+              or preview current policy.
+            </p>
+          ) : null}
         </section>
       ) : null}
       <h3 className="font-semibold">Preview the current active policy</h3>
@@ -331,7 +345,18 @@ export function OperatorAutonomyAuthoring({
         enforced yet.
       </p>
       <form onSubmit={preview}>
-        <fieldset disabled={locked} className="space-y-3">
+        <fieldset
+          disabled={busy || (draft !== null && !pending)}
+          className="space-y-3"
+        >
+          <label className="block">
+            Proposed impact class{" "}
+            <select name="previewImpact" defaultValue="external_mutation">
+              {CapabilityAutonomyImpactClassSchema.options.map((impact) => (
+                <option key={impact}>{impact}</option>
+              ))}
+            </select>
+          </label>
           <NumberField
             name="previewRisk"
             label="Proposed risk class"

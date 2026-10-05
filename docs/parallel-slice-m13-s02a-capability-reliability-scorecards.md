@@ -278,7 +278,9 @@ application returns 404.
 3. Add a Payload/OpenSoul read view and command relay.
 4. Delivered in M13-S01c: mounted capability-autonomy HTTP router and Payload
    command relay/current-policy/history/pause workspace. Guided policy authoring
-   and preview UI remain follow-ons. The emergency-stop source is PostgreSQL-backed.
+   UI now supports guided draft recording and current-policy previews (M13-S01d).
+   Activation/retirement UI and draft-specific simulation remain follow-ons.
+   The emergency-stop source is PostgreSQL-backed.
 5. Consult the full autonomy policy and reliability at ExternalAction dispatch
    (M13-S01a follow-on 1). The PostgreSQL claim query now respects committed
    application-scoped capability kills, except separately registered
