@@ -10,9 +10,10 @@ remain mandatory.
 Previously a bounded-spend policy could return `authorize_without_approval`
 while its configured rolling ceiling was merely reported as metadata. The
 canonical evaluator now consumes an internal `AutonomyRollingSpendSnapshot`
-or denies that policy's evaluation. Current previews and saved-draft
-simulations do not have an authoritative accounting reader, so configured
-ceilings produce `rolling_spend_unavailable`, including zero-spend proposals.
+or denies that policy's evaluation. This slice introduced missing-data denials
+in previews and saved-draft simulations. M13-S01i now supplies authoritative
+billed-tool snapshots when accounting is complete; missing or unsupported
+accounting still produces `rolling_spend_unavailable`, including zero-spend proposals.
 
 Implemented seams:
 
@@ -69,7 +70,8 @@ events and active revision state remain unchanged by evaluation. Run it with
 
 M13-S01h delivers the first explicit cost links for billed-tool calls. See
 [its scope and verification](slice-m13-s01h-billed-tool-cost-attribution.md).
-Other action kinds, rolling readers and dispatch-policy integration remain open.
+M13-S01i adds [authoritative billed-tool rolling previews](slice-m13-s01i-billed-tool-rolling-spend.md).
+Other action-kind links/classifications and dispatch-policy integration remain open.
 
 1. Link billed calls/reservations and resulting costs to immutable stored
    actions under application-scoped foreign keys. Do not infer action cost from

@@ -279,19 +279,37 @@ export class CapabilityAutonomyService {
       applicationId,
       proposal.capability,
       proposal.actionType,
+      { asOf: proposal.requestedAt },
     );
     if (!context)
       throw new CapabilityAutonomyNotFoundError("Application was not found");
-    return evaluateCapabilityAutonomy({
+    const evaluation = evaluateCapabilityAutonomy({
       applicationId,
       proposal,
       activeRevisions: context.activeRevisions,
+      rollingSpendSnapshot: context.rollingSpendSnapshots?.find(
+        (snapshot) =>
+          snapshot.policyRevisionId === context.activeRevisions[0]?.id,
+      ),
       capabilityKilled: context.capabilityKilled,
       applicationControls: {
         externalActionsEnabled: context.externalActionsEnabled,
       },
       platformEmergencyStop: await this.platformEmergencyStop(),
     });
+    this.logger[evaluation.disposition === "deny" ? "warn" : "info"](
+      {
+        eventType: "capability_autonomy.preview_evaluated",
+        applicationId,
+        capability: proposal.capability,
+        actionType: proposal.actionType,
+        policyRevisionId: evaluation.policyRevisionId,
+        disposition: evaluation.disposition,
+        reasons: evaluation.reasons,
+      },
+      "Capability autonomy preview evaluated; no dispatch permission granted",
+    );
+    return evaluation;
   }
 
   /** Compare one immutable draft against current rules. No state or money changes. */
@@ -325,6 +343,7 @@ export class CapabilityAutonomyService {
       applicationId,
       proposal.capability,
       proposal.actionType,
+      { asOf: proposal.requestedAt, draftRevisionId: draft.id },
     );
     if (!context)
       throw new CapabilityAutonomyNotFoundError("Application was not found");
@@ -344,12 +363,19 @@ export class CapabilityAutonomyService {
     const currentEvaluation = evaluateCapabilityAutonomy({
       ...common,
       activeRevisions: context.activeRevisions,
+      rollingSpendSnapshot: context.rollingSpendSnapshots?.find(
+        (snapshot) =>
+          snapshot.policyRevisionId === context.activeRevisions[0]?.id,
+      ),
     });
     // Local counterfactual only. Keep the persisted draft and the production
     // evaluator's active-status check unchanged; this result cannot dispatch.
     const draftEvaluation = evaluateCapabilityAutonomy({
       ...common,
       activeRevisions: [{ ...draft, status: "active" }],
+      rollingSpendSnapshot: context.rollingSpendSnapshots?.find(
+        (snapshot) => snapshot.policyRevisionId === draft.id,
+      ),
     });
     const result = DraftPolicySimulationResultSchema.parse({
       mode: "draft_policy_simulation",
@@ -372,7 +398,19 @@ export class CapabilityAutonomyService {
       },
       limitations: {
         evidenceSource: "caller_supplied",
-        rollingSpendChecked: false,
+        rollingSpendChecked:
+          [currentEvaluation, draftEvaluation].every(
+            (evaluation) =>
+              !evaluation.reasons.some(
+                (reason) =>
+                  reason === "rolling_spend_unavailable" ||
+                  reason === "rolling_spend_snapshot_invalid",
+              ),
+          ) &&
+          Boolean(
+            draft.policy.rollingSpendCeiling ??
+            context.activeRevisions[0]?.policy.rollingSpendCeiling,
+          ),
         dispatchPermissionGranted: false,
       },
     });

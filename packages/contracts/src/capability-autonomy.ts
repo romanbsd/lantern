@@ -492,7 +492,7 @@ export const DraftPolicySimulationResultSchema = z
     limitations: z
       .object({
         evidenceSource: z.literal("caller_supplied"),
-        rollingSpendChecked: z.literal(false),
+        rollingSpendChecked: z.boolean(),
         dispatchPermissionGranted: z.literal(false),
       })
       .strict(),

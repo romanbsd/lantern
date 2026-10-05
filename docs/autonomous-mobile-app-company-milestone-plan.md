@@ -1812,8 +1812,8 @@ with pinned digests, one server clock, unchanged stop gates and explicit
 hypothetical-evidence/rolling-spend limitations. M13-S01g adds fail-closed
 rolling-ceiling evaluation: scope-, policy- and clock-bound accounting inputs,
 integer-micro settled/reserved/proposed totals, and hard denials for missing,
-invalid or over-ceiling accounting. Production previews/simulations currently
-exercise the missing-data denial; authoritative ledger-to-action sourcing and
+invalid or over-ceiling accounting. Production previews/simulations refuse
+incomplete accounting; other action-kind ledger-to-action sourcing and
 atomic dispatch integration remain open. See the
 [slice boundary and next steps](slice-m13-s01g-rolling-spend-evaluation.md).
 M13-S01h adds an immutable, application-scoped billed-tool call/reservation
@@ -1821,8 +1821,15 @@ identity, written atomically by the production service and re-read before
 execution authority. Matching call/run/tool/estimate checks, identity protections
 and durable-outcome settlement guards preserve attribution through recovery,
 cancellation, overruns and ambiguity. Historical costs remain unattributed, not
-zero; authoritative rolling readers and other action-kind cost links remain
-open. See [the cost-link slice](slice-m13-s01h-billed-tool-cost-attribution.md).
+zero. See [the cost-link slice](slice-m13-s01h-billed-tool-cost-attribution.md).
+M13-S01i consumes exact billed-tool cost links in authoritative rolling previews
+and saved-draft simulations, reading policy, controls and ledger in one
+repeatable-read transaction. Settled window costs and all outstanding exposure
+are included; unclassified exposure and unsupported action kinds refuse rather
+than becoming zero. Each draft uses its own policy-bound snapshot, and simulation
+reports actual accounting coverage without granting dispatch permission.
+Other ledger-producer classifications, action-kind links and atomic admission
+remain open. See [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).
 Full per-action policy dispatch remains open. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 

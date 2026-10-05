@@ -26,7 +26,7 @@ export type CapabilityAutonomyEvaluationInput = {
   /** Owned by the broader control plane; never stored by this module. */
   platformEmergencyStop: boolean;
   /** Trusted accounting reader only; transport proposal schemas exclude this. */
-  rollingSpendSnapshot?: AutonomyRollingSpendSnapshot;
+  rollingSpendSnapshot?: AutonomyRollingSpendSnapshot | undefined;
 };
 
 // Every catalog code must be classified here. Only within_policy on its own

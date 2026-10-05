@@ -93,7 +93,8 @@ and the production writer/reader in
 
 ## Next slice and remaining compromises
 
-1. Build authoritative rolling reads for the exact billed-tool tuple. Count
+1. M13-S01i now provides [authoritative rolling previews](slice-m13-s01i-billed-tool-rolling-spend.md)
+   for the exact billed-tool tuple. Count
    settled costs in `[windowStart, asOf)` and all relevant outstanding exposure,
    including old unresolved reservations. Unknown legacy attribution must make
    the read incomplete/unavailable, never silently become zero.

@@ -162,7 +162,9 @@ export function OperatorAutonomySimulation({
       <p>
         Read-only, hypothetical comparison. This does not activate a draft,
         create approvals, reserve money or dispatch anything. Evidence is
-        caller-supplied; rolling spend is not checked.
+        caller-supplied. Billed-tool rolling spend is checked only when
+        canonical accounting is complete; unsupported or unclassified exposure
+        refuses.
       </p>
       <form onSubmit={simulate} onChange={() => setResult(null)}>
         <fieldset disabled={busy} className="space-y-2">
@@ -270,6 +272,13 @@ export function OperatorAutonomySimulation({
           <p>
             Advisory only — not permission to execute. Activation still requires
             a separate reviewed command.
+          </p>
+          <p>
+            Rolling spend:{" "}
+            {result.limitations.rollingSpendChecked
+              ? "checked against the canonical ledger"
+              : "not checked or unavailable"}
+            .
           </p>
           <details>
             <summary>Compared policy constraints and identities</summary>

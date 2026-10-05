@@ -6,7 +6,8 @@ action type. The workspace shows application external-action controls, the
 capability pause, the active policy, and the latest 50 policy revisions.
 
 Policy evaluation supports current-policy previews and saved-draft simulation. Full policy enforcement at
-external-action dispatch and rolling spend accounting remain follow-ons.
+external-action dispatch remains a follow-on. Billed-tool rolling accounting is
+available for read-only previews and simulations when attribution is complete.
 Activating a policy does not bypass existing approvals, budgets, application
 controls, capability pauses, or the [platform emergency stop](platform-emergency-stop-operations.md).
 
@@ -39,15 +40,19 @@ USD micros: `1000000` means USD 1. Optional time windows accept the canonical
 JSON format shown in the field; overnight windows must be split in two.
 Configured rolling ceilings now fail closed in the evaluator: without a trusted
 accounting snapshot, previews and simulations return `deny` with
-`rolling_spend_unavailable`, even for a zero-spend proposal. Current production
-services do not yet supply those snapshots. Human approval cannot turn that
+`rolling_spend_unavailable`, even for a zero-spend proposal. Production services
+now supply canonical billed-tool snapshots when attribution is complete; other
+action kinds and unclassified exposure still refuse. Human approval cannot turn that
 evaluation into an authorization; activating a policy does not create accounting.
 See [the rolling-spend slice](slice-m13-s01g-rolling-spend-evaluation.md) for
 snapshot validation and the remaining ledger/dispatch work.
 M13-S01h now records canonical billed-tool cost identities before dispatch, but
-does not yet supply rolling snapshots. Unattributed historical calls cannot gain
+does not itself enforce a rolling ceiling. M13-S01i consumes those identities in authoritative rolling snapshots for previews
+and simulations. Unattributed historical calls cannot gain
 fresh execution authority; they are not automatically remapped using today's
 policy. See [cost attribution and migration behavior](slice-m13-s01h-billed-tool-cost-attribution.md).
+See [rolling accounting rules and limitations](slice-m13-s01i-billed-tool-rolling-spend.md)
+before interpreting a checked preview as evidence of accounting readiness.
 
 Choose **Review draft** to compare the proposed body against the currently
 displayed active policy, then **Confirm draft**. Edits require a new review.
