@@ -127,6 +127,12 @@ export function OperatorAutonomyRevisions({
         if (response.status >= 500) {
           setPending(true);
           setMessage(UNKNOWN);
+        } else if (pending) {
+          // A refusal at an authentication/transport gate cannot establish
+          // whether the earlier ambiguous dispatch committed.
+          setMessage(
+            `Saved request rejected (${response.status}). Earlier outcome remains unknown; preserve this recovery command.`,
+          );
         } else {
           setReview(null);
           setPending(false);

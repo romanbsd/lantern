@@ -153,6 +153,8 @@ and does not restore a predecessor. Draft retirement remains available via API.
 An unknown outcome locks edits: **Retry saved revision request** resends the exact
 command and UUID, even if the displayed state changed. A verified historical
 receipt is not current state; the workspace refreshes after verification.
+If a later retry is refused, the earlier outcome remains unresolved until a
+correlated receipt is recovered; the saved command stays available.
 Copy **Saved revision command for recovery** before navigating away or reloading
 an unresolved request. Page-session recovery is not durable browser storage.
 These controls change stored policy only, not dispatch permission, budgets,

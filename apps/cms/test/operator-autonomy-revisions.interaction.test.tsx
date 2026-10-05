@@ -251,6 +251,18 @@ describe("reviewed policy revision controls", () => {
       expect(button("Review revision change").disabled).toBe(false);
     },
   );
+  it("preserves an unresolved request when a later retry is refused before its receipt can be read", async () => {
+    await prepare();
+    submit.mockRejectedValueOnce(new Error("Lost response"));
+    await click("Confirm reviewed revision change");
+    const original = submit.mock.calls[0]![0];
+    submit.mockResolvedValueOnce(new Response("Unauthorized", { status: 403 }));
+    await click("Retry saved revision request");
+    expect(container.textContent).toContain("Earlier outcome remains unknown");
+    expect(container.textContent).toContain(JSON.stringify(original, null, 2));
+    expect(button("Review revision change").disabled).toBe(true);
+    expect(submit.mock.calls[1]![0]).toEqual(original);
+  });
   it("refuses blank reasons and missing targets without dispatch", async () => {
     await prepare(draft.id, " ");
     expect(container.textContent).toContain("Enter an audit reason");
