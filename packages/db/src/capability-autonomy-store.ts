@@ -9,9 +9,11 @@ import {
   type CapabilityAutonomyPolicyBody,
   type CapabilityAutonomyPolicyRevision,
   type CapabilityKillControl,
+  type AutonomyRollingSpendSnapshot,
 } from "@lantern/contracts";
 import { capabilityAutonomyAuthorityIncreases } from "@lantern/core";
 import type { Sql, TransactionSql } from "postgres";
+import { readBilledToolRollingSpend } from "./billed-tool-rolling-spend.js";
 
 export class CapabilityAutonomyNotFoundError extends Error {
   override readonly name = "CapabilityAutonomyNotFoundError";
@@ -96,6 +98,7 @@ export type CapabilityAutonomyEvaluationContext = {
   capabilityKilled: boolean;
   killControl: CapabilityKillControl | null;
   activeRevisions: readonly CapabilityAutonomyPolicyRevision[];
+  rollingSpendSnapshots?: readonly AutonomyRollingSpendSnapshot[];
 };
 
 type CommandKind = "create_draft" | "activate" | "retire" | "set_kill";
@@ -347,6 +350,7 @@ export class PostgresCapabilityAutonomyStore {
     applicationId: string,
     capability: string,
     actionType: string,
+    accounting?: { asOf: string; draftRevisionId?: string },
   ): Promise<CapabilityAutonomyEvaluationContext | null> {
     // One snapshot, so a concurrent kill or retirement cannot be half-seen.
     return this.sql.begin(
@@ -373,11 +377,34 @@ export class PostgresCapabilityAutonomyStore {
             AND r.status = 'active'
           ORDER BY r.version
         `;
+        const activeRevisions = rows.map(mapRevision);
+        const accountingRevisions = [...activeRevisions];
+        if (accounting?.draftRevisionId) {
+          const [draft] = await transaction<RevisionRow[]>`
+            SELECT * FROM capability_autonomy_policy_revisions
+            WHERE application_id = ${applicationId} AND id = ${accounting.draftRevisionId}
+              AND capability = ${capability} AND action_type = ${actionType}
+              AND status = 'draft'
+          `;
+          if (draft) accountingRevisions.push(mapRevision(draft));
+        }
+        const rollingSpendSnapshots: AutonomyRollingSpendSnapshot[] = [];
+        if (accounting) {
+          for (const revision of accountingRevisions) {
+            const snapshot = await readBilledToolRollingSpend(
+              transaction,
+              revision,
+              accounting.asOf,
+            );
+            if (snapshot) rollingSpendSnapshots.push(snapshot);
+          }
+        }
         return {
           externalActionsEnabled: controls.external_actions_enabled,
           capabilityKilled: kill?.killed ?? false,
           killControl: kill ? mapKill(kill) : null,
-          activeRevisions: rows.map(mapRevision),
+          activeRevisions,
+          ...(accounting ? { rollingSpendSnapshots } : {}),
         };
       },
     );

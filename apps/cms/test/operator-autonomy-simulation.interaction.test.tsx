@@ -175,10 +175,29 @@ describe("saved draft-policy simulation", () => {
     });
     expect(container.textContent).toContain("As if draft v2 were active");
     expect(container.textContent).toContain("not permission to execute");
-    expect(container.textContent).toContain("rolling spend is not checked");
+    expect(container.textContent).toContain("not checked or unavailable");
     expect(container.textContent).toContain("policy_missing");
     expect(container.textContent).toContain("within_policy");
   });
+  it("displays server-reported accounting coverage without claiming dispatch permission", async () => {
+    field("simulationDraft", draft.id);
+    submit.mockImplementationOnce(async (command) =>
+      response(command, {
+        limitations: {
+          evidenceSource: "caller_supplied",
+          rollingSpendChecked: true,
+          dispatchPermissionGranted: false,
+        },
+      }),
+    );
+    await simulate();
+    expect(container.textContent).toContain(
+      "checked against the canonical ledger",
+    );
+    expect(container.textContent).toContain("not permission to execute");
+    expect(container.textContent).not.toContain("not checked or unavailable");
+  });
+
   it("allows undeclared spend/audience size and accepts bounded hypothetical evidence", async () => {
     field("simulationDraft", draft.id);
     field("simulationSpend", "");

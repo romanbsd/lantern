@@ -4,6 +4,8 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   IdempotencyKeySchema,
+  CapabilityAutonomyPolicyBodySchema,
+  BudgetReservationRequestSchema,
   type BudgetReservationRequest,
   type EveRunBinding,
 } from "@lantern/contracts";
@@ -12,6 +14,7 @@ import {
   PostgresBudgetStore,
   PostgresBilledToolCallStore,
   PostgresIntegrationConnectionStore,
+  PostgresCapabilityAutonomyStore,
   canonicalSha256,
 } from "@lantern/db";
 import { createLogger } from "@lantern/observability";
@@ -22,6 +25,7 @@ import {
   BilledToolAmbiguousError,
   BilledToolCostOverrunError,
 } from "../src/billed-tool-call-service.js";
+import { CapabilityAutonomyService } from "../src/capability-autonomy-service.js";
 
 const databaseUrl = databaseUrlForTests();
 if (!databaseUrl) {
@@ -124,6 +128,267 @@ if (!databaseUrl) {
   });
 
   describe("billed-tool cost attribution PostgreSQL integration", () => {
+    it("consumes authoritative rolling accounting in previews and draft simulations without dispatch", async () => {
+      const rollingApplicationId = randomUUID();
+      const rollingRunId = randomUUID();
+      const rollingConnectionId = randomUUID();
+      await sql`INSERT INTO applications (id, company_id, slug, name, status, default_monthly_budget_micros)
+        VALUES (${rollingApplicationId}, ${companyId}, 'rolling', 'Rolling', 'active', 1000000)`;
+      await sql`INSERT INTO agent_runs (id, company_id, application_id, role, capability, input,
+        idempotency_key, trace_id, requested_by_kind, requested_by_id)
+        VALUES (${rollingRunId}, ${companyId}, ${rollingApplicationId}, 'researcher', ${capability},
+        '{}', 'rolling-run', ${randomUUID()}, 'human', 'operator')`;
+      await sql`INSERT INTO integration_connections (id, company_id, application_id, scope, provider,
+        display_name, capabilities, secret_ref, granted_scopes, account_identity, manifest_revision, created_by)
+        VALUES (${rollingConnectionId}, ${companyId}, ${rollingApplicationId}, 'application', 'unifapi',
+        'Rolling', ${sql.json([capability])}, 'UNIFAPI_API_KEY', '["unifapi.public_data.read"]', 'fixture', 'v1', 'test')`;
+      const rollingSession = {
+        ...session,
+        binding: {
+          ...session.binding,
+          applicationId: rollingApplicationId,
+          runId: rollingRunId,
+          connectionGrants: [rollingConnectionId],
+        },
+      };
+      const rollingRequest = {
+        ...request("rolling-held"),
+        connectionId: rollingConnectionId,
+      };
+      await service.authorize(rollingSession, rollingRequest);
+      const asOf = new Date(Date.now() + 1000).toISOString();
+      const autonomyStore = new PostgresCapabilityAutonomyStore(sql);
+      const actor = { kind: "human", id: "operator" } as const;
+      const autonomy = new CapabilityAutonomyService(
+        autonomyStore,
+        async () => {},
+        async () => false,
+        () => new Date(asOf),
+        createLogger({ service: "rolling-test", level: "silent" }),
+      );
+      await sql`INSERT INTO application_controls (application_id, external_actions_enabled)
+        VALUES (${rollingApplicationId}, true)
+        ON CONFLICT (application_id) DO UPDATE SET external_actions_enabled = true`;
+      const policy = CapabilityAutonomyPolicyBodySchema.parse({
+        capability,
+        actionType: "billed_tool_call",
+        autonomyLevel: "bounded_spend",
+        maxRiskClass: 1,
+        reversibleOnly: true,
+        permittedAudienceClasses: ["existing_users"],
+        maxAudienceSize: null,
+        timeWindows: null,
+        maxSpendPerActionMicros: "100",
+        rollingSpendCeiling: { periodDays: 7, ceilingMicros: "650" },
+        evidence: { minimumCount: 1, maxAgeSeconds: 3600 },
+        effectiveFrom: "2026-01-01T00:00:00.000Z",
+        expiresAt: "2100-01-01T00:00:00.000Z",
+      });
+      const active = await autonomy.createDraft(
+        rollingApplicationId,
+        { requestId: randomUUID(), policy, reason: "bounded accounting test" },
+        actor,
+      );
+      await autonomy.activate(
+        rollingApplicationId,
+        active.revision.id,
+        {
+          requestId: randomUUID(),
+          expectedActiveRevisionId: null,
+          reason: "reviewed",
+        },
+        actor,
+      );
+      const proposal = {
+        capability,
+        actionType: "billed_tool_call",
+        impactClass: "external_mutation" as const,
+        riskClass: 1 as const,
+        reversible: true,
+        proposedSpendMicros: "50",
+        audienceClass: "existing_users" as const,
+        evidence: [{ id: "fixture", observedAt: asOf }],
+      };
+      const result = await autonomy.preview(rollingApplicationId, proposal);
+      expect(result.disposition).toBe("authorize_without_approval");
+      expect(result.constraints.spendMicros).toMatchObject({
+        rollingSpend: {
+          status: "checked",
+          projectedMicros: "650",
+          snapshot: {
+            settledSpendMicros: "0",
+            outstandingReservedMicros: "600",
+            policyRevisionId: active.revision.id,
+            asOf,
+          },
+        },
+      });
+      expect(
+        (
+          await autonomy.preview(rollingApplicationId, {
+            ...proposal,
+            proposedSpendMicros: "51",
+          })
+        ).reasons,
+      ).toContain("rolling_spend_ceiling_exceeded");
+      const draft = await autonomy.createDraft(
+        rollingApplicationId,
+        {
+          requestId: randomUUID(),
+          policy: {
+            ...policy,
+            rollingSpendCeiling: { periodDays: 14, ceilingMicros: "649" },
+          },
+          reason: "compare ceiling",
+        },
+        actor,
+      );
+      const simulation = await autonomy.simulateDraft(
+        rollingApplicationId,
+        draft.revision.id,
+        {
+          requestId: randomUUID(),
+          expectedPolicySha256: draft.revision.policySha256,
+          proposal,
+        },
+        actor,
+      );
+      expect(simulation.currentEvaluation.disposition).toBe(
+        "authorize_without_approval",
+      );
+      expect(simulation.draftEvaluation.reasons).toContain(
+        "rolling_spend_ceiling_exceeded",
+      );
+      expect(simulation.limitations).toMatchObject({
+        rollingSpendChecked: true,
+        dispatchPermissionGranted: false,
+      });
+      expect(simulation.draftEvaluation.constraints.spendMicros).toMatchObject({
+        rollingSpend: {
+          snapshot: { policyRevisionId: draft.revision.id, periodDays: 14 },
+        },
+      });
+      expect(
+        (
+          await calls.getByInvocation(
+            rollingApplicationId,
+            rollingSession.sessionId,
+            rollingRequest.callId,
+          )
+        )?.state,
+      ).toBe("authorized");
+      const later = await autonomyStore.evaluationContext(
+        rollingApplicationId,
+        capability,
+        "billed_tool_call",
+        {
+          asOf: new Date(Date.parse(asOf) + 30 * 86_400_000).toISOString(),
+        },
+      );
+      expect(later?.rollingSpendSnapshots?.[0]).toMatchObject({
+        settledSpendMicros: "0",
+        outstandingReservedMicros: "600",
+      });
+      await service.dispatch(rollingSession, rollingRequest.callId);
+      await service.complete(rollingSession, rollingRequest.callId, {
+        kind: "success",
+        actualCostMicros: "400",
+        providerRequestId: "rolling-fixture",
+        result: { ok: true },
+      });
+      expect(
+        (await autonomy.preview(rollingApplicationId, proposal)).constraints
+          .spendMicros,
+      ).toMatchObject({
+        rollingSpend: {
+          snapshot: {
+            settledSpendMicros: "400",
+            outstandingReservedMicros: "0",
+          },
+          projectedMicros: "450",
+        },
+      });
+      const [ledger] = await sql<
+        { settled_at: Date }[]
+      >`SELECT settled_at FROM budget_reservations WHERE application_id = ${rollingApplicationId}`;
+      const otherCapability = "market.other";
+      const otherDraft = await autonomy.createDraft(
+        rollingApplicationId,
+        {
+          requestId: randomUUID(),
+          policy: { ...policy, capability: otherCapability },
+          reason: "scope test",
+        },
+        actor,
+      );
+      const otherContext = await autonomyStore.evaluationContext(
+        rollingApplicationId,
+        otherCapability,
+        "billed_tool_call",
+        {
+          asOf,
+          draftRevisionId: otherDraft.revision.id,
+        },
+      );
+      expect(otherContext?.rollingSpendSnapshots?.[0]).toMatchObject({
+        settledSpendMicros: "0",
+        outstandingReservedMicros: "0",
+      });
+      const foreign = await autonomyStore.evaluationContext(
+        otherApplicationId,
+        capability,
+        "billed_tool_call",
+        {
+          asOf,
+          draftRevisionId: active.revision.id,
+        },
+      );
+      expect(foreign?.rollingSpendSnapshots).toEqual([]);
+      const settlement = new Date(ledger!.settled_at).getTime();
+      for (const [delta, settled, outstanding] of [
+        [0, "0", "600"],
+        [7 * 86_400_000, "400", "0"],
+        [7 * 86_400_000 + 1, "0", "0"],
+      ] as const) {
+        const boundary = await autonomyStore.evaluationContext(
+          rollingApplicationId,
+          capability,
+          "billed_tool_call",
+          {
+            asOf: new Date(settlement + delta).toISOString(),
+          },
+        );
+        expect(boundary?.rollingSpendSnapshots?.[0]).toMatchObject({
+          settledSpendMicros: settled,
+          outstandingReservedMicros: outstanding,
+        });
+      }
+      await budgets.reserve(
+        BudgetReservationRequestSchema.parse({
+          applicationId: rollingApplicationId,
+          agentRunId: rollingRunId,
+          agentId: "researcher",
+          toolId: "legacy.unknown",
+          estimatedCostMicros: "100",
+          occurredAt: asOf,
+        }),
+        IdempotencyKeySchema.parse("rolling-legacy-unknown"),
+      );
+      const incomplete = await autonomy.preview(rollingApplicationId, proposal);
+      expect(incomplete.reasons).toContain("rolling_spend_unavailable");
+      const incompleteSimulation = await autonomy.simulateDraft(
+        rollingApplicationId,
+        draft.revision.id,
+        {
+          requestId: randomUUID(),
+          expectedPolicySha256: draft.revision.policySha256,
+          proposal,
+        },
+        actor,
+      );
+      expect(incompleteSimulation.limitations.rollingSpendChecked).toBe(false);
+      await sql`DELETE FROM applications WHERE id = ${rollingApplicationId}`;
+    });
     it("atomically links one reservation under concurrent authorization and preserves actual settlement", async () => {
       const [first, retry] = await Promise.all([
         service.authorize(session, request("concurrent")),
