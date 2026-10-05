@@ -37,7 +37,13 @@ evidence requirements, effective/expiry UTC timestamps, and audit reason.
 Defaults are proposal-only, reversible-only and zero spend. Money is integer
 USD micros: `1000000` means USD 1. Optional time windows accept the canonical
 JSON format shown in the field; overnight windows must be split in two.
-Rolling ceilings are recorded constraints, not enforced accounting yet.
+Configured rolling ceilings now fail closed in the evaluator: without a trusted
+accounting snapshot, previews and simulations return `deny` with
+`rolling_spend_unavailable`, even for a zero-spend proposal. Current production
+services do not yet supply those snapshots. Human approval cannot turn that
+evaluation into an authorization; activating a policy does not create accounting.
+See [the rolling-spend slice](slice-m13-s01g-rolling-spend-evaluation.md) for
+snapshot validation and the remaining ledger/dispatch work.
 
 Choose **Review draft** to compare the proposed body against the currently
 displayed active policy, then **Confirm draft**. Edits require a new review.
