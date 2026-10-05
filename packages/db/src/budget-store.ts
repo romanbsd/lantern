@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   BudgetLimitSchema,
+  BilledToolBudgetAttributionSchema,
+  type BilledToolBudgetAttribution,
   BudgetReservationRequestSchema,
   IdempotencyKeySchema,
   type BudgetLimit,
@@ -88,6 +90,9 @@ function requestDigest(request: BudgetReservationRequest): string {
     agentId: request.agentId,
     toolId: request.toolId,
     estimatedCostMicros: request.estimatedCostMicros,
+    ...(request.billedToolAttribution
+      ? { billedToolAttribution: request.billedToolAttribution }
+      : {}),
   });
   return createHash("sha256").update(canonical).digest("hex");
 }
@@ -316,8 +321,41 @@ export class PostgresBudgetStore {
       `;
       if (!inserted[0])
         throw new Error("Budget reservation insert returned no row");
+      if (request.billedToolAttribution) {
+        const attribution = request.billedToolAttribution;
+        await tx`
+          INSERT INTO budget_call_attributions
+            (application_id, reservation_id, billed_tool_call_id, capability, action_type)
+          VALUES (${request.applicationId}, ${reservationId},
+                  ${attribution.billedToolCallId}, ${attribution.capability},
+                  ${attribution.actionType})
+        `;
+      }
       return mapReservation(inserted[0]);
     });
+  }
+
+  /** Canonical durable identity; null means unattributed, never zero spend. */
+  async getBilledToolAttribution(
+    applicationId: string,
+    reservationId: string,
+  ): Promise<BilledToolBudgetAttribution | null> {
+    const rows = await this.sql<
+      { billed_tool_call_id: string; capability: string; action_type: string }[]
+    >`
+      SELECT billed_tool_call_id::text, capability, action_type
+        FROM budget_call_attributions
+       WHERE application_id = ${applicationId}
+         AND reservation_id = ${reservationId}
+    `;
+    const row = rows[0];
+    return row
+      ? BilledToolBudgetAttributionSchema.parse({
+          billedToolCallId: row.billed_tool_call_id,
+          capability: row.capability,
+          actionType: row.action_type,
+        })
+      : null;
   }
 
   /**

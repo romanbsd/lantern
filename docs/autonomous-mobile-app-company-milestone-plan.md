@@ -1816,8 +1816,14 @@ invalid or over-ceiling accounting. Production previews/simulations currently
 exercise the missing-data denial; authoritative ledger-to-action sourcing and
 atomic dispatch integration remain open. See the
 [slice boundary and next steps](slice-m13-s01g-rolling-spend-evaluation.md).
-Full per-action policy
-dispatch remain open. See [autonomy operations](capability-autonomy-operations.md) and
+M13-S01h adds an immutable, application-scoped billed-tool call/reservation
+identity, written atomically by the production service and re-read before
+execution authority. Matching call/run/tool/estimate checks, identity protections
+and durable-outcome settlement guards preserve attribution through recovery,
+cancellation, overruns and ambiguity. Historical costs remain unattributed, not
+zero; authoritative rolling readers and other action-kind cost links remain
+open. See [the cost-link slice](slice-m13-s01h-billed-tool-cost-attribution.md).
+Full per-action policy dispatch remains open. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 
 Build: score schema/evidence/reviewer edits/action success/reconciliation/

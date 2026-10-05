@@ -5,6 +5,10 @@ import {
   BilledToolOutcomeSchema,
   IdempotencyKeySchema,
   type BilledToolAuthorization,
+  type BilledToolBudgetAttribution,
+  type BudgetReservationRequest,
+  type ApplicationId,
+  type MoneyMicros,
   type BilledToolCall,
   type EveRunBinding,
 } from "@lantern/contracts";
@@ -31,23 +35,20 @@ export type BilledToolSession = {
 
 export interface BilledToolBudgetPort {
   reserve(
-    request: {
-      applicationId: string;
-      agentRunId: string;
-      agentId: string;
-      toolId: string;
-      estimatedCostMicros: string;
-      occurredAt: string;
-    },
+    request: BudgetReservationRequest,
     idempotencyKey: ReturnType<typeof IdempotencyKeySchema.parse>,
   ): Promise<StoredReservation>;
-  settle(
+  getBilledToolAttribution(
     applicationId: string,
     reservationId: string,
-    actualCostMicros: string,
+  ): Promise<BilledToolBudgetAttribution | null>;
+  settle(
+    applicationId: ApplicationId,
+    reservationId: string,
+    actualCostMicros: MoneyMicros,
   ): Promise<StoredReservation>;
   release(
-    applicationId: string,
+    applicationId: ApplicationId,
     reservationId: string,
   ): Promise<StoredReservation>;
 }
@@ -142,6 +143,11 @@ export class BilledToolCallService {
           toolId: call.toolId,
           estimatedCostMicros: call.estimatedCostMicros,
           occurredAt: this.now().toISOString(),
+          billedToolAttribution: {
+            billedToolCallId: call.id,
+            capability: policy.capability,
+            actionType: "billed_tool_call",
+          },
         },
         toolBudgetIdempotencyKey(call),
       );
@@ -168,6 +174,8 @@ export class BilledToolCallService {
       throw new BilledToolAmbiguousError(
         `Billed tool call ${call.id} may have reached its provider; automatic replay is forbidden`,
       );
+    if (call.state === "authorized")
+      await this.requireAttribution(call, policy);
     return BilledToolAuthorizationSchema.parse({
       call,
       disposition: call.state === "authorized" ? "execute" : "replay",
@@ -180,7 +188,10 @@ export class BilledToolCallService {
     callId: string,
   ): Promise<BilledToolCall> {
     const call = await this.requireCall(session, callId);
-    this.requirePolicy(session, call.toolId);
+    await this.requireAttribution(
+      call,
+      this.requirePolicy(session, call.toolId),
+    );
     const dispatched = await this.calls.dispatch(call.applicationId, call.id);
     if (dispatched.state === "executing") {
       this.logger.info(
@@ -276,6 +287,25 @@ export class BilledToolCallService {
       "Billed tool provider outcome is ambiguous; reservation retained",
     );
     return ambiguous;
+  }
+
+  private async requireAttribution(
+    call: BilledToolCall,
+    policy: BilledToolPolicy,
+  ): Promise<void> {
+    const attribution = call.budgetReservationId
+      ? await this.budget.getBilledToolAttribution(
+          call.applicationId,
+          call.budgetReservationId,
+        )
+      : null;
+    if (
+      attribution?.billedToolCallId !== call.id ||
+      attribution.capability !== policy.capability
+    )
+      throw new BilledToolPolicyError(
+        "Billed tool reservation has no matching canonical cost attribution",
+      );
   }
 
   private async finishSettlement(

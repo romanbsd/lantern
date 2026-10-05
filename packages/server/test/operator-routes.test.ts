@@ -162,7 +162,7 @@ function app(
   return createApp({
     database: options.database ?? database(),
     applicationStore: options.applications ?? applicationStore(),
-    budgetStore: budgets,
+    budgetStore: { ...budgets, getBilledToolAttribution: async () => null },
     assetReviewStore: options.assetReviews,
     runControl: options.runControl,
     sessionResolver: async () => operator,
@@ -334,6 +334,35 @@ describe("operator routes", () => {
     expect(reserve.mock.calls[0]?.[0].applicationId).toBe(applicationId);
     expect(settle).toHaveBeenCalledWith(applicationId, reservationId, "750");
     expect(release).toHaveBeenCalledWith(applicationId, reservationId);
+  });
+
+  it("rejects operator-supplied billed-tool accounting before reserving", async () => {
+    const reserve = vi.fn<BudgetReservationStore["reserve"]>();
+    const application = app({
+      budgets: {
+        reserve,
+        settle: vi.fn<BudgetReservationStore["settle"]>(),
+        release: vi.fn<BudgetReservationStore["release"]>(),
+      },
+    });
+    const result = await request(application)
+      .post(`/api/applications/${applicationId}/budget-reservations`)
+      .set("Origin", trustedOrigin)
+      .set("Idempotency-Key", "budget-request-injected01")
+      .send({
+        agentRunId: "f1111111-1111-4111-8111-111111111111",
+        agentId: "analyst",
+        toolId: "unifapi.public_data",
+        estimatedCostMicros: "1000",
+        occurredAt: "2026-08-31T00:00:00.000Z",
+        billedToolAttribution: {
+          billedToolCallId: reservationId,
+          capability: "market.research.public_data",
+          actionType: "billed_tool_call",
+        },
+      });
+    expect(result.status).toBe(400);
+    expect(reserve).not.toHaveBeenCalled();
   });
 
   it("rejects malformed budget requests and maps state conflicts", async () => {

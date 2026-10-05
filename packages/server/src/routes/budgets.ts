@@ -1,6 +1,6 @@
 import { Router } from "express";
 import {
-  BudgetReservationRequestSchema,
+  OperatorBudgetReservationRequestSchema,
   BudgetSettlementRequestSchema,
   IdempotencyKeySchema,
   ApplicationIdSchema,
@@ -39,7 +39,7 @@ export function createBudgetsRouter(
     const applicationId = ApplicationIdSchema.parse(
       request.params.applicationId,
     );
-    const body = BudgetReservationRequestSchema.parse({
+    const body = OperatorBudgetReservationRequestSchema.parse({
       ...request.body,
       applicationId,
     });

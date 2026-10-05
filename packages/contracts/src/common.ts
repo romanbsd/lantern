@@ -3,6 +3,13 @@ import { ApplicationIdSchema } from "./identifiers.js";
 
 export const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 
+/** Exact capability identifiers; never accept wildcards or glob characters. */
+export const CapabilityNameSchema = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/);
+
 export const ConfidenceSchema = z.number().min(0).max(1);
 
 export const JsonDiffEntrySchema = z

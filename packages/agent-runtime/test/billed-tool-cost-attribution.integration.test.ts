@@ -1,0 +1,455 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  IdempotencyKeySchema,
+  type BudgetReservationRequest,
+  type EveRunBinding,
+} from "@lantern/contracts";
+import {
+  IdempotencyConflictError,
+  PostgresBudgetStore,
+  PostgresBilledToolCallStore,
+  PostgresIntegrationConnectionStore,
+} from "@lantern/db";
+import { createLogger } from "@lantern/observability";
+import { databaseUrlForTests } from "../../../test-support/database-url.js";
+import {
+  BilledToolCallService,
+  BilledToolPolicyError,
+  BilledToolAmbiguousError,
+  BilledToolCostOverrunError,
+} from "../src/billed-tool-call-service.js";
+
+const databaseUrl = databaseUrlForTests();
+if (!databaseUrl) {
+  describe.skip("billed-tool cost attribution PostgreSQL integration", () => {
+    it("requires LANTERN_INTEGRATION_TESTS=1 and DATABASE_URL", () =>
+      expect(databaseUrl).toBeUndefined());
+  });
+} else {
+  const schema = `lantern_cost_link_${randomBytes(6).toString("hex")}`;
+  const applicationId = randomUUID();
+  const otherApplicationId = randomUUID();
+  const companyId = randomUUID();
+  const runId = randomUUID();
+  const connectionId = randomUUID();
+  const capability = "market.research.public_data";
+  const toolId = "unifapi.public_data";
+  const setup = postgres(databaseUrl, { max: 1, prepare: false });
+  const sql = postgres(databaseUrl, {
+    max: 4,
+    prepare: false,
+    connection: { search_path: `${schema},public` },
+  });
+  let budgets: PostgresBudgetStore;
+  let calls: PostgresBilledToolCallStore;
+  let service: BilledToolCallService;
+  const session = {
+    sessionId: "cost-link-session",
+    binding: {
+      applicationId,
+      runId,
+      agentId: "researcher",
+      status: "active",
+      toolGrants: [toolId],
+      connectionGrants: [connectionId],
+    } as EveRunBinding,
+  };
+  const request = (callId: string) => ({
+    callId,
+    toolId,
+    connectionId,
+    request: { query: "mushrooms" },
+    estimatedCostMicros: "600",
+  });
+
+  beforeAll(async () => {
+    await setup.unsafe(`CREATE SCHEMA "${schema}"`);
+    await setup.unsafe(`SET search_path TO "${schema}", public`);
+    await setup.unsafe("SELECT pg_advisory_lock(724651989)");
+    try {
+      const directory = new URL("../../db/migrations/", import.meta.url);
+      const source = readdirSync(directory)
+        .filter((name) => /^\d+.*\.sql$/.test(name))
+        .sort()
+        .map((name) => readFileSync(new URL(name, directory), "utf8"))
+        .join("\n");
+      await setup.unsafe(source);
+    } finally {
+      await setup.unsafe("SELECT pg_advisory_unlock(724651989)");
+    }
+    await setup`INSERT INTO companies (id, slug, name, status)
+      VALUES (${companyId}, ${schema}, 'Cost Link', 'active')`;
+    await setup`INSERT INTO applications
+      (id, company_id, slug, name, status, default_monthly_budget_micros)
+      VALUES (${applicationId}, ${companyId}, 'cost-link', 'Cost Link', 'active', 1000000),
+             (${otherApplicationId}, ${companyId}, 'other-cost-link', 'Other', 'active', 1000000)`;
+    await setup`INSERT INTO agent_runs
+      (id, company_id, application_id, role, capability, input,
+       idempotency_key, trace_id, requested_by_kind, requested_by_id)
+      VALUES (${runId}, ${companyId}, ${applicationId}, 'researcher', ${capability},
+              '{}', 'cost-link-run', ${randomUUID()}, 'human', 'operator')`;
+    await setup`INSERT INTO integration_connections
+      (id, company_id, application_id, scope, provider, display_name,
+       capabilities, secret_ref, granted_scopes, account_identity,
+       manifest_revision, created_by)
+      VALUES (${connectionId}, ${companyId}, ${applicationId}, 'application', 'unifapi',
+              'Fixture', ${setup.json([capability])}, 'UNIFAPI_API_KEY',
+              '["unifapi.public_data.read"]', 'fixture', 'v1', 'test')`;
+    budgets = new PostgresBudgetStore(sql);
+    calls = new PostgresBilledToolCallStore(sql);
+    service = new BilledToolCallService(
+      calls,
+      budgets,
+      new PostgresIntegrationConnectionStore(sql),
+      [
+        {
+          toolId,
+          provider: "unifapi",
+          capability,
+          grantedScope: "unifapi.public_data.read",
+          maxEstimatedCostMicros: "1000",
+        },
+      ],
+      createLogger({ service: "cost-link-test", level: "silent" }),
+    );
+  });
+  afterAll(async () => {
+    await sql.end({ timeout: 5 });
+    await setup.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    await setup.end({ timeout: 5 });
+  });
+
+  describe("billed-tool cost attribution PostgreSQL integration", () => {
+    it("atomically links one reservation under concurrent authorization and preserves actual settlement", async () => {
+      const [first, retry] = await Promise.all([
+        service.authorize(session, request("concurrent")),
+        service.authorize(session, request("concurrent")),
+      ]);
+      expect(first.call.id).toBe(retry.call.id);
+      expect(first.call.budgetReservationId).toBe(
+        retry.call.budgetReservationId,
+      );
+      const reservationId = first.call.budgetReservationId!;
+      expect(
+        await budgets.getBilledToolAttribution(applicationId, reservationId),
+      ).toEqual({
+        billedToolCallId: first.call.id,
+        capability,
+        actionType: "billed_tool_call",
+      });
+      expect(
+        await sql`SELECT count(*)::int AS count FROM budget_call_attributions
+        WHERE application_id = ${applicationId} AND billed_tool_call_id = ${first.call.id}`,
+      ).toEqual([{ count: 1 }]);
+      expect(
+        await budgets.getBilledToolAttribution(
+          otherApplicationId,
+          reservationId,
+        ),
+      ).toBeNull();
+      await service.dispatch(session, "concurrent");
+      await service.complete(session, "concurrent", {
+        kind: "success",
+        actualCostMicros: "0450",
+        providerRequestId: "provider-1",
+        result: {},
+      });
+      expect(
+        await sql`SELECT status, actual_cost_micros::text FROM budget_reservations
+        WHERE application_id = ${applicationId} AND id = ${reservationId}`,
+      ).toEqual([{ status: "settled", actual_cost_micros: "450" }]);
+      expect(
+        await budgets.getBilledToolAttribution(applicationId, reservationId),
+      ).toMatchObject({ billedToolCallId: first.call.id, capability });
+    });
+
+    it("protects accounting clocks from moving costs between windows", async () => {
+      const authorized = await service.authorize(session, request("clocks"));
+      const reservationId = authorized.call.budgetReservationId!;
+      await expect(sql`UPDATE budget_reservations SET occurred_at = occurred_at + interval '1 day'
+        WHERE application_id = ${applicationId} AND id = ${reservationId}`).rejects.toMatchObject(
+        { code: "23514" },
+      );
+      await service.dispatch(session, "clocks");
+      await service.complete(session, "clocks", {
+        kind: "success",
+        actualCostMicros: "450",
+        providerRequestId: "clocks-provider",
+        result: {},
+      });
+      await expect(sql`UPDATE budget_reservations SET settled_at = settled_at + interval '1 day'
+        WHERE application_id = ${applicationId} AND id = ${reservationId}`).rejects.toMatchObject(
+        { code: "23514" },
+      );
+    });
+
+    it("recovers a crash between reservation and attachment without losing identity or reserving twice", async () => {
+      const attach = vi
+        .spyOn(calls, "attachReservation")
+        .mockRejectedValueOnce(new Error("crash after reservation commit"));
+      try {
+        await expect(
+          service.authorize(session, request("recover")),
+        ).rejects.toThrow("crash after reservation commit");
+        const preparing = await calls.getByInvocation(
+          applicationId,
+          session.sessionId,
+          "recover",
+        );
+        expect(preparing).toMatchObject({
+          state: "preparing",
+          budgetReservationId: null,
+        });
+        const links =
+          await sql`SELECT reservation_id::text FROM budget_call_attributions
+          WHERE application_id = ${applicationId} AND billed_tool_call_id = ${preparing!.id}`;
+        expect(links).toHaveLength(1);
+        const recovered = await service.authorize(session, request("recover"));
+        expect(recovered.call).toMatchObject({
+          state: "authorized",
+          budgetReservationId: links[0]!.reservation_id,
+        });
+        expect(
+          await sql`SELECT reservation_id::text FROM budget_call_attributions
+          WHERE application_id = ${applicationId} AND billed_tool_call_id = ${preparing!.id}`,
+        ).toEqual(links);
+      } finally {
+        attach.mockRestore();
+      }
+    });
+
+    it("retains overrun cost and its identity before reporting failure", async () => {
+      const authorized = await service.authorize(session, request("overrun"));
+      await service.dispatch(session, "overrun");
+      await expect(
+        service.complete(session, "overrun", {
+          kind: "success",
+          actualCostMicros: "700",
+          providerRequestId: "overrun-provider",
+          result: {},
+        }),
+      ).rejects.toBeInstanceOf(BilledToolCostOverrunError);
+      expect(
+        (
+          await calls.getByInvocation(
+            applicationId,
+            session.sessionId,
+            "overrun",
+          )
+        )?.state,
+      ).toBe("failed");
+      expect(
+        await sql`SELECT r.status, r.actual_cost_micros::text, a.capability, a.billed_tool_call_id::text
+        FROM budget_reservations r JOIN budget_call_attributions a
+          ON a.application_id = r.application_id AND a.reservation_id = r.id
+        WHERE r.application_id = ${applicationId} AND r.id = ${authorized.call.budgetReservationId!}`,
+      ).toEqual([
+        {
+          status: "settled",
+          actual_cost_micros: "700",
+          capability,
+          billed_tool_call_id: authorized.call.id,
+        },
+      ]);
+    });
+
+    it("retains ambiguous exposure and refuses automatic replay", async () => {
+      const authorized = await service.authorize(session, request("ambiguous"));
+      await service.dispatch(session, "ambiguous");
+      await service.markAmbiguous(session, "ambiguous", "transport_timeout");
+      await expect(
+        service.authorize(session, request("ambiguous")),
+      ).rejects.toBeInstanceOf(BilledToolAmbiguousError);
+      expect(
+        await sql`SELECT status, estimated_cost_micros::text, actual_cost_micros
+        FROM budget_reservations WHERE application_id = ${applicationId}
+        AND id = ${authorized.call.budgetReservationId!}`,
+      ).toEqual([
+        {
+          status: "reserved",
+          estimated_cost_micros: "600",
+          actual_cost_micros: null,
+        },
+      ]);
+      expect(
+        await budgets.getBilledToolAttribution(
+          applicationId,
+          authorized.call.budgetReservationId!,
+        ),
+      ).toMatchObject({ billedToolCallId: authorized.call.id, capability });
+    });
+
+    it("rolls back reservations with foreign, missing or mismatched call identity", async () => {
+      const call = await calls.prepare({
+        applicationId,
+        runId,
+        sessionId: session.sessionId,
+        callId: "validation",
+        toolId,
+        connectionId,
+        requestSha256: "a".repeat(64),
+        estimatedCostMicros: "600",
+      });
+      const base = {
+        applicationId,
+        agentRunId: runId,
+        agentId: "researcher",
+        toolId,
+        estimatedCostMicros: "600",
+        occurredAt: new Date().toISOString(),
+        billedToolAttribution: {
+          billedToolCallId: call.id,
+          capability,
+          actionType: "billed_tool_call",
+        },
+      };
+      const before =
+        await sql`SELECT count(*)::int AS count FROM budget_reservations`;
+      for (const change of [
+        { applicationId: otherApplicationId },
+        { agentRunId: randomUUID() },
+        { toolId: "different.tool" },
+        { estimatedCostMicros: "601" },
+        {
+          billedToolAttribution: {
+            ...base.billedToolAttribution,
+            billedToolCallId: randomUUID(),
+          },
+        },
+      ]) {
+        await expect(
+          budgets.reserve(
+            { ...base, ...change } as BudgetReservationRequest,
+            IdempotencyKeySchema.parse(`invalid:${randomUUID()}`),
+          ),
+        ).rejects.toMatchObject({ code: "23514" });
+      }
+      expect(
+        await sql`SELECT count(*)::int AS count FROM budget_reservations`,
+      ).toEqual(before);
+      const key = IdempotencyKeySchema.parse(`valid:${randomUUID()}`);
+      const valid = await budgets.reserve(
+        base as BudgetReservationRequest,
+        key,
+      );
+      await expect(
+        budgets.reserve(
+          {
+            ...base,
+            billedToolAttribution: {
+              ...base.billedToolAttribution,
+              capability: "different.capability",
+            },
+          } as BudgetReservationRequest,
+          key,
+        ),
+      ).rejects.toBeInstanceOf(IdempotencyConflictError);
+      expect(
+        await budgets.getBilledToolAttribution(
+          applicationId,
+          valid.reservationId,
+        ),
+      ).toMatchObject({ capability });
+    });
+
+    it("rejects SQL reassignment, identity drift and theft of attributed reservations", async () => {
+      const first = await service.authorize(session, request("immutable"));
+      const second = await service.authorize(session, request("thief"));
+      await expect(sql`UPDATE budget_call_attributions SET capability = 'forged.scope'
+        WHERE application_id = ${applicationId} AND billed_tool_call_id = ${first.call.id}`).rejects.toMatchObject(
+        { code: "23514" },
+      );
+      await expect(sql`UPDATE budget_reservations SET estimated_cost_micros = 601
+        WHERE application_id = ${applicationId} AND id = ${first.call.budgetReservationId!}`).rejects.toMatchObject(
+        { code: "23514" },
+      );
+      await expect(sql`UPDATE billed_tool_calls SET tool_id = 'different.tool'
+        WHERE application_id = ${applicationId} AND id = ${first.call.id}`).rejects.toMatchObject(
+        { code: "23514" },
+      );
+      await expect(sql`UPDATE billed_tool_calls SET budget_reservation_id = ${first.call.budgetReservationId!}
+        WHERE application_id = ${applicationId} AND id = ${second.call.id}`).rejects.toMatchObject(
+        { code: "23514" },
+      );
+      await expect(sql`DELETE FROM budget_call_attributions
+        WHERE application_id = ${applicationId} AND billed_tool_call_id = ${first.call.id}`).rejects.toMatchObject(
+        { code: "23514" },
+      );
+    });
+
+    it("requires a staged outcome for cost changes and preserves cancellation identity", async () => {
+      const authorized = await service.authorize(session, request("cancelled"));
+      const reservationId = authorized.call.budgetReservationId!;
+      await expect(
+        budgets.release(applicationId, reservationId),
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        budgets.settle(applicationId, reservationId, "1"),
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        sql`TRUNCATE budget_call_attributions`,
+      ).rejects.toMatchObject({ code: "23514" });
+      await service.complete(session, "cancelled", {
+        kind: "release",
+        reasonCode: "cancelled_before_dispatch",
+      });
+      expect(
+        await sql`SELECT status FROM budget_reservations
+        WHERE application_id = ${applicationId} AND id = ${reservationId}`,
+      ).toEqual([{ status: "released" }]);
+      expect(
+        await budgets.getBilledToolAttribution(applicationId, reservationId),
+      ).toMatchObject({ billedToolCallId: authorized.call.id, capability });
+    });
+
+    it("keeps historical unattributed costs unknown and refuses fresh dispatch authority", async () => {
+      const call = await calls.prepare({
+        applicationId,
+        runId,
+        sessionId: session.sessionId,
+        callId: "legacy",
+        toolId,
+        connectionId,
+        requestSha256: "b".repeat(64),
+        estimatedCostMicros: "600",
+      });
+      const reservation = await budgets.reserve(
+        {
+          applicationId,
+          agentRunId: runId,
+          agentId: "researcher",
+          toolId,
+          estimatedCostMicros: "600",
+          occurredAt: new Date().toISOString(),
+        } as BudgetReservationRequest,
+        IdempotencyKeySchema.parse(`legacy:${randomUUID()}`),
+      );
+      await calls.attachReservation(
+        applicationId,
+        call.id,
+        reservation.reservationId,
+      );
+      expect(
+        await budgets.getBilledToolAttribution(
+          applicationId,
+          reservation.reservationId,
+        ),
+      ).toBeNull();
+      await expect(service.dispatch(session, "legacy")).rejects.toBeInstanceOf(
+        BilledToolPolicyError,
+      );
+      expect(
+        (
+          await calls.getByInvocation(
+            applicationId,
+            session.sessionId,
+            "legacy",
+          )
+        )?.state,
+      ).toBe("authorized");
+    });
+  });
+}

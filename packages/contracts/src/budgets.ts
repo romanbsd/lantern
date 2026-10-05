@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IsoDateTimeSchema } from "./common.js";
+import { CapabilityNameSchema, IsoDateTimeSchema } from "./common.js";
 import {
   AgentRunIdSchema,
   ExperimentIdSchema,
@@ -55,6 +55,18 @@ export const BudgetLimitSchema = z
   });
 export type BudgetLimit = z.infer<typeof BudgetLimitSchema>;
 
+/** Server-owned identity of a billed-tool cost, not operator/model input. */
+export const BilledToolBudgetAttributionSchema = z
+  .object({
+    billedToolCallId: z.uuid(),
+    capability: CapabilityNameSchema,
+    actionType: z.literal("billed_tool_call"),
+  })
+  .strict();
+export type BilledToolBudgetAttribution = z.infer<
+  typeof BilledToolBudgetAttributionSchema
+>;
+
 export const BudgetReservationRequestSchema = z
   .object({
     applicationId: ApplicationIdSchema,
@@ -67,11 +79,15 @@ export const BudgetReservationRequestSchema = z
       "Budget reservations must have a positive estimated cost",
     ),
     occurredAt: IsoDateTimeSchema,
+    billedToolAttribution: BilledToolBudgetAttributionSchema.optional(),
   })
   .strict();
 export type BudgetReservationRequest = z.infer<
   typeof BudgetReservationRequestSchema
 >;
+
+export const OperatorBudgetReservationRequestSchema =
+  BudgetReservationRequestSchema.omit({ billedToolAttribution: true });
 
 export const BudgetReservationSchema = BudgetReservationRequestSchema.extend({
   reservationId: z.uuid(),

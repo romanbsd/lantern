@@ -67,6 +67,10 @@ events and active revision state remain unchanged by evaluation. Run it with
 
 ## Next slice and compromises
 
+M13-S01h delivers the first explicit cost links for billed-tool calls. See
+[its scope and verification](slice-m13-s01h-billed-tool-cost-attribution.md).
+Other action kinds, rolling readers and dispatch-policy integration remain open.
+
 1. Link billed calls/reservations and resulting costs to immutable stored
    actions under application-scoped foreign keys. Do not infer action cost from
    an agent-run capability or treat unrelated project totals as tuple totals.

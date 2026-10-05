@@ -1495,6 +1495,48 @@ export const billedToolCalls = pgTable(
   ],
 );
 
+/** Immutable identity of a cost; settlement remains in budgetReservations. */
+export const budgetCallAttributions = pgTable(
+  "budget_call_attributions",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    reservationId: uuid("reservation_id").notNull(),
+    billedToolCallId: uuid("billed_tool_call_id").notNull(),
+    capability: text("capability").notNull(),
+    actionType: text("action_type").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.reservationId] }),
+    unique().on(table.applicationId, table.billedToolCallId),
+    foreignKey({
+      columns: [table.applicationId, table.reservationId],
+      foreignColumns: [budgetReservations.applicationId, budgetReservations.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.applicationId, table.billedToolCallId],
+      foreignColumns: [billedToolCalls.applicationId, billedToolCalls.id],
+    }).onDelete("restrict"),
+    index("budget_call_attributions_tuple_idx").on(
+      table.applicationId,
+      table.capability,
+      table.actionType,
+    ),
+    check(
+      "budget_call_attributions_action_type_check",
+      sql`${table.actionType} = 'billed_tool_call'`,
+    ),
+    check(
+      "budget_call_attributions_capability_check",
+      sql`length(${table.capability}) BETWEEN 1 AND 200 AND ${table.capability} ~ '^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$'`,
+    ),
+  ],
+);
+
 export const runSchedules = pgTable(
   "run_schedules",
   {

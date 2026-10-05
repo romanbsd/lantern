@@ -8,6 +8,7 @@ import {
   CapabilityAutonomyService,
   CapabilityReliabilityService,
   type BilledToolPolicy,
+  type BilledToolBudgetPort,
   UnifapiSerpEvidenceProjector,
   createPaidMediaAdportClient,
 } from "@lantern/agent-runtime";
@@ -278,7 +279,8 @@ export function createApp(options: {
   chatwootAllowedHosts?: readonly string[];
   chatwootTimeoutMs?: number;
   webhookPublicBaseUrl?: string;
-  budgetStore?: BudgetReservationStore;
+  budgetStore?: BudgetReservationStore &
+    Pick<BilledToolBudgetPort, "getBilledToolAttribution">;
   runControl?: RunControl;
   logger?: LanternLogger;
   audit?: AuditStore;
