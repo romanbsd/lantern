@@ -14,7 +14,7 @@ The current state and every mutation request are retained in PostgreSQL.
 ## Check the state
 
 On the trusted host, use the same `DATABASE_URL` as Lantern's operational
-database after deploying migration 0067 and building `@lantern/db`:
+database after deploying migrations 0067–0068 and building `@lantern/db`:
 
 ```bash
 pnpm --filter @lantern/db platform-stop status

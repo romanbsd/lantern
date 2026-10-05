@@ -188,6 +188,17 @@ if (!databaseUrl) {
         DELETE FROM platform_emergency_stop_commands
          WHERE request_id = ${stopInput.requestId}
       `).rejects.toThrow(/append-only/);
+      await expect(sql`TRUNCATE platform_emergency_stop`).rejects.toThrow(
+        /cannot be deleted/,
+      );
+      await expect(
+        sql`TRUNCATE platform_emergency_stop_commands CASCADE`,
+      ).rejects.toThrow(/append-only/);
+      expect((await stop.current()).version).toBe(2);
+      const [ledger] = await sql<
+        { count: string }[]
+      >`SELECT count(*) FROM platform_emergency_stop_commands`;
+      expect(Number(ledger?.count)).toBe(2);
     });
 
     it("serializes duplicate requests and does not undo newer intent on replay", async () => {
@@ -216,7 +227,13 @@ if (!databaseUrl) {
     });
 
     it("fails closed if the singleton is missing", async () => {
-      await sql`TRUNCATE platform_emergency_stop`;
+      // Deliberately simulate owner-level corruption: ordinary DELETE and
+      // TRUNCATE are refused by the production guards.
+      await sql.begin(async (transaction) => {
+        await transaction`ALTER TABLE platform_emergency_stop DISABLE TRIGGER platform_emergency_stop_no_delete`;
+        await transaction`DELETE FROM platform_emergency_stop`;
+        await transaction`ALTER TABLE platform_emergency_stop ENABLE TRIGGER platform_emergency_stop_no_delete`;
+      });
       await expect(stop.current()).rejects.toBeInstanceOf(
         PlatformEmergencyStopUnavailableError,
       );

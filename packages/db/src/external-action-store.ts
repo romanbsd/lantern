@@ -296,17 +296,20 @@ export class PostgresExternalActionStore {
           FROM external_actions ea
           JOIN applications app ON app.id = ea.application_id
           JOIN application_controls controls ON controls.application_id = ea.application_id
+          CROSS JOIN LATERAL (
+            SELECT ea.action_type = ANY(${this.sql.array([...shutdownSafeCapabilities])}::text[]) AS shutdown_safe
+          ) safety
          WHERE ea.status = 'approved'
            AND ea.approved_request_sha256 = ea.request_sha256
            AND ea.next_attempt_at <= now()
            AND (
              (app.status = 'active' AND controls.external_actions_enabled)
-             OR ea.action_type = ANY(${this.sql.array([...shutdownSafeCapabilities])}::text[])
+             OR safety.shutdown_safe
            )
            -- Missing singleton state fails closed. Only registered shutdown
            -- actions may still stop remote delivery during a platform stop.
            AND (
-             ea.action_type = ANY(${this.sql.array([...shutdownSafeCapabilities])}::text[])
+             safety.shutdown_safe
              OR EXISTS (
                SELECT 1 FROM platform_emergency_stop stop
                 WHERE stop.singleton AND NOT stop.stopped
@@ -315,7 +318,7 @@ export class PostgresExternalActionStore {
            -- A committed kill holds even previously approved work. Registered
            -- shutdown-safe actions can still stop external delivery.
            AND (
-             ea.action_type = ANY(${this.sql.array([...shutdownSafeCapabilities])}::text[])
+             safety.shutdown_safe
              OR NOT EXISTS (
                SELECT 1 FROM capability_autonomy_kill_controls kill
                 WHERE kill.application_id = ea.application_id
