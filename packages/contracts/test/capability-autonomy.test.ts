@@ -4,6 +4,10 @@ import {
   CapabilityAutonomyPolicyBodySchema,
   CapabilityNameSchema,
   isIanaTimeZone,
+  PolicyActivationReceiptSchema,
+  PolicyRetirementReceiptSchema,
+  PolicyActivationResultSchema,
+  PolicyRetirementResultSchema,
 } from "../src/capability-autonomy.js";
 
 function body(overrides: Record<string, unknown> = {}) {
@@ -27,6 +31,79 @@ function body(overrides: Record<string, unknown> = {}) {
 
 const accepts = (overrides: Record<string, unknown>) =>
   CapabilityAutonomyPolicyBodySchema.safeParse(body(overrides)).success;
+
+describe("strict policy transport receipts", () => {
+  const revision = {
+    id: "22222222-2222-4222-8222-222222222222",
+    applicationId: "11111111-1111-4111-8111-111111111111",
+    version: 1,
+    status: "active",
+    policy: body(),
+    policySha256: "a".repeat(64),
+    requestId: "33333333-3333-4333-8333-333333333333",
+    requestSha256: "b".repeat(64),
+    supersedesRevisionId: null,
+    createdBy: { kind: "human", id: "operator" },
+    creationReason: "Pilot",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    activatedBy: { kind: "human", id: "operator" },
+    activationReason: "Activate",
+    activatedAt: "2026-01-01T00:00:00.000Z",
+    retiredBy: null,
+    retirementReason: null,
+    retiredAt: null,
+  };
+  it.each([
+    {
+      name: "activation",
+      receipt: PolicyActivationReceiptSchema,
+      stored: PolicyActivationResultSchema,
+      result: {
+        revision,
+        supersededRevisionId: null,
+        authorityIncreases: ["no_active_revision"],
+      },
+    },
+    {
+      name: "retirement",
+      receipt: PolicyRetirementReceiptSchema,
+      stored: PolicyRetirementResultSchema,
+      result: {
+        revision: {
+          ...revision,
+          status: "retired",
+          retiredBy: revision.activatedBy,
+          retirementReason: "Ended",
+          retiredAt: revision.activatedAt,
+        },
+        previousStatus: "active",
+      },
+    },
+  ])(
+    "$name inherits strictness without changing the historical ledger schema",
+    ({ receipt, stored, result }) => {
+      const transport = {
+        ...result,
+        requestId: "44444444-4444-4444-8444-444444444444",
+        replayed: true,
+      };
+      expect(receipt.safeParse(transport).success).toBe(true);
+      expect(
+        receipt.safeParse({ ...transport, unexpected: true }).error?.issues,
+      ).toContainEqual(
+        expect.objectContaining({
+          code: "unrecognized_keys",
+          keys: ["unexpected"],
+        }),
+      );
+      expect(
+        receipt.safeParse({ ...transport, requestId: undefined }).success,
+      ).toBe(false);
+      expect(stored.safeParse(result).success).toBe(true);
+      expect(stored.safeParse(transport).success).toBe(false);
+    },
+  );
+});
 
 describe("capability autonomy policy contract", () => {
   it("accepts an exact, bounded policy", () => {
