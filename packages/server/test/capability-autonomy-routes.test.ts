@@ -8,6 +8,7 @@ import {
   CapabilityAutonomyNotFoundError,
   CapabilityAutonomyRequestConflictError,
   CapabilityAutonomyStaleRevisionError,
+  CapabilityAutonomyStaleKillControlError,
   CapabilityAutonomyTransitionError,
 } from "@lantern/db";
 import type { CapabilityAutonomyService } from "../src/capability-autonomy-service.js";
@@ -239,6 +240,11 @@ describe("capability autonomy routes", () => {
       new CapabilityAutonomyTransitionError("revision_expired"),
       422,
       { error: "TransitionRefused", reason: "revision_expired" },
+    ],
+    [
+      new CapabilityAutonomyStaleKillControlError(revisionId),
+      409,
+      { error: "StaleKillControl", currentKillRequestId: revisionId },
     ],
     [
       new CapabilityAutonomyAuthorityError(["autonomyLevel"]),

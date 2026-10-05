@@ -566,6 +566,7 @@ if (!databaseUrl) {
         ...kill,
         killed: false,
         actor: human,
+        expectedKillRequestId: killed.result.control.requestId,
         requestId: randomUUID(),
         requestSha256: "f".repeat(64),
         now: "2026-06-01T13:00:00.000Z",
@@ -616,11 +617,13 @@ if (!databaseUrl) {
         application: string,
         actionCapability: string,
         killed: boolean,
+        expectedKillRequestId: string | null = null,
       ) =>
         store.setKill({
           applicationId: application,
           capability: actionCapability,
           killed,
+          expectedKillRequestId,
           requestId: randomUUID(),
           requestSha256: canonicalSha256({
             application,
@@ -634,7 +637,7 @@ if (!databaseUrl) {
 
       const held = await propose(applicationId, capability);
       const other = await propose(otherApplicationId, capability);
-      await setKill(applicationId, capability, true);
+      const kill = await setKill(applicationId, capability, true);
       const foreignClaim = await actions.claimNextApproved([capability]);
       expect(foreignClaim?.action.id).toBe(other.id);
       expect(await actions.claimNextApproved([capability])).toBeNull();
@@ -644,7 +647,12 @@ if (!databaseUrl) {
         ),
       ).toMatchObject({ status: "approved" });
 
-      await setKill(applicationId, capability, false);
+      await setKill(
+        applicationId,
+        capability,
+        false,
+        kill.result.control.requestId,
+      );
       const resumedClaim = await actions.claimNextApproved([capability]);
       expect(resumedClaim?.action.id).toBe(held.id);
       expect(resumedClaim?.attempt).toBe(1);

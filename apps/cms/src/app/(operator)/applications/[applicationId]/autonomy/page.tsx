@@ -1,0 +1,69 @@
+import { notFound } from "next/navigation";
+import {
+  ApplicationIdSchema,
+  CapabilityNameSchema,
+  CapabilityActionTypeSchema,
+} from "@lantern/contracts";
+import { OperatorAutonomy } from "../../../../../components/OperatorAutonomy";
+import { getLanternCapabilityAutonomyStore } from "../../../../../lantern-dashboard-store";
+import { requireOperatorUser } from "../../../../../operator-auth";
+
+export default async function AutonomyPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ applicationId: string }>;
+  searchParams: Promise<{
+    capability?: string | string[];
+    actionType?: string | string[];
+  }>;
+}) {
+  const { applicationId } = await params;
+  await requireOperatorUser(`/applications/${applicationId}/autonomy`);
+  if (!ApplicationIdSchema.safeParse(applicationId).success) notFound();
+  const query = await searchParams;
+  const capability = CapabilityNameSchema.safeParse(query.capability);
+  const actionType = CapabilityActionTypeSchema.safeParse(query.actionType);
+  const store = getLanternCapabilityAutonomyStore();
+  const context =
+    capability.success && actionType.success
+      ? await store.evaluationContext(
+          applicationId,
+          capability.data,
+          actionType.data,
+        )
+      : null;
+  if (capability.success && actionType.success && !context) notFound();
+  const revisions =
+    context && capability.success && actionType.success
+      ? await store.listRevisions(
+          applicationId,
+          capability.data,
+          actionType.data,
+          51,
+        )
+      : [];
+  const capabilityValue =
+    typeof query.capability === "string" ? query.capability : "";
+  const actionTypeValue =
+    typeof query.actionType === "string" ? query.actionType : "";
+  return (
+    <OperatorAutonomy
+      key={`${applicationId}:${capabilityValue}:${actionTypeValue}`}
+      applicationId={applicationId}
+      capability={capabilityValue}
+      actionType={actionTypeValue}
+      externalActionsEnabled={context?.externalActionsEnabled ?? null}
+      activeRevision={context?.activeRevisions[0] ?? null}
+      killControl={context?.killControl ?? null}
+      revisions={revisions.slice(0, 50)}
+      hasMore={revisions.length > 50}
+      queryError={
+        (query.capability || query.actionType) &&
+        (!capability.success || !actionType.success)
+          ? "Enter an exact capability and action type; wildcards are not supported."
+          : null
+      }
+    />
+  );
+}

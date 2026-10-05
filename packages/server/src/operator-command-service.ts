@@ -2,7 +2,10 @@ import {
   PayloadOperatorCommandSchema,
   type PayloadOperatorCommand,
 } from "@lantern/contracts";
-import type { CapabilityReliabilityService } from "@lantern/agent-runtime";
+import type {
+  CapabilityAutonomyService,
+  CapabilityReliabilityService,
+} from "@lantern/agent-runtime";
 import type { AuditRecorder } from "@lantern/observability";
 import type { CollectionQueueService } from "./collection-queue-service.js";
 import type { ExternalActionProposalService } from "./external-action-proposal-service.js";
@@ -38,6 +41,10 @@ export type { ExternalActionCommandStore } from "./operator-command-types.js";
 export { LifecycleDeliveryNotReadyError };
 
 export type OperatorCommandServices = {
+  capabilityAutonomy?: Pick<
+    CapabilityAutonomyService,
+    "createDraft" | "activate" | "retire" | "setKill"
+  >;
   applications: ApplicationCommandService;
   approvals: ApprovalCommandService;
   campaigns: CampaignCommandService;
@@ -513,6 +520,38 @@ function buildOperatorCommandHandlers(
       ),
     "capability_reliability.config.create": (command, actorId) =>
       reliability().createConfig(command.applicationId, command.input, {
+        kind: "human",
+        id: actorId,
+      }),
+    "capability_autonomy.draft.create": (command, actorId) =>
+      requireService(
+        services.capabilityAutonomy,
+        "Capability autonomy is unavailable",
+      ).createDraft(command.applicationId, command.input, {
+        kind: "human",
+        id: actorId,
+      }),
+    "capability_autonomy.revision.activate": (command, actorId) =>
+      requireService(
+        services.capabilityAutonomy,
+        "Capability autonomy is unavailable",
+      ).activate(command.applicationId, command.revisionId, command.input, {
+        kind: "human",
+        id: actorId,
+      }),
+    "capability_autonomy.revision.retire": (command, actorId) =>
+      requireService(
+        services.capabilityAutonomy,
+        "Capability autonomy is unavailable",
+      ).retire(command.applicationId, command.revisionId, command.input, {
+        kind: "human",
+        id: actorId,
+      }),
+    "capability_autonomy.kill.set": (command, actorId) =>
+      requireService(
+        services.capabilityAutonomy,
+        "Capability autonomy is unavailable",
+      ).setKill(command.applicationId, command.capability, command.input, {
         kind: "human",
         id: actorId,
       }),

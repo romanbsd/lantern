@@ -1,5 +1,13 @@
 import { GrowthBookProposalError } from "./growthbook-experiment-proposal-service.js";
 import {
+  CapabilityAutonomyAuthorityError,
+  CapabilityAutonomyNotFoundError,
+  CapabilityAutonomyRequestConflictError,
+  CapabilityAutonomyStaleRevisionError,
+  CapabilityAutonomyStaleKillControlError,
+  CapabilityAutonomyTransitionError,
+} from "@lantern/db";
+import {
   BudgetExceededError,
   InvalidExperimentTransitionError,
   InvalidApplicationLifecycleTransitionError,
@@ -161,7 +169,7 @@ import {
 } from "./learning-promotion-service.js";
 
 export type HttpErrorClassification = {
-  status: 400 | 404 | 409 | 413 | 422 | 429 | 502 | 503;
+  status: 400 | 403 | 404 | 409 | 413 | 422 | 429 | 502 | 503;
   eventType:
     | "http.request.invalid"
     | "http.request.conflict"
@@ -189,6 +197,50 @@ export function classifyHttpError(
       eventType: "http.request.policy_rejected",
       logMessage: "Paid-media binding rejected",
       body: { error: error.name, message: error.message },
+    };
+  }
+  if (
+    error instanceof CapabilityAutonomyNotFoundError ||
+    error instanceof CapabilityAutonomyRequestConflictError ||
+    error instanceof CapabilityAutonomyStaleRevisionError ||
+    error instanceof CapabilityAutonomyStaleKillControlError ||
+    error instanceof CapabilityAutonomyTransitionError ||
+    error instanceof CapabilityAutonomyAuthorityError
+  ) {
+    const status =
+      error instanceof CapabilityAutonomyNotFoundError
+        ? 404
+        : error instanceof CapabilityAutonomyAuthorityError
+          ? 403
+          : error instanceof CapabilityAutonomyTransitionError
+            ? 422
+            : 409;
+    const body =
+      error instanceof CapabilityAutonomyNotFoundError
+        ? { error: "CapabilityAutonomyNotFound" }
+        : error instanceof CapabilityAutonomyRequestConflictError
+          ? { error: "IdempotencyConflict" }
+          : error instanceof CapabilityAutonomyStaleRevisionError
+            ? {
+                error: "StaleActiveRevision",
+                currentActiveRevisionId: error.currentActiveRevisionId,
+              }
+            : error instanceof CapabilityAutonomyStaleKillControlError
+              ? {
+                  error: "StaleKillControl",
+                  currentKillRequestId: error.currentKillRequestId,
+                }
+              : error instanceof CapabilityAutonomyTransitionError
+                ? { error: "TransitionRefused", reason: error.reason }
+                : {
+                    error: "AuthorityIncreaseForbidden",
+                    increases: error.increases,
+                  };
+    return {
+      status,
+      eventType: "http.request.policy_rejected",
+      logMessage: "Capability autonomy request rejected",
+      body,
     };
   }
   if (error instanceof PaidMediaDraftRejectedError) {

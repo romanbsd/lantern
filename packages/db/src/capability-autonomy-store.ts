@@ -50,6 +50,13 @@ export class CapabilityAutonomyAuthorityError extends Error {
   }
 }
 
+export class CapabilityAutonomyStaleKillControlError extends Error {
+  override readonly name = "CapabilityAutonomyStaleKillControlError";
+  constructor(readonly currentKillRequestId: string | null) {
+    super("Capability pause changed since it was reviewed");
+  }
+}
+
 type CommandBase = {
   applicationId: string;
   requestId: string;
@@ -75,6 +82,7 @@ export type RetirePolicyRevisionCommand = CommandBase & { revisionId: string };
 export type SetCapabilityKillCommand = CommandBase & {
   capability: string;
   killed: boolean;
+  expectedKillRequestId?: string | null;
 };
 
 export type ActivationResult = {
@@ -295,6 +303,19 @@ export class PostgresCapabilityAutonomyStore {
       async (transaction) => {
         if (!input.killed && input.actor.kind !== "human")
           throw new CapabilityAutonomyAuthorityError(["capability_enabled"]);
+        await transaction`
+          SELECT pg_advisory_xact_lock(hashtextextended(${`${input.applicationId}:capability-autonomy-kill:${input.capability}`}, 0))
+        `;
+        if (!input.killed) {
+          const [current] = await transaction<{ request_id: string }[]>`
+            SELECT request_id FROM capability_autonomy_kill_controls
+             WHERE application_id = ${input.applicationId} AND capability = ${input.capability}
+             FOR UPDATE
+          `;
+          const currentRequestId = current?.request_id ?? null;
+          if (input.expectedKillRequestId !== currentRequestId)
+            throw new CapabilityAutonomyStaleKillControlError(currentRequestId);
+        }
         const [row] = await transaction<KillRow[]>`
         INSERT INTO capability_autonomy_kill_controls (
           application_id, capability, killed, reason, actor_kind, actor_id,

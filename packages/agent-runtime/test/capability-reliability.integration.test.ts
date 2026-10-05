@@ -256,7 +256,14 @@ if (!databaseUrl) {
       await autonomy.setKill(
         otherApplicationId,
         mastodon,
-        { requestId: randomUUID(), killed: false, reason: "Root cause fixed" },
+        {
+          requestId: randomUUID(),
+          killed: false,
+          reason: "Root cause fixed",
+          expectedKillRequestId:
+            (await killControl(otherApplicationId, mastodon))?.requestId ??
+            null,
+        },
         human,
       );
       await projector.drain();
