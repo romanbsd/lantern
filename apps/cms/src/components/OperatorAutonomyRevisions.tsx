@@ -82,7 +82,6 @@ export function OperatorAutonomyRevisions({
     const target = retirement ? activeRevision : entry?.revision;
     if (
       !target ||
-      (!retirement && !entry) ||
       target.applicationId !== applicationId ||
       target.policy.capability !== capability ||
       target.policy.actionType !== actionType ||
