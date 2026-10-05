@@ -26,13 +26,15 @@ export async function readBilledToolRollingSpend(
     }[]
   >`
     WITH exposure AS (
-      SELECT r.*, a.capability, a.action_type,
+      SELECT r.*, a.capability, a.action_type, m.reservation_id AS model_reservation_id,
         (r.status = 'settled' AND r.settled_at >= ${windowStart}::timestamptz
           AND r.settled_at < ${asOf}::timestamptz) AS in_window,
         (r.status = 'reserved' OR r.settled_at >= ${asOf}::timestamptz) AS held
       FROM budget_reservations r
       LEFT JOIN budget_call_attributions a
         ON a.application_id = r.application_id AND a.reservation_id = r.id
+      LEFT JOIN budget_model_attributions m
+        ON m.application_id = r.application_id AND m.reservation_id = r.id
       WHERE r.application_id = ${revision.applicationId}
     )
     SELECT
@@ -43,7 +45,7 @@ export async function readBilledToolRollingSpend(
         AND capability = ${revision.policy.capability}
         AND action_type = 'billed_tool_call'), 0)::text AS outstanding,
       coalesce(bool_or(
-        ((in_window OR held) AND capability IS NULL)
+        ((in_window OR held) AND capability IS NULL AND model_reservation_id IS NULL)
         OR (status = 'settled' AND (settled_at IS NULL OR actual_cost_micros IS NULL))
       ), false) AS incomplete
     FROM exposure

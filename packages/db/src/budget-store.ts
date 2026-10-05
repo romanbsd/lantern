@@ -93,6 +93,9 @@ function requestDigest(request: BudgetReservationRequest): string {
     ...(request.billedToolAttribution
       ? { billedToolAttribution: request.billedToolAttribution }
       : {}),
+    ...(request.modelAttribution
+      ? { modelAttribution: request.modelAttribution }
+      : {}),
   });
   return createHash("sha256").update(canonical).digest("hex");
 }
@@ -330,6 +333,12 @@ export class PostgresBudgetStore {
                   ${attribution.billedToolCallId}, ${attribution.capability},
                   ${attribution.actionType})
         `;
+      }
+      if (request.modelAttribution) {
+        await tx`INSERT INTO budget_model_attributions
+          (application_id, reservation_id, executor, model)
+          VALUES (${request.applicationId}, ${reservationId},
+            ${request.modelAttribution.executor}, ${request.modelAttribution.model})`;
       }
       return mapReservation(inserted[0]);
     });

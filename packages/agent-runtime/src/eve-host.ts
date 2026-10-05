@@ -11,6 +11,7 @@ import {
   MoneyMicrosSchema,
 } from "@lantern/contracts";
 import { canonicalSha256, PostgresBudgetStore } from "@lantern/db";
+import { createLogger } from "@lantern/observability";
 import type { Sql } from "postgres";
 import { Client, type InputResponse, type SendTurnOptions } from "eve/client";
 import { NonRetryableAgentError } from "./execution-error.js";
@@ -119,6 +120,7 @@ export interface EveBudgetPort {
 
 export function createPostgresEveBudgetPort(sql: Sql): EveBudgetPort {
   const store = new PostgresBudgetStore(sql);
+  const logger = createLogger({ service: "eve-budget" });
   return {
     reserve: async (input) => {
       const reservation = await store.reserve(
@@ -127,12 +129,26 @@ export function createPostgresEveBudgetPort(sql: Sql): EveBudgetPort {
           agentRunId: AgentRunIdSchema.parse(input.agentRunId),
           agentId: "eve-agent-host",
           toolId: `eve:${input.model}`,
+          modelAttribution: { executor: "eve", model: input.model },
           estimatedCostMicros: MoneyMicrosSchema.parse(
             input.estimatedCostMicros,
           ),
           occurredAt: new Date().toISOString(),
         },
         IdempotencyKeySchema.parse(input.idempotencyKey),
+      );
+      logger.info(
+        {
+          eventType: "budget.model_reservation_resolved",
+          actor: { kind: "service", id: "eve-budget-port" },
+          applicationId: input.applicationId,
+          runId: input.agentRunId,
+          reservationId: reservation.reservationId,
+          reservationStatus: reservation.status,
+          costKind: "model",
+          executor: "eve",
+        },
+        "Canonical model budget reservation resolved",
       );
       return { reservationId: reservation.reservationId };
     },

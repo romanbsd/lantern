@@ -53,6 +53,10 @@ fresh execution authority; they are not automatically remapped using today's
 policy. See [cost attribution and migration behavior](slice-m13-s01h-billed-tool-cost-attribution.md).
 See [rolling accounting rules and limitations](slice-m13-s01i-billed-tool-rolling-spend.md)
 before interpreting a checked preview as evidence of accounting readiness.
+M13-S01j excludes newly classified Eve model costs from billed-tool rolling
+ceilings while retaining them in monthly budget totals. Legacy and manual costs
+are not inferred from names and can still make a preview unavailable. See
+[model-cost upgrade behavior](slice-m13-s01j-model-cost-classification.md).
 
 Choose **Review draft** to compare the proposed body against the currently
 displayed active policy, then **Confirm draft**. Edits require a new review.

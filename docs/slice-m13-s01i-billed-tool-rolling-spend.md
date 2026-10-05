@@ -26,10 +26,12 @@ dispatch attestations.
 - Only canonical application/capability/action attribution is summed. Other
   applications and known different capabilities do not contribute.
 - Any unclassified exposure in this application makes accounting unavailable.
-  This includes ordinary unclassified model/operator reservations as well as
+  This includes unclassified model/operator reservations as well as
   legacy billed-tool reservations: there is no trustworthy exclusion classifier
   yet. Recent unattributed settlements likewise refuse; released costs before
   the cutoff and settlements older than the window do not contribute.
+  M13-S01j now explicitly classifies new Eve model reservations, allowing proven
+  model costs to be excluded; historical and manual costs remain unknown.
 - Missing settlement accounting or totals outside the canonical int64 money
   range refuse instead of becoming zero. Database failures propagate.
 - Unsupported action kinds still return `rolling_spend_unavailable` when a

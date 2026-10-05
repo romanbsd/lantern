@@ -1540,6 +1540,36 @@ export const budgetCallAttributions = pgTable(
   ],
 );
 
+export const budgetModelAttributions = pgTable(
+  "budget_model_attributions",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    reservationId: uuid("reservation_id").notNull(),
+    executor: text("executor").notNull(),
+    model: text("model").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.reservationId] }),
+    foreignKey({
+      columns: [table.applicationId, table.reservationId],
+      foreignColumns: [budgetReservations.applicationId, budgetReservations.id],
+    }).onDelete("cascade"),
+    check(
+      "budget_model_attributions_executor_check",
+      sql`${table.executor} = 'eve'`,
+    ),
+    check(
+      "budget_model_attributions_model_check",
+      sql`length(${table.model}) BETWEEN 1 AND 196`,
+    ),
+  ],
+);
+
 export const runSchedules = pgTable(
   "run_schedules",
   {

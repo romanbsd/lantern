@@ -67,7 +67,18 @@ export type BilledToolBudgetAttribution = z.infer<
   typeof BilledToolBudgetAttributionSchema
 >;
 
-export const BudgetReservationRequestSchema = z
+/** Explicit writer-owned model cost classification; never operator input. */
+export const ModelBudgetAttributionSchema = z
+  .object({
+    executor: z.literal("eve"),
+    model: z.string().min(1).max(196),
+  })
+  .strict();
+export type ModelBudgetAttribution = z.infer<
+  typeof ModelBudgetAttributionSchema
+>;
+
+const BudgetReservationRequestBodySchema = z
   .object({
     applicationId: ApplicationIdSchema,
     agentRunId: AgentRunIdSchema,
@@ -80,18 +91,28 @@ export const BudgetReservationRequestSchema = z
     ),
     occurredAt: IsoDateTimeSchema,
     billedToolAttribution: BilledToolBudgetAttributionSchema.optional(),
+    modelAttribution: ModelBudgetAttributionSchema.optional(),
   })
   .strict();
+export const BudgetReservationRequestSchema =
+  BudgetReservationRequestBodySchema.refine(
+    (request) => !(request.billedToolAttribution && request.modelAttribution),
+    "A reservation cannot have multiple cost identities",
+  );
 export type BudgetReservationRequest = z.infer<
   typeof BudgetReservationRequestSchema
 >;
 
 export const OperatorBudgetReservationRequestSchema =
-  BudgetReservationRequestSchema.omit({ billedToolAttribution: true });
+  BudgetReservationRequestBodySchema.omit({
+    billedToolAttribution: true,
+    modelAttribution: true,
+  });
 
-export const BudgetReservationSchema = BudgetReservationRequestSchema.extend({
-  reservationId: z.uuid(),
-  status: z.enum(["reserved", "settled", "released"]),
-  actualCostMicros: MoneyMicrosSchema.nullable(),
-}).strict();
+export const BudgetReservationSchema =
+  BudgetReservationRequestSchema.safeExtend({
+    reservationId: z.uuid(),
+    status: z.enum(["reserved", "settled", "released"]),
+    actualCostMicros: MoneyMicrosSchema.nullable(),
+  }).strict();
 export type BudgetReservation = z.infer<typeof BudgetReservationSchema>;

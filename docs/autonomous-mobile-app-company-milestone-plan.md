@@ -1828,7 +1828,13 @@ repeatable-read transaction. Settled window costs and all outstanding exposure
 are included; unclassified exposure and unsupported action kinds refuse rather
 than becoming zero. Each draft uses its own policy-bound snapshot, and simulation
 reports actual accounting coverage without granting dispatch permission.
-Other ledger-producer classifications, action-kind links and atomic admission
+M13-S01j adds canonical Eve model-cost classification, written atomically with
+new reservations and consumed by billed-tool rolling reads. Verified model costs
+remain in monthly budgets but no longer poison billed-tool snapshots; historical,
+manual and otherwise unknown exposure remains a refusal. Immutable scoped links,
+cross-kind fund exclusion and mismatched/retroactive-label guards are PostgreSQL-tested.
+See [model-cost classification](slice-m13-s01j-model-cost-classification.md).
+Remaining ledger-producer classifications, action-kind links and atomic admission
 remain open. See [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).
 Full per-action policy dispatch remains open. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
