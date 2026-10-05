@@ -77,6 +77,8 @@ export function OperatorAutonomySimulation({
     setResult(null);
     setMessage("");
     const values = new FormData(event.currentTarget);
+    let failureMessage =
+      "Check the draft selection and proposal inputs, including evidence JSON.";
     const draft = available.find(
       (revision) => revision.id === values.get("simulationDraft"),
     );
@@ -117,7 +119,12 @@ export function OperatorAutonomySimulation({
         throw new Error("Invalid simulation command");
       inFlight.current = true;
       setBusy(true);
+      failureMessage =
+        "The command endpoint could not complete this read. Refresh and try again.";
       const response = await sendLanternCommand(command);
+      failureMessage = response.ok
+        ? "The response could not be verified against the selected draft and proposal. Refresh the workspace."
+        : `The command endpoint rejected this read (HTTP ${response.status}). Refresh the saved draft.`;
       const parsed = ResponseSchema.safeParse(response.body);
       if (
         !response.ok ||
@@ -138,7 +145,7 @@ export function OperatorAutonomySimulation({
       setResult(parsed.data.result);
     } catch {
       setMessage(
-        "Simulation failed. Check inputs or refresh the saved draft. No authority or action was created.",
+        `Simulation failed. ${failureMessage} No authority or action was created.`,
       );
     } finally {
       inFlight.current = false;

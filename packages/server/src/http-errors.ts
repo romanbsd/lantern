@@ -1,4 +1,5 @@
 import { GrowthBookProposalError } from "./growthbook-experiment-proposal-service.js";
+import { CapabilityAutonomySimulationConflictError } from "@lantern/agent-runtime";
 import {
   CapabilityAutonomyAuthorityError,
   CapabilityAutonomyNotFoundError,
@@ -212,6 +213,16 @@ export function classifyHttpError(
       eventType: "http.request.conflict",
       logMessage: "Capability autonomy request ID conflicted",
       body: { error: "IdempotencyConflict" },
+    };
+  if (error instanceof CapabilityAutonomySimulationConflictError)
+    return {
+      status: 409,
+      eventType: "http.request.conflict",
+      logMessage: "Capability autonomy simulation snapshot conflicted",
+      body: {
+        error: "CapabilityAutonomySimulationConflict",
+        reason: error.reason,
+      },
     };
   if (error instanceof CapabilityAutonomyStaleRevisionError)
     return {

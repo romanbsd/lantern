@@ -143,6 +143,23 @@ function response(
 }
 
 describe("saved draft-policy simulation", () => {
+  it("accepts reordered JSON keys after canonical schema hydration", async () => {
+    field("simulationDraft", draft.id);
+    submit.mockImplementationOnce(async (command) => {
+      const body = await response(command).json();
+      const reordered = JSON.parse(
+        JSON.stringify(body),
+        (_key, value: unknown) =>
+          value && typeof value === "object" && !Array.isArray(value)
+            ? Object.fromEntries(Object.entries(value).reverse())
+            : value,
+      );
+      return Response.json(reordered);
+    });
+    await simulate();
+    expect(container.textContent).toContain("As if draft v2 were active");
+    expect(container.textContent).not.toContain("Simulation failed");
+  });
   it("submits only a scoped pinned read request and labels comparison as hypothetical", async () => {
     field("simulationDraft", draft.id);
     submit.mockImplementationOnce(async (command) => response(command));
@@ -190,6 +207,7 @@ describe("saved draft-policy simulation", () => {
     await simulate();
     expect(submit).not.toHaveBeenCalled();
     expect(container.textContent).toContain("Simulation failed");
+    expect(container.textContent).toContain("proposal inputs");
   });
   it("does not simulate missing or non-draft selections", async () => {
     await simulate();
@@ -230,6 +248,13 @@ describe("saved draft-policy simulation", () => {
     });
     await simulate();
     expect(container.textContent).toContain("Simulation failed");
+    expect(container.textContent).toContain(
+      failure === "network"
+        ? "could not complete"
+        : failure === "http"
+          ? "HTTP 409"
+          : "could not be verified",
+    );
     expect(container.textContent).not.toContain("As if draft");
   });
   it("marks a comparison stale after activation changes and clears it when input changes", async () => {

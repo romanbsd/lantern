@@ -197,8 +197,10 @@ draft determines the policy: arbitrary policy bodies and caller `requestedAt`
 are rejected. The API returns `{ "result": … }`; the signed Payload command is
 `capability_autonomy.draft.simulate`. The correlation UUID is not a mutation
 ledger entry: rerunning simulation may read newer state and a newer server clock.
-Expect `404` for missing/foreign/tuple-mismatched drafts, `409` for a digest
-mismatch, `422` for an already active/retired revision, and `400` for invalid
+Expect `404` for missing/foreign/tuple-mismatched drafts,
+`409 CapabilityAutonomySimulationConflict` for a digest mismatch
+(`reason: draft_digest_mismatch`) or ambiguous active baseline
+(`reason: ambiguous_active_policy`), `422` for an already active/retired revision, and `400` for invalid
 input. Expired/not-yet-effective drafts may be simulated but cannot pass the
 corresponding time constraints. Local tests prove state preservation, not live
 production readiness.

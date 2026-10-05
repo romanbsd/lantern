@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { BudgetExceededError } from "@lantern/core";
+import { CapabilityAutonomySimulationConflictError } from "@lantern/agent-runtime";
 import {
   CapabilityAutonomyNotFoundError,
   CapabilityAutonomyRequestConflictError,
@@ -20,6 +21,19 @@ import {
 import { classifyHttpError } from "../src/http-errors.js";
 
 describe("classifyHttpError", () => {
+  it.each(["draft_digest_mismatch", "ambiguous_active_policy"] as const)(
+    "distinguishes simulation %s conflicts from request-id reuse",
+    (reason) => {
+      expect(
+        classifyHttpError(
+          new CapabilityAutonomySimulationConflictError(reason),
+        ),
+      ).toMatchObject({
+        status: 409,
+        body: { error: "CapabilityAutonomySimulationConflict", reason },
+      });
+    },
+  );
   it.each([
     [
       new CapabilityAutonomyNotFoundError("missing"),

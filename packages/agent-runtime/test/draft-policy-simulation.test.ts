@@ -3,16 +3,17 @@ import {
   CapabilityAutonomyPolicyRevisionSchema,
   DraftPolicySimulationResultSchema,
   type DraftPolicySimulationInput,
+  type CapabilityKillControl,
 } from "@lantern/contracts";
 import { createLogger } from "@lantern/observability";
 import { evaluateCapabilityAutonomy } from "@lantern/core";
 import {
   CapabilityAutonomyNotFoundError,
-  CapabilityAutonomyRequestConflictError,
   CapabilityAutonomyTransitionError,
 } from "@lantern/db";
 import {
   CapabilityAutonomyService,
+  CapabilityAutonomySimulationConflictError,
   type CapabilityAutonomyStore,
 } from "../src/capability-autonomy-service.js";
 
@@ -82,7 +83,7 @@ describe("saved draft counterfactual simulation", () => {
     activeRevisions: (typeof active)[];
     capabilityKilled: boolean;
     externalActionsEnabled: boolean;
-    killControl: null;
+    killControl: CapabilityKillControl | null;
   };
   let store: CapabilityAutonomyStore;
   const audit = vi.fn();
@@ -171,7 +172,19 @@ describe("saved draft counterfactual simulation", () => {
     async (gate) => {
       if (gate === "platform") stop.mockResolvedValue(true);
       if (gate === "application") context.externalActionsEnabled = false;
-      if (gate === "capability") context.capabilityKilled = true;
+      if (gate === "capability") {
+        context.capabilityKilled = true;
+        context.killControl = {
+          applicationId: draft.applicationId,
+          capability: draft.policy.capability,
+          killed: true,
+          reason: "Operator stop",
+          actor,
+          requestId: input.requestId,
+          requestSha256: "a".repeat(64),
+          updatedAt: now,
+        };
+      }
       const result = await service.simulateDraft(
         applicationId,
         draft.id,
@@ -207,7 +220,7 @@ describe("saved draft counterfactual simulation", () => {
     });
     await expect(
       service.simulateDraft(applicationId, draft.id, input, actor),
-    ).rejects.toBeInstanceOf(CapabilityAutonomyRequestConflictError);
+    ).rejects.toBeInstanceOf(CapabilityAutonomySimulationConflictError);
     expect(audit).not.toHaveBeenCalled();
     expect(store.activate).not.toHaveBeenCalled();
   });
@@ -228,7 +241,7 @@ describe("saved draft counterfactual simulation", () => {
         failure === "scope" || failure === "missing_application"
           ? CapabilityAutonomyNotFoundError
           : failure === "digest"
-            ? CapabilityAutonomyRequestConflictError
+            ? CapabilityAutonomySimulationConflictError
             : CapabilityAutonomyTransitionError;
       await expect(
         service.simulateDraft(applicationId, draft.id, request, actor),
@@ -289,6 +302,18 @@ describe("saved draft counterfactual simulation", () => {
       },
       {
         ...result,
+        controls: { ...result.controls, capabilityKilled: true },
+        currentEvaluation: {
+          ...result.currentEvaluation,
+          reasons: ["capability_killed"],
+        },
+        draftEvaluation: {
+          ...result.draftEvaluation,
+          reasons: ["capability_killed"],
+        },
+      },
+      {
+        ...result,
         proposal: {
           ...result.proposal,
           requestedAt: "2026-06-01T12:01:00.000Z",
@@ -303,5 +328,14 @@ describe("saved draft counterfactual simulation", () => {
       expect(
         DraftPolicySimulationResultSchema.safeParse(corrupted).success,
       ).toBe(false);
+    expect(
+      DraftPolicySimulationResultSchema.safeParse({
+        ...result,
+        controls: {
+          ...result.controls,
+          capabilityKillRequestId: input.requestId,
+        },
+      }).success,
+    ).toBe(true); // A resumed kill control retains its request ID.
   });
 });
