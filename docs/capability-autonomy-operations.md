@@ -49,6 +49,9 @@ body and UUID. The editor stays locked until the request is resolved. A verified
 replay can describe a draft that was subsequently activated or retired; the
 dashboard refreshes history rather than treating the replay as current state.
 The saved request is held in this page session, not persisted across reloads.
+The review shows its UUID and **Saved command for recovery** exposes the exact
+canonical command. Copy it before leaving an unresolved request if you need
+manual recovery after a reload; do not regenerate the UUID.
 
 ## Preview the current active policy
 

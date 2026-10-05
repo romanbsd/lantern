@@ -144,6 +144,13 @@ describe("guided capability policy authoring", () => {
     await click("Confirm draft");
     const original = submit.mock.calls[0]?.[0];
     expect(container.textContent).not.toContain("Edit draft");
+    expect(container.textContent).toContain("Saved command for recovery");
+    if (original?.type !== "capability_autonomy.draft.create")
+      throw new Error("Missing draft");
+    expect(container.textContent).toContain(
+      `Request ID: ${original.input.requestId}`,
+    );
+    expect(container.textContent).toContain(JSON.stringify(original, null, 2));
     submit.mockImplementationOnce(async (command) =>
       response(command, { status: "retired" }),
     );
