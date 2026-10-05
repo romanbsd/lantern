@@ -50,6 +50,14 @@ Use **Retry identical decision** to converge on the same request ID, or inspect
 the refreshed decision and kill state before dismissing the retry. A definite
 validation refusal has no retry prompt.
 
+A committed capability kill prevents new claims for that application's
+capability. Previously approved actions remain approved and can be claimed
+after a human re-enables it; no approval is manufactured or erased. The
+separate shutdown-safe lifecycle pause capability remains claimable so an
+already running provider journey can be stopped. A kill does not retract an
+action already claimed or undo an external effect, so operators must still
+inspect in-flight actions and reconcile uncertain outcomes.
+
 ## Configure and recompute
 
 The **Operator controls** card can create a configuration for a new exact
@@ -75,6 +83,7 @@ first 50 tuples, so use the API for a tuple not shown here.
 
 Configuration, recompute, and decision writes use Lantern's audited operator
 commands; critical-alert kills use the worker safety projector. Dispatch-time autonomy
-enforcement, rolling spend ceilings, and automatic promotion are not part of
-this slice. Do not treat a favorable scorecard as permission to skip existing
+policy enforcement beyond the capability-kill claim guard, platform emergency
+stop, rolling spend ceilings, and automatic promotion are not part of this
+slice. Do not treat a favorable scorecard as permission to skip existing
 approvals, budgets, or kill switches.

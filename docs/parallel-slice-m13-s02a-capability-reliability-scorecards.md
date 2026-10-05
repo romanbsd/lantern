@@ -278,6 +278,8 @@ application returns 404.
 3. Add a Payload/OpenSoul read view and command relay.
 4. Wire a platform emergency-stop source, which is currently fail-closed
    `true` in both the server and the worker.
-5. Consult autonomy and reliability at ExternalAction dispatch (M13-S01a
-   follow-on 1).
+5. Consult the full autonomy policy and reliability at ExternalAction dispatch
+   (M13-S01a follow-on 1). The PostgreSQL claim query now respects committed
+   application-scoped capability kills, except separately registered
+   shutdown-safe work; this is not a full policy check.
 6. Define scorecard retention.

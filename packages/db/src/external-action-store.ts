@@ -303,6 +303,17 @@ export class PostgresExternalActionStore {
              (app.status = 'active' AND controls.external_actions_enabled)
              OR ea.action_type = ANY(${this.sql.array([...shutdownSafeCapabilities])}::text[])
            )
+           -- A committed kill holds even previously approved work. Registered
+           -- shutdown-safe actions can still stop external delivery.
+           AND (
+             ea.action_type = ANY(${this.sql.array([...shutdownSafeCapabilities])}::text[])
+             OR NOT EXISTS (
+               SELECT 1 FROM capability_autonomy_kill_controls kill
+                WHERE kill.application_id = ea.application_id
+                  AND kill.capability = ea.action_type
+                  AND kill.killed
+             )
+           )
            AND ea.action_type = ANY(${this.sql.array([...capabilities])}::text[])
          ORDER BY ea.next_attempt_at, ea.created_at, ea.id
          FOR UPDATE OF ea SKIP LOCKED
