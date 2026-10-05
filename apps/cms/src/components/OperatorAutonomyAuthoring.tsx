@@ -51,6 +51,7 @@ export function OperatorAutonomyAuthoring({
   const [evaluation, setEvaluation] = useState<AutonomyEvaluation | null>(null);
   const inFlight = useRef(false);
   const locked = busy || draft !== null;
+  const previewLocked = busy || (draft !== null && !pending);
 
   function prepare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -157,7 +158,7 @@ export function OperatorAutonomyAuthoring({
 
   async function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || busy || (draft !== null && !pending)) return;
+    if (inFlight.current || previewLocked) return;
     const values = new FormData(event.currentTarget);
     setEvaluation(null);
     try {
@@ -316,6 +317,13 @@ export function OperatorAutonomyAuthoring({
             {JSON.stringify(draft.input.policy, null, 2)}
           </pre>
           <p>Reason: {draft.input.reason}</p>
+          <p>Request ID: {draft.input.requestId}</p>
+          <details>
+            <summary>Saved command for recovery</summary>
+            <pre className="overflow-auto">
+              {JSON.stringify(draft, null, 2)}
+            </pre>
+          </details>
           <button
             disabled={busy}
             onClick={() => void save()}
@@ -345,10 +353,7 @@ export function OperatorAutonomyAuthoring({
         enforced yet.
       </p>
       <form onSubmit={preview}>
-        <fieldset
-          disabled={busy || (draft !== null && !pending)}
-          className="space-y-3"
-        >
+        <fieldset disabled={previewLocked} className="space-y-3">
           <label className="block">
             Proposed impact class{" "}
             <select name="previewImpact" defaultValue="external_mutation">
