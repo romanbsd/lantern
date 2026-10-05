@@ -95,6 +95,13 @@ Spore and Mycologist still supply the first reviewed filesystem policy packs. Ap
 
 ## Execution ledger
 
+Acceptance-gate repair (2026-10-05): pin the minimal Supertest 7.3.0
+address-family patch and exercise same-port IPv4/IPv6 app isolation through
+real sockets. This is test infrastructure, not new autonomy authority. See
+[HTTP test reliability](http-test-reliability.md) for evidence, reproduction and
+upstream-removal criteria. M13's next feature remains authoritative stored-action
+policy evaluation and rolling-spend enforcement.
+
 | Work item                                       | Status                                             | Dependencies        | Acceptance evidence                                                                                                                                                                     |
 | ----------------------------------------------- | -------------------------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Plan, repository rules, and upstream assessment | implemented                                        | none                | Documents record stack decisions, inspected revisions, licenses, and adoption boundaries                                                                                                |

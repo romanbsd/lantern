@@ -170,6 +170,9 @@ overrides:
   ip-address: 10.7.0
   qs: 6.16.0
 
+patchedDependencies:
+  supertest@7.3.0: 425381b6371737a36d8b5b7355783c852c5fc273d9ce2d5a1950c55962cf81e1
+
 importers:
 
   .:
@@ -776,7 +779,7 @@ importers:
         version: 3.4.9
       supertest:
         specifier: ^7.3.0
-        version: 7.3.0
+        version: 7.3.0(patch_hash=425381b6371737a36d8b5b7355783c852c5fc273d9ce2d5a1950c55962cf81e1)
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -10438,7 +10441,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  supertest@7.3.0:
+  supertest@7.3.0(patch_hash=425381b6371737a36d8b5b7355783c852c5fc273d9ce2d5a1950c55962cf81e1):
     dependencies:
       cookie-signature: 1.2.2
       methods: 1.1.2
