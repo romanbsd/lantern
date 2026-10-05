@@ -12,6 +12,7 @@ import {
   PostgresBudgetStore,
   PostgresBilledToolCallStore,
   PostgresIntegrationConnectionStore,
+  canonicalSha256,
 } from "@lantern/db";
 import { createLogger } from "@lantern/observability";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
@@ -450,6 +451,93 @@ if (!databaseUrl) {
           )
         )?.state,
       ).toBe("authorized");
+    });
+
+    it("refuses a pre-migration preparing-call retry without inventing attribution", async () => {
+      const oldRequest = request("legacy-preparing");
+      const call = await calls.prepare({
+        applicationId,
+        runId,
+        sessionId: session.sessionId,
+        callId: oldRequest.callId,
+        toolId,
+        connectionId,
+        estimatedCostMicros: oldRequest.estimatedCostMicros,
+        requestSha256: canonicalSha256({
+          applicationId,
+          runId,
+          sessionId: session.sessionId,
+          callId: oldRequest.callId,
+          toolId,
+          connectionId,
+          request: oldRequest.request,
+          estimatedCostMicros: oldRequest.estimatedCostMicros,
+        }),
+      });
+      const reservation = await budgets.reserve(
+        {
+          applicationId,
+          agentRunId: runId,
+          agentId: "researcher",
+          toolId,
+          estimatedCostMicros: "600",
+          occurredAt: new Date().toISOString(),
+        } as BudgetReservationRequest,
+        IdempotencyKeySchema.parse(
+          `billed-tool:${canonicalSha256({
+            applicationId,
+            sessionId: session.sessionId,
+            callId: oldRequest.callId,
+          })}`,
+        ),
+      );
+      await expect(
+        service.authorize(session, oldRequest),
+      ).rejects.toBeInstanceOf(IdempotencyConflictError);
+      expect(
+        await calls.getByInvocation(
+          applicationId,
+          session.sessionId,
+          oldRequest.callId,
+        ),
+      ).toMatchObject({
+        id: call.id,
+        state: "preparing",
+        budgetReservationId: null,
+      });
+      expect(
+        await budgets.getBilledToolAttribution(
+          applicationId,
+          reservation.reservationId,
+        ),
+      ).toBeNull();
+      expect(
+        await sql`SELECT status, estimated_cost_micros::text FROM budget_reservations
+        WHERE application_id = ${applicationId} AND id = ${reservation.reservationId}`,
+      ).toEqual([{ status: "reserved", estimated_cost_micros: "600" }]);
+    });
+
+    it("preserves application deletion cascades without erasing another application's records", async () => {
+      expect(
+        await sql`SELECT count(*)::int AS count FROM budget_call_attributions
+        WHERE application_id = ${applicationId}`,
+      ).not.toEqual([{ count: 0 }]);
+      await sql`DELETE FROM applications WHERE id = ${applicationId}`;
+      expect(
+        await sql`SELECT count(*)::int AS count FROM budget_call_attributions
+        WHERE application_id = ${applicationId}`,
+      ).toEqual([{ count: 0 }]);
+      expect(
+        await sql`SELECT count(*)::int AS count FROM budget_reservations
+        WHERE application_id = ${applicationId}`,
+      ).toEqual([{ count: 0 }]);
+      expect(
+        await sql`SELECT count(*)::int AS count FROM billed_tool_calls
+        WHERE application_id = ${applicationId}`,
+      ).toEqual([{ count: 0 }]);
+      expect(
+        await sql`SELECT id::text FROM applications WHERE id = ${otherApplicationId}`,
+      ).toEqual([{ id: otherApplicationId }]);
     });
   });
 }

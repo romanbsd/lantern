@@ -1512,15 +1512,18 @@ export const budgetCallAttributions = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.applicationId, table.reservationId] }),
-    unique().on(table.applicationId, table.billedToolCallId),
+    unique("budget_call_attributions_call_unique").on(
+      table.applicationId,
+      table.billedToolCallId,
+    ),
     foreignKey({
       columns: [table.applicationId, table.reservationId],
       foreignColumns: [budgetReservations.applicationId, budgetReservations.id],
-    }).onDelete("restrict"),
+    }).onDelete("cascade"),
     foreignKey({
       columns: [table.applicationId, table.billedToolCallId],
       foreignColumns: [billedToolCalls.applicationId, billedToolCalls.id],
-    }).onDelete("restrict"),
+    }).onDelete("cascade"),
     index("budget_call_attributions_tuple_idx").on(
       table.applicationId,
       table.capability,

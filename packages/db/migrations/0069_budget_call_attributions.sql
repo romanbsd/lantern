@@ -8,11 +8,11 @@ CREATE TABLE budget_call_attributions (
   action_type text NOT NULL CHECK (action_type = 'billed_tool_call'),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (application_id, reservation_id),
-  UNIQUE (application_id, billed_tool_call_id),
+  CONSTRAINT budget_call_attributions_call_unique UNIQUE (application_id, billed_tool_call_id),
   FOREIGN KEY (application_id, reservation_id)
-    REFERENCES budget_reservations(application_id, id) ON DELETE RESTRICT,
+    REFERENCES budget_reservations(application_id, id) ON DELETE CASCADE,
   FOREIGN KEY (application_id, billed_tool_call_id)
-    REFERENCES billed_tool_calls(application_id, id) ON DELETE RESTRICT,
+    REFERENCES billed_tool_calls(application_id, id) ON DELETE CASCADE,
   CHECK (length(capability) BETWEEN 1 AND 200
     AND capability ~ '^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$')
 );
@@ -22,6 +22,12 @@ CREATE INDEX budget_call_attributions_tuple_idx
 CREATE FUNCTION validate_budget_call_attribution() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+  -- Permit only the canonical application's parent cascade, not row deletion.
+  IF TG_OP = 'DELETE' THEN
+    IF NOT EXISTS (SELECT 1 FROM applications WHERE id = OLD.application_id) THEN
+      RETURN OLD;
+    END IF;
+  END IF;
   IF TG_OP <> 'INSERT' THEN
     RAISE EXCEPTION 'Budget call attribution is immutable' USING ERRCODE = '23514';
   END IF;
