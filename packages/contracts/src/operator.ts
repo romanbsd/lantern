@@ -5,6 +5,7 @@ import {
   RetirePolicyRevisionInputSchema,
   SetCapabilityKillInputSchema,
   CapabilityNameSchema,
+  CapabilityActionPreviewSchema,
 } from "./capability-autonomy.js";
 import { ContentReviewPolicySchema } from "./content-review.js";
 import { MoneyMicrosSchema } from "./budgets.js";
@@ -999,6 +1000,13 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("capability_reliability.config.create"),
       applicationId: ApplicationIdSchema,
       input: CreateReliabilityConfigInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("capability_autonomy.preview"),
+      applicationId: ApplicationIdSchema,
+      input: CapabilityActionPreviewSchema,
     })
     .strict(),
   z

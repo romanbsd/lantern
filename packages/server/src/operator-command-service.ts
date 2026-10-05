@@ -43,7 +43,7 @@ export { LifecycleDeliveryNotReadyError };
 export type OperatorCommandServices = {
   capabilityAutonomy?: Pick<
     CapabilityAutonomyService,
-    "createDraft" | "activate" | "retire" | "setKill"
+    "createDraft" | "activate" | "retire" | "setKill" | "preview"
   >;
   applications: ApplicationCommandService;
   approvals: ApprovalCommandService;
@@ -523,6 +523,11 @@ function buildOperatorCommandHandlers(
         kind: "human",
         id: actorId,
       }),
+    "capability_autonomy.preview": (command) =>
+      requireService(
+        services.capabilityAutonomy,
+        "Capability autonomy is unavailable",
+      ).preview(command.applicationId, command.input),
     "capability_autonomy.draft.create": (command, actorId) =>
       requireService(
         services.capabilityAutonomy,

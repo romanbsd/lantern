@@ -30,6 +30,40 @@ resume over a newer pause. The dashboard refreshes current state after a
 verified response. Do not interpret a replayed historical result as current
 state.
 
+## Record and review a policy draft
+
+In **Autonomy → Author a policy draft**, choose the level, risk, audiences,
+evidence requirements, effective/expiry UTC timestamps, and audit reason.
+Defaults are proposal-only, reversible-only and zero spend. Money is integer
+USD micros: `1000000` means USD 1. Optional time windows accept the canonical
+JSON format shown in the field; overnight windows must be split in two.
+Rolling ceilings are recorded constraints, not enforced accounting yet.
+
+Choose **Review draft** to compare the proposed body against the currently
+displayed active policy, then **Confirm draft**. Edits require a new review.
+Recording a draft never activates authority. Activation and retirement remain
+available through the authenticated API, not through this editor.
+
+If the outcome is unknown, **Retry saved draft request** preserves the exact
+body and UUID. The editor stays locked until the request is resolved. A verified
+replay can describe a draft that was subsequently activated or retired; the
+dashboard refreshes history rather than treating the replay as current state.
+The saved request is held in this page session, not persisted across reloads.
+
+## Preview the current active policy
+
+Enter a proposed risk, reversibility, spend and audience, then choose
+**Evaluate current policy**. This uses the current active policy and server
+clock, application controls, capability pause and global emergency stop.
+It is not a simulation of the unsaved or recorded draft. The result includes
+the evaluated revision ID and deterministic reasons.
+
+The UI deliberately supplies no evidence: minimum evidence requirements may
+refuse the proposal. It creates no approval, reservation, action, policy revision
+or command-ledger row. Even `authorize_without_approval` is advisory preview
+output, never execution permission. Full dispatch policy/evidence hydration and
+rolling spend enforcement remain separate work.
+
 ## Use the policy API
 
 The authenticated Lantern API is mounted at
@@ -70,7 +104,8 @@ dispatch evidence.
 
 Canonical Payload commands are `capability_autonomy.draft.create`,
 `capability_autonomy.revision.activate`, `capability_autonomy.revision.retire`,
-and `capability_autonomy.kill.set`. They use the same application service as
+and `capability_autonomy.kill.set`. The read-only `capability_autonomy.preview`
+relay also delegates to the existing current-policy evaluator. They use the same application service as
 the API, with shared validation, isolation, audit and error classification.
 Expected failures return `400` (invalid input), `403` (authority), `404`
 (scoped record missing), `409` (stale state or request-ID conflict), or `422`
@@ -86,6 +121,12 @@ scope isolation, stale resumes, concurrent resumes and historical replay.
 UI tests cover reviewed confirmation, duplicate suppression, ambiguous retries,
 malformed outcomes, refreshed refusals, stale props and recorded constraints.
 
-Next: a guided policy-authoring and preview workflow, followed by persisted
+M13-S01d adds guided draft recording and read-only current-policy previews;
+UI interaction tests cover malformed policies/responses, exact scope, duplicate
+suppression and stable retry. Mounted PostgreSQL relay tests check preview
+refusals, server-clock ownership, current policy identity and unchanged command
+ledger state. These are local tests, not proof of a live deployment.
+
+Next: reviewed activation/retirement UI and draft-specific simulation, followed by persisted
 policy evaluations at dispatch and authoritative rolling spend checks. The
 global emergency stop remains operated through the trusted-host CLI.
