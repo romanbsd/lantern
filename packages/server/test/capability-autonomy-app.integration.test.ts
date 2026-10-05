@@ -177,10 +177,14 @@ if (!databaseUrl) {
           reason: "Reviewed preview policy",
         },
       };
-      expect((await relay(activate)).body.result.revision.status).toBe(
-        "active",
-      );
-      expect((await relay(activate)).body.result.replayed).toBe(true);
+      expect((await relay(activate)).body.result).toMatchObject({
+        requestId: activate.input.requestId,
+        revision: { id: revisionId, status: "active" },
+      });
+      expect((await relay(activate)).body.result).toMatchObject({
+        requestId: activate.input.requestId,
+        replayed: true,
+      });
       const current = await request(app)
         .get(
           `${base}/current?capability=${capability}&actionType=${actionType}`,
@@ -267,16 +271,26 @@ if (!databaseUrl) {
       expect(next.body.result.revision.createdBy.id).toBe(
         "payload-user:operator",
       );
-      expect(
-        (
-          await relay({
-            type: "capability_autonomy.revision.retire",
-            applicationId,
-            revisionId,
-            input: { requestId: randomUUID(), reason: "Pilot ended" },
-          })
-        ).body.result.revision.status,
-      ).toBe("retired");
+      const retire = {
+        type: "capability_autonomy.revision.retire",
+        applicationId,
+        revisionId,
+        input: { requestId: randomUUID(), reason: "Pilot ended" },
+      };
+      expect((await relay(retire)).body.result).toMatchObject({
+        requestId: retire.input.requestId,
+        revision: { status: "retired" },
+        previousStatus: "active",
+      });
+      expect((await relay(retire)).body.result).toMatchObject({
+        requestId: retire.input.requestId,
+        replayed: true,
+      });
+      // Historical activation receipts must never reactivate a retired revision.
+      expect((await relay(activate)).body.result).toMatchObject({
+        requestId: activate.input.requestId,
+        replayed: true,
+      });
       const [audit] = await database.sql<
         { actor_id: string }[]
       >`SELECT actor_id FROM audit_events WHERE event_type = 'capability_autonomy.revision_activated' ORDER BY occurred_at LIMIT 1`;
@@ -291,6 +305,101 @@ if (!databaseUrl) {
           .parse(history.body.revisions)
           .map((revision) => revision.status),
       ).toEqual(["draft", "retired"]);
+    });
+
+    it("rejects stale activation and preserves its successor when historical receipts replay", async () => {
+      const tuple = {
+        capability: "social.publish",
+        actionType: "reviewed_revision_test",
+      };
+      const makeDraft = async () =>
+        relay({
+          type: "capability_autonomy.draft.create",
+          applicationId,
+          input: {
+            requestId: randomUUID(),
+            reason: "Scoped lifecycle test",
+            policy: {
+              ...tuple,
+              autonomyLevel: "propose",
+              maxRiskClass: 0,
+              reversibleOnly: true,
+              permittedAudienceClasses: ["internal"],
+              maxAudienceSize: null,
+              timeWindows: null,
+              maxSpendPerActionMicros: "0",
+              rollingSpendCeiling: null,
+              evidence: { minimumCount: 0, maxAgeSeconds: 3600 },
+              effectiveFrom: "2026-01-01T00:00:00.000Z",
+              expiresAt: "2099-01-01T00:00:00.000Z",
+            },
+          },
+        });
+      const first = await makeDraft();
+      const second = await makeDraft();
+      expect(first.status).toBe(200);
+      expect(second.status).toBe(200);
+      const firstId = String(first.body.result.revision.id);
+      const secondId = String(second.body.result.revision.id);
+      const activate = (
+        revisionId: string,
+        expectedActiveRevisionId: string | null,
+      ) => ({
+        type: "capability_autonomy.revision.activate",
+        applicationId,
+        revisionId,
+        input: {
+          requestId: randomUUID(),
+          expectedActiveRevisionId,
+          reason: "Human reviewed immutable policy",
+        },
+      });
+      const firstCommand = activate(firstId, null);
+      expect(
+        (await relay({ ...firstCommand, applicationId: otherApplicationId }))
+          .status,
+      ).toBe(404);
+      expect((await relay(firstCommand)).body.result).toMatchObject({
+        requestId: firstCommand.input.requestId,
+        supersededRevisionId: null,
+        authorityIncreases: ["no_active_revision"],
+        revision: { id: firstId, status: "active" },
+      });
+      const stale = activate(secondId, null);
+      expect((await relay(stale)).status).toBe(409);
+      const successor = activate(secondId, firstId);
+      expect((await relay(successor)).body.result).toMatchObject({
+        requestId: successor.input.requestId,
+        supersededRevisionId: firstId,
+        revision: { id: secondId, status: "active" },
+      });
+      expect((await relay(firstCommand)).body.result).toMatchObject({
+        requestId: firstCommand.input.requestId,
+        replayed: true,
+      });
+      expect(
+        (
+          await relay({
+            type: "capability_autonomy.revision.retire",
+            applicationId,
+            revisionId: firstId,
+            input: { requestId: randomUUID(), reason: "Stale retirement" },
+          })
+        ).status,
+      ).toBe(422);
+      const current = await request(app)
+        .get(
+          `${base}/current?capability=${tuple.capability}&actionType=${tuple.actionType}`,
+        )
+        .set(headers);
+      expect(current.body.activeRevision.id).toBe(secondId);
+      const rows = await database.sql<{ id: string; status: string }[]>`
+        SELECT id, status FROM capability_autonomy_policy_revisions
+        WHERE application_id = ${applicationId} AND action_type = ${tuple.actionType} ORDER BY version`;
+      expect(rows).toEqual([
+        { id: firstId, status: "retired" },
+        { id: secondId, status: "active" },
+      ]);
     });
 
     it("refuses a stale resume and preserves a newer incident when an old command replays", async () => {

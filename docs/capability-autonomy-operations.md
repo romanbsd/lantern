@@ -41,8 +41,8 @@ Rolling ceilings are recorded constraints, not enforced accounting yet.
 
 Choose **Review draft** to compare the proposed body against the currently
 displayed active policy, then **Confirm draft**. Edits require a new review.
-Recording a draft never activates authority. Activation and retirement remain
-available through the authenticated API, not through this editor.
+Recording a draft never activates authority. Activation and retirement have a
+separate reviewed control (below).
 
 If the outcome is unknown, **Retry saved draft request** preserves the exact
 body and UUID. The editor stays locked until the request is resolved. A verified
@@ -136,6 +136,29 @@ suppression and stable retry. Mounted PostgreSQL relay tests check preview
 refusals, server-clock ownership, current policy identity and unchanged command
 ledger state. These are local tests, not proof of a live deployment.
 
-Next: reviewed activation/retirement UI and draft-specific simulation, followed by persisted
+## Activate or retire a reviewed policy
+
+M13-S01e adds **Activate or retire a policy** for the selected exact application,
+capability and action type. Choose a draft from the displayed latest 50 revisions,
+or retire the current active revision. Enter an audit reason and choose
+**Review revision change**. Inspect the target ID/version/digest, before/after
+policy and server-computed authority increases before confirming. Increases
+require human authorization; the service remains authoritative.
+
+Activation is bound to the reviewed active revision (including no active revision).
+Changed state blocks initial confirmation and is also rejected atomically by the
+service. Retirement targets only the reviewed active ID, never its replacement,
+and does not restore a predecessor. Draft retirement remains available via API.
+
+An unknown outcome locks edits: **Retry saved revision request** resends the exact
+command and UUID, even if the displayed state changed. A verified historical
+receipt is not current state; the workspace refreshes after verification.
+Copy **Saved revision command for recovery** before navigating away or reloading
+an unresolved request. Page-session recovery is not durable browser storage.
+These controls change stored policy only, not dispatch permission, budgets,
+approvals or kill switches. Local interaction and PostgreSQL tests are not live
+deployment proof.
+
+Next: draft-specific simulation, followed by persisted
 policy evaluations at dispatch and authoritative rolling spend checks. The
 global emergency stop remains operated through the trusted-host CLI.

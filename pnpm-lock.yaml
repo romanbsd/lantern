@@ -223,6 +223,9 @@ importers:
       '@lantern/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@lantern/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@lantern/db':
         specifier: workspace:*
         version: link:../../packages/db

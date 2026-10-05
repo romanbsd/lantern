@@ -1804,7 +1804,9 @@ M13-S01c mounts the policy API and adds the Payload policy/history and reviewed
 pause/resume workspace, including stale-incident compare-and-set on resume.
 M13-S01d adds guided draft authoring with reviewed idempotent recording and
 read-only current-active-policy previews through the canonical command relay.
-Activation/retirement UI, draft-specific simulation and full per-action policy
+M13-S01e adds reviewed draft activation and active-policy retirement, immutable
+before/after review, human-authority increase disclosure, stale-state checks and
+correlated stable-request recovery. Draft-specific simulation and full per-action policy
 dispatch remain open. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 

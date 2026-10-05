@@ -138,7 +138,11 @@ export class CapabilityAutonomyService {
         replayed: stored.replayed,
       },
     );
-    return { ...stored.result, replayed: stored.replayed };
+    return {
+      ...stored.result,
+      requestId: input.requestId,
+      replayed: stored.replayed,
+    };
   }
 
   async retire(
@@ -178,7 +182,11 @@ export class CapabilityAutonomyService {
         replayed: stored.replayed,
       },
     );
-    return { ...stored.result, replayed: stored.replayed };
+    return {
+      ...stored.result,
+      requestId: input.requestId,
+      replayed: stored.replayed,
+    };
   }
 
   async setKill(

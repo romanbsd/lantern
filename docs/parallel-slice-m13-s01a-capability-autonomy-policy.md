@@ -135,7 +135,8 @@ them an authenticated actor.
 4. Delivered in M13-S01c: Payload current-policy/history view and reviewed
    pause/resume relay. Resume compare-and-set prevents clearing a newer incident
    pause. M13-S01d adds guided draft recording and read-only current-policy
-   previews through the canonical relay. Activation/retirement UI, draft-specific
+   previews through the canonical relay. M13-S01e adds reviewed activation and
+   active-policy retirement with stale-state checks and stable recovery. Draft-specific
    simulation, full dispatch enforcement and OpenSoul remain follow-ons. See
    [operator guidance](capability-autonomy-operations.md).
 5. Derive proposal evidence and autonomy promotions from M13-S02 scorecards.
