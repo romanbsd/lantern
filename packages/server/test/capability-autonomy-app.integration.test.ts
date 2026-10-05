@@ -201,6 +201,41 @@ if (!databaseUrl) {
         (await request(app).post(`${base}/preview`).set(headers).send(proposal))
           .body.evaluation.disposition,
       ).toBe("require_approval");
+      const [beforePreview] = await database.sql<{ count: string }[]>`
+        SELECT count(*) FROM capability_autonomy_commands
+      `;
+      const relayedPreview = await relay({
+        type: "capability_autonomy.preview",
+        applicationId,
+        input: proposal,
+      });
+      expect(relayedPreview.status).toBe(200);
+      expect(relayedPreview.body.result).toMatchObject({
+        disposition: "require_approval",
+        policyRevisionId: revisionId,
+      });
+      const [afterPreview] = await database.sql<{ count: string }[]>`
+        SELECT count(*) FROM capability_autonomy_commands
+      `;
+      expect(afterPreview).toEqual(beforePreview);
+      expect(
+        (
+          await relay({
+            type: "capability_autonomy.preview",
+            applicationId: randomUUID(),
+            input: proposal,
+          })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await relay({
+            type: "capability_autonomy.preview",
+            applicationId,
+            input: { ...proposal, requestedAt: "2000-01-01T00:00:00.000Z" },
+          })
+        ).status,
+      ).toBe(400);
       const platform = new PostgresPlatformEmergencyStopStore(database.sql);
       await platform.set(
         { requestId: randomUUID(), stopped: true, reason: "Platform incident" },
@@ -209,6 +244,15 @@ if (!databaseUrl) {
       expect(
         (await request(app).post(`${base}/preview`).set(headers).send(proposal))
           .body.evaluation.reasons,
+      ).toContain("platform_emergency_stop");
+      expect(
+        (
+          await relay({
+            type: "capability_autonomy.preview",
+            applicationId,
+            input: proposal,
+          })
+        ).body.result.reasons,
       ).toContain("platform_emergency_stop");
       await platform.set(
         { requestId: randomUUID(), stopped: false, reason: "Recovered" },

@@ -12,6 +12,7 @@ import {
 } from "@lantern/contracts";
 import { submitLanternCommand } from "../lantern-command-endpoint";
 import { formatMicrosAsUsd } from "../operator-ui/money";
+import { OperatorAutonomyAuthoring } from "./OperatorAutonomyAuthoring";
 
 type KillCommand = Extract<
   PayloadOperatorCommand,
@@ -291,6 +292,13 @@ export function OperatorAutonomy({
               <p>No active policy for this exact capability and action type.</p>
             )}
           </div>
+          <OperatorAutonomyAuthoring
+            key={`${applicationId}:${capability}:${actionType}`}
+            applicationId={applicationId}
+            capability={capability}
+            actionType={actionType}
+            activeRevision={activeRevision}
+          />
           <div className="rounded-xl border bg-white p-4 space-y-3 text-sm">
             <h3 className="font-semibold">Policy history</h3>
             {revisions.length ? (
