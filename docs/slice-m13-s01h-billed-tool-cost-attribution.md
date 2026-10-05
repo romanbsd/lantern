@@ -19,6 +19,10 @@ recorded and settled. Do not repair history by guessing the current tool policy
 or changing SQL identities. There is no retrospective attribution/backfill
 workflow in this slice; retain such costs as unknown until a reviewed migration
 can establish their actual provenance.
+An older `preparing` call whose reservation committed without attribution also
+refuses the new attributed retry with `IdempotencyConflictError`; the reserved
+exposure is retained. This deployment-boundary refusal is intentional, rather
+than automatically attaching today's capability to an unproven historical cost.
 
 The operator budget-reservation endpoint rejects `billedToolAttribution`.
 Model/Eve authorization input also rejects it. Only the canonical billed-tool
@@ -45,7 +49,9 @@ permission. Dispatch rechecks it against the current server tool policy. Missing
 or mismatched identities refuse execution. The database also requires an
 outstanding reservation when an attributed call enters `executing`.
 
-Identity fields cannot be reassigned, deleted or truncated. Linked reservation
+Identity fields cannot be reassigned, directly deleted or truncated. Application
+parent deletion cascades are preserved; deleting an individual call/reservation
+cannot erase its attributed cost while the application exists. Linked reservation
 and call identities cannot drift. Settlement state remains mutable through the
 existing provider-outcome protocol: the call first stores a durable outcome,
 then its exact actual cost is settled, or a staged cancellation releases funds.

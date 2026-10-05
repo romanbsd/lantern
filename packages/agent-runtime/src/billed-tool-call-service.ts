@@ -39,7 +39,7 @@ export interface BilledToolBudgetPort {
     idempotencyKey: ReturnType<typeof IdempotencyKeySchema.parse>,
   ): Promise<StoredReservation>;
   getBilledToolAttribution(
-    applicationId: string,
+    applicationId: ApplicationId,
     reservationId: string,
   ): Promise<BilledToolBudgetAttribution | null>;
   settle(
