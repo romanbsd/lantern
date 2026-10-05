@@ -6,7 +6,7 @@ import type {
 } from "@lantern/contracts";
 import { canonicalSha256 } from "@lantern/core";
 import { CapabilityAutonomyNotFoundError } from "@lantern/db";
-import type { AuditRecorderEvent } from "@lantern/observability";
+import { createLogger, type AuditRecorderEvent } from "@lantern/observability";
 import { describe, expect, it, vi } from "vitest";
 import {
   CapabilityAutonomyService,
@@ -208,6 +208,35 @@ describe("CapabilityAutonomyService", () => {
       } as CapabilityActionPreview),
     ).rejects.toThrow();
     expect(store.evaluationContext).toHaveBeenCalledTimes(1);
+  });
+
+  it("logs preview scope and structured service attribution without writing audit state", async () => {
+    const { store } = harness();
+    const logger = createLogger({ service: "preview-test", level: "silent" });
+    const log = vi.spyOn(logger, "info");
+    const audit = vi.fn(async () => {});
+    const service = new CapabilityAutonomyService(
+      store as CapabilityAutonomyStore,
+      audit,
+      async () => false,
+      now,
+      logger,
+    );
+    await service.preview(applicationId, proposal);
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "capability_autonomy.preview_evaluated",
+        applicationId,
+        actor: { kind: "service", id: "capability-autonomy-service" },
+        capability: proposal.capability,
+        actionType: proposal.actionType,
+        disposition: "authorize_without_approval",
+      }),
+      expect.any(String),
+    );
+    expect(audit).not.toHaveBeenCalled();
+    expect(store.createDraft).not.toHaveBeenCalled();
+    expect(store.setKill).not.toHaveBeenCalled();
   });
 
   it("fails closed on emergency stop and its errors", async () => {
