@@ -122,6 +122,10 @@ not required unless requested.
 - Test the production path, not a surrogate. A status code, mock call, snapshot,
   or coverage number alone is insufficient; assert domain state and side
   effects against an independent expectation.
+- HTTP tests must target the listener's address family. Keep Supertest's pinned
+  loopback patch until upstream passes the same-port IPv4/IPv6 isolation test;
+  unexpected 404s can mean a different local service handled the request. See
+  [HTTP test reliability](docs/http-test-reliability.md).
 - Run focused tests first, then `./scripts/quality.sh`, production build, and
   relevant real-PostgreSQL suites. Keep coverage above thresholds with margin,
   not exactly on the boundary.

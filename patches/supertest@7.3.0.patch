@@ -1,0 +1,20 @@
+diff --git a/lib/test.js b/lib/test.js
+index d4bfaf120a2e1bd4912c2322e09f2483e1850006..edcf23dd7d455c9723afe13b7b7bf8cda0fe3f92 100644
+--- a/lib/test.js
++++ b/lib/test.js
+@@ -98,11 +98,11 @@ class Test extends Request {
+       this._server = app;
+     }
+ 
+-    // A SuperTest-created IPv6 wildcard is dual-stack by default. Prefer IPv4
+-    // for that wildcard so SuperAgent does not construct an IPv6 loopback URL;
+-    // explicit IPv6-only servers retain their own address family below.
++    // Preserve the listener's address family. An IPv6 wildcard listener can
++    // share its port with a more-specific IPv4 listener; crossing families
++    // can send the test request to that unrelated server.
+     let host = addr.address;
+-    if (host === '::') host = '127.0.0.1';
++    if (host === '::') host = '::1';
+     else if (host === '0.0.0.0') host = '127.0.0.1';
+     if (host.includes(':')) host = `[${host}]`;
+ 
