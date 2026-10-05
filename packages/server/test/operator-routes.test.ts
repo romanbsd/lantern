@@ -336,34 +336,42 @@ describe("operator routes", () => {
     expect(release).toHaveBeenCalledWith(applicationId, reservationId);
   });
 
-  it("rejects operator-supplied billed-tool accounting before reserving", async () => {
-    const reserve = vi.fn<BudgetReservationStore["reserve"]>();
-    const application = app({
-      budgets: {
-        reserve,
-        settle: vi.fn<BudgetReservationStore["settle"]>(),
-        release: vi.fn<BudgetReservationStore["release"]>(),
+  it.each([
+    {
+      billedToolAttribution: {
+        billedToolCallId: reservationId,
+        capability: "market.research.public_data",
+        actionType: "billed_tool_call",
       },
-    });
-    const result = await request(application)
-      .post(`/api/applications/${applicationId}/budget-reservations`)
-      .set("Origin", trustedOrigin)
-      .set("Idempotency-Key", "budget-request-injected01")
-      .send({
-        agentRunId: "f1111111-1111-4111-8111-111111111111",
-        agentId: "analyst",
-        toolId: "unifapi.public_data",
-        estimatedCostMicros: "1000",
-        occurredAt: "2026-08-31T00:00:00.000Z",
-        billedToolAttribution: {
-          billedToolCallId: reservationId,
-          capability: "market.research.public_data",
-          actionType: "billed_tool_call",
+    },
+    { modelAttribution: { executor: "eve", model: "gpt-5-mini" } },
+  ])(
+    "rejects operator-supplied accounting %j before reserving",
+    async (attribution) => {
+      const reserve = vi.fn<BudgetReservationStore["reserve"]>();
+      const application = app({
+        budgets: {
+          reserve,
+          settle: vi.fn<BudgetReservationStore["settle"]>(),
+          release: vi.fn<BudgetReservationStore["release"]>(),
         },
       });
-    expect(result.status).toBe(400);
-    expect(reserve).not.toHaveBeenCalled();
-  });
+      const result = await request(application)
+        .post(`/api/applications/${applicationId}/budget-reservations`)
+        .set("Origin", trustedOrigin)
+        .set("Idempotency-Key", "budget-request-injected01")
+        .send({
+          agentRunId: "f1111111-1111-4111-8111-111111111111",
+          agentId: "analyst",
+          toolId: "unifapi.public_data",
+          estimatedCostMicros: "1000",
+          occurredAt: "2026-08-31T00:00:00.000Z",
+          ...attribution,
+        });
+      expect(result.status).toBe(400);
+      expect(reserve).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects malformed budget requests and maps state conflicts", async () => {
     const budgets: BudgetReservationStore = {

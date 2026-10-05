@@ -55,4 +55,36 @@ describe("server-owned budget attribution", () => {
       }).success,
     ).toBe(false);
   });
+  it("accepts one trusted model identity and refuses operator injection or mixed identities", () => {
+    const modelAttribution = { executor: "eve", model: "gpt-5-mini" };
+    expect(
+      BudgetReservationRequestSchema.parse({ ...request, modelAttribution })
+        .modelAttribution,
+    ).toEqual(modelAttribution);
+    expect(
+      OperatorBudgetReservationRequestSchema.safeParse({
+        ...request,
+        modelAttribution,
+      }).success,
+    ).toBe(false);
+    expect(
+      BudgetReservationRequestSchema.safeParse({
+        ...request,
+        modelAttribution,
+        billedToolAttribution: attribution,
+      }).success,
+    ).toBe(false);
+    for (const invalid of [
+      { executor: "unknown", model: "x" },
+      { executor: "eve", model: "" },
+      { ...modelAttribution, capability: "research" },
+    ]) {
+      expect(
+        BudgetReservationRequestSchema.safeParse({
+          ...request,
+          modelAttribution: invalid,
+        }).success,
+      ).toBe(false);
+    }
+  });
 });

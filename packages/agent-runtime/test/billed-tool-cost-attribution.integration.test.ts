@@ -26,6 +26,7 @@ import {
   BilledToolCostOverrunError,
 } from "../src/billed-tool-call-service.js";
 import { CapabilityAutonomyService } from "../src/capability-autonomy-service.js";
+import { createPostgresEveBudgetPort } from "../src/eve-host.js";
 
 const databaseUrl = databaseUrlForTests();
 if (!databaseUrl) {
@@ -156,7 +157,7 @@ if (!databaseUrl) {
         connectionId: rollingConnectionId,
       };
       await service.authorize(rollingSession, rollingRequest);
-      const asOf = new Date(Date.now() + 1000).toISOString();
+      let asOf = new Date(Date.now() + 1000).toISOString();
       const autonomyStore = new PostgresCapabilityAutonomyStore(sql);
       const actor = { kind: "human", id: "operator" } as const;
       const autonomy = new CapabilityAutonomyService(
@@ -296,6 +297,9 @@ if (!databaseUrl) {
         providerRequestId: "rolling-fixture",
         result: { ok: true },
       });
+      // Advance the server clock after the completed settlement, independent
+      // of slow CI transforms or database execution between earlier steps.
+      asOf = new Date(Date.now() + 1000).toISOString();
       expect(
         (await autonomy.preview(rollingApplicationId, proposal)).constraints
           .spendMicros,
@@ -363,16 +367,119 @@ if (!databaseUrl) {
           outstandingReservedMicros: outstanding,
         });
       }
-      await budgets.reserve(
+      const modelBudget = createPostgresEveBudgetPort(sql);
+      const modelRequest = {
+        applicationId: rollingApplicationId,
+        agentRunId: rollingRunId,
+        model: "gpt-5-mini",
+        estimatedCostMicros: "100",
+        idempotencyKey: "rolling-model-cost",
+      };
+      const [model, duplicate] = await Promise.all([
+        modelBudget.reserve(modelRequest),
+        modelBudget.reserve(modelRequest),
+      ]);
+      expect(duplicate.reservationId).toBe(model.reservationId);
+      expect(
+        await sql`SELECT executor, model FROM budget_model_attributions WHERE application_id = ${rollingApplicationId}`,
+      ).toEqual([{ executor: "eve", model: "gpt-5-mini" }]);
+      expect(
+        (await autonomy.preview(rollingApplicationId, proposal)).constraints
+          .spendMicros,
+      ).toMatchObject({
+        rollingSpend: {
+          snapshot: {
+            settledSpendMicros: "400",
+            outstandingReservedMicros: "0",
+          },
+        },
+      });
+      await modelBudget.settle(rollingApplicationId, model.reservationId, "80");
+      expect(
+        (await autonomy.preview(rollingApplicationId, proposal)).constraints
+          .spendMicros,
+      ).toMatchObject({
+        rollingSpend: {
+          snapshot: {
+            settledSpendMicros: "400",
+            outstandingReservedMicros: "0",
+          },
+        },
+      });
+      expect(
+        await sql`SELECT sum(actual_cost_micros)::text AS spent FROM budget_reservations WHERE application_id = ${rollingApplicationId}`,
+      ).toEqual([{ spent: "480" }]);
+      await expect(
+        modelBudget.reserve({ ...modelRequest, model: "gpt-5.5" }),
+      ).rejects.toBeInstanceOf(IdempotencyConflictError);
+      const internalModelRequest = {
+        applicationId: rollingApplicationId,
+        agentRunId: rollingRunId,
+        agentId: "eve-agent-host",
+        toolId: "eve:gpt-5-mini",
+        estimatedCostMicros: "100",
+        occurredAt: asOf,
+        modelAttribution: { executor: "eve", model: "gpt-5-mini" },
+      };
+      for (const [label, extra] of [
+        ["foreign-run", { applicationId: otherApplicationId }],
+        ["wrong-writer", { agentId: "researcher" }],
+        ["wrong-model", { toolId: "eve:gpt-5.5" }],
+      ] as const) {
+        await expect(
+          budgets.reserve(
+            BudgetReservationRequestSchema.parse({
+              ...internalModelRequest,
+              ...extra,
+            }),
+            IdempotencyKeySchema.parse(`model-refusal-${label}`),
+          ),
+        ).rejects.toMatchObject({ code: "23514" });
+      }
+      expect(
+        await sql`SELECT count(*)::int AS count FROM budget_reservations WHERE application_id = ${otherApplicationId}`,
+      ).toEqual([{ count: 0 }]);
+      expect(
+        await sql`SELECT count(*)::int AS count FROM budget_reservations WHERE application_id = ${rollingApplicationId}`,
+      ).toEqual([{ count: 2 }]);
+      for (const mutation of [
+        sql`UPDATE budget_model_attributions SET model = 'gpt-5.5' WHERE application_id = ${rollingApplicationId}`,
+        sql`DELETE FROM budget_model_attributions WHERE application_id = ${rollingApplicationId}`,
+        sql`UPDATE budget_reservations SET tool_id = 'changed' WHERE application_id = ${rollingApplicationId} AND id = ${model.reservationId}`,
+        sql`TRUNCATE budget_model_attributions`,
+      ])
+        await expect(mutation).rejects.toMatchObject({ code: "23514" });
+      const impostor = await calls.prepare({
+        applicationId: rollingApplicationId,
+        runId: rollingRunId,
+        sessionId: rollingSession.sessionId,
+        callId: "model-reuse",
+        toolId,
+        connectionId: rollingConnectionId,
+        requestSha256: "e".repeat(64),
+        estimatedCostMicros: "100",
+      });
+      await expect(
+        calls.attachReservation(
+          rollingApplicationId,
+          impostor.id,
+          model.reservationId,
+        ),
+      ).rejects.toMatchObject({ code: "23514" });
+      const legacy = await budgets.reserve(
         BudgetReservationRequestSchema.parse({
           applicationId: rollingApplicationId,
           agentRunId: rollingRunId,
-          agentId: "researcher",
-          toolId: "legacy.unknown",
+          agentId: "eve-agent-host",
+          toolId: "eve:gpt-5-mini",
           estimatedCostMicros: "100",
           occurredAt: asOf,
         }),
         IdempotencyKeySchema.parse("rolling-legacy-unknown"),
+      );
+      await expect(sql`INSERT INTO budget_model_attributions (application_id, reservation_id, executor, model)
+        VALUES (${rollingApplicationId}, ${legacy.reservationId}, 'eve', 'gpt-5-mini')`).rejects.toMatchObject(
+        { code: "23514" },
       );
       const incomplete = await autonomy.preview(rollingApplicationId, proposal);
       expect(incomplete.reasons).toContain("rolling_spend_unavailable");
@@ -388,6 +495,9 @@ if (!databaseUrl) {
       );
       expect(incompleteSimulation.limitations.rollingSpendChecked).toBe(false);
       await sql`DELETE FROM applications WHERE id = ${rollingApplicationId}`;
+      expect(
+        await sql`SELECT count(*)::int AS count FROM budget_model_attributions WHERE application_id = ${rollingApplicationId}`,
+      ).toEqual([{ count: 0 }]);
     });
     it("atomically links one reservation under concurrent authorization and preserves actual settlement", async () => {
       const [first, retry] = await Promise.all([
