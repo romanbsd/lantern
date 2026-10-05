@@ -25,7 +25,6 @@ import {
 } from "@lantern/core";
 import {
   CapabilityAutonomyNotFoundError,
-  CapabilityAutonomyRequestConflictError,
   CapabilityAutonomyTransitionError,
   type PostgresCapabilityAutonomyStore,
 } from "@lantern/db";
@@ -37,6 +36,15 @@ import {
 import { z } from "zod";
 
 export const HistoryLimitSchema = z.number().int().min(1).max(200);
+
+export class CapabilityAutonomySimulationConflictError extends Error {
+  override readonly name = "CapabilityAutonomySimulationConflictError";
+  constructor(
+    readonly reason: "draft_digest_mismatch" | "ambiguous_active_policy",
+  ) {
+    super(`Capability autonomy simulation refused: ${reason}`);
+  }
+}
 
 export type CapabilityAutonomyStore = Pick<
   PostgresCapabilityAutonomyStore,
@@ -306,8 +314,8 @@ export class CapabilityAutonomyService {
     if (draft.status !== "draft")
       throw new CapabilityAutonomyTransitionError("revision_not_draft");
     if (draft.policySha256 !== input.expectedPolicySha256)
-      throw new CapabilityAutonomyRequestConflictError(
-        "Draft policy digest does not match the reviewed policy",
+      throw new CapabilityAutonomySimulationConflictError(
+        "draft_digest_mismatch",
       );
     const proposal = CapabilityActionProposalSchema.parse({
       ...input.proposal,
@@ -321,8 +329,8 @@ export class CapabilityAutonomyService {
     if (!context)
       throw new CapabilityAutonomyNotFoundError("Application was not found");
     if (context.activeRevisions.length > 1)
-      throw new CapabilityAutonomyRequestConflictError(
-        "Current active policy is ambiguous",
+      throw new CapabilityAutonomySimulationConflictError(
+        "ambiguous_active_policy",
       );
     const common = {
       applicationId,

@@ -437,6 +437,8 @@ export type DraftPolicySimulationInput = z.infer<
   typeof DraftPolicySimulationInputSchema
 >;
 
+const SimulationClockSchema = z.looseObject({ requestedAt: IsoDateTimeSchema });
+
 export const DraftPolicySimulationResultSchema = z
   .object({
     mode: z.literal("draft_policy_simulation"),
@@ -466,6 +468,14 @@ export const DraftPolicySimulationResultSchema = z
   })
   .strict()
   .superRefine((result, context) => {
+    if (
+      result.controls.capabilityKilled &&
+      result.controls.capabilityKillRequestId === null
+    )
+      context.addIssue({
+        code: "custom",
+        message: "A killed capability must identify its kill-control request",
+      });
     const draft = result.draftRevision;
     if (
       draft.status !== "draft" ||
@@ -484,9 +494,9 @@ export const DraftPolicySimulationResultSchema = z
       result.currentEvaluation,
       result.draftEvaluation,
     ]) {
-      const clock = z
-        .looseObject({ requestedAt: IsoDateTimeSchema })
-        .safeParse(evaluation.constraints.effective ?? evaluation.constraints);
+      const clock = SimulationClockSchema.safeParse(
+        evaluation.constraints.effective ?? evaluation.constraints,
+      );
       if (
         !clock.success ||
         clock.data.requestedAt !== result.proposal.requestedAt
