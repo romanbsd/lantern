@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { BudgetExceededError } from "@lantern/core";
 import {
+  CapabilityAutonomyNotFoundError,
+  CapabilityAutonomyRequestConflictError,
+  CapabilityAutonomyStaleRevisionError,
+  CapabilityAutonomyStaleKillControlError,
+  CapabilityAutonomyTransitionError,
+  CapabilityAutonomyAuthorityError,
   ApplicationConflictError,
   ApplicationNotFoundError,
   IdempotencyConflictError,
@@ -14,6 +20,43 @@ import {
 import { classifyHttpError } from "../src/http-errors.js";
 
 describe("classifyHttpError", () => {
+  it.each([
+    [
+      new CapabilityAutonomyNotFoundError("missing"),
+      404,
+      "http.request.not_found",
+    ],
+    [
+      new CapabilityAutonomyRequestConflictError("reused"),
+      409,
+      "http.request.conflict",
+    ],
+    [
+      new CapabilityAutonomyStaleRevisionError(null),
+      409,
+      "http.request.conflict",
+    ],
+    [
+      new CapabilityAutonomyStaleKillControlError(null),
+      409,
+      "http.request.conflict",
+    ],
+    [
+      new CapabilityAutonomyTransitionError("revision_expired"),
+      422,
+      "http.request.policy_rejected",
+    ],
+    [
+      new CapabilityAutonomyAuthorityError(["capability_enabled"]),
+      403,
+      "http.request.policy_rejected",
+    ],
+  ])(
+    "classifies autonomy failure %s with its actual event taxonomy",
+    (error, status, eventType) => {
+      expect(classifyHttpError(error)).toMatchObject({ status, eventType });
+    },
+  );
   it.each([
     [new ApplicationConflictError("duplicate"), 409, "http.request.conflict"],
     [new ApplicationNotFoundError("missing"), 404, "http.request.not_found"],

@@ -303,6 +303,8 @@ export class PostgresCapabilityAutonomyStore {
       async (transaction) => {
         if (!input.killed && input.actor.kind !== "human")
           throw new CapabilityAutonomyAuthorityError(["capability_enabled"]);
+        // Serialize every change, including first inserts, before reading the row.
+        // Only resumes compare the reviewed pause; safety downgrades stay immediate.
         await transaction`
           SELECT pg_advisory_xact_lock(hashtextextended(${`${input.applicationId}:capability-autonomy-kill:${input.capability}`}, 0))
         `;

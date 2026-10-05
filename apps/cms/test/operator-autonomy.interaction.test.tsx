@@ -172,7 +172,7 @@ describe("operator capability controls", () => {
     expect(container.textContent).toContain(
       "per 7 days (recorded, not yet enforced)",
     );
-    expect(container.textContent).toContain("Showing the latest 50 revisions");
+    expect(container.textContent).toContain("Showing the latest 1 revisions");
     expect(submitLanternCommand).not.toHaveBeenCalled();
   });
 
@@ -280,6 +280,27 @@ describe("operator capability controls", () => {
     expect(button("Review resume").disabled).toBe(false);
     expect(container.textContent).not.toContain("Retry saved request");
   });
+
+  it.each([409, 422, 500, 200])(
+    "handles non-JSON status %s without displaying a parser error",
+    async (status) => {
+      await render();
+      await review("pause");
+      submitLanternCommand.mockResolvedValueOnce(
+        new Response("<html>proxy response</html>", { status }),
+      );
+      await click("Confirm pause");
+      expect(container.textContent).not.toContain("Unexpected token");
+      if (status === 409 || status === 422) {
+        expect(container.textContent).not.toContain("Retry saved request");
+        expect(button("Review pause").disabled).toBe(false);
+        expect(refresh).toHaveBeenCalledTimes(status === 409 ? 1 : 0);
+      } else {
+        expect(button("Retry saved request").disabled).toBe(false);
+        expect(refresh).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it.each([500, 200])(
     "keeps intent when status %s does not prove an outcome",

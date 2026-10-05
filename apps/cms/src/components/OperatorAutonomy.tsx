@@ -20,6 +20,14 @@ type KillCommand = Extract<
 const ResultSchema = z.object({
   result: CapabilityKillResultSchema.extend({ replayed: z.boolean() }),
 });
+const UNKNOWN_OUTCOME_MESSAGE = "Outcome unknown. Retry the saved request.";
+
+function rejectionMessage(status: number): string {
+  if (status === 409)
+    return "The pause changed or this request conflicted. Review the refreshed state before submitting again.";
+  if (status >= 500) return UNKNOWN_OUTCOME_MESSAGE;
+  return `Command rejected (${status}).`;
+}
 
 function buildCapabilityKillCommand(input: {
   applicationId: string;
@@ -106,17 +114,11 @@ export function OperatorAutonomy({
     setBusy(true);
     try {
       const response = await submitLanternCommand(command);
-      const body: unknown = await response.json();
+      const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         setReview(null);
         setPending(response.status >= 500 ? command : null);
-        setMessage(
-          response.status === 409
-            ? "The pause changed or this request conflicted. Review the refreshed state before submitting again."
-            : response.status >= 500
-              ? "Outcome unknown. Retry the saved request."
-              : `Command rejected (${response.status}).`,
-        );
+        setMessage(rejectionMessage(response.status));
         if (response.status === 409) router.refresh();
         return;
       }
@@ -141,9 +143,7 @@ export function OperatorAutonomy({
       setReview(null);
       setPending(command);
       setMessage(
-        error instanceof Error
-          ? error.message
-          : "Outcome unknown. Retry the saved request.",
+        error instanceof Error ? error.message : UNKNOWN_OUTCOME_MESSAGE,
       );
     } finally {
       inFlight.current = false;
@@ -304,8 +304,8 @@ export function OperatorAutonomy({
             )}
             {hasMore ? (
               <p>
-                Showing the latest 50 revisions. Older records are available
-                through the policy API.
+                Showing the latest {revisions.length} revisions. Older records
+                are available through the policy API.
               </p>
             ) : null}
           </div>

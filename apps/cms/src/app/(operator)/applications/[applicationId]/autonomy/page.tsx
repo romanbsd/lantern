@@ -8,6 +8,8 @@ import { OperatorAutonomy } from "../../../../../components/OperatorAutonomy";
 import { getLanternCapabilityAutonomyStore } from "../../../../../lantern-dashboard-store";
 import { requireOperatorUser } from "../../../../../operator-auth";
 
+const HISTORY_PAGE_SIZE = 50;
+
 export default async function AutonomyPage({
   params,
   searchParams,
@@ -40,7 +42,7 @@ export default async function AutonomyPage({
           applicationId,
           capability.data,
           actionType.data,
-          51,
+          HISTORY_PAGE_SIZE + 1,
         )
       : [];
   const capabilityValue =
@@ -56,8 +58,8 @@ export default async function AutonomyPage({
       externalActionsEnabled={context?.externalActionsEnabled ?? null}
       activeRevision={context?.activeRevisions[0] ?? null}
       killControl={context?.killControl ?? null}
-      revisions={revisions.slice(0, 50)}
-      hasMore={revisions.length > 50}
+      revisions={revisions.slice(0, HISTORY_PAGE_SIZE)}
+      hasMore={revisions.length > HISTORY_PAGE_SIZE}
       queryError={
         (query.capability || query.actionType) &&
         (!capability.success || !actionType.success)

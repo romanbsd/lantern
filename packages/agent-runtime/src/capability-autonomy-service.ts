@@ -189,13 +189,15 @@ export class CapabilityAutonomyService {
   ) {
     const input = SetCapabilityKillInputSchema.parse(raw);
     const actor = CapabilityAutonomyActorSchema.parse(rawActor);
+    const reviewedPause =
+      input.expectedKillRequestId === undefined
+        ? {}
+        : { expectedKillRequestId: input.expectedKillRequestId };
     const stored = await this.store.setKill({
       applicationId,
       capability,
       killed: input.killed,
-      ...(input.expectedKillRequestId !== undefined
-        ? { expectedKillRequestId: input.expectedKillRequestId }
-        : {}),
+      ...reviewedPause,
       requestId: input.requestId,
       requestSha256: canonicalSha256({
         command: "set_kill",
@@ -203,9 +205,7 @@ export class CapabilityAutonomyService {
         capability,
         actor,
         killed: input.killed,
-        ...(input.expectedKillRequestId !== undefined
-          ? { expectedKillRequestId: input.expectedKillRequestId }
-          : {}),
+        ...reviewedPause,
         reason: input.reason,
       }),
       actor,
