@@ -310,7 +310,7 @@ export class CapabilityAutonomyService {
     this.logger[evaluation.disposition === "deny" ? "warn" : "info"](
       {
         eventType: "capability_autonomy.preview_evaluated",
-        actor: "capability-autonomy-service",
+        actor: { kind: "service", id: "capability-autonomy-service" },
         applicationId,
         capability: proposal.capability,
         actionType: proposal.actionType,
