@@ -400,16 +400,17 @@ export const AutonomyDispositionSchema = z.enum([
 ]);
 export type AutonomyDisposition = z.infer<typeof AutonomyDispositionSchema>;
 
-/**
- * Stable machine-readable reason codes, in the fixed order the evaluator
- * reports them. Never renumber or rename: callers persist these.
- */
+/** Accounting failures that must remain hard denials. */
 export const AutonomyRollingSpendReasonCodes = [
   "rolling_spend_unavailable",
   "rolling_spend_snapshot_invalid",
   "rolling_spend_ceiling_exceeded",
 ] as const;
 
+/**
+ * Stable machine-readable strings in the evaluator's reporting order.
+ * Callers persist strings, never array positions. Do not rename existing codes.
+ */
 export const AutonomyReasonCodes = [
   "platform_emergency_stop",
   "application_external_actions_disabled",
