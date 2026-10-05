@@ -11,6 +11,7 @@ import {
   SetCapabilityKillInputSchema,
   type ActivatePolicyRevisionInput,
   type AutonomyEvaluation,
+  type AutonomyRollingSpendSnapshot,
   type CapabilityActionPreview,
   type CapabilityAutonomyActor,
   type CreatePolicyDraftInput,
@@ -36,6 +37,15 @@ import {
 import { z } from "zod";
 
 export const HistoryLimitSchema = z.number().int().min(1).max(200);
+
+function snapshotForRevision(
+  snapshots: readonly AutonomyRollingSpendSnapshot[] | undefined,
+  revisionId: string | undefined,
+) {
+  return snapshots?.find(
+    (snapshot) => snapshot.policyRevisionId === revisionId,
+  );
+}
 
 export class CapabilityAutonomySimulationConflictError extends Error {
   override readonly name = "CapabilityAutonomySimulationConflictError";
@@ -287,9 +297,9 @@ export class CapabilityAutonomyService {
       applicationId,
       proposal,
       activeRevisions: context.activeRevisions,
-      rollingSpendSnapshot: context.rollingSpendSnapshots?.find(
-        (snapshot) =>
-          snapshot.policyRevisionId === context.activeRevisions[0]?.id,
+      rollingSpendSnapshot: snapshotForRevision(
+        context.rollingSpendSnapshots,
+        context.activeRevisions[0]?.id,
       ),
       capabilityKilled: context.capabilityKilled,
       applicationControls: {
@@ -300,6 +310,7 @@ export class CapabilityAutonomyService {
     this.logger[evaluation.disposition === "deny" ? "warn" : "info"](
       {
         eventType: "capability_autonomy.preview_evaluated",
+        actor: "capability-autonomy-service",
         applicationId,
         capability: proposal.capability,
         actionType: proposal.actionType,
@@ -363,9 +374,9 @@ export class CapabilityAutonomyService {
     const currentEvaluation = evaluateCapabilityAutonomy({
       ...common,
       activeRevisions: context.activeRevisions,
-      rollingSpendSnapshot: context.rollingSpendSnapshots?.find(
-        (snapshot) =>
-          snapshot.policyRevisionId === context.activeRevisions[0]?.id,
+      rollingSpendSnapshot: snapshotForRevision(
+        context.rollingSpendSnapshots,
+        context.activeRevisions[0]?.id,
       ),
     });
     // Local counterfactual only. Keep the persisted draft and the production
@@ -373,8 +384,9 @@ export class CapabilityAutonomyService {
     const draftEvaluation = evaluateCapabilityAutonomy({
       ...common,
       activeRevisions: [{ ...draft, status: "active" }],
-      rollingSpendSnapshot: context.rollingSpendSnapshots?.find(
-        (snapshot) => snapshot.policyRevisionId === draft.id,
+      rollingSpendSnapshot: snapshotForRevision(
+        context.rollingSpendSnapshots,
+        draft.id,
       ),
     });
     const result = DraftPolicySimulationResultSchema.parse({
