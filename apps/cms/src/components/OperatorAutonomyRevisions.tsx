@@ -82,6 +82,7 @@ export function OperatorAutonomyRevisions({
     const target = retirement ? activeRevision : entry?.revision;
     if (
       !target ||
+      (!retirement && !entry) ||
       target.applicationId !== applicationId ||
       target.policy.capability !== capability ||
       target.policy.actionType !== actionType ||
@@ -100,8 +101,8 @@ export function OperatorAutonomyRevisions({
         input: {
           requestId: crypto.randomUUID(),
           reason: String(values.get("reason") ?? ""),
-          ...(!retirement
-            ? { expectedActiveRevisionId: entry!.expectedActiveRevisionId }
+          ...(!retirement && entry
+            ? { expectedActiveRevisionId: entry.expectedActiveRevisionId }
             : {}),
         },
       }) as RevisionCommand;
