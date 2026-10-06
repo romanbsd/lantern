@@ -8,6 +8,7 @@ import {
 } from "@lantern/contracts";
 import { OperatorAutonomySimulation } from "../src/components/OperatorAutonomySimulation";
 import { submitLanternCommand } from "../src/lantern-command-endpoint";
+import { ledgerDiagnosticFixture } from "../../../test-support/ledger-diagnostic-fixture.js";
 
 vi.mock("../src/lantern-command-endpoint", () => ({
   submitLanternCommand: vi.fn(),
@@ -275,6 +276,102 @@ describe("saved draft-policy simulation", () => {
           : "could not be verified",
     );
     expect(container.textContent).not.toContain("As if draft");
+  });
+  it("marks a frozen ledger snapshot stale after the active policy window changes, not corrupt", async () => {
+    const diagnostic = ledgerDiagnosticFixture();
+    const billedDraft = CapabilityAutonomyPolicyRevisionSchema.parse({
+      ...draft,
+      policy: {
+        ...draft.policy,
+        capability: diagnostic.capability,
+        autonomyLevel: "bounded_spend",
+        maxSpendPerActionMicros: "100",
+        actionType: diagnostic.actionType,
+        rollingSpendCeiling: { periodDays: 7, ceilingMicros: "1000" },
+      },
+    });
+    const active = CapabilityAutonomyPolicyRevisionSchema.parse({
+      ...billedDraft,
+      id: "44444444-4444-4444-8444-444444444444",
+      version: 1,
+      status: "active",
+      policySha256: "b".repeat(64),
+      activatedBy: { kind: "human", id: "operator" },
+      activationReason: "fixture",
+      activatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    async function renderBilled(current: typeof active) {
+      await act(async () =>
+        root.render(
+          <OperatorAutonomySimulation
+            applicationId={applicationId}
+            capability={diagnostic.capability}
+            actionType={diagnostic.actionType}
+            activeRevision={current}
+            drafts={[billedDraft]}
+            externalActionsEnabled={true}
+            killControl={null}
+          />,
+        ),
+      );
+    }
+    await renderBilled(active);
+    field("simulationDraft", billedDraft.id);
+    submit.mockImplementationOnce(async (command) =>
+      response(command, {
+        draftRevision: billedDraft,
+        currentEvaluation: {
+          disposition: "deny",
+          reasons: ["rolling_spend_unavailable"],
+          policyRevisionId: active.id,
+          policySha256: active.policySha256,
+          constraints: {
+            requestedAt: diagnostic.asOf,
+            ledgerCompleteness: {
+              ...diagnostic,
+              policyRevisionId: active.id,
+              policySha256: active.policySha256,
+            },
+          },
+        },
+        draftEvaluation: {
+          disposition: "deny",
+          reasons: ["rolling_spend_unavailable"],
+          policyRevisionId: billedDraft.id,
+          policySha256: billedDraft.policySha256,
+          constraints: {
+            requestedAt: diagnostic.asOf,
+            ledgerCompleteness: diagnostic,
+          },
+        },
+        authorityIncreases: [],
+      }),
+    );
+    await simulate();
+    expect(container.textContent).toContain(
+      "Current policy: ledger completeness",
+    );
+    expect(container.textContent).not.toContain("unavailable or invalid");
+    await renderBilled({
+      ...active,
+      id: "55555555-5555-4555-8555-555555555555",
+      policySha256: "c".repeat(64),
+      policy: {
+        ...active.policy,
+        rollingSpendCeiling: {
+          periodDays: 30,
+          ceilingMicros: active.policy.rollingSpendCeiling!.ceilingMicros,
+        },
+      },
+    });
+    expect(container.textContent).toContain(
+      "Ledger diagnostic snapshot is stale",
+    );
+    expect(container.textContent).not.toContain("unavailable or invalid");
+    expect(container.textContent).not.toContain(
+      "Current policy: ledger completeness",
+    );
+    expect(submit).toHaveBeenCalledTimes(1);
   });
   it("marks a comparison stale after activation changes and clears it when input changes", async () => {
     field("simulationDraft", draft.id);
