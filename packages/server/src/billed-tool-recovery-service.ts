@@ -1,10 +1,12 @@
 import {
-  ApplicationIdSchema,
+  BilledToolRecoveryApplicationIdSchema,
   BilledToolRecoveryPreviewInputSchema,
   BilledToolRecoveryReleaseInputSchema,
+  type BilledToolRecoveryReceipt,
 } from "@lantern/contracts";
 import {
   BilledToolCallConflictError,
+  BilledToolCallNotFoundError,
   BilledToolCallStateError,
   type PostgresBilledToolRecoveryStore,
 } from "@lantern/db";
@@ -21,7 +23,7 @@ export class BilledToolRecoveryService {
   ) {}
 
   async preview(applicationId: string, raw: unknown, actorId: string) {
-    const app = ApplicationIdSchema.parse(applicationId);
+    const app = BilledToolRecoveryApplicationIdSchema.parse(applicationId);
     const input = BilledToolRecoveryPreviewInputSchema.parse(raw);
     const result = await this.store.preview(app, input);
     await this.audit({
@@ -40,30 +42,17 @@ export class BilledToolRecoveryService {
   }
 
   async release(applicationId: string, raw: unknown, actorId: string) {
-    const app = ApplicationIdSchema.parse(applicationId);
+    const app = BilledToolRecoveryApplicationIdSchema.parse(applicationId);
     const input = BilledToolRecoveryReleaseInputSchema.parse(raw);
+    let receipt: BilledToolRecoveryReceipt;
     try {
-      const receipt = await this.store.release(app, input, actorId);
-      // The receipt is the transactional durable audit. This searchable audit also
-      // dual-writes the operational event; retrying returns the same saved receipt.
-      await this.audit({
-        eventType: "billed_tool.recovery_released",
-        message: "Operator recovered unused billed-tool reservation",
-        applicationId: app,
-        actor: { kind: "human", id: actorId },
-        requestId: input.requestId,
-        metadata: {
-          billedToolCallId: receipt.billedToolCallId,
-          reservationId: receipt.reservationId,
-          releasedEstimateMicros: receipt.releasedEstimateMicros,
-        },
-      });
-      return receipt;
+      receipt = await this.store.release(app, input, actorId);
     } catch (error) {
       await this.audit({
         eventType: "billed_tool.recovery_failed",
         level:
           error instanceof BilledToolCallConflictError ||
+          error instanceof BilledToolCallNotFoundError ||
           error instanceof BilledToolCallStateError
             ? "warn"
             : "error",
@@ -79,5 +68,20 @@ export class BilledToolRecoveryService {
       });
       throw error;
     }
+    // The receipt is already committed. A secondary logger/audit failure must
+    // propagate without falsely recording the recovery itself as failed.
+    await this.audit({
+      eventType: "billed_tool.recovery_released",
+      message: "Operator recovered unused billed-tool reservation",
+      applicationId: app,
+      actor: { kind: "human", id: actorId },
+      requestId: input.requestId,
+      metadata: {
+        billedToolCallId: receipt.billedToolCallId,
+        reservationId: receipt.reservationId,
+        releasedEstimateMicros: receipt.releasedEstimateMicros,
+      },
+    });
+    return receipt;
   }
 }

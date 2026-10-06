@@ -171,7 +171,15 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
       confirmed: true,
     };
     const [first, replay] = await Promise.all([
-      recovery.release(applicationId, request, "operator-1"),
+      recovery.release(
+        applicationId.toUpperCase(),
+        {
+          ...request,
+          billedToolCallId: call.id.toUpperCase(),
+          requestId: request.requestId.toUpperCase(),
+        },
+        "operator-1",
+      ),
       recovery.release(applicationId, request, "operator-1"),
     ]);
     expect(replay).toEqual(first);

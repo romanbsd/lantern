@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  BilledToolRecoveryApplicationIdSchema,
   BilledToolRecoveryPreviewInputSchema,
   BilledToolRecoveryReleaseInputSchema,
 } from "./billed-tools.js";
@@ -552,14 +553,14 @@ export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("billed_tool.recovery.preview"),
-      applicationId: ApplicationIdSchema,
+      applicationId: BilledToolRecoveryApplicationIdSchema,
       input: BilledToolRecoveryPreviewInputSchema,
     })
     .strict(),
   z
     .object({
       type: z.literal("billed_tool.recovery.release"),
-      applicationId: ApplicationIdSchema,
+      applicationId: BilledToolRecoveryApplicationIdSchema,
       input: BilledToolRecoveryReleaseInputSchema,
     })
     .strict(),

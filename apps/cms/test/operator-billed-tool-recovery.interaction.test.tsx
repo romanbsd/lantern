@@ -12,7 +12,7 @@ const { submitLanternCommand, refresh } = vi.hoisted(() => ({
 vi.mock("../src/lantern-command-endpoint.js", () => ({ submitLanternCommand }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 const applicationId = "11111111-1111-4111-8111-111111111111";
-const callId = "22222222-2222-4222-8222-222222222222";
+const callId = "abcdefab-2222-4222-8222-222222222222";
 const reservationId = "33333333-3333-4333-8333-333333333333";
 const requestId = "44444444-4444-4444-8444-444444444444";
 const preview = {
@@ -45,7 +45,7 @@ async function submit(text: string) {
 async function review() {
   const input =
     container.querySelector<HTMLInputElement>("input[name=callId]")!;
-  input.value = callId;
+  input.value = callId.toUpperCase();
   await submit("Preview unused reservation");
 }
 function fillReason() {

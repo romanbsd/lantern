@@ -1,5 +1,5 @@
 import {
-  ApplicationIdSchema,
+  BilledToolRecoveryApplicationIdSchema,
   BilledToolRecoveryPreviewInputSchema,
   BilledToolRecoveryPreviewSchema,
   BilledToolRecoveryReceiptSchema,
@@ -47,7 +47,7 @@ export class PostgresBilledToolRecoveryStore {
   constructor(private readonly sql: Sql) {}
 
   async preview(applicationId: string, raw: unknown) {
-    const app = ApplicationIdSchema.parse(applicationId);
+    const app = BilledToolRecoveryApplicationIdSchema.parse(applicationId);
     const input = BilledToolRecoveryPreviewInputSchema.parse(raw);
     return this.sql.begin(
       "isolation level repeatable read read only",
@@ -56,7 +56,7 @@ export class PostgresBilledToolRecoveryStore {
   }
 
   async release(applicationId: string, raw: unknown, actorId: string) {
-    const app = ApplicationIdSchema.parse(applicationId);
+    const app = BilledToolRecoveryApplicationIdSchema.parse(applicationId);
     const input = BilledToolRecoveryReleaseInputSchema.parse(raw);
     // Actor is part of immutable request identity, never supplied by command input.
     BilledToolRecoveryReceiptSchema.shape.actorId.parse(actorId);
