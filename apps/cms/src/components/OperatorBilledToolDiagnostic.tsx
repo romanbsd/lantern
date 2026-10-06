@@ -49,15 +49,16 @@ export function OperatorBilledToolDiagnostic({
       {d.attribution &&
       d.call.budgetReservationId !== d.attribution.reservationId ? (
         <p role="alert">
-          Attached and attributed reservation references differ (or attribution
-          is not yet attached). Both references are shown independently; do not
-          infer safe release.
+          {d.call.budgetReservationId === null
+            ? "The canonically attributed reservation is not yet attached to this call."
+            : "Attached and attributed reservation references differ."}{" "}
+          Both references are shown independently; do not infer safe release.
         </p>
       ) : null}
       {[
         ...new Set(
           [d.call.budgetReservationId, d.attribution?.reservationId].filter(
-            (id): id is string => id != null,
+            (id): id is string => typeof id === "string",
           ),
         ),
       ]
