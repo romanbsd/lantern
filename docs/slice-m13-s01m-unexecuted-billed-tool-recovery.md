@@ -2,6 +2,8 @@
 
 Implemented, with local validation tracked below. This is human accounting
 recovery, not provider reconciliation or permission to dispatch.
+Apply the normal deployment migrations before using recovery; migration `0072`
+adds its required receipt table. No active Eve session is required.
 
 ## Operator workflow
 
@@ -100,4 +102,9 @@ recovery from secondary audit failure. Two LLM rounds timed out, but the final
 manifest reports complete coverage with no failed items. Tests and docs excluded
 from OCR were inspected locally. Corrections passed 27 focused checks, the same
 66 serialized PostgreSQL checks, targeted server/CMS lint and package builds;
-the corrected Payload build and committed correction review are tracked next.
+the corrected Payload build/package also passed. The configured correction
+review completed all five selected source items with no further findings.
+One search expression failed (unescaped `.pipe(`), but the final manifest reports
+complete coverage and no failed review items. Both review runs used the configured
+provider/model unchanged. The fresh correction-test PostgreSQL container was
+also stopped. These are local checks, not a production-readiness claim.
