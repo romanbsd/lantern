@@ -44,6 +44,7 @@ export function billedToolDiagnosticFixture(
     admissions: [],
     hasOlderAdmissions: false,
     recoveryReceipt: null,
+    evidenceReceipt: null,
     dispatchPermissionGranted: false,
   });
 }

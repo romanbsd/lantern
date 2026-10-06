@@ -461,6 +461,57 @@ export type BilledToolRecoveryQueue = z.infer<
   typeof BilledToolRecoveryQueueSchema
 >;
 
+export const BilledToolEvidenceProjectionInputSchema = z
+  .object({
+    applicationId: ApplicationIdSchema,
+    billedToolCallId: BilledToolCallIdSchema,
+    links: z
+      .array(
+        z
+          .object({
+            evidenceId: z.uuid(),
+            observationId: z.uuid(),
+            evidenceSha256: Sha256Schema,
+            observationSha256: Sha256Schema,
+          })
+          .strict(),
+      )
+      .max(20),
+    skippedResultCount: z.int().min(0).max(20),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.links.length + value.skippedResultCount <= 20 &&
+      new Set(value.links.map((link) => link.evidenceId)).size ===
+        value.links.length &&
+      new Set(value.links.map((link) => link.observationId)).size ===
+        value.links.length,
+    "Projection links must be unique and bounded by the producer result limit",
+  );
+export type BilledToolEvidenceProjectionInput = z.infer<
+  typeof BilledToolEvidenceProjectionInputSchema
+>;
+export const BilledToolEvidenceReceiptSchema =
+  BilledToolEvidenceProjectionInputSchema.safeExtend({
+    schemaVersion: z.literal("1.0.0"),
+    runId: AgentRunIdSchema,
+    reservationId: z.uuid(),
+    toolId: z.literal(unifapiPublicDataTool),
+    capability: z.literal(unifapiPublicDataCapability),
+    outcomeSha256: Sha256Schema,
+    actualCostMicros: MoneyMicrosSchema,
+    settledAt: IsoDateTimeSchema,
+    projectedAt: IsoDateTimeSchema,
+    dispatchPermissionGranted: z.literal(false),
+  }).refine(
+    (value) => Date.parse(value.projectedAt) >= Date.parse(value.settledAt),
+    "Projection cannot precede settlement",
+  );
+export type BilledToolEvidenceReceipt = z.infer<
+  typeof BilledToolEvidenceReceiptSchema
+>;
+
 export const BilledToolDiagnosticQuerySchema = z.object({}).strict();
 export const BilledToolDiagnosticSchema = z
   .object({
@@ -528,6 +579,7 @@ export const BilledToolDiagnosticSchema = z
       .max(25),
     hasOlderAdmissions: z.boolean(),
     recoveryReceipt: BilledToolRecoveryReceiptSchema.nullable(),
+    evidenceReceipt: BilledToolEvidenceReceiptSchema.nullable(),
     dispatchPermissionGranted: z.literal(false),
   })
   .strict()
@@ -538,6 +590,30 @@ export const BilledToolDiagnosticSchema = z
     ];
     return (
       value.call.applicationId === value.applicationId &&
+      (value.evidenceReceipt === null ||
+        (value.evidenceReceipt.applicationId === value.applicationId &&
+          value.evidenceReceipt.billedToolCallId === value.call.id &&
+          value.evidenceReceipt.runId === value.call.runId &&
+          value.evidenceReceipt.toolId === value.call.toolId &&
+          value.evidenceReceipt.reservationId ===
+            value.call.budgetReservationId &&
+          value.evidenceReceipt.reservationId ===
+            value.attribution?.reservationId &&
+          value.evidenceReceipt.capability === value.attribution.capability &&
+          value.attribution.actionType === "billed_tool_call" &&
+          value.call.state === "succeeded" &&
+          value.outcome.kind === "success" &&
+          value.evidenceReceipt.outcomeSha256 === value.outcome.sha256 &&
+          value.reservations.some(
+            (item) =>
+              item.reservationId === value.evidenceReceipt?.reservationId &&
+              item.status === "settled" &&
+              item.agentRunId === value.evidenceReceipt.runId &&
+              item.toolId === value.evidenceReceipt.toolId &&
+              item.actualCostMicros ===
+                value.evidenceReceipt.actualCostMicros &&
+              item.settledAt === value.evidenceReceipt.settledAt,
+          ))) &&
       value.reservations.every(
         (item) =>
           item.applicationId === value.applicationId &&

@@ -28,6 +28,7 @@ describe("UnifapiSerpEvidenceProjector", () => {
       return value;
     });
     const call = billedCall();
+    const receiptRecord = vi.fn();
     const projector = new UnifapiSerpEvidenceProjector(
       { requireSuccessful: vi.fn(async () => call) },
       { get: vi.fn(async () => run()) },
@@ -40,6 +41,7 @@ describe("UnifapiSerpEvidenceProjector", () => {
         createObservation,
       },
       createLogger({ service: "unifapi-evidence-test", level: "silent" }),
+      { record: receiptRecord },
     );
 
     const first = await projector.project(session(), "eve-tool-call-1");
@@ -49,6 +51,19 @@ describe("UnifapiSerpEvidenceProjector", () => {
     expect(first.evidenceIds).toHaveLength(1);
     expect(first.observationIds).toHaveLength(1);
     expect(first.skippedResultCount).toBe(1);
+    expect(receiptRecord).toHaveBeenCalledTimes(2);
+    expect(receiptRecord.mock.calls[0]?.[0]).toMatchObject({
+      applicationId,
+      billedToolCallId: callId,
+      skippedResultCount: 1,
+      links: [
+        {
+          evidenceId: first.evidenceIds[0],
+          observationId: first.observationIds[0],
+        },
+      ],
+    });
+    expect(receiptRecord.mock.calls[1]).toEqual(receiptRecord.mock.calls[0]);
     expect(createObservation).toHaveBeenCalledOnce();
     const stored = [...evidence.values()][0];
     expect(stored).toMatchObject({
@@ -106,6 +121,7 @@ describe("UnifapiSerpEvidenceProjector", () => {
         createObservation: vi.fn(),
       },
       logger,
+      { record: vi.fn() },
     );
     await expect(
       wrongTool.project(session(), "eve-tool-call-1"),
@@ -120,10 +136,60 @@ describe("UnifapiSerpEvidenceProjector", () => {
         createObservation: vi.fn(),
       },
       logger,
+      { record: vi.fn() },
     );
     await expect(
       missingRun.project(session(), "eve-tool-call-1"),
     ).rejects.toThrow("scope could not be resolved");
+  });
+
+  it("retains a receipt attempt for zero usable results and propagates persistence failure", async () => {
+    const call = billedCall();
+    if (
+      call.outcome?.kind !== "success" ||
+      typeof call.outcome.result !== "object" ||
+      !call.outcome.result ||
+      Array.isArray(call.outcome.result)
+    )
+      throw new Error("Invalid fixture");
+    call.outcome.result.results = [];
+    const record = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("receipt persistence failed"))
+      .mockResolvedValueOnce({});
+    const evidence = { record: vi.fn() };
+    const lifecycle = {
+      snapshot: vi.fn(
+        async () => ({ observations: [] }) as unknown as LifecycleSnapshot,
+      ),
+      createObservation: vi.fn(),
+    };
+    const projector = new UnifapiSerpEvidenceProjector(
+      { requireSuccessful: async () => call },
+      { get: async () => run() },
+      evidence,
+      lifecycle,
+      createLogger({ service: "unifapi-evidence-test", level: "silent" }),
+      { record },
+    );
+    await expect(
+      projector.project(session(), "eve-tool-call-1"),
+    ).rejects.toThrow("receipt persistence failed");
+    expect(evidence.record).not.toHaveBeenCalled();
+    expect(lifecycle.createObservation).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledWith({
+      applicationId,
+      billedToolCallId: callId,
+      links: [],
+      skippedResultCount: 0,
+    });
+    await expect(
+      projector.project(session(), "eve-tool-call-1"),
+    ).resolves.toEqual({
+      evidenceIds: [],
+      observationIds: [],
+      skippedResultCount: 0,
+    });
   });
 });
 

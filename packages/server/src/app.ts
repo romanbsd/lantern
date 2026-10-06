@@ -33,6 +33,7 @@ import {
   PostgresBilledToolRecoveryQueueStore,
   PostgresBilledToolRecoveryHistoryStore,
   PostgresBilledToolDiagnosticStore,
+  PostgresBilledToolEvidenceStore,
   PostgresBudgetStore,
   PostgresApplicationStore,
   PostgresAssetApprovalStore,
@@ -998,6 +999,7 @@ export function createApp(options: {
       evidence,
       lifecycleStore,
       logger.child({ component: "unifapi-evidence" }),
+      new PostgresBilledToolEvidenceStore(options.database.sql),
     );
   app.use(
     "/internal/unifapi",

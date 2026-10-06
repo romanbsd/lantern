@@ -78,6 +78,7 @@ export default defineConfig({
               "packages/db/src/billed-tool-recovery-queue-store.ts",
               "packages/db/src/billed-tool-recovery-history-store.ts",
               "packages/db/src/billed-tool-diagnostic-store.ts",
+              "packages/db/src/billed-tool-evidence-store.ts",
               "packages/db/src/posthog-contract-coverage-store.ts",
               "packages/db/src/release-object-locks.ts",
               "packages/db/src/social-publisher-reservation-store.ts",

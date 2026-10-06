@@ -16,6 +16,12 @@ import {
   PostgresIntegrationConnectionStore,
   PostgresCapabilityAutonomyStore,
   canonicalSha256,
+  PostgresBilledToolEvidenceStore,
+  PostgresBilledToolDiagnosticStore,
+  PostgresEvidenceStore,
+  PostgresLifecycleStore,
+  PostgresRunStore,
+  BilledToolEvidenceConflictError,
 } from "@lantern/db";
 import { createLogger } from "@lantern/observability";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
@@ -28,6 +34,7 @@ import {
 } from "../src/billed-tool-call-service.js";
 import { CapabilityAutonomyService } from "../src/capability-autonomy-service.js";
 import { createPostgresEveBudgetPort } from "../src/eve-host.js";
+import { UnifapiSerpEvidenceProjector } from "../src/unifapi-serp-evidence.js";
 
 const databaseUrl = databaseUrlForTests();
 if (!databaseUrl) {
@@ -132,6 +139,265 @@ if (!databaseUrl) {
   });
 
   describe("billed-tool cost attribution PostgreSQL integration", () => {
+    it("links one settled research cost to canonical evidence, rejects changed/foreign replay, and keeps rows immutable", async () => {
+      const authorized = await service.authorize(
+        session,
+        request("evidence-receipt"),
+      );
+      await service.dispatch(session, "evidence-receipt");
+      const result = {
+        provider: "unifapi",
+        operation: "seo.serp",
+        providerRequestId: "receipt-provider-1",
+        query: "mushrooms",
+        location: "United States",
+        language: "en",
+        device: "mobile",
+        observedAt: new Date().toISOString(),
+        totalResults: 2,
+        serpFeatures: [],
+        questions: [],
+        results: [
+          {
+            rank: 1,
+            type: "organic",
+            title: "Growing",
+            url: "https://example.com/grow",
+            domain: "example.com",
+            snippet: "untrusted claim",
+            paid: false,
+          },
+          {
+            rank: 2,
+            type: "organic",
+            title: "Unsafe",
+            url: "http://unsafe.example.com",
+            domain: "unsafe.example.com",
+            snippet: null,
+            paid: false,
+          },
+        ],
+        creditsCharged: 1,
+        recordsCharged: 2,
+        truncatedDueToBalance: false,
+      };
+      const settled = await service.complete(session, "evidence-receipt", {
+        kind: "success",
+        actualCostMicros: "450",
+        providerRequestId: "receipt-provider-1",
+        result,
+      });
+      const receipts = new PostgresBilledToolEvidenceStore(sql);
+      const projector = new UnifapiSerpEvidenceProjector(
+        service,
+        new PostgresRunStore(sql),
+        new PostgresEvidenceStore(sql),
+        new PostgresLifecycleStore(sql),
+        createLogger({ service: "receipt-test", level: "silent" }),
+        receipts,
+      );
+      const [first, replay] = await Promise.all([
+        projector.project(session, "evidence-receipt"),
+        projector.project(session, "evidence-receipt"),
+      ]);
+      expect(replay).toEqual(first);
+      const diagnostic = await new PostgresBilledToolDiagnosticStore(sql).get(
+        applicationId,
+        settled.id,
+      );
+      const receipt = diagnostic.evidenceReceipt;
+      expect(receipt).toMatchObject({
+        applicationId,
+        billedToolCallId: settled.id,
+        runId,
+        reservationId: authorized.call.budgetReservationId,
+        actualCostMicros: "450",
+        skippedResultCount: 1,
+        dispatchPermissionGranted: false,
+        links: [
+          {
+            evidenceId: first.evidenceIds[0],
+            observationId: first.observationIds[0],
+          },
+        ],
+      });
+      if (!receipt) throw new Error("Missing receipt");
+      const input = {
+        applicationId,
+        billedToolCallId: settled.id,
+        links: receipt.links,
+        skippedResultCount: receipt.skippedResultCount,
+      };
+      expect(await receipts.record(input)).toEqual(receipt);
+      await expect(
+        receipts.record({ ...input, links: [], skippedResultCount: 2 }),
+      ).rejects.toBeInstanceOf(BilledToolEvidenceConflictError);
+      await expect(
+        receipts.record({ ...input, applicationId: otherApplicationId }),
+      ).rejects.toThrow("canonical successful settled call");
+      for (const table of [
+        "billed_tool_evidence_receipts",
+        "billed_tool_evidence_links",
+      ]) {
+        await expect(
+          sql.unsafe(`DELETE FROM ${table} WHERE application_id = $1`, [
+            applicationId,
+          ]),
+        ).rejects.toMatchObject({ code: "23514" });
+        await expect(
+          sql.unsafe(
+            `UPDATE ${table} SET billed_tool_call_id = billed_tool_call_id WHERE application_id = $1`,
+            [applicationId],
+          ),
+        ).rejects.toMatchObject({ code: "23514" });
+      }
+      const [counts] = await sql<
+        { receipts: number; links: number; cost: string }[]
+      >`
+        SELECT (SELECT count(*)::int FROM billed_tool_evidence_receipts WHERE application_id = ${applicationId}) AS receipts,
+          (SELECT count(*)::int FROM billed_tool_evidence_links WHERE application_id = ${applicationId}) AS links,
+          (SELECT actual_cost_micros::text FROM budget_reservations WHERE application_id = ${applicationId} AND id = ${receipt.reservationId}) AS cost`;
+      expect(counts).toEqual({ receipts: 1, links: 1, cost: "450" });
+      await expect(
+        sql`DELETE FROM evidence_records WHERE application_id = ${applicationId} AND id = ${first.evidenceIds[0]}`,
+      ).rejects.toMatchObject({ code: "23503" });
+      await expect(
+        sql`DELETE FROM observations WHERE application_id = ${applicationId} AND id = ${first.observationIds[0]}`,
+      ).rejects.toMatchObject({ code: "23514" });
+      const [event] = await sql<
+        { run_id: string | null; payload: { causationId: string } }[]
+      >`
+        SELECT run_id::text, payload FROM company_events
+        WHERE application_id = ${applicationId} AND aggregate_id = ${first.evidenceIds[0]} AND event_type = 'evidence.recorded'`;
+      expect(event).toMatchObject({
+        run_id: null,
+        payload: { causationId: settled.id },
+      });
+    });
+
+    it("refuses nonexistent projection links and unsettled calls, while retaining zero-output settled cost", async () => {
+      const authorized = await service.authorize(
+        session,
+        request("empty-evidence-receipt"),
+      );
+      const receipts = new PostgresBilledToolEvidenceStore(sql);
+      const input = {
+        applicationId,
+        billedToolCallId: authorized.call.id,
+        links: [],
+        skippedResultCount: 0,
+      };
+      await expect(receipts.record(input)).rejects.toThrow(
+        "canonical successful settled call",
+      );
+      await service.dispatch(session, "empty-evidence-receipt");
+      await service.complete(session, "empty-evidence-receipt", {
+        kind: "success",
+        actualCostMicros: "300",
+        providerRequestId: "empty-provider",
+        result: {
+          provider: "unifapi",
+          operation: "seo.serp",
+          providerRequestId: "empty-provider",
+          query: "mushrooms",
+          location: "US",
+          language: "en",
+          device: "mobile",
+          observedAt: new Date().toISOString(),
+          totalResults: 0,
+          serpFeatures: [],
+          questions: [],
+          results: [],
+          creditsCharged: 1,
+          recordsCharged: 0,
+          truncatedDueToBalance: false,
+        },
+      });
+      await expect(
+        receipts.record({
+          ...input,
+          links: [
+            {
+              evidenceId: randomUUID(),
+              observationId: randomUUID(),
+              evidenceSha256: "a".repeat(64),
+              observationSha256: "b".repeat(64),
+            },
+          ],
+        }),
+      ).rejects.toThrow("result count mismatch");
+      const projector = new UnifapiSerpEvidenceProjector(
+        service,
+        new PostgresRunStore(sql),
+        new PostgresEvidenceStore(sql),
+        new PostgresLifecycleStore(sql),
+        createLogger({ service: "empty-receipt-test", level: "silent" }),
+        receipts,
+      );
+      await expect(
+        projector.project(session, "empty-evidence-receipt"),
+      ).resolves.toEqual({
+        evidenceIds: [],
+        observationIds: [],
+        skippedResultCount: 0,
+      });
+      const receipt = await receipts.record(input);
+      expect(receipt.actualCostMicros).toBe("300");
+      expect(receipt.links).toEqual([]);
+      expect(
+        (
+          await new PostgresBilledToolDiagnosticStore(sql).get(
+            applicationId,
+            authorized.call.id,
+          )
+        ).evidenceReceipt,
+      ).toEqual(receipt);
+    });
+    it("rejects missing or wrong-cause evidence and tampered canonical outcome digests before writing a receipt", async () => {
+      const authorized = await service.authorize(
+        session,
+        request("invalid-evidence-receipt"),
+      );
+      await service.dispatch(session, "invalid-evidence-receipt");
+      await service.complete(session, "invalid-evidence-receipt", {
+        kind: "success",
+        actualCostMicros: "100",
+        providerRequestId: "invalid-fixture",
+        result: { results: [{}] },
+      });
+      const receipts = new PostgresBilledToolEvidenceStore(sql);
+      const input = {
+        applicationId,
+        billedToolCallId: authorized.call.id,
+        links: [
+          {
+            evidenceId: randomUUID(),
+            observationId: randomUUID(),
+            evidenceSha256: "a".repeat(64),
+            observationSha256: "b".repeat(64),
+          },
+        ],
+        skippedResultCount: 0,
+      };
+      await expect(receipts.record(input)).rejects.toThrow(
+        "canonical evidence link mismatch",
+      );
+      const [existing] = await sql<
+        { receipt: { links: typeof input.links } }[]
+      >`SELECT receipt FROM billed_tool_evidence_receipts WHERE application_id = ${applicationId} AND jsonb_array_length(receipt->'links') > 0 LIMIT 1`;
+      if (!existing) throw new Error("Expected canonical receipt fixture");
+      await expect(
+        receipts.record({ ...input, links: existing.receipt.links }),
+      ).rejects.toThrow("canonical evidence link mismatch");
+      await sql`UPDATE billed_tool_calls SET outcome_sha256 = ${"f".repeat(64)} WHERE application_id = ${applicationId} AND id = ${authorized.call.id}`;
+      await expect(receipts.record(input)).rejects.toThrow(
+        "outcome or settlement mismatch",
+      );
+      expect(
+        await sql`SELECT count(*)::int AS count FROM billed_tool_evidence_receipts WHERE application_id = ${applicationId} AND billed_tool_call_id = ${authorized.call.id}`,
+      ).toEqual([{ count: 0 }]);
+    });
+
     it("consumes authoritative rolling accounting in previews and draft simulations without dispatch", async () => {
       const rollingApplicationId = randomUUID();
       const rollingRunId = randomUUID();
@@ -1011,6 +1277,12 @@ if (!databaseUrl) {
         WHERE application_id = ${applicationId}`,
       ).not.toEqual([{ count: 0 }]);
       await sql`DELETE FROM applications WHERE id = ${applicationId}`;
+      expect(
+        await sql`SELECT count(*)::int AS count FROM billed_tool_evidence_receipts WHERE application_id = ${applicationId}`,
+      ).toEqual([{ count: 0 }]);
+      expect(
+        await sql`SELECT count(*)::int AS count FROM billed_tool_evidence_links WHERE application_id = ${applicationId}`,
+      ).toEqual([{ count: 0 }]);
       expect(
         await sql`SELECT count(*)::int AS count FROM budget_call_attributions
         WHERE application_id = ${applicationId}`,

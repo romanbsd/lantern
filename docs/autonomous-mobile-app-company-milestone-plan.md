@@ -1881,6 +1881,13 @@ Automatic Eve/model and billed-tool writers already classify new costs; manual
 and historical exposure remains unknown without guessed backfill. Diagnostic
 completeness cannot replace a spend snapshot or authorize execution. See
 [ledger blockers](slice-m13-s01q-rolling-spend-completeness-diagnostics.md).
+M13-S01r adds immutable cost-to-evidence receipts for the existing UnifAPI
+public-read producer: one settled cost per complete projected batch, canonical
+paired evidence/observation links and digests, strict replay/scope checks, and
+shared API/Payload diagnostic consumption. Zero usable results retain cost;
+absence is unknown, not permission to replay. Real-path testing also corrects
+non-run evidence causation and concurrent projection writes. See
+[research receipts](slice-m13-s01r-billed-research-evidence-receipts.md).
 Remaining ledger-producer classifications, action-kind links, dispatch profiles
 and external-mutation policy/evidence hydration remain open. See
 [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).

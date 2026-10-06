@@ -1,7 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { BilledToolDiagnosticNotFoundError } from "@lantern/db";
-import { MoneyMicrosSchema } from "@lantern/contracts";
+import {
+  MoneyMicrosSchema,
+  BilledToolEvidenceReceiptSchema,
+} from "@lantern/contracts";
 import { billedToolDiagnosticFixture } from "../../../test-support/billed-tool-diagnostic-fixture.js";
 import { billedToolRecoveryHistoryFixture } from "../../../test-support/billed-tool-recovery-history-fixture.js";
 import { OperatorBilledToolDiagnostic } from "../src/components/OperatorBilledToolDiagnostic.js";
@@ -30,6 +33,45 @@ function page(
   });
 }
 describe("billed-call checkpoint dashboard", () => {
+  it("shows one batch cost and paired evidence identities without claiming usefulness or replay authority", () => {
+    const d = billedToolDiagnosticFixture();
+    d.evidenceReceipt = BilledToolEvidenceReceiptSchema.parse({
+      applicationId: d.applicationId,
+      billedToolCallId: d.call.id,
+      schemaVersion: "1.0.0",
+      runId: d.call.runId,
+      reservationId: d.call.budgetReservationId,
+      toolId: d.call.toolId,
+      capability: d.attribution?.capability,
+      actualCostMicros: "10000",
+      settledAt: d.readCompletedAt,
+      projectedAt: d.readCompletedAt,
+      outcomeSha256: "a".repeat(64),
+      skippedResultCount: 1,
+      links: [
+        {
+          evidenceId: d.applicationId,
+          observationId: d.call.runId,
+          evidenceSha256: "b".repeat(64),
+          observationSha256: "c".repeat(64),
+        },
+      ],
+      dispatchPermissionGranted: false,
+    });
+    const html = renderToStaticMarkup(
+      <OperatorBilledToolDiagnostic diagnostic={d} />,
+    ).replaceAll("<!-- -->", "");
+    expect(html).toContain("Single batch cost: $0.01");
+    expect(html).toContain("whole call, not each link");
+    expect(html).toContain(`Evidence ${d.applicationId}`);
+    expect(html).toContain(`Observation ${d.call.runId}`);
+    expect(html).toContain("not proof of usefulness or provider truth");
+    expect(html).not.toContain("<button");
+    d.evidenceReceipt = null;
+    expect(
+      renderToStaticMarkup(<OperatorBilledToolDiagnostic diagnostic={d} />),
+    ).toContain("Projection is unverified or incomplete");
+  });
   it("authenticates first and rejects invalid scope/call/filters before reading", async () => {
     get.mockClear();
     auth.mockRejectedValueOnce(new Error("login_required"));

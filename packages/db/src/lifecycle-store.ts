@@ -15,6 +15,7 @@ import {
 } from "@lantern/contracts";
 import { assertExperimentTransition } from "@lantern/core";
 import { insertCompanyEvent } from "./company-event-store.js";
+import { canonicalSha256 } from "./canonical-json.js";
 
 export type LifecycleSnapshot = {
   observations: readonly Observation[];
@@ -159,10 +160,28 @@ export class PostgresLifecycleStore implements LifecycleStore {
     };
   }
 
-  async createObservation(raw: Observation): Promise<Observation> {
+  async createObservation(
+    raw: Observation,
+    options: { idempotent?: boolean } = {},
+  ): Promise<Observation> {
     const value = ObservationSchema.parse(raw);
     return this.sql.begin(async (rawTransaction) => {
       const tx = rawTransaction as unknown as Sql;
+      if (options.idempotent) {
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${value.applicationId}:observation:${value.id}`}, 0))`;
+        const [existing] = await tx<
+          { specification: unknown }[]
+        >`SELECT specification FROM observations
+          WHERE application_id = ${value.applicationId} AND id = ${value.id}`;
+        if (existing) {
+          const stored = ObservationSchema.parse(existing.specification);
+          if (canonicalSha256(stored) !== canonicalSha256(value))
+            throw new LifecycleConflictError(
+              "Observation replay has conflicting content",
+            );
+          return stored;
+        }
+      }
       await requireIds(
         tx,
         "evidence_records",

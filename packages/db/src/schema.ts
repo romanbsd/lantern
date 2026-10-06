@@ -499,7 +499,7 @@ export const observationEvidence = pgTable(
       name: "observation_evidence_evidence_fk",
       columns: [table.applicationId, table.evidenceId],
       foreignColumns: [evidenceRecords.applicationId, evidenceRecords.id],
-    }).onDelete("restrict"),
+    }).onDelete("no action"),
   ],
 );
 
@@ -1542,6 +1542,73 @@ export const budgetCallAttributions = pgTable(
       "budget_call_attributions_capability_check",
       sql`length(${table.capability}) BETWEEN 1 AND 200 AND ${table.capability} ~ '^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$'`,
     ),
+  ],
+);
+
+export const billedToolEvidenceReceipts = pgTable(
+  "billed_tool_evidence_receipts",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    billedToolCallId: uuid("billed_tool_call_id").notNull(),
+    reservationId: uuid("reservation_id").notNull(),
+    inputSha256: text("input_sha256").notNull(),
+    receiptSha256: text("receipt_sha256").notNull(),
+    receipt: jsonb("receipt").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.billedToolCallId] }),
+    foreignKey({
+      columns: [table.applicationId, table.billedToolCallId],
+      foreignColumns: [billedToolCalls.applicationId, billedToolCalls.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.applicationId, table.reservationId],
+      foreignColumns: [budgetReservations.applicationId, budgetReservations.id],
+    }).onDelete("cascade"),
+    check(
+      "billed_tool_evidence_receipts_input_sha256_check",
+      sql`${table.inputSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "billed_tool_evidence_receipts_receipt_sha256_check",
+      sql`${table.receiptSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+  ],
+);
+export const billedToolEvidenceLinks = pgTable(
+  "billed_tool_evidence_links",
+  {
+    applicationId: uuid("application_id").notNull(),
+    billedToolCallId: uuid("billed_tool_call_id").notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+    observationId: uuid("observation_id").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.applicationId, table.billedToolCallId, table.evidenceId],
+    }),
+    unique().on(
+      table.applicationId,
+      table.billedToolCallId,
+      table.observationId,
+    ),
+    foreignKey({
+      columns: [table.applicationId, table.billedToolCallId],
+      foreignColumns: [
+        billedToolEvidenceReceipts.applicationId,
+        billedToolEvidenceReceipts.billedToolCallId,
+      ],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.applicationId, table.observationId, table.evidenceId],
+      foreignColumns: [
+        observationEvidence.applicationId,
+        observationEvidence.observationId,
+        observationEvidence.evidenceId,
+      ],
+    }).onDelete("cascade"),
   ],
 );
 

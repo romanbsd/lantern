@@ -325,6 +325,9 @@ export async function recordEvidenceInTransaction(
       );
     }
   }
+  // The table has both scoped and global ID uniqueness. Serialize identical
+  // scoped writes so concurrent replay cannot race the secondary unique index.
+  await transaction`SELECT pg_advisory_xact_lock(hashtextextended(${`${evidence.applicationId}:evidence:${evidence.id}`}, 0))`;
   const rows = await transaction<EvidenceRow[]>`
     INSERT INTO evidence_records (
       application_id, id, company_id, source, observed_at, content, content_sha256,
@@ -353,10 +356,16 @@ export async function recordEvidenceInTransaction(
       `Evidence ${evidence.id} already exists with different content`,
     );
   }
+  // Causation may identify a tool call/action, not a run. Never put an
+  // unresolved or foreign cause into the event's run foreign key.
+  const [causingRun] = evidence.causationId
+    ? await transaction<{ id: string }[]>`SELECT id::text FROM agent_runs
+        WHERE application_id = ${evidence.applicationId} AND id = ${evidence.causationId}`
+    : [];
   await insertCompanyEvent(transaction, {
     companyId: evidence.companyId,
     applicationId: evidence.applicationId,
-    runId: evidence.causationId,
+    runId: causingRun?.id ?? null,
     eventType: "evidence.recorded",
     aggregateType: "evidence",
     aggregateId: evidence.id,
@@ -364,6 +373,7 @@ export async function recordEvidenceInTransaction(
     payload: {
       contentSha256: evidence.contentSha256,
       source: evidence.source,
+      causationId: evidence.causationId,
     },
     occurredAt: evidence.createdAt,
   });
