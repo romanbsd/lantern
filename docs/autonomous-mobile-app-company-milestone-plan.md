@@ -1834,9 +1834,17 @@ remain in monthly budgets but no longer poison billed-tool snapshots; historical
 manual and otherwise unknown exposure remains a refusal. Immutable scoped links,
 cross-kind fund exclusion and mismatched/retroactive-label guards are PostgreSQL-tested.
 See [model-cost classification](slice-m13-s01j-model-cost-classification.md).
-Remaining ledger-producer classifications, action-kind links and atomic admission
-remain open. See [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).
-Full per-action policy dispatch remains open. See [autonomy operations](capability-autonomy-operations.md) and
+M13-S01k adds atomic admission for the existing UnifAPI billed public-read tool:
+current policy, controls, canonical run/connection and verified held reservation
+are checked with rolling accounting; the call's own reservation is counted once.
+Immutable allow/refuse decisions persist with the executing transition, and SQL
+requires a fresh same-transaction proof. Refusals keep the call unexecuted and
+funds held; unknown tool profiles refuse. See
+[billed-tool dispatch admission](slice-m13-s01k-billed-tool-dispatch-admission.md).
+Remaining ledger-producer classifications, action-kind links, dispatch profiles
+and external-mutation policy/evidence hydration remain open. See
+[rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).
+Full per-action policy dispatch remains open outside this billed public-read profile. See [autonomy operations](capability-autonomy-operations.md) and
 [operator guidance](capability-reliability-operations.md).
 
 Build: score schema/evidence/reviewer edits/action success/reconciliation/

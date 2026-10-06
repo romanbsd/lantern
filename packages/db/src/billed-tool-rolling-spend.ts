@@ -11,6 +11,7 @@ export async function readBilledToolRollingSpend(
   sql: TransactionSql,
   revision: CapabilityAutonomyPolicyRevision,
   asOf: string,
+  excludeReservationId?: string,
 ): Promise<AutonomyRollingSpendSnapshot | null> {
   const ceiling = revision.policy.rollingSpendCeiling;
   if (!ceiling || revision.policy.actionType !== "billed_tool_call")
@@ -36,6 +37,7 @@ export async function readBilledToolRollingSpend(
       LEFT JOIN budget_model_attributions m
         ON m.application_id = r.application_id AND m.reservation_id = r.id
       WHERE r.application_id = ${revision.applicationId}
+        AND (${excludeReservationId ?? null}::uuid IS NULL OR r.id <> ${excludeReservationId ?? null}::uuid)
     )
     SELECT
       coalesce(sum(actual_cost_micros) FILTER (WHERE in_window
@@ -65,6 +67,9 @@ export async function readBilledToolRollingSpend(
     asOf,
     settledSpendMicros: totals.settled,
     outstandingReservedMicros: totals.outstanding,
+    ...(excludeReservationId
+      ? { excludedReservationId: excludeReservationId }
+      : {}),
   });
   // Aggregate numeric values may exceed the canonical int64 money contract.
   return snapshot.success ? snapshot.data : null;

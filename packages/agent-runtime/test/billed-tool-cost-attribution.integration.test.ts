@@ -19,6 +19,7 @@ import {
 } from "@lantern/db";
 import { createLogger } from "@lantern/observability";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
+import { enableBilledToolPolicy } from "../../../test-support/billed-tool-policy.js";
 import {
   BilledToolCallService,
   BilledToolPolicyError,
@@ -104,6 +105,8 @@ if (!databaseUrl) {
       VALUES (${connectionId}, ${companyId}, ${applicationId}, 'application', 'unifapi',
               'Fixture', ${setup.json([capability])}, 'UNIFAPI_API_KEY',
               '["unifapi.public_data.read"]', 'fixture', 'v1', 'test')`;
+    await setup`UPDATE agent_runs SET status = 'running' WHERE id = ${runId}`;
+    await enableBilledToolPolicy(sql, applicationId);
     budgets = new PostgresBudgetStore(sql);
     calls = new PostgresBilledToolCallStore(sql);
     service = new BilledToolCallService(
@@ -143,6 +146,7 @@ if (!databaseUrl) {
         display_name, capabilities, secret_ref, granted_scopes, account_identity, manifest_revision, created_by)
         VALUES (${rollingConnectionId}, ${companyId}, ${rollingApplicationId}, 'application', 'unifapi',
         'Rolling', ${sql.json([capability])}, 'UNIFAPI_API_KEY', '["unifapi.public_data.read"]', 'fixture', 'v1', 'test')`;
+      await sql`UPDATE agent_runs SET status = 'running' WHERE id = ${rollingRunId}`;
       const rollingSession = {
         ...session,
         binding: {
@@ -176,12 +180,12 @@ if (!databaseUrl) {
         autonomyLevel: "bounded_spend",
         maxRiskClass: 1,
         reversibleOnly: true,
-        permittedAudienceClasses: ["existing_users"],
+        permittedAudienceClasses: ["internal", "existing_users"],
         maxAudienceSize: null,
         timeWindows: null,
-        maxSpendPerActionMicros: "100",
+        maxSpendPerActionMicros: "600",
         rollingSpendCeiling: { periodDays: 7, ceilingMicros: "650" },
-        evidence: { minimumCount: 1, maxAgeSeconds: 3600 },
+        evidence: { minimumCount: 0, maxAgeSeconds: 3600 },
         effectiveFrom: "2026-01-01T00:00:00.000Z",
         expiresAt: "2100-01-01T00:00:00.000Z",
       });
@@ -290,7 +294,56 @@ if (!databaseUrl) {
         settledSpendMicros: "0",
         outstandingReservedMicros: "600",
       });
-      await service.dispatch(rollingSession, rollingRequest.callId);
+      const competing = {
+        ...rollingRequest,
+        callId: "rolling-competing",
+        estimatedCostMicros: "51",
+      };
+      await service.authorize(rollingSession, competing);
+      await expect(
+        service.dispatch(rollingSession, rollingRequest.callId),
+      ).rejects.toThrow(/rolling_spend_ceiling_exceeded/);
+      await service.complete(rollingSession, competing.callId, {
+        kind: "release",
+        reasonCode: "fixture_cancelled",
+      });
+      await sql`UPDATE integration_connections SET enabled = false WHERE id = ${rollingConnectionId}`;
+      await expect(
+        service.dispatch(rollingSession, rollingRequest.callId),
+      ).rejects.toBeInstanceOf(BilledToolPolicyError);
+      await sql`UPDATE integration_connections SET enabled = true WHERE id = ${rollingConnectionId}`;
+      const dispatched = await service.dispatch(
+        rollingSession,
+        rollingRequest.callId,
+      );
+      const [proof] = await sql<
+        {
+          evaluation: {
+            constraints: {
+              spendMicros: {
+                rollingSpend: {
+                  projectedMicros: string;
+                  snapshot: {
+                    outstandingReservedMicros: string;
+                    excludedReservationId: string;
+                  };
+                };
+              };
+            };
+          };
+        }[]
+      >`
+        SELECT evaluation FROM billed_tool_admissions WHERE application_id = ${rollingApplicationId}
+          AND billed_tool_call_id = ${dispatched.id} AND admitted`;
+      expect(
+        proof.evaluation.constraints.spendMicros.rollingSpend,
+      ).toMatchObject({
+        projectedMicros: "600",
+        snapshot: {
+          outstandingReservedMicros: "0",
+          excludedReservationId: dispatched.budgetReservationId,
+        },
+      });
       await service.complete(rollingSession, rollingRequest.callId, {
         kind: "success",
         actualCostMicros: "400",
@@ -314,7 +367,7 @@ if (!databaseUrl) {
       });
       const [ledger] = await sql<
         { settled_at: Date }[]
-      >`SELECT settled_at FROM budget_reservations WHERE application_id = ${rollingApplicationId}`;
+      >`SELECT settled_at FROM budget_reservations WHERE application_id = ${rollingApplicationId} AND id = ${dispatched.budgetReservationId}`;
       const otherCapability = "market.other";
       const otherDraft = await autonomy.createDraft(
         rollingApplicationId,
@@ -441,7 +494,7 @@ if (!databaseUrl) {
       ).toEqual([{ count: 0 }]);
       expect(
         await sql`SELECT count(*)::int AS count FROM budget_reservations WHERE application_id = ${rollingApplicationId}`,
-      ).toEqual([{ count: 2 }]);
+      ).toEqual([{ count: 3 }]);
       for (const mutation of [
         sql`UPDATE budget_model_attributions SET model = 'gpt-5.5' WHERE application_id = ${rollingApplicationId}`,
         sql`DELETE FROM budget_model_attributions WHERE application_id = ${rollingApplicationId}`,

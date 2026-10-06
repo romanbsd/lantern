@@ -69,10 +69,11 @@ Local validation: 40 focused contract/Eve/reader tests, 14 HTTP route tests,
 (3,445 tests plus 23 recorded-session tests) passed. Coverage remained above
 all thresholds. The production build and final runtime rebuild passed.
 
-## Next slice
+## Follow-on status
 
-Persist policy evaluations against canonical action/request digests and recheck
-policy, controls and accounting atomically at dispatch. Explicitly distinguish a
-new proposed cost from an existing reservation before excluding current-call
-exposure. Separately add canonical links for remaining ledger producers and
+M13-S01k now persists policy evaluations against canonical call/request digests
+and rechecks policy, controls and accounting atomically at billed public-read
+dispatch. It binds exclusion of current-call exposure to the verified existing
+reservation. See [dispatch admission](slice-m13-s01k-billed-tool-dispatch-admission.md).
+Separately add canonical links for remaining ledger producers and
 action kinds; never solve missing attribution with a name-based heuristic.

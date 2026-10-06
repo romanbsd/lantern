@@ -335,6 +335,32 @@ describe("evaluateCapabilityAutonomy", () => {
       expect(spend("0").disposition).toBe("authorize_without_approval");
     });
 
+    it("binds exclusion of already-held spend to the exact dispatch reservation", () => {
+      const id = "66666666-6666-4666-8666-666666666666";
+      const account = { ...snapshot(), excludedReservationId: id };
+      const input = {
+        activeRevisions: [spending],
+        proposal: proposal({ proposedSpendMicros: "600" }),
+        rollingSpendSnapshot: account,
+      };
+      expect(evaluate(input).reasons).toContain(
+        "rolling_spend_snapshot_invalid",
+      );
+      expect(
+        evaluate({ ...input, existingReservationId: revisionId }).reasons,
+      ).toContain("rolling_spend_snapshot_invalid");
+      expect(
+        evaluate({ ...input, existingReservationId: id }).disposition,
+      ).toBe("authorize_without_approval");
+      expect(
+        evaluate({
+          ...input,
+          rollingSpendSnapshot: snapshot(),
+          existingReservationId: id,
+        }).reasons,
+      ).toContain("rolling_spend_snapshot_invalid");
+    });
+
     it("requires approval above the limit or when spend is undeclared", () => {
       expect(spend("5000001").reasons).toEqual([
         "spend_exceeds_per_action_limit",

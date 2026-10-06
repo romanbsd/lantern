@@ -6,12 +6,54 @@ import {
   IntegrationConnectionIdSchema,
 } from "./identifiers.js";
 import { MoneyMicrosSchema } from "./budgets.js";
+import {
+  AutonomyEvaluationSchema,
+  CapabilityActionProposalSchema,
+} from "./capability-autonomy.js";
 import { IntegrationSecretRefSchema } from "./integrations.js";
 
 export const unifapiProvider = "unifapi";
 export const unifapiPublicDataCapability = "market.research.public_data";
 export const unifapiPublicDataScope = "unifapi.public_data.read";
 export const unifapiPublicDataTool = "unifapi.public_data";
+
+export const BilledToolAdmissionSchema = z
+  .object({
+    id: z.uuid(),
+    applicationId: ApplicationIdSchema,
+    billedToolCallId: z.uuid(),
+    reservationId: z.uuid().nullable(),
+    requestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    capability: z.literal(unifapiPublicDataCapability),
+    proposal: CapabilityActionProposalSchema,
+    evaluation: AutonomyEvaluationSchema,
+    guards: z
+      .object({
+        supportedTool: z.boolean(),
+        applicationActive: z.boolean(),
+        runActive: z.boolean(),
+        connectionAuthorized: z.boolean(),
+        reservationHeld: z.boolean(),
+      })
+      .strict(),
+    admitted: z.boolean(),
+    evaluatedAt: IsoDateTimeSchema,
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.proposal.capability === value.capability &&
+      value.proposal.actionType === "billed_tool_call" &&
+      value.proposal.requestedAt === value.evaluatedAt &&
+      value.admitted ===
+        (value.evaluation.disposition === "authorize_without_approval") &&
+      (!value.admitted ||
+        (value.reservationId !== null &&
+          value.evaluation.policyRevisionId !== null &&
+          Object.values(value.guards).every(Boolean))),
+    "Admission does not match its evaluation and guards",
+  );
+export type BilledToolAdmission = z.infer<typeof BilledToolAdmissionSchema>;
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
 const BoundedRequestSchema = z

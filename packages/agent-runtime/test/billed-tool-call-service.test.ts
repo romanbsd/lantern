@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { IntegrationConnection } from "@lantern/company-model";
 import {
   BilledToolCallSchema,
+  BilledToolAdmissionSchema,
   type BilledToolCall,
   type BilledToolOutcome,
   type EveRunBinding,
@@ -10,6 +11,7 @@ import {
 import {
   BilledToolCallConflictError,
   BilledToolCallStateError,
+  BilledToolAdmissionDeniedError,
   canonicalSha256,
   type BilledToolCallStore,
   type PrepareBilledToolCall,
@@ -230,6 +232,7 @@ function fixture(overrides: Partial<IntegrationConnection> = {}) {
     enabled: true,
     ...overrides,
   } as IntegrationConnection;
+  const logger = createLogger({ service: "billed-tool-test", level: "silent" });
   const service = new BilledToolCallService(
     calls,
     budget,
@@ -243,10 +246,10 @@ function fixture(overrides: Partial<IntegrationConnection> = {}) {
         maxEstimatedCostMicros: "1000",
       },
     ],
-    createLogger({ service: "billed-tool-test", level: "silent" }),
+    logger,
     () => new Date("2026-09-08T10:00:00.000Z"),
   );
-  return { calls, budget, service };
+  return { calls, budget, service, logger };
 }
 
 function session(binding: Partial<EveRunBinding> = {}): BilledToolSession {
@@ -295,6 +298,71 @@ function request(
 }
 
 describe("BilledToolCallService", () => {
+  it("logs a durable admission refusal without releasing funds or swallowing store failures", async () => {
+    const { service, calls, budget, logger } = fixture();
+    const authorization = await service.authorize(session(), request());
+    const time = new Date().toISOString();
+    const admission = BilledToolAdmissionSchema.parse({
+      id: randomUUID(),
+      applicationId,
+      billedToolCallId: authorization.call.id,
+      reservationId: authorization.call.budgetReservationId,
+      requestSha256: authorization.call.requestSha256,
+      capability: "market.research.public_data",
+      admitted: false,
+      evaluatedAt: time,
+      guards: {
+        supportedTool: true,
+        applicationActive: true,
+        runActive: true,
+        connectionAuthorized: true,
+        reservationHeld: true,
+      },
+      proposal: {
+        capability: "market.research.public_data",
+        actionType: "billed_tool_call",
+        impactClass: "read_only",
+        riskClass: 1,
+        reversible: true,
+        proposedSpendMicros: "600",
+        audienceClass: "internal",
+        audienceSize: 0,
+        evidence: [],
+        requestedAt: time,
+      },
+      evaluation: {
+        disposition: "deny",
+        reasons: ["policy_missing"],
+        policyRevisionId: null,
+        policySha256: null,
+        constraints: {},
+      },
+    });
+    const dispatch = vi
+      .spyOn(calls, "dispatch")
+      .mockRejectedValueOnce(new BilledToolAdmissionDeniedError(admission));
+    const warn = vi.spyOn(logger, "warn");
+    await expect(service.dispatch(session(), "call-1")).rejects.toBeInstanceOf(
+      BilledToolPolicyError,
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "billed_tool.admission_denied",
+        applicationId,
+        runId,
+        admissionId: admission.id,
+        reasons: ["policy_missing"],
+      }),
+      expect.any(String),
+    );
+    expect(calls.call?.state).toBe("authorized");
+    expect(budget.releases).toHaveLength(0);
+    expect(budget.settlements).toHaveLength(0);
+    dispatch.mockRejectedValueOnce(new Error("database unavailable"));
+    await expect(service.dispatch(session(), "call-1")).rejects.toThrow(
+      "database unavailable",
+    );
+  });
   it.each(["missing", "foreign_capability"])(
     "refuses %s accounting before returning provider authority or dispatching",
     async (kind) => {

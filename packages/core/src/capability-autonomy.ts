@@ -27,6 +27,7 @@ export type CapabilityAutonomyEvaluationInput = {
   platformEmergencyStop: boolean;
   /** Trusted accounting reader only; transport proposal schemas exclude this. */
   rollingSpendSnapshot?: AutonomyRollingSpendSnapshot | undefined;
+  existingReservationId?: string;
 };
 
 // Every catalog code must be classified here. Only within_policy on its own
@@ -55,6 +56,7 @@ const DISPOSITION_OF: Record<
   rolling_spend_unavailable: "deny",
   rolling_spend_snapshot_invalid: "deny",
   rolling_spend_ceiling_exceeded: "deny",
+  billed_tool_guard_failed: "deny",
   audience_class_not_permitted: "require_approval",
   audience_size_undeclared: "require_approval",
   audience_size_exceeds_limit: "require_approval",
@@ -204,7 +206,10 @@ export function evaluateCapabilityAutonomy(
       requested: proposal.proposedSpendMicros ?? null,
       maxPerAction: policy.maxSpendPerActionMicros,
       rollingCeiling: policy.rollingSpendCeiling,
-      rollingSpend,
+      // Strip optional undefined fields before embedding the typed snapshot in JSON.
+      rollingSpend: JSON.parse(
+        JSON.stringify(rollingSpend),
+      ) as AutonomyEvaluation["constraints"][string],
     },
     audience: {
       class: proposal.audienceClass,
@@ -254,6 +259,7 @@ function evaluateRollingSpend(
     parsed.data.policyRevisionId !== revision.id ||
     parsed.data.policySha256 !== revision.policySha256 ||
     parsed.data.periodDays !== ceiling.periodDays ||
+    parsed.data.excludedReservationId !== input.existingReservationId ||
     Date.parse(parsed.data.asOf) !== Date.parse(input.proposal.requestedAt)
   ) {
     reasons.add("rolling_spend_snapshot_invalid");

@@ -5,6 +5,7 @@ import {
   type BilledToolOutcome,
 } from "@lantern/contracts";
 import type { Sql } from "postgres";
+import { recordBilledToolAdmission } from "./billed-tool-admission.js";
 
 type BilledToolCallRow = {
   application_id: string;
@@ -45,7 +46,16 @@ export class BilledToolCallNotFoundError extends Error {
 }
 
 export class BilledToolCallStateError extends Error {
-  override readonly name = "BilledToolCallStateError";
+  override readonly name: string = "BilledToolCallStateError";
+}
+
+export class BilledToolAdmissionDeniedError extends BilledToolCallStateError {
+  override readonly name = "BilledToolAdmissionDeniedError";
+  constructor(
+    readonly admission: Awaited<ReturnType<typeof recordBilledToolAdmission>>,
+  ) {
+    super("Billed-tool dispatch admission refused");
+  }
 }
 
 const columns = `
@@ -162,21 +172,35 @@ export class PostgresBilledToolCallStore implements BilledToolCallStore {
   }
 
   async dispatch(applicationId: string, id: string): Promise<BilledToolCall> {
-    const rows = await this.sql<BilledToolCallRow[]>`
-      UPDATE billed_tool_calls
-         SET state = 'executing', updated_at = clock_timestamp()
-       WHERE application_id = ${applicationId}
-         AND id = ${id}
-         AND state = 'authorized'
-      RETURNING ${this.sql.unsafe(columns)}
-    `;
-    if (rows[0]) return mapCall(rows[0]);
-    const current = await this.require(applicationId, id);
-    if (["settling", "succeeded", "failed", "released"].includes(current.state))
-      return current;
-    throw new BilledToolCallStateError(
-      `Cannot dispatch billed tool call in ${current.state}`,
-    );
+    const result = await this.sql.begin(async (tx) => {
+      await tx`SELECT id FROM applications WHERE id = ${applicationId} FOR UPDATE`;
+      const [row] = await tx<
+        BilledToolCallRow[]
+      >`SELECT ${tx.unsafe(columns)} FROM billed_tool_calls
+        WHERE application_id = ${applicationId} AND id = ${id} FOR UPDATE`;
+      if (!row) throw notFound(applicationId, id);
+      const current = mapCall(row);
+      if (
+        ["settling", "succeeded", "failed", "released"].includes(current.state)
+      )
+        return { call: current };
+      if (current.state !== "authorized")
+        throw new BilledToolCallStateError(
+          `Cannot dispatch billed tool call in ${current.state}`,
+        );
+      const admission = await recordBilledToolAdmission(tx, current);
+      if (!admission.admitted) return { call: current, admission };
+      const [updated] = await tx<
+        BilledToolCallRow[]
+      >`UPDATE billed_tool_calls SET state = 'executing', updated_at = clock_timestamp()
+        WHERE application_id = ${applicationId} AND id = ${id} RETURNING ${tx.unsafe(columns)}`;
+      if (!updated) throw new Error("Billed-tool admission transition failed");
+      return { call: mapCall(updated), admission };
+    });
+    // Throw only after commit: a refusal is an immutable operational fact.
+    if (result.admission && !result.admission.admitted)
+      throw new BilledToolAdmissionDeniedError(result.admission);
+    return result.call;
   }
 
   async stageOutcome(

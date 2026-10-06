@@ -14,11 +14,12 @@ import {
 } from "@lantern/contracts";
 import {
   BilledToolCallConflictError,
+  BilledToolAdmissionDeniedError,
   type BilledToolCallStore,
   canonicalSha256,
   type StoredReservation,
 } from "@lantern/db";
-import type { LanternLogger } from "@lantern/observability";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
 
 export type BilledToolPolicy = {
   toolId: string;
@@ -192,11 +193,33 @@ export class BilledToolCallService {
       call,
       this.requirePolicy(session, call.toolId),
     );
-    const dispatched = await this.calls.dispatch(call.applicationId, call.id);
+    let dispatched: BilledToolCall;
+    try {
+      dispatched = await this.calls.dispatch(call.applicationId, call.id);
+    } catch (error) {
+      if (!(error instanceof BilledToolAdmissionDeniedError)) throw error;
+      this.logger.warn(
+        {
+          eventType: "billed_tool.admission_denied",
+          actor: { kind: "service", id: "billed-tool-service" },
+          applicationId: call.applicationId,
+          runId: call.runId,
+          billedToolCallId: call.id,
+          admissionId: error.admission.id,
+          reasons: error.admission.evaluation.reasons,
+          err: normalizeError(error),
+        },
+        "Billed-tool dispatch refused; provider was not invoked",
+      );
+      throw new BilledToolPolicyError(
+        `Dispatch admission refused: ${error.admission.evaluation.reasons.join(",")}`,
+      );
+    }
     if (dispatched.state === "executing") {
       this.logger.info(
         {
           eventType: "billed_tool.dispatched",
+          actor: { kind: "service", id: "billed-tool-service" },
           applicationId: dispatched.applicationId,
           runId: dispatched.runId,
           billedToolCallId: dispatched.id,

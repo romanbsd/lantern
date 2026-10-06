@@ -1,5 +1,10 @@
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
-import { randomBytes } from "node:crypto";
+import { enableBilledToolPolicy } from "../../../test-support/billed-tool-policy.js";
+import {
+  BudgetReservationRequestSchema,
+  IdempotencyKeySchema,
+} from "@lantern/contracts";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -7,6 +12,10 @@ import {
   BilledToolCallConflictError,
   BilledToolCallStateError,
   PostgresBilledToolCallStore,
+  PostgresBudgetStore,
+  BilledToolAdmissionDeniedError,
+  PostgresCapabilityAutonomyStore,
+  PostgresPlatformEmergencyStopStore,
 } from "../src/index.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -31,7 +40,11 @@ let sql: ReturnType<typeof postgres>;
 let store: PostgresBilledToolCallStore;
 
 beforeAll(async () => {
-  sql = postgres(databaseUrl!, { max: 1, prepare: false });
+  sql = postgres(databaseUrl!, {
+    max: 4,
+    prepare: false,
+    connection: { search_path: `${schema},public` },
+  });
   await sql.unsafe(`CREATE SCHEMA ${quote(schema)}`);
   await sql.unsafe(`SET search_path TO ${quote(schema)}, public`);
   await sql.unsafe("SELECT pg_advisory_lock(724651987)");
@@ -74,7 +87,38 @@ beforeAll(async () => {
      ${runId}, 'researcher', 'unifapi.public_data', '2026-09', 600,
      '2026-09-08T10:00:00.000Z')`;
   store = new PostgresBilledToolCallStore(sql);
+  await sql`UPDATE agent_runs SET status = 'running' WHERE id = ${runId}`;
+  await enableBilledToolPolicy(sql, applicationId);
 });
+
+async function reserve(call: {
+  id: string;
+  estimatedCostMicros: string;
+  toolId: string;
+}) {
+  const reservation = await new PostgresBudgetStore(sql).reserve(
+    BudgetReservationRequestSchema.parse({
+      applicationId,
+      agentRunId: runId,
+      agentId: "researcher",
+      toolId: call.toolId,
+      estimatedCostMicros: call.estimatedCostMicros,
+      occurredAt: new Date().toISOString(),
+      billedToolAttribution: {
+        billedToolCallId: call.id,
+        capability: "market.research.public_data",
+        actionType: "billed_tool_call",
+      },
+    }),
+    IdempotencyKeySchema.parse(`fixture:${call.id}`),
+  );
+  await store.attachReservation(
+    applicationId,
+    call.id,
+    reservation.reservationId,
+  );
+  return reservation.reservationId;
+}
 
 afterAll(async () => {
   await sql.unsafe(`DROP SCHEMA ${quote(schema)} CASCADE`);
@@ -105,14 +149,15 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
       store.prepare({ ...input, requestSha256: "c".repeat(64) }),
     ).rejects.toBeInstanceOf(BilledToolCallConflictError);
 
-    const authorized = await store.attachReservation(
+    const heldId = await reserve(first);
+    const authorized = await store.getByInvocation(
       applicationId,
-      first.id,
-      reservationId,
+      input.sessionId,
+      input.callId,
     );
     expect(authorized).toMatchObject({
       state: "authorized",
-      budgetReservationId: reservationId,
+      budgetReservationId: heldId,
     });
     const executing = await store.dispatch(applicationId, first.id);
     expect(executing.state).toBe("executing");
@@ -129,6 +174,7 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
       outcome,
     );
     expect(settling).toMatchObject({ state: "settling", outcome });
+    await new PostgresBudgetStore(sql).settle(applicationId, heldId, "450");
     expect(await store.finish(applicationId, first.id)).toMatchObject({
       state: "succeeded",
       outcome,
@@ -168,7 +214,7 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
       requestSha256: "f".repeat(64),
       estimatedCostMicros: "600",
     });
-    await store.attachReservation(applicationId, prepared.id, reservationId);
+    const heldId = await reserve(prepared);
     await store.dispatch(applicationId, prepared.id);
     const ambiguous = await store.markAmbiguous(
       applicationId,
@@ -177,9 +223,189 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
     );
     expect(ambiguous).toMatchObject({
       state: "ambiguous",
-      budgetReservationId: reservationId,
+      budgetReservationId: heldId,
       ambiguityReason: "transport_timeout",
       outcome: null,
     });
+  });
+
+  it("persists refusals, retries only after fresh checks, and forbids bypass or replay", async () => {
+    const call = await store.prepare({
+      applicationId,
+      runId,
+      sessionId: "admission",
+      callId: "refused",
+      toolId: "unifapi.public_data",
+      connectionId,
+      requestSha256: "a".repeat(64),
+      estimatedCostMicros: "600",
+    });
+    const heldId = await reserve(call);
+    await expect(
+      sql`UPDATE billed_tool_calls SET state = 'executing' WHERE id = ${call.id}`,
+    ).rejects.toMatchObject({ code: "23514" });
+    await sql`UPDATE integration_connections SET enabled = false WHERE id = ${connectionId}`;
+    await expect(store.dispatch(applicationId, call.id)).rejects.toBeInstanceOf(
+      BilledToolAdmissionDeniedError,
+    );
+    expect(
+      await store.getByInvocation(applicationId, "admission", "refused"),
+    ).toMatchObject({ state: "authorized" });
+    const [held] =
+      await sql`SELECT status FROM budget_reservations WHERE id = ${heldId}`;
+    expect(held.status).toBe("reserved");
+    const [denied] = await sql<
+      {
+        id: string;
+        admitted: boolean;
+        guards: { connectionAuthorized: boolean };
+      }[]
+    >`SELECT * FROM billed_tool_admissions WHERE billed_tool_call_id = ${call.id}`;
+    expect(denied.admitted).toBe(false);
+    expect(denied.guards.connectionAuthorized).toBe(false);
+    await expect(
+      sql`DELETE FROM billed_tool_admissions WHERE id = ${denied.id}`,
+    ).rejects.toMatchObject({ code: "23514" });
+    await sql`UPDATE integration_connections SET enabled = true WHERE id = ${connectionId}`;
+    await sql`UPDATE agent_runs SET status = 'cancelled', completed_at = now() WHERE id = ${runId}`;
+    await expect(store.dispatch(applicationId, call.id)).rejects.toBeInstanceOf(
+      BilledToolAdmissionDeniedError,
+    );
+    await sql`UPDATE agent_runs SET status = 'running', completed_at = null WHERE id = ${runId}`;
+    await sql`UPDATE application_controls SET external_actions_enabled = false WHERE application_id = ${applicationId}`;
+    await expect(store.dispatch(applicationId, call.id)).rejects.toBeInstanceOf(
+      BilledToolAdmissionDeniedError,
+    );
+    await sql`UPDATE application_controls SET external_actions_enabled = true WHERE application_id = ${applicationId}`;
+    const results = await Promise.allSettled([
+      store.dispatch(applicationId, call.id),
+      store.dispatch(applicationId, call.id),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+    const admissions =
+      await sql`SELECT admitted FROM billed_tool_admissions WHERE billed_tool_call_id = ${call.id}`;
+    expect(admissions.filter((a) => a.admitted)).toHaveLength(1);
+    expect(admissions.filter((a) => !a.admitted)).toHaveLength(3);
+    await expect(store.dispatch(applicationId, call.id)).rejects.toBeInstanceOf(
+      BilledToolCallStateError,
+    );
+    await store.markAmbiguous(applicationId, call.id, "fixture_timeout");
+    await expect(store.dispatch(applicationId, call.id)).rejects.toBeInstanceOf(
+      BilledToolCallStateError,
+    );
+    await expect(
+      sql`UPDATE billed_tool_calls SET state = 'executing' WHERE id = ${call.id}`,
+    ).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("refuses missing policy, capability pause and platform stop with durable reasons", async () => {
+    const call = await store.prepare({
+      applicationId,
+      runId,
+      sessionId: "admission",
+      callId: "stops",
+      toolId: "unifapi.public_data",
+      connectionId,
+      requestSha256: "b".repeat(64),
+      estimatedCostMicros: "600",
+    });
+    const heldId = await reserve(call);
+    const autonomy = new PostgresCapabilityAutonomyStore(sql);
+    const actor = { kind: "human" as const, id: "operator-test" };
+    const [policy] = await sql<
+      { id: string }[]
+    >`SELECT id FROM capability_autonomy_policy_revisions
+      WHERE application_id = ${applicationId} AND status = 'active'`;
+    await autonomy.retire({
+      applicationId,
+      revisionId: policy.id,
+      actor,
+      reason: "test retirement",
+      requestId: randomUUID(),
+      requestSha256: "a".repeat(64),
+      now: new Date().toISOString(),
+    });
+    await expect(store.dispatch(applicationId, call.id)).rejects.toMatchObject({
+      admission: { evaluation: { reasons: ["policy_missing"] } },
+    });
+    await enableBilledToolPolicy(sql, applicationId);
+    const paused = await autonomy.setKill({
+      applicationId,
+      capability: "market.research.public_data",
+      killed: true,
+      actor,
+      reason: "test pause",
+      requestId: randomUUID(),
+      requestSha256: "b".repeat(64),
+      now: new Date().toISOString(),
+    });
+    await expect(store.dispatch(applicationId, call.id)).rejects.toMatchObject({
+      admission: { evaluation: { reasons: ["capability_killed"] } },
+    });
+    await autonomy.setKill({
+      applicationId,
+      capability: "market.research.public_data",
+      killed: false,
+      expectedKillRequestId: paused.result.control.requestId,
+      actor,
+      reason: "test resume",
+      requestId: randomUUID(),
+      requestSha256: "c".repeat(64),
+      now: new Date().toISOString(),
+    });
+    const stop = new PostgresPlatformEmergencyStopStore(sql);
+    await stop.set(
+      { stopped: true, requestId: randomUUID(), reason: "test stop" },
+      actor,
+    );
+    await expect(store.dispatch(applicationId, call.id)).rejects.toMatchObject({
+      admission: { evaluation: { reasons: ["platform_emergency_stop"] } },
+    });
+    await stop.set(
+      { stopped: false, requestId: randomUUID(), reason: "test resume" },
+      actor,
+    );
+    expect(
+      await sql`SELECT id FROM billed_tool_admissions WHERE billed_tool_call_id = ${call.id} AND NOT admitted`,
+    ).toHaveLength(3);
+    await store.stageOutcome(applicationId, call.id, "c".repeat(64), {
+      kind: "release",
+      reasonCode: "operator_cancelled",
+    });
+    await new PostgresBudgetStore(sql).release(applicationId, heldId);
+    expect(await store.finish(applicationId, call.id)).toMatchObject({
+      state: "released",
+    });
+  });
+
+  it("does not grant an unknown tool the reviewed public-read profile", async () => {
+    const call = await store.prepare({
+      applicationId,
+      runId,
+      sessionId: "admission",
+      callId: "unknown",
+      toolId: "unreviewed.tool",
+      connectionId,
+      requestSha256: "c".repeat(64),
+      estimatedCostMicros: "600",
+    });
+    const heldId = await reserve(call);
+    await expect(store.dispatch(applicationId, call.id)).rejects.toMatchObject({
+      admission: {
+        admitted: false,
+        guards: { supportedTool: false },
+        evaluation: {
+          disposition: "deny",
+          reasons: ["billed_tool_guard_failed"],
+        },
+      },
+    });
+    await store.stageOutcome(applicationId, call.id, "d".repeat(64), {
+      kind: "release",
+      reasonCode: "fixture_cancelled",
+    });
+    await new PostgresBudgetStore(sql).release(applicationId, heldId);
+    await store.finish(applicationId, call.id);
   });
 });
