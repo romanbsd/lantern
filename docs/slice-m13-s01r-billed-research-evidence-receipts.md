@@ -45,6 +45,11 @@ scoped foreign keys; TypeScript verifies the canonical observation JSON digest.
 PostgreSQL's JSON text serialization is not Lantern's canonical JSON, so the
 trigger deliberately does not pretend to recompute that hash. Run-causation
 resolution is embedded in the event insert, avoiding a query round-trip per item.
+Runtime producer/store source identifiers share a contract constant. The SQL
+migration deliberately pins that identifier for this schema version; changing
+it requires a reviewed migration, not only a runtime constant edit. Foreign-key
+reference columns have supporting indexes. Parent cascades exist for owning
+application deletion; immutable guards reject independent parent cleanup.
 
 ## Acceptance
 

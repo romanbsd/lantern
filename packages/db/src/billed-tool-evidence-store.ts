@@ -5,6 +5,7 @@ import {
   ObservationSchema,
   unifapiPublicDataCapability,
   unifapiPublicDataTool,
+  unifapiSerpEvidenceSource,
   type BilledToolEvidenceProjectionInput,
 } from "@lantern/contracts";
 import type { Sql, TransactionSql } from "postgres";
@@ -15,6 +16,9 @@ export class BilledToolEvidenceConflictError extends Error {
 }
 export class BilledToolEvidenceInvariantError extends Error {
   override readonly name = "BilledToolEvidenceInvariantError";
+}
+function projectionLinkKey(evidenceId: string, observationId: string) {
+  return `${evidenceId}:${observationId}`;
 }
 
 /** Called inside diagnostic's existing read transaction; no second pool. */
@@ -39,14 +43,17 @@ export async function readBilledToolEvidenceReceipt(
   const links = await tx<{ evidence_id: string; observation_id: string }[]>`
     SELECT evidence_id::text, observation_id::text FROM billed_tool_evidence_links
     WHERE application_id = ${applicationId} AND billed_tool_call_id = ${billedToolCallId}`;
+  const storedLinks = new Set(
+    links.map((link) =>
+      projectionLinkKey(link.evidence_id, link.observation_id),
+    ),
+  );
   if (
     links.length !== receipt.links.length ||
     receipt.links.some(
       (link) =>
-        !links.some(
-          (item) =>
-            item.evidence_id === link.evidenceId &&
-            item.observation_id === link.observationId,
+        !storedLinks.has(
+          projectionLinkKey(link.evidenceId, link.observationId),
         ),
     )
   )
@@ -151,18 +158,18 @@ export class PostgresBilledToolEvidenceStore {
         JOIN observations o ON o.application_id = oe.application_id AND o.id = oe.observation_id
         WHERE e.application_id = ${applicationId} AND e.id = ANY(${tx.array(input.links.map((link) => link.evidenceId))}::uuid[])
           AND o.id = ANY(${tx.array(input.links.map((link) => link.observationId))}::uuid[])
-          AND e.causation_id = ${billedToolCallId} AND e.source = 'market_claim:unifapi:seo_serp'
+          AND e.causation_id = ${billedToolCallId} AND e.source = ${unifapiSerpEvidenceSource}
         FOR SHARE OF e, oe, o`
         : [];
       const resolved = new Map(
         canonicalLinks.map((link) => [
-          `${link.evidence_id}:${link.observation_id}`,
+          projectionLinkKey(link.evidence_id, link.observation_id),
           link,
         ]),
       );
       for (const link of input.links) {
         const canonical = resolved.get(
-          `${link.evidenceId}:${link.observationId}`,
+          projectionLinkKey(link.evidenceId, link.observationId),
         );
         if (
           canonical?.content_sha256 !== link.evidenceSha256 ||
