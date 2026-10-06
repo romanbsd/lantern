@@ -81,6 +81,26 @@ describe("billed-call checkpoint dashboard", () => {
     expect(html).toContain(`requestId=${receipt.requestId}`);
     expect(html).toContain("not current provider state");
   });
+  it("distinguishes an attributed-but-unattached hold from missing attribution", () => {
+    const d = billedToolDiagnosticFixture();
+    d.call.budgetReservationId = null;
+    d.call.state = "preparing";
+    const html = renderToStaticMarkup(
+      <OperatorBilledToolDiagnostic diagnostic={d} />,
+    );
+    expect(html).toContain(
+      "canonically attributed reservation is not yet attached",
+    );
+    expect(html).not.toContain("No canonical cost attribution");
+    expect(html).not.toContain("references differ");
+    d.attribution = null;
+    d.reservations = [];
+    const missing = renderToStaticMarkup(
+      <OperatorBilledToolDiagnostic diagnostic={d} />,
+    );
+    expect(missing).toContain("No canonical cost attribution");
+    expect(missing).not.toContain("not yet attached");
+  });
   it("fails on missing, foreign or corrupt diagnostics instead of hiding errors as no activity", async () => {
     get.mockRejectedValueOnce(new Error("Database unavailable"));
     await expect(page()).rejects.toThrow("Database unavailable");
