@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type SyntheticEvent } from "react";
+import { useRef, useState, type SyntheticEvent, type ReactNode } from "react";
 import { z } from "zod";
 import {
   AudienceClassSchema,
@@ -97,6 +97,47 @@ export function OperatorAutonomySimulation({
       result.controls.capabilityKilled === (killControl?.killed ?? false) &&
       result.controls.capabilityKillRequestId ===
         (killControl?.requestId ?? null));
+
+  let ledgerDetails: ReactNode = null;
+  if (
+    result &&
+    resultScoped &&
+    (result.currentEvaluation.constraints.ledgerCompleteness !== undefined ||
+      result.draftEvaluation.constraints.ledgerCompleteness !== undefined)
+  ) {
+    if (!fresh)
+      ledgerDetails = (
+        <p>
+          Ledger diagnostic snapshot is stale relative to current workspace
+          policy or controls. Run simulation again before verifying its
+          period/window.
+        </p>
+      );
+    else
+      ledgerDetails = (
+        <>
+          <OperatorLedgerCompleteness
+            raw={result.currentEvaluation.constraints.ledgerCompleteness}
+            label="Current policy"
+            expected={ledgerExpectation(
+              result,
+              result.currentEvaluation,
+              activeRevision?.policy.rollingSpendCeiling?.periodDays ?? null,
+            )}
+          />
+          <OperatorLedgerCompleteness
+            raw={result.draftEvaluation.constraints.ledgerCompleteness}
+            label="Draft policy"
+            expected={ledgerExpectation(
+              result,
+              result.draftEvaluation,
+              result.draftRevision.policy.rollingSpendCeiling?.periodDays ??
+                null,
+            )}
+          />
+        </>
+      );
+  }
 
   async function simulate(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -318,25 +359,7 @@ export function OperatorAutonomySimulation({
               : "not checked or unavailable"}
             .
           </p>
-          <OperatorLedgerCompleteness
-            raw={result.currentEvaluation.constraints.ledgerCompleteness}
-            label="Current policy"
-            expected={ledgerExpectation(
-              result,
-              result.currentEvaluation,
-              activeRevision?.policy.rollingSpendCeiling?.periodDays ?? null,
-            )}
-          />
-          <OperatorLedgerCompleteness
-            raw={result.draftEvaluation.constraints.ledgerCompleteness}
-            label="Draft policy"
-            expected={ledgerExpectation(
-              result,
-              result.draftEvaluation,
-              result.draftRevision.policy.rollingSpendCeiling?.periodDays ??
-                null,
-            )}
-          />
+          {ledgerDetails}
           <details>
             <summary>Compared policy constraints and identities</summary>
             <pre>
