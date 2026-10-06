@@ -348,6 +348,31 @@ export type BilledToolRecoveryHistory = z.infer<
   typeof BilledToolRecoveryHistorySchema
 >;
 
+/** Read boundaries fail as internal errors on corrupt, foreign or overbroad output. */
+export function validateBilledToolRecoveryHistory(
+  raw: unknown,
+  applicationId: string,
+  query: BilledToolRecoveryHistoryQuery,
+): BilledToolRecoveryHistory {
+  const result = BilledToolRecoveryHistorySchema.safeParse(raw);
+  if (!result.success)
+    throw new Error("Invalid recovery history response", {
+      cause: result.error,
+    });
+  if (
+    result.data.applicationId !== applicationId ||
+    result.data.items.length > query.limit ||
+    result.data.items.some(
+      (item) =>
+        (query.requestId !== undefined && item.requestId !== query.requestId) ||
+        (query.billedToolCallId !== undefined &&
+          item.billedToolCallId !== query.billedToolCallId),
+    )
+  )
+    throw new Error("Recovery history scope or filter mismatch");
+  return result.data;
+}
+
 export const BilledToolRecoveryQueueStateSchema = z.enum([
   "preparing",
   "authorized",

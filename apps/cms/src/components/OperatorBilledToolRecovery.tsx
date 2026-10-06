@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useRef, useState, type SyntheticEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -192,12 +194,12 @@ export function OperatorBilledToolRecovery({
       <h3 className="font-semibold">
         Recover an unused billed-tool reservation
       </h3>
-      <a
+      <Link
         className="underline"
         href={`/applications/${applicationId}/autonomy/recovery/receipts`}
       >
         Look up a saved recovery request receipt
-      </a>
+      </Link>
       <p>
         Copy any saved recovery command before leaving this page; receipt
         history does not preserve or reconstruct the client request.
