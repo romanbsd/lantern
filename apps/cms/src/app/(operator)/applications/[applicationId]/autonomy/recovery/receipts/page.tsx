@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import {
   BilledToolRecoveryApplicationIdSchema,
   BilledToolRecoveryHistoryQuerySchema,
-  BilledToolRecoveryHistorySchema,
+  validateBilledToolRecoveryHistory,
 } from "@lantern/contracts";
 import { BilledToolRecoveryHistoryNotFoundError } from "@lantern/db";
 import { createLogger, normalizeError } from "@lantern/observability";
@@ -35,29 +35,14 @@ export default async function RecoveryHistoryPage({
   let history = null;
   if (parsed.success) {
     try {
-      const result = BilledToolRecoveryHistorySchema.safeParse(
+      history = validateBilledToolRecoveryHistory(
         await getLanternBilledToolRecoveryHistoryStore().list(
           applicationId,
           parsed.data,
         ),
+        applicationId,
+        parsed.data,
       );
-      if (!result.success)
-        throw new Error("Invalid recovery history response", {
-          cause: result.error,
-        });
-      if (
-        result.data.applicationId !== applicationId ||
-        result.data.items.length > parsed.data.limit ||
-        result.data.items.some(
-          (item) =>
-            (parsed.data.requestId !== undefined &&
-              item.requestId !== parsed.data.requestId) ||
-            (parsed.data.billedToolCallId !== undefined &&
-              item.billedToolCallId !== parsed.data.billedToolCallId),
-        )
-      )
-        throw new Error("Recovery history scope or filter mismatch");
-      history = result.data;
     } catch (error) {
       if (error instanceof BilledToolRecoveryHistoryNotFoundError) {
         logger.warn(
@@ -78,11 +63,15 @@ export default async function RecoveryHistoryPage({
     <OperatorBilledToolRecoveryHistory
       applicationId={applicationId}
       history={history}
-      query={parsed.success ? parsed.data : { limit: 25 }}
+      query={
+        parsed.success
+          ? parsed.data
+          : BilledToolRecoveryHistoryQuerySchema.parse({})
+      }
       queryError={
         parsed.success
           ? null
-          : "Use canonical request, call and cursor UUIDs and a limit of 1–100."
+          : "Use canonical request, call and cursor UUIDs and a limit within the supported bounds."
       }
     />
   );
