@@ -41,6 +41,17 @@ resume over a newer pause. The dashboard refreshes current state after a
 verified response. Do not interpret a replayed historical result as current
 state.
 
+## Interpret a research projection receipt
+
+Billed-call diagnostics now include an immutable UnifAPI cost-to-evidence
+receipt after successful projection. It preserves one settled batch cost,
+paired canonical evidence/observation IDs and digests, and skipped-result count.
+Do not sum the same call cost per link or treat source claims as verified facts.
+Zero usable results still cost money. A missing receipt means projection is
+unverified or incomplete, not provider inactivity or permission to replay.
+The receipt grants no dispatch, release or approval authority. See
+[cost-to-evidence receipts](slice-m13-s01r-billed-research-evidence-receipts.md).
+
 ## Record and review a policy draft
 
 In **Autonomy → Author a policy draft**, choose the level, risk, audiences,

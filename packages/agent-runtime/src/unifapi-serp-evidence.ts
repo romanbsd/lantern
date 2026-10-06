@@ -10,9 +10,11 @@ import {
   unifapiPublicDataTool,
   type BilledToolCall,
   type Observation,
+  type BilledToolEvidenceProjectionInput,
+  type BilledToolEvidenceReceipt,
 } from "@lantern/contracts";
 import { canonicalSha256, type LifecycleSnapshot } from "@lantern/db";
-import type { LanternLogger } from "@lantern/observability";
+import { normalizeError, type LanternLogger } from "@lantern/observability";
 import { deterministicUuid } from "./deterministic-id.js";
 import type { BilledToolSession } from "./billed-tool-call-service.js";
 
@@ -38,12 +40,41 @@ export class UnifapiSerpEvidenceProjector {
     },
     private readonly lifecycle: {
       snapshot(applicationId: string): Promise<LifecycleSnapshot>;
-      createObservation(value: Observation): Promise<Observation>;
+      createObservation(
+        value: Observation,
+        options: { idempotent: true },
+      ): Promise<Observation>;
     },
     private readonly logger: LanternLogger,
+    private readonly receipts: {
+      record(
+        input: BilledToolEvidenceProjectionInput,
+      ): Promise<BilledToolEvidenceReceipt>;
+    },
   ) {}
 
   async project(
+    session: BilledToolSession,
+    callId: string,
+  ): Promise<UnifapiSerpEvidenceProjection> {
+    try {
+      return await this.projectCanonical(session, callId);
+    } catch (error) {
+      this.logger.warn(
+        {
+          eventType: "unifapi.serp.evidence_projection_failed",
+          applicationId: session.binding.applicationId,
+          runId: session.binding.runId,
+          actor: { kind: "agent", id: session.binding.agentId },
+          err: normalizeError(error),
+        },
+        "UnifAPI evidence projection failed; provider output must not be replayed",
+      );
+      throw error;
+    }
+  }
+
+  private async projectCanonical(
     session: BilledToolSession,
     callId: string,
   ): Promise<UnifapiSerpEvidenceProjection> {
@@ -64,6 +95,7 @@ export class UnifapiSerpEvidenceProjector {
     );
     const evidenceIds: string[] = [];
     const observationIds: string[] = [];
+    const links: BilledToolEvidenceProjectionInput["links"] = [];
     let skippedResultCount = 0;
 
     for (const [index, item] of result.results.entries()) {
@@ -144,14 +176,31 @@ export class UnifapiSerpEvidenceProjector {
           `Observation ${observation.id} has conflicting content`,
         );
       }
-      if (!existing) await this.lifecycle.createObservation(observation);
+      if (!existing)
+        await this.lifecycle.createObservation(observation, {
+          idempotent: true,
+        });
       evidenceIds.push(evidenceId);
       observationIds.push(observationId);
+      links.push({
+        evidenceId,
+        observationId,
+        evidenceSha256: contentSha256,
+        observationSha256: canonicalSha256(observation),
+      });
     }
+
+    await this.receipts.record({
+      applicationId: call.applicationId,
+      billedToolCallId: call.id,
+      links,
+      skippedResultCount,
+    });
 
     this.logger.info(
       {
         eventType: "unifapi.serp.evidence_projected",
+        actor: { kind: "agent", id: session.binding.agentId },
         applicationId: call.applicationId,
         runId: call.runId,
         billedToolCallId: call.id,

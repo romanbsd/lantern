@@ -60,6 +60,7 @@ export * from "./support-product-signal-store.js";
 export * from "./schema.js";
 export * from "./paid-media-reconciliation-store.js";
 export * from "./capability-autonomy-store.js";
+export * from "./billed-tool-evidence-store.js";
 export * from "./capability-reliability-store.js";
 export * from "./paid-media-draft-store.js";
 export * from "./coding-sandbox-store.js";

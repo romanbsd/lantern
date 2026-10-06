@@ -4,6 +4,7 @@ import {
   validateBilledToolDiagnostic,
 } from "@lantern/contracts";
 import type { Sql } from "postgres";
+import { readBilledToolEvidenceReceipt } from "./billed-tool-evidence-store.js";
 
 export class BilledToolDiagnosticNotFoundError extends Error {
   override readonly name = "BilledToolDiagnosticNotFoundError";
@@ -142,6 +143,11 @@ export class PostgresBilledToolDiagnosticStore {
             })),
             hasOlderAdmissions: admissions.length > 25,
             recoveryReceipt: recovery?.receipt ?? null,
+            evidenceReceipt: await readBilledToolEvidenceReceipt(
+              tx,
+              applicationId,
+              billedToolCallId,
+            ),
             dispatchPermissionGranted: false,
           },
           applicationId,

@@ -107,6 +107,39 @@ export function OperatorBilledToolDiagnostic({
         Provider bodies, error text, requests and session transcripts are not
         exposed. Outcome kind/digest are not independent provider verification.
       </p>
+      <h3 className="font-semibold">
+        Immutable research cost-to-evidence receipt
+      </h3>
+      {d.evidenceReceipt ? (
+        <section>
+          <p>
+            Projected {d.evidenceReceipt.projectedAt}. Single batch cost:{" "}
+            {formatMicrosAsUsd(d.evidenceReceipt.actualCostMicros)}; settled{" "}
+            {d.evidenceReceipt.settledAt}. This amount belongs to the whole
+            call, not each link.
+          </p>
+          <p>
+            {String(d.evidenceReceipt.links.length)} projected results;{" "}
+            {String(d.evidenceReceipt.skippedResultCount)} skipped results. Zero
+            usable results still retain the call's cost. Projection is not proof
+            of usefulness or provider truth.
+          </p>
+          <ul>
+            {d.evidenceReceipt.links.map((link) => (
+              <li key={link.evidenceId}>
+                Evidence {link.evidenceId} · SHA-256 {link.evidenceSha256} ·
+                Observation {link.observationId} · SHA-256{" "}
+                {link.observationSha256}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : (
+        <p>
+          No cost-to-evidence receipt. Projection is unverified or incomplete;
+          this does not prove no provider spending and never authorizes replay.
+        </p>
+      )}
       <h3 className="font-semibold">Historical admission checkpoints</h3>
       <p>
         Newest 25 or fewer recorded evaluations, not proof of dispatch or
