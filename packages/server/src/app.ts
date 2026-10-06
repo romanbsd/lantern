@@ -3,6 +3,7 @@ import express, {
   type Express,
   type RequestHandler,
 } from "express";
+import { BilledToolRecoveryService } from "./billed-tool-recovery-service.js";
 import {
   BilledToolCallService,
   CapabilityAutonomyService,
@@ -27,6 +28,7 @@ import {
 } from "@lantern/observability";
 import {
   PostgresBilledToolCallStore,
+  PostgresBilledToolRecoveryStore,
   PostgresBilledToolAdmissionReadStore,
   PostgresBudgetStore,
   PostgresApplicationStore,
@@ -847,6 +849,10 @@ export function createApp(options: {
     logger: logger.child({ component: "paid-media-drafts" }),
   });
   const commands = new OperatorCommandService({
+    billedToolRecovery: new BilledToolRecoveryService(
+      new PostgresBilledToolRecoveryStore(options.database.sql),
+      recordAudit,
+    ),
     applications: applicationCommands,
     approvals: approvalCommands,
     campaigns: campaignCommands,

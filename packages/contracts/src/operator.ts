@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  BilledToolRecoveryPreviewInputSchema,
+  BilledToolRecoveryReleaseInputSchema,
+} from "./billed-tools.js";
+import {
   ActivatePolicyRevisionInputSchema,
   CreatePolicyDraftInputSchema,
   RetirePolicyRevisionInputSchema,
@@ -545,6 +549,20 @@ export const ApprovalResolutionSchema = z
   .strict();
 
 export const PayloadOperatorCommandSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("billed_tool.recovery.preview"),
+      applicationId: ApplicationIdSchema,
+      input: BilledToolRecoveryPreviewInputSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("billed_tool.recovery.release"),
+      applicationId: ApplicationIdSchema,
+      input: BilledToolRecoveryReleaseInputSchema,
+    })
+    .strict(),
   z
     .object({
       type: z.literal("paid_media.draft.preview"),

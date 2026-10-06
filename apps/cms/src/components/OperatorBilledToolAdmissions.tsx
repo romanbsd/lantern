@@ -6,6 +6,7 @@ import type {
 } from "@lantern/contracts";
 import { unifapiPublicDataCapability } from "@lantern/contracts";
 import { formatMicrosAsUsd } from "../operator-ui/money";
+import { OperatorBilledToolRecovery } from "./OperatorBilledToolRecovery";
 
 const guardLabels = {
   supportedTool: "Reviewed tool profile",
@@ -44,12 +45,17 @@ export function OperatorBilledToolAdmissions({
         <p className="text-sm">
           An allowed admission is not proof the provider ran. Current
           call/accounting state is a separate read snapshot, not a fresh policy
-          check. No execution, retry or cancellation is available here.
+          check. No provider execution or retry is available here. Unused funds
+          can be separately previewed for human recovery below.
         </p>
         <Link className="underline" href={policyPath}>
           Review current public-read policy and controls
         </Link>
       </div>
+      <OperatorBilledToolRecovery
+        key={applicationId}
+        applicationId={applicationId}
+      />
       <form
         method="get"
         action={path}

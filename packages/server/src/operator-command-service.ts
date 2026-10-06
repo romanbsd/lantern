@@ -35,12 +35,14 @@ import type { GrowthBookExperimentProposalService } from "./growthbook-experimen
 import type { PaidMediaReconciliationService } from "./paid-media-reconciliation-service.js";
 import type { PaidMediaDraftService } from "./paid-media-draft-service.js";
 import type { MemoryProjectionCommands } from "./operator-command-types.js";
+import type { BilledToolRecoveryService } from "./billed-tool-recovery-service.js";
 
 export type { ExternalActionCommandStore } from "./operator-command-types.js";
 
 export { LifecycleDeliveryNotReadyError };
 
 export type OperatorCommandServices = {
+  billedToolRecovery?: BilledToolRecoveryService;
   capabilityAutonomy?: Pick<
     CapabilityAutonomyService,
     | "createDraft"
@@ -124,6 +126,11 @@ function requireService<T>(value: T | undefined, message: string): T {
 function buildOperatorCommandHandlers(
   services: OperatorCommandServices,
 ): OperatorCommandHandlerMap {
+  const billedToolRecovery = () =>
+    requireService(
+      services.billedToolRecovery,
+      "Billed-tool recovery is unavailable",
+    );
   const collectionQueues = () =>
     requireService(
       services.collectionQueues,
@@ -528,6 +535,18 @@ function buildOperatorCommandHandlers(
         kind: "human",
         id: actorId,
       }),
+    "billed_tool.recovery.preview": (command, actorId) =>
+      billedToolRecovery().preview(
+        command.applicationId,
+        command.input,
+        actorId,
+      ),
+    "billed_tool.recovery.release": (command, actorId) =>
+      billedToolRecovery().release(
+        command.applicationId,
+        command.input,
+        actorId,
+      ),
     "capability_autonomy.preview": (command) =>
       requireService(
         services.capabilityAutonomy,

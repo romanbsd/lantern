@@ -10,6 +10,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   BilledToolCallConflictError,
+  BilledToolCallNotFoundError,
   BilledToolCallStateError,
   PostgresBilledToolCallStore,
   PostgresBudgetStore,
@@ -18,6 +19,7 @@ import {
   PostgresPlatformEmergencyStopStore,
   PostgresBilledToolAdmissionReadStore,
   BilledToolAdmissionNotFoundError,
+  PostgresBilledToolRecoveryStore,
 } from "../src/index.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -131,6 +133,265 @@ afterAll(async () => {
 });
 
 describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
+  async function recoverableCall() {
+    const call = await store.prepare({
+      applicationId,
+      runId,
+      sessionId: randomUUID(),
+      callId: randomUUID(),
+      toolId: "unifapi.public_data",
+      connectionId,
+      requestSha256: "e".repeat(64),
+      estimatedCostMicros: "600",
+    });
+    const reservation = await reserve(call);
+    return { call, reservation };
+  }
+
+  it("atomically releases unused funds with immutable scoped human receipts and exact replay", async () => {
+    const { call, reservation } = await recoverableCall();
+    const recovery = new PostgresBilledToolRecoveryStore(sql);
+    const input = { billedToolCallId: call.id };
+    const preview = await recovery.preview(applicationId, input);
+    expect(preview).toMatchObject({
+      eligible: true,
+      reservationId: reservation,
+      callState: "authorized",
+      dispatchPermissionGranted: false,
+    });
+    const [[before]] = await Promise.all([
+      sql`SELECT state, outcome FROM billed_tool_calls WHERE application_id = ${applicationId} AND id = ${call.id}`,
+    ]);
+    expect(before).toMatchObject({ state: "authorized", outcome: null });
+    const request = {
+      ...input,
+      requestId: randomUUID(),
+      expectedSnapshotSha256: preview.snapshotSha256,
+      reason: "Parent session ended before dispatch",
+      confirmed: true,
+    };
+    const [first, replay] = await Promise.all([
+      recovery.release(applicationId, request, "operator-1"),
+      recovery.release(applicationId, request, "operator-1"),
+    ]);
+    expect(replay).toEqual(first);
+    expect(first).toMatchObject({
+      applicationId,
+      billedToolCallId: call.id,
+      reservationId: reservation,
+      requestId: request.requestId,
+      actorId: "operator-1",
+      reason: request.reason,
+      releasedEstimateMicros: "600",
+      callState: "released",
+      reservationStatus: "released",
+      dispatchPermissionGranted: false,
+    });
+    const [ledger] =
+      await sql`SELECT c.state, c.outcome, r.status, r.actual_cost_micros,
+      r.settled_at, (SELECT count(*)::int FROM billed_tool_recoveries x WHERE x.application_id = c.application_id AND x.billed_tool_call_id = c.id) AS receipts
+      FROM billed_tool_calls c JOIN budget_reservations r ON r.application_id = c.application_id AND r.id = c.budget_reservation_id
+      WHERE c.application_id = ${applicationId} AND c.id = ${call.id}`;
+    expect(ledger).toMatchObject({
+      state: "released",
+      outcome: { kind: "release", reasonCode: "operator_unexecuted_recovery" },
+      status: "released",
+      actual_cost_micros: null,
+      receipts: 1,
+    });
+    expect(ledger?.settled_at).toBeInstanceOf(Date);
+    await expect(
+      recovery.release(
+        applicationId,
+        { ...request, reason: "Different" },
+        "operator-1",
+      ),
+    ).rejects.toBeInstanceOf(BilledToolCallConflictError);
+    await expect(
+      recovery.release(applicationId, request, "operator-2"),
+    ).rejects.toBeInstanceOf(BilledToolCallConflictError);
+    await expect(
+      recovery.release(otherApplicationId, request, "operator-1"),
+    ).rejects.toBeInstanceOf(BilledToolCallNotFoundError);
+    await expect(
+      sql`UPDATE billed_tool_recoveries SET receipt = '{}' WHERE application_id = ${applicationId} AND request_id = ${request.requestId}`,
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      sql`DELETE FROM billed_tool_recoveries WHERE application_id = ${applicationId} AND request_id = ${request.requestId}`,
+    ).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("rejects stale snapshots, executing and ambiguous calls without releasing money", async () => {
+    const recovery = new PostgresBilledToolRecoveryStore(sql);
+    for (const state of ["authorized", "executing", "ambiguous"] as const) {
+      const { call, reservation } = await recoverableCall();
+      const preview = await recovery.preview(applicationId, {
+        billedToolCallId: call.id,
+      });
+      const request = {
+        billedToolCallId: call.id,
+        requestId: randomUUID(),
+        expectedSnapshotSha256: preview.snapshotSha256,
+        reason: "Stopped",
+        confirmed: true,
+      };
+      if (state === "authorized") {
+        await sql`UPDATE billed_tool_calls SET updated_at = updated_at + interval '1 microsecond' WHERE application_id = ${applicationId} AND id = ${call.id}`;
+      } else {
+        await store.dispatch(applicationId, call.id);
+        if (state === "ambiguous")
+          await store.markAmbiguous(
+            applicationId,
+            call.id,
+            "transport_unknown",
+          );
+      }
+      await expect(
+        recovery.release(applicationId, request, "operator-1"),
+      ).rejects.toBeInstanceOf(
+        state === "authorized"
+          ? BilledToolCallConflictError
+          : BilledToolCallStateError,
+      );
+      const [row] =
+        await sql`SELECT status, actual_cost_micros, settled_at FROM budget_reservations WHERE application_id = ${applicationId} AND id = ${reservation}`;
+      expect(row).toEqual({
+        status: "reserved",
+        actual_cost_micros: null,
+        settled_at: null,
+      });
+      if (state !== "authorized")
+        expect(
+          await recovery.preview(applicationId, { billedToolCallId: call.id }),
+        ).toMatchObject({
+          eligible: false,
+          snapshotSha256: null,
+          reasons: expect.arrayContaining(["call_not_authorized"]),
+        });
+      expect(
+        await sql`SELECT request_id FROM billed_tool_recoveries WHERE application_id = ${applicationId} AND billed_tool_call_id = ${call.id}`,
+      ).toHaveLength(0);
+    }
+  });
+
+  it("serializes recovery against dispatch and rolls back outcome/accounting if receipt persistence fails", async () => {
+    const recovery = new PostgresBilledToolRecoveryStore(sql);
+    const { call, reservation } = await recoverableCall();
+    const preview = await recovery.preview(applicationId, {
+      billedToolCallId: call.id,
+    });
+    const request = {
+      billedToolCallId: call.id,
+      requestId: randomUUID(),
+      expectedSnapshotSha256: preview.snapshotSha256,
+      reason: "Race drill",
+      confirmed: true,
+    };
+    await Promise.allSettled([
+      store.dispatch(applicationId, call.id),
+      recovery.release(applicationId, request, "operator-1"),
+    ]);
+    const [row] =
+      await sql`SELECT c.state, r.status FROM billed_tool_calls c JOIN budget_reservations r ON r.application_id = c.application_id AND r.id = c.budget_reservation_id WHERE c.application_id = ${applicationId} AND c.id = ${call.id}`;
+    expect([
+      { state: "executing", status: "reserved" },
+      { state: "released", status: "released" },
+    ]).toContainEqual(row);
+    expect(
+      await sql`SELECT id FROM budget_reservations WHERE application_id = ${applicationId} AND id = ${reservation}`,
+    ).toHaveLength(1);
+
+    const next = await recoverableCall();
+    const nextPreview = await recovery.preview(applicationId, {
+      billedToolCallId: next.call.id,
+    });
+    await sql.unsafe(`CREATE FUNCTION fail_recovery_fixture() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'receipt unavailable'; END $$;
+      CREATE TRIGGER zz_fail_recovery_fixture BEFORE INSERT ON billed_tool_recoveries FOR EACH ROW EXECUTE FUNCTION fail_recovery_fixture();`);
+    try {
+      await expect(
+        recovery.release(
+          applicationId,
+          {
+            ...request,
+            requestId: randomUUID(),
+            billedToolCallId: next.call.id,
+            expectedSnapshotSha256: nextPreview.snapshotSha256,
+          },
+          "operator-1",
+        ),
+      ).rejects.toThrow("receipt unavailable");
+      const [unchanged] =
+        await sql`SELECT c.state, c.outcome, r.status, r.settled_at FROM billed_tool_calls c JOIN budget_reservations r ON r.application_id = c.application_id AND r.id = c.budget_reservation_id WHERE c.application_id = ${applicationId} AND c.id = ${next.call.id}`;
+      expect(unchanged).toEqual({
+        state: "authorized",
+        outcome: null,
+        status: "reserved",
+        settled_at: null,
+      });
+    } finally {
+      await sql.unsafe(
+        "DROP TRIGGER zz_fail_recovery_fixture ON billed_tool_recoveries; DROP FUNCTION fail_recovery_fixture()",
+      );
+    }
+  });
+
+  it("refuses legacy/unreserved calls but can recover verified unused funds after the application and run stop", async () => {
+    const recovery = new PostgresBilledToolRecoveryStore(sql);
+    const legacy = await store.prepare({
+      applicationId,
+      runId,
+      sessionId: randomUUID(),
+      callId: randomUUID(),
+      toolId: "unifapi.public_data",
+      connectionId,
+      requestSha256: "f".repeat(64),
+      estimatedCostMicros: "600",
+    });
+    expect(
+      await recovery.preview(applicationId, { billedToolCallId: legacy.id }),
+    ).toMatchObject({
+      eligible: false,
+      reasons: expect.arrayContaining([
+        "reservation_not_held",
+        "canonical_attribution_missing",
+      ]),
+    });
+    await store.attachReservation(applicationId, legacy.id, reservationId);
+    expect(
+      await recovery.preview(applicationId, { billedToolCallId: legacy.id }),
+    ).toMatchObject({
+      eligible: false,
+      reasons: ["canonical_attribution_missing"],
+    });
+    const { call } = await recoverableCall();
+    const preview = await recovery.preview(applicationId, {
+      billedToolCallId: call.id,
+    });
+    try {
+      await sql`UPDATE applications SET status = 'paused' WHERE id = ${applicationId}`;
+      await sql`UPDATE agent_runs SET status = 'cancelled', completed_at = clock_timestamp() WHERE application_id = ${applicationId} AND id = ${runId}`;
+      expect(
+        await recovery.release(
+          applicationId,
+          {
+            billedToolCallId: call.id,
+            requestId: randomUUID(),
+            expectedSnapshotSha256: preview.snapshotSha256,
+            reason: "Stopped parent",
+            confirmed: true,
+          },
+          "operator-1",
+        ),
+      ).toMatchObject({ callState: "released", reservationStatus: "released" });
+      const [stopped] =
+        await sql`SELECT a.status AS application, r.status AS run FROM applications a JOIN agent_runs r ON r.application_id = a.id WHERE a.id = ${applicationId} AND r.id = ${runId}`;
+      expect(stopped).toEqual({ application: "paused", run: "cancelled" });
+    } finally {
+      await sql`UPDATE applications SET status = 'active' WHERE id = ${applicationId}`;
+      await sql`UPDATE agent_runs SET status = 'running', completed_at = NULL WHERE application_id = ${applicationId} AND id = ${runId}`;
+    }
+  });
+
   it("persists the authorization and outcome state machine", async () => {
     const input = {
       applicationId,

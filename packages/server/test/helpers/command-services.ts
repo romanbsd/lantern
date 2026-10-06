@@ -91,6 +91,9 @@ export function testOperatorServices(
     socialExports:
       overrides.socialExports ?? new SocialExportCommandService(audit),
     audit,
+    ...(overrides.billedToolRecovery
+      ? { billedToolRecovery: overrides.billedToolRecovery }
+      : {}),
     ...(overrides.collectionQueues
       ? { collectionQueues: overrides.collectionQueues }
       : {}),

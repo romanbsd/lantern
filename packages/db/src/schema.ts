@@ -1540,6 +1540,39 @@ export const budgetCallAttributions = pgTable(
   ],
 );
 
+export const billedToolRecoveries = pgTable(
+  "billed_tool_recoveries",
+  {
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    requestId: uuid("request_id").notNull(),
+    billedToolCallId: uuid("billed_tool_call_id").notNull(),
+    reservationId: uuid("reservation_id").notNull(),
+    requestSha256: text("request_sha256").notNull(),
+    receipt: jsonb("receipt").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.applicationId, table.requestId] }),
+    unique().on(table.applicationId, table.billedToolCallId),
+    foreignKey({
+      columns: [table.applicationId, table.billedToolCallId],
+      foreignColumns: [billedToolCalls.applicationId, billedToolCalls.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.applicationId, table.reservationId],
+      foreignColumns: [budgetReservations.applicationId, budgetReservations.id],
+    }).onDelete("cascade"),
+    check(
+      "billed_tool_recoveries_request_sha256",
+      sql`${table.requestSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+  ],
+);
+
 export const billedToolAdmissions = pgTable(
   "billed_tool_admissions",
   {

@@ -4,7 +4,7 @@ import {
   type BilledToolCall,
   type BilledToolOutcome,
 } from "@lantern/contracts";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { recordBilledToolAdmission } from "./billed-tool-admission.js";
 
 type BilledToolCallRow = {
@@ -210,23 +210,25 @@ export class PostgresBilledToolCallStore implements BilledToolCallStore {
     id: string,
     outcomeSha256: string,
     rawOutcome: BilledToolOutcome,
+    transaction?: TransactionSql,
   ): Promise<BilledToolCall> {
+    const sql = transaction ?? this.sql;
     const outcome = BilledToolOutcomeSchema.parse(rawOutcome);
     const expectedState =
       outcome.kind === "release" ? "authorized" : "executing";
-    const rows = await this.sql<BilledToolCallRow[]>`
+    const rows = await sql<BilledToolCallRow[]>`
       UPDATE billed_tool_calls
          SET state = 'settling',
              outcome_sha256 = ${outcomeSha256},
-             outcome = ${this.sql.json(outcome)},
+             outcome = ${sql.json(outcome)},
              updated_at = clock_timestamp()
        WHERE application_id = ${applicationId}
          AND id = ${id}
          AND state = ${expectedState}
-      RETURNING ${this.sql.unsafe(columns)}
+      RETURNING ${sql.unsafe(columns)}
     `;
     if (rows[0]) return mapCall(rows[0]);
-    const current = await this.require(applicationId, id);
+    const current = await this.require(applicationId, id, sql);
     if (
       ["settling", "succeeded", "failed", "released"].includes(current.state) &&
       current.outcomeSha256 === outcomeSha256
@@ -260,8 +262,12 @@ export class PostgresBilledToolCallStore implements BilledToolCallStore {
     );
   }
 
-  async finish(applicationId: string, id: string): Promise<BilledToolCall> {
-    return this.sql.begin(async (tx) => {
+  async finish(
+    applicationId: string,
+    id: string,
+    transaction?: TransactionSql,
+  ): Promise<BilledToolCall> {
+    const finish = async (tx: TransactionSql) => {
       const currentRows = await tx<BilledToolCallRow[]>`
         SELECT ${tx.unsafe(columns)}
           FROM billed_tool_calls
@@ -290,7 +296,8 @@ export class PostgresBilledToolCallStore implements BilledToolCallStore {
       `;
       if (!rows[0]) throw new Error("Billed tool call update returned no row");
       return mapCall(rows[0]);
-    });
+    };
+    return transaction ? finish(transaction) : this.sql.begin(finish);
   }
 
   private async requireByInvocation(
@@ -309,9 +316,10 @@ export class PostgresBilledToolCallStore implements BilledToolCallStore {
   private async require(
     applicationId: string,
     id: string,
+    sql: Sql | TransactionSql = this.sql,
   ): Promise<BilledToolCall> {
-    const rows = await this.sql<BilledToolCallRow[]>`
-      SELECT ${this.sql.unsafe(columns)}
+    const rows = await sql<BilledToolCallRow[]>`
+      SELECT ${sql.unsafe(columns)}
         FROM billed_tool_calls
        WHERE application_id = ${applicationId} AND id = ${id}
     `;
