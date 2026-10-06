@@ -1,6 +1,8 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { OperatorLedgerCompleteness } from "./OperatorLedgerCompleteness";
+
+import { useRef, useState, type SyntheticEvent } from "react";
 import { z } from "zod";
 import {
   AudienceClassSchema,
@@ -71,7 +73,7 @@ export function OperatorAutonomySimulation({
       result.controls.capabilityKillRequestId ===
         (killControl?.requestId ?? null));
 
-  async function simulate(event: FormEvent<HTMLFormElement>) {
+  async function simulate(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current) return;
     setResult(null);
@@ -87,7 +89,13 @@ export function OperatorAutonomySimulation({
       return;
     }
     try {
-      const text = (name: string) => String(values.get(name) ?? "");
+      const text = (name: string) => {
+        const value = values.get(name);
+        if (value === null) return "";
+        if (typeof value !== "string") throw new Error("Expected text input");
+        return value;
+      };
+      const evidence: unknown = JSON.parse(text("simulationEvidence"));
       const command = PayloadOperatorCommandSchema.parse({
         type: "capability_autonomy.draft.simulate",
         applicationId,
@@ -111,7 +119,7 @@ export function OperatorAutonomySimulation({
             ...(text("simulationSize").trim() !== ""
               ? { audienceSize: Number(text("simulationSize")) }
               : {}),
-            evidence: JSON.parse(text("simulationEvidence")),
+            evidence,
           },
         },
       });
@@ -124,7 +132,7 @@ export function OperatorAutonomySimulation({
       const response = await sendLanternCommand(command);
       failureMessage = response.ok
         ? "The response could not be verified against the selected draft and proposal. Refresh the workspace."
-        : `The command endpoint rejected this read (HTTP ${response.status}). Refresh the saved draft.`;
+        : `The command endpoint rejected this read (HTTP ${String(response.status)}). Refresh the saved draft.`;
       const parsed = ResponseSchema.safeParse(response.body);
       if (
         !response.ok ||
@@ -138,8 +146,10 @@ export function OperatorAutonomySimulation({
       ) {
         throw new Error("Unverified simulation result");
       }
-      const { requestedAt: _requestedAt, ...proposal } =
-        parsed.data.result.proposal;
+      const proposal: Record<string, unknown> = {
+        ...parsed.data.result.proposal,
+      };
+      delete proposal.requestedAt;
       if (JSON.stringify(proposal) !== JSON.stringify(command.input.proposal))
         throw new Error("Mismatched simulated proposal");
       setResult(parsed.data.result);
@@ -166,7 +176,10 @@ export function OperatorAutonomySimulation({
         canonical accounting is complete; unsupported or unclassified exposure
         refuses.
       </p>
-      <form onSubmit={simulate} onChange={() => setResult(null)}>
+      <form
+        onSubmit={(event) => void simulate(event)}
+        onChange={() => setResult(null)}
+      >
         <fieldset disabled={busy} className="space-y-2">
           <label className="block">
             Saved draft{" "}
@@ -280,6 +293,30 @@ export function OperatorAutonomySimulation({
               : "not checked or unavailable"}
             .
           </p>
+          <OperatorLedgerCompleteness
+            raw={result.currentEvaluation.constraints.ledgerCompleteness}
+            label="Current policy"
+            expected={{
+              applicationId: result.applicationId,
+              capability: result.proposal.capability,
+              actionType: result.proposal.actionType,
+              policyRevisionId: result.currentEvaluation.policyRevisionId,
+              policySha256: result.currentEvaluation.policySha256,
+              asOf: result.proposal.requestedAt,
+            }}
+          />
+          <OperatorLedgerCompleteness
+            raw={result.draftEvaluation.constraints.ledgerCompleteness}
+            label="Draft policy"
+            expected={{
+              applicationId: result.applicationId,
+              capability: result.proposal.capability,
+              actionType: result.proposal.actionType,
+              policyRevisionId: result.draftEvaluation.policyRevisionId,
+              policySha256: result.draftEvaluation.policySha256,
+              asOf: result.proposal.requestedAt,
+            }}
+          />
           <details>
             <summary>Compared policy constraints and identities</summary>
             <pre>

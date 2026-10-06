@@ -536,6 +536,21 @@ if (!databaseUrl) {
       );
       const incomplete = await autonomy.preview(rollingApplicationId, proposal);
       expect(incomplete.reasons).toContain("rolling_spend_unavailable");
+      expect(incomplete.constraints.ledgerCompleteness).toMatchObject({
+        source: "budget_ledger",
+        applicationId: rollingApplicationId,
+        status: "blocked",
+        blockerCount: 1,
+        truncated: false,
+        dispatchPermissionGranted: false,
+        blockers: [
+          {
+            reservationId: legacy.reservationId,
+            status: "reserved",
+            reasons: ["unclassified_exposure"],
+          },
+        ],
+      });
       const incompleteSimulation = await autonomy.simulateDraft(
         rollingApplicationId,
         draft.revision.id,
@@ -547,6 +562,51 @@ if (!databaseUrl) {
         actor,
       );
       expect(incompleteSimulation.limitations.rollingSpendChecked).toBe(false);
+      expect(
+        incompleteSimulation.currentEvaluation.constraints.ledgerCompleteness,
+      ).toMatchObject({
+        policyRevisionId: incomplete.policyRevisionId,
+        status: "blocked",
+        blockerCount: 1,
+      });
+      expect(
+        incompleteSimulation.draftEvaluation.constraints.ledgerCompleteness,
+      ).toMatchObject({
+        policyRevisionId: draft.revision.id,
+        status: "blocked",
+        blockerCount: 1,
+      });
+      for (let index = 0; index < 26; index++)
+        await budgets.reserve(
+          BudgetReservationRequestSchema.parse({
+            applicationId: rollingApplicationId,
+            agentRunId: rollingRunId,
+            agentId: "manual",
+            toolId: "operator:unknown",
+            estimatedCostMicros: "1",
+            occurredAt: asOf,
+          }),
+          IdempotencyKeySchema.parse(`diagnostic-unknown-${String(index)}`),
+        );
+      const bounded = await autonomy.preview(rollingApplicationId, proposal);
+      const diagnostics = bounded.constraints.ledgerCompleteness as {
+        blockers: { reservationId: string }[];
+        blockerCount: number;
+        truncated: boolean;
+      };
+      const oracle = await sql<
+        { id: string }[]
+      >`SELECT r.id::text FROM budget_reservations r
+        LEFT JOIN budget_call_attributions a ON a.application_id = r.application_id AND a.reservation_id = r.id
+        LEFT JOIN budget_model_attributions m ON m.application_id = r.application_id AND m.reservation_id = r.id
+        WHERE r.application_id = ${rollingApplicationId} AND r.status = 'reserved' AND a.reservation_id IS NULL AND m.reservation_id IS NULL
+        ORDER BY r.id LIMIT 25`;
+      expect(diagnostics.blockerCount).toBe(27);
+      expect(diagnostics.truncated).toBe(true);
+      expect(diagnostics.blockers.map((b) => b.reservationId)).toEqual(
+        oracle.map((r) => r.id),
+      );
+      expect(bounded.reasons).toContain("rolling_spend_unavailable");
       await sql`DELETE FROM applications WHERE id = ${rollingApplicationId}`;
       expect(
         await sql`SELECT count(*)::int AS count FROM budget_model_attributions WHERE application_id = ${rollingApplicationId}`,

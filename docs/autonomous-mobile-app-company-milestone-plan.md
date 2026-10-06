@@ -1874,6 +1874,13 @@ references, outcome presence/kind/digest, bounded historical admissions and exac
 recovery receipt links. Missing evidence never proves no execution or authorizes
 replay/release; this is not a complete state-transition history. See
 [call checkpoints](slice-m13-s01p-billed-call-diagnostic-checkpoints.md).
+M13-S01q makes ledger-producer incompleteness actionable in previews and draft
+simulations: the existing accounting query reports bounded reservation IDs/reasons,
+full blocker counts, truncation and overflow diagnostics pinned to each policy.
+Automatic Eve/model and billed-tool writers already classify new costs; manual
+and historical exposure remains unknown without guessed backfill. Diagnostic
+completeness cannot replace a spend snapshot or authorize execution. See
+[ledger blockers](slice-m13-s01q-rolling-spend-completeness-diagnostics.md).
 Remaining ledger-producer classifications, action-kind links, dispatch profiles
 and external-mutation policy/evidence hydration remain open. See
 [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).
