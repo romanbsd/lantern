@@ -22,6 +22,8 @@ import {
   PostgresBilledToolRecoveryStore,
   PostgresBilledToolRecoveryQueueStore,
   BilledToolRecoveryQueueNotFoundError,
+  PostgresBilledToolRecoveryHistoryStore,
+  BilledToolRecoveryHistoryNotFoundError,
 } from "../src/index.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -306,6 +308,101 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
       BilledToolRecoveryQueueNotFoundError,
     );
     expect((await queue.list(otherApplicationId)).items).toEqual([]);
+  });
+
+  it("reads immutable scoped receipts with exact filters and independent pagination without ledger changes", async () => {
+    const history = new PostgresBilledToolRecoveryHistoryStore(sql);
+    const recovery = new PostgresBilledToolRecoveryStore(sql);
+    const receipts = [];
+    for (let index = 0; index < 2; index++) {
+      const { call } = await recoverableCall();
+      const preview = await recovery.preview(applicationId, {
+        billedToolCallId: call.id,
+      });
+      receipts.push(
+        await recovery.release(
+          applicationId,
+          {
+            billedToolCallId: call.id,
+            requestId: randomUUID(),
+            expectedSnapshotSha256: preview.snapshotSha256,
+            reason: `Receipt readback ${String(index)}`,
+            confirmed: true,
+          },
+          "operator-readback",
+        ),
+      );
+    }
+    const before =
+      await sql`SELECT id, state, outcome_sha256, budget_reservation_id FROM billed_tool_calls WHERE application_id = ${applicationId} ORDER BY id`;
+    const budgetBefore =
+      await sql`SELECT id, status, actual_cost_micros FROM budget_reservations WHERE application_id = ${applicationId} ORDER BY id`;
+    const expected = await sql<
+      { request_id: string }[]
+    >`SELECT request_id::text FROM billed_tool_recoveries WHERE application_id = ${applicationId} ORDER BY created_at DESC, request_id DESC`;
+    const full = await history.list(applicationId, { limit: 100 });
+    expect(full.items.map((item) => item.requestId)).toEqual(
+      expected.map((row) => row.request_id),
+    );
+    expect(full.dispatchPermissionGranted).toBe(false);
+    expect(full.nextCursor).toBeNull();
+    const first = await history.list(applicationId, { limit: 1 });
+    expect(first.items[0]!.requestId).toBe(expected[0]!.request_id);
+    expect(first.nextCursor).toBe(expected[0]!.request_id);
+    const rest = await history.list(applicationId, {
+      limit: 100,
+      cursor: first.nextCursor,
+    });
+    expect(rest.items.map((item) => item.requestId)).toEqual(
+      expected.slice(1).map((row) => row.request_id),
+    );
+    const receipt = receipts[0]!;
+    expect(
+      (await history.list(applicationId, { requestId: receipt.requestId }))
+        .items,
+    ).toEqual([receipt]);
+    expect(
+      (
+        await history.list(applicationId, {
+          billedToolCallId: receipt.billedToolCallId,
+        })
+      ).items,
+    ).toEqual([receipt]);
+    expect(
+      (
+        await history.list(applicationId, {
+          requestId: receipt.requestId,
+          billedToolCallId: receipts[1]!.billedToolCallId,
+        })
+      ).items,
+    ).toEqual([]);
+    expect(
+      (await history.list(applicationId, { requestId: randomUUID() })).items,
+    ).toEqual([]);
+    expect(
+      (await history.list(otherApplicationId, { requestId: receipt.requestId }))
+        .items,
+    ).toEqual([]);
+    await expect(
+      history.list(otherApplicationId, { cursor: receipt.requestId }),
+    ).rejects.toBeInstanceOf(BilledToolRecoveryHistoryNotFoundError);
+    await expect(
+      history.list(applicationId, { cursor: randomUUID() }),
+    ).rejects.toBeInstanceOf(BilledToolRecoveryHistoryNotFoundError);
+    await expect(history.list(randomUUID())).rejects.toBeInstanceOf(
+      BilledToolRecoveryHistoryNotFoundError,
+    );
+    expect(
+      await sql`SELECT id, state, outcome_sha256, budget_reservation_id FROM billed_tool_calls WHERE application_id = ${applicationId} ORDER BY id`,
+    ).toEqual(before);
+    expect(
+      await sql`SELECT id, status, actual_cost_micros FROM budget_reservations WHERE application_id = ${applicationId} ORDER BY id`,
+    ).toEqual(budgetBefore);
+    const [index] =
+      await sql`SELECT indexdef FROM pg_indexes WHERE schemaname = ${schema} AND indexname = 'billed_tool_recoveries_history_idx'`;
+    expect(index?.indexdef).toContain(
+      "(application_id, created_at DESC, request_id DESC)",
+    );
   });
 
   it("atomically releases unused funds with immutable scoped human receipts and exact replay", async () => {

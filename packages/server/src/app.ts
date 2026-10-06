@@ -31,6 +31,7 @@ import {
   PostgresBilledToolRecoveryStore,
   PostgresBilledToolAdmissionReadStore,
   PostgresBilledToolRecoveryQueueStore,
+  PostgresBilledToolRecoveryHistoryStore,
   PostgresBudgetStore,
   PostgresApplicationStore,
   PostgresAssetApprovalStore,
@@ -227,6 +228,7 @@ import { createMemoryRouter } from "./routes/memory.js";
 import { createBilledToolsRouter } from "./routes/billed-tools.js";
 import { createBilledToolAdmissionsRouter } from "./routes/billed-tool-admissions.js";
 import { createBilledToolRecoveryQueueRouter } from "./routes/billed-tool-recovery-queue.js";
+import { createBilledToolRecoveryHistoryRouter } from "./routes/billed-tool-recovery-history.js";
 import { createUnifapiRouter } from "./routes/unifapi.js";
 import { createPaidMediaDraftRouter } from "./routes/paid-media-drafts.js";
 import { createPaidMediaReconciliationRouter } from "./routes/paid-media-reconciliation.js";
@@ -1104,6 +1106,12 @@ export function createApp(options: {
     "/api/applications/:applicationId/billed-tool-recovery-queue",
     createBilledToolRecoveryQueueRouter(
       new PostgresBilledToolRecoveryQueueStore(options.database.sql),
+    ),
+  );
+  app.use(
+    "/api/applications/:applicationId/billed-tool-recovery-receipts",
+    createBilledToolRecoveryHistoryRouter(
+      new PostgresBilledToolRecoveryHistoryStore(options.database.sql),
     ),
   );
   app.use(

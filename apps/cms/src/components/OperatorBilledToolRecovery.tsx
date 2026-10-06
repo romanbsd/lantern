@@ -192,6 +192,16 @@ export function OperatorBilledToolRecovery({
       <h3 className="font-semibold">
         Recover an unused billed-tool reservation
       </h3>
+      <a
+        className="underline"
+        href={`/applications/${applicationId}/autonomy/recovery/receipts`}
+      >
+        Look up a saved recovery request receipt
+      </a>
+      <p>
+        Copy any saved recovery command before leaving this page; receipt
+        history does not preserve or reconstruct the client request.
+      </p>
       <p>
         Only authorized, unexecuted UnifAPI calls with canonical held funds
         qualify. Executing or ambiguous calls cannot be released here. This does

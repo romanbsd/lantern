@@ -1862,6 +1862,12 @@ current-state eligibility reuses the existing deterministic recovery evaluator.
 Eligible rows prefill the existing fresh-preview workflow without dispatching a
 command. Ambiguous/executing/settling/preparing, legacy and unsupported calls
 remain read-only. See [held-call discovery](slice-m13-s01n-held-billed-tool-recovery-queue.md).
+M13-S01o adds shared API/Payload immutable recovery-receipt history with exact
+request/call readback filters, scoped newest-first pagination, safe audit-text
+rendering and explicit missing/error distinctions. Historical accounting receipts
+do not prove current provider state or grant dispatch/release authority; existing
+mutation identity and confirmation are unchanged. See
+[receipt readback](slice-m13-s01o-recovery-receipt-history.md).
 Remaining ledger-producer classifications, action-kind links, dispatch profiles
 and external-mutation policy/evidence hydration remain open. See
 [rolling-spend previews](slice-m13-s01i-billed-tool-rolling-spend.md).

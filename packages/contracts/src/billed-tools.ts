@@ -317,6 +317,37 @@ export type BilledToolRecoveryReceipt = z.infer<
   typeof BilledToolRecoveryReceiptSchema
 >;
 
+export const BilledToolRecoveryHistoryQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+    cursor: RecoveryUuidSchema.optional(),
+    requestId: RecoveryUuidSchema.optional(),
+    billedToolCallId: RecoveryCallIdSchema.optional(),
+  })
+  .strict();
+export type BilledToolRecoveryHistoryQuery = z.infer<
+  typeof BilledToolRecoveryHistoryQuerySchema
+>;
+export const BilledToolRecoveryHistorySchema = z
+  .object({
+    applicationId: BilledToolRecoveryApplicationIdSchema,
+    readCompletedAt: IsoDateTimeSchema,
+    items: z.array(BilledToolRecoveryReceiptSchema).max(100),
+    nextCursor: RecoveryUuidSchema.nullable(),
+    dispatchPermissionGranted: z.literal(false),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.items.every((item) => item.applicationId === value.applicationId) &&
+      (value.nextCursor === null ||
+        value.nextCursor === value.items.at(-1)?.requestId),
+    "Receipt history must preserve application scope and cursor identity",
+  );
+export type BilledToolRecoveryHistory = z.infer<
+  typeof BilledToolRecoveryHistorySchema
+>;
+
 export const BilledToolRecoveryQueueStateSchema = z.enum([
   "preparing",
   "authorized",
