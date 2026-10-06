@@ -71,6 +71,8 @@ export async function readBilledToolRollingSpend(
     FROM exposure
   `;
   // An unknown tuple can belong to this capability. Never silently discard it.
+  // SQL aggregates normally return one row. A malformed driver/port response
+  // must still fail explicitly rather than manufacture complete zero accounting.
   if (!totals) throw new Error("Rolling-spend ledger aggregate unavailable");
   const blockerCount = Number(totals.blocker_count);
   const snapshot = AutonomyRollingSpendSnapshotSchema.safeParse({
@@ -91,6 +93,9 @@ export async function readBilledToolRollingSpend(
       : {}),
   });
   // Aggregate numeric values may exceed the canonical int64 money contract.
+  let status: AutonomyLedgerDiagnostic["status"] = "complete";
+  if (blockerCount > 0) status = "blocked";
+  else if (!snapshot.success) status = "out_of_range";
   const diagnostic = AutonomyLedgerDiagnosticSchema.safeParse({
     source: "budget_ledger",
     applicationId: revision.applicationId,
@@ -104,12 +109,7 @@ export async function readBilledToolRollingSpend(
     ...(excludeReservationId
       ? { excludedReservationId: excludeReservationId }
       : {}),
-    status:
-      blockerCount > 0
-        ? "blocked"
-        : snapshot.success
-          ? "complete"
-          : "out_of_range",
+    status,
     blockerCount,
     blockers: totals.blockers,
     truncated: blockerCount > AUTONOMY_LEDGER_BLOCKER_LIMIT,

@@ -1,7 +1,5 @@
 "use client";
 
-import { OperatorLedgerCompleteness } from "./OperatorLedgerCompleteness";
-
 import { useRef, useState, type SyntheticEvent } from "react";
 import { z } from "zod";
 import {
@@ -10,10 +8,37 @@ import {
   DraftPolicySimulationResultSchema,
   PayloadOperatorCommandSchema,
   type CapabilityAutonomyPolicyRevision,
+  type AutonomyEvaluation,
   type CapabilityKillControl,
   type DraftPolicySimulationResult,
 } from "@lantern/contracts";
 import { sendLanternCommand } from "../operator-ui/command-response";
+import {
+  OperatorLedgerCompleteness,
+  type LedgerDiagnosticExpectation,
+} from "./OperatorLedgerCompleteness";
+
+function ledgerExpectation(
+  result: DraftPolicySimulationResult,
+  evaluation: AutonomyEvaluation,
+  periodDays: number | null,
+): LedgerDiagnosticExpectation {
+  return {
+    applicationId: result.applicationId,
+    capability: result.proposal.capability,
+    actionType: result.proposal.actionType,
+    policyRevisionId: evaluation.policyRevisionId,
+    policySha256: evaluation.policySha256,
+    asOf: result.proposal.requestedAt,
+    periodDays,
+    windowStart:
+      periodDays === null
+        ? null
+        : new Date(
+            Date.parse(result.proposal.requestedAt) - periodDays * 86_400_000,
+          ).toISOString(),
+  };
+}
 
 const ResponseSchema = z
   .object({ result: DraftPolicySimulationResultSchema })
@@ -296,26 +321,21 @@ export function OperatorAutonomySimulation({
           <OperatorLedgerCompleteness
             raw={result.currentEvaluation.constraints.ledgerCompleteness}
             label="Current policy"
-            expected={{
-              applicationId: result.applicationId,
-              capability: result.proposal.capability,
-              actionType: result.proposal.actionType,
-              policyRevisionId: result.currentEvaluation.policyRevisionId,
-              policySha256: result.currentEvaluation.policySha256,
-              asOf: result.proposal.requestedAt,
-            }}
+            expected={ledgerExpectation(
+              result,
+              result.currentEvaluation,
+              activeRevision?.policy.rollingSpendCeiling?.periodDays ?? null,
+            )}
           />
           <OperatorLedgerCompleteness
             raw={result.draftEvaluation.constraints.ledgerCompleteness}
             label="Draft policy"
-            expected={{
-              applicationId: result.applicationId,
-              capability: result.proposal.capability,
-              actionType: result.proposal.actionType,
-              policyRevisionId: result.draftEvaluation.policyRevisionId,
-              policySha256: result.draftEvaluation.policySha256,
-              asOf: result.proposal.requestedAt,
-            }}
+            expected={ledgerExpectation(
+              result,
+              result.draftEvaluation,
+              result.draftRevision.policy.rollingSpendCeiling?.periodDays ??
+                null,
+            )}
           />
           <details>
             <summary>Compared policy constraints and identities</summary>
