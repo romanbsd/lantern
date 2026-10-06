@@ -62,6 +62,7 @@ describe("operator admission history", () => {
       .get(f.path)
       .query({ decision: "refused", billedToolCallId: callId, limit: 2 });
     expect(response.status).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.body).toEqual(f.history);
     expect(f.list).toHaveBeenCalledExactlyOnceWith(applicationId, {
       decision: "refused",

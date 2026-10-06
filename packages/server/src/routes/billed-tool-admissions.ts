@@ -12,6 +12,7 @@ export function createBilledToolAdmissionsRouter(
 ): Router {
   const router = Router({ mergeParams: true });
   router.get<{ applicationId: string }>("/", async (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
     const applicationId = ApplicationIdSchema.parse(
       request.params.applicationId,
     );

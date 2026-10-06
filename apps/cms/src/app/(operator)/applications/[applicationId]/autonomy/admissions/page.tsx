@@ -43,7 +43,7 @@ export default async function AdmissionHistoryPage({
           {
             eventType: "billed_tool.admission_history_not_found",
             applicationId,
-            actor: { kind: "human", id: String(operator.id) },
+            actor: { kind: "human", id: operator.id },
             err: normalizeError(error),
           },
           "Scoped admission history unavailable",
