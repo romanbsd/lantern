@@ -20,6 +20,8 @@ import {
   PostgresBilledToolAdmissionReadStore,
   BilledToolAdmissionNotFoundError,
   PostgresBilledToolRecoveryStore,
+  PostgresBilledToolRecoveryQueueStore,
+  BilledToolRecoveryQueueNotFoundError,
 } from "../src/index.js";
 
 const databaseUrl = databaseUrlForTests();
@@ -98,11 +100,14 @@ beforeAll(async () => {
   });
 });
 
-async function reserve(call: {
-  id: string;
-  estimatedCostMicros: string;
-  toolId: string;
-}) {
+async function reserve(
+  call: {
+    id: string;
+    estimatedCostMicros: string;
+    toolId: string;
+  },
+  attach = true,
+) {
   const reservation = await new PostgresBudgetStore(sql).reserve(
     BudgetReservationRequestSchema.parse({
       applicationId,
@@ -119,11 +124,12 @@ async function reserve(call: {
     }),
     IdempotencyKeySchema.parse(`fixture:${call.id}`),
   );
-  await store.attachReservation(
-    applicationId,
-    call.id,
-    reservation.reservationId,
-  );
+  if (attach)
+    await store.attachReservation(
+      applicationId,
+      call.id,
+      reservation.reservationId,
+    );
   return reservation.reservationId;
 }
 
@@ -133,7 +139,7 @@ afterAll(async () => {
 });
 
 describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
-  async function recoverableCall() {
+  async function recoverableCall(createdAt?: string, attach = true) {
     const call = await store.prepare({
       applicationId,
       runId,
@@ -144,9 +150,163 @@ describe.runIf(databaseUrl)("billed tool call PostgreSQL integration", () => {
       requestSha256: "e".repeat(64),
       estimatedCostMicros: "600",
     });
-    const reservation = await reserve(call);
+    if (createdAt)
+      await sql`UPDATE billed_tool_calls SET created_at = ${createdAt}::text::timestamptz WHERE application_id = ${applicationId} AND id = ${call.id}`;
+    const reservation = await reserve(call, attach);
     return { call, reservation };
   }
+
+  it("discovers held calls without admission history, including unattached preparing holds, without mutating state", async () => {
+    const queue = new PostgresBilledToolRecoveryQueueStore(sql);
+    const recovery = new PostgresBilledToolRecoveryStore(sql);
+    const authorized = await recoverableCall("2025-01-01T00:00:00.000100Z");
+    const preparing = await recoverableCall(
+      "2025-01-01T00:00:00.000200Z",
+      false,
+    );
+    const executing = await recoverableCall("2025-01-01T00:00:00.000300Z");
+    await store.dispatch(applicationId, executing.call.id);
+    const ambiguous = await recoverableCall("2025-01-01T00:00:00.000400Z");
+    await store.dispatch(applicationId, ambiguous.call.id);
+    await store.markAmbiguous(
+      applicationId,
+      ambiguous.call.id,
+      "unknown_transport",
+    );
+    const settling = await recoverableCall("2025-01-01T00:00:00.000500Z");
+    await store.dispatch(applicationId, settling.call.id);
+    await store.stageOutcome(applicationId, settling.call.id, "c".repeat(64), {
+      kind: "failure",
+      actualCostMicros: "0",
+      providerRequestId: null,
+      errorCode: "fixture_failure",
+      errorMessage: "private_provider_body",
+      retryable: false,
+    });
+    const anotherAuthorized = await recoverableCall(
+      "2025-01-01T00:00:00.000600Z",
+    );
+    const legacy = await store.prepare({
+      applicationId,
+      runId,
+      sessionId: randomUUID(),
+      callId: randomUUID(),
+      toolId: "unifapi.unreviewed",
+      connectionId,
+      requestSha256: "f".repeat(64),
+      estimatedCostMicros: "600",
+    });
+    await store.attachReservation(applicationId, legacy.id, reservationId);
+    const ids = [
+      authorized.call.id,
+      preparing.call.id,
+      executing.call.id,
+      ambiguous.call.id,
+      settling.call.id,
+      anotherAuthorized.call.id,
+    ];
+    const before =
+      await sql`SELECT id, state, outcome_sha256, budget_reservation_id FROM billed_tool_calls WHERE application_id = ${applicationId} AND id = ANY(${sql.array(ids)}::uuid[]) ORDER BY id`;
+    const result = await queue.list(applicationId, { limit: 100 });
+    const items = result.items.filter((item) => ids.includes(item.call.id));
+    expect(items.map((item) => item.call.id)).toEqual(ids);
+    expect(items[0]?.latestAdmission).toBeNull();
+    expect(items[0]?.recovery).toEqual(
+      await recovery.preview(applicationId, {
+        billedToolCallId: authorized.call.id,
+      }),
+    );
+    expect(items[1]).toMatchObject({
+      call: { state: "preparing", budgetReservationId: null },
+      heldReservation: { id: preparing.reservation, status: "reserved" },
+      recovery: { eligible: false, snapshotSha256: null },
+    });
+    for (const item of items.slice(2, 5))
+      expect(item.recovery).toMatchObject({
+        eligible: false,
+        snapshotSha256: null,
+      });
+    expect(items[5]?.recovery.eligible).toBe(true);
+    expect(
+      result.items.find((item) => item.call.id === legacy.id)?.recovery,
+    ).toMatchObject({
+      eligible: false,
+      reasons: expect.arrayContaining([
+        "unsupported_tool",
+        "canonical_attribution_missing",
+      ]),
+    });
+    expect(items[2]?.latestAdmission).toMatchObject({ admitted: true });
+    expect(result.dispatchPermissionGranted).toBe(false);
+    expect(JSON.stringify(result)).not.toMatch(
+      /session_id|sessionId|secretRef|private_provider_body|fixture_failure|unknown_transport|outcomeSha256/,
+    );
+    expect(
+      await sql`SELECT id, state, outcome_sha256, budget_reservation_id FROM billed_tool_calls WHERE application_id = ${applicationId} AND id = ANY(${sql.array(ids)}::uuid[]) ORDER BY id`,
+    ).toEqual(before);
+    expect(
+      await sql`SELECT id FROM budget_reservations WHERE application_id = ${applicationId} AND id = ANY(${sql.array([authorized.reservation, preparing.reservation, executing.reservation, ambiguous.reservation, settling.reservation, anotherAuthorized.reservation])}::uuid[]) AND status = 'reserved'`,
+    ).toHaveLength(6);
+    const [index] =
+      await sql`SELECT indexdef FROM pg_indexes WHERE schemaname = ${schema} AND indexname = 'billed_tool_calls_recovery_queue_idx'`;
+    expect(index?.indexdef).toContain("application_id, created_at, id");
+  });
+
+  it("paginates exact creation order independently of mutable membership and refuses foreign cursors", async () => {
+    const queue = new PostgresBilledToolRecoveryQueueStore(sql);
+    const oracle = await sql<
+      { id: string }[]
+    >`SELECT c.id::text FROM billed_tool_calls c
+      LEFT JOIN budget_call_attributions a ON a.application_id = c.application_id AND a.billed_tool_call_id = c.id
+      JOIN budget_reservations r ON r.application_id = c.application_id AND r.id = COALESCE(c.budget_reservation_id, a.reservation_id)
+      WHERE c.application_id = ${applicationId} AND r.status = 'reserved' AND c.state = 'authorized'
+      ORDER BY c.created_at, c.id`;
+    const first = await queue.list(applicationId, {
+      state: "authorized",
+      limit: 1,
+    });
+    const anchor = first.items[0]!;
+    expect(first.nextCursor).toBe(anchor.call.id);
+    expect(anchor.call.id).toBe(oracle[0]?.id);
+    const current = await new PostgresBilledToolRecoveryStore(sql).preview(
+      applicationId,
+      { billedToolCallId: anchor.call.id },
+    );
+    await new PostgresBilledToolRecoveryStore(sql).release(
+      applicationId,
+      {
+        billedToolCallId: anchor.call.id,
+        requestId: randomUUID(),
+        expectedSnapshotSha256: current.snapshotSha256,
+        reason: "Queue recovery drill",
+        confirmed: true,
+      },
+      "operator-1",
+    );
+    const next = await queue.list(applicationId, {
+      state: "authorized",
+      limit: 100,
+      cursor: anchor.call.id,
+    });
+    expect(next.items.map((item) => item.call.id)).toEqual(
+      oracle.slice(1).map((row) => row.id),
+    );
+    expect(
+      (
+        await queue.list(applicationId, { state: "authorized", limit: 100 })
+      ).items.map((item) => item.call.id),
+    ).not.toContain(anchor.call.id);
+    await expect(
+      queue.list(otherApplicationId, { cursor: anchor.call.id }),
+    ).rejects.toBeInstanceOf(BilledToolRecoveryQueueNotFoundError);
+    await expect(
+      queue.list(applicationId, { cursor: randomUUID() }),
+    ).rejects.toBeInstanceOf(BilledToolRecoveryQueueNotFoundError);
+    await expect(queue.list(randomUUID())).rejects.toBeInstanceOf(
+      BilledToolRecoveryQueueNotFoundError,
+    );
+    expect((await queue.list(otherApplicationId)).items).toEqual([]);
+  });
 
   it("atomically releases unused funds with immutable scoped human receipts and exact replay", async () => {
     const { call, reservation } = await recoverableCall();

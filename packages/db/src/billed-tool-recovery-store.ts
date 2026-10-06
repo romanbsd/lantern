@@ -51,7 +51,10 @@ export class PostgresBilledToolRecoveryStore {
     const input = BilledToolRecoveryPreviewInputSchema.parse(raw);
     return this.sql.begin(
       "isolation level repeatable read read only",
-      async (tx) => evaluate(await snapshot(tx, app, input.billedToolCallId)),
+      async (tx) =>
+        evaluateBilledToolRecoverySnapshot(
+          await snapshot(tx, app, input.billedToolCallId),
+        ),
     );
   }
 
@@ -93,7 +96,9 @@ export class PostgresBilledToolRecoveryStore {
         await tx`SELECT id FROM budget_reservations WHERE application_id = ${app}
           AND id = ${current.budget_reservation_id} FOR UPDATE`;
       // Hydrate again after the reservation lock, not from a historical admission.
-      const preview = evaluate(await snapshot(tx, app, input.billedToolCallId));
+      const preview = evaluateBilledToolRecoverySnapshot(
+        await snapshot(tx, app, input.billedToolCallId),
+      );
       if (!preview.eligible || !preview.reservationId)
         throw new BilledToolCallStateError(
           `Recovery refused: ${preview.reasons.join(", ")}`,
@@ -149,10 +154,24 @@ async function snapshot(
   app: string,
   id: string,
 ): Promise<Snapshot> {
-  const [row] = await sql<Snapshot[]>`
+  const [row] = await readBilledToolRecoverySnapshots(sql, app, [id]);
+  if (!row)
+    throw new BilledToolCallNotFoundError(
+      "Billed tool call not found in application",
+    );
+  return row;
+}
+
+/** Shared bounded hydration for operator preview and the read-only queue. */
+export async function readBilledToolRecoverySnapshots(
+  sql: TransactionSql,
+  app: string,
+  ids: readonly string[],
+): Promise<Snapshot[]> {
+  return sql<Snapshot[]>`
     SELECT c.application_id::text, c.id::text, c.run_id::text, c.tool_id,
       c.request_sha256, c.estimated_cost_micros::text, c.budget_reservation_id::text,
-      c.state, c.outcome_sha256, c.outcome, c.ambiguity_reason,
+      c.state, c.outcome_sha256, CASE WHEN c.outcome IS NULL THEN NULL ELSE true END AS outcome, c.ambiguity_reason,
       to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS updated_at,
       r.status AS reservation_status, r.estimated_cost_micros::text AS reservation_estimate,
       r.agent_run_id::text AS reservation_run_id, r.tool_id AS reservation_tool_id,
@@ -162,15 +181,12 @@ async function snapshot(
     FROM billed_tool_calls c
     LEFT JOIN budget_reservations r ON r.application_id = c.application_id AND r.id = c.budget_reservation_id
     LEFT JOIN budget_call_attributions a ON a.application_id = c.application_id AND a.reservation_id = r.id
-    WHERE c.application_id = ${app} AND c.id = ${id}`;
-  if (!row)
-    throw new BilledToolCallNotFoundError(
-      "Billed tool call not found in application",
-    );
-  return row;
+    WHERE c.application_id = ${app} AND c.id = ANY(${sql.array([...ids])}::uuid[])`;
 }
 
-function evaluate(row: Snapshot): BilledToolRecoveryPreview {
+export function evaluateBilledToolRecoverySnapshot(
+  row: Snapshot,
+): BilledToolRecoveryPreview {
   const reasons: BilledToolRecoveryPreview["reasons"] = [];
   if (row.state !== "authorized") reasons.push("call_not_authorized");
   if (

@@ -60,6 +60,7 @@ import {
   BilledToolCallConflictError,
   BilledToolCallNotFoundError,
   BilledToolAdmissionNotFoundError,
+  BilledToolRecoveryQueueNotFoundError,
   BilledToolCallStateError,
   ReleaseArtifactConflictError,
   ReleaseArtifactNotFoundError,
@@ -354,6 +355,7 @@ export function classifyHttpError(
     error instanceof SupportProductSignalNotFoundError ||
     error instanceof BilledToolCallNotFoundError ||
     error instanceof BilledToolAdmissionNotFoundError ||
+    error instanceof BilledToolRecoveryQueueNotFoundError ||
     error instanceof ReleaseArtifactNotFoundError ||
     error instanceof ReleaseTrainNotFoundError ||
     error instanceof LifecycleMeasurementPlanNotFoundError ||

@@ -29,8 +29,10 @@ const UNKNOWN =
 
 export function OperatorBilledToolRecovery({
   applicationId: rawApplicationId,
+  initialCallId,
 }: {
   applicationId: string;
+  initialCallId?: string;
 }) {
   const applicationId =
     BilledToolRecoveryApplicationIdSchema.parse(rawApplicationId);
@@ -191,6 +193,7 @@ export function OperatorBilledToolRecovery({
           Canonical billed-tool call ID
           <input
             name="callId"
+            defaultValue={initialCallId ?? ""}
             required
             disabled={busy || saved !== null}
             onChange={() => {

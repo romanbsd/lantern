@@ -1459,6 +1459,11 @@ export const billedToolCalls = pgTable(
       .where(
         sql`${table.state} IN ('preparing', 'authorized', 'executing', 'settling', 'ambiguous')`,
       ),
+    index("billed_tool_calls_recovery_queue_idx")
+      .on(table.applicationId, table.createdAt, table.id)
+      .where(
+        sql`${table.state} IN ('preparing', 'authorized', 'executing', 'settling', 'ambiguous')`,
+      ),
     check(
       "billed_tool_calls_call_id",
       sql`${table.callId} ~ '^[A-Za-z0-9][A-Za-z0-9._:-]*$' AND length(${table.callId}) <= 200`,

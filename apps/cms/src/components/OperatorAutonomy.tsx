@@ -174,6 +174,12 @@ export function OperatorAutonomy({
         >
           View billed-tool admission history and refusal diagnostics
         </Link>
+        <Link
+          className="underline text-sm block"
+          href={`/applications/${applicationId}/autonomy/recovery`}
+        >
+          View held billed-tool recovery queue
+        </Link>
       </div>
       <form
         method="get"
