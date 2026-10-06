@@ -86,6 +86,12 @@ export function OperatorBilledToolRecoveryHistory({
                 >
                   <p>Request: {receipt.requestId}</p>
                   <p>Call: {receipt.billedToolCallId}</p>
+                  <Link
+                    className="underline"
+                    href={`/applications/${applicationId}/autonomy/calls/${receipt.billedToolCallId}`}
+                  >
+                    Call diagnostic checkpoints
+                  </Link>
                   <p>Reservation: {receipt.reservationId}</p>
                   <p>Actor: {receipt.actorId}</p>
                   <p>Reason: {receipt.reason}</p>

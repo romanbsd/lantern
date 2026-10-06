@@ -461,6 +461,126 @@ export type BilledToolRecoveryQueue = z.infer<
   typeof BilledToolRecoveryQueueSchema
 >;
 
+export const BilledToolDiagnosticQuerySchema = z.object({}).strict();
+export const BilledToolDiagnosticSchema = z
+  .object({
+    applicationId: BilledToolRecoveryApplicationIdSchema,
+    readCompletedAt: IsoDateTimeSchema,
+    call: BilledToolCallSchema.pick({
+      id: true,
+      applicationId: true,
+      runId: true,
+      toolId: true,
+      connectionId: true,
+      state: true,
+      estimatedCostMicros: true,
+      budgetReservationId: true,
+      createdAt: true,
+      updatedAt: true,
+    }),
+    attribution: z
+      .object({
+        reservationId: z.uuid(),
+        capability: z.string().min(1).max(200),
+        actionType: z.string().min(1).max(200),
+        createdAt: IsoDateTimeSchema,
+      })
+      .strict()
+      .nullable(),
+    reservations: z
+      .array(
+        z
+          .object({
+            applicationId: BudgetReservationSchema.shape.applicationId,
+            reservationId: BudgetReservationSchema.shape.reservationId,
+            agentRunId: BudgetReservationSchema.shape.agentRunId.nullable(),
+            toolId: BudgetReservationSchema.shape.toolId,
+            estimatedCostMicros:
+              BudgetReservationSchema.shape.estimatedCostMicros,
+            actualCostMicros: BudgetReservationSchema.shape.actualCostMicros,
+            status: BudgetReservationSchema.shape.status,
+            settledAt: IsoDateTimeSchema.nullable(),
+          })
+          .strict(),
+      )
+      .max(2),
+    outcome: z
+      .object({
+        recorded: z.boolean(),
+        sha256: Sha256Schema.nullable(),
+        kind: z
+          .enum(["success", "failure", "release", "unrecognized"])
+          .nullable(),
+      })
+      .strict(),
+    admissions: z
+      .array(
+        z
+          .object({
+            id: BilledToolAdmissionSchema.shape.id,
+            applicationId: BilledToolAdmissionSchema.shape.applicationId,
+            billedToolCallId: BilledToolAdmissionSchema.shape.billedToolCallId,
+            admitted: BilledToolAdmissionSchema.shape.admitted,
+            evaluatedAt: BilledToolAdmissionSchema.shape.evaluatedAt,
+          })
+          .strict(),
+      )
+      .max(25),
+    hasOlderAdmissions: z.boolean(),
+    recoveryReceipt: BilledToolRecoveryReceiptSchema.nullable(),
+    dispatchPermissionGranted: z.literal(false),
+  })
+  .strict()
+  .refine((value) => {
+    const references = [
+      value.call.budgetReservationId,
+      value.attribution?.reservationId,
+    ];
+    return (
+      value.call.applicationId === value.applicationId &&
+      value.reservations.every(
+        (item) =>
+          item.applicationId === value.applicationId &&
+          references.includes(item.reservationId),
+      ) &&
+      new Set(value.reservations.map((item) => item.reservationId)).size ===
+        value.reservations.length &&
+      value.admissions.every(
+        (item) =>
+          item.applicationId === value.applicationId &&
+          item.billedToolCallId === value.call.id,
+      ) &&
+      new Set(value.admissions.map((item) => item.id)).size ===
+        value.admissions.length &&
+      (!value.hasOlderAdmissions || value.admissions.length === 25) &&
+      (value.recoveryReceipt === null ||
+        (value.recoveryReceipt.applicationId === value.applicationId &&
+          value.recoveryReceipt.billedToolCallId === value.call.id)) &&
+      (value.outcome.recorded
+        ? value.outcome.sha256 !== null && value.outcome.kind !== null
+        : value.outcome.sha256 === null && value.outcome.kind === null)
+    );
+  }, "Diagnostic records must preserve scope, call identity and outcome presence");
+export type BilledToolDiagnostic = z.infer<typeof BilledToolDiagnosticSchema>;
+
+export function validateBilledToolDiagnostic(
+  raw: unknown,
+  applicationId: string,
+  billedToolCallId: string,
+): BilledToolDiagnostic {
+  const parsed = BilledToolDiagnosticSchema.safeParse(raw);
+  if (!parsed.success)
+    throw new Error("Invalid billed-tool diagnostic response", {
+      cause: parsed.error,
+    });
+  if (
+    parsed.data.applicationId !== applicationId ||
+    parsed.data.call.id !== billedToolCallId
+  )
+    throw new Error("Billed-tool diagnostic scope or call mismatch");
+  return parsed.data;
+}
+
 export const BilledToolAuthorizationSchema = z
   .object({
     call: BilledToolCallSchema,
