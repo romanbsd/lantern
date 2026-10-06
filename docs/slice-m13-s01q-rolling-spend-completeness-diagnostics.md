@@ -89,7 +89,47 @@ previews/simulations and dispatch/accounting. They assert the exact unknown
 reservation, separate draft/current revision provenance, persistent refusal and
 a 27-blocker count with a 25-ID sample checked against independent SQL. These
 local tests are not browser, live-provider, VPS or production proof. Final
-quality/build and committed-range OCR results are recorded after validation.
+quality/build and committed-range OCR results are recorded below.
+
+Local validation on 2026-10-06: 64 focused contract/reader/service/UI/simulation
+tests, 30 serialized real-PostgreSQL accounting/admission tests, targeted CMS lint,
+production server/all-eight-Eve-role/Payload builds and standalone packaging
+passed. Full quality passed 3,529 tests plus 23 recorded-session tests. A later
+rerun encountered a worker-start timeout in the unchanged release-artifact
+contract suite; its four tests passed independently, and a fresh full quality
+run passed all 3,529 tests again without changing timeouts or thresholds.
+That rerun's coverage was 87.99% lines, 86.75% statements, 85.29% functions and
+80.74% branches. The disposable PostgreSQL fixture was stopped and removed.
+
+Committed-range OCR (`c8364a3..92f1f23`) completed all seven selected files with
+seven findings and two round-timeout warnings, no failed items. Verified findings
+were addressed: UI expectations include the actual policy period/window; one
+builder prevents current/draft expectation drift; status copy and database
+status selection are explicit; boolean refinements use named conditions; imports
+follow local conventions. The no-row aggregate guard remains intentionally
+defensive against malformed driver output, with its purpose documented. A
+structurally valid wrong-period diagnostic is now rejected by a UI test.
+Post-fix focused tests and targeted lint passed. Correction OCR
+(`92f1f23..abc995a`) completed all four selected files without warnings and found
+one additional issue: a frozen simulation result could be compared with the
+live active policy's changed period and misleadingly appear invalid. The UI now
+uses its existing full freshness guard before interpreting diagnostics; stale
+workspace results explicitly require a new simulation. A rendered interaction
+test changes the active policy period and verifies the stale message, absence
+of an invalid-data claim, and exactly one command submission. All 25 simulation
+and diagnostic UI tests, CMS lint and typechecking passed.
+
+The subsequent correction review (`abc995a..54125cb`, session
+`559d4519-a74f-4f1c-96be-9bee236ecd4c`) completed its one selected source file
+with zero findings, zero failed items and no warnings. Every review used OCR's
+configured provider/model unchanged. Excluded tests and documentation were
+inspected locally. Final Payload production build and standalone packaging
+passed after the stale-result correction. The final full quality run passed
+3,530 tests (89 skipped) across 360 passing suites, followed by all 23
+recorded-session tests in 15 suites. Coverage was 88.00% lines, 86.76%
+statements, 85.29% functions and 80.74% branches. Formatting, lint,
+typechecking, unused-code checks and shell syntax checks also passed; no
+timeout, threshold or accounting-authority safeguards were relaxed.
 
 Next bounded M13 work: define an evidence-bound cost link for one additional
 real action producer before broadening rolling-spend dispatch profiles. Unknown
