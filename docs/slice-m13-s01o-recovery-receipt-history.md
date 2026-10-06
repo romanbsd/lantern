@@ -74,8 +74,27 @@ release receipts, test AND filters and foreign cursors, and compare call and
 budget state before and after reads. Existing recovery idempotency and atomic
 accounting tests remain in the same suite.
 
-Validation evidence is recorded after the final quality/build and committed-range
-OCR gates. Local PostgreSQL/build tests are not browser, live provider, VPS or
+Initial validation passed on 2026-10-06: 21 focused contract/API/dashboard/recovery
+tests, 43 serialized PostgreSQL receipt/recovery/migration tests, CMS lint, full
+quality (3,506 tests, 87 skipped, plus 23 recorded-session tests) and the production
+server/all-eight-Eve-role/Payload build. Coverage was 87.96% lines, 86.73%
+statements, 85.26% functions and 80.68% branches. The disposable PostgreSQL fixture
+was stopped and removed.
+
+Committed-range OCR (`0940b0f..7b98340`) completed all 15 selected files with no
+failed items or warnings and reported three low findings. Each was verified and
+fixed: internal navigation now uses Next Link; invalid-filter fallback derives
+from the contract default without hardcoded bound text; API/Payload share one
+defensive validator for malformed, foreign, overbroad or filter-inconsistent
+responses. Validation remains fail-closed, not removed merely because the normal
+store path is typed. A direct validator test covers success and each refusal.
+The post-fix focused run passed 22 tests and targeted lint passed. Correction OCR
+(`7b98340..4b97df7`) completed all four selected files with zero findings and no
+warnings. The final server and Payload production builds and standalone packaging
+passed. Final full quality passed: 3,507 tests, 87 skipped, plus 23 recorded-session
+tests, with coverage unchanged at 87.96% lines, 86.73% statements, 85.26%
+functions and 80.68% branches. Tests/docs excluded by OCR were
+inspected locally. Local tests/builds are not browser, live provider, VPS or
 production proof.
 
 Next bounded candidate: a read-only billed-call diagnostic timeline joining
