@@ -22,6 +22,7 @@ import {
   PostgresLifecycleStore,
   PostgresRunStore,
   BilledToolEvidenceConflictError,
+  BilledToolEvidenceInvariantError,
 } from "@lantern/db";
 import { createLogger } from "@lantern/observability";
 import { databaseUrlForTests } from "../../../test-support/database-url.js";
@@ -403,6 +404,9 @@ if (!databaseUrl) {
       };
       await expect(receipts.record(input)).rejects.toThrow(
         "canonical evidence link mismatch",
+      );
+      await expect(receipts.record(input)).rejects.toBeInstanceOf(
+        BilledToolEvidenceInvariantError,
       );
       const [existing] = await sql<
         { receipt: { links: typeof input.links } }[]

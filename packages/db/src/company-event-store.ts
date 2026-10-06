@@ -42,6 +42,10 @@ export async function insertCompanyEvent(
   event: CompanyEventInput,
   options: { runCausationId?: string } = {},
 ): Promise<CompanyEvent> {
+  if (options.runCausationId !== undefined && event.runId !== null)
+    throw new Error(
+      "Explicit event run and run causation hint are mutually exclusive",
+    );
   // Causation is polymorphic. Resolve an optional cause only as scoped run
   // metadata inside the insert, avoiding a round-trip per evidence item.
   // Other callers retain the existing explicit run-ID/FK behavior.
